@@ -1,20 +1,20 @@
 === a run that passed at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮  Runs   How did each run go, and where…  Last 7 days · all projects
- │ 1 ●3  │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
- │▌2     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
- │ 3 ✗2  │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
- │ 4     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 5     │ ╭ Runs ──────────────────────── 7 of 16, the newest 16 are listed ─╮
- │ 6     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
- │ 7     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
+ ╭───────╮  Runs   How did each run go, and where did its time go?
+ │ 1 ●3  │  t  Today  7 days  30 days     p  all projects ▾
+ │▌2     │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
+ │ 3 ✗2  │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
+ │ 4     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
+ │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 6     │ ╭ Runs ──────────────────────── 6 of 16, the newest 16 are listed ─╮
+ │ 7     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
+ │ ·     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
  │ ·     │ │ 14:24      ✗   ● harbor    web                              58s  │
- │ ·     │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
- │ 8 !1  │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
- │ ?     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
+ │ 8 !1  │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
+ │ ?     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
+ │       │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
  │       │ │ 13:55      ✓   ● notebook  gate                             24s  │
- │       │ │ 13:48      !   ● lumen     gate                              6s  │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ harbor gate in slot-2, 14:27, by Claude Code ────────────────────╮
  │       │ │ Time         no usual time yet                                   │
@@ -26,30 +26,30 @@
 === a failed gate at 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Runs   How did each run go, and where did its time go?             Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ───╮ ╭ Tests not repeated ─────╮
- │▌Runs             2 │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+  │ │ 6h 40m                  │
- │ Errors        ✗2 3 │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown  │ │ from 507 passes         │
- │                    │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────╯ ╰─────────────────────────╯
- │ Speed            4 │ ╭ Runs ────────────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
- │ Disk             5 │ │ STARTED      PROJECT    WHAT RAN           TIME  │ │ harbor gate in slot-3, Fri 16:48, by   │
- │ Analytics        6 │ │ 14:27     ✓  ● harbor   gate             2m 41s  │ │ Antigravity                            │
- │ Improve          7 │ │ 14:24     ✗  ● harbor   web                 58s  │ │ ✗ 3 of 1,395 tests failed              │
- │                    │ │ 14:19     ✓  ● fastgate gate             3m 12s  │ │ Why          rename returns 200 (left  │
- │ Remote CI        · │ │ 14:11     ✓  ● fastgate fastgate         2m 52s  │ │              404, right 200)           │
- │ Slop guard       · │ │ 14:02     ✗  ● harbor   api              2m 20s  │ │              …pi/tests/projects.rs:161 │
- │                    │ │ 13:55     ✓  ● notebook gate                24s  │ │ Time         24s more than the usual   │
- │ Setup         !1 8 │ │ 13:48     !  ● lumen    gate                 6s  │ │              2m 44s + 18s wait         │
- │ Help             ? │ │ 13:40     ✓  ● docs-si… gate                11s  │ │ Result       ✗ failed !                │
+ ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │▌Runs             2 │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ───╮ ╭ Tests not repeated ─────╮
+ │ Errors        ✗2 3 │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+  │ │ 6h 40m                  │
+ │                    │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown  │ │ from 507 passes         │
+ │ Speed            4 │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────╯ ╰─────────────────────────╯
+ │ Disk             5 │ ╭ Runs ────────────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
+ │ Analytics        6 │ │ STARTED      PROJECT    WHAT RAN           TIME  │ │ harbor gate in slot-3, Fri 16:48, by   │
+ │ Improve          7 │ │ 14:27     ✓  ● harbor   gate             2m 41s  │ │ Antigravity                            │
+ │                    │ │ 14:24     ✗  ● harbor   web                 58s  │ │ ✗ 3 of 1,395 tests failed              │
+ │ Remote CI        · │ │ 14:19     ✓  ● fastgate gate             3m 12s  │ │ Why          rename returns 200 (left  │
+ │ Slop guard       · │ │ 14:11     ✓  ● fastgate fastgate         2m 52s  │ │              404, right 200)           │
+ │                    │ │ 14:02     ✗  ● harbor   api              2m 20s  │ │              …pi/tests/projects.rs:161 │
+ │ Setup         !1 8 │ │ 13:55     ✓  ● notebook gate                24s  │ │ Time         24s more than the usual   │
+ │ Help             ? │ │ 13:48     !  ● lumen    gate                 6s  │ │              2m 44s + 18s wait         │
+ │                    │ │ 13:40     ✓  ● docs-si… gate                11s  │ │ Result       ✗ failed !                │
  │                    │ │ 13:31     ✓  ● harbor   gate                14s  │ │ Time went    3 of 1,395: rename retur… │
  │                    │ │ 13:12     ✗  ● harbor   api              2m 31s  │ │              · waited in line          │
  │                    │ │ Fri 18:20 ✓  ● harbor   vector           1m 44s  │ │              ░ got ready  ▓ built      │
  │                    │ │▌Fri 16:48 ✗! ● harbor   gate             3m 26s  │ │              █ tested  ▒ finished up   │
  │                    │ │ Fri 15:21 ✗  ● fastgate lint                21s  │ │ Wrote        11.4 GB                   │
  │                    │ │ Thu 17:05 ✓  ● harbor   gate             2m 50s  │ │ Reused       3 of 5                    │
- │                    │ │ Thu 16:40 ✓  ● harbor   gate             2m 44s  │ │ Run it again fastgate gate    c copies │
- │ MACHINE            │ │ Thu 15:20 ✓  ● harbor   gate             2m 40s  │ │                                        │
- │ Processor      72% │ │                                                  │ │                                        │
+ │ MACHINE            │ │ Thu 16:40 ✓  ● harbor   gate             2m 44s  │ │ Run it again fastgate gate    c copies │
+ │ Processor      72% │ │ Thu 15:20 ✓  ● harbor   gate             2m 40s  │ │                                        │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
  │ 18.8/23.1/32       │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
@@ -67,21 +67,22 @@
 === a failed gate at 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Runs   How did each run go, and where did its time go?                                                     Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Last run ───────────────────╮ ╭ Runs ──────────────╮ ╭ Usual whole time ────╮ ╭ Written to disk ─────╮ ╭ Tests not repeated ────────╮
- │▌Runs             2 │ │ ✓ 2m 41s, harbor gate       │ │ 338, 87% passed    │ │ 1m 48s               │ │ at least 1,402 GB    │ │ 6h 40m                     │
- │ Errors        ✗2 3 │ │ in slot-2, 2 minutes ago    │ │ ✗ 41  ! 3  – 5     │ │ was 1m 31s before    │ │ 3 not measured       │ │ from 507 passes            │
- │                    │ ╰─────────────────────────────╯ ╰────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰────────────────────────────╯
- │ Speed            4 │ ╭ Runs ──────────────────────────────────────────────────────────────────╮ ╭ harbor gate in slot-3, Fri 16:48, by Antigravity ────────╮
- │ Disk             5 │ │ STARTED        PROJECT     WHAT RAN                              TIME  │ │ ✗ 3 of 1,395 tests failed                                │
- │ Analytics        6 │ │ 14:27      ✓   ● harbor    gate                                2m 41s  │ │ Why          rename returns 200 (left 404, right 200)    │
- │ Improve          7 │ │ 14:24      ✗   ● harbor    web                                    58s  │ │              crates/api/tests/projects.rs:161            │
- │                    │ │ 14:19      ✓   ● fastgate  gate                                3m 12s  │ │ Time         24s more than the usual 2m 44s + 18s wait   │
- │ Remote CI        · │ │ 14:11      ✓   ● fastgate  fastgate                            2m 52s  │ │ Result       ✗ failed !                                  │
- │ Slop guard       · │ │ 14:02      ✗   ● harbor    api                                 2m 20s  │ │ Time went    3 of 1,395: rename returns 200 (left 404, … │
- │                    │ │ 13:55      ✓   ● notebook  gate                                   24s  │ │              · waited in line  ░ got ready  ▓ built      │
- │ Setup         !1 8 │ │ 13:48      !   ● lumen     gate                                    6s  │ │              █ tested  ▒ finished up                     │
- │ Help             ? │ │ 13:40      ✓   ● docs-si…  gate                                   11s  │ │ Wrote        11.4 GB                                     │
+ ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │▌Runs             2 │ ╭ Last run ───────────────────╮ ╭ Runs ──────────────╮ ╭ Usual whole time ────╮ ╭ Written to disk ─────╮ ╭ Tests not repeated ────────╮
+ │ Errors        ✗2 3 │ │ ✓ 2m 41s, harbor gate       │ │ 338, 87% passed    │ │ 1m 48s               │ │ at least 1,402 GB    │ │ 6h 40m                     │
+ │                    │ │ in slot-2, 2 minutes ago    │ │ ✗ 41  ! 3  – 5     │ │ was 1m 31s before    │ │ 3 not measured       │ │ from 507 passes            │
+ │ Speed            4 │ ╰─────────────────────────────╯ ╰────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰────────────────────────────╯
+ │ Disk             5 │ ╭ Runs ──────────────────────────────────────────────────────────────────╮ ╭ harbor gate in slot-3, Fri 16:48, by Antigravity ────────╮
+ │ Analytics        6 │ │ STARTED        PROJECT     WHAT RAN                              TIME  │ │ ✗ 3 of 1,395 tests failed                                │
+ │ Improve          7 │ │ 14:27      ✓   ● harbor    gate                                2m 41s  │ │ Why          rename returns 200 (left 404, right 200)    │
+ │                    │ │ 14:24      ✗   ● harbor    web                                    58s  │ │              crates/api/tests/projects.rs:161            │
+ │ Remote CI        · │ │ 14:19      ✓   ● fastgate  gate                                3m 12s  │ │ Time         24s more than the usual 2m 44s + 18s wait   │
+ │ Slop guard       · │ │ 14:11      ✓   ● fastgate  fastgate                            2m 52s  │ │ Result       ✗ failed !                                  │
+ │                    │ │ 14:02      ✗   ● harbor    api                                 2m 20s  │ │ Time went    3 of 1,395: rename returns 200 (left 404, … │
+ │ Setup         !1 8 │ │ 13:55      ✓   ● notebook  gate                                   24s  │ │              · waited in line  ░ got ready  ▓ built      │
+ │ Help             ? │ │ 13:48      !   ● lumen     gate                                    6s  │ │              █ tested  ▒ finished up                     │
+ │                    │ │ 13:40      ✓   ● docs-si…  gate                                   11s  │ │ Wrote        11.4 GB                                     │
  │                    │ │ 13:31      ✓   ● harbor    gate                                   14s  │ │ Reused       3 of 5                                      │
  │                    │ │ 13:12      ✗   ● harbor    api                                 2m 31s  │ │ Run it again fastgate gate                      c copies │
  │                    │ │ Fri 18:20  ✓   ● harbor    vector                              1m 44s  │ │                                                          │
@@ -90,7 +91,6 @@
  │                    │ │ Thu 17:05  ✓   ● harbor    gate                                2m 50s  │ │                                                          │
  │                    │ │ Thu 16:40  ✓   ● harbor    gate                                2m 44s  │ │                                                          │
  │                    │ │ Thu 15:20  ✓   ● harbor    gate                                2m 40s  │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -116,21 +116,22 @@
 === a failed gate at 200 by 46 ===
   ◆ fastgate  0.1.230                                                                                                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Runs   How did each run go, and where did its time go?                                                                                             Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Last run ───────────────────────────╮ ╭ Runs ──────────────────────╮ ╭ Usual whole time ────────────╮ ╭ Written to disk ─────────────╮ ╭ Tests not repeated ────────────────╮
- │▌Runs             2 │ │ ✓ 2m 41s, harbor gate               │ │ 338, 87% passed            │ │ 1m 48s                       │ │ at least 1,402 GB            │ │ 6h 40m                             │
- │ Errors        ✗2 3 │ │ in slot-2, 2 minutes ago            │ │ ✗ 41  ! 3  – 5             │ │ was 1m 31s before            │ │ 3 not measured               │ │ from 507 passes                    │
- │                    │ ╰─────────────────────────────────────╯ ╰────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────────╯ ╰────────────────────────────────────╯
- │ Speed            4 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────╮ ╭ harbor gate in slot-3, Fri 16:48, by Antigravity ──────────────────────────╮
- │ Disk             5 │ │ STARTED    RESULT      PROJECT    WHAT RAN      TIME   · ░ ▓ █ ▒                       WROTE │ │ ✗ 3 of 1,395 tests failed                                                  │
- │ Analytics        6 │ │ 14:27      ✓ passed    harbor     gate        2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    8.4 GB │ │ Why          rename returns 200 (left 404, right 200)                      │
- │ Improve          7 │ │ 14:24      ✗ failed    harbor     web            58s   1 of 183: timed out after …    1.9 GB │ │              crates/api/tests/projects.rs:161                              │
- │                    │ │ 14:19      ✓ passed    fastgate   gate        3m 12s   ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒    5.2 GB │ │ Time         24s more than the usual 2m 44s + 18s wait                     │
- │ Remote CI        · │ │ 14:11      ✓ passed    fastgate   fastgate    2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒    5.9 GB │ │ Reused       3 of 5                                                        │
- │ Slop guard       · │ │ 14:02      ✗ failed    harbor     api         2m 20s   3 of 1,212: create returns…    6.9 GB │ │ Run it again fastgate gate                                     c copies it │
- │                    │ │ 13:55      ✓ passed    notebook   gate           24s   ░░░███████████████████████▒    300 MB │ │ Bars         · waited in line  ░ got ready  ▓ built  █ tested              │
- │ Setup         !1 8 │ │ 13:48      ! not run   lumen      gate            6s   uv was not found on PATH            — │ │              ▒ finished up                                                 │
- │ Help             ? │ │ 13:40      ✓ passed    docs-site  gate           11s   ░░░░░████████████████████▒▒    1.0 GB │ │                                                                            │
+ ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │▌Runs             2 │ ╭ Last run ───────────────────────────╮ ╭ Runs ──────────────────────╮ ╭ Usual whole time ────────────╮ ╭ Written to disk ─────────────╮ ╭ Tests not repeated ────────────────╮
+ │ Errors        ✗2 3 │ │ ✓ 2m 41s, harbor gate               │ │ 338, 87% passed            │ │ 1m 48s                       │ │ at least 1,402 GB            │ │ 6h 40m                             │
+ │                    │ │ in slot-2, 2 minutes ago            │ │ ✗ 41  ! 3  – 5             │ │ was 1m 31s before            │ │ 3 not measured               │ │ from 507 passes                    │
+ │ Speed            4 │ ╰─────────────────────────────────────╯ ╰────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────────╯ ╰────────────────────────────────────╯
+ │ Disk             5 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────╮ ╭ harbor gate in slot-3, Fri 16:48, by Antigravity ──────────────────────────╮
+ │ Analytics        6 │ │ STARTED    RESULT      PROJECT    WHAT RAN      TIME   · ░ ▓ █ ▒                       WROTE │ │ ✗ 3 of 1,395 tests failed                                                  │
+ │ Improve          7 │ │ 14:27      ✓ passed    harbor     gate        2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    8.4 GB │ │ Why          rename returns 200 (left 404, right 200)                      │
+ │                    │ │ 14:24      ✗ failed    harbor     web            58s   1 of 183: timed out after …    1.9 GB │ │              crates/api/tests/projects.rs:161                              │
+ │ Remote CI        · │ │ 14:19      ✓ passed    fastgate   gate        3m 12s   ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒    5.2 GB │ │ Time         24s more than the usual 2m 44s + 18s wait                     │
+ │ Slop guard       · │ │ 14:11      ✓ passed    fastgate   fastgate    2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒    5.9 GB │ │ Reused       3 of 5                                                        │
+ │                    │ │ 14:02      ✗ failed    harbor     api         2m 20s   3 of 1,212: create returns…    6.9 GB │ │ Run it again fastgate gate                                     c copies it │
+ │ Setup         !1 8 │ │ 13:55      ✓ passed    notebook   gate           24s   ░░░███████████████████████▒    300 MB │ │ Bars         · waited in line  ░ got ready  ▓ built  █ tested              │
+ │ Help             ? │ │ 13:48      ! not run   lumen      gate            6s   uv was not found on PATH            — │ │              ▒ finished up                                                 │
+ │                    │ │ 13:40      ✓ passed    docs-site  gate           11s   ░░░░░████████████████████▒▒    1.0 GB │ │                                                                            │
  │                    │ │ 13:31      ✓ passed    harbor     gate           14s   ░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒         — │ │                                                                            │
  │                    │ │ 13:12      ✗ failed    harbor     api         2m 31s   3 of 1,212: create returns…    7.3 GB │ │                                                                            │
  │                    │ │ Fri 18:20  ✓ passed    harbor     vector      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒    6.2 GB │ │                                                                            │
@@ -139,7 +140,6 @@
  │                    │ │ Thu 17:05  ✓ passed    harbor     gate        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB │ │                                                                            │
  │                    │ │ Thu 16:40  ✓ passed    harbor     gate        2m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB │ │                                                                            │
  │                    │ │ Thu 15:20  ✓ passed    harbor     gate        2m 40s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB │ │                                                                            │
- │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
@@ -163,14 +163,14 @@
 === nothing read at 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
 
- ╭───────╮  Runs   How did each run go, and where…  Last 7 days · all projects
- │ 1 ?   │ ╭ Last run ────╮ ╭ Runs ──────╮ ╭ Usual time ────╮ ╭ Written ──────╮
- │▌2     │ │ unknown      │ │ unknown    │ │ unknown        │ │ unknown       │
- │ 3 ?   │ │              │ │            │ │                │ │               │
- │ 4     │ ╰──────────────╯ ╰────────────╯ ╰────────────────╯ ╰───────────────╯
- │ 5     │ ╭ Runs ────────────────────────────────────────────────────────────╮
- │ 6     │ │ The kept runs are unknown: the store is locked.                  │
- │ 7     │ │                                                                  │
+ ╭───────╮  Runs   How did each run go, and where did its time go?
+ │ 1 ?   │  t  Today  7 days  30 days     p  all projects ▾
+ │▌2     │ ╭ Last run ────╮ ╭ Runs ──────╮ ╭ Usual time ────╮ ╭ Written ──────╮
+ │ 3 ?   │ │ unknown      │ │ unknown    │ │ unknown        │ │ unknown       │
+ │ 4     │ │              │ │            │ │                │ │               │
+ │ 5     │ ╰──────────────╯ ╰────────────╯ ╰────────────────╯ ╰───────────────╯
+ │ 6     │ ╭ Runs ────────────────────────────────────────────────────────────╮
+ │ 7     │ │ The kept runs are unknown: the store is locked.                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
@@ -188,14 +188,14 @@
 === nothing yet at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮  Runs   How did each run go, and where…  Last 7 days · all projects
- │ 1     │ ╭ Last run ────╮ ╭ Runs ────╮ ╭ Usual time ─────╮ ╭ Written ───────╮
- │▌2     │ │ none         │ │ none     │ │ —               │ │ none           │
- │ 3     │ │ none kept    │ │          │ │ needs 3 runs    │ │ none ran       │
- │ 4     │ ╰──────────────╯ ╰──────────╯ ╰─────────────────╯ ╰────────────────╯
- │ 5     │ ╭ Runs ────────────────────────────────────────────────────────────╮
- │ 6     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
- │ 7     │ │                                                                  │
+ ╭───────╮  Runs   How did each run go, and where did its time go?
+ │ 1     │  t  Today  7 days  30 days     p  all projects ▾
+ │▌2     │ ╭ Last run ────╮ ╭ Runs ────╮ ╭ Usual time ─────╮ ╭ Written ───────╮
+ │ 3     │ │ none         │ │ none     │ │ —               │ │ none           │
+ │ 4     │ │ none kept    │ │          │ │ needs 3 runs    │ │ none ran       │
+ │ 5     │ ╰──────────────╯ ╰──────────╯ ╰─────────────────╯ ╰────────────────╯
+ │ 6     │ ╭ Runs ────────────────────────────────────────────────────────────╮
+ │ 7     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8 !1  │ │                                                                  │

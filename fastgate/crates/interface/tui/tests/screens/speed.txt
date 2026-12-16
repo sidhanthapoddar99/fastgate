@@ -1,15 +1,15 @@
 === 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮  Speed   What is slow, and is it getti…  Last 7 days · all projects
- │ 1 ●3  │ ╭ Usual run ─╮ ╭ Getting slo… ╮ ╭ Build, te… ╮ ╭ Tests not repeat… ╮
- │ 2     │ │ 1m 48s     │ │ ▲ 2 targets  │ │ 56%, 40%   │ │ 6h 40m            │
- │ 3 ✗2  │ │ was 1m 31s │ │ fastgate +1  │ │ 4% other   │ │ 507 passes        │
- │▌4     │ ╰────────────╯ ╰──────────────╯ ╰────────────╯ ╰───────────────────╯
- │ 5     │ ╭ Tests ────────────────────────────────────────────────── 2 of 8 ─╮
- │ 6     │ │ PROJECT      TARGET        USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │
- │ 7     │ │▌● fastgate   fastgate     2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │
- │ ·     │ │ ● harbor     api          2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │
+ ╭───────╮  Speed   What is slow, and is it getting slower?
+ │ 1 ●3  │  t  Today  7 days  30 days     p  all projects ▾
+ │ 2     │ ╭ Usual run ─╮ ╭ Getting slo… ╮ ╭ Build, te… ╮ ╭ Tests not repeat… ╮
+ │ 3 ✗2  │ │ 1m 48s     │ │ ▲ 2 targets  │ │ 56%, 40%   │ │ 6h 40m            │
+ │▌4     │ │ was 1m 31s │ │ fastgate +1  │ │ 4% other   │ │ 507 passes        │
+ │ 5     │ ╰────────────╯ ╰──────────────╯ ╰────────────╯ ╰───────────────────╯
+ │ 6     │ ╭ Tests ────────────────────────────────────────────────── 1 of 8 ─╮
+ │ 7     │ │ PROJECT      TARGET        USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │
+ │ ·     │ │▌● fastgate   fastgate     2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ Checks ──────────────────────────────────────────────────────────╮
  │ ?     │ │ ● fastgate   typecheck       25s  ▃▃▃▃▃▃▃  ≈        —            │
@@ -26,62 +26,63 @@
 === 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Speed   What is slow, and is it getting slower?                    Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Usual run ──────────╮ ╭ Getting slower ────────╮ ╭ Build, test ───╮ ╭ Tests not repeated ───╮
- │ Runs             2 │ │ 1m 48s              │ │ ▲ 2 targets            │ │ 56%, 40%       │ │ 6h 40m                │
- │ Errors        ✗2 3 │ │ was 1m 31s before   │ │ fastgate, harbor api   │ │ 4% other       │ │ from 507 passes       │
- │                    │ ╰─────────────────────╯ ╰────────────────────────╯ ╰────────────────╯ ╰───────────────────────╯
- │▌Speed            4 │ ╭ Tests ───────────────────────────────────────────╮ ╭ fastgate · fastgate ── last ran 14:19 ─╮
- │ Disk             5 │ │ PROJECT     TARGET         USUAL 7 DAYS  AGAINST │ │ Against   ▲ 41s slower, 31%            │
- │ Analytics        6 │ │▌● fastgate  fastgate      2m 52s ▅▅▅▆▆▆▆ ▲ 41s   │ │ Slow runs 4m 10s                       │
- │ Improve          7 │ │ ● harbor    api           2m 20s ▃▄▄▅▆▆▆ ▲ 25s   │ │ Split     ▓▓▓▓▓████─  ▓ built █ tested │
- │                    │ │ ● harbor    vector        1m 44s ▃▃▃▂▂▂· ▼ 7s    │ │ Runs      63                           │
- │ Remote CI        · │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ ≈       │ │ Saved     2h 05m                       │
- │ Slop guard       · │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ ≈       │ │                                        │
- │                    │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ ≈       │ │ Each day                      ▾        │
- │ Setup         !1 8 │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ ≈       │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓███████─      │
- │ Help             ? │ │ ● docs-site build             8s ▃··▃▃▃▃ ≈       │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓████████─     │
+ ╭────────────────────╮  Speed   What is slow, and is it getting slower?
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │ Runs             2 │ ╭ Usual run ──────────╮ ╭ Getting slower ────────╮ ╭ Build, test ───╮ ╭ Tests not repeated ───╮
+ │ Errors        ✗2 3 │ │ 1m 48s              │ │ ▲ 2 targets            │ │ 56%, 40%       │ │ 6h 40m                │
+ │                    │ │ was 1m 31s before   │ │ fastgate, harbor api   │ │ 4% other       │ │ from 507 passes       │
+ │▌Speed            4 │ ╰─────────────────────╯ ╰────────────────────────╯ ╰────────────────╯ ╰───────────────────────╯
+ │ Disk             5 │ ╭ Tests ───────────────────────────────────────────╮ ╭ fastgate · fastgate ── last ran 14:19 ─╮
+ │ Analytics        6 │ │ PROJECT     TARGET         USUAL 7 DAYS  AGAINST │ │ Against   ▲ 41s slower, 31%            │
+ │ Improve          7 │ │▌● fastgate  fastgate      2m 52s ▅▅▅▆▆▆▆ ▲ 41s   │ │ Slow runs 4m 10s                       │
+ │                    │ │ ● harbor    api           2m 20s ▃▄▄▅▆▆▆ ▲ 25s   │ │ Split     ▓▓▓▓▓████─  ▓ built █ tested │
+ │ Remote CI        · │ │ ● harbor    vector        1m 44s ▃▃▃▂▂▂· ▼ 7s    │ │ Runs      63                           │
+ │ Slop guard       · │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ ≈       │ │ Saved     2h 05m                       │
+ │                    │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ ≈       │ │                                        │
+ │ Setup         !1 8 │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ ≈       │ │ Each day                      ▾        │
+ │ Help             ? │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ ≈       │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓███████─      │
+ │                    │ │ ● docs-site build             8s ▃··▃▃▃▃ ≈       │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓████████─     │
  │                    │ ╰──────────────────────────────────────────────────╯ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓████████─     │
  │                    │ ╭ Checks ──────────────────────────────────────────╮ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓████████─    │
  │                    │ │ ● fastgate  typecheck        25s ▃▃▃▃▃▃▃ ≈       │ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
  │                    │ │ ● fastgate  lint             18s ▃▃▃▃▃▃▃ ≈       │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
  │                    │ │ ● harbor    lint              9s ▃▃▃▃▃▃▃ ≈       │ │ Today    3m 12s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
  │                    │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ Slowest tests                          │
- │ MACHINE            │ │                                                  │ │ queue::admission::a_full_machine_waits │
- │ Processor      72% │ │                                                  │ │   usual 14s  newest 14s                │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ ladder::the_whole_ladder_is_green      │
- │ 18.8/23.1/32       │ │                                                  │ │   usual 11s  newest 11s                │
- │                    │ │                                                  │ │ store::concurrent::sixteen_writers     │
- │ Memory         65% │ │                                                  │ │   usual 9.9s  newest 9.9s              │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │ run::reuse::a_changed_input_runs_fresh │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │   usual 7.4s  newest 7.4s              │
- │                    │ │                                                  │ │ exec::launch::a_cancel_ends_the_tree   │
- │ Writes    212 MB/s │ │                                                  │ │   usual 6.6s  newest 6.6s              │
- │                    │ │                                                  │ │                                        │
- │ fastgate slot-3    │ │                                                  │ │ See all   fastgate times --slowest 20  │
- │ ○ this project     │ │                                                  │ │           -- fastgate  c copies        │
+ │ MACHINE            │ │                                                  │ │ Slowest tests                          │
+ │ Processor      72% │ │                                                  │ │ queue::admission::a_full_machine_waits │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │   usual 14s  newest 14s                │
+ │ 18.8/23.1/32       │ │                                                  │ │ ladder::the_whole_ladder_is_green      │
+ │                    │ │                                                  │ │   usual 11s  newest 11s                │
+ │ Memory         65% │ │                                                  │ │ store::concurrent::sixteen_writers     │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │   usual 9.9s  newest 9.9s              │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │ run::reuse::a_changed_input_runs_fresh │
+ │                    │ │                                                  │ │   usual 7.4s  newest 7.4s              │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │ See all   fastgate times --slowest 20  │
+ │ fastgate slot-3    │ │                                                  │ │           -- fastgate  c copies        │
+ │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                ? explain  q quit
 === 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Speed   What is slow, and is it getting slower?                                                            Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Usual run ───────────╮ ╭ Getting slower ─────────╮ ╭ Build against test ──────╮ ╭ Threads kept busy ────╮ ╭ Tests not repeated ─────╮
- │ Runs             2 │ │ 1m 48s               │ │ ▲ 2 targets             │ │ 56% building             │ │ 8.9 of 32             │ │ 6h 40m                  │
- │ Errors        ✗2 3 │ │ was 1m 31s before    │ │ fastgate, harbor api    │ │ 40% testing, 4% other    │ │ while a run works     │ │ from 507 passes         │
- │                    │ ╰──────────────────────╯ ╰─────────────────────────╯ ╰──────────────────────────╯ ╰───────────────────────╯ ╰─────────────────────────╯
- │▌Speed            4 │ ╭ Tests ─────────────────────────────────────────────────────────────────╮ ╭ fastgate · fastgate ────────── last ran 14:19 in slot-4 ─╮
- │ Disk             5 │ │ PROJECT      TARGET              USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │ │ Against   ▲ 41s slower, 31%                              │
- │ Analytics        6 │ │▌● fastgate   fastgate           2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │ │ Slow runs 4m 10s                                         │
- │ Improve          7 │ │ ● harbor     api                2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Runs      63                                             │
- │                    │ │ ● harbor     vector             1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Saved     2h 05m                                         │
- │ Remote CI        · │ │ ● harbor     web                   58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │                                                          │
- │ Slop guard       · │ │ ● harbor     db-migrations         49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │ Each day                  the week before ▾              │
- │                    │ │ ● notebook   rust                  30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████─          │
- │ Setup         !1 8 │ │ ● lumen      unit                  12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████─         │
- │ Help             ? │ │ ● docs-site  build                  8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████─        │
+ ╭────────────────────╮  Speed   What is slow, and is it getting slower?
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │ Runs             2 │ ╭ Usual run ───────────╮ ╭ Getting slower ─────────╮ ╭ Build against test ──────╮ ╭ Threads kept busy ────╮ ╭ Tests not repeated ─────╮
+ │ Errors        ✗2 3 │ │ 1m 48s               │ │ ▲ 2 targets             │ │ 56% building             │ │ 8.9 of 32             │ │ 6h 40m                  │
+ │                    │ │ was 1m 31s before    │ │ fastgate, harbor api    │ │ 40% testing, 4% other    │ │ while a run works     │ │ from 507 passes         │
+ │▌Speed            4 │ ╰──────────────────────╯ ╰─────────────────────────╯ ╰──────────────────────────╯ ╰───────────────────────╯ ╰─────────────────────────╯
+ │ Disk             5 │ ╭ Tests ─────────────────────────────────────────────────────────────────╮ ╭ fastgate · fastgate ────────── last ran 14:19 in slot-4 ─╮
+ │ Analytics        6 │ │ PROJECT      TARGET              USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │ │ Against   ▲ 41s slower, 31%                              │
+ │ Improve          7 │ │▌● fastgate   fastgate           2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │ │ Slow runs 4m 10s                                         │
+ │                    │ │ ● harbor     api                2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Runs      63                                             │
+ │ Remote CI        · │ │ ● harbor     vector             1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Saved     2h 05m                                         │
+ │ Slop guard       · │ │ ● harbor     web                   58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │                                                          │
+ │                    │ │ ● harbor     db-migrations         49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │ Each day                  the week before ▾              │
+ │ Setup         !1 8 │ │ ● notebook   rust                  30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████─          │
+ │ Help             ? │ │ ● lumen      unit                  12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████─         │
+ │                    │ │ ● docs-site  build                  8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████─        │
  │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████─      │
  │                    │ ╭ Checks ────────────────────────────────────────────────────────────────╮ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████─  │
  │                    │ │ ● fastgate   typecheck             25s  ▃▃▃▃▃▃▃  ≈        —            │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████─ │
@@ -96,41 +97,41 @@
  │                    │ │                                                                        │ │   usual 9.9s  newest 9.9s                                │
  │                    │ │                                                                        │ │ run::reuse::a_changed_input_runs_fresh                   │
  │                    │ │                                                                        │ │   usual 7.4s  newest 7.4s                                │
- │                    │ │                                                                        │ │ exec::launch::a_cancel_ends_the_tree                     │
- │ MACHINE            │ │                                                                        │ │   usual 6.6s  newest 6.6s                                │
- │ Processor      72% │ │                                                                        │ │ store::migrates_from_every_version                       │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │   usual 5.1s  newest 5.1s                                │
- │ 18.8/23.1/32       │ │                                                                        │ │ queue::lease::a_dead_holder_is_retired                   │
- │                    │ │                                                                        │ │   usual 4.8s  newest 4.8s                                │
- │ Memory         65% │ │                                                                        │ │ cache::sampling::finds_a_wrong_pass                      │
- │ ━━━━━━━━━━━╸────── │ │                                                                        │ │   usual 3.1s  newest 3.1s                                │
- │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ lint::changed_files_only                                 │
- │                    │ │                                                                        │ │   usual 1.9s  newest 1.9s                                │
- │ Writes    212 MB/s │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ See all   fastgate times --slowest 20 -- fastgate        │
- │ fastgate slot-3    │ │                                                                        │ │           c copies                                       │
- │ ○ this project     │ │                                                                        │ │                                                          │
+ │ MACHINE            │ │                                                                        │ │ exec::launch::a_cancel_ends_the_tree                     │
+ │ Processor      72% │ │                                                                        │ │   usual 6.6s  newest 6.6s                                │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ store::migrates_from_every_version                       │
+ │ 18.8/23.1/32       │ │                                                                        │ │   usual 5.1s  newest 5.1s                                │
+ │                    │ │                                                                        │ │ queue::lease::a_dead_holder_is_retired                   │
+ │ Memory         65% │ │                                                                        │ │   usual 4.8s  newest 4.8s                                │
+ │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ cache::sampling::finds_a_wrong_pass                      │
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │   usual 3.1s  newest 3.1s                                │
+ │                    │ │                                                                        │ │ lint::changed_files_only                                 │
+ │ Writes    212 MB/s │ │                                                                        │ │   usual 1.9s  newest 1.9s                                │
+ │                    │ │                                                                        │ │                                                          │
+ │ fastgate slot-3    │ │                                                                        │ │ See all   fastgate times --slowest 20 -- fastgate        │
+ │ ○ this project     │ │                                                                        │ │           c copies                                       │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                                                        ? explain  q quit
 === 200 by 60 ===
   ◆ fastgate  0.1.230                                                                                                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Speed   What is slow, and is it getting slower?                                                                                                    Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Usual run ───────────────────╮ ╭ Getting slower ─────────────────╮ ╭ Build against test ──────────────╮ ╭ Threads kept busy ────────────╮ ╭ Tests not repeated ─────────────╮
- │ Runs             2 │ │ 1m 48s                       │ │ ▲ 2 targets                     │ │ 56% building                     │ │ 8.9 of 32                     │ │ 6h 40m                          │
- │ Errors        ✗2 3 │ │ was 1m 31s before            │ │ fastgate, harbor api            │ │ 40% testing, 4% other            │ │ while a run works             │ │ from 507 passes                 │
- │                    │ ╰──────────────────────────────╯ ╰─────────────────────────────────╯ ╰──────────────────────────────────╯ ╰───────────────────────────────╯ ╰─────────────────────────────────╯
- │▌Speed            4 │ ╭ Tests ───────────────────────────────────────────────────────────────────────────────────────╮ ╭ fastgate · fastgate ──────────────────────────── last ran 14:19 in slot-4 ─╮
- │ Disk             5 │ │ PROJECT      TARGET                                    USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │ │ Against   ▲ 41s slower, 31%                                                │
- │ Analytics        6 │ │▌● fastgate   fastgate                                 2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │ │ Slow runs 4m 10s                                                           │
- │ Improve          7 │ │ ● harbor     api                                      2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Runs      63                                                               │
- │                    │ │ ● harbor     vector                                   1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Saved     2h 05m                                                           │
- │ Remote CI        · │ │ ● harbor     web                                         58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │                                                                            │
- │ Slop guard       · │ │ ● harbor     db-migrations                               49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │ Each day                              the week before ▾                    │
- │                    │ │ ● notebook   rust                                        30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████─              │
- │ Setup         !1 8 │ │ ● lumen      unit                                        12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████─             │
- │ Help             ? │ │ ● docs-site  build                                        8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─            │
+ ╭────────────────────╮  Speed   What is slow, and is it getting slower?
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │ Runs             2 │ ╭ Usual run ───────────────────╮ ╭ Getting slower ─────────────────╮ ╭ Build against test ──────────────╮ ╭ Threads kept busy ────────────╮ ╭ Tests not repeated ─────────────╮
+ │ Errors        ✗2 3 │ │ 1m 48s                       │ │ ▲ 2 targets                     │ │ 56% building                     │ │ 8.9 of 32                     │ │ 6h 40m                          │
+ │                    │ │ was 1m 31s before            │ │ fastgate, harbor api            │ │ 40% testing, 4% other            │ │ while a run works             │ │ from 507 passes                 │
+ │▌Speed            4 │ ╰──────────────────────────────╯ ╰─────────────────────────────────╯ ╰──────────────────────────────────╯ ╰───────────────────────────────╯ ╰─────────────────────────────────╯
+ │ Disk             5 │ ╭ Tests ───────────────────────────────────────────────────────────────────────────────────────╮ ╭ fastgate · fastgate ──────────────────────────── last ran 14:19 in slot-4 ─╮
+ │ Analytics        6 │ │ PROJECT      TARGET                                    USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │ │ Against   ▲ 41s slower, 31%                                                │
+ │ Improve          7 │ │▌● fastgate   fastgate                                 2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │ │ Slow runs 4m 10s                                                           │
+ │                    │ │ ● harbor     api                                      2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Runs      63                                                               │
+ │ Remote CI        · │ │ ● harbor     vector                                   1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Saved     2h 05m                                                           │
+ │ Slop guard       · │ │ ● harbor     web                                         58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │                                                                            │
+ │                    │ │ ● harbor     db-migrations                               49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │ Each day                              the week before ▾                    │
+ │ Setup         !1 8 │ │ ● notebook   rust                                        30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████─              │
+ │ Help             ? │ │ ● lumen      unit                                        12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████─             │
+ │                    │ │ ● docs-site  build                                        8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─            │
  │                    │ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████─        │
  │                    │ ╭ Checks ──────────────────────────────────────────────────────────────────────────────────────╮ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████████─  │
  │                    │ │ ● fastgate   typecheck                                   25s  ▃▃▃▃▃▃▃  ≈        —            │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████████─ │
@@ -148,7 +149,6 @@
  │                    │ │                                                                                              │ │ lint::changed_files_only                           1.9s     1.9s           │
  │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │ See all   fastgate times --slowest 20 -- fastgate                 c copies │
- │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
@@ -177,68 +177,68 @@
 === 30 days, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Speed   What is slow, and is it getting slower?                   since 29 Nov · all projects
- │ Now           ●3 1 │ ╭ Usual run ───────────╮ ╭ Getting slower ──────╮ ╭ Build, test ───╮ ╭ Tests not repeated ────╮
- │ Runs             2 │ │ 1m 34s               │ │ —                    │ │ 56%, 40%       │ │ 10h 40m                │
- │ Errors        ✗2 3 │ │ not counted before   │ │ nothing to compare   │ │ 4% other       │ │ from 808 passes        │
- │                    │ ╰──────────────────────╯ ╰──────────────────────╯ ╰────────────────╯ ╰────────────────────────╯
- │▌Speed            4 │ ╭ Tests ───────────────────────────────────────────╮ ╭ fastgate · fastgate ── last ran 14:19 ─╮
- │ Disk             5 │ │ PROJECT     TARGET         USUAL 7 DAYS  AGAINST │ │ Against   not counted                  │
- │ Analytics        6 │ │▌● fastgate  fastgate      2m 25s ▂▂▂▃▄▄▄ –       │ │ Slow runs 3m 20s                       │
- │ Improve          7 │ │ ● harbor    api           2m 02s ▂▂▂▃▄▄▄ –       │ │ Split     ▓▓▓▓▓████─  ▓ built █ tested │
- │                    │ │ ● harbor    vector        1m 48s ▄▄▃▃▃▃· –       │ │ Runs      121                          │
- │ Remote CI        · │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ –       │ │ Saved     3h 20m                       │
- │ Slop guard       · │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ –       │ │                                        │
- │                    │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ –       │ │ Each week                              │
- │ Setup         !1 8 │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ –       │ │ 15 Nov        —  before fastgate coun… │
- │ Help             ? │ │ ● docs-site build             8s ▃··▃▃▃▃ –       │ │ 22 Nov        —  before fastgate coun… │
+ ╭────────────────────╮  Speed   What is slow, and is it getting slower?                         counting since 29 Nov
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │ Runs             2 │ ╭ Usual run ───────────╮ ╭ Getting slower ──────╮ ╭ Build, test ───╮ ╭ Tests not repeated ────╮
+ │ Errors        ✗2 3 │ │ 1m 34s               │ │ —                    │ │ 56%, 40%       │ │ 10h 40m                │
+ │                    │ │ not counted before   │ │ nothing to compare   │ │ 4% other       │ │ from 808 passes        │
+ │▌Speed            4 │ ╰──────────────────────╯ ╰──────────────────────╯ ╰────────────────╯ ╰────────────────────────╯
+ │ Disk             5 │ ╭ Tests ───────────────────────────────────────────╮ ╭ fastgate · fastgate ── last ran 14:19 ─╮
+ │ Analytics        6 │ │ PROJECT     TARGET         USUAL 7 DAYS  AGAINST │ │ Against   not counted                  │
+ │ Improve          7 │ │▌● fastgate  fastgate      2m 25s ▂▂▂▃▄▄▄ –       │ │ Slow runs 3m 20s                       │
+ │                    │ │ ● harbor    api           2m 02s ▂▂▂▃▄▄▄ –       │ │ Split     ▓▓▓▓▓████─  ▓ built █ tested │
+ │ Remote CI        · │ │ ● harbor    vector        1m 48s ▄▄▃▃▃▃· –       │ │ Runs      121                          │
+ │ Slop guard       · │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ –       │ │ Saved     3h 20m                       │
+ │                    │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ –       │ │                                        │
+ │ Setup         !1 8 │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ –       │ │ Each week                              │
+ │ Help             ? │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ –       │ │ 15 Nov        —  before fastgate coun… │
+ │                    │ │ ● docs-site build             8s ▃··▃▃▃▃ –       │ │ 22 Nov        —  before fastgate coun… │
  │                    │ ╰──────────────────────────────────────────────────╯ │ 29 Nov   2m 11s  ▓▓▓▓▓▓▓▓███████─      │
  │                    │ ╭ Checks ──────────────────────────────────────────╮ │ 6 Dec    2m 52s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
  │                    │ │ ● fastgate  typecheck        25s ▃▃▃▃▃▃▃ –       │ │                                        │
  │                    │ │ ● fastgate  lint             18s ▃▃▃▃▃▃▃ –       │ │ Slowest tests                          │
  │                    │ │ ● harbor    lint              9s ▃▃▃▃▃▃▃ –       │ │ queue::admission::a_full_machine_waits │
  │                    │ │                                                  │ │   usual 14s  newest 14s                │
- │                    │ │                                                  │ │ ladder::the_whole_ladder_is_green      │
- │ MACHINE            │ │                                                  │ │   usual 11s  newest 11s                │
- │ Processor      72% │ │                                                  │ │ store::concurrent::sixteen_writers     │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │   usual 9.9s  newest 9.9s              │
- │ 18.8/23.1/32       │ │                                                  │ │ run::reuse::a_changed_input_runs_fresh │
- │                    │ │                                                  │ │   usual 7.4s  newest 7.4s              │
- │ Memory         65% │ │                                                  │ │ exec::launch::a_cancel_ends_the_tree   │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │   usual 6.6s  newest 6.6s              │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │ store::migrates_from_every_version     │
- │                    │ │                                                  │ │   usual 5.1s  newest 5.1s              │
- │ Writes    212 MB/s │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ See all   fastgate times --slowest 20  │
- │ fastgate slot-3    │ │                                                  │ │           -- fastgate  c copies        │
- │ ○ this project     │ │                                                  │ │                                        │
+ │ MACHINE            │ │                                                  │ │ ladder::the_whole_ladder_is_green      │
+ │ Processor      72% │ │                                                  │ │   usual 11s  newest 11s                │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ store::concurrent::sixteen_writers     │
+ │ 18.8/23.1/32       │ │                                                  │ │   usual 9.9s  newest 9.9s              │
+ │                    │ │                                                  │ │ run::reuse::a_changed_input_runs_fresh │
+ │ Memory         65% │ │                                                  │ │   usual 7.4s  newest 7.4s              │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │ exec::launch::a_cancel_ends_the_tree   │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │   usual 6.6s  newest 6.6s              │
+ │                    │ │                                                  │ │ store::migrates_from_every_version     │
+ │ Writes    212 MB/s │ │                                                  │ │   usual 5.1s  newest 5.1s              │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │ See all   fastgate times --slowest 20  │
+ │ ○ this project     │ │                                                  │ │           -- fastgate  c copies        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                ? explain  q quit
 === a check, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Speed   What is slow, and is it getting slower?                    Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Usual run ──────────╮ ╭ Getting slower ────────╮ ╭ Build, test ───╮ ╭ Tests not repeated ───╮
- │ Runs             2 │ │ 1m 48s              │ │ ▲ 2 targets            │ │ 56%, 40%       │ │ 6h 40m                │
- │ Errors        ✗2 3 │ │ was 1m 31s before   │ │ fastgate, harbor api   │ │ 4% other       │ │ from 507 passes       │
- │                    │ ╰─────────────────────╯ ╰────────────────────────╯ ╰────────────────╯ ╰───────────────────────╯
- │▌Speed            4 │ ╭ Tests ───────────────────────────────────────────╮ ╭ harbor · lint ──────── last ran 14:27 ─╮
- │ Disk             5 │ │ PROJECT     TARGET         USUAL 7 DAYS  AGAINST │ │ Against   about the same               │
- │ Analytics        6 │ │ ● fastgate  fastgate      2m 52s ▅▅▅▆▆▆▆ ▲ 41s   │ │ Slow runs 12s                          │
- │ Improve          7 │ │ ● harbor    api           2m 20s ▃▄▄▅▆▆▆ ▲ 25s   │ │ Runs      27                           │
- │                    │ │ ● harbor    vector        1m 44s ▃▃▃▂▂▂· ▼ 7s    │ │ Saved     0                            │
- │ Remote CI        · │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ ≈       │ │                                        │
- │ Slop guard       · │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ ≈       │ │ Each day             the week before ▾ │
- │                    │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ ≈       │ │ Sun          9s  █████████████████████ │
- │ Setup         !1 8 │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ ≈       │ │ Mon          9s  █████████████████████ │
- │ Help             ? │ │ ● docs-site build             8s ▃··▃▃▃▃ ≈       │ │ Tue          9s  █████████████████████ │
+ ╭────────────────────╮  Speed   What is slow, and is it getting slower?
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │ Runs             2 │ ╭ Usual run ──────────╮ ╭ Getting slower ────────╮ ╭ Build, test ───╮ ╭ Tests not repeated ───╮
+ │ Errors        ✗2 3 │ │ 1m 48s              │ │ ▲ 2 targets            │ │ 56%, 40%       │ │ 6h 40m                │
+ │                    │ │ was 1m 31s before   │ │ fastgate, harbor api   │ │ 4% other       │ │ from 507 passes       │
+ │▌Speed            4 │ ╰─────────────────────╯ ╰────────────────────────╯ ╰────────────────╯ ╰───────────────────────╯
+ │ Disk             5 │ ╭ Tests ───────────────────────────────────────────╮ ╭ harbor · lint ──────── last ran 14:27 ─╮
+ │ Analytics        6 │ │ PROJECT     TARGET         USUAL 7 DAYS  AGAINST │ │ Against   about the same               │
+ │ Improve          7 │ │ ● fastgate  fastgate      2m 52s ▅▅▅▆▆▆▆ ▲ 41s   │ │ Slow runs 12s                          │
+ │                    │ │ ● harbor    api           2m 20s ▃▄▄▅▆▆▆ ▲ 25s   │ │ Runs      27                           │
+ │ Remote CI        · │ │ ● harbor    vector        1m 44s ▃▃▃▂▂▂· ▼ 7s    │ │ Saved     0                            │
+ │ Slop guard       · │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ ≈       │ │                                        │
+ │                    │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ ≈       │ │ Each day             the week before ▾ │
+ │ Setup         !1 8 │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ ≈       │ │ Sun          9s  █████████████████████ │
+ │ Help             ? │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ ≈       │ │ Mon          9s  █████████████████████ │
+ │                    │ │ ● docs-site build             8s ▃··▃▃▃▃ ≈       │ │ Tue          9s  █████████████████████ │
  │                    │ ╰──────────────────────────────────────────────────╯ │ Wed          9s  █████████████████████ │
  │                    │ ╭ Checks ──────────────────────────────────────────╮ │ Thu          9s  █████████████████████ │
  │                    │ │ ● fastgate  typecheck        25s ▃▃▃▃▃▃▃ ≈       │ │ Fri          9s  █████████████████████ │
  │                    │ │ ● fastgate  lint             18s ▃▃▃▃▃▃▃ ≈       │ │ Today        9s  █████████████████████ │
  │                    │ │▌● harbor    lint              9s ▃▃▃▃▃▃▃ ≈       │ │                                        │
- │                    │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ MACHINE            │ │                                                  │ │                                        │
  │ Processor      72% │ │                                                  │ │                                        │
@@ -259,14 +259,14 @@
 === nothing could be read, 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
 
- ╭───────╮  Speed   What is slow, and is it getti…  Last 7 days · all projects
- │ 1 ?   │ ╭ Usual r… ╮ ╭ Getting slow… ╮ ╭ Build, te… ╮ ╭ Tests not repeated ╮
- │ 2     │ │ unknown  │ │ unknown       │ │ unknown    │ │ unknown            │
- │ 3 ?   │ │          │ │               │ │            │ │                    │
- │▌4     │ ╰──────────╯ ╰───────────────╯ ╰────────────╯ ╰────────────────────╯
- │ 5     │ ╭ Checks ──────────────────────────────────────────────────────────╮
- │ 6     │ │ The kept runs are unknown: the store is locked.                  │
- │ 7     │ │                                                                  │
+ ╭───────╮  Speed   What is slow, and is it getting slower?
+ │ 1 ?   │  t  Today  7 days  30 days     p  all projects ▾
+ │ 2     │ ╭ Usual r… ╮ ╭ Getting slow… ╮ ╭ Build, te… ╮ ╭ Tests not repeated ╮
+ │ 3 ?   │ │ unknown  │ │ unknown       │ │ unknown    │ │ unknown            │
+ │▌4     │ │          │ │               │ │            │ │                    │
+ │ 5     │ ╰──────────╯ ╰───────────────╯ ╰────────────╯ ╰────────────────────╯
+ │ 6     │ ╭ Checks ──────────────────────────────────────────────────────────╮
+ │ 7     │ │ The kept runs are unknown: the store is locked.                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
@@ -284,15 +284,15 @@
 === a new machine, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮  Speed   What is slow, and is it getti…  Last 7 days · all projects
- │ 1     │ ╭ Usual run ───╮ ╭ Getting slo… ╮ ╭ Build, t… ╮ ╭ Tests not repea… ╮
- │ 2     │ │ —            │ │ —            │ │ —         │ │ none             │
- │ 3     │ │ needs 3 runs │ │ none before  │ │           │ │                  │
- │▌4     │ ╰──────────────╯ ╰──────────────╯ ╰───────────╯ ╰──────────────────╯
- │ 5     │ ╭ Checks ──────────────────────────────────────────────────────────╮
- │ 6     │ │ No target has run 3 times yet, so there is no usual time to com… │
- │ 7     │ │ `fastgate run` in a project adds a run.                          │
- │ ·     │ │                                                                  │
+ ╭───────╮  Speed   What is slow, and is it getting slower?
+ │ 1     │  t  Today  7 days  30 days     p  all projects ▾
+ │ 2     │ ╭ Usual run ───╮ ╭ Getting slo… ╮ ╭ Build, t… ╮ ╭ Tests not repea… ╮
+ │ 3     │ │ —            │ │ —            │ │ —         │ │ none             │
+ │▌4     │ │ needs 3 runs │ │ none before  │ │           │ │                  │
+ │ 5     │ ╰──────────────╯ ╰──────────────╯ ╰───────────╯ ╰──────────────────╯
+ │ 6     │ ╭ Checks ──────────────────────────────────────────────────────────╮
+ │ 7     │ │ No target has run 3 times yet, so there is no usual time to com… │
+ │ ·     │ │ `fastgate run` in a project adds a run.                          │
  │ ·     │ │                                                                  │
  │ 8 !1  │ │                                                                  │
  │ ?     │ │                                                                  │

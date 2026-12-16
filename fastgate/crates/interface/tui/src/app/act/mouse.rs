@@ -7,6 +7,8 @@ use crate::app::keys::Where;
 use crate::app::mode::{Mode, Step};
 use crate::app::trail::Choice;
 use crate::app::{App, Effect, Notice};
+use crate::model::look::Tab;
+use crate::shell::bars::filter::{self, Chip};
 use crate::shell::layout::{Body, Frame, Piece};
 use crate::shell::menu::{self, Entry};
 use crate::widgets::panel;
@@ -19,6 +21,8 @@ enum Asks {
     Entry(Entry),
     /// The switch that shows only the project the view was opened in.
     ThisProject,
+    /// A chip of the filter line, or of Analytics' tabs.
+    Chip(Chip),
     /// A place among the listed rows.
     Row(usize),
     Wheel {
@@ -41,6 +45,7 @@ impl App {
             }
             Some(Asks::Row(row)) => self.click_row(row),
             Some(Asks::ThisProject) => self.this_project(),
+            Some(Asks::Chip(chip)) => self.chip(chip),
             Some(Asks::Wheel { menu: true, by }) if matches!(self.mode, Mode::Menu) => {
                 self.act(Act::Turn(by))
             }
@@ -85,6 +90,12 @@ impl App {
                 let switch =
                     menu::switch_at(self, frame.menu, named, at).then_some(Asks::ThisProject);
                 switch.or_else(|| menu::entry_at(frame.menu, at.y).map(Asks::Entry))
+            }
+            MouseEventKind::Down(MouseButton::Left) if frame.filter.contains(at) => {
+                filter::chip_at(self, frame.filter, at).map(Asks::Chip)
+            }
+            MouseEventKind::Down(MouseButton::Left) if frame.title.contains(at) => {
+                filter::tab_at(self, frame.title, at).map(Asks::Chip)
             }
             MouseEventKind::Down(MouseButton::Left) => self.row_at(at).map(Asks::Row),
             _ => None,
@@ -135,6 +146,18 @@ impl App {
         Vec::new()
     }
 
+    fn chip(&mut self, chip: Chip) -> Vec<Effect> {
+        match chip {
+            Chip::Days(days) => self.set_days(days),
+            Chip::Project => return self.act(Act::Project),
+            Chip::Tab(tab) => {
+                let by = tab_steps(self.scope.look.tab, tab);
+                return self.act(Act::Tab(by));
+            }
+        }
+        Vec::new()
+    }
+
     /// Only the project the view was opened in, or all again. Outside a project, why not.
     fn this_project(&mut self) -> Vec<Effect> {
         let Some(here) = self.cx().and_then(|cx| cx.facts.here.clone()) else {
@@ -159,4 +182,10 @@ impl App {
         };
         self.act(Act::Move(By::Rows(lines)))
     }
+}
+
+/// How many steps turn the tabs from `from` to `to`.
+fn tab_steps(from: Tab, to: Tab) -> i8 {
+    let at = |t: Tab| Tab::ALL.iter().position(|x| *x == t).unwrap_or(0) as i8;
+    at(to) - at(from)
 }

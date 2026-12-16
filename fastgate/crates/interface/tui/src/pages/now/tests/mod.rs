@@ -103,7 +103,7 @@ fn many_runs_with_long_times_fit_at_every_size() {
 fn a_run_with_no_usual_time_has_no_bar_and_says_so() {
     let doc = with(|q| q.running.iter_mut().for_each(|r| r.usual_ms = None));
     for (width, said) in [(80, "1m 52s, no usual time"), (120, "no usual time yet")] {
-        let screen = Stage::new(doc.clone()).screen(width, 24);
+        let screen = Stage::new(doc.clone()).screen(width, 25);
         let row = line(&screen, "api");
         assert!(row.contains(said), "{screen}");
         assert!(!row.contains('█') && !row.contains('─'), "{screen}");

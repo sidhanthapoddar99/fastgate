@@ -11,6 +11,8 @@ use crate::shell::{lines_at, put};
 use crate::theme::Role;
 use crate::widgets::ends;
 use crate::widgets::panel::{self, Head, SIDES};
+
+pub(crate) mod filter;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -98,9 +100,8 @@ pub(super) fn title(app: &App, buf: &mut Buffer, row: Rect, name: &str) {
     let t = &app.theme;
     let mut left = Line::from(Span::styled(name.to_owned(), t.bold()));
     match app.page {
-        // Where the tabs and the range leave no room for the page's name, the menu says it.
-        Page::Analytics if row.width < 100 => left = Line::from(tabs(app, " ")),
-        Page::Analytics => left.spans.extend(tabs(app, "  ")),
+        // The tabs are the title, and the menu says the page's name.
+        Page::Analytics => left = Line::from(tabs(app)),
         _ => left.push_span(t.span(Role::Dim, format!("   {}", app.page.question()))),
     }
     let right = app.cx().map_or_else(Line::default, |cx| scope(app, &cx));
@@ -114,32 +115,17 @@ pub(super) fn title(app: &App, buf: &mut Buffer, row: Rect, name: &str) {
     );
 }
 
-/// The width of the title row, from the frame of this size.
-fn row_width(app: &App) -> u16 {
-    super::layout::Frame::of(app.size).title.width
+/// The tabs of Analytics as chips, where a click picks one.
+fn tabs(app: &App) -> Vec<Span<'static>> {
+    filter::tab_pieces(app)
+        .into_iter()
+        .map(|(text, style, _)| Span::styled(text, style))
+        .collect()
 }
 
-/// The tabs of Analytics. The open one is underlined as well as bright, so it shows without
-/// colour.
-fn tabs(app: &App, between: &'static str) -> Vec<Span<'static>> {
-    let t = &app.theme;
-    let open = app.scope.look.tab;
-    let mut spans = Vec::new();
-    for tab in crate::model::look::Tab::ALL {
-        spans.push(Span::raw(between));
-        spans.push(match tab == open {
-            true => Span::styled(
-                tab.name(),
-                t.style(Role::Accent)
-                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-            ),
-            false => t.span(Role::Dim, tab.name()),
-        });
-    }
-    spans
-}
-
-/// The range and the project that the page follows, or the folder on Setup.
+/// What the title says at its right: a sort the list has no room to show, how old Now's numbers
+/// are, since when fastgate counts inside the chosen days, or the folder on Setup. The days and
+/// the project themselves are on the filter line under it.
 fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     let t = &app.theme;
     if app.page == Page::Setup {
@@ -150,29 +136,24 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     // A sort by a column the list has no room for is said here, with the same sign as a head.
     if let Some((head, largest)) = app.sorted().filter(|(head, _)| !has_head(app, head)) {
         let sign = if largest { "▾" } else { "▴" };
-        let words = format!("sorted by {}{sign} · ", head.to_lowercase());
-        line.push_span(t.span(Role::Dim, words));
+        line.push_span(t.span(
+            Role::Dim,
+            format!("sorted by {}{sign}", head.to_lowercase()),
+        ));
     }
-    line.push_span(match (app.page, stale(cx)) {
-        (Page::Now, Some(old)) => t.span(Role::Warn, format!("read {} ago", fmt::took(old))),
-        (Page::Now, None) => t.span(Role::Dim, "Right now"),
-        (Page::Improve, _) => t.span(Role::Dim, since(cx, Range::Week)),
-        (Page::RemoteCi | Page::SlopGuard, _) => t.span(Role::Dim, "coming soon"),
-        (Page::Analytics, _) if row_width(app) < 100 => {
-            t.span(Role::Dim, cx.scope.look.days.short())
+    let said = match (app.page, stale(cx)) {
+        (Page::Now, Some(old)) => Some(t.span(Role::Warn, format!("read {} ago", fmt::took(old)))),
+        (Page::Now | Page::Analytics, _) => None,
+        (Page::RemoteCi | Page::SlopGuard, _) => Some(t.span(Role::Dim, "coming soon")),
+        (Page::Improve, _) => since(cx, Range::Week).map(|s| t.span(Role::Dim, s)),
+        _ => since(cx, cx.scope.range).map(|s| t.span(Role::Dim, s)),
+    };
+    if let Some(said) = said {
+        if !line.spans.is_empty() {
+            line.push_span(t.span(Role::Dim, " · "));
         }
-        (Page::Analytics, _) => t.span(Role::Dim, cx.scope.look.days.name()),
-        _ => t.span(Role::Dim, since(cx, cx.scope.range)),
-    });
-    line.push_span(t.span(Role::Dim, " · "));
-    line.push_span(match &cx.scope.project {
-        None => t.span(Role::Dim, "all projects"),
-        // A filter that is on must stand out, because it hides rows.
-        Some(id) => Span::styled(
-            format!("only {}", cx.facts.names.project(id)),
-            t.style(Role::Accent).add_modifier(Modifier::BOLD),
-        ),
-    });
+        line.push_span(said);
+    }
     line
 }
 
@@ -184,9 +165,9 @@ fn has_head(app: &App, head: &str) -> bool {
     })
 }
 
-/// The range by name, or `since 12 Dec` when fastgate began to count inside it. When that is
-/// today, its hour: `since 14:11`.
-fn since(cx: &Cx<'_>, range: Range) -> String {
+/// `counting since 12 Dec` when fastgate began to count inside the range, and `None` when it
+/// counts all of it. When that is today, its hour: `counting since 14:11`.
+fn since(cx: &Cx<'_>, range: Range) -> Option<String> {
     let oldest = cx.commands().ok().and_then(|c| c.oldest_ms);
     let time = &cx.facts.time;
     let began = oldest.filter(|ms| {
@@ -199,7 +180,7 @@ fn since(cx: &Cx<'_>, range: Range) -> String {
     };
     began
         .and_then(told)
-        .map_or_else(|| range.name().to_owned(), |date| format!("since {date}"))
+        .map(|date| format!("counting since {date}"))
 }
 
 /// How old the queue's reading is, when it is older than it should be.

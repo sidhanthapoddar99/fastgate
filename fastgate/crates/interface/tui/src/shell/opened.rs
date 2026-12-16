@@ -29,7 +29,7 @@ pub(crate) struct Plan {
 
 impl Plan {
     pub(crate) fn of(cx: &Cx<'_>, opened: &Opened, size: (u16, u16)) -> Self {
-        let page = Frame::of(size).page;
+        let page = Frame::of(size).unfiltered();
         let none = Rect { height: 0, ..page };
         if opened.pane == Pane::LogOnly {
             return Self {

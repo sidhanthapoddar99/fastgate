@@ -31,27 +31,11 @@ impl Range {
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Today => "Today",
-            Self::Week => "Last 7 days",
-            Self::Month => "Last 30 days",
-        }
-    }
-
     pub(crate) fn before_name(self) -> &'static str {
         match self {
             Self::Today => "the day before",
             Self::Week => "the week before",
             Self::Month => "the 30 days before",
-        }
-    }
-
-    pub(crate) fn next(self) -> Self {
-        match self {
-            Self::Today => Self::Week,
-            Self::Week => Self::Month,
-            Self::Month => Self::Today,
         }
     }
 }

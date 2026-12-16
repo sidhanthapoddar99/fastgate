@@ -130,3 +130,63 @@ fn outside_a_project_the_switch_only_says_why() {
     let said = format!("{:?}", s.app().notice);
     assert!(said.contains("Open fastgate tui in a project"), "{said}");
 }
+
+/// The cell of the chip on the line `row` of the screen whose words are `text`.
+fn chip(s: &mut Stage, row: u16, text: &str) -> (u16, u16) {
+    let screen = s.screen(120, 40);
+    let line = screen.lines().nth(usize::from(row)).expect("the line");
+    let byte = line.find(text).expect("the chip is drawn");
+    let x = line[..byte].chars().count();
+    (u16::try_from(x).expect("on screen"), row)
+}
+
+#[test]
+fn a_click_on_a_days_chip_sets_the_days_on_every_page() {
+    use crate::model::look::Days;
+    use crate::model::totals::Range;
+    let mut s = Stage::new(story());
+    s.press("4");
+    let filter = Frame::of((120, 40)).filter.y;
+    let month = chip(&mut s, filter, "30 days");
+    s.mouse(CLICK, month);
+    assert_eq!(s.app().scope.range, Range::Month);
+    s.press("6");
+    assert_eq!(
+        s.app().scope.look.days,
+        Days::Month,
+        "Analytics shows the same days"
+    );
+    let kept = chip(&mut s, filter, "92 days");
+    s.mouse(CLICK, kept);
+    assert_eq!(s.app().scope.look.days, Days::Kept);
+    assert_eq!(
+        s.app().scope.range,
+        Range::Month,
+        "the other pages keep what they can show"
+    );
+}
+
+#[test]
+fn analytics_tabs_turn_by_click_and_by_tab() {
+    use crate::model::look::Tab;
+    let mut s = Stage::new(story());
+    s.press("6");
+    let title = Frame::of((120, 40)).title.y;
+    let machine = chip(&mut s, title, "Machine");
+    s.mouse(CLICK, machine);
+    assert_eq!(s.app().scope.look.tab, Tab::Machine);
+    s.press("tab");
+    assert_eq!(s.app().scope.look.tab, Tab::Agents);
+    s.press("backtab backtab");
+    assert_eq!(s.app().scope.look.tab, Tab::Runs);
+}
+
+#[test]
+fn a_click_on_the_project_chip_opens_the_list_of_projects() {
+    let mut s = Stage::new(story());
+    s.press("2");
+    let filter = Frame::of((120, 40)).filter.y;
+    let project = chip(&mut s, filter, "all projects");
+    s.mouse(CLICK, project);
+    assert!(matches!(s.app().mode, Mode::Picking(_)));
+}

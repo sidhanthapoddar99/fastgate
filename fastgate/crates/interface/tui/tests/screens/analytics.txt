@@ -1,15 +1,15 @@
 === summary, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮   Summary Runs Machine Agents Activity        7 days · all projects
- │ 1 ●3  │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
- │ 2     │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
- │ 3 ✗2  │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
- │ 4     │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
- │ 5     │ ╭ What stands out ─────────────────────────────────────────────────╮
- │▌6     │ │ Numbers since Sun 29 Nov; the store keeps the newest 92 days     │
- │ 7     │ │ that have runs.                                                  │
- │ ·     │ │ ● Claude Code runs fastgate about every 4m 00s in a session.     │
+ ╭───────╮   Summary  Runs  Machine  Agents  Activity
+ │ 1 ●3  │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ 2     │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
+ │ 3 ✗2  │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
+ │ 4     │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
+ │ 5     │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
+ │▌6     │ ╭ What stands out ─────────────────────────────────────────────────╮
+ │ 7     │ │ Numbers since Sun 29 Nov; the store keeps the newest 92 days     │
+ │ ·     │ │ that have runs.                                                  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ Who runs tests ───────────────────────────────────────── 2 of 5 ─╮
  │ ?     │ │ WHO               RUNS  SHARE               RED                  │
@@ -22,38 +22,38 @@
  │       │ │ Tests run     662,216                                            │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  p project  t range  v tab         ? explain  q quit
+ ↑↓ select  / find  c copy  p project  t range  Tab tab       ? explain  q quit
 === summary, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮   Summary Runs Machine Agents Activity                                   7 days · all projects
- │ Now           ●3 1 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
- │ Runs             2 │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
- │ Errors        ✗2 3 │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
- │                    │ ╰──────────╯ ╰───────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰──────────────────────╯
- │ Speed            4 │ ╭ What stands out ────────────────────────────────────────────────────────────────────────────╮
- │ Disk             5 │ │ Numbers since Sun 29 Nov; the store keeps the newest 92 days that have runs.                │
- │▌Analytics        6 │ │ ● Claude Code runs fastgate about every 4m 00s in a session.                                │
- │ Improve          7 │ │ ● Codex runs everything in 197 of 591 runs, not only what changed.                          │
- │                    │ │ ● Antigravity ran 62 times again with nothing changed.                                      │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Slop guard       · │ ╭ Who runs tests ──────────────────────────────────╮ ╭ Claude Code ───────────── last 7 days ─╮
- │                    │ │ WHO              RUNS SHARE              RED     │ │ Runs          1,013, 49% of all        │
- │ Setup         !1 8 │ │▌● Claude Code   1,013 ━━━━━──────  49%   ✗50     │ │ Red runs      50 of 1013               │
- │ Help             ? │ │ ● Codex           591 ━━━────────  28%   ✗94     │ │ Tests run     662,216                  │
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now           ●3 1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
+ │ Errors        ✗2 3 │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
+ │                    │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
+ │ Speed            4 │ ╰──────────╯ ╰───────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰──────────────────────╯
+ │ Disk             5 │ ╭ What stands out ────────────────────────────────────────────────────────────────────────────╮
+ │▌Analytics        6 │ │ Numbers since Sun 29 Nov; the store keeps the newest 92 days that have runs.                │
+ │ Improve          7 │ │ ● Claude Code runs fastgate about every 4m 00s in a session.                                │
+ │                    │ │ ● Codex runs everything in 197 of 591 runs, not only what changed.                          │
+ │ Remote CI        · │ │ ● Antigravity ran 62 times again with nothing changed.                                      │
+ │ Slop guard       · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Who runs tests ──────────────────────────────────╮ ╭ Claude Code ───────────── last 7 days ─╮
+ │ Setup         !1 8 │ │ WHO              RUNS SHARE              RED     │ │ Runs          1,013, 49% of all        │
+ │ Help             ? │ │▌● Claude Code   1,013 ━━━━━──────  49%   ✗50     │ │ Red runs      50 of 1013               │
+ │                    │ │ ● Codex           591 ━━━────────  28%   ✗94     │ │ Tests run     662,216                  │
  │                    │ │ ● Antigravity     251 ━──────────  12%     0     │ │ Time          32h 56m                  │
  │                    │ │ ● you             122 ━──────────   5%     0     │ │ Processor     129.8 h                  │
  │                    │ │ ● CI               86 ━──────────   4%     0     │ │ Sessions      113, 9.0 runs in each    │
  │                    │ ╰──────────────────────────────────────────────────╯ │ Between runs  usually 4m 00s           │
  │                    │ ╭ Runs a day, by who started it ───────────────────╮ │ Red to green  1.4 runs                 │
  │                    │ │ ┈┈┈┈┈┈┈┈┈┈████┈████┈▄▄▄▄┈┈┈┈┈┈┈┈┈┈┈┈ 384         │ │ Ran all       50 times                 │
- │                    │ │      ████ ████ ████ ████                         │ │ No cache      25 times                 │
- │ MACHINE            │ │      ████ ████ ████ ████ ████                    │ │ Same again    33 times                 │
- │ Processor      72% │ │      ████ ████ ████ ████ ████                    │ │                                        │
- │ ━━━━━━━━━━╸━━╸──── │ │      ████ ████ ████ ████ ████                    │ │ Claude Code runs fastgate about every  │
- │ 18.8/23.1/32       │ │      ████ ████ ████ ████ ████                    │ │ 4m 00s in a session.                   │
- │                    │ │ ┈┈┈┈┈████┈████┈████┈████┈████┈┈┈┈┈┈┈ 192         │ │                                        │
- │ Memory         65% │ │ ▄▄▄▄ ████ ████ ████ ████ ████                    │ │                                        │
+ │ MACHINE            │ │      ████ ████ ████ ████                         │ │ No cache      25 times                 │
+ │ Processor      72% │ │      ████ ████ ████ ████ ████                    │ │ Same again    33 times                 │
+ │ ━━━━━━━━━━╸━━╸──── │ │      ████ ████ ████ ████ ████                    │ │                                        │
+ │ 18.8/23.1/32       │ │      ████ ████ ████ ████ ████                    │ │ Claude Code runs fastgate about every  │
+ │                    │ │      ████ ████ ████ ████ ████                    │ │ 4m 00s in a session.                   │
+ │ Memory         65% │ │ ┈┈┈┈┈████┈████┈████┈████┈████┈┈┈┈┈┈┈ 192         │ │                                        │
  │ ━━━━━━━━━━━╸────── │ │ ████ ████ ████ ████ ████ ████                    │ │                                        │
  │ 18.6/41.3/64.0 GiB │ │ ████ ████ ████ ████ ████ ████                    │ │                                        │
  │                    │ │ ████ ████ ████ ████ ████ ████                    │ │                                        │
@@ -63,32 +63,33 @@
  │ ○ this project     │ │ Sun 6 Dec                        now             │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  t range  v tab                                         ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  p project  t range  Tab tab                                       ? explain  q quit
 === summary, 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Analytics  Summary  Runs  Machine  Agents  Activity                                                        Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
- │ Runs             2 │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
- │ Errors        ✗2 3 │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
- │                    │ ╰────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────────────╯
- │ Speed            4 │ ╭ What stands out ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Disk             5 │ │ Numbers since Sun 29 Nov; the store keeps the newest 92 days that have runs.                                                        │
- │▌Analytics        6 │ │ ● Claude Code runs fastgate about every 4m 00s in a session.                                                                        │
- │ Improve          7 │ │ ● Codex runs everything in 197 of 591 runs, not only what changed.                                                                  │
- │                    │ │ ● Antigravity ran 62 times again with nothing changed.                                                                              │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Slop guard       · │ ╭ Who runs tests ────────────────────────────────────────────────────────╮ ╭ Claude Code ─────────────────────────────── last 7 days ─╮
- │                    │ │ WHO               RUNS  SHARE               RED                        │ │ Runs          1,013, 49% of all                          │
- │ Setup         !1 8 │ │▌● Claude Code    1,013  ━━━━━──────  49%    ✗50                        │ │ Red runs      50 of 1013                                 │
- │ Help             ? │ │ ● Codex            591  ━━━────────  28%    ✗94                        │ │ Tests run     662,216                                    │
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now           ●3 1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
+ │ Errors        ✗2 3 │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
+ │                    │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
+ │ Speed            4 │ ╰────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────────────╯
+ │ Disk             5 │ ╭ What stands out ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │▌Analytics        6 │ │ Numbers since Sun 29 Nov; the store keeps the newest 92 days that have runs.                                                        │
+ │ Improve          7 │ │ ● Claude Code runs fastgate about every 4m 00s in a session.                                                                        │
+ │                    │ │ ● Codex runs everything in 197 of 591 runs, not only what changed.                                                                  │
+ │ Remote CI        · │ │ ● Antigravity ran 62 times again with nothing changed.                                                                              │
+ │ Slop guard       · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Who runs tests ────────────────────────────────────────────────────────╮ ╭ Claude Code ─────────────────────────────── last 7 days ─╮
+ │ Setup         !1 8 │ │ WHO               RUNS  SHARE               RED                        │ │ Runs          1,013, 49% of all                          │
+ │ Help             ? │ │▌● Claude Code    1,013  ━━━━━──────  49%    ✗50                        │ │ Red runs      50 of 1013                                 │
+ │                    │ │ ● Codex            591  ━━━────────  28%    ✗94                        │ │ Tests run     662,216                                    │
  │                    │ │ ● Antigravity      251  ━──────────  12%      0                        │ │ Time          32h 56m                                    │
  │                    │ │ ● you              122  ━──────────   5%      0                        │ │ Processor     129.8 h                                    │
  │                    │ │ ● CI                86  ━──────────   4%      0                        │ │ Sessions      113, 9.0 runs in each                      │
  │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │ Between runs  usually 4m 00s                             │
  │                    │ ╭ Runs a day, by who started it ─────────────────────────────────────────╮ │ Red to green  1.4 runs                                   │
  │                    │ │ ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈███████┈███████┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 384         │ │ Ran all       50 times                                   │
- │                    │ │                 ███████ ███████ ███████                                │ │ No cache      25 times                                   │
+ │                    │ │         ▄▄▄▄▄▄▄ ███████ ███████ ███████                                │ │ No cache      25 times                                   │
  │                    │ │         ███████ ███████ ███████ ███████                                │ │ Same again    33 times                                   │
  │                    │ │         ███████ ███████ ███████ ███████ ▄▄▄▄▄▄▄                        │ │                                                          │
  │                    │ │         ███████ ███████ ███████ ███████ ███████                        │ │ Claude Code runs fastgate about every 4m 00s in a        │
@@ -96,10 +97,9 @@
  │                    │ │         ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
  │                    │ │         ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
  │                    │ │         ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
- │                    │ │         ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
- │ MACHINE            │ │ ┈┈┈┈┈┈┈┈███████┈███████┈███████┈███████┈███████┈┈┈┈┈┈┈┈┈┈┈ 192         │ │                                                          │
- │ Processor      72% │ │         ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
- │ ━━━━━━━━━━╸━━╸──── │ │ ███████ ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
+ │ MACHINE            │ │         ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
+ │ Processor      72% │ │ ┈┈┈┈┈┈┈┈███████┈███████┈███████┈███████┈███████┈┈┈┈┈┈┈┈┈┈┈ 192         │ │                                                          │
+ │ ━━━━━━━━━━╸━━╸──── │ │ ▄▄▄▄▄▄▄ ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
  │ 18.8/23.1/32       │ │ ███████ ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
  │                    │ │ ███████ ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
  │ Memory         65% │ │ ███████ ███████ ███████ ███████ ███████ ███████                        │ │                                                          │
@@ -112,19 +112,19 @@
  │ ○ this project     │ │ Sun 6 Dec                                              now             │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  t range  v tab                                                                                 ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  p project  t range  Tab tab                                                                               ? explain  q quit
 === runs, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮   Summary Runs Machine Agents Activity        7 days · all projects
- │ 1 ●3  │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
- │ 2     │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
- │ 3 ✗2  │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
- │ 4     │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
- │ 5     │ ╭ Runs a day, by who started it ───────────────────────────────────╮
- │▌6     │ │ ┈┈┈┈┈┈┈██████┈██████┈██████┈██████┈▄▄▄▄▄▄┈┈┈┈┈┈┈┈┈┈┈ 384         │
- │ 7     │ │ ██████ ██████ ██████ ██████ ██████ ██████ ▄▄▄▄▄▄       0         │
- │ ·     │ │ Sun 6 Dec                                        now             │
+ ╭───────╮   Summary  Runs  Machine  Agents  Activity
+ │ 1 ●3  │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ 2     │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
+ │ 3 ✗2  │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
+ │ 4     │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
+ │ 5     │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
+ │▌6     │ ╭ Runs a day, by who started it ───────────────────────────────────╮
+ │ 7     │ │ ┈┈┈┈┈┈┈██████┈██████┈██████┈██████┈▄▄▄▄▄▄┈┈┈┈┈┈┈┈┈┈┈ 384         │
+ │ ·     │ │ ██████ ██████ ██████ ██████ ██████ ██████ ▄▄▄▄▄▄       0         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ Each one ─────────────────────────────────────────────── 2 of 7 ─╮
  │ ?     │ │ WHEN                                       RUNS    RED      TIME │
@@ -137,66 +137,67 @@
  │       │ │ Time        2h 34m                                               │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  t range  v tab  m count           ? explain  q quit
+ ↑↓ select  / find  c copy  t range  Tab tab  m count         ? explain  q quit
 === runs, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮   Summary Runs Machine Agents Activity                                   7 days · all projects
- │ Now           ●3 1 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
- │ Runs             2 │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
- │ Errors        ✗2 3 │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
- │                    │ ╰──────────╯ ╰───────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰──────────────────────╯
- │ Speed            4 │ ╭ Runs a day, by who started it ───────── ● Claude Code  ● Codex  ● Antigravity  ● CI  ● you ─╮
- │ Disk             5 │ │ ┈┈┈┈┈┈┈┈┈┈┈▄▄▄▄▄▄▄▄▄▄┈██████████┈██████████┈▄▄▄▄▄▄▄▄▄▄┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 384         │
- │▌Analytics        6 │ │            ██████████ ██████████ ██████████ ██████████ ▄▄▄▄▄▄▄▄▄▄                           │
- │ Improve          7 │ │            ██████████ ██████████ ██████████ ██████████ ██████████                           │
- │                    │ │ ┈┈┈┈┈┈┈┈┈┈┈██████████┈██████████┈██████████┈██████████┈██████████┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 192         │
- │ Remote CI        · │ │ ▄▄▄▄▄▄▄▄▄▄ ██████████ ██████████ ██████████ ██████████ ██████████                           │
- │ Slop guard       · │ │ ██████████ ██████████ ██████████ ██████████ ██████████ ██████████                           │
- │                    │ │ ██████████ ██████████ ██████████ ██████████ ██████████ ██████████ ▄▄▄▄▄▄▄▄▄▄                │
- │ Setup         !1 8 │ │ ██████████ ██████████ ██████████ ██████████ ██████████ ██████████ ██████████      0         │
- │ Help             ? │ │                                                                       ▲                     │
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now           ●3 1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
+ │ Errors        ✗2 3 │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
+ │                    │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
+ │ Speed            4 │ ╰──────────╯ ╰───────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰──────────────────────╯
+ │ Disk             5 │ ╭ Runs a day, by who started it ───────── ● Claude Code  ● Codex  ● Antigravity  ● CI  ● you ─╮
+ │▌Analytics        6 │ │ ┈┈┈┈┈┈┈┈┈┈┈▄▄▄▄▄▄▄▄▄▄┈██████████┈██████████┈▄▄▄▄▄▄▄▄▄▄┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 384         │
+ │ Improve          7 │ │            ██████████ ██████████ ██████████ ██████████ ▄▄▄▄▄▄▄▄▄▄                           │
+ │                    │ │            ██████████ ██████████ ██████████ ██████████ ██████████                           │
+ │ Remote CI        · │ │ ┈┈┈┈┈┈┈┈┈┈┈██████████┈██████████┈██████████┈██████████┈██████████┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 192         │
+ │ Slop guard       · │ │ ▄▄▄▄▄▄▄▄▄▄ ██████████ ██████████ ██████████ ██████████ ██████████                           │
+ │                    │ │ ██████████ ██████████ ██████████ ██████████ ██████████ ██████████                           │
+ │ Setup         !1 8 │ │ ██████████ ██████████ ██████████ ██████████ ██████████ ██████████ ▄▄▄▄▄▄▄▄▄▄                │
+ │ Help             ? │ │ ██████████ ██████████ ██████████ ██████████ ██████████ ██████████ ██████████      0         │
+ │                    │ │                                                                       ▲                     │
  │                    │ │ Sun 6 Dec                                                                   now             │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Each one ────────────────────────────────────────╮ ╭ Sat 12 Dec ────────────────── 82 runs ─╮
  │                    │ │ WHEN                         RUNS   RED     TIME │ │ Runs        82: ✓ 78 ✗ 4               │
  │                    │ │▌Sat 12 Dec                     82    ✗4   2h 34m │ │ Tests run   57,023                     │
  │                    │ │ Fri 11 Dec                    323   ✗24  10h 40m │ │ Time        2h 34m                     │
- │                    │ │ Thu 10 Dec                    364   ✗26  12h 00m │ │ Parts       built 54m, test 1h 32m,    │
- │ MACHINE            │ │ Wed 9 Dec                     381   ✗30  12h 38m │ │             wait 7m                    │
- │ Processor      72% │ │ Tue 8 Dec                     384   ✗29  12h 37m │ │ Processor   10.6 h                     │
- │ ━━━━━━━━━━╸━━╸──── │ │ Mon 7 Dec                     352   ✗19  11h 20m │ │ Saved       20m 40s                    │
- │ 18.8/23.1/32       │ │ Sun 6 Dec                     177   ✗12   5h 41m │ │ Not drawn   CI 11: too small to draw   │
- │                    │ │                                                  │ │             at this height             │
- │ Memory         65% │ │                                                  │ │                                        │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │ Runs by who started them               │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │ ● Claude Code         38  ━━───  46%   │
- │                    │ │                                                  │ │ ● Codex               19  ━────  23%   │
- │ Writes    212 MB/s │ │                                                  │ │ ● Antigravity         14  ━────  17%   │
- │                    │ │                                                  │ │ ● CI                  11  ━────  13%   │
- │ fastgate slot-3    │ │                                                  │ │                                        │
+ │ MACHINE            │ │ Thu 10 Dec                    364   ✗26  12h 00m │ │ Parts       built 54m, test 1h 32m,    │
+ │ Processor      72% │ │ Wed 9 Dec                     381   ✗30  12h 38m │ │             wait 7m                    │
+ │ ━━━━━━━━━━╸━━╸──── │ │ Tue 8 Dec                     384   ✗29  12h 37m │ │ Processor   10.6 h                     │
+ │ 18.8/23.1/32       │ │ Mon 7 Dec                     352   ✗19  11h 20m │ │ Saved       20m 40s                    │
+ │                    │ │ Sun 6 Dec                     177   ✗12   5h 41m │ │ Not drawn   CI 11: too small to draw   │
+ │ Memory         65% │ │                                                  │ │             at this height             │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │ Runs by who started them               │
+ │                    │ │                                                  │ │ ● Claude Code         38  ━━───  46%   │
+ │ Writes    212 MB/s │ │                                                  │ │ ● Codex               19  ━────  23%   │
+ │                    │ │                                                  │ │ ● Antigravity         14  ━────  17%   │
+ │ fastgate slot-3    │ │                                                  │ │ ● CI                  11  ━────  13%   │
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  p project  t range  v tab  m count  b colours                             ? explain  q quit
+ ↑↓ select  / find  c copy  p project  t range  Tab tab  m count  b colours                           ? explain  q quit
 === runs, 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Analytics  Summary  Runs  Machine  Agents  Activity                                                        Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
- │ Runs             2 │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
- │ Errors        ✗2 3 │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
- │                    │ ╰────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────────────╯
- │ Speed            4 │ ╭ Runs a day, by who started it ───────────────────────────────────────────────── ● Claude Code  ● Codex  ● Antigravity  ● CI  ● you ─╮
- │ Disk             5 │ │ ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈████████████████┈████████████████┈▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 384         │
- │▌Analytics        6 │ │                  ████████████████ ████████████████ ████████████████ ████████████████                                                │
- │ Improve          7 │ │                  ████████████████ ████████████████ ████████████████ ████████████████ ████████████████                               │
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now           ●3 1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
+ │ Errors        ✗2 3 │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
+ │                    │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
+ │ Speed            4 │ ╰────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────────────╯
+ │ Disk             5 │ ╭ Runs a day, by who started it ───────────────────────────────────────────────── ● Claude Code  ● Codex  ● Antigravity  ● CI  ● you ─╮
+ │▌Analytics        6 │ │ ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈████████████████┈████████████████┈▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 384         │
+ │ Improve          7 │ │                  ████████████████ ████████████████ ████████████████ ████████████████                                                │
  │                    │ │                  ████████████████ ████████████████ ████████████████ ████████████████ ████████████████                               │
  │ Remote CI        · │ │                  ████████████████ ████████████████ ████████████████ ████████████████ ████████████████                               │
- │ Slop guard       · │ │ ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈████████████████┈████████████████┈████████████████┈████████████████┈████████████████┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 192         │
- │                    │ │ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████                               │
- │ Setup         !1 8 │ │ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████                               │
+ │ Slop guard       · │ │                  ████████████████ ████████████████ ████████████████ ████████████████ ████████████████                               │
+ │                    │ │ ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈████████████████┈████████████████┈████████████████┈████████████████┈████████████████┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 192         │
+ │ Setup         !1 8 │ │ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████                               │
  │ Help             ? │ │ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████                               │
+ │                    │ │ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████                               │
  │                    │ │ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄              │
  │                    │ │ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████              │
  │                    │ │ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████ ████████████████    0         │
@@ -211,32 +212,31 @@
  │                    │ │ Wed 9 Dec                                         381    ✗30   12h 38m │ │ Processor   10.6 h                                       │
  │                    │ │ Tue 8 Dec                                         384    ✗29   12h 37m │ │ Saved       20m 40s                                      │
  │                    │ │ Mon 7 Dec                                         352    ✗19   11h 20m │ │                                                          │
- │                    │ │ Sun 6 Dec                                         177    ✗12    5h 41m │ │ Runs by who started them                                 │
- │ MACHINE            │ │                                                                        │ │ ● Claude Code         38  ━━━━━━━━━━━────────────  46%   │
- │ Processor      72% │ │                                                                        │ │ ● Codex               19  ━━━━━──────────────────  23%   │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ ● Antigravity         14  ━━━━───────────────────  17%   │
- │ 18.8/23.1/32       │ │                                                                        │ │ ● CI                  11  ━━━────────────────────  13%   │
- │                    │ │                                                                        │ │                                                          │
- │ Memory         65% │ │                                                                        │ │ Runs by project                                          │
- │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ ● fastgate            28  ━━━━━━━━───────────────  34%   │
- │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ ● notebook            19  ━━━━━──────────────────  23%   │
- │                    │ │                                                                        │ │ ● harbor              17  ━━━━━──────────────────  20%   │
- │ Writes    212 MB/s │ │                                                                        │ │ ● lumen               15  ━━━━───────────────────  18%   │
- │                    │ │                                                                        │ │ ● docs-site            3  ━──────────────────────   3%   │
- │ fastgate slot-3    │ │                                                                        │ │                                                          │
+ │ MACHINE            │ │ Sun 6 Dec                                         177    ✗12    5h 41m │ │ Runs by who started them                                 │
+ │ Processor      72% │ │                                                                        │ │ ● Claude Code         38  ━━━━━━━━━━━────────────  46%   │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ ● Codex               19  ━━━━━──────────────────  23%   │
+ │ 18.8/23.1/32       │ │                                                                        │ │ ● Antigravity         14  ━━━━───────────────────  17%   │
+ │                    │ │                                                                        │ │ ● CI                  11  ━━━────────────────────  13%   │
+ │ Memory         65% │ │                                                                        │ │                                                          │
+ │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ Runs by project                                          │
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ ● fastgate            28  ━━━━━━━━───────────────  34%   │
+ │                    │ │                                                                        │ │ ● notebook            19  ━━━━━──────────────────  23%   │
+ │ Writes    212 MB/s │ │                                                                        │ │ ● harbor              17  ━━━━━──────────────────  20%   │
+ │                    │ │                                                                        │ │ ● lumen               15  ━━━━───────────────────  18%   │
+ │ fastgate slot-3    │ │                                                                        │ │ ● docs-site            3  ━──────────────────────   3%   │
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  p project  t range  v tab  m count  b colours                                                                     ? explain  q quit
+ ↑↓ select  / find  c copy  p project  t range  Tab tab  m count  b colours                                                                   ? explain  q quit
 === machine, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮   Summary Runs Machine Agents Activity        7 days · all projects
- │ 1 ●3  │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
- │ 2     │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
- │ 3 ✗2  │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
- │ 4     │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
- │ 5     │
+ ╭───────╮   Summary  Runs  Machine  Agents  Activity
+ │ 1 ●3  │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ 2     │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
+ │ 3 ✗2  │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
+ │ 4     │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
+ │ 5     │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
  │▌6     │
  │ 7     │
  │ ·     │
@@ -252,38 +252,38 @@
  │       │ │ Processor     10.6 h                                             │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  p project  t range  v tab         ? explain  q quit
+ ↑↓ select  / find  c copy  p project  t range  Tab tab       ? explain  q quit
 === machine, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮   Summary Runs Machine Agents Activity                                   7 days · all projects
- │ Now           ●3 1 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
- │ Runs             2 │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
- │ Errors        ✗2 3 │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
- │                    │ ╰──────────╯ ╰───────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰──────────────────────╯
- │ Speed            4 │ ╭ The machine, each day ────────────────── █ used  █ reserved, not used  ! waited for memory ─╮
- │ Disk             5 │ │ Threads     ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 4           │
- │▌Analytics        6 │ │ of 32       ┈┈┈┈┈┈┈┈┈▄▄▄▄▄▄▄▄▄▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▅▅▅▅▅▅▅▅▅▃▃▃▃▃▃▃▃▃┈┈┈┈┈┈┈┈┈┈┈┈┈ 2           │
- │ Improve          7 │ │             ▆▆▆▆▆▆▆▆▆█████████████████████████████████████████████▃▃▃▃▃▃▃▃▃     0           │
- │                    │ │                                                                                             │
- │ Remote CI        · │ │ Memory      ███████████████████████████████████████████████████████████████┈┈┈┈ 16.0 GiB    │
- │ Slop guard       · │ │ of 64.0 GiB ▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃┈┈┈┈  8.0 GiB    │
- │                    │ │             ███████████████████████████████████████████████████████████████            0    │
- │ Setup         !1 8 │ │             !        !        !        !        !        !        ▲                         │
- │ Help             ? │ │             Sun 6 Dec                                                       now             │
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now           ●3 1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
+ │ Errors        ✗2 3 │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
+ │                    │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
+ │ Speed            4 │ ╰──────────╯ ╰───────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰──────────────────────╯
+ │ Disk             5 │ ╭ The machine, each day ────────────────── █ used  █ reserved, not used  ! waited for memory ─╮
+ │▌Analytics        6 │ │ Threads     ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 4           │
+ │ Improve          7 │ │ of 32       ┈┈┈┈┈┈┈┈┈▄▄▄▄▄▄▄▄▄▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▅▅▅▅▅▅▅▅▅▃▃▃▃▃▃▃▃▃┈┈┈┈┈┈┈┈┈┈┈┈┈ 2           │
+ │                    │ │             ▆▆▆▆▆▆▆▆▆█████████████████████████████████████████████▃▃▃▃▃▃▃▃▃     0           │
+ │ Remote CI        · │ │                                                                                             │
+ │ Slop guard       · │ │ Memory      ███████████████████████████████████████████████████████████████┈┈┈┈ 16.0 GiB    │
+ │                    │ │ of 64.0 GiB ▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃┈┈┈┈  8.0 GiB    │
+ │ Setup         !1 8 │ │             ███████████████████████████████████████████████████████████████            0    │
+ │ Help             ? │ │             !        !        !        !        !        !        ▲                         │
+ │                    │ │             Sun 6 Dec                                                       now             │
  │                    │ │                                                                                             │
  │                    │ │                                                                                             │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Each one ────────────────────────────────────────╮ ╭ Sat 12 Dec ────────────────── 82 runs ─╮
  │                    │ │ WHEN               THREADS  USED AT MOST  WAITED │ │ Threads busy  0.4 of 32 on average     │
  │                    │ │▌Sat 12 Dec             0.4       7.0 GiB     ! 4 │ │ While running 4.1                      │
- │                    │ │ Fri 11 Dec             1.9       7.0 GiB    ! 14 │ │ Processor     10.6 h                   │
- │ MACHINE            │ │ Thu 10 Dec             2.2       7.0 GiB    ! 12 │ │ Reserved      at most 16.0 GiB         │
- │ Processor      72% │ │ Wed 9 Dec              2.3       7.0 GiB    ! 11 │ │ Used          at most 7.0 GiB          │
- │ ━━━━━━━━━━╸━━╸──── │ │ Tue 8 Dec              2.3       7.0 GiB    ! 13 │ │ Waited        4 runs for memory        │
- │ 18.8/23.1/32       │ │ Mon 7 Dec              2.0       7.0 GiB    ! 15 │ │                                        │
- │                    │ │ Sun 6 Dec              1.0       7.0 GiB     ! 6 │ │ Short: 4 runs waited for memory.       │
- │ Memory         65% │ │                                                  │ │                                        │
+ │ MACHINE            │ │ Fri 11 Dec             1.9       7.0 GiB    ! 14 │ │ Processor     10.6 h                   │
+ │ Processor      72% │ │ Thu 10 Dec             2.2       7.0 GiB    ! 12 │ │ Reserved      at most 16.0 GiB         │
+ │ ━━━━━━━━━━╸━━╸──── │ │ Wed 9 Dec              2.3       7.0 GiB    ! 11 │ │ Used          at most 7.0 GiB          │
+ │ 18.8/23.1/32       │ │ Tue 8 Dec              2.3       7.0 GiB    ! 13 │ │ Waited        4 runs for memory        │
+ │                    │ │ Mon 7 Dec              2.0       7.0 GiB    ! 15 │ │                                        │
+ │ Memory         65% │ │ Sun 6 Dec              1.0       7.0 GiB     ! 6 │ │ Short: 4 runs waited for memory.       │
  │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
  │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
@@ -293,25 +293,26 @@
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  p project  t range  v tab                                                 ? explain  q quit
+ ↑↓ select  / find  c copy  p project  t range  Tab tab                                               ? explain  q quit
 === machine, 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Analytics  Summary  Runs  Machine  Agents  Activity                                                        Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
- │ Runs             2 │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
- │ Errors        ✗2 3 │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
- │                    │ ╰────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────────────╯
- │ Speed            4 │ ╭ The machine, each day ────────────────────────────────────────────────────────── █ used  █ reserved, not used  ! waited for memory ─╮
- │ Disk             5 │ │ Threads     ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 4           │
- │▌Analytics        6 │ │ of 32       ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 2           │
- │ Improve          7 │ │                            ████████████████████████████████████████████████████████████▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇                              │
- │                    │ │             ██████████████████████████████████████████████████████████████████████████████████████████▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄   0           │
- │ Remote CI        · │ │                                                                                                                                     │
- │ Slop guard       · │ │ Memory      █████████████████████████████████████████████████████████████████████████████████████████████████████████┈┈ 16.0 GiB    │
- │                    │ │ of 64.0 GiB █████████████████████████████████████████████████████████████████████████████████████████████████████████┈┈  8.0 GiB    │
- │ Setup         !1 8 │ │             ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆               │
- │ Help             ? │ │             █████████████████████████████████████████████████████████████████████████████████████████████████████████          0    │
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now           ●3 1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
+ │ Errors        ✗2 3 │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
+ │                    │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
+ │ Speed            4 │ ╰────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────────────╯
+ │ Disk             5 │ ╭ The machine, each day ────────────────────────────────────────────────────────── █ used  █ reserved, not used  ! waited for memory ─╮
+ │▌Analytics        6 │ │ Threads     ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 4           │
+ │ Improve          7 │ │ of 32       ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 2           │
+ │                    │ │                            ████████████████████████████████████████████████████████████▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇                              │
+ │ Remote CI        · │ │             ██████████████████████████████████████████████████████████████████████████████████████████▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄   0           │
+ │ Slop guard       · │ │                                                                                                                                     │
+ │                    │ │ Memory      █████████████████████████████████████████████████████████████████████████████████████████████████████████┈┈ 16.0 GiB    │
+ │ Setup         !1 8 │ │ of 64.0 GiB █████████████████████████████████████████████████████████████████████████████████████████████████████████┈┈  8.0 GiB    │
+ │ Help             ? │ │             ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆               │
+ │                    │ │             █████████████████████████████████████████████████████████████████████████████████████████████████████████          0    │
  │                    │ │             !              !              !              !              !              !              ▲                             │
  │                    │ │             Sun 6 Dec                                                                                               now             │
  │                    │ │                                                                                                                                     │
@@ -326,7 +327,6 @@
  │                    │ │ Tue 8 Dec                                  2.3        7.0 GiB     ! 13 │ │ Waited        4 runs for memory                          │
  │                    │ │ Mon 7 Dec                                  2.0        7.0 GiB     ! 15 │ │                                                          │
  │                    │ │ Sun 6 Dec                                  1.0        7.0 GiB      ! 6 │ │ Short: 4 runs waited for memory.                         │
- │                    │ │                                                                        │ │                                                          │
  │ MACHINE            │ │                                                                        │ │                                                          │
  │ Processor      72% │ │                                                                        │ │                                                          │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
@@ -342,19 +342,19 @@
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  p project  t range  v tab                                                                                         ? explain  q quit
+ ↑↓ select  / find  c copy  p project  t range  Tab tab                                                                                       ? explain  q quit
 === agents, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮   Summary Runs Machine Agents Activity        7 days · all projects
- │ 1 ●3  │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
- │ 2     │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
- │ 3 ✗2  │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
- │ 4     │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
- │ 5     │ ╭ Runs a day by each, on its own scale ────────────────────────────╮
- │▌6     │ │ ● Claude Code ▃▃▃▃ ▇▇▇▇ ▇▇▇▇ ▇▇▇▇ ▆▆▆▆ ▆▆▆▆ ▂▂▂▂        most 202 │
- │ 7     │ │               Sun 6 Dec                          now             │
- │ ·     │ │                                                                  │
+ ╭───────╮   Summary  Runs  Machine  Agents  Activity
+ │ 1 ●3  │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ 2     │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
+ │ 3 ✗2  │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
+ │ 4     │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
+ │ 5     │ ╰─────────╯ ╰──────────────╯ ╰───────────────╯ ╰───────────────────╯
+ │▌6     │ ╭ Runs a day by each, on its own scale ────────────────────────────╮
+ │ 7     │ │ ● Claude Code ▃▃▃▃ ▇▇▇▇ ▇▇▇▇ ▇▇▇▇ ▆▆▆▆ ▆▆▆▆ ▂▂▂▂        most 202 │
+ │ ·     │ │               Sun 6 Dec                          now             │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ Each one ─────────────────────────────────────────────── 2 of 5 ─╮
  │ ?     │ │ WHO               RUNS    RED   TO GREEN                         │
@@ -367,39 +367,39 @@
  │       │ │ Between runs  ━━━━━━──────────────────  4m 00s                   │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  t range  v tab  m count           ? explain  q quit
+ ↑↓ select  / find  c copy  t range  Tab tab  m count         ? explain  q quit
 === agents, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮   Summary Runs Machine Agents Activity                                   7 days · all projects
- │ Now           ●3 1 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
- │ Runs             2 │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
- │ Errors        ✗2 3 │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
- │                    │ ╰──────────╯ ╰───────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰──────────────────────╯
- │ Speed            4 │ ╭ Runs a day by each, on its own scale ───────────────────────────────────────────────────────╮
- │ Disk             5 │ │ ● Claude Code ▃▃▃▃▃▃▃▃ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆ ▆▆▆▆▆▆▆▆ ▂▂▂▂▂▂▂▂       most 202 │
- │▌Analytics        6 │ │                                                                                             │
- │ Improve          7 │ │ ● Codex       ▄▄▄▄▄▄▄▄ ▆▆▆▆▆▆▆▆ ▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆ ▂▂▂▂▂▂▂▂       most 117 │
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now           ●3 1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
+ │ Errors        ✗2 3 │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
+ │                    │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
+ │ Speed            4 │ ╰──────────╯ ╰───────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰──────────────────────╯
+ │ Disk             5 │ ╭ Runs a day by each, on its own scale ───────────────────────────────────────────────────────╮
+ │▌Analytics        6 │ │ ● Claude Code ▃▃▃▃▃▃▃▃ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆ ▆▆▆▆▆▆▆▆ ▂▂▂▂▂▂▂▂       most 202 │
+ │ Improve          7 │ │                                                                                             │
+ │                    │ │ ● Codex       ▄▄▄▄▄▄▄▄ ▆▆▆▆▆▆▆▆ ▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆ ▂▂▂▂▂▂▂▂       most 117 │
+ │ Remote CI        · │ │                                                                                             │
+ │ Slop guard       · │ │ ● Antigravity ▅▅▅▅▅▅▅▅ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▃▃▃▃▃▃▃▃        most 44 │
  │                    │ │                                                                                             │
- │ Remote CI        · │ │ ● Antigravity ▅▅▅▅▅▅▅▅ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇ ▃▃▃▃▃▃▃▃        most 44 │
- │ Slop guard       · │ │                                                                                             │
- │                    │ │ ● you                  ▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇ ▅▅▅▅▅▅▅▅ ▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆                 most 29 │
- │ Setup         !1 8 │ │                                                                                             │
- │ Help             ? │ │ ● CI          ▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇ ▅▅▅▅▅▅▅▅ ▆▆▆▆▆▆▆▆ ▅▅▅▅▅▅▅▅ ▅▅▅▅▅▅▅▅        most 16 │
+ │ Setup         !1 8 │ │ ● you                  ▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇ ▅▅▅▅▅▅▅▅ ▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆                 most 29 │
+ │ Help             ? │ │                                                                                             │
+ │                    │ │ ● CI          ▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇ ▅▅▅▅▅▅▅▅ ▆▆▆▆▆▆▆▆ ▅▅▅▅▅▅▅▅ ▅▅▅▅▅▅▅▅        most 16 │
  │                    │ │               Sun 6 Dec                                                     now             │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Each one ────────────────────────────────────────╮ ╭ Claude Code ───────────── last 7 days ─╮
  │                    │ │ WHO              RUNS   RED  TO GREEN            │ │ Runs          ━━━━━━  1,013            │
  │                    │ │▌● Claude Code   1,013    4%       1.4            │ │ A session     ━━━━━━  8.9 runs         │
  │                    │ │ ● Codex           591   15%       2.6            │ │ Between runs  ━━────  4m 00s           │
- │                    │ │ ● Antigravity     251    0%         —            │ │ Red           ━─────  50 of 1,013      │
- │ MACHINE            │ │ ● you             122    0%         —            │ │ Red to green  ━━━───  1.4 runs         │
- │ Processor      72% │ │ ● CI               86    0%         —            │ │                                        │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ Claude Code runs fastgate about every  │
- │ 18.8/23.1/32       │ │                                                  │ │ 4m 00s in a session.                   │
- │                    │ │                                                  │ │ Each bar is against the most of any    │
- │ Memory         65% │ │                                                  │ │ starter.                               │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
+ │ MACHINE            │ │ ● Antigravity     251    0%         —            │ │ Red           ━─────  50 of 1,013      │
+ │ Processor      72% │ │ ● you             122    0%         —            │ │ Red to green  ━━━───  1.4 runs         │
+ │ ━━━━━━━━━━╸━━╸──── │ │ ● CI               86    0%         —            │ │                                        │
+ │ 18.8/23.1/32       │ │                                                  │ │ Claude Code runs fastgate about every  │
+ │                    │ │                                                  │ │ 4m 00s in a session.                   │
+ │ Memory         65% │ │                                                  │ │ Each bar is against the most of any    │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │ starter.                               │
  │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
@@ -408,25 +408,26 @@
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  t range  v tab  m count                                ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  p project  t range  Tab tab  m count                              ? explain  q quit
 === agents, 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Analytics  Summary  Runs  Machine  Agents  Activity                                                        Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
- │ Runs             2 │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
- │ Errors        ✗2 3 │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
- │                    │ ╰────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────────────╯
- │ Speed            4 │ ╭ Runs a day by each, on its own scale ───────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Disk             5 │ │ ● Claude Code ▃▃▃▃▃▃▃▃▃▃▃▃▃▃ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▂▂▂▂▂▂▂▂▂▂▂▂▂▂     most 202 │
- │▌Analytics        6 │ │                                                                                                                                     │
- │ Improve          7 │ │ ● Codex       ▄▄▄▄▄▄▄▄▄▄▄▄▄▄ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▂▂▂▂▂▂▂▂▂▂▂▂▂▂     most 117 │
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now           ●3 1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
+ │ Errors        ✗2 3 │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
+ │                    │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
+ │ Speed            4 │ ╰────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────────────╯
+ │ Disk             5 │ ╭ Runs a day by each, on its own scale ───────────────────────────────────────────────────────────────────────────────────────────────╮
+ │▌Analytics        6 │ │ ● Claude Code ▃▃▃▃▃▃▃▃▃▃▃▃▃▃ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▂▂▂▂▂▂▂▂▂▂▂▂▂▂     most 202 │
+ │ Improve          7 │ │                                                                                                                                     │
+ │                    │ │ ● Codex       ▄▄▄▄▄▄▄▄▄▄▄▄▄▄ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▂▂▂▂▂▂▂▂▂▂▂▂▂▂     most 117 │
+ │ Remote CI        · │ │                                                                                                                                     │
+ │ Slop guard       · │ │ ● Antigravity ▅▅▅▅▅▅▅▅▅▅▅▅▅▅ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▃▃▃▃▃▃▃▃▃▃▃▃▃▃      most 44 │
  │                    │ │                                                                                                                                     │
- │ Remote CI        · │ │ ● Antigravity ▅▅▅▅▅▅▅▅▅▅▅▅▅▅ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▃▃▃▃▃▃▃▃▃▃▃▃▃▃      most 44 │
- │ Slop guard       · │ │                                                                                                                                     │
- │                    │ │ ● you                        ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▅▅▅▅▅▅▅▅▅▅▅▅▅▅ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆                     most 29 │
- │ Setup         !1 8 │ │                                                                                                                                     │
- │ Help             ? │ │ ● CI          ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▅▅▅▅▅▅▅▅▅▅▅▅▅▅ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▅▅▅▅▅▅▅▅▅▅▅▅▅▅ ▅▅▅▅▅▅▅▅▅▅▅▅▅▅      most 16 │
+ │ Setup         !1 8 │ │ ● you                        ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▅▅▅▅▅▅▅▅▅▅▅▅▅▅ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆                     most 29 │
+ │ Help             ? │ │                                                                                                                                     │
+ │                    │ │ ● CI          ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▅▅▅▅▅▅▅▅▅▅▅▅▅▅ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆ ▅▅▅▅▅▅▅▅▅▅▅▅▅▅ ▅▅▅▅▅▅▅▅▅▅▅▅▅▅      most 16 │
  │                    │ │               Sun 6 Dec                                                                                             now             │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Each one ──────────────────────────────────────────────────────────────╮ ╭ Claude Code ─────────────────────────────── last 7 days ─╮
@@ -441,7 +442,6 @@
  │                    │ │                                                                        │ │ Each bar is against the most of any starter.             │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
  │ MACHINE            │ │                                                                        │ │                                                          │
  │ Processor      72% │ │                                                                        │ │                                                          │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
@@ -457,35 +457,35 @@
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  t range  v tab  m count                                                                        ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  p project  t range  Tab tab  m count                                                                      ? explain  q quit
 === activity over 30 days, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮   Summary Runs Machine Agents Activity                                  92 days · all projects
- │ Now           ●3 1 │ ╭ Runs ──────────╮ ╭ Tests run ─────╮ ╭ Time spent ────╮ ╭ Threads busy ─╮ ╭ Saved by reuse ──╮
- │ Runs             2 │ │ 4,105          │ │ 2,697,551      │ │ 133h 36m       │ │ 4.4 of 32     │ │ 16h 44m          │
- │ Errors        ✗2 3 │ │ no days before │ │ no days before │ │ no days before │ │ 582.4 h       │ │ 1,507 passes     │
- │                    │ ╰────────────────╯ ╰────────────────╯ ╰────────────────╯ ╰───────────────╯ ╰──────────────────╯
- │ Speed            4 │ ╭ Runs each day, and by hour in the last 7 days ─────────────── less ░▒▓█ more  · no numbers ─╮
- │ Disk             5 │ │      days by week                    0           6           12          18                 │
- │▌Analytics        6 │ │ Mon    ······················████        ░░          ▓▓██▒▒▒▒▓▓▓▓▒▒▒▒▓▓▓▓▒▒▓▓██░░▒▒         │
- │ Improve          7 │ │ Tue    ······················████        ░░          ▒▒▓▓██▓▓▓▓▓▓▓▓▒▒▓▓▓▓██░░▒▒▒▒▓▓         │
- │                    │ │ Wed    ······················████        ░░          ▓▓▓▓▓▓▓▓▓▓▒▒▓▓▓▓▓▓▓▓▓▓▓▓░░██▓▓         │
- │ Remote CI        · │ │ Thu    ······················████                    ▒▒▒▒▒▒▒▒██▓▓▓▓▓▓▒▒▓▓▓▓▒▒▒▒▓▓▓▓         │
- │ Slop guard       · │ │ Fri    ······················████        ░░          ▓▓▒▒▒▒▒▒▓▓▓▓▒▒▒▒██▓▓▒▒░░██▒▒▒▒         │
- │                    │ │ Sat  ························▒▒░░        ░░          ▒▒░░░░  ▓▓  ▒▒                         │
- │ Setup         !1 8 │ │ Sun  ······················▒▒▒▒          ░░          ▓▓░░▒▒  ▒▒  ▒▒░░▒▒  ▒▒  ▒▒  ▒▒         │
- │ Help             ? │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now           ●3 1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Runs ──────────╮ ╭ Tests run ─────╮ ╭ Time spent ────╮ ╭ Threads busy ─╮ ╭ Saved by reuse ──╮
+ │ Errors        ✗2 3 │ │ 4,105          │ │ 2,697,551      │ │ 133h 36m       │ │ 4.4 of 32     │ │ 16h 44m          │
+ │                    │ │ no days before │ │ no days before │ │ no days before │ │ 582.4 h       │ │ 1,507 passes     │
+ │ Speed            4 │ ╰────────────────╯ ╰────────────────╯ ╰────────────────╯ ╰───────────────╯ ╰──────────────────╯
+ │ Disk             5 │ ╭ Runs each day, and by hour in the last 7 days ─────────────── less ░▒▓█ more  · no numbers ─╮
+ │▌Analytics        6 │ │      days by week                    0           6           12          18                 │
+ │ Improve          7 │ │ Mon    ······················████        ░░          ▓▓██▒▒▒▒▓▓▓▓▒▒▒▒▓▓▓▓▒▒▓▓██░░▒▒         │
+ │                    │ │ Tue    ······················████        ░░          ▒▒▓▓██▓▓▓▓▓▓▓▓▒▒▓▓▓▓██░░▒▒▒▒▓▓         │
+ │ Remote CI        · │ │ Wed    ······················████        ░░          ▓▓▓▓▓▓▓▓▓▓▒▒▓▓▓▓▓▓▓▓▓▓▓▓░░██▓▓         │
+ │ Slop guard       · │ │ Thu    ······················████                    ▒▒▒▒▒▒▒▒██▓▓▓▓▓▓▒▒▓▓▓▓▒▒▒▒▓▓▓▓         │
+ │                    │ │ Fri    ······················████        ░░          ▓▓▒▒▒▒▒▒▓▓▓▓▒▒▒▒██▓▓▒▒░░██▒▒▒▒         │
+ │ Setup         !1 8 │ │ Sat  ························▒▒░░        ░░          ▒▒░░░░  ▓▓  ▒▒                         │
+ │ Help             ? │ │ Sun  ······················▒▒▒▒          ░░          ▓▓░░▒▒  ▒▒  ▒▒░░▒▒  ▒▒  ▒▒  ▒▒         │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Each weekday ────────────────────────────────────╮ ╭ Mondays ──────────────── last 92 days ─╮
  │                    │ │ DAY           IN VIEW  BUSIEST HOUR  LAST 7 DAYS │ │ In view      652                       │
  │                    │ │▌Mondays           652         20:00          352 │ │ Red runs     40 of 652                 │
  │                    │ │ Tuesdays          732         10:00          384 │ │ Last 7 days  352                       │
  │                    │ │ Wednesdays        750         21:00          381 │ │ Busiest hour 20:00 to 21:00, 37        │
  │                    │ │ Thursdays         723         12:00          364 │ │                                        │
- │                    │ │ Fridays           631         20:00          323 │ │                                        │
- │ MACHINE            │ │ Saturdays         266         12:00           82 │ │                                        │
- │ Processor      72% │ │ Sundays           351         08:00          177 │ │                                        │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
+ │ MACHINE            │ │ Fridays           631         20:00          323 │ │                                        │
+ │ Processor      72% │ │ Saturdays         266         12:00           82 │ │                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │ Sundays           351         08:00          177 │ │                                        │
  │ 18.8/23.1/32       │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Memory         65% │ │                                                  │ │                                        │
@@ -498,60 +498,60 @@
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  p project  t range  v tab  m count                                        ? explain  q quit
+ ↑↓ select  / find  c copy  p project  t range  Tab tab  m count                                      ? explain  q quit
 === the first day, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮   Summary Runs Machine Agents Activity                                   7 days · all projects
- │ Now           ●3 1 │ ╭ Runs ──────────╮ ╭ Tests run ─────╮ ╭ Time spent ────╮ ╭ Threads busy ─╮ ╭ Saved by reuse ──╮
- │ Runs             2 │ │ 82             │ │ 57,023         │ │ 2h 34m         │ │ 4.1 of 32     │ │ 20m 40s          │
- │ Errors        ✗2 3 │ │ no days before │ │ no days before │ │ no days before │ │ 10.6 h        │ │ 31 passes        │
- │                    │ ╰────────────────╯ ╰────────────────╯ ╰────────────────╯ ╰───────────────╯ ╰──────────────────╯
- │ Speed            4 │ ╭ Runs a day, by who started it ──────────────── ● Claude Code  ● Codex  ● Antigravity  ● CI ─╮
- │ Disk             5 │ │ ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈██████████┈┈┈ 82          │
- │▌Analytics        6 │ │                                                                   ██████████                │
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now           ●3 1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Runs ──────────╮ ╭ Tests run ─────╮ ╭ Time spent ────╮ ╭ Threads busy ─╮ ╭ Saved by reuse ──╮
+ │ Errors        ✗2 3 │ │ 82             │ │ 57,023         │ │ 2h 34m         │ │ 4.1 of 32     │ │ 20m 40s          │
+ │                    │ │ no days before │ │ no days before │ │ no days before │ │ 10.6 h        │ │ 31 passes        │
+ │ Speed            4 │ ╰────────────────╯ ╰────────────────╯ ╰────────────────╯ ╰───────────────╯ ╰──────────────────╯
+ │ Disk             5 │ ╭ Runs a day, by who started it ──────────────── ● Claude Code  ● Codex  ● Antigravity  ● CI ─╮
+ │▌Analytics        6 │ │ ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈██████████┈┈┈ 82          │
  │ Improve          7 │ │                                                                   ██████████                │
- │                    │ │ ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈██████████┈┈┈ 41          │
- │ Remote CI        · │ │                                                                   ██████████                │
+ │                    │ │                                                                   ██████████                │
+ │ Remote CI        · │ │ ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈██████████┈┈┈ 41          │
  │ Slop guard       · │ │                                                                   ██████████                │
  │                    │ │                                                                   ██████████                │
- │ Setup         !1 8 │ │ ·········· ·········· ·········· ·········· ·········· ·········· ██████████     0          │
- │ Help             ? │ │                                                                       ▲                     │
+ │ Setup         !1 8 │ │                                                                   ██████████                │
+ │ Help             ? │ │ ·········· ·········· ·········· ·········· ·········· ·········· ██████████     0          │
+ │                    │ │                                                                       ▲                     │
  │                    │ │ Sun 6 Dec                                                                   now             │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Each one ────────────────────────────────────────╮ ╭ Sat 12 Dec ────────────────── 82 runs ─╮
  │                    │ │ WHEN                         RUNS   RED     TIME │ │ Runs        82: ✓ 78 ✗ 4               │
  │                    │ │▌Sat 12 Dec                     82    ✗4   2h 34m │ │ Tests run   57,023                     │
  │                    │ │ Fri 11 Dec                      ·     ·        · │ │ Time        2h 34m                     │
- │                    │ │ Thu 10 Dec                      ·     ·        · │ │ Parts       built 54m, test 1h 32m,    │
- │ MACHINE            │ │ Wed 9 Dec                       ·     ·        · │ │             wait 7m                    │
- │ Processor      72% │ │ Tue 8 Dec                       ·     ·        · │ │ Processor   10.6 h                     │
- │ ━━━━━━━━━━╸━━╸──── │ │ Mon 7 Dec                       ·     ·        · │ │ Saved       20m 40s                    │
- │ 18.8/23.1/32       │ │ Sun 6 Dec                       ·     ·        · │ │                                        │
- │                    │ │                                                  │ │ Runs by who started them               │
- │ Memory         65% │ │                                                  │ │ ● Claude Code         38  ━━───  46%   │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │ ● Codex               19  ━────  23%   │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │ ● Antigravity         14  ━────  17%   │
- │                    │ │                                                  │ │ ● CI                  11  ━────  13%   │
- │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │ MACHINE            │ │ Thu 10 Dec                      ·     ·        · │ │ Parts       built 54m, test 1h 32m,    │
+ │ Processor      72% │ │ Wed 9 Dec                       ·     ·        · │ │             wait 7m                    │
+ │ ━━━━━━━━━━╸━━╸──── │ │ Tue 8 Dec                       ·     ·        · │ │ Processor   10.6 h                     │
+ │ 18.8/23.1/32       │ │ Mon 7 Dec                       ·     ·        · │ │ Saved       20m 40s                    │
+ │                    │ │ Sun 6 Dec                       ·     ·        · │ │                                        │
+ │ Memory         65% │ │                                                  │ │ Runs by who started them               │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │ ● Claude Code         38  ━━───  46%   │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │ ● Codex               19  ━────  23%   │
+ │                    │ │                                                  │ │ ● Antigravity         14  ━────  17%   │
+ │ Writes    212 MB/s │ │                                                  │ │ ● CI                  11  ━────  13%   │
  │                    │ │                                                  │ │                                        │
  │ fastgate slot-3    │ │                                                  │ │                                        │
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  p project  t range  v tab  m count  b colours                             ? explain  q quit
+ ↑↓ select  / find  c copy  p project  t range  Tab tab  m count  b colours                           ? explain  q quit
 === the first day, summary, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮   Summary Runs Machine Agents Activity        7 days · all projects
- │ 1 ●3  │ ╭ Runs ───────╮ ╭ Tests run ──╮ ╭ Time spent ─╮ ╭ Threads busy ────╮
- │ 2     │ │ 82          │ │ 57,023      │ │ 2h 34m      │ │ 4.1 of 32        │
- │ 3 ✗2  │ │ none before │ │ none before │ │ none before │ │ 10.6 h           │
- │ 4     │ ╰─────────────╯ ╰─────────────╯ ╰─────────────╯ ╰──────────────────╯
- │ 5     │ ╭ What stands out ─────────────────────────────────────────────────╮
- │▌6     │ │ Numbers since Sat 12 Dec; the store keeps the newest 92 days     │
- │ 7     │ │ that have runs.                                                  │
- │ ·     │ │ ● Claude Code runs fastgate about every 4m 00s in a session.     │
+ ╭───────╮   Summary  Runs  Machine  Agents  Activity
+ │ 1 ●3  │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ 2     │ ╭ Runs ───────╮ ╭ Tests run ──╮ ╭ Time spent ─╮ ╭ Threads busy ────╮
+ │ 3 ✗2  │ │ 82          │ │ 57,023      │ │ 2h 34m      │ │ 4.1 of 32        │
+ │ 4     │ │ none before │ │ none before │ │ none before │ │ 10.6 h           │
+ │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰─────────────╯ ╰──────────────────╯
+ │▌6     │ ╭ What stands out ─────────────────────────────────────────────────╮
+ │ 7     │ │ Numbers since Sat 12 Dec; the store keeps the newest 92 days     │
+ │ ·     │ │ that have runs.                                                  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ Who runs tests ───────────────────────────────────────── 2 of 4 ─╮
  │ ?     │ │ WHO               RUNS  SHARE               RED                  │
@@ -564,14 +564,14 @@
  │       │ │ Tests run     21,794                                             │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  c copy  p project  t range  v tab         ? explain  q quit
+ ↑↓ select  / find  c copy  p project  t range  Tab tab       ? explain  q quit
 === nothing read, 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
 
- ╭───────╮   Summary Runs Machine Agents Activity        7 days · all projects
- │ 1 ?   │ ╭ Who runs tests ──────────────────────────────────────────────────╮
- │ 2     │ │ The sums could not be read: the store is locked.                 │
- │ 3 ?   │ │                                                                  │
+ ╭───────╮   Summary  Runs  Machine  Agents  Activity
+ │ 1 ?   │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ 2     │ ╭ Who runs tests ──────────────────────────────────────────────────╮
+ │ 3 ?   │ │ The sums could not be read: the store is locked.                 │
  │ 4     │ │                                                                  │
  │ 5     │ │                                                                  │
  │▌6     │ │                                                                  │
@@ -589,14 +589,14 @@
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- t range  v tab                                               ? explain  q quit
+ t range  Tab tab                                             ? explain  q quit
 === nothing kept yet, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮   Summary Runs Machine Agents Activity                                   7 days · all projects
- │ Now              1 │ ╭ Each one ───────────────────────────────────────────────────────────────────────────────────╮
- │ Runs             2 │ │ No run is kept yet. Every `fastgate run` adds to these numbers.                             │
- │ Errors           3 │ │                                                                                             │
+ ╭────────────────────╮   Summary  Runs  Machine  Agents  Activity
+ │ Now              1 │  t  Today  7 days  30 days  92 days     p  all projects ▾
+ │ Runs             2 │ ╭ Each one ───────────────────────────────────────────────────────────────────────────────────╮
+ │ Errors           3 │ │ No run is kept yet. Every `fastgate run` adds to these numbers.                             │
  │                    │ │                                                                                             │
  │ Speed            4 │ │                                                                                             │
  │ Disk             5 │ │                                                                                             │
@@ -630,4 +630,4 @@
  │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
- t range  v tab  m count  b colours                                                                   ? explain  q quit
+ t range  Tab tab  m count  b colours                                                                 ? explain  q quit

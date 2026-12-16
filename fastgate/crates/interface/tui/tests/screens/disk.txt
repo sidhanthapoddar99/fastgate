@@ -1,15 +1,15 @@
 === story 80x24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮  Disk   What writes to my disk, and ho…  Last 7 days · all projects
- │ 1 ●3  │ ╭ Today, fas… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build fold… ╮
- │ 2     │ │ 182 GB      │ │ 611 GB          │ │ 3% used      │ │ 213 GB      │
- │ 3 ✗2  │ │ 30% of disk │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free │
- │ 4     │ ╰─────────────╯ ╰─────────────────╯ ╰──────────────╯ ╰─────────────╯
- │▌5     │ ╭ Who wrote ────────────────────────────── 2 of 5, 89 GB together ─╮
- │ 6     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
- │ 7     │ │▌● harbor                             902 GB+   6.3 GB+    148 GB │
- │ ·     │ │ ● fastgate                            411 GB    3.3 GB     51 GB │
+ ╭───────╮  Disk   What writes to my disk, and how much?
+ │ 1 ●3  │  t  Today  7 days  30 days     p  all projects ▾
+ │ 2     │ ╭ Today, fas… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build fold… ╮
+ │ 3 ✗2  │ │ 182 GB      │ │ 611 GB          │ │ 3% used      │ │ 213 GB      │
+ │ 4     │ │ 30% of disk │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free │
+ │▌5     │ ╰─────────────╯ ╰─────────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 6     │ ╭ Who wrote ───────────────────────────── 1 of 5, 500 GB together ─╮
+ │ 7     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
+ │ ·     │ │▌● harbor                             902 GB+   6.3 GB+    148 GB │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ ?     │ │   everything else                  ~3,468 GB         —         — │
@@ -26,31 +26,31 @@
 === story 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Disk   What writes to my disk, and how much?                       Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Today, fastgate ────────╮ ╭ Today, whole disk ───╮ ╭ Disk wear ────────╮ ╭ Build folders ───╮
- │ Runs             2 │ │ 182 GB                  │ │ 611 GB               │ │ 3% used           │ │ 213 GB           │
- │ Errors        ✗2 3 │ │ 30% of the whole disk   │ │ since midnight       │ │ 63.1 TB written   │ │ 429 GB is free   │
- │                    │ ╰─────────────────────────╯ ╰──────────────────────╯ ╰───────────────────╯ ╰──────────────────╯
- │ Speed            4 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
- │▌Disk             5 │ │ WHO WROTE               7 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 902 GB in 7      │
- │ Analytics        6 │ │▌● harbor               902 GB+  6.3 GB+   148 GB │ │ days, at least 128 GB a day            │
- │ Improve          7 │ │ ● fastgate              411 GB   3.3 GB    51 GB │ │ Other days   Today 121 GB, 14 days     │
- │                    │ │ ● notebook               61 GB   1.3 GB   9.0 GB │ │              1,669 GB+                 │
- │ Remote CI        · │ │ ● lumen                  22 GB   956 MB   4.0 GB │ │ Folders      ! slot-4 31 GB unused for │
- │ Slop guard       · │ │ ● docs-site             6.0 GB   500 MB   1.0 GB │ │              9 days, 3 more, 117 GB    │
- │                    │ ╰──────────────────────────────────────────────────╯ │              together                  │
- │ Setup         !1 8 │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
- │ Help             ? │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
+ ╭────────────────────╮  Disk   What writes to my disk, and how much?
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │ Runs             2 │ ╭ Today, fastgate ────────╮ ╭ Today, whole disk ───╮ ╭ Disk wear ────────╮ ╭ Build folders ───╮
+ │ Errors        ✗2 3 │ │ 182 GB                  │ │ 611 GB               │ │ 3% used           │ │ 213 GB           │
+ │                    │ │ 30% of the whole disk   │ │ since midnight       │ │ 63.1 TB written   │ │ 429 GB is free   │
+ │ Speed            4 │ ╰─────────────────────────╯ ╰──────────────────────╯ ╰───────────────────╯ ╰──────────────────╯
+ │▌Disk             5 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
+ │ Analytics        6 │ │ WHO WROTE               7 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 902 GB in 7      │
+ │ Improve          7 │ │▌● harbor               902 GB+  6.3 GB+   148 GB │ │ days, at least 128 GB a day            │
+ │                    │ │ ● fastgate              411 GB   3.3 GB    51 GB │ │ Other days   Today 121 GB, 14 days     │
+ │ Remote CI        · │ │ ● notebook               61 GB   1.3 GB   9.0 GB │ │              1,669 GB+                 │
+ │ Slop guard       · │ │ ● lumen                  22 GB   956 MB   4.0 GB │ │ Folders      ! slot-4 31 GB unused for │
+ │                    │ │ ● docs-site             6.0 GB   500 MB   1.0 GB │ │              9 days, 3 more, 117 GB    │
+ │ Setup         !1 8 │ ╰──────────────────────────────────────────────────╯ │              together                  │
+ │ Help             ? │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
+ │                    │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
  │                    │ │   the whole disk      4,870 GB        —        — │ │                                        │
  │                    │ │                                                  │ │ Day     harbor  fastgate  Whole disk   │
  │                    │ │                                                  │ │ Sun     136 GB    214 GB      702 GB   │
  │                    │ │                                                  │ │ Mon    154 GB+   241 GB+      811 GB   │
  │                    │ │                                                  │ │ Tue     143 GB    223 GB      764 GB   │
  │                    │ │                                                  │ │ Wed    125 GB+   196 GB+      690 GB   │
- │                    │ │                                                  │ │ Thu    112 GB+   176 GB+      655 GB   │
- │ MACHINE            │ │                                                  │ │ Fri     108 GB    170 GB      637 GB   │
- │ Processor      72% │ │                                                  │ │ Today   121 GB    182 GB      611 GB   │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
+ │ MACHINE            │ │                                                  │ │ Thu    112 GB+   176 GB+      655 GB   │
+ │ Processor      72% │ │                                                  │ │ Fri     108 GB    170 GB      637 GB   │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ Today   121 GB    182 GB      611 GB   │
  │ 18.8/23.1/32       │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Memory         65% │ │                                                  │ │                                        │
@@ -67,28 +67,28 @@
 === story 160x48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Disk   What writes to my disk, and how much?                                                               Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Today, fastgate ────────╮ ╭ Today, whole disk ───╮ ╭ 7 days, fastgate ────────────╮ ╭ Disk wear ──────────────╮ ╭ Build folders ────╮
- │ Runs             2 │ │ 182 GB                  │ │ 611 GB               │ │ at least 1,402 GB            │ │ 3% used                 │ │ 213 GB            │
- │ Errors        ✗2 3 │ │ 30% of the whole disk   │ │ since midnight       │ │ 3 target runs not measured   │ │ 63.1 TB written, ever   │ │ 429 GB is free    │
- │                    │ ╰─────────────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────────╯ ╰───────────────────╯
- │ Speed            4 │ ╭ Who wrote ─────────────────────────────────────────────────────────────╮ ╭ Selected ────────────────────────────────────────────────╮
- │▌Disk             5 │ │ WHO WROTE              TODAY     7 DAYS    14 DAYS     A RUN   FOLDERS │ │ harbor wrote at least 902 GB in 7 days, at least 128 GB  │
- │ Analytics        6 │ │▌● harbor              121 GB    902 GB+  1,669 GB+   6.3 GB+    148 GB │ │ a day                                                    │
- │ Improve          7 │ │ ● fastgate             48 GB     411 GB     775 GB    3.3 GB     51 GB │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more,   │
- │                    │ │ ● notebook            9.0 GB      61 GB     115 GB    1.3 GB    9.0 GB │ │              117 GB together                             │
- │ Remote CI        · │ │ ● lumen               3.0 GB      22 GB      42 GB    956 MB    4.0 GB │ │ By target    api 498 GB+, 4 more, 404 GB together        │
- │ Slop guard       · │ │ ● docs-site           1.0 GB     6.0 GB    11.2 GB    500 MB    1.0 GB │ │ By worktree  slot-2 421 GB, 2 more, 481 GB+ together     │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
- │ Setup         !1 8 │ ╭ This disk ─────────────────────────────────────────────────────────────╮ │ Day     harbor  fastgate  █ fastgate  ━ eve…  Whole disk │
- │ Help             ? │ │   everything else    ~429 GB  ~3,468 GB    unknown         —         — │ │ Sun     136 GB    214 GB  █████━━━━━━━━━━━        702 GB │
+ ╭────────────────────╮  Disk   What writes to my disk, and how much?
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │ Runs             2 │ ╭ Today, fastgate ────────╮ ╭ Today, whole disk ───╮ ╭ 7 days, fastgate ────────────╮ ╭ Disk wear ──────────────╮ ╭ Build folders ────╮
+ │ Errors        ✗2 3 │ │ 182 GB                  │ │ 611 GB               │ │ at least 1,402 GB            │ │ 3% used                 │ │ 213 GB            │
+ │                    │ │ 30% of the whole disk   │ │ since midnight       │ │ 3 target runs not measured   │ │ 63.1 TB written, ever   │ │ 429 GB is free    │
+ │ Speed            4 │ ╰─────────────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────────╯ ╰───────────────────╯
+ │▌Disk             5 │ ╭ Who wrote ─────────────────────────────────────────────────────────────╮ ╭ Selected ────────────────────────────────────────────────╮
+ │ Analytics        6 │ │ WHO WROTE              TODAY     7 DAYS    14 DAYS     A RUN   FOLDERS │ │ harbor wrote at least 902 GB in 7 days, at least 128 GB  │
+ │ Improve          7 │ │▌● harbor              121 GB    902 GB+  1,669 GB+   6.3 GB+    148 GB │ │ a day                                                    │
+ │                    │ │ ● fastgate             48 GB     411 GB     775 GB    3.3 GB     51 GB │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more,   │
+ │ Remote CI        · │ │ ● notebook            9.0 GB      61 GB     115 GB    1.3 GB    9.0 GB │ │              117 GB together                             │
+ │ Slop guard       · │ │ ● lumen               3.0 GB      22 GB      42 GB    956 MB    4.0 GB │ │ By target    api 498 GB+, 4 more, 404 GB together        │
+ │                    │ │ ● docs-site           1.0 GB     6.0 GB    11.2 GB    500 MB    1.0 GB │ │ By worktree  slot-2 421 GB, 2 more, 481 GB+ together     │
+ │ Setup         !1 8 │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
+ │ Help             ? │ ╭ This disk ─────────────────────────────────────────────────────────────╮ │ Day     harbor  fastgate  █ fastgate  ━ eve…  Whole disk │
+ │                    │ │   everything else    ~429 GB  ~3,468 GB    unknown         —         — │ │ Sun     136 GB    214 GB  █████━━━━━━━━━━━        702 GB │
  │                    │ │   the whole disk      611 GB   4,870 GB  4,870 GB+         —         — │ │ Mon    154 GB+   241 GB+  █████━━━━━━━━━━━━━      811 GB │
  │                    │ │                                                                        │ │ Tue     143 GB    223 GB  █████━━━━━━━━━━━━       764 GB │
  │                    │ │                                                                        │ │ Wed    125 GB+   196 GB+  ████━━━━━━━━━━━         690 GB │
  │                    │ │                                                                        │ │ Thu    112 GB+   176 GB+  ████━━━━━━━━━━━         655 GB │
  │                    │ │                                                                        │ │ Fri     108 GB    170 GB  ████━━━━━━━━━━          637 GB │
  │                    │ │                                                                        │ │ Today   121 GB    182 GB  ████━━━━━━━━━━          611 GB │
- │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -116,28 +116,28 @@
 === two disks 120x40 ===
   ◆ fastgate  0.1.52                                                        read 9,021h 02m ago  ·  forge     14:32:07
 
- ╭────────────────────╮  Disk   What writes to my disk, and how much?                      since 30 Nov · all projects
- │ Now           ●2 1 │ ╭ Today, fastgate ───────────╮ ╭ Today, nvme0n1 ──╮ ╭ Disk wear ───────╮ ╭ Build folders ─────╮
- │ Runs             2 │ │ at least 9.6 GB            │ │ 611 GB           │ │ 3% used          │ │ 140 GB             │
- │ Errors        ✗1 3 │ │ 1 target run not measured  │ │ since 05:30      │ │ 63.1 TB written  │ │ room unknown       │
- │                    │ ╰────────────────────────────╯ ╰──────────────────╯ ╰──────────────────╯ ╰────────────────────╯
- │ Speed            4 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
- │▌Disk             5 │ │ WHO WROTE               2 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 18.2 GB in 2     │
- │ Analytics        6 │ │▌● harbor              18.2 GB+  6.0 GB+   123 GB │ │ days, at least 9.1 GB a day            │
- │ Improve          7 │ │ ● fastgate                0 GB        —  17.1 GB │ │ Other days   Today 9.6 GB+             │
- │                    │ ╰──────────────────────────────────────────────────╯ │ By target    api 18.2 GB+, web unknown │
- │ Remote CI        · │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  slot-2 18.2 GB+           │
- │ Slop guard       · │ │   everything else      unknown        —        — │ │ Folders      2 more, 123 GB together   │
- │                    │ │   the whole of nvme… 1,313 GB+        —        — │ │                                        │
- │ Setup         !1 8 │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
- │ Help             ? │ │                                                  │ │ Tue          —         —               │
+ ╭────────────────────╮  Disk   What writes to my disk, and how much?                            counting since 30 Nov
+ │ Now           ●2 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │ Runs             2 │ ╭ Today, fastgate ───────────╮ ╭ Today, nvme0n1 ──╮ ╭ Disk wear ───────╮ ╭ Build folders ─────╮
+ │ Errors        ✗1 3 │ │ at least 9.6 GB            │ │ 611 GB           │ │ 3% used          │ │ 140 GB             │
+ │                    │ │ 1 target run not measured  │ │ since 05:30      │ │ 63.1 TB written  │ │ room unknown       │
+ │ Speed            4 │ ╰────────────────────────────╯ ╰──────────────────╯ ╰──────────────────╯ ╰────────────────────╯
+ │▌Disk             5 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
+ │ Analytics        6 │ │ WHO WROTE               2 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 18.2 GB in 2     │
+ │ Improve          7 │ │▌● harbor              18.2 GB+  6.0 GB+   123 GB │ │ days, at least 9.1 GB a day            │
+ │                    │ │ ● fastgate                0 GB        —  17.1 GB │ │ Other days   Today 9.6 GB+             │
+ │ Remote CI        · │ ╰──────────────────────────────────────────────────╯ │ By target    api 18.2 GB+, web unknown │
+ │ Slop guard       · │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  slot-2 18.2 GB+           │
+ │                    │ │   everything else      unknown        —        — │ │ Folders      2 more, 123 GB together   │
+ │ Setup         !1 8 │ │   the whole of nvme… 1,313 GB+        —        — │ │                                        │
+ │ Help             ? │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
+ │                    │ │                                                  │ │ Tue          —         —               │
  │                    │ │                                                  │ │ Wed          —         —               │
  │                    │ │                                                  │ │ Thu          —         —               │
  │                    │ │                                                  │ │ Fri          —         —               │
  │                    │ │                                                  │ │ Sat          —         —               │
  │                    │ │                                                  │ │ Sun    8.6 GB+   8.6 GB+  ███████████  │
  │                    │ │                                                  │ │ Today  9.6 GB+   9.6 GB+  ████████████ │
- │                    │ │                                                  │ │                                        │
  │ MACHINE            │ │                                                  │ │                                        │
  │ Processor      36% │ │                                                  │ │                                        │
  │ ━━━━╸━━─────────── │ │                                                  │ │                                        │
@@ -157,14 +157,14 @@
 === blank 80x24 ===
   ◆ fastgate  0.1.230                                            read just now
 
- ╭───────╮  Disk   What writes to my disk, and ho…  Last 7 days · all projects
- │ 1 ?   │ ╭ Today, fas… ╮ ╭ Today, whole di… ╮ ╭ Disk wear ─╮ ╭ Build folde… ╮
- │ 2     │ │ unknown     │ │ unknown          │ │ unknown    │ │ unknown      │
- │ 3 ?   │ │ ? says why  │ │ ? says why       │ │ ? says why │ │ room unknown │
- │ 4     │ ╰─────────────╯ ╰──────────────────╯ ╰────────────╯ ╰──────────────╯
- │▌5     │ ╭ This disk ───────────────────────────────────────────────────────╮
- │ 6     │ │ The kept runs are unknown: the store is locked.                  │
- │ 7     │ │                                                                  │
+ ╭───────╮  Disk   What writes to my disk, and how much?
+ │ 1 ?   │  t  Today  7 days  30 days     p  all projects ▾
+ │ 2     │ ╭ Today, fas… ╮ ╭ Today, whole di… ╮ ╭ Disk wear ─╮ ╭ Build folde… ╮
+ │ 3 ?   │ │ unknown     │ │ unknown          │ │ unknown    │ │ unknown      │
+ │ 4     │ │ ? says why  │ │ ? says why       │ │ ? says why │ │ room unknown │
+ │▌5     │ ╰─────────────╯ ╰──────────────────╯ ╰────────────╯ ╰──────────────╯
+ │ 6     │ ╭ This disk ───────────────────────────────────────────────────────╮
+ │ 7     │ │ The kept runs are unknown: the store is locked.                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
@@ -182,15 +182,15 @@
 === fresh 80x24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮  Disk   What writes to my disk, and ho…  Last 7 days · all projects
- │ 1     │ ╭ Today, fa… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build folde… ╮
- │ 2     │ │ 0 GB       │ │ unknown         │ │ 3% used      │ │ none         │
- │ 3     │ │ no run     │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free  │
- │ 4     │ ╰────────────╯ ╰─────────────────╯ ╰──────────────╯ ╰──────────────╯
- │▌5     │ ╭ This disk ───────────────────────────────────────────────────────╮
- │ 6     │ │ No run has written anything yet.                                 │
- │ 7     │ │ Start one in a project with  fastgate run                        │
- │ ·     │ │                                                                  │
+ ╭───────╮  Disk   What writes to my disk, and how much?
+ │ 1     │  t  Today  7 days  30 days     p  all projects ▾
+ │ 2     │ ╭ Today, fa… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build folde… ╮
+ │ 3     │ │ 0 GB       │ │ unknown         │ │ 3% used      │ │ none         │
+ │ 4     │ │ no run     │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free  │
+ │▌5     │ ╰────────────╯ ╰─────────────────╯ ╰──────────────╯ ╰──────────────╯
+ │ 6     │ ╭ This disk ───────────────────────────────────────────────────────╮
+ │ 7     │ │ No run has written anything yet.                                 │
+ │ ·     │ │ Start one in a project with  fastgate run                        │
  │ ·     │ │                                                                  │
  │ 8 !1  │ │                                                                  │
  │ ?     │ │                                                                  │
@@ -207,15 +207,15 @@
 === the whole disk 80x24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮  Disk   What writes to my disk, and ho…  Last 7 days · all projects
- │ 1 ●3  │ ╭ Today, fas… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build fold… ╮
- │ 2     │ │ 182 GB      │ │ 611 GB          │ │ 3% used      │ │ 213 GB      │
- │ 3 ✗2  │ │ 30% of disk │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free │
- │ 4     │ ╰─────────────╯ ╰─────────────────╯ ╰──────────────╯ ╰─────────────╯
- │▌5     │ ╭ Who wrote ────────────────────────────── 2 of 5, 89 GB together ─╮
- │ 6     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
- │ 7     │ │ ● harbor                             902 GB+   6.3 GB+    148 GB │
- │ ·     │ │ ● fastgate                            411 GB    3.3 GB     51 GB │
+ ╭───────╮  Disk   What writes to my disk, and how much?
+ │ 1 ●3  │  t  Today  7 days  30 days     p  all projects ▾
+ │ 2     │ ╭ Today, fas… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build fold… ╮
+ │ 3 ✗2  │ │ 182 GB      │ │ 611 GB          │ │ 3% used      │ │ 213 GB      │
+ │ 4     │ │ 30% of disk │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free │
+ │▌5     │ ╰─────────────╯ ╰─────────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 6     │ ╭ Who wrote ───────────────────────────── 1 of 5, 500 GB together ─╮
+ │ 7     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
+ │ ·     │ │ ● harbor                             902 GB+   6.3 GB+    148 GB │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ ?     │ │   everything else                  ~3,468 GB         —         — │
@@ -232,15 +232,15 @@
 === small projects 80x24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮  Disk   What writes to my disk, and ho…  Last 7 days · all projects
- │ 1 ●3  │ ╭ Today, fas… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build fold… ╮
- │ 2     │ │ 18 MB       │ │ 611 GB          │ │ 3% used      │ │ 213 GB      │
- │ 3 ✗2  │ │ <1% of disk │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free │
- │ 4     │ ╰─────────────╯ ╰─────────────────╯ ╰──────────────╯ ╰─────────────╯
- │▌5     │ ╭ Who wrote ─────────────────────────────── 2 of 5, 8 MB together ─╮
- │ 6     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
- │ 7     │ │▌● harbor                              90 MB+   639 kB+    148 GB │
- │ ·     │ │ ● fastgate                             41 MB    336 kB     51 GB │
+ ╭───────╮  Disk   What writes to my disk, and how much?
+ │ 1 ●3  │  t  Today  7 days  30 days     p  all projects ▾
+ │ 2     │ ╭ Today, fas… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build fold… ╮
+ │ 3 ✗2  │ │ 18 MB       │ │ 611 GB          │ │ 3% used      │ │ 213 GB      │
+ │ 4     │ │ <1% of disk │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free │
+ │▌5     │ ╰─────────────╯ ╰─────────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 6     │ ╭ Who wrote ────────────────────────────── 1 of 5, 50 MB together ─╮
+ │ 7     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
+ │ ·     │ │▌● harbor                              90 MB+   639 kB+    148 GB │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ ?     │ │   everything else                  ~4,869 GB         —         — │
@@ -257,29 +257,29 @@
 === after two days without a run 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Disk   What writes to my disk, and how much?                             Today · all projects
- │ Now           ●3 1 │ ╭ Today, fastgate ───────────╮ ╭ Today, whole disk ──╮ ╭ Disk wear ───────╮ ╭ Build folders ──╮
- │ Runs             2 │ │ 182 GB                     │ │ 611 GB              │ │ 3% used          │ │ 213 GB          │
- │ Errors        ✗2 3 │ │ share unknown: older days  │ │ since Wed 19:00     │ │ 63.1 TB written  │ │ 429 GB is free  │
- │                    │ ╰────────────────────────────╯ ╰─────────────────────╯ ╰──────────────────╯ ╰─────────────────╯
- │ Speed            4 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ harbor wrote 121 GB today ─────────────╮
- │▌Disk             5 │ │ WHO WROTE            SINCE WED    A RUN  FOLDERS │ │ Other days   7 days 681 GB+, 14 days   │
- │ Analytics        6 │ │▌● harbor                121 GB   6.3 GB   148 GB │ │              1,448 GB+                 │
- │ Improve          7 │ │ ● fastgate               48 GB   2.6 GB    51 GB │ │ Folders      ! slot-4 31 GB unused for │
- │                    │ │ ● notebook              9.0 GB   1.5 GB   9.0 GB │ │              9 days, 3 more, 117 GB    │
- │ Remote CI        · │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              together                  │
- │ Slop guard       · │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │ By target    4 more, 121 GB together   │
- │                    │ ╰──────────────────────────────────────────────────╯ │ By worktree  3 more, 121 GB together   │
- │ Setup         !1 8 │ ╭ This disk ───────────────────────────────────────╮ │                                        │
- │ Help             ? │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
+ ╭────────────────────╮  Disk   What writes to my disk, and how much?
+ │ Now           ●3 1 │  t  Today  7 days  30 days     p  all projects ▾
+ │ Runs             2 │ ╭ Today, fastgate ───────────╮ ╭ Today, whole disk ──╮ ╭ Disk wear ───────╮ ╭ Build folders ──╮
+ │ Errors        ✗2 3 │ │ 182 GB                     │ │ 611 GB              │ │ 3% used          │ │ 213 GB          │
+ │                    │ │ share unknown: older days  │ │ since Wed 19:00     │ │ 63.1 TB written  │ │ 429 GB is free  │
+ │ Speed            4 │ ╰────────────────────────────╯ ╰─────────────────────╯ ╰──────────────────╯ ╰─────────────────╯
+ │▌Disk             5 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ harbor wrote 121 GB today ─────────────╮
+ │ Analytics        6 │ │ WHO WROTE            SINCE WED    A RUN  FOLDERS │ │ Other days   7 days 681 GB+, 14 days   │
+ │ Improve          7 │ │▌● harbor                121 GB   6.3 GB   148 GB │ │              1,448 GB+                 │
+ │                    │ │ ● fastgate               48 GB   2.6 GB    51 GB │ │ Folders      ! slot-4 31 GB unused for │
+ │ Remote CI        · │ │ ● notebook              9.0 GB   1.5 GB   9.0 GB │ │              9 days, 3 more, 117 GB    │
+ │ Slop guard       · │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              together                  │
+ │                    │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │ By target    4 more, 121 GB together   │
+ │ Setup         !1 8 │ ╰──────────────────────────────────────────────────╯ │ By worktree  3 more, 121 GB together   │
+ │ Help             ? │ ╭ This disk ───────────────────────────────────────╮ │                                        │
+ │                    │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
  │                    │ │   the whole disk        611 GB        —        — │ │ Sun         136 GB    214 GB  702 GB   │
  │                    │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
  │                    │ │                                                  │ │ Tue         143 GB    223 GB  764 GB   │
  │                    │ │                                                  │ │ Wed        125 GB+   196 GB+  690 GB   │
  │                    │ │                                                  │ │ Thu           0 GB      0 GB       —   │
  │                    │ │                                                  │ │ Fri           0 GB      0 GB       —   │
- │                    │ │                                                  │ │ since Wed   121 GB    182 GB  611 GB   │
- │ MACHINE            │ │                                                  │ │                                        │
+ │ MACHINE            │ │                                                  │ │ since Wed   121 GB    182 GB  611 GB   │
  │ Processor      72% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
  │ 18.8/23.1/32       │ │                                                  │ │                                        │

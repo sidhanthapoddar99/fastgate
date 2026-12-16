@@ -9,7 +9,9 @@ use super::mode::{Mode, Step};
 use super::trail::{Choice, Picker};
 use super::{App, Effect, Need, Notice};
 use crate::copy;
+use crate::model::look::Days;
 use crate::pages::Page;
+use crate::shell::bars::filter;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Act {
@@ -194,24 +196,32 @@ impl App {
         self.need = Need::Person;
     }
 
+    /// The next of the days the page can count, round to the first.
     fn range(&mut self) {
-        let why = match self.page {
-            Page::Analytics => {
-                self.scope.look.days = self.scope.look.days.next();
-                self.need = Need::Person;
-                return;
-            }
-            Page::Now => "Now shows this moment.",
-            Page::Improve => "Improve always looks at 7 days, because one day holds too few runs.",
-            Page::Setup => "Setup has no time range.",
-            Page::RemoteCi | Page::SlopGuard => "This page is coming soon and has no time range.",
-            _ => {
-                self.scope.range = self.scope.range.next();
-                self.need = Need::Person;
-                return;
-            }
+        let days = filter::days_of(self.page);
+        let Some(at) = days.iter().position(|d| *d == filter::days_now(self)) else {
+            let why = match self.page {
+                Page::Now => "Now shows this moment.",
+                Page::Improve => {
+                    "Improve always looks at 7 days, because one day holds too few runs."
+                }
+                Page::Setup => "Setup has no time range.",
+                _ => "This page is coming soon and has no time range.",
+            };
+            self.say(why);
+            return;
         };
-        self.say(why);
+        self.set_days(days[(at + 1) % days.len()]);
+    }
+
+    /// The days every page counts. Analytics alone has 92 days; the other pages keep the days
+    /// they had, so each shows what it can of the same choice.
+    pub(super) fn set_days(&mut self, days: Days) {
+        self.scope.look.days = days;
+        if let Some(range) = days.range() {
+            self.scope.range = range;
+        }
+        self.need = Need::Person;
     }
 
     fn copy(&mut self) -> Vec<Effect> {

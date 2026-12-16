@@ -35,9 +35,11 @@ pub(crate) struct Frame {
     /// The warning of a late document, in the row under the head that is empty otherwise.
     pub(crate) late: Rect,
     pub(crate) menu: Rect,
-    /// The page's name, its question, and the range and project it follows.
+    /// The page's name and its question, or Analytics' tabs.
     pub(crate) title: Rect,
-    /// Under the title, down to the row above the notice.
+    /// The days and the project the page follows, as chips.
+    pub(crate) filter: Rect,
+    /// Under the filter line, down to the row above the notice.
     pub(crate) page: Rect,
     pub(crate) notice: Rect,
     pub(crate) keys: Rect,
@@ -54,9 +56,19 @@ impl Frame {
             late: Rect::new(0, 1, width, 1),
             menu: Rect::new(1, 2, menu_w, notice.saturating_sub(2)),
             title: Rect::new(x, 2, page_w, 1),
-            page: Rect::new(x, 3, page_w, notice.saturating_sub(3)),
+            filter: Rect::new(x, 3, page_w, 1),
+            page: Rect::new(x, 4, page_w, notice.saturating_sub(4)),
             notice: Rect::new(0, notice, width, 1),
             keys: Rect::new(0, height.saturating_sub(1), width, 1),
+        }
+    }
+
+    /// The page with the filter line's row too, for what has no filter: an opened run, the help.
+    pub(crate) fn unfiltered(&self) -> Rect {
+        Rect {
+            y: self.filter.y,
+            height: self.page.height + 1,
+            ..self.page
         }
     }
 

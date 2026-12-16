@@ -185,9 +185,14 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(
         PAGE,
-        "v",
-        "Analytics: the next tab, and V the one before",
-        &[(Char('v'), Act::Tab(1)), (Char('V'), Act::Tab(-1))],
+        "Tab",
+        "Analytics: the next tab, and Shift+Tab the one before, also v and V",
+        &[
+            (Tab, Act::Tab(1)),
+            (BackTab, Act::Tab(-1)),
+            (Char('v'), Act::Tab(1)),
+            (Char('V'), Act::Tab(-1)),
+        ],
     ),
     key(
         PAGE,

@@ -56,17 +56,19 @@ fn frame(app: &App, buf: &mut Buffer) {
     match (&app.mode, app.mode.opened(), app.cx()) {
         (Mode::Explaining { top, .. }, _, Some(_)) => {
             bars::title(app, buf, frame.title, "Help");
-            help::draw(app, buf, frame.page, *top);
+            help::draw(app, buf, frame.unfiltered(), *top);
         }
         (_, Some(run), Some(cx)) => opened::draw(&cx, run, buf, &frame),
         (Mode::Picking(picker), _, Some(_)) => {
             bars::title(app, buf, frame.title, title);
             let head = Head::new("Projects").focused(true);
+            bars::filter::draw(app, buf, frame.filter);
             let inner = panel::draw(t, buf, frame.page, &head);
             picker::draw(t, picker, buf, inner);
         }
         (_, _, Some(cx)) => {
             bars::title(app, buf, frame.title, title);
+            bars::filter::draw(app, buf, frame.filter);
             body(app, &cx, buf);
         }
         (_, _, None) => {

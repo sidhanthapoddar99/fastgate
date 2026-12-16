@@ -148,11 +148,13 @@ fn t_says_why_where_it_changes_nothing() {
     let mut s = Stage::new(story());
     s.press("2 t");
     assert!(
-        s.screen(120, 40).contains("since 29 Nov · all"),
+        s.screen(120, 40).contains("counting since 29 Nov"),
         "counting began inside 30 days"
     );
     s.press("t");
-    assert!(s.screen(120, 40).contains("Today · all projects"));
+    // Today lies inside what was counted, so the title says nothing about it.
+    assert!(!s.screen(120, 40).contains("counting since"));
+    assert_eq!(s.app().scope.range, crate::model::totals::Range::Today);
     assert_eq!(listed(&mut s).len(), 10);
 }
 
@@ -190,7 +192,7 @@ fn a_history_that_began_today_names_its_hour() {
     s.press("2");
     for _ in 0..3 {
         let screen = s.screen(120, 40);
-        assert!(screen.contains("since 14:31 · all projects"), "{screen}");
+        assert!(screen.contains("counting since 14:31"), "{screen}");
         s.press("t");
     }
 }

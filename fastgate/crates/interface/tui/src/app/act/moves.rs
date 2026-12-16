@@ -69,7 +69,7 @@ impl App {
 
     fn shift_help(&mut self, by: By) {
         // The page shows a window of the help's sheet, as tall as the page.
-        let page = layout::Frame::of(self.size).page;
+        let page = layout::Frame::of(self.size).unfiltered();
         let rows = usize::from(page.height);
         let lines = usize::from(help::sheet(self, page.width).height);
         if let Mode::Explaining { top, .. } = &mut self.mode {
