@@ -31,9 +31,9 @@ fn a_first_run_waits_for_4_gib_and_gets_2_for_each_thread() {
     let queue = queue(dir.path(), 32);
     let request = sized(&queue, dir.path());
     assert_eq!(request.ask.memory, 4 * GIB);
-    let own = std::thread::available_parallelism().unwrap().get() as u64;
     let lease = queue.admit(request, Wait::No, &mut |_| {}).expect("starts");
-    assert_eq!(lease.memory(), (2 * GIB * own.min(6)).max(4 * GIB));
+    // This queue always has eight threads and reserves two.
+    assert_eq!(lease.memory(), 12 * GIB);
 }
 
 #[test]

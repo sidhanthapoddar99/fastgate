@@ -8,14 +8,11 @@
 mod cases;
 mod normalize;
 
-use crate::common::Sample;
+use crate::common::{FIXED_QUEUE as FIXED, Sample};
 use std::path::Path;
 use std::process::Output;
 
 const WRITE: &str = "FASTGATE_WRITE_GOLDEN";
-
-/// Every queue decision in the corpus uses the fixed 16-thread, 128 GiB fixture machine.
-const FIXED: (&str, &str) = ("FG_TEST_FIXED_QUEUE_CAPACITY", "1");
 
 /// One command of a case, as it ran.
 struct Step {

@@ -136,7 +136,7 @@ command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" > {own}.granted; n=0; unti
     let runs = ["left", "right"].map(|name| {
         sample
             .command()
-            .env(THREAD_MEMORY.0, THREAD_MEMORY.1)
+            .envs([THREAD_MEMORY, crate::common::FIXED_QUEUE])
             .args(["run", name, "--json"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

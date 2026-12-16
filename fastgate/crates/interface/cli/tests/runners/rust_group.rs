@@ -112,7 +112,12 @@ pub(super) fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
         .chain(["--json", "--no-fail-fast"])
         .collect();
     let home = sample.home.path().join("fastgate");
-    fixture::run_json(sample.dir.path(), &home, &args, &[("PATH", path)])
+    fixture::run_json(
+        sample.dir.path(),
+        &home,
+        &args,
+        &[("PATH", path), crate::common::FIXED_QUEUE],
+    )
 }
 
 /// Cargo's exit and its report of the build vouch for each other, alone and in a group's build.

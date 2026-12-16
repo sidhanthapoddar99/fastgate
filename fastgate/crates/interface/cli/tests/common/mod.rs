@@ -54,6 +54,9 @@ pub(crate) fn conforms(s: &Sample, path: &[&str], doc: &Value) {
     assert!(errors.is_empty(), "{path:?}: {errors:?}\n{doc:#}");
 }
 
+/// Plan the fixture's shares against 16 threads, regardless of the CI worker's CPU count.
+pub(crate) const FIXED_QUEUE: (&str, &str) = ("FG_TEST_FIXED_QUEUE_CAPACITY", "1");
+
 pub(crate) const LIGHT_JOBS: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "512");
 /// Takes the portable worker link: the report in a temporary file and each worker's events in an
 /// append-only file, as on every platform but Linux.

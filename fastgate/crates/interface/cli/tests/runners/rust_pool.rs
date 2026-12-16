@@ -55,7 +55,12 @@ fn run(sample: &Sample, targets: &[&str]) -> (Value, i32) {
         .chain(["--json", "--no-fail-fast"])
         .collect();
     let home = sample.home.path().join("fastgate");
-    fixture::run_json(sample.dir.path(), &home, &args, &[])
+    fixture::run_json(
+        sample.dir.path(),
+        &home,
+        &args,
+        &[crate::common::FIXED_QUEUE],
+    )
 }
 
 pub(super) fn log(row: &Value) -> String {

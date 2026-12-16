@@ -66,7 +66,10 @@ fn waiting() -> String {
 fn spawned(sample: &Sample, args: &[&str]) -> (std::process::Child, tempfile::TempDir) {
     let home = sample.home.path().join("fastgate");
     let (mut command, runtime) = fixture::command(sample.dir.path(), &home);
-    command.args(args).stdout(Stdio::piped());
+    command
+        .envs([crate::common::FIXED_QUEUE])
+        .args(args)
+        .stdout(Stdio::piped());
     (command.spawn().expect("fastgate"), runtime)
 }
 
@@ -333,7 +336,7 @@ fn a_run_of_commands_makes_no_slots() {
 /// are not free.
 fn seated(name: &str, threads: usize, seconds: &str, first: &str) -> String {
     format!(
-        "[target.{name}]\nrunner = 'command'\nthreads = {threads}\ncommand = ['sh', '-c', \"\"\"\n\
+        "[target.{name}]\nrunner = 'command'\nthreads = {threads}\ntimeout = '30s'\ncommand = ['sh', '-c', \"\"\"\n\
          {first}\nset -C\nmkdir -p seats\nfor seat in 0 1 2 3; do\n  \
          if [ $# -lt {threads} ] && (: > seats/$seat) 2>/dev/null; then set -- $* seats/$seat; fi\n\
          done\n[ $# = {threads} ] || exit 1\nsleep {seconds}\nrm $*\n\"\"\", 'sh']\n"

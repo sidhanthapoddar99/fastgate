@@ -35,6 +35,7 @@ fn counted() {
 pub(super) struct Project {
     pub(super) sample: Sample,
     pub(super) git: PathBuf,
+    pub(super) capacity: Option<(&'static str, &'static str)>,
 }
 
 impl Project {
@@ -69,7 +70,11 @@ impl Project {
         // The template's ignored settings are in the main checkout alone, so it would differ.
         fs::remove_dir_all(sample.dir.path().join(".fastgate-settings")).expect("removed");
         sample.write("data/input.txt", "one");
-        Self { sample, git }
+        Self {
+            sample,
+            git,
+            capacity: None,
+        }
     }
 
     pub(super) fn root(&self) -> &Path {
@@ -91,6 +96,7 @@ impl Project {
     pub(super) fn run_in(&self, folder: &Path) -> Value {
         let mut command = self.sample.kept_command();
         let out = command
+            .envs(self.capacity)
             .current_dir(folder)
             .args(["run", "--json", "t"])
             .output();
@@ -137,6 +143,7 @@ impl Project {
         let child = self
             .sample
             .kept_command()
+            .envs(self.capacity)
             .args(["run", "--json", "t"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

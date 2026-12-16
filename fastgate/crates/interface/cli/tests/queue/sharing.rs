@@ -1,9 +1,9 @@
 //! Suites that start together share the machine's threads once an earlier run has measured them.
 
 use super::{Bg, launched, sample};
+use crate::common::FIXED_QUEUE as FIXED;
 use std::time::{Duration, Instant};
 
-const FIXED: (&str, &str) = ("FG_TEST_FIXED_QUEUE_CAPACITY", "1");
 const PATIENCE: Duration = Duration::from_secs(20);
 
 #[test]
