@@ -133,6 +133,7 @@ runner = 'go'
         let changes = Changes {
             paths: owned(inside),
             outside: owned(outside),
+            ..Changes::default()
         };
         changes_only_source(&loaded.config, &changes)
     }

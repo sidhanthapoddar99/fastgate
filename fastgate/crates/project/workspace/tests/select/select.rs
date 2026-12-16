@@ -237,6 +237,7 @@ fn a_path_outside_the_project_root_adds_no_targets() {
         &Changes {
             paths: vec!["apps/service/a.rs".into()],
             outside: vec!["../other/x".into()],
+            ..Changes::default()
         },
     )
     .unwrap();

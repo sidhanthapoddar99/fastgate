@@ -37,7 +37,8 @@ pub(super) enum Unusual {
 
 type Unusuals = Arc<Vec<(PathBuf, Unusual)>>;
 type UnusualCell = Arc<OnceLock<Result<Unusuals, Unkeyable>>>;
-type Mapped = Arc<(BTreeSet<String>, Reached)>;
+/// The listed files, those of them Git does not track, and what they reach through the model.
+type Mapped = Arc<(BTreeSet<String>, BTreeSet<String>, Reached)>;
 /// A moment's look extended to a target's whole reach, made once.
 type WideCell<'a> = Arc<OnceLock<Result<Arc<Listing<'a>>, Unkeyable>>>;
 
@@ -233,19 +234,22 @@ impl<'a> Listing<'a> {
     ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
         if std::ptr::eq(self.place.compiled, compiled) {
             let kept = self.reached.get_or_init(|| {
+                let untracked = self.untracked();
                 if let Some(prior) = &self.prior_reached
                     && same_list(git, &prior.0)
+                    && prior.1 == untracked
                 {
                     return Ok(Arc::clone(prior));
                 }
                 let listed: BTreeSet<String> = git.iter().cloned().collect();
                 self.record_mapped(listed.len());
-                reached_by(compiled, listed.clone()).map(|reached| Arc::new((listed, reached)))
+                let reached = reached_by(compiled, listed.clone(), untracked.clone());
+                reached.map(|reached| Arc::new((listed, untracked, reached)))
             });
             if let Ok(mapped) = kept
                 && same_list(git, &mapped.0)
             {
-                let (listed, reached) = mapped.as_ref();
+                let (listed, _, reached) = mapped.as_ref();
                 let mut unlisted = BTreeSet::new();
                 for path in observed {
                     let path = text(path)?;
@@ -256,13 +260,31 @@ impl<'a> Listing<'a> {
                 let mut found = unit_paths(reached, units);
                 if !unlisted.is_empty() {
                     self.record_mapped(unlisted.len());
-                    found.extend(unit_paths(&reached_by(compiled, unlisted)?, units));
+                    // Git lists none of these, so it tracks none of them.
+                    let reached = reached_by(compiled, unlisted.clone(), unlisted)?;
+                    found.extend(unit_paths(&reached, units));
                 }
                 return Ok(found);
             }
         }
         self.record_mapped(git.len() + observed.len());
-        map_paths(compiled, units, observed.into_iter(), git.to_vec())
+        let untracked = self.untracked();
+        map_paths(
+            compiled,
+            units,
+            observed.into_iter(),
+            git.to_vec(),
+            untracked,
+        )
+    }
+
+    /// The project's files Git would add, relative to its folder: those of
+    /// [`Listing::inventory`] that Git does not track.
+    fn untracked(&self) -> BTreeSet<String> {
+        let prefix = Path::new(&self.place.repo.prefix);
+        let own = self.files.untracked().iter();
+        let own = own.filter_map(|name| Path::new(name).strip_prefix(prefix).ok());
+        own.filter_map(fastgate_base::path::slashes).collect()
     }
 
     /// The links and nested repositories that the project's list holds below `folder`. Each folder

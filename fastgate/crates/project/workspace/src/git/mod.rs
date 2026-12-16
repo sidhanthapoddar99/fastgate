@@ -73,6 +73,8 @@ pub struct Changed {
     pub hidden: Option<Hidden>,
     /// Untracked paths left out because the project ignores them when untracked.
     pub skipped_untracked: usize,
+    /// Those of `paths` that Git does not track.
+    pub untracked: BTreeSet<String>,
 }
 
 impl Changed {
@@ -280,6 +282,7 @@ impl Repo {
             .cloned();
         let mut inside = BTreeSet::new();
         let mut outside = BTreeSet::new();
+        let mut loose = BTreeSet::new();
         let mut skipped_untracked = 0;
         for diff::Change { path, .. } in tracked {
             match self.relative(&path) {
@@ -290,8 +293,12 @@ impl Repo {
         for path in &untracked {
             match self.relative(path) {
                 Some(rel) if skip_untracked(rel) => skipped_untracked += 1,
+                // A path that is also a tracked change, such as one just taken out of the index,
+                // counts as tracked.
                 Some(rel) => {
-                    inside.insert(rel.to_string());
+                    if inside.insert(rel.to_string()) {
+                        loose.insert(rel.to_string());
+                    }
                 }
                 None => {
                     outside.insert(path.clone());
@@ -306,6 +313,7 @@ impl Repo {
                 tracked_link,
                 hidden,
                 skipped_untracked,
+                untracked: loose,
             },
             tracked_records,
             untracked,

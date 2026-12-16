@@ -303,6 +303,7 @@ pub(super) fn changed_from(
     let changes = Changes {
         paths: changed.paths,
         outside: changed.outside,
+        untracked: changed.untracked,
     };
     let (mut plan, can_narrow) = if let Some(reason) = unsure {
         (
@@ -384,11 +385,11 @@ fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<O
     let changes = match place {
         Place::Inside(path) => Changes {
             paths: vec![path.clone()],
-            outside: Vec::new(),
+            ..Changes::default()
         },
         Place::Outside(path) => Changes {
-            paths: Vec::new(),
             outside: vec![path.clone()],
+            ..Changes::default()
         },
     };
     let plan = if rung == Rung::Test {

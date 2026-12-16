@@ -165,8 +165,10 @@ The boundary's `paths` determine ownership. Its `test-paths` supplies the target
 
 ### What counts inside a boundary
 
-- By default fastgate skips dependency folders such as `node_modules`, `vendor`, `.venv` and `Pods`, build outputs such as `target`, `build`, `dist`, `.next`, `cmake-build-*` and .NET `bin` and `obj`, and tool caches, reports, logs and editor files. Rust's `src/bin` stays in scope. Installed dependencies and built programs can still count through package records and build inputs.
-- Markdown, `docs/`, README, LICENSE and CHANGELOG are also skipped. If a test reads one, name it in `include` or the target's `reads` so an edit can select that test.
+- A file Git tracks counts wherever it lies, because tracking says it is source: an edit to a tracked `vendor/lib.js` or `tools/bin/run.sh` selects the boundary's targets and starts them again.
+- For a file Git does not track, fastgate skips dependency folders such as `node_modules`, `vendor`, `.venv` and `Pods`, build outputs such as `target`, `build`, `dist`, `.next`, `cmake-build-*` and .NET `bin` and `obj`, and tool caches, reports, logs and editor files. Rust's `src/bin` stays in scope. Installed dependencies and built programs can still count through package records and build inputs.
+- Markdown, `docs/`, README, LICENSE and CHANGELOG are skipped even when Git tracks them. If a test reads one, name it in `include` or the target's `reads` so an edit can select that test.
+- The project's own `ignore` applies to tracked files too.
 - A boundary adds its filters to the root `ignore` and `include`. An include from either level wins over all ignores for paths the boundary covers. It does not extend ownership. To count another folder, add it to `paths` or use a dependency. Use `reads` for a single target's extra input.
 - Check overlapping boundaries independently. A file ignored by one can still count for the other. Keep include globs narrow so fastgate can skip the rest of an ignored tree.
 - `[general] include` loads other configuration files. It has no effect on input filtering. Review and commit the project declarations before expecting reuse (`04_reuse.md` § What counts as a change).
@@ -181,8 +183,8 @@ All seven switches default to `true`. Set an individual switch to `false` only a
 | `outside-boundaries` | FG2044 means the starting folder lies outside all boundary paths |
 | `other-boundary` | FG2045 means the run selects only other boundaries |
 | `unowned-code` | FG2046 names tracked source files outside all boundaries. Check for missing paths |
-| `tracked-ignored` | FG2049 flags tracked paths on the built-in ignore list. Check for committed output or a real input |
-| `force-include` | FG2050 identifies tracked, default-ignored inputs restored by an include |
+| `tracked-ignored` | FG2049 flags tracked docs that the built-in list skips. Check whether a test reads one |
+| `force-include` | FG2050 identifies inputs that an include restores from the built-in list |
 | `ignored-read` | FG2048 names ignored files a test opened whose content joined the pass. Silencing it leaves the checks in place |
 | `unwatched-folder` | FG2051 says once per run what ignored files could not be watched. Include the files tests read |
 | `runtime-watch` | FG2052 explains the reliance on committed declarations on macOS and Windows. It appears on the first reuse in a checkout, in `check` and in `why` for a cached target |

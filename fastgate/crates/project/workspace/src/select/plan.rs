@@ -1,6 +1,7 @@
 //! What a selection returns: the targets to run, the targets covered by them, what happened to each
 //! changed path, and the reason behind every choice.
 
+use crate::boundary::Tracking;
 use crate::select::model::Pattern;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +12,15 @@ pub struct Changes {
     pub paths: Vec<String>,
     /// Changed paths outside the project root, relative to the git top level. No boundary can own them.
     pub outside: Vec<String>,
+    /// Those of `paths` that Git does not track. Every other path counts as tracked.
+    pub untracked: BTreeSet<String>,
+}
+
+impl Changes {
+    /// What Git says of one of `paths`.
+    pub fn tracking(&self, path: &str) -> Tracking {
+        Tracking::of(self.untracked.contains(path))
+    }
 }
 
 /// A path given on its own, such as to `--explain`, placed against the project root.

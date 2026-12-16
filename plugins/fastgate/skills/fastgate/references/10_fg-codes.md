@@ -46,7 +46,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2044, FG2045 | the starting folder is outside all boundaries or the selection is elsewhere | Verify the checkout and selected names before accepting the result |
 | FG2046 | tracked source lies outside every boundary | Add missing paths to the right boundary |
 | FG2048 | a test opened an ignored file that no input names, and its content is now part of the pass | Name it in `include` if tests read it, or its folder in `[cache] exclude` if it is a cache. See `04_reuse.md` § What counts as a change |
-| FG2049, FG2050 | tracked files match default ignores or an include restores one | Verify generated files and real inputs under `02_config.md` § Warning switches |
+| FG2049, FG2050 | tracked docs match default ignores or an include restores a default-ignored file | Check the docs tests read and the real inputs under `02_config.md` § Warning switches |
 | FG2051 | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 | FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
 | FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |

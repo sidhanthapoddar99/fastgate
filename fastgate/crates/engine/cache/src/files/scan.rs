@@ -6,6 +6,7 @@ use super::pool::each;
 use super::seen::{Kind, Look, Seen};
 use super::stamp::quiet_before;
 use crate::outputs::excluded;
+use fastgate_workspace::boundary::Tracking;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -110,6 +111,7 @@ pub(super) fn scan(
     let paths = Arc::new(std::mem::take(&mut list.paths));
     let refused = std::mem::take(&mut list.refused);
     let (until, listed, known) = (look.until, Arc::clone(&paths), was.clone());
+    let untracked = Arc::clone(&list.trees[0].untracked);
     let places = Arc::new((0..paths.len()).collect());
     let rows = each(places, until, move |&at: &usize| {
         let path = &listed[at];
@@ -118,10 +120,10 @@ pub(super) fn scan(
             return Err(Stop::Refused(why.clone()));
         }
         // Keep names for the read watch, but never manufacture a digest for omitted bytes.
-        if scopes
-            .as_ref()
-            .is_some_and(|scope| !scope.needs(Path::new(path)))
-        {
+        let needs = |scope: &Arc<crate::declared::Scopes>| {
+            scope.needs(Path::new(path), Tracking::of(untracked.contains(path)))
+        };
+        if scopes.as_ref().is_some_and(|scope| !needs(scope)) {
             let full = look.root.join(path);
             if std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file()) {
                 return Ok((None, false));
