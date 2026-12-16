@@ -85,6 +85,8 @@ pub struct RunCtx<'a> {
     /// What the runner may do with each test program's own pass, `None` when the run reuses no
     /// pass of the target.
     pub programs: Option<&'a Programs>,
+    /// Single-target observer for builds that also compile unselected packages.
+    pub build_watch: Option<&'a fastgate_reuse::watch::Watch>,
 }
 
 /// What a run lets a runner do with a test program's own pass.

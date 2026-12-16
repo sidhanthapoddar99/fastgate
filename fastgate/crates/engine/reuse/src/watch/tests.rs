@@ -247,3 +247,32 @@ fn a_large_tree_warns_and_keeps_watching_its_immediate_children() {
     assert!(watch.finish().unwrap_err().contains("docs/large"));
     Watch::validate(root, &["docs".into()]).unwrap();
 }
+
+#[test]
+fn only_peer_opens_during_a_build_are_exempt() {
+    let dir = fixture();
+    let root = dir.path();
+    let peer = root.join(GUIDE);
+    let peers = std::slice::from_ref(&peer);
+    for stage in ["setup", "build", "test", "other"] {
+        fs::write(root.join("other"), "input").unwrap();
+        let watch = Watch::start(root, &[GUIDE.into(), "other".into()]).unwrap();
+        if stage == "setup" {
+            fs::read(&peer).unwrap();
+        }
+        watch.begin_build();
+        fs::read(&peer).unwrap();
+        if stage == "other" {
+            fs::read(root.join("other")).unwrap();
+        }
+        watch.end_build(peers);
+        if stage == "test" {
+            fs::read(&peer).unwrap();
+        }
+        match stage {
+            "build" => watch.finish().unwrap(),
+            "other" => assert!(watch.finish().unwrap_err().contains("other")),
+            _ => assert!(watch.finish().unwrap_err().contains(GUIDE)),
+        }
+    }
+}

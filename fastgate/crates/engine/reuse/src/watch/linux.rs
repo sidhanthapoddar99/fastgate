@@ -11,11 +11,15 @@ use std::mem::MaybeUninit;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-/// One kernel queue per running target. Only its first event matters: anything in it
-/// vetoes storage, including loss of a watch or a queue overflow.
+type Opens = std::sync::OnceLock<Result<BTreeSet<PathBuf>, String>>;
+
+/// One kernel queue per running target. An unaccounted open, loss of a watch
+/// or queue overflow vetoes storage.
 pub struct Watch {
     fd: OwnedFd,
     shallow: Vec<String>,
+    before_build: Opens,
+    build: Opens,
     names: BTreeMap<i32, (PathBuf, Stamp)>,
 }
 
@@ -71,6 +75,8 @@ impl Watch {
             fd: inotify::init(flags).map_err(|why| format!("cannot watch boundary: {why}"))?,
             names: BTreeMap::new(),
             shallow: Vec::new(),
+            before_build: Opens::new(),
+            build: Opens::new(),
         };
         let mut folders = BTreeSet::new();
         for name in paths {
@@ -119,6 +125,39 @@ impl Watch {
         Ok(())
     }
 
+    fn opened(&self) -> Result<BTreeSet<PathBuf>, String> {
+        let mut opened = BTreeSet::new();
+        self.drain(|path| {
+            opened.insert(path.to_owned());
+            Ok(true)
+        })?;
+        Ok(opened)
+    }
+
+    /// Keep setup and prerequisite steps outside the compiler exemption.
+    pub fn begin_build(&self) {
+        self.before_build.get_or_init(|| self.opened());
+    }
+
+    /// A single target may compile other packages before starting any tests.
+    /// Drain once at that point. The same file opened later still vetoes a pass.
+    pub fn end_build(&self, peers: &[PathBuf]) {
+        if peers.is_empty() {
+            return;
+        }
+        self.build.get_or_init(|| {
+            let mut opened = self.opened()?;
+            if !opened.is_empty() {
+                for path in peers {
+                    if let Ok(peer) = fastgate_base::path::canonical(path) {
+                        opened.remove(&peer);
+                    }
+                }
+            }
+            Ok(opened)
+        });
+    }
+
     /// Check the paths before draining the queue so a change during verification counts too.
     pub fn finish_with(
         self,
@@ -135,6 +174,24 @@ impl Watch {
                 return Err(format!("boundary path `{}` changed", path.display()));
             }
         }
+        let allows = |path: &Path| Ok(covered.as_ref().map_err(Clone::clone)?.contains(path));
+        for build in [self.before_build.get(), self.build.get()]
+            .into_iter()
+            .flatten()
+        {
+            for path in build.as_ref().map_err(Clone::clone)? {
+                if !allows(path)? {
+                    return Err(format!(
+                        "boundary contradicted at `{}` before tests",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        self.drain(allows)
+    }
+
+    fn drain(&self, mut allows: impl FnMut(&Path) -> Result<bool, String>) -> Result<(), String> {
         let mut buffer = [MaybeUninit::uninit(); 512];
         let mut events = inotify::Reader::new(&self.fd, &mut buffer);
         let reads = ReadFlags::OPEN | ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE;
@@ -163,12 +220,7 @@ impl Watch {
                 use std::os::unix::ffi::OsStrExt;
                 path.join(std::ffi::OsStr::from_bytes(name.to_bytes()))
             });
-            if reads.contains(event.events())
-                && covered
-                    .as_ref()
-                    .map_err(Clone::clone)?
-                    .contains(leaf.as_ref().unwrap_or(path))
-            {
+            if reads.contains(event.events()) && allows(leaf.as_ref().unwrap_or(path))? {
                 continue;
             }
             if let Some(leaf) = leaf {

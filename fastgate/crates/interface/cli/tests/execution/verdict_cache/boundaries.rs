@@ -198,3 +198,56 @@ fn boundary_veto_reports_hidden_index_flags_even_on_a_pre_admission_hit() {
         );
     }
 }
+
+#[test]
+fn changed_lane_keeps_its_pass_after_a_workspace_build() {
+    let fixture = crate::execution::stage_timers::Fixture::new();
+    fixture.run_json(&[], &[]);
+    fixture
+        .sample
+        .write("alpha/src/lib.rs", "#[test] fn edited() {}\n");
+    let run = || {
+        let out = fixture
+            .sample
+            .kept_command()
+            .args(["run", "--json", "--changed", "HEAD"])
+            .output()
+            .unwrap();
+        let (doc, exit) = document(&out);
+        assert_eq!(exit, 0, "{doc}");
+        doc
+    };
+    let fresh = run();
+    let next = run();
+    assert_eq!(
+        next["targets"][0]["cache"]["state"], "reused",
+        "{fresh}\n{next}"
+    );
+    fixture.sample.write(
+        "alpha/src/lib.rs",
+        r#"
+        #[test] fn outside() {
+            std::fs::read("../beta/src/lib.rs").unwrap();
+        }
+    "#,
+    );
+    for _ in 0..2 {
+        let report = run();
+        let why = report["targets"][0]["cache"]["why"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(why.contains("beta/src/lib.rs"), "{report}");
+    }
+}
+
+#[test]
+fn a_listed_folder_link_outside_the_boundary_cannot_keep_a_pass() {
+    let sample = project("web/linked/input");
+    std::os::unix::fs::symlink("../api", sample.dir.path().join("web/linked")).unwrap();
+    commit(sample.dir.path(), "link to a different lane");
+    for _ in 0..2 {
+        let report = run(&sample, "fresh");
+        let why = report["targets"][0]["cache"]["why"].as_str().unwrap();
+        assert!(why.contains("web/linked"), "{report}");
+    }
+}

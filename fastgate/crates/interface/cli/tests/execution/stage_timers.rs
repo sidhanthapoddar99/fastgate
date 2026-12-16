@@ -294,7 +294,8 @@ fn assert_changed_lane(fixture: &Fixture) {
     assert_eq!(changed["targets"].as_array().unwrap().len(), 1, "{changed}");
     assert_eq!(changed["targets"][0]["name"], "alpha", "{changed}");
     let counts = &changed["counts"];
-    assert_eq!(counts["git_processes"].as_u64(), Some(28), "{counts}");
+    assert_eq!(counts["input_snapshots"].as_u64(), Some(3), "{counts}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(31), "{counts}");
 }
 
 #[test]

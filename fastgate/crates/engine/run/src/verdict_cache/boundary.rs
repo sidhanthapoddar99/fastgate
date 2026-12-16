@@ -103,6 +103,13 @@ impl Run<'_> {
         }
     }
 
+    pub(crate) fn single_watch(&self, target: &str) -> Option<&fastgate_reuse::watch::Watch> {
+        if !fastgate_reuse::watch::AVAILABLE || !self.peers.is_empty() {
+            return None;
+        }
+        self.pending.get(target)?.watch.as_ref()?.as_ref().ok()
+    }
+
     pub(super) fn watch_omissions(&self, pending: &mut Pending) {
         let mut names = pending.before.omitted.clone();
         if !self.peers.is_empty() {

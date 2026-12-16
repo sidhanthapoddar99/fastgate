@@ -19,6 +19,10 @@ pub struct Watch;
 
 #[cfg(not(target_os = "linux"))]
 impl Watch {
+    pub fn begin_build(&self) {}
+
+    pub fn end_build(&self, _: &[std::path::PathBuf]) {}
+
     pub fn unwatched(&self) -> &[String] {
         &[]
     }
