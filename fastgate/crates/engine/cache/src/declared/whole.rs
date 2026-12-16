@@ -99,6 +99,14 @@ impl Whole {
         self.kept.holds(path) && opens.is_none_or(|(opens, _)| opens.holds(path))
     }
 
+    /// An installation inside the checkout may also be the environment
+    /// the runner selected. Use its existing record in this snapshot.
+    pub fn records_installation(&self, marker: &Path) -> bool {
+        marker
+            .strip_prefix(self.kept.files.root())
+            .is_ok_and(|path| self.ignored.recorded(path))
+    }
+
     /// The ignored folders that nobody watches for this target.
     pub fn unwatched(&self) -> &[PathBuf] {
         &self.ignored.unwatched

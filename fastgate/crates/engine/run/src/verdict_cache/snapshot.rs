@@ -253,6 +253,7 @@ impl Reader<'_> {
             folders: &folders,
             files: &files,
         };
+        let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
         let mut engines = Engines::new();
@@ -260,6 +261,7 @@ impl Reader<'_> {
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
         if !compiles || !beside_it.is_empty() || !run.wrap.is_empty() {
             let place = python::Place {
+                inventory: inputs.whole(),
                 files: listing.files(),
                 cwd,
                 search: request.search,
@@ -284,7 +286,6 @@ impl Reader<'_> {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
         })?);
-        let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         let omitted = if check.is_some() {
             Vec::new()
         } else {

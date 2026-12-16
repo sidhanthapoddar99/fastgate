@@ -17,7 +17,7 @@ mod store;
 
 pub use changes::Changed;
 pub use git::HEAD_LOG;
-pub use opens::{Opens, Within};
+pub use opens::Opens;
 pub use seen::Kind;
 
 use crate::Unkeyable;

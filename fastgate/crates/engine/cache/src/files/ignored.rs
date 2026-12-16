@@ -205,6 +205,11 @@ impl Files {
 }
 
 impl Ignored {
+    /// Whether the install inventory already read this package manager record.
+    pub(crate) fn recorded(&self, path: &Path) -> bool {
+        fastgate_base::path::slashes(path).is_some_and(|name| self.installed.contains_key(&name))
+    }
+
     /// The digest of the installed packages.
     pub fn installed(&self) -> [u8; 32] {
         digest(&self.installed)

@@ -28,6 +28,7 @@ const UNKNOWN: [&str; 5] = ["conda", "hatch", "mamba", "micromamba", "virtualenv
 /// Where a command looks for its programs.
 pub(super) struct Place<'a> {
     pub(super) files: &'a Files,
+    pub(super) inventory: Option<&'a fastgate_cache::declared::Whole>,
     pub(super) cwd: &'a Path,
     pub(super) search: &'a OsStr,
     pub(super) env: &'a BTreeMap<String, String>,
@@ -125,8 +126,14 @@ impl Place<'_> {
         home: &Path,
         until: Instant,
     ) -> Result<(String, String), Unkeyable> {
-        let state = self.files.python_environment(home, until)?;
         let name = format!("packages of {}", self.shown(home));
+        if self
+            .inventory
+            .is_some_and(|whole| whole.records_installation(&home.join("pyvenv.cfg")))
+        {
+            return Ok((name, "checkout installation".into()));
+        }
+        let state = self.files.python_environment(home, until)?;
         Ok((name, hex::encode(state)))
     }
 

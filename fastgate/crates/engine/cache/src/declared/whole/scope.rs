@@ -4,7 +4,7 @@
 use super::{Kept, Request, Whole, reads, refusal};
 use crate::Unkeyable;
 use crate::declared::{RunInputs, Scopes, explicit};
-use crate::files::{Files, Kind, Opens, Within};
+use crate::files::{Files, Kind, Opens};
 use crate::input::InputStamp;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -133,7 +133,7 @@ impl Whole {
             )));
         }
         let opens = Opens {
-            within: Some(Within::new("", [], kept)),
+            within: Some(kept.into_iter().collect()),
             ..Opens::default()
         };
         let files = &self.kept.files;

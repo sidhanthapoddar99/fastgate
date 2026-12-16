@@ -294,3 +294,25 @@ fn links_inside_the_lane_count_the_link_and_its_destination() {
     link("../admin/new.ts", "front/one");
     assert_ne!(second, digest());
 }
+
+#[test]
+fn the_inventory_identifies_the_exact_environment_already_keyed() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "/.venv/\n").unwrap();
+    let env = root.join(".venv");
+    let package = env.join("lib/python3.12/site-packages/tool.dist-info");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(env.join("pyvenv.cfg"), "version = 3.12\n").unwrap();
+    let record = package.join("RECORD");
+    fs::write(&record, "tool.py,sha256=abc,42").unwrap();
+    let (inputs, _) = scoped(root).unwrap();
+    let first = inputs.whole().unwrap();
+    assert!(first.records_installation(&env.join("pyvenv.cfg")));
+    assert!(!first.records_installation(&root.join("other/pyvenv.cfg")));
+    fs::write(record, "tool.py,sha256=def,42").unwrap();
+    assert_ne!(
+        first.parts(),
+        scoped(root).unwrap().0.whole().unwrap().parts()
+    );
+}
