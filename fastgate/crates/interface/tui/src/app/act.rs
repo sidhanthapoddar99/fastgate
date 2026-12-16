@@ -38,6 +38,12 @@ pub(crate) enum Act {
     Target(i8),
     /// A setting's pop-up: the option beside the picked one in a shared row; `←` elsewhere closes.
     Side(i8),
+    /// A text field of a setting's pop-up: the cursor a character either way, or to an end.
+    Cursor(i8),
+    /// A setting's pop-up: save the value it shows.
+    Save,
+    /// A setting's list: `1` adds an item, `-1` deletes the selected one.
+    Item(i8),
     Failure(i8),
     Match(i8),
     /// Analytics: the next tab, what its graphs count, what colours their bars.
@@ -64,7 +70,7 @@ pub(crate) enum Edit {
 
 impl Edit {
     /// The longest text a field takes.
-    const MOST: usize = 200;
+    pub(crate) const MOST: usize = 200;
 
     fn apply(self, text: &mut String) {
         match self {
@@ -100,13 +106,16 @@ impl App {
             }
             Act::Find => self.step(Step::StartFind),
             Act::Type(edit) => self.typed(edit),
-            Act::Keep => self.keep(),
+            Act::Keep => return self.keep(),
             Act::Sort(by) => self.sort(by),
             Act::Project => self.pick(),
             Act::Range => self.range(),
             Act::Copy => return self.copy(),
             Act::Target(by) => return self.turn_target(by),
             Act::Side(by) => self.side(by),
+            Act::Cursor(by) => self.editor(|e| e.cursor(by)),
+            Act::Save => return self.save_shown(),
+            Act::Item(by) => self.editor(|e| e.item(by)),
             Act::Failure(by) => {
                 let shown = self.mode.opened_mut().map(|o| o.show_failure(by));
                 if let Some(Err(why)) = shown {
@@ -141,22 +150,32 @@ impl App {
                 edit.apply(&mut picker.typed);
                 picker.at = 0;
             }
+            Mode::Setting(page) => {
+                if let Some(editor) = &mut page.editor {
+                    editor.typed(edit);
+                }
+            }
             _ => {}
         }
     }
 
-    fn keep(&mut self) {
-        let Mode::Picking(picker) = &self.mode else {
-            self.step(Step::EndFind);
-            return;
+    fn keep(&mut self) -> Vec<Effect> {
+        let picker = match &self.mode {
+            Mode::Setting(_) => return self.save_pick(),
+            Mode::Picking(picker) => picker,
+            _ => {
+                self.step(Step::EndFind);
+                return Vec::new();
+            }
         };
         let Some(project) = picker.marked().map(|row| row.project.clone()) else {
             self.say("No project has this name. Esc keeps what was on.");
-            return;
+            return Vec::new();
         };
         self.scope.project = project;
         self.need = Need::Person;
         self.step(Step::Close);
+        Vec::new()
     }
 
     fn pick(&mut self) {

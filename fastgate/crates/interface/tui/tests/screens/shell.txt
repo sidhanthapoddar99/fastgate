@@ -11,12 +11,12 @@
  │ 7     │ │    harbor                       138 runs    5 minutes ago        │
  │ ·     │ │    notebook                      44 runs    37 minutes ago       │
  │ ·     │ │    lumen                         23 runs    44 minutes ago       │
- │ 8 !1  │ │    docs-site                     12 runs    52 minutes ago       │
- │ 9     │ │                                                                  │
+ │ 8     │ │    docs-site                     12 runs    52 minutes ago       │
+ │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -36,12 +36,12 @@
  │ 7     │ │                   numbers count every one.                       │
  │ ·     │ │ Stopped runs      5 runs were stopped by someone. The key number │
  │ ·     │ │                   counts only runs that came to a result.        │
- │ 8 !1  │ ╰──────────────────────────────────────────────────────────────────╯
- │ 9     │ ╭ Keys in the menu, then on every page ────────────────────────────╮
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9 !1  │ ╭ Keys in the menu, then on every page ────────────────────────────╮
  │ ·     │ │ ↑↓         go through the pages, also j and k, Tab and Shift+Tab │
  │ ·     │ │ Enter      go into the page, also →                              │
  │▌?     │ │ 1 to 9     go to a page                                          │
- │       │ │ ↑↓         select a row, also j and k                            │
+ │ ·     │ │ ↑↓         select a row, also j and k                            │
  │       │ │ PgUp PgDn  one screen up or down                                 │
  │       │ │ Home End   the first or the last, also g and G                   │
  │       │ │ Enter      open the selected row, if it has more to show         │
@@ -60,20 +60,20 @@
  │ Disk             5 │ │ Stopped runs      5 runs were stopped by someone. The key number counts only runs that came │
  │ Analytics        6 │ │                   to a result.                                                              │
  │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
- │ Remote CI        · │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
- │ Slop guard       · │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
- │                    │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
- │ Setup         !1 8 │ │ on, and the number beside it says how long that  │ │ 1 to 9     go to a page                │
- │ Setup project    9 │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
- │ Setup local      · │ │                                                  │ │ PgUp PgDn  one screen up or down       │
- │ Settings in use  · │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
- │▌Help             ? │ │                   not run, – someone stopped it. │ │            g and G                     │
- │                    │ │                   A second ! means that files    │ │ Enter      open the selected row, if   │
- │                    │ │                   changed while it ran, so its   │ │            it has more to show         │
- │                    │ │                   result is for older code.      │ │ Esc        undo the last thing, else   │
+ │ Remote CI        · │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
+ │ Slop guard       · │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
+ │                    │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
+ │ Settings           │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
+ │ In force         8 │ │ on, and the number beside it says how long that  │ │ 1 to 9     go to a page                │
+ │ Global        !1 9 │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
+ │ Project          · │ │                                                  │ │ PgUp PgDn  one screen up or down       │
+ │ Project local    · │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
+ │                    │ │                   not run, – someone stopped it. │ │            g and G                     │
+ │ Help               │ │                   A second ! means that files    │ │ Enter      open the selected row, if   │
+ │▌Help             ? │ │                   changed while it ran, so its   │ │            it has more to show         │
+ │ Integrations     · │ │                   result is for older code.      │ │ Esc        undo the last thing, else   │
  │                    │ │ Whole time        From the command to its        │ │            back to the menu. It never  │
- │ MACHINE            │ │                   verdict. ▲ means at least a    │ │            quits                       │
+ │ Machine            │ │                   verdict. ▲ means at least a    │ │            quits                       │
  │ Processor      72% │ │                   quarter and a second longer    │ │ /          find in the table           │
  │ ━━━━━━━━━━╸━━╸──── │ │                   than usual for the same        │ │ s          sort by the next column, S  │
  │ 18.8/23.1/32       │ │                   command. The wait in line is   │ │            the other way               │
@@ -102,12 +102,12 @@
  │ 7     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
  │ ·     │ │▌14:24      ✗   ● harbor    web                              58s  │
  │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
- │ 8 !1  │ │ 13:12      ✗   ● harbor    api                           2m 31s  │
- │ 9     │ │ Fri 16:48  ✗!  ● harbor    gate                          3m 26s  │
+ │ 8     │ │ 13:12      ✗   ● harbor    api                           2m 31s  │
+ │ 9 !1  │ │ Fri 16:48  ✗!  ● harbor    gate                          3m 26s  │
  │ ·     │ │ Fri 15:21  ✗   ● fastgate  lint                             21s  │
  │ ·     │ │                                                                  │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Details ─────────────────────────────── ✗ 1 of 183 tests failed ─╮
+ │ ·     │ ╭ Details ─────────────────────────────── ✗ 1 of 183 tests failed ─╮
  │       │ │ Time         58s, no usual time yet                              │
  │       │ │ Why          timed out after 30s waiting for .sidebar            │
  │       │ │              tests/sidebar.spec.ts:31                            │
@@ -127,12 +127,12 @@
  │ 7     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
  │ ·     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
  │ ·     │ │ 14:24      ✗   ● harbor    web                              58s  │
- │ 8 !1  │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
- │ 9     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
+ │ 8     │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
+ │ 9 !1  │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
  │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
  │ ·     │ │ 13:55      ✓   ● notebook  gate                             24s  │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
  │       │ │ Time         2m 41s, no usual time yet                           │
  │       │ │ Project      harbor                                              │
  │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
@@ -152,12 +152,12 @@
  │ 7     │ │                                   WHY IT WAITS          EARLIEST │
  │ ·     │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
  │ ·     │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
- │ 8 !1  │ ╰──────────────────────────────────────────────────────────────────╯
- │ 9     │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9 !1  │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
  │ ·     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
  │ ·     │ │ ✓  ● harbor     gate            slot-2  ● Claude  2m 41s   14:29 │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ harbor · web in slot-2 is first in line ─────────────────────────╮
+ │ ·     │ ╭ harbor · web in slot-2 is first in line ─────────────────────────╮
  │       │ │ started by Claude Code                                           │
  │       │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget… │
  │       │ │ Held by      api in slot-3  24.0 GiB  ~28s left, and 2 more      │
@@ -182,7 +182,7 @@
  │ ·     │
  │ ·     │
  │ ?     │
- │       │
+ │ ·     │
  │       │
  │       │
  │       │

@@ -160,22 +160,66 @@ fn nudge(agent: &str, places: &Places) -> Nudge {
 /// reads, and `None` when a place could not be read.
 type Has = fn(&Places) -> Option<bool>;
 
+/// How one agent gets the skill: each command with what it does, in order, and what to do after
+/// the last one, which is no command.
+pub(crate) struct AgentInstall {
+    pub(crate) agent: &'static str,
+    pub(crate) steps: Vec<(&'static str, String)>,
+    pub(crate) after: Option<&'static str>,
+}
+
+impl AgentInstall {
+    /// The whole install on one line, as help's last line says it.
+    fn line(&self) -> String {
+        let commands = self.steps.iter().map(|(_, command)| command.as_str());
+        let mut line = commands.collect::<Vec<_>>().join(", then ");
+        if let Some(after) = self.after {
+            line.push_str(&format!(", then {after}"));
+        }
+        line
+    }
+}
+
+/// Every agent the skill installs into: the two that take it as a plugin, then every other one.
+/// The help's last line and the live view's Integrations page both read this one list.
+pub(crate) fn installs() -> Vec<AgentInstall> {
+    vec![
+        AgentInstall {
+            agent: "Claude Code",
+            steps: vec![
+                (
+                    "Add the plugin's marketplace",
+                    format!("/plugin marketplace add {MARKETPLACE}"),
+                ),
+                ("Install the plugin", format!("/plugin install {PLUGIN}")),
+            ],
+            after: None,
+        },
+        AgentInstall {
+            agent: "Codex",
+            steps: vec![(
+                "Add the marketplace and the plugin",
+                format!("codex plugin marketplace add {MARKETPLACE} && codex plugin add {PLUGIN}"),
+            )],
+            after: Some("start a new thread"),
+        },
+        AgentInstall {
+            agent: "Other agents",
+            steps: vec![("Add the skill", NPX.to_owned())],
+            after: None,
+        },
+    ]
+}
+
 /// How to find the skill of an agent whose skill folders this build knows, and how to install it.
 fn known(agent: &str) -> Option<(Has, String)> {
-    match agent {
-        "Claude Code" => Some((
-            claude_has,
-            format!("/plugin marketplace add {MARKETPLACE}, then /plugin install {PLUGIN}"),
-        )),
-        "Codex" => Some((
-            codex_has,
-            format!(
-                "codex plugin marketplace add {MARKETPLACE} && codex plugin add {PLUGIN}, \
-                 then start a new thread"
-            ),
-        )),
-        _ => None,
-    }
+    let has: Has = match agent {
+        "Claude Code" => claude_has,
+        "Codex" => codex_has,
+        _ => return None,
+    };
+    let install = installs().into_iter().find(|i| i.agent == agent)?;
+    Some((has, install.line()))
 }
 
 /// Claude Code reads skills from `skills/` in its settings folder and `.claude/skills/` in the

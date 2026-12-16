@@ -57,6 +57,7 @@ impl App {
                 self.open_setting(Some(&key));
                 Vec::new()
             }
+            Enter::Copy => self.copy(),
             Enter::NextTheme => {
                 self.theme = self.theme.with(self.theme.scheme.next());
                 vec![Effect::SaveTheme(self.theme.scheme)]
@@ -169,6 +170,11 @@ impl App {
             }
             Mode::Opened(opened) if !opened.find.is_empty() => {
                 opened.clear_find();
+            }
+            Mode::Setting(page) if page.editor.as_ref().is_some_and(|e| e.typing) => {
+                if let Some(editor) = &mut page.editor {
+                    editor.back();
+                }
             }
             Mode::Picking(_) | Mode::Opened(_) | Mode::Setting(_) | Mode::Explaining { .. } => {
                 self.step(Step::Close)

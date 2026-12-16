@@ -11,12 +11,12 @@
  │ 7     │ ╭ Time line ───────────────────────────────────────────────────────╮
  │ ·     │ │                 0s            3m 26s      Took  Result           │
  │ ·     │ │ ▌ api              ▓▓▓▓▓▓▓▓▓▓███████    2m 56s  ✗ 3 of 1,212     │
- │ 8 !1  │ │   and 2 more    web, lint                       ✓ all passed     │
- │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8     │ │   and 2 more    web, lint                       ✓ all passed     │
+ │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Log of api ────────────────────── lines 4,096 to 4,100 of 4,188 ─╮
  │ ·     │ │                                                                  │
  │ ?     │ │    ---- projects::rename_returns_200 ----                        │
- │       │ │  ✗ thread 'projects::rename_returns_200' panicked at crates/api/ │
+ │ ·     │ │  ✗ thread 'projects::rename_returns_200' panicked at crates/api/ │
  │       │ │    tests/projects.rs:161:9:                                      │
  │       │ │  ✗ assertion `left == right` failed: rename returns 200          │
  │       │ │      left: 404                                                   │
@@ -35,20 +35,20 @@
  │ Disk             5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                        │
  │ Analytics        6 │ │   rename returns 200 (left 404, right 200)   in projects::rename_returns_200                │
  │ Improve          7 │ │ ! 2 files changed while it ran, so this result is for older code.                           │
- │                    │ │ Run it again  fastgate run --no-fail-fast api --case 'projects::rename_returns_200'         │
- │ Remote CI        · │ │               c copies it                                                                   │
- │ Slop guard       · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────╮
- │ Setup         !1 8 │ │                 0s                         2m 00s        3m 26s      Took  Result           │
- │ Setup project    9 │ │   waited        ····                                                  18s  for memory       │
- │ Setup local      · │ │   got ready         ░░                                                 8s                   │
- │ Settings in use  · │ │ ▌ api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████     2m 56s  ✗ 3 of 1,212     │
- │ Help             ? │ │   web                 ▓▓▓▓▓███████                                    52s  ✓ 183 passed     │
- │                    │ │   lint                ██                                               9s  ✓ passed         │
- │                    │ │   finished up                                                 ▒        4s                   │
- │                    │ │   reused        vector, db-migrations, types                            —  ✓ saved 2m 33s+  │
+ │ Remote CI        · │ │ Run it again  fastgate run --no-fail-fast api --case 'projects::rename_returns_200'         │
+ │ Slop guard       · │ │               c copies it                                                                   │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Settings           │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────╮
+ │ In force         8 │ │                 0s                         2m 00s        3m 26s      Took  Result           │
+ │ Global        !1 9 │ │   waited        ····                                                  18s  for memory       │
+ │ Project          · │ │   got ready         ░░                                                 8s                   │
+ │ Project local    · │ │ ▌ api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████     2m 56s  ✗ 3 of 1,212     │
+ │                    │ │   web                 ▓▓▓▓▓███████                                    52s  ✓ 183 passed     │
+ │ Help               │ │   lint                ██                                               9s  ✓ passed         │
+ │ Help             ? │ │   finished up                                                 ▒        4s                   │
+ │ Integrations     · │ │   reused        vector, db-migrations, types                            —  ✓ saved 2m 33s+  │
  │                    │ │ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   wrote 9.6 GB   built on disk  │
- │ MACHINE            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Machine            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Processor      72% │ ╭ Log of api ───────────────────────────────────────────────── lines 4,096 to 4,106 of 4,188 ─╮
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             │
  │ 18.8/23.1/32       │ │    ---- projects::rename_returns_200 ----                                                   │
@@ -80,15 +80,15 @@
  │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Slop guard       · │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │                    │ │                   0s                   1m 00s               2m 00s          usual ▾ 3m 26s      Took    Written  Result             │
- │ Setup         !1 8 │ │   waited          ······                                                                         18s             for memory         │
- │ Setup project    9 │ │   got ready             ░░░                                                                       8s                                │
- │ Setup local      · │ │ ▌ api                      ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████     2m 56s     9.6 GB  ✗ 3 of 1,212       │
- │ Settings in use  · │ │   web                      ▓▓▓▓▓▓▓███████████                                                    52s     1.7 GB  ✓ 183 passed       │
- │ Help             ? │ │   lint                     ███                                                                    9s     100 MB  ✓ passed           │
+ │ Settings           │ │   waited          ······                                                                         18s             for memory         │
+ │ In force         8 │ │   got ready             ░░░                                                                       8s                                │
+ │ Global        !1 9 │ │ ▌ api                      ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████     2m 56s     9.6 GB  ✗ 3 of 1,212       │
+ │ Project          · │ │   web                      ▓▓▓▓▓▓▓███████████                                                    52s     1.7 GB  ✓ 183 passed       │
+ │ Project local    · │ │   lint                     ███                                                                    9s     100 MB  ✓ passed           │
  │                    │ │   finished up                                                                            ▒        4s                                │
- │                    │ │   reused          vector, db-migrations, types                                                     —             ✓ saved 2m 33s+    │
- │                    │ │ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   13.1 GiB of memory   built on disk                                    │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Help               │ │   reused          vector, db-migrations, types                                                     —             ✓ saved 2m 33s+    │
+ │ Help             ? │ │ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   13.1 GiB of memory   built on disk                                    │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Log of api ───────────────────────────────────────────────────────────────────────────────────────── lines 4,096 to 4,115 of 4,188 ─╮
  │                    │ │ 4,096                                                                                                                               │
  │                    │ │ 4,097    ---- projects::rename_returns_200 ----                                                                                     │
@@ -97,7 +97,7 @@
  │                    │ │ 4,100      left: 404                                                                                                                │
  │                    │ │ 4,101     right: 200                                                                                                                │
  │                    │ │ 4,102  ✗ test projects::rename_keeps_id ... FAILED                                                                                  │
- │ MACHINE            │ │ 4,103    test billing::case_4102 ... ok                                                                                             │
+ │ Machine            │ │ 4,103    test billing::case_4102 ... ok                                                                                             │
  │ Processor      72% │ │ 4,104    test billing::case_4103 ... ok                                                                                             │
  │ ━━━━━━━━━━╸━━╸──── │ │ 4,105    test billing::case_4104 ... ok                                                                                             │
  │ 18.8/23.1/32       │ │ 4,106    test billing::case_4105 ... ok                                                                                             │
@@ -126,12 +126,12 @@
  │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Time line ───────────────────────────────────────────────────────╮
  │ ·     │ │                 0s            3m 12s      Took  Result           │
- │ 8 !1  │ │   waited, rea…  ····░                      44s  37s for memory   │
- │ 9     │ │ ▌ fastgate           ▓▓▓▓▓▓▓▓██████     2m 21s  ✓ 2,310 passed   │
+ │ 8     │ │   waited, rea…  ····░                      44s  37s for memory   │
+ │ 9 !1  │ │ ▌ fastgate           ▓▓▓▓▓▓▓▓██████     2m 21s  ✓ 2,310 passed   │
  │ ·     │ │   and 2 more    typecheck, lint                 ✓ all passed     │
  │ ·     │ │   reused        cli, docs, tui, sta…         —  ✓ saved 2m 19s   │
  │ ?     │ │ ▌ fastgate   ▓ built 1m 20s   █ tested 1m 01s   wrote 4.9 GB     │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Log of fastgate ─────────────────────────────────────────────────╮
  │       │ │   This log is no longer on disk.                                 │
  │       │ │                                                                  │
@@ -151,12 +151,12 @@
  │ 7     │ │   uv was not found on PATH                                       │
  │ ·     │ │ Run it again  fastgate gate                          c copies it │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8 !1  │ ╭ Time line ───────────────────────────────────────────────────────╮
- │ 9     │ │                 0s                6s      Took  Result           │
+ │ 8     │ ╭ Time line ───────────────────────────────────────────────────────╮
+ │ 9 !1  │ │                 0s                6s      Took  Result           │
  │ ·     │ │   got ready     ░░░░░░░░░░░░░░░░░░░░        6s                   │
  │ ·     │ │ ▌ gate                                       —  ! not run        │
  │ ?     │ │ ▌ gate   it never started                                        │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Log of gate ─────────────────────────────────────────────────────╮
  │       │ │   This log is no longer on disk.                                 │
  │       │ │                                                                  │
@@ -176,12 +176,12 @@
  │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Time line ───────────────────────────────────────────────────────╮
  │ ·     │ │                 0s               14s      Took  Result           │
- │ 8 !1  │ │   got ready     ░░░░░░░░░░░░░░░░           11s                   │
- │ 9     │ │   finished up                   ▒▒▒▒        3s                   │
+ │ 8     │ │   got ready     ░░░░░░░░░░░░░░░░           11s                   │
+ │ 9 !1  │ │   finished up                   ▒▒▒▒        3s                   │
  │ ·     │ │   reused        web, vector, db-mig…         —  ✓ saved 6m 00s+  │
  │ ·     │ │                                                                  │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ No log ──────────────────────────────────────────────────────────╮
+ │ ·     │ ╭ No log ──────────────────────────────────────────────────────────╮
  │       │ │   Every target was reused, so there is no new log.               │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -200,20 +200,20 @@
  │ Disk             5 │ │      left: 404                                                                              │
  │ Analytics        6 │ │     right: 200                                                                              │
  │ Improve          7 │ │  ✗ test projects::rename_keeps_id ... FAILED                                                │
- │                    │ │    test billing::case_4102 ... ok                                                           │
- │ Remote CI        · │ │    test billing::case_4103 ... ok                                                           │
- │ Slop guard       · │ │    test billing::case_4104 ... ok                                                           │
- │                    │ │    test billing::case_4105 ... ok                                                           │
- │ Setup         !1 8 │ │    test billing::case_4106 ... ok                                                           │
- │ Setup project    9 │ │    test billing::case_4107 ... ok                                                           │
- │ Setup local      · │ │    test billing::case_4108 ... ok                                                           │
- │ Settings in use  · │ │    test billing::case_4109 ... ok                                                           │
- │ Help             ? │ │    test billing::case_4110 ... ok                                                           │
- │                    │ │    test billing::case_4111 ... ok                                                           │
- │                    │ │    test billing::case_4112 ... ok                                                           │
- │                    │ │    test billing::case_4113 ... ok                                                           │
+ │ Remote CI        · │ │    test billing::case_4102 ... ok                                                           │
+ │ Slop guard       · │ │    test billing::case_4103 ... ok                                                           │
+ │                    │ │    test billing::case_4104 ... ok                                                           │
+ │ Settings           │ │    test billing::case_4105 ... ok                                                           │
+ │ In force         8 │ │    test billing::case_4106 ... ok                                                           │
+ │ Global        !1 9 │ │    test billing::case_4107 ... ok                                                           │
+ │ Project          · │ │    test billing::case_4108 ... ok                                                           │
+ │ Project local    · │ │    test billing::case_4109 ... ok                                                           │
+ │                    │ │    test billing::case_4110 ... ok                                                           │
+ │ Help               │ │    test billing::case_4111 ... ok                                                           │
+ │ Help             ? │ │    test billing::case_4112 ... ok                                                           │
+ │ Integrations     · │ │    test billing::case_4113 ... ok                                                           │
  │                    │ │    test billing::case_4114 ... ok                                                           │
- │ MACHINE            │ │    test billing::case_4115 ... ok                                                           │
+ │ Machine            │ │    test billing::case_4115 ... ok                                                           │
  │ Processor      72% │ │    test billing::case_4116 ... ok                                                           │
  │ ━━━━━━━━━━╸━━╸──── │ │    test billing::case_4117 ... ok                                                           │
  │ 18.8/23.1/32       │ │    test billing::case_4118 ... ok                                                           │
@@ -241,20 +241,20 @@
  │ Disk             5 │ │ Run it again  fastgate run --no-fail-fast rust --case 'case'                    c copies it │
  │ Analytics        6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Improve          7 │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────╮
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Remote CI        · │ ╭ Log of rust ────────────────────────────────────────────────────────────────────────────────╮
- │ Slop guard       · │ │   This log is no longer on disk.                                                            │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Slop guard       · │ ╭ Log of rust ────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │   This log is no longer on disk.                                                            │
+ │ Settings           │ │                                                                                             │
+ │ In force         8 │ │                                                                                             │
+ │ Global        !1 9 │ │                                                                                             │
+ │ Project          · │ │                                                                                             │
+ │ Project local    · │ │                                                                                             │
  │                    │ │                                                                                             │
- │ Setup         !1 8 │ │                                                                                             │
- │ Setup project    9 │ │                                                                                             │
- │ Setup local      · │ │                                                                                             │
- │ Settings in use  · │ │                                                                                             │
+ │ Help               │ │                                                                                             │
  │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ │                                                                                             │
  │                    │ │                                                                                             │
- │                    │ │                                                                                             │
- │                    │ │                                                                                             │
- │                    │ │                                                                                             │
- │ MACHINE            │ │                                                                                             │
+ │ Machine            │ │                                                                                             │
  │ Processor      72% │ │                                                                                             │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             │
  │ 18.8/23.1/32       │ │                                                                                             │

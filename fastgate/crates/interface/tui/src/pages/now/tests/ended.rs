@@ -166,7 +166,7 @@ fn the_only_checkout_of_a_project_is_left_out_of_the_name() {
     stage.press("down down");
     let screen = stage.screen(160, 48);
     assert!(line(&screen, "╭ Details").contains("✓ passed"), "{screen}");
-    assert!(line(&screen, "│ Project ").contains("notes"), "{screen}");
+    assert!(screen.contains("│ Project      notes"), "{screen}");
     assert!(
         line(&screen, "│ Folder ").contains("~/projects/notes"),
         "{screen}"
@@ -276,7 +276,11 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
     }
     assert!(line(&failed, "╭ Details").contains("✗ failed"), "{failed}");
     // The list's row alone, without the detail beside it: its time stands before its hour.
-    let row = line(&failed, "│▌✗").split("│ │").next().unwrap_or_default();
+    let pieces = line(&failed, "│▌✗").split("│ │");
+    let row = pieces
+        .into_iter()
+        .find(|p| p.contains("▌✗"))
+        .unwrap_or_default();
     let took = row
         .split_whitespace()
         .rev()

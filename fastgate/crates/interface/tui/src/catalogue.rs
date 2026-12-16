@@ -58,7 +58,10 @@ pub struct Held {
 pub enum Kind {
     Flag,
     /// A whole number, within these bounds when the schema names them.
-    Number { min: Option<i64>, max: Option<i64> },
+    Number {
+        min: Option<i64>,
+        max: Option<i64>,
+    },
     /// Free text, matching this regular expression when the schema names one, such as a size
     /// (`2 GiB`) or a duration (`90s`). `example` shows one value that matches.
     Text {
@@ -126,6 +129,41 @@ pub struct Catalogue {
     pub entries: Vec<Entry>,
     /// Why some layer could not be read; its settings are then missing, never guessed.
     pub problems: Vec<String>,
+}
+
+/// A value as TOML writes it, as a person reads it: yes and no, text without its quotes, a list
+/// with commas, and a command as it is typed.
+pub(crate) fn readable(key: &str, written: &str) -> String {
+    let parsed = written.trim().parse::<toml_edit::Value>();
+    let said = match parsed {
+        Ok(toml_edit::Value::Boolean(on)) => (if *on.value() { "yes" } else { "no" }).to_owned(),
+        Ok(toml_edit::Value::String(text)) if text.value().is_empty() => "empty".to_owned(),
+        Ok(toml_edit::Value::String(text)) => text.value().clone(),
+        Ok(toml_edit::Value::Array(items)) if items.is_empty() => "none".to_owned(),
+        Ok(toml_edit::Value::Array(items)) => list(key, &items),
+        _ => written.trim().to_owned(),
+    };
+    // A value over several lines would break the row.
+    said.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A command reads as it is typed. Any other list has commas.
+fn list(key: &str, items: &toml_edit::Array) -> String {
+    let command = key.ends_with("command") || key.ends_with("wrap");
+    let texts = items.iter().map(|item| match item.as_str() {
+        Some(text) if command => crate::copy::quote(text),
+        Some(text) => text.to_owned(),
+        None => item.to_string().trim().to_owned(),
+    });
+    texts
+        .collect::<Vec<_>>()
+        .join(if command { " " } else { ", " })
+}
+
+/// `file` as a path inside the project at `root`, or `None` when it lies outside.
+pub(crate) fn inside<'a>(root: Option<&str>, file: &'a str) -> Option<&'a str> {
+    let rest = file.strip_prefix(root?)?;
+    rest.strip_prefix(['/', '\\'])
 }
 
 /// A value to save, typed by the editor.

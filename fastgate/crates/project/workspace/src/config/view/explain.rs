@@ -88,7 +88,7 @@ pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
 }
 
 /// Doc comments wrap at 100 columns; an explanation reads as one paragraph.
-fn unwrap(text: &str) -> String {
+pub(in crate::config) fn unwrap(text: &str) -> String {
     text.split("\n\n")
         .map(|para| {
             para.split('\n')
@@ -155,7 +155,10 @@ fn step_into<'a>(node: &'a Value, step: &str) -> Option<(&'a Value, String)> {
 }
 
 /// Follows a `$ref` to its definition.
-fn resolve<'a>(v: &'a Value, defs: Option<&'a Map<String, Value>>) -> &'a Value {
+pub(in crate::config) fn resolve<'a>(
+    v: &'a Value,
+    defs: Option<&'a Map<String, Value>>,
+) -> &'a Value {
     match v.get("$ref").and_then(Value::as_str) {
         Some(r) => r
             .strip_prefix("#/$defs/")
@@ -166,7 +169,10 @@ fn resolve<'a>(v: &'a Value, defs: Option<&'a Map<String, Value>>) -> &'a Value 
 }
 
 /// An array's items, so `rule.paths` reads the `paths` of one rule.
-fn into_items<'a>(v: &'a Value, defs: Option<&'a Map<String, Value>>) -> &'a Value {
+pub(in crate::config) fn into_items<'a>(
+    v: &'a Value,
+    defs: Option<&'a Map<String, Value>>,
+) -> &'a Value {
     match v.get("items") {
         Some(items) if v.get("type") == Some(&Value::from("array")) => resolve(items, defs),
         _ => v,
@@ -195,7 +201,7 @@ fn kind(v: &Value, defs: Option<&Map<String, Value>>) -> String {
     }
 }
 
-fn allowed(v: &Value) -> Vec<Allowed> {
+pub(in crate::config) fn allowed(v: &Value) -> Vec<Allowed> {
     if let Some(Value::Array(values)) = v.get("enum") {
         return values
             .iter()

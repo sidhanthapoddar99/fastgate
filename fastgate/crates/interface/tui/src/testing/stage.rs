@@ -158,6 +158,9 @@ impl Stage {
                         saved: Ok(saved),
                     });
                 }
+                Effect::ReadIntegrations => {
+                    self.send(Msg::Integrations(super::catalogue::integrations()));
+                }
                 Effect::ReadSettings => {
                     let read = self.settings.clone();
                     self.send(Msg::Catalogue(Ok(read)));

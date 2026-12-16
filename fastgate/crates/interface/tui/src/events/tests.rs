@@ -82,8 +82,8 @@ fn a_theme_chosen_just_before_the_end_is_saved() {
             if frame.contains("Disk") && !frame.contains("Reading") && !done {
                 done = true;
                 let enter = || pressed(KeyCode::Enter);
-                // Into Setup from the menu, then find the theme and pick it.
-                let into = [key('8'), enter()];
+                // Into Global from the menu, then find the theme and pick it.
+                let into = [key('9'), enter()];
                 let to_theme = "/theme".chars().map(key);
                 let presses = into.into_iter().chain(to_theme);
                 for press in presses.chain([enter(), enter(), key('q')]) {

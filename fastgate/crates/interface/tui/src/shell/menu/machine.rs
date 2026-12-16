@@ -8,7 +8,6 @@ use crate::theme::Role;
 use crate::widgets::bar;
 use crate::widgets::gap;
 use fastgate_status::{Share, Switch};
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 /// One line at the foot of the menu, with what it says in words when the mouse rests on it, and
@@ -32,7 +31,7 @@ impl Shown {
 /// The lines in `width` cells, the most important first: a short form in fewer than `TALL` rows.
 pub(super) fn lines(cx: &Cx<'_>, width: u16, rows: u16) -> Vec<Shown> {
     let t = cx.theme;
-    let head = Span::styled("MACHINE", t.style(Role::Dim).add_modifier(Modifier::BOLD));
+    let head = super::heading(t, "Machine");
     let mut lines = vec![Shown::plain(Line::from(head))];
     let short = rows < TALL;
     for part in [processor(cx, width), memory(cx, width), writing(cx, width)] {

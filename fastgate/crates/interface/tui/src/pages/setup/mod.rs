@@ -9,14 +9,13 @@ mod rows;
 pub(super) mod setting;
 mod tiles;
 
-use crate::cx::Offered;
-use crate::cx::{Cx, Gap, Width};
+use crate::catalogue::{Catalogue, Entry, Layer};
+use crate::cx::{Catalogued, Cx, Offered, Width};
 use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, RowKey, Section, Tile};
 use crate::setup::Choice;
 use ability::Ability;
-use fastgate_status::{ConfigRow, ConfigView, Switch};
+use fastgate_status::Switch;
 use ratatui::text::Line;
-use setting::Layer;
 
 /// Says everything about the settings, also why they do not load.
 const SHOW: &str = "fastgate config show";
@@ -25,28 +24,34 @@ fn explain(key: &str) -> String {
     format!("fastgate config explain {key}")
 }
 
-/// Which of the settings a setup page shows.
+/// Which of the settings a settings page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shelf {
-    /// What the machine lets fastgate do, the view's theme and the home's settings.
+    /// What the machine lets fastgate do, setup's choices and the home's settings.
     Machine,
-    /// The settings the project's shared files set.
+    /// The settings of the project's shared file.
     Project,
-    /// The settings of the person's own files in this checkout.
+    /// The settings of the person's own file in this checkout.
     Local,
-    /// Every setting in force, defaults included.
+    /// Every setting in force, defaults included. It changes nothing.
     All,
 }
 
 impl Shelf {
-    /// Whether this page lists a setting of that layer.
-    fn holds(self, layer: Layer) -> bool {
+    /// The layer whose file the page writes; `None` for the page that only shows.
+    pub(crate) fn layer(self) -> Option<Layer> {
         match self {
-            Self::Machine => layer == Layer::Machine,
-            Self::Project => layer == Layer::Project,
-            Self::Local => layer == Layer::Local,
-            Self::All => true,
+            Self::Machine => Some(Layer::Global),
+            Self::Project => Some(Layer::Project),
+            Self::Local => Some(Layer::Local),
+            Self::All => None,
         }
+    }
+
+    /// Whether the page lists this setting.
+    fn holds(self, entry: &Entry) -> bool {
+        self.layer()
+            .is_none_or(|layer| entry.layers.contains(&layer))
     }
 }
 
@@ -61,24 +66,23 @@ enum Place {
     Choice(usize),
     /// Why setup's choices are not listed yet.
     Offer,
-    /// A warning of the settings.
-    Warning(usize),
-    /// Why there are no settings.
-    Missing,
-    /// A setting, by its place among the settings.
-    Setting(usize),
+    /// Why there are no settings to list: they are being read, could not be, or need a project.
+    Said,
+    /// A layer that could not be read, by its place among the catalogue's problems.
+    Problem(usize),
+    /// A setting, by its place among the page's entries.
+    Entry(usize),
 }
 
-impl Place {
-    /// The section it stands in.
-    fn group(self) -> usize {
-        match self {
-            Self::Ability(_) | Self::Folded => 0,
-            Self::Theme | Self::Choice(_) | Self::Offer => 1,
-            Self::Warning(_) | Self::Missing => 2,
-            Self::Setting(_) => 3,
-        }
-    }
+/// The sections before the settings' own: the abilities, setup's choices, and what is wrong.
+const FIRST_GROUP: usize = 3;
+
+/// Why the page has no settings to list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Said {
+    Reading,
+    Failed(String),
+    NoProject,
 }
 
 struct Setup {
@@ -86,10 +90,15 @@ struct Setup {
     abilities: Vec<Ability>,
     /// What setup offers, on the machine's page once it is read.
     choices: Vec<Choice>,
-    /// The rows of the config, each list as one.
-    settings: Vec<ConfigRow>,
+    /// The page's settings, those of one group after another.
+    entries: Vec<Entry>,
+    /// The groups of the settings, in order; an entry's section is `FIRST_GROUP` plus its place.
+    groups: Vec<String>,
+    /// The project's root, which names its files shortly.
+    root: Option<String>,
+    problems: Vec<String>,
+    said: Option<Said>,
     places: Vec<Place>,
-    gap: Option<Gap>,
 }
 
 pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
@@ -98,39 +107,19 @@ pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
         (Shelf::Machine, Offered::Read(choices)) => choices.clone(),
         _ => Vec::new(),
     };
-    let mut places = match shelf {
-        Shelf::Machine => machine_places(cx, &abilities, &choices),
-        _ => Vec::new(),
-    };
-    let mut settings = Vec::new();
-    // The machine's page is about the machine, so the project's settings failing to load is
-    // said on the other pages.
-    let gap = match cx.config() {
-        Err(gap) if shelf == Shelf::Machine => Some(gap),
-        Err(gap) => {
-            places.push(Place::Missing);
-            Some(gap)
-        }
-        Ok(config) => {
-            if shelf != Shelf::Machine {
-                places.extend((0..config.warnings.len()).map(Place::Warning));
-            }
-            settings = setting::all(config);
-            // A setting that a choice above changes is listed once, as the choice.
-            let chosen = |row: &ConfigRow| choices.iter().any(|c| c.key == row.key);
-            settings.retain(|row| shelf.holds(Layer::of(config, row)) && !chosen(row));
-            places.extend((0..settings.len()).map(Place::Setting));
-            None
-        }
-    };
-    let setup = Setup {
+    let mut setup = Setup {
         shelf,
         abilities,
         choices,
-        settings,
-        places,
-        gap,
+        entries: Vec::new(),
+        groups: Vec::new(),
+        root: None,
+        problems: Vec::new(),
+        said: None,
+        places: Vec::new(),
     };
+    setup.read(cx.catalogue);
+    setup.places = setup.all_places(cx);
     let fixed = Fixed {
         items: setup.places.iter().map(|p| setup.item(cx, *p)).collect(),
         sorts: &[],
@@ -160,7 +149,71 @@ fn machine_places(cx: &Cx<'_>, abilities: &[Ability], choices: &[Choice]) -> Vec
     places
 }
 
+/// The entries grouped, each group where its first entry stands, and the groups in that order.
+fn grouped(entries: Vec<Entry>) -> (Vec<Entry>, Vec<String>) {
+    let mut groups: Vec<String> = Vec::new();
+    for entry in &entries {
+        if !groups.contains(&entry.group) {
+            groups.push(entry.group.clone());
+        }
+    }
+    let mut entries = entries;
+    entries.sort_by_key(|e| groups.iter().position(|g| *g == e.group));
+    (entries, groups)
+}
+
 impl Setup {
+    /// Takes the page's settings from the catalogue, or says why there are none.
+    fn read(&mut self, catalogue: &Catalogued) {
+        let catalogue: &Catalogue = match catalogue {
+            Catalogued::NotAsked | Catalogued::Reading => return self.said = Some(Said::Reading),
+            Catalogued::Failed(why) => return self.said = Some(Said::Failed(why.clone())),
+            Catalogued::Read(catalogue) => catalogue,
+        };
+        self.root.clone_from(&catalogue.root);
+        self.problems.clone_from(&catalogue.problems);
+        let in_project = matches!(self.shelf, Shelf::Project | Shelf::Local);
+        if in_project && catalogue.root.is_none() {
+            self.said = Some(Said::NoProject);
+            return;
+        }
+        // A setting that a choice of setup changes is listed once, as the choice.
+        let chosen = |e: &Entry| {
+            let key = e.setup.as_deref().unwrap_or(&e.key);
+            self.choices.iter().any(|c| c.key == key)
+        };
+        let shelf = self.shelf;
+        let entries = catalogue
+            .entries
+            .iter()
+            .filter(|e| shelf.holds(e) && !chosen(e));
+        (self.entries, self.groups) = grouped(entries.cloned().collect());
+    }
+
+    fn all_places(&self, cx: &Cx<'_>) -> Vec<Place> {
+        let mut places = match self.shelf {
+            Shelf::Machine => machine_places(cx, &self.abilities, &self.choices),
+            _ => Vec::new(),
+        };
+        places.extend(self.said.is_some().then_some(Place::Said));
+        places.extend((0..self.problems.len()).map(Place::Problem));
+        places.extend((0..self.entries.len()).map(Place::Entry));
+        places
+    }
+
+    /// The section a place stands in.
+    fn group(&self, place: Place) -> usize {
+        match place {
+            Place::Ability(_) | Place::Folded => 0,
+            Place::Theme | Place::Choice(_) | Place::Offer => 1,
+            Place::Said | Place::Problem(_) => 2,
+            Place::Entry(at) => {
+                let group = &self.entries[at].group;
+                FIRST_GROUP + self.groups.iter().position(|g| g == group).unwrap_or(0)
+            }
+        }
+    }
+
     fn item(&self, cx: &Cx<'_>, place: Place) -> Item {
         let (key, find) = match place {
             Place::Ability(at) => {
@@ -183,44 +236,52 @@ impl Setup {
                 (RowKey(format!("choice:{}", c.key)), find)
             }
             Place::Offer => (RowKey("choice:none".into()), "setup choices".into()),
-            Place::Warning(at) => {
-                let text = warning(cx, at).unwrap_or_default();
-                (RowKey(format!("warning:{at}")), format!("! {text}"))
+            Place::Said => (RowKey("said".into()), self.said_words().1),
+            Place::Problem(at) => {
+                let text = &self.problems[at];
+                (RowKey(format!("problem:{at}")), format!("! {text}"))
             }
-            Place::Missing => (RowKey("warning:none".into()), "settings".into()),
-            Place::Setting(at) => {
-                let row = &self.settings[at];
-                let place = cx.config().map(|config| setting::place(cx, config, row));
-                let (value, place) = (setting::value(row), place.unwrap_or_default());
-                let find = format!("{} {value} {place}", row.key);
-                (RowKey::setting(&row.key), find)
+            Place::Entry(at) => {
+                let entry = &self.entries[at];
+                (RowKey::setting(&entry.key), self.find(cx, entry))
             }
         };
         Item {
             key,
-            group: place.group(),
+            group: self.group(place),
             find: find.to_lowercase(),
             vals: Vec::new(),
         }
+    }
+
+    /// What `/` looks in: the key, the group, its values and where they come from.
+    fn find(&self, cx: &Cx<'_>, entry: &Entry) -> String {
+        let root = self.root.as_deref();
+        let mut find = format!("{} {}", entry.key, entry.group);
+        for held in &entry.set {
+            let value = crate::catalogue::readable(&entry.key, &held.value);
+            let from = setting::from(cx, root, held);
+            find.push_str(&format!(" {value} {from}"));
+        }
+        find
     }
 
     fn place(&self, at: usize) -> Option<Place> {
         self.places.get(at).copied()
     }
 
-    fn setting<'a>(&'a self, cx: &Cx<'a>, at: usize) -> Option<(&'a ConfigView, &'a ConfigRow)> {
-        Some((cx.config().ok()?, self.settings.get(at)?))
+    /// The title of the row that says why there are no settings, and its words.
+    fn said_words(&self) -> (&'static str, String) {
+        match &self.said {
+            None => ("", String::new()),
+            Some(Said::Reading) => ("The settings", "Reading the settings…".into()),
+            Some(Said::Failed(why)) => ("The settings could not be read", why.clone()),
+            Some(Said::NoProject) => (
+                "No project here",
+                "Open fastgate tui inside a project to see its settings.".into(),
+            ),
+        }
     }
-
-    fn missing(&self) -> (&'static str, String) {
-        self.gap
-            .as_ref()
-            .map_or_else(Default::default, detail::missing)
-    }
-}
-
-fn warning<'a>(cx: &Cx<'a>, at: usize) -> Option<&'a str> {
-    cx.config().ok()?.warnings.get(at).map(String::as_str)
 }
 
 impl PageModel for Setup {
@@ -249,23 +310,21 @@ impl PageModel for Setup {
             Some(Place::Theme) => look::detail(cx, room),
             Some(Place::Choice(at)) => look::choice_detail(cx, &self.choices[at], room),
             Some(Place::Offer) => look::offer_detail(cx, room),
-            Some(Place::Warning(at)) => {
-                let text = warning(cx, at).unwrap_or_default();
-                detail::note(cx, "A warning about the settings", text, room)
-            }
-            Some(Place::Missing) => {
-                let (title, why) = self.missing();
+            Some(Place::Said) => {
+                let (title, why) = self.said_words();
                 detail::note(cx, title, &why, room)
             }
-            Some(Place::Setting(at)) if let Some((config, row)) = self.setting(cx, at) => {
-                detail::setting(cx, config, row, room)
+            Some(Place::Problem(at)) => {
+                let title = "A file of settings could not be read";
+                detail::note(cx, title, &self.problems[at], room)
             }
-            _ => Detail::default(),
+            // A setting's own pop-up draws it, the editor's, so the words live in one place.
+            Some(Place::Entry(_)) | None => Detail::default(),
         }
     }
 
-    /// The theme's own row changes it. Every other row opens its own page, because the list has
-    /// no detail beside it.
+    /// The theme's own row changes it, and a choice opens its options. Every other row opens its
+    /// own pop-up, because the list has no detail beside it.
     fn enter(&self, _: &Cx<'_>, at: Option<usize>) -> Enter {
         match at.and_then(|at| self.place(at)) {
             Some(Place::Theme) => Enter::NextTheme,
@@ -287,8 +346,8 @@ impl PageModel for Setup {
             Some(Place::Folded) => return Copied::Nothing("They are on already.".into()),
             Some(Place::Theme) => format!("fastgate tui theme {}", cx.theme.scheme.name()),
             Some(Place::Choice(_) | Place::Offer) => "fastgate setup".into(),
-            Some(Place::Setting(at)) => explain(&self.settings[at].key),
-            Some(Place::Warning(_) | Place::Missing) | None => SHOW.into(),
+            Some(Place::Entry(at)) => explain(&self.entries[at].key),
+            Some(Place::Said | Place::Problem(_)) | None => SHOW.into(),
         };
         Copied::Text {
             text,
@@ -300,7 +359,7 @@ impl PageModel for Setup {
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)> {
         match at.and_then(|at| self.place(at)) {
             Some(Place::Ability(at)) => explain::ability(&self.abilities[at]),
-            Some(Place::Setting(at)) => explain::setting(cx, &self.settings[at]),
+            Some(Place::Entry(at)) => explain::entry(cx, self.root.as_deref(), &self.entries[at]),
             _ => Vec::new(),
         }
     }

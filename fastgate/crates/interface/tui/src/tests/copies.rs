@@ -86,7 +86,7 @@ fn a_long_command_is_shown_with_its_end_marked() {
 fn a_saved_theme_shows_at_once_and_without_colour_it_says_why_not() {
     let mut s = Stage::new(story());
     // Setup's theme row opens its pop-up; the next theme is picked and saved.
-    s.press("8 / colours enter enter down enter");
+    s.press("9 / colours enter enter down enter");
     let blue = Scheme::ALL.iter().position(|s| *s == Scheme::Blue);
     let saved = Effect::SaveSetup {
         key: "theme".into(),
@@ -99,7 +99,7 @@ fn a_saved_theme_shows_at_once_and_without_colour_it_says_why_not() {
     );
     let exact = Theme::exact(Scheme::Violet);
     let mut s = Stage::new(story()).theme(exact);
-    s.press("8 / colours enter enter down enter");
+    s.press("9 / colours enter enter down enter");
     assert_eq!(said(s.app()), "blue is saved in ~/.fastgate/tui.toml.");
     assert_eq!(s.app().theme.scheme, Scheme::Blue);
 }

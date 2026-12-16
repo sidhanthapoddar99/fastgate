@@ -9,6 +9,8 @@
 // costs nothing that matters.
 
 pub mod build;
+#[cfg(feature = "schema")]
+pub mod catalogue;
 pub mod de;
 pub mod edit;
 pub mod keys;

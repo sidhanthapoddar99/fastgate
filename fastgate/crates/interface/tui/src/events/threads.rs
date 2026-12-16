@@ -122,6 +122,7 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
                 picked,
             },
             Work::ReadSettings => Msg::Catalogue(actions.settings()),
+            Work::ReadIntegrations => Msg::Integrations(actions.integrations()),
             Work::SaveSetting { layer, key, change } => Msg::SettingSaved {
                 saved: actions.save_setting(layer, &key, change),
                 layer,

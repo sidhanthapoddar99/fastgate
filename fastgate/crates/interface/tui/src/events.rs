@@ -45,8 +45,12 @@ enum Work {
     Save(Scheme),
     About(String),
     ReadSetup,
-    SaveSetup { key: String, picked: usize },
+    SaveSetup {
+        key: String,
+        picked: usize,
+    },
     ReadSettings,
+    ReadIntegrations,
     SaveSetting {
         layer: crate::catalogue::Layer,
         key: String,
@@ -111,6 +115,7 @@ impl Links {
                 drop(self.work.send(Work::SaveSetup { key, picked }));
             }
             Effect::ReadSettings => drop(self.work.send(Work::ReadSettings)),
+            Effect::ReadIntegrations => drop(self.work.send(Work::ReadIntegrations)),
             Effect::SaveSetting { layer, key, change } => {
                 self.saving += 1;
                 drop(self.work.send(Work::SaveSetting { layer, key, change }));
@@ -139,7 +144,10 @@ impl Links {
                 slot.take().map(|(doc, first)| Msg::Document { doc, first })
             }
             Mail::Said(msg) => {
-                if matches!(msg, Msg::ThemeSaved(_) | Msg::SetupSaved { .. } | Msg::SettingSaved { .. }) {
+                if matches!(
+                    msg,
+                    Msg::ThemeSaved(_) | Msg::SetupSaved { .. } | Msg::SettingSaved { .. }
+                ) {
                     self.saving = self.saving.saturating_sub(1);
                 }
                 Some(msg)

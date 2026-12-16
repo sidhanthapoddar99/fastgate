@@ -84,20 +84,37 @@ impl fastgate_tui::Actions for Local {
     }
 
     fn settings(&self) -> Result<fastgate_tui::catalogue::Catalogue, String> {
-        Err("not built yet".to_owned())
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        super::catalogue::read(&located.path)
     }
 
     fn save_setting(
         &self,
-        _: fastgate_tui::catalogue::Layer,
-        _: &str,
-        _: fastgate_tui::catalogue::Change,
+        layer: fastgate_tui::catalogue::Layer,
+        key: &str,
+        change: fastgate_tui::catalogue::Change,
     ) -> Result<fastgate_tui::catalogue::Saved, String> {
-        Err("not built yet".to_owned())
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        super::catalogue::save(&located.path, layer, key, change)
     }
 
     fn integrations(&self) -> Vec<fastgate_tui::catalogue::Integration> {
-        Vec::new()
+        let integration = |install: crate::commands::help::nudge::AgentInstall| {
+            let mut steps: Vec<(String, String)> = install
+                .steps
+                .into_iter()
+                .map(|(does, command)| (does.to_owned(), command))
+                .collect();
+            if let (Some(after), Some(last)) = (install.after, steps.last_mut()) {
+                last.0 = format!("{}, then {after}", last.0);
+            }
+            fastgate_tui::catalogue::Integration {
+                agent: install.agent.to_owned(),
+                steps,
+            }
+        };
+        let installs = crate::commands::help::nudge::installs();
+        installs.into_iter().map(integration).collect()
     }
 
     fn stop_asked(&self) -> bool {

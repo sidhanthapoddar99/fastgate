@@ -2,11 +2,13 @@
 
 use super::ability::Ability;
 use super::setting;
+use crate::catalogue::Entry;
 use crate::cx::Cx;
-use fastgate_status::{ConfigRow, Switch};
+use fastgate_status::Switch;
 
-pub(super) const ABOUT: &str = "The abilities are what this machine lets fastgate do. The \
-    settings are those in force in the folder at the top right, whoever set them.";
+pub(super) const ABOUT: &str = "The settings of the project at the top right, in each place a \
+    person keeps them: global for every project on this machine, project for everyone who works \
+    on it, and project local for this checkout alone. In force shows what wins, and where from.";
 
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
@@ -15,12 +17,18 @@ pub(super) const WORDS: &[(&str, &str)] = &[
          neither number.",
     ),
     (
-        "Set in",
-        "The file and the line that decide the value. `default` means that nobody set it.",
+        "From",
+        "Where the value in force comes from: global, project, project local, a variable such \
+         as FASTGATE_TIER, a flag, or `default` when nobody set it.",
     ),
     (
-        "hidden",
-        "A name such as TOKEN says that the value may be a secret, so it is never shown.",
+        "Here",
+        "The value this page's file holds. `·` means the file does not set it, so the value \
+         under it, or the default, is in force.",
+    ),
+    (
+        "+1",
+        "The setting is also set in that many other places, which the one in force wins over.",
     ),
     (
         "Theme",
@@ -43,19 +51,15 @@ pub(super) fn ability(a: &Ability) -> Vec<(String, String)> {
     said
 }
 
-pub(super) fn setting(cx: &Cx<'_>, row: &ConfigRow) -> Vec<(String, String)> {
-    // The table has yes, none and sizes in place of what stands in the file.
-    let mut said = vec![(
-        "As written".to_owned(),
-        match setting::value(row).starts_with("hidden") {
-            true => format!("{}, with a value that is hidden here", row.key),
-            false => format!("{} = {}", row.key, row.value),
-        },
-    )];
-    match cx.facts.abouts.get(&row.key) {
-        Some(Ok(text)) => said.push(("What it does".into(), text.clone())),
-        Some(Err(why)) => said.push(("What it does".into(), format!("unknown: {why}"))),
-        None => {}
+/// The setting as its file writes it, and what it does.
+pub(super) fn entry(cx: &Cx<'_>, root: Option<&str>, entry: &Entry) -> Vec<(String, String)> {
+    let mut said = Vec::new();
+    for held in &entry.set {
+        let from = setting::from(cx, root, held);
+        said.push((from, format!("{} = {}", entry.key, held.value)));
+    }
+    if !entry.about.is_empty() {
+        said.push(("What it does".into(), entry.about.clone()));
     }
     said
 }

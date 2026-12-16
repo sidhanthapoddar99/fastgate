@@ -241,6 +241,17 @@ pub(crate) fn offered() -> Result<Vec<fastgate_tui::setup::Choice>, Failure> {
     Ok(ground()?.1.choices)
 }
 
+/// The keys of the global `fastgate.toml` that `fastgate setup` offers on this machine, named as
+/// [`offered`] names its choices, so the live view edits them with setup's own choices.
+#[cfg(feature = "schema")]
+pub(crate) fn offered_keys() -> Vec<String> {
+    let global = |def: &Def| match def.spot {
+        choices::Spot::Global(key) => Some(key.to_string()),
+        choices::Spot::View => None,
+    };
+    defs(machine()).iter().filter_map(global).collect()
+}
+
 /// Saves one choice at option `picked`, as the setup screen would with every other choice left
 /// as the files hold it, and gives back the files written. Nothing is written when the pick is
 /// what the files hold already.

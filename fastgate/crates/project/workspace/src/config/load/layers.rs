@@ -26,6 +26,9 @@ pub(super) struct Found {
     /// Each `.git` the upward walk found absent.
     pub boundaries: Vec<PathBuf>,
     pub include_globs: Option<include::IncludeGlobs>,
+    /// One file's text given in place of what the disk holds, present or not, so a writer can
+    /// load what it would write before it writes it.
+    pub instead: Option<(PathBuf, String)>,
 }
 
 impl Found {
@@ -42,6 +45,9 @@ impl Found {
 
     fn optional_present(&mut self, file: &Path) -> Option<bool> {
         self.files.insert(file.to_owned(), ConfigFile::Optional);
+        if self.instead.as_ref().is_some_and(|(path, _)| path == file) {
+            return Some(true);
+        }
         let present = self.keep(present(file).map_err(|d| vec![*d]))?;
         if !present {
             self.absent(file);
@@ -52,6 +58,16 @@ impl Found {
     /// Records a consulted file that is not there.
     pub(super) fn absent(&mut self, file: &Path) {
         self.contents.insert(file.to_owned(), None);
+    }
+
+    /// Reads a consulted file, or takes the text given in its place.
+    fn read_file(&mut self, file: &Path) -> Option<String> {
+        let given = self.instead.as_ref().filter(|(path, _)| path == file);
+        let text = match given {
+            Some((_, text)) => Ok(text.clone()),
+            None => read_regular(file),
+        };
+        self.read(file, text)
     }
 
     /// Records the text read from a consulted file.
@@ -222,7 +238,7 @@ fn read_json(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
         .files
         .entry(file.to_owned())
         .or_insert(ConfigFile::Required);
-    let text = found.read(file, read_regular(file))?;
+    let text = found.read_file(file)?;
     let tree = found.keep(json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![*d]))?;
     part_root(tree, &mut found.faults)
 }
@@ -270,7 +286,7 @@ fn read_toml(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
         .files
         .entry(file.to_owned())
         .or_insert(ConfigFile::Required);
-    let text = found.read(file, read_regular(file))?;
+    let text = found.read_file(file)?;
     let (node, faults) = found.keep(toml_doc::parse_partial(&text, &shown(root, file)))?;
     found.add(faults);
     Some(node)
@@ -320,7 +336,14 @@ pub(super) fn check_roles(layers: &[Layer], found: &mut Found) {
     use std::collections::BTreeMap;
 
     let mut seen = BTreeMap::new();
+    // A file whose text is given in place of the disk's may not be written yet; then it has no
+    // identity, and it plays only the role it is given.
+    let unwritten = found.instead.as_ref().map(|(path, _)| path.clone());
+    let unwritten = unwritten.filter(|path| !path.exists());
     for file in layers.iter().filter_map(|layer| layer.file.as_deref()) {
+        if unwritten.as_deref() == Some(file) {
+            continue;
+        }
         let Some(identity) = found.keep(
             fastgate_base::fs::file::id_following(file)
                 .map_err(|error| vec![unreadable(file, &error)]),

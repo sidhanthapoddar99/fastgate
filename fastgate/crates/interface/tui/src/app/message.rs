@@ -36,6 +36,8 @@ pub(crate) enum Msg {
     ThemeSaved(Result<String, String>),
     /// What setup offers on this machine.
     Offered(Result<Vec<crate::setup::Choice>, String>),
+    /// The agents fastgate's skill can be added to.
+    Integrations(Vec<crate::catalogue::Integration>),
     /// Every setting, with its value in each layer.
     Catalogue(Result<crate::catalogue::Catalogue, String>),
     /// One setting was changed in one layer's file.
@@ -71,6 +73,8 @@ pub(crate) enum Effect {
     },
     /// Every setting, with its value in each layer.
     ReadSettings,
+    /// The agents fastgate's skill can be added to.
+    ReadIntegrations,
     /// One setting in one layer's file.
     SaveSetting {
         layer: crate::catalogue::Layer,

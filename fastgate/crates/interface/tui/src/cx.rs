@@ -32,6 +32,15 @@ pub(crate) enum Catalogued {
     Failed(String),
 }
 
+/// The coding agents fastgate's skill can be added to, as the program read them for Integrations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Agents {
+    #[default]
+    NotAsked,
+    Reading,
+    Read(Vec<crate::catalogue::Integration>),
+}
+
 /// How much room a box of the list has inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Width {
@@ -119,6 +128,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) offered: &'a Offered,
     /// Every setting, for the settings pages.
     pub(crate) catalogue: &'a Catalogued,
+    /// The agents the skill can be added to, for Integrations.
+    pub(crate) agents: &'a Agents,
     /// The class of the list's boxes.
     pub(crate) width: Width,
     /// The cells inside a box of the list.

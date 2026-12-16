@@ -1,7 +1,7 @@
 //! A dotted config key as `config explain` takes it: names, quoted names and list indexes.
 
 /// One name of a dotted key, and whether an index follows it.
-pub(super) struct Step {
+pub(in crate::config) struct Step {
     pub name: String,
     pub indexed: bool,
 }
@@ -10,7 +10,7 @@ pub(super) struct Step {
 /// part is a bare name of letters, digits, `-`, `_` or a `<name>` or `*` stand-in, or a name in double
 /// quotes; each may be followed by one whole-number index, because no key is a list of lists.
 /// Anything else is an error, because a key read loosely could explain a key the user did not mean.
-pub(super) fn steps(key: &str) -> Result<Vec<Step>, String> {
+pub(in crate::config) fn steps(key: &str) -> Result<Vec<Step>, String> {
     let mut out = Vec::new();
     let mut rest = key;
     loop {

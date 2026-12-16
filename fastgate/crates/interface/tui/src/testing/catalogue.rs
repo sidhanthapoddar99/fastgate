@@ -1,7 +1,9 @@
 //! The settings of the story's project, as the program would hand them to the view: a few of each
 //! kind, set in each layer, one overridden by a variable, and one the view does not edit.
 
-use crate::catalogue::{Catalogue, Change, Entry, From, Held, Integration, Kind, Layer, Saved, Value};
+use crate::catalogue::{
+    Catalogue, Change, Entry, From, Held, Integration, Kind, Layer, Saved, Value,
+};
 
 const ROOT: &str = "/home/dev/projects/fastgate/.worktrees/slot-3";
 const HOME_FILE: &str = "/home/dev/.fastgate/fastgate.toml";
@@ -56,7 +58,10 @@ fn general() -> Vec<Entry> {
         "general",
         "Which checks a run picks when it is not told: the quick ones, or every one.",
         Kind::OneOf(vec![
-            ("quick".into(), "lint, format and the tests the change reaches".into()),
+            (
+                "quick".into(),
+                "lint, format and the tests the change reaches".into(),
+            ),
             ("full".into(), "every check of every target".into()),
         ]),
         Some("\"quick\""),
@@ -90,7 +95,10 @@ fn test() -> Vec<Entry> {
         duration(),
         Some("\"10m\""),
     );
-    budget.set = vec![held("\"4m\"", Layer::Local, 2), held("\"6m\"", Layer::Project, 9)];
+    budget.set = vec![
+        held("\"4m\"", Layer::Local, 2),
+        held("\"6m\"", Layer::Project, 9),
+    ];
     let mut threads = entry(
         "test.threads",
         "test",
@@ -140,7 +148,11 @@ fn boundary() -> Vec<Entry> {
         None,
     );
     paths.layers = vec![Layer::Project, Layer::Local];
-    paths.set = vec![held("[\"crates/**\", \"Cargo.toml\", \"Cargo.lock\"]", Layer::Project, 14)];
+    paths.set = vec![held(
+        "[\"crates/**\", \"Cargo.toml\", \"Cargo.lock\"]",
+        Layer::Project,
+        14,
+    )];
     paths.note = Some(
         "fastgate keeps passes only while the boundary's file is committed; a local value keeps \
          none."
@@ -151,7 +163,10 @@ fn boundary() -> Vec<Entry> {
         "target fastgate",
         "What runs this target's tests.",
         Kind::OneOf(vec![
-            ("cargo".into(), "Cargo builds and lists the test harnesses".into()),
+            (
+                "cargo".into(),
+                "Cargo builds and lists the test harnesses".into(),
+            ),
             ("nextest".into(), "cargo-nextest runs the tests".into()),
         ]),
         None,

@@ -2,6 +2,7 @@
 //! answers. A choice of setup is edited on a copy, so closing without Enter changes nothing.
 
 use super::{Act, By};
+use crate::app::mode::edit::Editor;
 use crate::app::mode::{Mode, SettingPage, Step};
 use crate::app::{App, Effect, Need, Notice};
 use crate::cx::Offered;
@@ -24,13 +25,24 @@ impl App {
     }
 
     /// Opens the selected row's pop-up: the choice of setup named `key` with its options, else
-    /// the row's own words.
+    /// the row's setting in its editor, else the row's own words.
     pub(super) fn open_setting(&mut self, key: Option<&str>) {
-        let choice = match (&self.offered, key) {
-            (Offered::Read(choices), Some(key)) => choices.iter().find(|c| c.key == key).cloned(),
-            _ => None,
+        let page = match key.and_then(|key| self.offered_choice(key)) {
+            Some(choice) => SettingPage {
+                choice: Some(choice),
+                editor: None,
+            },
+            None => self.entry_page(),
         };
-        self.step(Step::Set(Box::new(SettingPage { choice })));
+        self.step(Step::Set(Box::new(page)));
+    }
+
+    /// A copy of the choice of setup named `key`, once setup's choices are read.
+    pub(super) fn offered_choice(&self, key: &str) -> Option<Choice> {
+        match &self.offered {
+            Offered::Read(choices) => choices.iter().find(|c| c.key == key).cloned(),
+            _ => None,
+        }
     }
 
     /// Within a row that options share, else `←` closes, as Esc does.
@@ -44,11 +56,16 @@ impl App {
         }
     }
 
-    /// Saves the open choice at its pick and closes. A pop-up without options only closes.
+    /// Saves the open choice at its pick and closes. A pop-up without options only closes. In a
+    /// setting's editor, Enter does what the selected row offers.
     pub(super) fn save_pick(&mut self) -> Vec<Effect> {
-        let Mode::Setting(page) = &self.mode else {
+        let Mode::Setting(page) = &mut self.mode else {
             return Vec::new();
         };
+        if let Some(editor) = &mut page.editor {
+            let change = editor.enter();
+            return change.map_or_else(Vec::new, |c| self.send_setting(c));
+        }
         let save = page.choice.as_ref().map(|c| Effect::SaveSetup {
             key: c.key.clone(),
             picked: c.picked,
@@ -81,6 +98,9 @@ impl App {
             (Some(Some(option)), Mode::Setting(page)) => {
                 if let Some(choice) = &mut page.choice {
                     choice.pick(option);
+                }
+                if let Some(editor) = &mut page.editor {
+                    editor.click(option);
                 }
             }
             _ => {}
@@ -149,6 +169,15 @@ impl App {
         };
         let files: Vec<String> = files.iter().map(short).collect();
         format!("{title}: {label}, saved in {}.", files.join(" and "))
+    }
+}
+
+/// The editor's row moved as the arrows ask.
+pub(super) fn edit_by(editor: &mut Editor, by: By) {
+    match by {
+        By::Rows(n) | By::Screens(n) => editor.step(isize::from(n)),
+        By::First => editor.select(0),
+        By::Last => editor.select(editor.rows().len().saturating_sub(1)),
     }
 }
 

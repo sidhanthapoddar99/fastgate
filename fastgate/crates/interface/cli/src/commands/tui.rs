@@ -2,6 +2,7 @@
 //! `fastgate` opens it too for a person who typed it at a terminal. `fastgate tui theme`: its
 //! colour theme, saved in `tui.toml` in fastgate's home.
 
+mod catalogue;
 mod local;
 pub(crate) mod settings;
 

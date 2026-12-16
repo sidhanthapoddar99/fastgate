@@ -1,0 +1,304 @@
+//! Tests of the catalogue and its writer, on projects written to a temporary folder.
+
+use super::*;
+use crate::config::load::Find;
+use std::collections::BTreeMap;
+use tempfile::TempDir;
+
+const PROJECT: &str = "\
+[boundary.core]
+paths = ['src/**']
+
+# the tests
+[test]
+fail-fast = false
+budget = '2m'
+
+[target.py]
+boundary = 'core'
+runner = 'pytest'
+";
+
+/// A project folder and a home beside it, each with its files.
+struct Place {
+    _dir: TempDir,
+    root: PathBuf,
+    home: PathBuf,
+}
+
+impl Place {
+    fn new(project: &str) -> Self {
+        let dir = tempfile::tempdir().expect("folder");
+        let (root, home) = (dir.path().join("project"), dir.path().join("home"));
+        std::fs::create_dir_all(&root).expect("project");
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::write(root.join(PROJECT_FILE), project).expect("project file");
+        Self {
+            _dir: dir,
+            root,
+            home,
+        }
+    }
+
+    fn write(&self, name: &str, text: &str) -> &Self {
+        let (folder, file) = match name {
+            GLOBAL_FILE => (&self.home, name),
+            _ => (&self.root, name),
+        };
+        std::fs::write(folder.join(file), text).expect("file");
+        self
+    }
+
+    fn text(&self, layer: Layer) -> String {
+        let file = Places::new(Some(&self.home), Some(&self.root)).file(layer);
+        std::fs::read_to_string(file.expect("a file")).unwrap_or_default()
+    }
+
+    fn options(&self) -> LoadOptions {
+        LoadOptions {
+            find: Find::File(self.root.join(PROJECT_FILE)),
+            home: Some(self.home.clone()),
+            env: BTreeMap::new(),
+            flags: Vec::new(),
+            running_version: None,
+        }
+    }
+
+    fn read(&self) -> Catalogue {
+        read(&self.options())
+    }
+
+    fn save(&self, layer: Layer, key: &str, change: Change) -> Result<Saved, String> {
+        save(&self.options(), layer, key, change)
+    }
+}
+
+fn entry<'a>(catalogue: &'a Catalogue, key: &str) -> &'a Entry {
+    let found = catalogue.entries.iter().find(|e| e.key == key);
+    found.unwrap_or_else(|| panic!("no {key} in {:#?}", catalogue.problems))
+}
+
+fn text(value: &str) -> Change {
+    Change::Set(Value::Text(value.to_owned()))
+}
+
+#[test]
+fn each_key_has_the_kind_its_schema_gives() {
+    let read = Place::new(PROJECT).read();
+    assert_eq!(read.problems, Vec::<String>::new());
+    assert_eq!(entry(&read, "test.fail-fast").kind, Kind::Flag);
+    let threads = &entry(&read, "test.threads").kind;
+    assert!(
+        matches!(threads, Kind::Number { min: Some(1), .. }),
+        "{threads:?}"
+    );
+    let budget = &entry(&read, "test.budget").kind;
+    assert!(
+        matches!(budget, Kind::Text { example: Some(e), .. } if e == "90s"),
+        "{budget:?}"
+    );
+    let Kind::OneOf(tiers) = &entry(&read, "general.tier").kind else {
+        panic!("tier is one of its words");
+    };
+    let words: Vec<&str> = tiers.iter().map(|t| t.0.as_str()).collect();
+    assert_eq!(words, ["fast", "heavy"]);
+    assert_eq!(entry(&read, "boundary.core.paths").kind, Kind::List);
+    assert_eq!(entry(&read, "rule").kind, Kind::Other);
+    let runner = entry(&read, "target.py.runner");
+    assert_eq!(runner.group, "target py");
+    assert!(matches!(&runner.kind, Kind::OneOf(w) if w.iter().any(|(v, _)| v == "pytest")));
+}
+
+#[test]
+fn each_key_lists_the_files_that_may_hold_it() {
+    let read = Place::new(PROJECT).read();
+    let layers = |key: &str| entry(&read, key).layers.clone();
+    assert_eq!(layers("test.budget"), Layer::ALL);
+    assert_eq!(layers("reserve.cpu"), [Layer::Global]);
+    assert_eq!(
+        layers("boundary.core.paths"),
+        [Layer::Project, Layer::Local]
+    );
+    assert_eq!(layers("general.include"), [Layer::Project]);
+    assert!(entry(&read, "boundary.core.paths").note.is_some());
+    assert!(entry(&read, "test.budget").note.is_none());
+}
+
+#[test]
+fn the_value_in_force_comes_first_then_each_one_below_it() {
+    let place = Place::new(PROJECT);
+    place
+        .write(GLOBAL_FILE, "[test]\nbudget = '1m'\n")
+        .write(LOCAL_FILE, "[test]\nbudget = '3m'\n");
+    let mut options = place.options();
+    options.env.insert("FASTGATE_BUDGET".into(), "4m".into());
+    let read = read(&options);
+    let set = &entry(&read, "test.budget").set;
+    let from: Vec<&Origin> = set.iter().map(|h| &h.origin).collect();
+    assert_eq!(
+        from,
+        [
+            &Origin::Env("FASTGATE_BUDGET".into()),
+            &Origin::Layer(Layer::Local),
+            &Origin::Layer(Layer::Project),
+            &Origin::Layer(Layer::Global),
+        ]
+    );
+    assert_eq!(set[2].value, "\"2m\"");
+    assert!(set[2].file.ends_with("fastgate.toml:7"), "{}", set[2].file);
+}
+
+#[test]
+fn a_value_in_an_included_file_comes_from_another_file() {
+    let project = format!("[general]\ninclude = ['more.toml']\n{PROJECT}");
+    let place = Place::new(&project);
+    place.write("more.toml", "[test]\nthreads = 3\n");
+    let read = place.read();
+    let threads = &entry(&read, "test.threads").set[0];
+    assert_eq!(
+        (threads.origin.clone(), threads.value.as_str()),
+        (Origin::Other, "3")
+    );
+    assert!(threads.file.contains("more.toml"), "{}", threads.file);
+}
+
+#[test]
+fn outside_a_project_only_the_machine_settings_are_listed() {
+    let place = Place::new(PROJECT);
+    let mut options = place.options();
+    options.find = Find::File(place.root.join("nowhere").join(PROJECT_FILE));
+    let read = read(&options);
+    assert_eq!(read.root, None);
+    assert_eq!(read.files.len(), 1);
+    assert!(read.entries.iter().any(|e| e.key == "reserve.cpu"));
+    assert!(!read.entries.iter().any(|e| e.key.starts_with("boundary")));
+}
+
+#[test]
+fn a_key_under_a_name_goes_under_its_table_and_a_new_file_holds_only_it() {
+    let place = Place::new(PROJECT);
+    let saved = place.save(Layer::Project, "target.py.timeout", text("5m"));
+    let saved = saved.expect("saved");
+    assert!(saved.changed);
+    assert_eq!(saved.in_force.map(|h| h.value), Some("\"5m\"".into()));
+    assert!(
+        place
+            .text(Layer::Project)
+            .contains("runner = 'pytest'\ntimeout = \"5m\"\n"),
+        "{}",
+        place.text(Layer::Project)
+    );
+    let local = place.save(Layer::Local, "target.py.timeout", text("7m"));
+    assert_eq!(
+        local.expect("saved").in_force.map(|h| h.origin),
+        Some(Origin::Layer(Layer::Local))
+    );
+    assert_eq!(place.text(Layer::Local), "[target.py]\ntimeout = \"7m\"\n");
+}
+
+#[test]
+fn a_list_and_a_word_are_written_as_the_schema_takes_them() {
+    let place = Place::new(PROJECT);
+    let list = Change::Set(Value::List(vec!["docs/**".into()]));
+    place
+        .save(Layer::Project, "boundary.core.ignore", list)
+        .expect("list");
+    place
+        .save(Layer::Project, "cache.reuse", text("whole"))
+        .expect("word");
+    let project = place.text(Layer::Project);
+    assert!(project.contains("ignore = [\"docs/**\"]"), "{project}");
+    assert!(project.contains("reuse = \"whole\""), "{project}");
+    place
+        .save(Layer::Project, "cache.reuse", text("false"))
+        .expect("flag");
+    assert!(place.text(Layer::Project).contains("reuse = false"));
+}
+
+#[test]
+fn a_removal_drops_the_key_and_a_table_left_empty() {
+    let place = Place::new(PROJECT);
+    place.write(LOCAL_FILE, "[test]\nfail-fast = true\n");
+    let saved = place.save(Layer::Local, "test.fail-fast", Change::Remove);
+    let in_force = saved.expect("removed").in_force.expect("the project's");
+    assert_eq!(in_force.origin, Origin::Layer(Layer::Project));
+    assert_eq!(place.text(Layer::Local), "");
+}
+
+#[test]
+fn a_key_the_file_may_not_hold_is_refused_and_nothing_is_written() {
+    let place = Place::new(PROJECT);
+    let global = place.save(Layer::Global, "boundary.core.paths", Change::Remove);
+    assert!(
+        global
+            .expect_err("project only")
+            .contains("project setting")
+    );
+    let project = place.save(Layer::Project, "reserve.cpu", text("50%"));
+    assert!(project.expect_err("global only").contains("global"));
+    let local = place.save(
+        Layer::Local,
+        "general.include",
+        Change::Set(Value::List(Vec::new())),
+    );
+    assert!(local.is_err());
+    let rule = place.save(Layer::Project, "rule", Change::Remove);
+    assert!(rule.expect_err("a list of tables").contains("in the file"));
+    assert_eq!(place.text(Layer::Project), PROJECT);
+    assert_eq!(place.text(Layer::Local), "");
+}
+
+#[test]
+fn a_change_fastgate_would_not_start_with_is_refused_in_the_loaders_words() {
+    let place = Place::new(PROJECT);
+    let saved = place.save(Layer::Project, "target.py.boundary", text("nowhere"));
+    let why = saved.expect_err("no such boundary");
+    assert!(
+        why.contains("would not start") && why.contains("FG2047"),
+        "{why}"
+    );
+    let number = place.save(Layer::Project, "test.threads", text("many"));
+    assert!(number.is_err());
+    assert_eq!(place.text(Layer::Project), PROJECT);
+}
+
+#[test]
+fn a_save_of_what_the_file_says_writes_nothing_and_comments_stay() {
+    let place = Place::new(PROJECT);
+    let same = place.save(
+        Layer::Project,
+        "test.fail-fast",
+        Change::Set(Value::Flag(false)),
+    );
+    assert!(!same.expect("saved").changed);
+    assert_eq!(place.text(Layer::Project), PROJECT);
+    place
+        .save(
+            Layer::Project,
+            "test.fail-fast",
+            Change::Set(Value::Flag(true)),
+        )
+        .expect("saved");
+    let project = place.text(Layer::Project);
+    assert!(
+        project.contains("# the tests\n[test]\nfail-fast = true\n"),
+        "{project}"
+    );
+}
+
+#[test]
+fn a_key_another_file_of_the_project_sets_is_changed_there() {
+    let project = format!("[general]\ninclude = ['more.toml']\n{PROJECT}");
+    let place = Place::new(&project);
+    place.write("more.toml", "[test]\nthreads = 3\n");
+    let saved = place.save(
+        Layer::Project,
+        "test.threads",
+        Change::Set(Value::Number(4)),
+    );
+    let why = saved.expect_err("set in more.toml");
+    assert!(
+        why.contains("more.toml") && why.contains("change it there"),
+        "{why}"
+    );
+}

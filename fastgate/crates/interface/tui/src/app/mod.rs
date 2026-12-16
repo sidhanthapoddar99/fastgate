@@ -80,6 +80,7 @@ pub(crate) struct App {
     /// What setup offers, read when Setup is first shown and again after each save.
     pub(crate) offered: crate::cx::Offered,
     pub(crate) catalogue: crate::cx::Catalogued,
+    pub(crate) agents: crate::cx::Agents,
     need: Need,
     dirty: bool,
 }
@@ -108,6 +109,7 @@ impl App {
             asked: BTreeSet::new(),
             offered: crate::cx::Offered::NotAsked,
             catalogue: crate::cx::Catalogued::NotAsked,
+            agents: crate::cx::Agents::NotAsked,
             need: Need::Nothing,
             dirty: true,
         }
@@ -138,6 +140,10 @@ impl App {
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
             Msg::Offered(read) => self.offered_read(read),
             Msg::Catalogue(read) => self.catalogue_read(read),
+            Msg::Integrations(read) => {
+                self.agents = crate::cx::Agents::Read(read);
+                self.need = Need::Document;
+            }
             Msg::SettingSaved { layer, key, saved } => {
                 effects = self.setting_saved(layer, &key, saved);
             }
@@ -175,6 +181,10 @@ impl App {
             Mode::Page => Where::Page,
             Mode::Opened(_) => Where::Opened,
             Mode::Explaining { .. } => Where::Help,
+            // A setting's text field takes every letter while it has the keys.
+            Mode::Setting(ref page) if page.editor.as_ref().is_some_and(|e| e.typing) => {
+                Where::Typing
+            }
             Mode::Setting(_) => Where::Setting,
             Mode::Finding | Mode::FindingInLog(_) | Mode::Picking(_) => Where::Typing,
         }
@@ -249,6 +259,7 @@ impl App {
             theme: &self.theme,
             offered: &self.offered,
             catalogue: &self.catalogue,
+            agents: &self.agents,
             width,
             list,
             page,

@@ -11,12 +11,12 @@
  │ 7     │ │ PROJECT      TARGET        USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │
  │ ·     │ │▌● fastgate   fastgate     2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 8 !1  │ ╭ Checks ──────────────────────────────────────────────────────────╮
- │ 9     │ │ ● fastgate   typecheck       25s  ▃▃▃▃▃▃▃  ≈        —            │
+ │ 8     │ ╭ Checks ──────────────────────────────────────────────────────────╮
+ │ 9 !1  │ │ ● fastgate   typecheck       25s  ▃▃▃▃▃▃▃  ≈        —            │
  │ ·     │ │ ● fastgate   lint            18s  ▃▃▃▃▃▃▃  ≈        —            │
  │ ·     │ │ ● harbor     lint             9s  ▃▃▃▃▃▃▃  ≈        —            │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ fastgate · fastgate ────────────────── last ran 14:19 in slot-4 ─╮
+ │ ·     │ ╭ fastgate · fastgate ────────────────── last ran 14:19 in slot-4 ─╮
  │       │ │ Slowest tests                                                    │
  │       │ │                                                                  │
  │       │ │ See all   fastgate times --slowest 20 -- fastgate       c copies │
@@ -35,20 +35,20 @@
  │ Disk             5 │ ╭ Tests ───────────────────────────────────────────╮ ╭ fastgate · fastgate ── last ran 14:19 ─╮
  │ Analytics        6 │ │ PROJECT     TARGET         USUAL 7 DAYS  AGAINST │ │ Against   ▲ 41s slower, 31%            │
  │ Improve          7 │ │▌● fastgate  fastgate      2m 52s ▅▅▅▆▆▆▆ ▲ 41s   │ │ Slow runs 4m 10s                       │
- │                    │ │ ● harbor    api           2m 20s ▃▄▄▅▆▆▆ ▲ 25s   │ │ Split     ▓▓▓▓▓████─  ▓ built █ tested │
- │ Remote CI        · │ │ ● harbor    vector        1m 44s ▃▃▃▂▂▂· ▼ 7s    │ │ Runs      63                           │
- │ Slop guard       · │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ ≈       │ │ Saved     2h 05m                       │
- │                    │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ ≈       │ │                                        │
- │ Setup         !1 8 │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ ≈       │ │ Each day                      ▾        │
- │ Setup project    9 │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ ≈       │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓███████─      │
- │ Setup local      · │ │ ● docs-site build             8s ▃··▃▃▃▃ ≈       │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓████████─     │
- │ Settings in use  · │ ╰──────────────────────────────────────────────────╯ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓████████─     │
- │ Help             ? │ ╭ Checks ──────────────────────────────────────────╮ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓████████─    │
- │                    │ │ ● fastgate  typecheck        25s ▃▃▃▃▃▃▃ ≈       │ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
- │                    │ │ ● fastgate  lint             18s ▃▃▃▃▃▃▃ ≈       │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
- │                    │ │ ● harbor    lint              9s ▃▃▃▃▃▃▃ ≈       │ │ Today    3m 12s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
+ │ Remote CI        · │ │ ● harbor    api           2m 20s ▃▄▄▅▆▆▆ ▲ 25s   │ │ Split     ▓▓▓▓▓████─  ▓ built █ tested │
+ │ Slop guard       · │ │ ● harbor    vector        1m 44s ▃▃▃▂▂▂· ▼ 7s    │ │ Runs      63                           │
+ │                    │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ ≈       │ │ Saved     2h 05m                       │
+ │ Settings           │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ ≈       │ │                                        │
+ │ In force         8 │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ ≈       │ │ Each day                      ▾        │
+ │ Global        !1 9 │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ ≈       │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓███████─      │
+ │ Project          · │ │ ● docs-site build             8s ▃··▃▃▃▃ ≈       │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓████████─     │
+ │ Project local    · │ ╰──────────────────────────────────────────────────╯ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓████████─     │
+ │                    │ ╭ Checks ──────────────────────────────────────────╮ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓████████─    │
+ │ Help               │ │ ● fastgate  typecheck        25s ▃▃▃▃▃▃▃ ≈       │ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
+ │ Help             ? │ │ ● fastgate  lint             18s ▃▃▃▃▃▃▃ ≈       │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
+ │ Integrations     · │ │ ● harbor    lint              9s ▃▃▃▃▃▃▃ ≈       │ │ Today    3m 12s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
  │                    │ │                                                  │ │                                        │
- │ MACHINE            │ │                                                  │ │ Slowest tests                          │
+ │ Machine            │ │                                                  │ │ Slowest tests                          │
  │ Processor      72% │ │                                                  │ │ queue::admission::a_full_machine_waits │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │   usual 14s  newest 14s                │
  │ 18.8/23.1/32       │ │                                                  │ │ ladder::the_whole_ladder_is_green      │
@@ -80,15 +80,15 @@
  │ Remote CI        · │ │ ● harbor     vector             1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Saved     2h 05m                                         │
  │ Slop guard       · │ │ ● harbor     web                   58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │                                                          │
  │                    │ │ ● harbor     db-migrations         49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │ Each day                  the week before ▾              │
- │ Setup         !1 8 │ │ ● notebook   rust                  30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████─          │
- │ Setup project    9 │ │ ● lumen      unit                  12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████─         │
- │ Setup local      · │ │ ● docs-site  build                  8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████─        │
- │ Settings in use  · │ ╰────────────────────────────────────────────────────────────────────────╯ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████─      │
- │ Help             ? │ ╭ Checks ────────────────────────────────────────────────────────────────╮ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████─  │
+ │ Settings           │ │ ● notebook   rust                  30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████─          │
+ │ In force         8 │ │ ● lumen      unit                  12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████─         │
+ │ Global        !1 9 │ │ ● docs-site  build                  8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████─        │
+ │ Project          · │ ╰────────────────────────────────────────────────────────────────────────╯ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████─      │
+ │ Project local    · │ ╭ Checks ────────────────────────────────────────────────────────────────╮ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████─  │
  │                    │ │ ● fastgate   typecheck             25s  ▃▃▃▃▃▃▃  ≈        —            │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████─ │
- │                    │ │ ● fastgate   lint                  18s  ▃▃▃▃▃▃▃  ≈        —            │ │ Today    3m 12s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████─ │
- │                    │ │ ● harbor     lint                   9s  ▃▃▃▃▃▃▃  ≈        —            │ │                                                          │
- │                    │ │                                                                        │ │ Slowest tests                                            │
+ │ Help               │ │ ● fastgate   lint                  18s  ▃▃▃▃▃▃▃  ≈        —            │ │ Today    3m 12s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████─ │
+ │ Help             ? │ │ ● harbor     lint                   9s  ▃▃▃▃▃▃▃  ≈        —            │ │                                                          │
+ │ Integrations     · │ │                                                                        │ │ Slowest tests                                            │
  │                    │ │                                                                        │ │ queue::admission::a_full_machine_waits                   │
  │                    │ │                                                                        │ │   usual 14s  newest 14s                                  │
  │                    │ │                                                                        │ │ gate::ladder::the_whole_ladder_is_green                  │
@@ -97,7 +97,7 @@
  │                    │ │                                                                        │ │   usual 9.9s  newest 9.9s                                │
  │                    │ │                                                                        │ │ run::reuse::a_changed_input_runs_fresh                   │
  │                    │ │                                                                        │ │   usual 7.4s  newest 7.4s                                │
- │ MACHINE            │ │                                                                        │ │ exec::launch::a_cancel_ends_the_tree                     │
+ │ Machine            │ │                                                                        │ │ exec::launch::a_cancel_ends_the_tree                     │
  │ Processor      72% │ │                                                                        │ │   usual 6.6s  newest 6.6s                                │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ store::migrates_from_every_version                       │
  │ 18.8/23.1/32       │ │                                                                        │ │   usual 5.1s  newest 5.1s                                │
@@ -129,15 +129,15 @@
  │ Remote CI        · │ │ ● harbor     vector                                   1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Saved     2h 05m                                                           │
  │ Slop guard       · │ │ ● harbor     web                                         58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │                                                                            │
  │                    │ │ ● harbor     db-migrations                               49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │ Each day                              the week before ▾                    │
- │ Setup         !1 8 │ │ ● notebook   rust                                        30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████─              │
- │ Setup project    9 │ │ ● lumen      unit                                        12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████─             │
- │ Setup local      · │ │ ● docs-site  build                                        8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─            │
- │ Settings in use  · │ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████─        │
- │ Help             ? │ ╭ Checks ──────────────────────────────────────────────────────────────────────────────────────╮ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████████─  │
+ │ Settings           │ │ ● notebook   rust                                        30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████─              │
+ │ In force         8 │ │ ● lumen      unit                                        12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████─             │
+ │ Global        !1 9 │ │ ● docs-site  build                                        8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─            │
+ │ Project          · │ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████─        │
+ │ Project local    · │ ╭ Checks ──────────────────────────────────────────────────────────────────────────────────────╮ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████████─  │
  │                    │ │ ● fastgate   typecheck                                   25s  ▃▃▃▃▃▃▃  ≈        —            │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████████─ │
- │                    │ │ ● fastgate   lint                                        18s  ▃▃▃▃▃▃▃  ≈        —            │ │ Today    3m 12s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████████─  │
- │                    │ │ ● harbor     lint                                         9s  ▃▃▃▃▃▃▃  ≈        —            │ │                                                                            │
- │                    │ │                                                                                              │ │ Slowest tests                                     Usual   Newest           │
+ │ Help               │ │ ● fastgate   lint                                        18s  ▃▃▃▃▃▃▃  ≈        —            │ │ Today    3m 12s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████████─  │
+ │ Help             ? │ │ ● harbor     lint                                         9s  ▃▃▃▃▃▃▃  ≈        —            │ │                                                                            │
+ │ Integrations     · │ │                                                                                              │ │ Slowest tests                                     Usual   Newest           │
  │                    │ │                                                                                              │ │ queue::admission::a_full_machine_waits              14s      14s           │
  │                    │ │                                                                                              │ │ gate::ladder::the_whole_ladder_is_green             11s      11s           │
  │                    │ │                                                                                              │ │ store::concurrent::sixteen_writers                 9.9s     9.9s           │
@@ -158,7 +158,7 @@
  │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
- │ MACHINE            │ │                                                                                              │ │                                                                            │
+ │ Machine            │ │                                                                                              │ │                                                                            │
  │ Processor      72% │ │                                                                                              │ │                                                                            │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                              │ │                                                                            │
  │ 18.8/23.1/32       │ │                                                                                              │ │                                                                            │
@@ -186,20 +186,20 @@
  │ Disk             5 │ ╭ Tests ───────────────────────────────────────────╮ ╭ fastgate · fastgate ── last ran 14:19 ─╮
  │ Analytics        6 │ │ PROJECT     TARGET         USUAL 7 DAYS  AGAINST │ │ Against   not counted                  │
  │ Improve          7 │ │▌● fastgate  fastgate      2m 25s ▂▂▂▃▄▄▄ –       │ │ Slow runs 3m 20s                       │
- │                    │ │ ● harbor    api           2m 02s ▂▂▂▃▄▄▄ –       │ │ Split     ▓▓▓▓▓████─  ▓ built █ tested │
- │ Remote CI        · │ │ ● harbor    vector        1m 48s ▄▄▃▃▃▃· –       │ │ Runs      121                          │
- │ Slop guard       · │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ –       │ │ Saved     3h 20m                       │
- │                    │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ –       │ │                                        │
- │ Setup         !1 8 │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ –       │ │ Each week                              │
- │ Setup project    9 │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ –       │ │ 15 Nov        —  before fastgate coun… │
- │ Setup local      · │ │ ● docs-site build             8s ▃··▃▃▃▃ –       │ │ 22 Nov        —  before fastgate coun… │
- │ Settings in use  · │ ╰──────────────────────────────────────────────────╯ │ 29 Nov   2m 11s  ▓▓▓▓▓▓▓▓███████─      │
- │ Help             ? │ ╭ Checks ──────────────────────────────────────────╮ │ 6 Dec    2m 52s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
- │                    │ │ ● fastgate  typecheck        25s ▃▃▃▃▃▃▃ –       │ │                                        │
- │                    │ │ ● fastgate  lint             18s ▃▃▃▃▃▃▃ –       │ │ Slowest tests                          │
- │                    │ │ ● harbor    lint              9s ▃▃▃▃▃▃▃ –       │ │ queue::admission::a_full_machine_waits │
+ │ Remote CI        · │ │ ● harbor    api           2m 02s ▂▂▂▃▄▄▄ –       │ │ Split     ▓▓▓▓▓████─  ▓ built █ tested │
+ │ Slop guard       · │ │ ● harbor    vector        1m 48s ▄▄▃▃▃▃· –       │ │ Runs      121                          │
+ │                    │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ –       │ │ Saved     3h 20m                       │
+ │ Settings           │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ –       │ │                                        │
+ │ In force         8 │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ –       │ │ Each week                              │
+ │ Global        !1 9 │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ –       │ │ 15 Nov        —  before fastgate coun… │
+ │ Project          · │ │ ● docs-site build             8s ▃··▃▃▃▃ –       │ │ 22 Nov        —  before fastgate coun… │
+ │ Project local    · │ ╰──────────────────────────────────────────────────╯ │ 29 Nov   2m 11s  ▓▓▓▓▓▓▓▓███████─      │
+ │                    │ ╭ Checks ──────────────────────────────────────────╮ │ 6 Dec    2m 52s  ▓▓▓▓▓▓▓▓▓▓██████████─ │
+ │ Help               │ │ ● fastgate  typecheck        25s ▃▃▃▃▃▃▃ –       │ │                                        │
+ │ Help             ? │ │ ● fastgate  lint             18s ▃▃▃▃▃▃▃ –       │ │ Slowest tests                          │
+ │ Integrations     · │ │ ● harbor    lint              9s ▃▃▃▃▃▃▃ –       │ │ queue::admission::a_full_machine_waits │
  │                    │ │                                                  │ │   usual 14s  newest 14s                │
- │ MACHINE            │ │                                                  │ │ ladder::the_whole_ladder_is_green      │
+ │ Machine            │ │                                                  │ │ ladder::the_whole_ladder_is_green      │
  │ Processor      72% │ │                                                  │ │   usual 11s  newest 11s                │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ store::concurrent::sixteen_writers     │
  │ 18.8/23.1/32       │ │                                                  │ │   usual 9.9s  newest 9.9s              │
@@ -227,20 +227,20 @@
  │ Disk             5 │ ╭ Tests ───────────────────────────────────────────╮ ╭ harbor · lint ──────── last ran 14:27 ─╮
  │ Analytics        6 │ │ PROJECT     TARGET         USUAL 7 DAYS  AGAINST │ │ Against   about the same               │
  │ Improve          7 │ │ ● fastgate  fastgate      2m 52s ▅▅▅▆▆▆▆ ▲ 41s   │ │ Slow runs 12s                          │
- │                    │ │ ● harbor    api           2m 20s ▃▄▄▅▆▆▆ ▲ 25s   │ │ Runs      27                           │
- │ Remote CI        · │ │ ● harbor    vector        1m 44s ▃▃▃▂▂▂· ▼ 7s    │ │ Saved     0                            │
- │ Slop guard       · │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ ≈       │ │                                        │
- │                    │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ ≈       │ │ Each day             the week before ▾ │
- │ Setup         !1 8 │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ ≈       │ │ Sun          9s  █████████████████████ │
- │ Setup project    9 │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ ≈       │ │ Mon          9s  █████████████████████ │
- │ Setup local      · │ │ ● docs-site build             8s ▃··▃▃▃▃ ≈       │ │ Tue          9s  █████████████████████ │
- │ Settings in use  · │ ╰──────────────────────────────────────────────────╯ │ Wed          9s  █████████████████████ │
- │ Help             ? │ ╭ Checks ──────────────────────────────────────────╮ │ Thu          9s  █████████████████████ │
- │                    │ │ ● fastgate  typecheck        25s ▃▃▃▃▃▃▃ ≈       │ │ Fri          9s  █████████████████████ │
- │                    │ │ ● fastgate  lint             18s ▃▃▃▃▃▃▃ ≈       │ │ Today        9s  █████████████████████ │
- │                    │ │▌● harbor    lint              9s ▃▃▃▃▃▃▃ ≈       │ │                                        │
+ │ Remote CI        · │ │ ● harbor    api           2m 20s ▃▄▄▅▆▆▆ ▲ 25s   │ │ Runs      27                           │
+ │ Slop guard       · │ │ ● harbor    vector        1m 44s ▃▃▃▂▂▂· ▼ 7s    │ │ Saved     0                            │
+ │                    │ │ ● harbor    web              58s ▃▃▃▃▄▃▃ ≈       │ │                                        │
+ │ Settings           │ │ ● harbor    db-migrations    49s ▃▃▃▃▃·▃ ≈       │ │ Each day             the week before ▾ │
+ │ In force         8 │ │ ● notebook  rust             30s ▃▃▃▃▃▃▃ ≈       │ │ Sun          9s  █████████████████████ │
+ │ Global        !1 9 │ │ ● lumen     unit             12s ▃▃▃▃▃▃▃ ≈       │ │ Mon          9s  █████████████████████ │
+ │ Project          · │ │ ● docs-site build             8s ▃··▃▃▃▃ ≈       │ │ Tue          9s  █████████████████████ │
+ │ Project local    · │ ╰──────────────────────────────────────────────────╯ │ Wed          9s  █████████████████████ │
+ │                    │ ╭ Checks ──────────────────────────────────────────╮ │ Thu          9s  █████████████████████ │
+ │ Help               │ │ ● fastgate  typecheck        25s ▃▃▃▃▃▃▃ ≈       │ │ Fri          9s  █████████████████████ │
+ │ Help             ? │ │ ● fastgate  lint             18s ▃▃▃▃▃▃▃ ≈       │ │ Today        9s  █████████████████████ │
+ │ Integrations     · │ │▌● harbor    lint              9s ▃▃▃▃▃▃▃ ≈       │ │                                        │
  │                    │ │                                                  │ │                                        │
- │ MACHINE            │ │                                                  │ │                                        │
+ │ Machine            │ │                                                  │ │                                        │
  │ Processor      72% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
  │ 18.8/23.1/32       │ │                                                  │ │                                        │
@@ -274,7 +274,7 @@
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -294,12 +294,12 @@
  │ 7     │ │ No target has run 3 times yet, so there is no usual time to com… │
  │ ·     │ │ `fastgate run` in a project adds a run.                          │
  │ ·     │ │                                                                  │
- │ 8 !1  │ │                                                                  │
- │ 9     │ │                                                                  │
+ │ 8     │ │                                                                  │
+ │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

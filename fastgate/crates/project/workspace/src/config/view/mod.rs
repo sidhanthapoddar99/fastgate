@@ -5,7 +5,7 @@
 pub mod explain;
 pub mod explain_target;
 #[cfg(feature = "schema")]
-mod key_path;
+pub(in crate::config) mod key_path;
 #[cfg(feature = "schema")]
 pub mod schema;
 pub mod show;

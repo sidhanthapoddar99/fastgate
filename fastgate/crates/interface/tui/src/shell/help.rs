@@ -193,7 +193,7 @@ fn pairs(t: &Theme, said: Vec<(String, String)>, width: u16) -> Vec<Line<'static
 
 /// The parts that the page uses and the document does not have, each with the reason.
 fn missing(cx: &Cx<'_>, page: Page) -> Vec<(String, String)> {
-    use Page::{Disk, Errors, Improve, Now, Runs, Global, Speed};
+    use Page::{Disk, Errors, Global, Improve, Now, Runs, Speed};
     let parts: [(&str, Option<Gap>, &[Page]); 9] = [
         ("The queue", cx.queue().err(), &[Now]),
         ("The machine", cx.machine().err(), &[Now]),

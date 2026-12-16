@@ -300,9 +300,27 @@ impl Loaded {
 
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
+    load_found(options, Found::default())
+}
+
+/// Loads the project config with `text` read as the whole of `file`, whatever the disk holds, so
+/// a writer can check what it would write before it writes it. `file` is absolute, as a layer
+/// names it.
+pub fn load_instead(
+    options: &LoadOptions,
+    file: &Path,
+    text: &str,
+) -> Result<Loaded, Vec<Diagnostic>> {
+    let found = Found {
+        instead: Some((file.to_owned(), text.to_owned())),
+        ..Found::default()
+    };
+    load_found(options, found)
+}
+
+fn load_found(options: &LoadOptions, mut found: Found) -> Result<Loaded, Vec<Diagnostic>> {
     fastgate_base::trace::record_config_load();
     let _span = fastgate_base::trace::span("config_load");
-    let mut found = Found::default();
     let (root, file) = discover::find_with(&options.find, |path, absent| match absent {
         discover::Absent::Config => {
             found.files.insert(path.to_owned(), ConfigFile::Optional);
@@ -369,8 +387,21 @@ pub struct LoadedGlobal {
 /// Loads the global config in the home at `home`. A missing file gives the defaults. On failure,
 /// every diagnostic found, warnings included.
 pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
+    load_global_found(home, Found::default())
+}
+
+/// The global config in the home at `home`, with `text` read as its file whatever the disk
+/// holds.
+pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<Diagnostic>> {
+    let found = Found {
+        instead: Some((home.join(GLOBAL_FILE), text.to_owned())),
+        ..Found::default()
+    };
+    load_global_found(home, found)
+}
+
+fn load_global_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let file = home.join(GLOBAL_FILE);
-    let mut found = Found::default();
     let layer = global_layer(&file, MachineRole::Home, &mut found);
     let mut faults = found.faults;
     let mut global = GlobalFile::default();

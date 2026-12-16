@@ -6,6 +6,7 @@ mod analytics;
 mod disk;
 mod errors;
 pub(crate) mod improve;
+mod integrations;
 mod now;
 pub(crate) mod opened;
 mod runs;
@@ -149,11 +150,9 @@ impl Page {
             Page::Improve => '7',
             Page::InForce => '8',
             Page::Global => '9',
-            Page::Project
-            | Page::Local
-            | Page::Integrations
-            | Page::RemoteCi
-            | Page::SlopGuard => return None,
+            Page::Project | Page::Local | Page::Integrations | Page::RemoteCi | Page::SlopGuard => {
+                return None;
+            }
         })
     }
 
@@ -450,6 +449,7 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Local => setup::model(cx, setup::Shelf::Local),
         Page::InForce => setup::model(cx, setup::Shelf::All),
         Page::Analytics => analytics::model(cx),
-        Page::RemoteCi | Page::SlopGuard | Page::Integrations => soon::model(page),
+        Page::Integrations => integrations::model(cx),
+        Page::RemoteCi | Page::SlopGuard => soon::model(page),
     }
 }

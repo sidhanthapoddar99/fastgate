@@ -2,6 +2,8 @@
 //! the help. The menu and the page take turns: Enter goes into the page, Esc comes back out.
 //! No step exists for a document, so a document can neither close nor open anything.
 
+pub(crate) mod edit;
+
 use super::opened::{Opened, Pane};
 use super::trail::Picker;
 
@@ -15,6 +17,8 @@ pub(crate) struct SettingPage {
     /// A copy of the choice of setup being changed, its pick under the arrows. `None`: the row's
     /// words alone.
     pub(crate) choice: Option<crate::setup::Choice>,
+    /// A setting of the catalogue, being changed for one layer's file or shown only.
+    pub(crate) editor: Option<Box<edit::Editor>>,
 }
 
 #[derive(Debug)]

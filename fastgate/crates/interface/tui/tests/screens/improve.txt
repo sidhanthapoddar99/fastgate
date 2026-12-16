@@ -11,12 +11,12 @@
  │▌7     │ │  #  CHANGE                WHERE           TIME A DAY  DISK A DAY │
  │ ·     │ │▌ 1  Find what made it 4…  ● fastgate         ~5m 16s           — │
  │ ·     │ │  2  Find what made it 2…  ● harbor · api     ~2m 16s           — │
- │ 8 !1  │ │  3  Delete builds unuse…  harbor, slot-4           —  31 GB once │
- │ 9     │ │  4  Split the longest t…  ● fastgate               —           — │
+ │ 8     │ │  3  Delete builds unuse…  harbor, slot-4           —  31 GB once │
+ │ 9 !1  │ │  4  Split the longest t…  ● fastgate               —           — │
  │ ·     │ │                                                                  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ?     │ ╭ 1  Find what made it 41s slower ───────── ● fastgate · fastgate ─╮
- │       │ │ ~ marks an estimate. Savings overlap, so they do not add up. 3   │
+ │ ·     │ │ ~ marks an estimate. Savings overlap, so they do not add up. 3   │
  │       │ │ projects were not analysed yet.                                  │
  │       │ │ Time      25m 24s a day in this target, up to ~5m 16s less       │
  │       │ │ Try       fastgate times --slowest 20 -- fastgate    c copies it │
@@ -35,20 +35,20 @@
  │ Disk             5 │ ╭ Suggestions ─────────────────────────────────────╮ ╭ 1  Find what made it 41s slower ───────╮
  │ Analytics        6 │ │  # CHANGE                                  SAVES │ │ ● fastgate · fastgate                  │
  │▌Improve          7 │ │▌ 1 Find what made it 41s slower          ~5m 16s │ │ ~ marks an estimate. Savings overlap,  │
- │                    │ │  2 Find what made it 25s slower          ~2m 16s │ │ so they do not add up. 3 projects were │
- │ Remote CI        · │ │  3 Delete builds unused for 9 days    31 GB once │ │ not analysed yet.                      │
- │ Slop guard       · │ │  4 Split the longest test of program…          — │ │ Saves     ~5m 16s a day                │
- │                    │ │                                                  │ │ Evidence  strong                       │
- │ Setup         !1 8 │ │                                                  │ │                                        │
- │ Setup project    9 │ │                                                  │ │ Time      25m 24s a day in this        │
- │ Setup local      · │ │                                                  │ │           target, up to ~5m 16s less   │
- │ Settings in use  · │ │                                                  │ │                                        │
- │ Help             ? │ │                                                  │ │ Why       Usually 2m 52s in full, and  │
- │                    │ │                                                  │ │           2m 11s the week before: 31%  │
- │                    │ │                                                  │ │           more. On average a run       │
- │                    │ │                                                  │ │           builds for 1m 18s, and built │
+ │ Remote CI        · │ │  2 Find what made it 25s slower          ~2m 16s │ │ so they do not add up. 3 projects were │
+ │ Slop guard       · │ │  3 Delete builds unused for 9 days    31 GB once │ │ not analysed yet.                      │
+ │                    │ │  4 Split the longest test of program…          — │ │ Saves     ~5m 16s a day                │
+ │ Settings           │ │                                                  │ │ Evidence  strong                       │
+ │ In force         8 │ │                                                  │ │                                        │
+ │ Global        !1 9 │ │                                                  │ │ Time      25m 24s a day in this        │
+ │ Project          · │ │                                                  │ │           target, up to ~5m 16s less   │
+ │ Project local    · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │ Why       Usually 2m 52s in full, and  │
+ │ Help               │ │                                                  │ │           2m 11s the week before: 31%  │
+ │ Help             ? │ │                                                  │ │           more. On average a run       │
+ │ Integrations     · │ │                                                  │ │           builds for 1m 18s, and built │
  │                    │ │                                                  │ │           for 1m 05s before.           │
- │ MACHINE            │ │                                                  │ │                                        │
+ │ Machine            │ │                                                  │ │                                        │
  │ Processor      72% │ │                                                  │ │ Try       fastgate times --slowest 20  │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           -- fastgate  c copies it     │
  │ 18.8/23.1/32       │ │                                                  │ │                                        │
@@ -80,15 +80,15 @@
  │ Remote CI        · │ │  3  Delete builds unused for …  harbor, slot-4           —  31 GB once │ │                                                          │
  │ Slop guard       · │ │  4  Split the longest test of…  ● fastgate               —           — │ │ Time      25m 24s a day in this target, up to ~5m 16s    │
  │                    │ │                                                                        │ │           less                                           │
- │ Setup         !1 8 │ │                                                                        │ │                                                          │
- │ Setup project    9 │ │                                                                        │ │ Why       Usually 2m 52s in full, and 2m 11s the week    │
- │ Setup local      · │ │                                                                        │ │           before: 31% more. On average a run builds for  │
- │ Settings in use  · │ │                                                                        │ │           1m 18s, and built for 1m 05s before.           │
- │ Help             ? │ │                                                                        │ │                                                          │
+ │ Settings           │ │                                                                        │ │                                                          │
+ │ In force         8 │ │                                                                        │ │ Why       Usually 2m 52s in full, and 2m 11s the week    │
+ │ Global        !1 9 │ │                                                                        │ │           before: 31% more. On average a run builds for  │
+ │ Project          · │ │                                                                        │ │           1m 18s, and built for 1m 05s before.           │
+ │ Project local    · │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │ Try       fastgate times --slowest 20 -- fastgate        │
- │                    │ │                                                                        │ │           c copies it                                    │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │           Lists its slowest tests, with how each one's   │
+ │ Help               │ │                                                                        │ │           c copies it                                    │
+ │ Help             ? │ │                                                                        │ │                                                          │
+ │ Integrations     · │ │                                                                        │ │           Lists its slowest tests, with how each one's   │
  │                    │ │                                                                        │ │           time changed.                                  │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -97,7 +97,7 @@
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
- │ MACHINE            │ │                                                                        │ │                                                          │
+ │ Machine            │ │                                                                        │ │                                                          │
  │ Processor      72% │ │                                                                        │ │                                                          │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
  │ 18.8/23.1/32       │ │                                                                        │ │                                                          │
@@ -126,12 +126,12 @@
  │▌7     │ │  #  CHANGE                WHERE           TIME A DAY  DISK A DAY │
  │ ·     │ │▌ 1  Reuse a pass by dec…  ● fastgate         ~8m 36s      ~18 GB │
  │ ·     │ │  2  Find what made it 4…  ● fastgate         ~5m 16s           — │
- │ 8 !1  │ │  3  Find what made it 2…  ● harbor · api     ~2m 16s           — │
- │ 9     │ │  4  Delete builds unuse…  harbor, slot-4           —  31 GB once │
+ │ 8     │ │  3  Find what made it 2…  ● harbor · api     ~2m 16s           — │
+ │ 9 !1  │ │  4  Delete builds unuse…  harbor, slot-4           —  31 GB once │
  │ ·     │ │  5  Split the longest t…  ● fastgate               —           — │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ?     │ ╭ 1  Reuse a pass by declared inputs ────── ● fastgate · fastgate ─╮
- │       │ │ ~ marks an estimate. Savings overlap, so they do not add up. 3   │
+ │ ·     │ │ ~ marks an estimate. Savings overlap, so they do not add up. 3   │
  │       │ │ projects were not analysed yet.                                  │
  │       │ │ ! Careful Use --no-cache until it has agreed over some days of   │
  │       │ │           real changes.                                          │
@@ -150,20 +150,20 @@
  │ Disk             5 │ ╭ Suggestions ─────────────────────────────────────╮ ╭ 1  Reuse a pass by declared inputs ────╮
  │ Analytics        6 │ │  # CHANGE                                  SAVES │ │ ● fastgate · fastgate                  │
  │▌Improve          7 │ │▌ 1 Reuse a pass by declared inputs       ~8m 36s │ │ ~ marks an estimate. Savings overlap,  │
- │                    │ │  2 Find what made it 41s slower          ~5m 16s │ │ so they do not add up. 3 projects were │
- │ Remote CI        · │ │  3 Find what made it 25s slower          ~2m 16s │ │ not analysed yet.                      │
- │ Slop guard       · │ │  4 Delete builds unused for 9 days    31 GB once │ │ Saves     ~8m 36s a day, ~18 GB a day  │
- │                    │ │  5 Split the longest test of program…          — │ │ Evidence  fair                         │
- │ Setup         !1 8 │ │                                                  │ │ Time      25m 24s a day in this        │
- │ Setup project    9 │ │                                                  │ │           target, up to ~8m 36s less   │
- │ Setup local      · │ │                                                  │ │ Why       It reused no pass this week, │
- │ Settings in use  · │ │                                                  │ │           because any edit runs it     │
- │ Help             ? │ │                                                  │ │           again. Reuse skips 38% of    │
- │                    │ │                                                  │ │           the full runs of this        │
- │                    │ │                                                  │ │           project's other targets.     │
- │                    │ │                                                  │ │ Add       cache-inputs = "declared"    │
+ │ Remote CI        · │ │  2 Find what made it 41s slower          ~5m 16s │ │ so they do not add up. 3 projects were │
+ │ Slop guard       · │ │  3 Find what made it 25s slower          ~2m 16s │ │ not analysed yet.                      │
+ │                    │ │  4 Delete builds unused for 9 days    31 GB once │ │ Saves     ~8m 36s a day, ~18 GB a day  │
+ │ Settings           │ │  5 Split the longest test of program…          — │ │ Evidence  fair                         │
+ │ In force         8 │ │                                                  │ │ Time      25m 24s a day in this        │
+ │ Global        !1 9 │ │                                                  │ │           target, up to ~8m 36s less   │
+ │ Project          · │ │                                                  │ │ Why       It reused no pass this week, │
+ │ Project local    · │ │                                                  │ │           because any edit runs it     │
+ │                    │ │                                                  │ │           again. Reuse skips 38% of    │
+ │ Help               │ │                                                  │ │           the full runs of this        │
+ │ Help             ? │ │                                                  │ │           project's other targets.     │
+ │ Integrations     · │ │                                                  │ │ Add       cache-inputs = "declared"    │
  │                    │ │                                                  │ │           under [target.fastgate] in   │
- │ MACHINE            │ │                                                  │ │           fastgate.toml                │
+ │ Machine            │ │                                                  │ │           fastgate.toml                │
  │ Processor      72% │ │                                                  │ │ Try       fastgate run --cache-shadow  │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           --json fastgate  c copies it │
  │ 18.8/23.1/32       │ │                                                  │ │ ! Careful Use --no-cache until it has  │
@@ -192,12 +192,12 @@
  │▌7     │ │  #  CHANGE                WHERE           TIME A DAY  DISK A DAY │
  │ ·     │ │  1  Find what made it 4…  ● fastgate         ~5m 16s           — │
  │ ·     │ │  2  Find what made it 2…  ● harbor · api     ~2m 16s           — │
- │ 8 !1  │ │▌ 3  Delete builds unuse…  harbor, slot-4           —  31 GB once │
- │ 9     │ │  4  Split the longest t…  ● fastgate               —           — │
+ │ 8     │ │▌ 3  Delete builds unuse…  harbor, slot-4           —  31 GB once │
+ │ 9 !1  │ │  4  Split the longest t…  ● fastgate               —           — │
  │ ·     │ │                                                                  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ?     │ ╭ 3  Delete builds unused for 9 days ───────────── harbor, slot-4 ─╮
- │       │ │ ~ marks an estimate. Savings overlap, so they do not add up. 3   │
+ │ ·     │ │ ~ marks an estimate. Savings overlap, so they do not add up. 3   │
  │       │ │ projects were not analysed yet.                                  │
  │       │ │ ! Careful Delete only the folders named target in it, not the    │
  │       │ │           worktree.                                              │
@@ -222,7 +222,7 @@
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -242,12 +242,12 @@
  │▌7     │ │ Nothing ran in the last 7 days. Start a run in a project with    │
  │ ·     │ │ fastgate run.                                                    │
  │ ·     │ │                                                                  │
- │ 8 !1  │ │                                                                  │
- │ 9     │ │                                                                  │
+ │ 8     │ │                                                                  │
+ │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -267,12 +267,12 @@
  │▌7     │ │ Nothing to change was found in the last 7 days.                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
- │ 8 !1  │ │                                                                  │
- │ 9     │ │                                                                  │
+ │ 8     │ │                                                                  │
+ │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

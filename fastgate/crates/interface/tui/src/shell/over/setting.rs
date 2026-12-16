@@ -1,6 +1,7 @@
 //! A setting's pop-up over its list. A choice of setup shows the setup screen's own page: every
 //! option with what it means and a sketch of what the picked one does here, drawn in the picked
-//! theme when the choice is the theme. Any other row shows its own words. Drawing and the mouse
+//! theme when the choice is the theme. A setting of the catalogue shows its editor. Any other row
+//! shows its own words. Drawing and the mouse
 //! both ask [`popup`], so a click lands on what is drawn.
 
 use crate::app::App;
@@ -25,12 +26,25 @@ pub(crate) fn popup(app: &App, cx: &Cx<'_>) -> Option<(Rect, Popup, Theme)> {
         width: popup::width(over),
         rows: popup::room(over),
     };
-    Some(match &page.choice {
-        Some(choice) => {
+    Some(match (&page.choice, &page.editor) {
+        (Some(choice), _) => {
             let theme = drawn_in(&app.theme, choice);
             (over, of_choice(&theme, choice, room), theme)
         }
-        None => (over, of_row(app, cx, page, room)?, app.theme),
+        (None, Some(editor)) => {
+            // A project's file by its name in the project, with its line; another from home.
+            let root = match cx.catalogue {
+                crate::cx::Catalogued::Read(read) => read.root.as_deref(),
+                _ => None,
+            };
+            let short = |path: &str| {
+                let inside = crate::catalogue::inside(root, path);
+                inside.map_or_else(|| cx.facts.names.path(path), str::to_owned)
+            };
+            let popup = super::edit::popup(cx.theme, editor, &short, room);
+            (over, popup, app.theme)
+        }
+        (None, None) => (over, of_row(app, cx, page, room)?, app.theme),
     })
 }
 
@@ -74,7 +88,7 @@ fn of_row(app: &App, cx: &Cx<'_>, _: &SettingPage, room: Room) -> Option<Popup> 
 }
 
 /// Each key and what it does, the key in the accent colour.
-fn keys(t: &Theme, said: &[&str]) -> Line<'static> {
+pub(super) fn keys(t: &Theme, said: &[&str]) -> Line<'static> {
     let mut line = Line::default();
     for (at, words) in said.iter().enumerate() {
         let (key, what) = words.split_once(' ').unwrap_or((words, ""));

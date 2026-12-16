@@ -80,8 +80,8 @@ pub(crate) const TABLE: &[Key] = &[
             (Char('5'), Act::Page(Page::Disk)),
             (Char('6'), Act::Page(Page::Analytics)),
             (Char('7'), Act::Page(Page::Improve)),
-            (Char('8'), Act::Page(Page::Global)),
-            (Char('9'), Act::Page(Page::Project)),
+            (Char('8'), Act::Page(Page::InForce)),
+            (Char('9'), Act::Page(Page::Global)),
         ],
     ),
     key(
@@ -175,10 +175,33 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         SETTING,
         "Enter",
-        "save the picked option",
+        "save the picked option, or edit the selected text",
         &[(Enter, Act::Enter)],
     ),
+    key(
+        SETTING,
+        "s",
+        "save the value the pop-up shows",
+        &[(Char('s'), Act::Save)],
+    ),
+    key(
+        SETTING,
+        "a",
+        "a list: add an item, and d deletes the selected one",
+        &[(Char('a'), Act::Item(1)), (Char('d'), Act::Item(-1))],
+    ),
     key(TYPING, "Enter", "", &[(Enter, Act::Keep)]),
+    key(
+        TYPING,
+        "←→",
+        "a setting's text: move the cursor, also Home and End",
+        &[
+            (Left, Act::Cursor(-1)),
+            (Right, Act::Cursor(1)),
+            (Home, Act::Cursor(i8::MIN)),
+            (End, Act::Cursor(i8::MAX)),
+        ],
+    ),
     key(
         &[
             Where::Menu,

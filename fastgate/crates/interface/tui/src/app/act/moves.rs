@@ -28,6 +28,9 @@ impl App {
                 if let Some(choice) = &mut page.choice {
                     super::setting::pick_by(choice, by);
                 }
+                if let Some(editor) = &mut page.editor {
+                    super::setting::edit_by(editor, by);
+                }
             }
         }
     }

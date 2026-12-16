@@ -56,7 +56,8 @@ fn a_click_on_a_menu_entry_opens_its_page_with_the_menu_holding_the_keys() {
     s.mouse(CLICK, errors);
     assert_eq!(s.app().page, Page::Errors);
     assert!(matches!(s.app().mode, Mode::Menu));
-    let help = entry(&mut s, "Help");
+    // The entry, with its key, not the heading of the same name.
+    let help = entry(&mut s, "Help             ?");
     s.mouse(CLICK, help);
     assert!(matches!(s.app().mode, Mode::Explaining { menu: true, .. }));
     let runs = entry(&mut s, "Runs");

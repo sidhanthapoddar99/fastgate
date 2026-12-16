@@ -166,7 +166,7 @@ fn a_click_opens_a_row_picks_an_option_and_outside_closes() {
 fn until_the_choices_are_read_the_theme_row_stands_in_and_says_why() {
     let mut stage = Stage::new(story());
     stage.app().offered = crate::cx::Offered::Failed("the home cannot be read".into());
-    stage.press("8");
+    stage.press("9");
     let shown = stage.screen(200, 50);
     assert!(shown.contains("violet, 1 of 9"), "{shown}");
     assert!(

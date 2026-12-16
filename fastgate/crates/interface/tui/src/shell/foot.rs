@@ -105,6 +105,19 @@ fn hints(app: &App) -> Vec<Hint> {
             at(Act::Explain, "help", 2),
             at(Act::Quit, "quit", 3),
         ],
+        Mode::Setting(page) if page.editor.as_ref().is_some_and(|e| e.typing) => vec![
+            at(Act::Keep, "done", 0),
+            at(Act::Cursor(1), "cursor", 2),
+            at(Act::Back, "stop typing", 1),
+        ],
+        Mode::Setting(page) if page.editor.as_ref().is_some_and(|e| e.edits()) => vec![
+            at(select, "select", 1),
+            at(Act::Enter, "choose", 0),
+            at(Act::Save, "save", 0),
+            at(Act::Back, "close", 0),
+            at(Act::Explain, "help", 2),
+            at(Act::Quit, "quit", 3),
+        ],
         Mode::Setting(_) => vec![
             at(Act::Back, "close", 0),
             at(Act::Explain, "help", 1),
@@ -140,6 +153,7 @@ fn deeper(app: &App) -> String {
         Enter::NextTheme => "change theme",
         Enter::Setting => "open",
         Enter::Choose(_) => "change",
+        Enter::Copy => "copy",
     }
     .into()
 }

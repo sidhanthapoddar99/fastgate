@@ -73,6 +73,11 @@ impl App {
     /// the page that was open then.
     pub(super) fn follow(&mut self, before: Page, effects: &mut Vec<Effect>) {
         self.ask_setup(effects);
+        self.ask_settings(before, effects);
+        if self.page == Page::Integrations && self.agents == crate::cx::Agents::NotAsked {
+            self.agents = crate::cx::Agents::Reading;
+            effects.push(Effect::ReadIntegrations);
+        }
         let need = std::mem::replace(&mut self.need, Need::Nothing);
         if need != Need::Nothing {
             self.remake(need);

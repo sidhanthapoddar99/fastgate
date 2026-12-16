@@ -1,8 +1,10 @@
-//! The side menu: the pages in three groups with their keys, a count beside a page where something
-//! needs a look, and the machine at its foot.
+//! The side menu: the pages in groups with their keys, the settings and the help each under a
+//! heading, a count beside a page where something needs a look, and the machine at its foot.
 
 mod here;
 mod machine;
+#[cfg(test)]
+mod tests;
 use crate::app::App;
 use crate::app::mode::Mode;
 use crate::cx::{Cx, Gap};
@@ -13,6 +15,7 @@ use crate::widgets::panel::{self, Head};
 use fastgate_status::{Capability, Running, Switch};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 /// An entry of the menu.
@@ -22,29 +25,47 @@ pub(crate) enum Entry {
     Help,
 }
 
-/// What goes on now; the numbers over time and what to do about them; what comes next; and the
-/// settings with the help.
-const GROUPS: [&[Entry]; 4] = [
-    &[
-        Entry::Page(Page::Now),
-        Entry::Page(Page::Runs),
-        Entry::Page(Page::Errors),
-    ],
-    &[
-        Entry::Page(Page::Speed),
-        Entry::Page(Page::Disk),
-        Entry::Page(Page::Analytics),
-        Entry::Page(Page::Improve),
-    ],
-    &[Entry::Page(Page::RemoteCi), Entry::Page(Page::SlopGuard)],
-    &[
-        Entry::Page(Page::Global),
-        Entry::Page(Page::Project),
-        Entry::Page(Page::Local),
-        Entry::Page(Page::InForce),
-        Entry::Help,
-    ],
+/// What goes on now; the numbers over time and what to do about them; what comes next; the
+/// settings; and the help. The last two stand under a heading.
+const GROUPS: [(Option<&str>, &[Entry]); 5] = [
+    (
+        None,
+        &[
+            Entry::Page(Page::Now),
+            Entry::Page(Page::Runs),
+            Entry::Page(Page::Errors),
+        ],
+    ),
+    (
+        None,
+        &[
+            Entry::Page(Page::Speed),
+            Entry::Page(Page::Disk),
+            Entry::Page(Page::Analytics),
+            Entry::Page(Page::Improve),
+        ],
+    ),
+    (
+        None,
+        &[Entry::Page(Page::RemoteCi), Entry::Page(Page::SlopGuard)],
+    ),
+    (
+        Some("Settings"),
+        &[
+            Entry::Page(Page::InForce),
+            Entry::Page(Page::Global),
+            Entry::Page(Page::Project),
+            Entry::Page(Page::Local),
+        ],
+    ),
+    (
+        Some("Help"),
+        &[Entry::Help, Entry::Page(Page::Integrations)],
+    ),
 ];
+
+/// What the menu says when the mouse rests on a settings page that needs a project.
+const NO_PROJECT: &str = "Open fastgate tui inside a project to use this.";
 
 impl Entry {
     fn name(self) -> &'static str {
@@ -70,25 +91,86 @@ fn open(app: &App) -> Entry {
     }
 }
 
-/// Each entry with the line it stands on, those that fit inside the menu's edges.
-fn places(inner: Rect) -> Vec<(Entry, u16)> {
-    let entries: usize = GROUPS.iter().map(|g| g.len()).sum();
-    let gaps = u16::from(inner.height >= entries as u16 + 2 + machine::TALL);
-    let mut y = inner.y;
-    let mut places = Vec::new();
-    for (n, group) in GROUPS.iter().enumerate() {
-        if n > 0 {
-            y += gaps;
+/// A line of the menu: an entry, or a group's heading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spot {
+    Entry(Entry),
+    Heading(&'static str),
+}
+
+/// Which groups have a blank line above them, and whether the headings fit. A short menu drops
+/// gaps first, those between groups without a heading before those above a heading, then the
+/// headings, so every entry and the machine still fit.
+fn room(inner: Rect) -> ([bool; GROUPS.len()], bool) {
+    let count = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+    let entries = count(GROUPS.iter().map(|(_, g)| g.len()).sum());
+    let heads = count(GROUPS.iter().filter(|(h, _)| h.is_some()).count());
+    // Under the entries: a blank line, the machine at its full height, and the folder's lines.
+    let foot = 1 + machine::TALL + here::ROWS;
+    let spare = inner.height.saturating_sub(entries + foot);
+    let headed = spare >= heads;
+    let mut left = usize::from(spare.saturating_sub(if headed { heads } else { 0 }));
+    let mut gaps = [false; GROUPS.len()];
+    let above_head = |n: &usize| GROUPS[*n].0.is_some();
+    let (first, then): (Vec<usize>, Vec<usize>) = (1..GROUPS.len()).partition(above_head);
+    for n in first.into_iter().chain(then) {
+        if left == 0 {
+            break;
         }
-        for entry in *group {
+        gaps[n] = true;
+        left -= 1;
+    }
+    (gaps, headed)
+}
+
+/// Each line with what stands on it, those that fit inside the menu's edges.
+fn spots(inner: Rect) -> Vec<(Spot, u16)> {
+    let (gaps, heads) = room(inner);
+    let mut y = inner.y;
+    let mut spots = Vec::new();
+    for (n, (head, group)) in GROUPS.iter().enumerate() {
+        y += u16::from(gaps[n]);
+        let head = head.filter(|_| heads).map(Spot::Heading);
+        let lines = head
+            .into_iter()
+            .chain(group.iter().map(|e| Spot::Entry(*e)));
+        for spot in lines {
             if y >= inner.bottom() {
-                return places;
+                return spots;
             }
-            places.push((*entry, y));
+            spots.push((spot, y));
             y += 1;
         }
     }
-    places
+    spots
+}
+
+/// Each entry with the line it stands on, those that fit inside the menu's edges.
+fn places(inner: Rect) -> Vec<(Entry, u16)> {
+    let entry = |(spot, y)| match spot {
+        Spot::Entry(entry) => Some((entry, y)),
+        Spot::Heading(_) => None,
+    };
+    spots(inner).into_iter().filter_map(entry).collect()
+}
+
+/// Whether the entry is a page that needs a project the view does not have.
+fn needs_project(cx: Option<&Cx<'_>>, entry: Entry) -> bool {
+    let Entry::Page(Page::Project | Page::Local) = entry else {
+        return false;
+    };
+    match cx.map(|cx| cx.catalogue) {
+        Some(crate::cx::Catalogued::Read(read)) => read.root.is_none(),
+        _ => cx.is_none_or(|cx| cx.facts.here.is_none()),
+    }
+}
+
+/// A section's heading: written as the entries are, and underlined.
+fn heading(t: &crate::theme::Theme, words: &'static str) -> Span<'static> {
+    let style = t
+        .style(Role::Text)
+        .add_modifier(ratatui::style::Modifier::UNDERLINED);
+    Span::styled(words, style)
 }
 
 /// The entry on line `y` of the menu in `area`, as drawn.
@@ -101,9 +183,15 @@ pub(super) fn draw(app: &App, buf: &mut Buffer, area: Rect, named: bool) {
     let t = &app.theme;
     let inner = panel::draw(t, buf, area, &Head::default());
     let cx = app.cx();
-    for (entry, at) in places(inner) {
+    for (spot, at) in spots(inner) {
         let row = Rect::new(inner.x - 1, at, inner.width + 1, 1);
-        line(app, cx.as_ref(), entry, buf, row, named);
+        match spot {
+            Spot::Entry(entry) => line(app, cx.as_ref(), entry, buf, row, named),
+            Spot::Heading(head) if named => {
+                buf.set_span(inner.x, at, &heading(t, head), inner.width);
+            }
+            Spot::Heading(_) => {}
+        }
     }
     if let Some((foot, lines)) = foot(app, area, named) {
         let lines: Vec<Line<'static>> = lines.into_iter().map(|l| l.line).collect();
@@ -114,7 +202,7 @@ pub(super) fn draw(app: &App, buf: &mut Buffer, area: Rect, named: bool) {
 /// The machine at the foot of the menu in `area`, where there is room under the entries.
 fn foot(app: &App, area: Rect, named: bool) -> Option<(Rect, Vec<machine::Shown>)> {
     let inner = panel::inner(area);
-    let y = places(inner).last().map_or(inner.y, |(_, y)| y + 1);
+    let y = spots(inner).last().map_or(inner.y, |(_, y)| y + 1);
     let cx = app.cx().filter(|_| named && y < inner.bottom())?;
     let left = inner.bottom().saturating_sub(y + 1);
     let mut lines = machine::lines(&cx, inner.width, left.saturating_sub(here::ROWS));
@@ -138,9 +226,14 @@ fn foot_line(app: &App, area: Rect, named: bool, at: Position) -> Option<machine
     lines.into_iter().nth(usize::from(at.y - foot.y))
 }
 
-/// What the foot's line under `at` says in words, where the mouse rests on one.
+/// What the foot's line under `at` says in words, where the mouse rests on one, or why a page
+/// under it is grey.
 pub(crate) fn hover_at(app: &App, area: Rect, named: bool, at: Position) -> Option<String> {
-    foot_line(app, area, named, at)?.says
+    let grey = entry_at(area, at.y).filter(|e| needs_project(app.cx().as_ref(), *e));
+    match grey {
+        Some(_) => Some(NO_PROJECT.to_owned()),
+        None => foot_line(app, area, named, at)?.says,
+    }
 }
 
 /// Whether `at` is on the project switch.
@@ -162,9 +255,10 @@ fn line(app: &App, cx: Option<&Cx<'_>>, entry: Entry, buf: &mut Buffer, row: Rec
         let mark = if keys_here { Role::Accent } else { Role::Dim };
         buf.set_span(row.x, row.y, &t.span(mark, "▌"), 1);
     }
-    let name_style = match is_open {
-        true => t.bold(),
-        false => t.style(Role::Dim),
+    let name_style = match (is_open, needs_project(cx, entry)) {
+        (true, _) => t.bold(),
+        (false, true) => t.style(Role::Dim).add_modifier(Modifier::DIM),
+        (false, false) => t.style(Role::Dim),
     };
     let count = cx.and_then(|cx| match entry {
         Entry::Page(page) => count(cx, page),
