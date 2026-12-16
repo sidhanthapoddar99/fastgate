@@ -155,18 +155,10 @@ fn clippy_compiler(unit: &Unit, ctx: &Ctx<'_>) -> crate::toolchain::CompilerStam
         .ok()
         .map(|launch| launch.rustc())
         .unwrap_or_else(|| PathBuf::from("rustc"));
-    let mut cmd = std::process::Command::new(program);
-    cmd.arg("-vV")
-        .current_dir(unit.cwd(ctx.root))
-        .envs(fastgate_base::env::ASK_ONLY);
-    let version = fastgate_base::launch::output(&mut cmd)
-        .ok()
-        .filter(|out| out.status.success())
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .filter(|text| !text.trim().is_empty());
+    let cwd = unit.cwd(ctx.root);
     // Clippy's toolchain launcher explicitly clears `RUSTC_WRAPPER` and `RUSTC_WORKSPACE_WRAPPER`.
     crate::toolchain::CompilerStamp {
-        version,
+        version: crate::toolchain::query_rustc_version(&cwd, program.as_os_str(), &[]),
         wrappers: Some(String::new()),
     }
 }

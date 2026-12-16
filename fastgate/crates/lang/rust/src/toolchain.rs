@@ -4,7 +4,7 @@
 use fastgate_lint::language::Toolchain;
 use fastgate_lint::run::invoke;
 use fastgate_workspace::check::{Tool, Unit};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -222,7 +222,7 @@ pub(crate) fn resolve_cargo_compiler(
     {
         Some(known.to_owned())
     } else {
-        query_rustc_version(cwd, &rustc_prog, extra_env)
+        query_rustc_version(cwd, rustc_prog.as_ref(), extra_env)
     };
 
     CompilerStamp { version, wrappers }
@@ -339,17 +339,15 @@ fn stamp_copy(tag: &str, prog: &str, place: Option<PathBuf>) -> String {
     )
 }
 
-fn query_rustc_version(
+/// What `program -vV` prints in `cwd` with `extra_env` added: its whole output, or `None` when the
+/// call failed or printed nothing.
+pub(crate) fn query_rustc_version(
     cwd: &Path,
-    program: &str,
+    program: &OsStr,
     extra_env: &[(String, String)],
 ) -> Option<String> {
     let mut cmd = Command::new(program);
-    cmd.arg("-vV")
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+    cmd.arg("-vV").current_dir(cwd);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -443,6 +441,17 @@ mod tests {
         assert_eq!(pinned.as_deref(), Some("1.93.0"), "its TOML form");
         let pinned = write(&inner, "rust-toolchain", "toolchain.channel = \"1.93.0\"\n");
         assert_eq!(pinned, None, "one line is a channel name, and this is none");
+    }
+
+    /// A version is what a `-vV` call that succeeded printed, and nothing else answers.
+    #[cfg(unix)]
+    #[test]
+    fn a_version_is_what_a_successful_call_printed() {
+        let dir = tempfile::tempdir().unwrap();
+        let ask = |program: &str| query_rustc_version(dir.path(), OsStr::new(program), &[]);
+        assert_eq!(ask("echo").as_deref(), Some("-vV\n"));
+        assert_eq!(ask("false"), None, "a call that failed");
+        assert_eq!(ask("true"), None, "a call that said nothing");
     }
 
     #[test]
