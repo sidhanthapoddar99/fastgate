@@ -3,7 +3,7 @@
 
 use super::{global, no_sketch, offer};
 use crate::commands::setup::choices::{Def, Offer, plain};
-use fastgate_tui::setup::{Row, Sketch};
+use fastgate_tui::setup::{Meter, Row, Sketch};
 use fastgate_workspace::config::edit::Setting;
 
 /// The days the manual row offers, and the copies.
@@ -80,7 +80,7 @@ pub(in crate::commands::setup) fn old_builds_keep() -> Def {
                 way you build a crate makes its own copy: one round of `build`, `check` and \
                 `clippy`, each also for the tests, makes six."
             .to_owned(),
-        shows: "One crate's copies, newest first".to_owned(),
+        shows: "One crate's copies, newest first, out of the 32 that can stay".to_owned(),
         options: [
             option(2, "The least disk. Most switches build again."),
             option(
@@ -140,12 +140,15 @@ fn timeline(days: u32) -> Sketch {
     Sketch::Lines(vec![line, under])
 }
 
-/// The copies of one crate, newest first: those that always stay, then older ones that go once
-/// they are old.
+/// The copies of one crate: those that always stay, out of the most that can, and the older
+/// ones that go once they are old.
 fn copies(kept: u32) -> Sketch {
-    let kept = usize::try_from(kept).unwrap_or(0);
-    Sketch::Lines(vec![
-        format!("newest {}{} oldest", "█".repeat(kept), "░".repeat(6)),
-        format!("█ {kept} always kept    ░ removed once old"),
-    ])
+    Sketch::Meter(Meter {
+        filled: u64::from(kept),
+        taken: 0,
+        whole: u64::from(MOST_KEPT),
+        filled_is: format!("{kept} newest always kept"),
+        taken_is: String::new(),
+        rest_is: "older ones removed once old".to_owned(),
+    })
 }

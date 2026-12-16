@@ -106,10 +106,17 @@ fn key(label_width: usize, theme: &Theme) -> Line<'static> {
 
 fn look(kind: Kind, theme: &Theme) -> (&'static str, ratatui::style::Style) {
     match kind {
-        Kind::Build => ("▓", theme.style(Role::Info)),
-        Kind::Test => ("█", theme.style(Role::Measure)),
-        Kind::Saved => ("░", theme.style(Role::Ok)),
+        Kind::Build => (bar(theme, "▓"), theme.style(Role::Info)),
+        Kind::Test => (bar(theme, "█"), theme.style(Role::Measure)),
+        Kind::Saved => (bar(theme, "░"), theme.style(Role::Ok)),
     }
+}
+
+/// The sign a part of a bar is drawn with. With colour, one block for every part, lower than the
+/// line, so bars on neighbouring lines and the words under them stay apart, and the colour tells
+/// the parts apart; without colour, each part's own sign, `plain`.
+fn bar(theme: &Theme, plain: &'static str) -> &'static str {
+    if theme.is_plain() { plain } else { "▆" }
 }
 
 /// One cell for each unit, such as a core, where they fit, and a word for each part under it.
@@ -131,23 +138,26 @@ fn meter(meter: &Meter, theme: &Theme) -> Vec<Line<'static>> {
     let to = |n: u64| usize::try_from(n).unwrap_or(0);
     let mut key = vec![
         Span::raw(MARGIN.repeat(2)),
-        Span::styled("█ ", full),
+        Span::styled(format!("{} ", bar(theme, "█")), full),
         Span::styled(meter.filled_is.clone(), theme.style(Role::Text)),
     ];
     if meter.taken > 0 {
         key.push(Span::raw("    "));
-        key.push(Span::styled("▓ ", busy));
+        key.push(Span::styled(format!("{} ", bar(theme, "▓")), busy));
         key.push(Span::styled(meter.taken_is.clone(), theme.style(Role::Dim)));
     }
     key.push(Span::raw("    "));
-    key.push(Span::styled("░ ", rest));
+    key.push(Span::styled(format!("{} ", bar(theme, "░")), rest));
     key.push(Span::styled(meter.rest_is.clone(), theme.style(Role::Dim)));
     vec![
         Line::from(vec![
             Span::raw(MARGIN.repeat(2)),
-            Span::styled("█".repeat(to(filled)), full),
-            Span::styled("▓".repeat(to(taken)), busy),
-            Span::styled("░".repeat(to(cells.saturating_sub(filled + taken))), rest),
+            Span::styled(bar(theme, "█").repeat(to(filled)), full),
+            Span::styled(bar(theme, "▓").repeat(to(taken)), busy),
+            Span::styled(
+                bar(theme, "░").repeat(to(cells.saturating_sub(filled + taken))),
+                rest,
+            ),
         ]),
         Line::from(key),
     ]
