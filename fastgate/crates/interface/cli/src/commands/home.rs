@@ -1,7 +1,7 @@
 //! `fastgate home status`: where the home is, its state format, and each entry with its owner.
 //! `fastgate home init` creates it.
 
-mod init;
+pub(crate) mod init;
 
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};

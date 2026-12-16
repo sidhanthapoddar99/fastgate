@@ -82,8 +82,8 @@ pub(super) fn changes(defs: &[Def], picked: &[usize], now: &[Option<Setting>]) -
         .zip(picked)
         .zip(now)
         .filter_map(|((def, &picked), now)| {
-            let to = def.options.get(picked)?.1.clone();
-            let recommended = &def.options[def.recommended].1;
+            let to = def.options.get(picked)?.value.clone();
+            let recommended = &def.options[def.recommended].value;
             let same = to == *now || (now.is_none() && to == *recommended);
             (!same).then_some(Change { spot: def.spot, to })
         })

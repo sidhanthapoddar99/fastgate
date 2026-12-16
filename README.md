@@ -80,7 +80,9 @@ Anything else runs as a plain command, such as a shell script or another test to
 curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh
 ```
 
-It picks the file for your system, checks its SHA-256 and puts one program in `~/.local/bin`. On a terminal it then opens `fastgate setup`, where you pick the colour theme and a few settings, each saying how it helps, with the recommended ones already picked; `--yes` skips it. Run it again to update. On Windows, run it in Git Bash. [More ways to install](#other-ways-to-install).
+It picks the file for your system, shows the download as it comes, checks its SHA-256 and puts one program in `~/.local/bin`. On a terminal it then opens `fastgate setup`: a page for each machine-wide choice, such as the colour theme and the cores kept free, where every option says what it means for you and shows what it does on this machine, with the recommended one already picked. `--yes` skips it. Run it again to update. On Windows, run it in Git Bash. [More ways to install](#other-ways-to-install).
+
+A coding agent can install it too. Ask yours: *"Install fastgate with `curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh`, then set it up in this project."* The installer sees that an agent runs it, asks nothing, keeps the recommended settings, and tells the agent its next steps: the fastgate skill and `fastgate init`.
 
 To remove it, run `fastgate uninstall`: it lists what goes, with sizes, and asks first. Each project's own `fastgate.toml` and `.fastgate/` stay.
 

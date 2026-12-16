@@ -89,6 +89,13 @@ impl Places {
     }
 }
 
+impl Nudge {
+    /// What the agent should do about the skill, in one line.
+    pub(crate) fn line(&self) -> &str {
+        &self.line
+    }
+}
+
 /// The line for the agent that started this process, or `None` when no agent did.
 pub(crate) fn for_this_process() -> Option<Nudge> {
     // A unit test runs inside whatever started the test binary, maybe an agent with real skill

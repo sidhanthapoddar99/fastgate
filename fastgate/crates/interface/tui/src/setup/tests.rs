@@ -6,8 +6,18 @@ fn choice(key: &str, options: &[&str], recommended: usize, picked: usize) -> Cho
     Choice {
         key: key.to_owned(),
         title: format!("The {key}"),
+        short: key.to_owned(),
         helps: "Helps here. Costs that.".to_owned(),
-        options: options.iter().map(|o| (*o).to_owned()).collect(),
+        shows: "On this machine".to_owned(),
+        options: options
+            .iter()
+            .map(|o| Opt {
+                label: (*o).to_owned(),
+                says: format!("Picking {o} means this."),
+                sketch: None,
+                row: None,
+            })
+            .collect(),
         recommended,
         picked,
         theme: false,
@@ -17,53 +27,113 @@ fn choice(key: &str, options: &[&str], recommended: usize, picked: usize) -> Cho
 fn form() -> Form {
     let mut theme = choice("theme", &["violet", "blue", "dark"], 0, 0);
     theme.theme = true;
-    Form::new(vec![
-        theme,
-        choice("insights", &["on", "off"], 0, 1),
-        choice("cpu", &["25%", "50%", "10%"], 0, 0),
-    ])
+    let mut cpu = choice("cpu", &["25%", "50%", "10%"], 0, 0);
+    cpu.options[0].sketch = Some(Sketch::Meter(Meter {
+        filled: 12,
+        whole: 16,
+        filled_is: "12 cores for tests".to_owned(),
+        rest_is: "4 kept free".to_owned(),
+    }));
+    Form::new(vec![theme, choice("insights", &["on", "off"], 0, 1), cpu])
+}
+
+fn welcome() -> Welcome {
+    Welcome {
+        sections: vec![Section {
+            title: "fastgate 1.2.3 is installed".to_owned(),
+            lines: vec!["Home: /h (created)".to_owned()],
+        }],
+        term: "xterm-256color".to_owned(),
+        locale: "en_GB.UTF-8".to_owned(),
+    }
+}
+
+fn shown(form: &Form, width: u16, height: u16) -> String {
+    let plan = vec!["fastgate.toml: general.show-insights = false".to_owned()];
+    text(form, &plan, &Theme::exact(Scheme::Violet), width, height)
 }
 
 #[test]
-fn up_and_down_go_round_the_choices() {
-    let mut form = form();
-    assert_eq!(form.at(), 0);
-    assert_eq!(form.step(Move::Up), Step::Stay);
-    assert_eq!(form.at(), 2, "up from the first goes to the last");
-    form.step(Move::Down);
-    assert_eq!(form.at(), 0);
-    form.step(Move::Down);
-    assert_eq!(form.at(), 1);
-}
-
-#[test]
-fn next_and_back_change_only_the_choice_with_the_keys_and_go_round() {
-    let mut form = form();
-    form.step(Move::Down);
+fn next_and_back_walk_the_pages_in_order_and_stop_at_the_ends() {
+    let mut form = form().welcoming(welcome());
+    assert_eq!(form.page(), Page::Welcome);
+    assert_eq!(form.step(Move::Back), Step::Stay);
+    assert_eq!(form.page(), Page::Welcome, "nothing before the welcome");
+    for at in 0..3 {
+        form.step(Move::Next);
+        assert_eq!(form.page(), Page::Choice(at));
+    }
     form.step(Move::Next);
-    assert_eq!(form.choices[1].picked, 0, "off then on");
-    form.step(Move::Next);
-    assert_eq!(form.choices[1].picked, 1, "and round again");
+    assert_eq!(form.page(), Page::Review);
     form.step(Move::Back);
-    assert_eq!(form.choices[1].picked, 0);
-    assert_eq!(form.choices[0].picked, 0, "another choice stays");
-    assert_eq!(form.choices[2].picked, 0);
+    assert_eq!(form.page(), Page::Choice(2), "back from the review");
+    for _ in 0..3 {
+        form.step(Move::Back);
+    }
+    assert_eq!(form.page(), Page::Welcome);
 }
 
 #[test]
-fn recommended_puts_every_choice_back_and_save_and_leave_end_the_form() {
+fn without_a_welcome_the_form_opens_on_the_first_choice_and_back_stays() {
     let mut form = form();
+    assert_eq!(form.page(), Page::Choice(0));
+    form.step(Move::Back);
+    assert_eq!(form.page(), Page::Choice(0));
+}
+
+#[test]
+fn up_and_down_pick_within_the_open_choice_and_stop_at_its_ends() {
+    let mut form = form();
+    form.step(Move::Up);
+    assert_eq!(form.choices[0].picked, 0, "nothing above the first");
+    form.step(Move::Down);
+    form.step(Move::Down);
+    form.step(Move::Down);
+    assert_eq!(form.choices[0].picked, 2, "nothing below the last");
+    assert_eq!(form.scheme(), Some(Scheme::Dark), "the screen draws in it");
+    assert_eq!(form.choices[1].picked, 1, "another choice stays");
+}
+
+#[test]
+fn recommended_resets_the_open_choice_and_on_the_review_every_choice() {
+    let mut form = form();
+    form.step(Move::Down);
     form.step(Move::Next);
-    assert_eq!(
-        form.scheme(),
-        Some(Scheme::Blue),
-        "the screen draws in the picked theme"
-    );
-    assert_eq!(form.step(Move::Recommended), Step::Stay);
+    form.step(Move::Recommended);
+    assert_eq!(form.choices[1].picked, 0, "the open choice");
+    assert_eq!(form.choices[0].picked, 1, "not the others");
+    form.step(Move::Next);
+    form.step(Move::Next);
+    assert_eq!(form.page(), Page::Review);
+    form.step(Move::Recommended);
     assert!(form.choices.iter().all(|c| c.picked == c.recommended));
-    assert_eq!(form.scheme(), Some(Scheme::Violet));
-    assert_eq!(form.step(Move::Save), Step::Save);
-    assert_eq!(form.step(Move::Leave), Step::Leave);
+}
+
+#[test]
+fn next_on_the_review_saves_and_the_last_page_closes() {
+    let mut form = form();
+    for _ in 0..3 {
+        form.step(Move::Next);
+    }
+    assert_eq!(form.step(Move::Next), Step::Save);
+    assert_eq!(form.page(), Page::Review, "saving is the caller's");
+    form.saved(vec![Section {
+        title: "Saved".to_owned(),
+        lines: vec!["tui.toml: theme = \"blue\"".to_owned()],
+    }]);
+    assert_eq!(form.page(), Page::Done);
+    assert_eq!(form.step(Move::Back), Step::Stay);
+    assert_eq!(form.step(Move::Next), Step::Close);
+    assert_eq!(form.step(Move::Leave), Step::Close);
+}
+
+#[test]
+fn leave_before_saving_leaves_from_every_page() {
+    let mut form = form().welcoming(welcome());
+    for _ in 0..5 {
+        assert_eq!(form.step(Move::Leave), Step::Leave);
+        form.step(Move::Next);
+    }
 }
 
 #[test]
@@ -73,15 +143,11 @@ fn a_choice_whose_index_is_past_its_options_is_dropped_and_an_empty_form_takes_e
         choice("none", &[], 0, 0),
     ]);
     assert!(form.choices.is_empty());
-    for asked in [
-        Move::Up,
-        Move::Down,
-        Move::Next,
-        Move::Back,
-        Move::Recommended,
-    ] {
+    assert_eq!(form.page(), Page::Review);
+    for asked in [Move::Up, Move::Down, Move::Back, Move::Recommended] {
         assert_eq!(form.step(asked), Step::Stay);
     }
+    assert_eq!(form.step(Move::Next), Step::Save);
 }
 
 #[test]
@@ -92,45 +158,76 @@ fn a_theme_name_that_is_no_theme_draws_none() {
 }
 
 #[test]
-fn the_screen_shows_each_choice_its_options_the_recommended_one_and_the_plan() {
+fn a_choice_page_shows_one_row_for_each_option_with_its_meaning_and_the_sketch() {
     let mut form = form();
-    form.step(Move::Down);
-    let plan = vec!["fastgate.toml: general.show-insights = false".to_owned()];
-    let shown = text(&form, &plan, &Theme::exact(Scheme::Violet), 80, 30);
+    form.step(Move::Next);
+    form.step(Move::Next);
+    let shown = shown(&form, 100, 30);
     assert!(shown.contains(" fastgate setup"), "{shown}");
+    assert!(shown.contains("Step 3 of 3"), "{shown}");
     assert!(
-        shown.contains(" › The insights"),
-        "the choice with the keys: {shown}"
-    );
-    assert!(shown.contains("   The theme"), "{shown}");
-    assert!(shown.contains("○ on (recommended)   ● off"), "{shown}");
-    assert!(shown.contains("Helps here. Costs that."), "{shown}");
-    assert!(shown.contains(" Saving writes"), "{shown}");
-    assert!(
-        shown.contains("    fastgate.toml: general.show-insights = false"),
+        shown.contains("✓ theme › ✓ insights › cpu › Review"),
         "{shown}"
     );
+    assert!(
+        shown.contains("  The cpu\n  Helps here. Costs that."),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("  › ● 25%  recommended  Picking 25% means this.\n    ○ 50%               Picking 50% means this."),
+        "aligned columns: {shown}"
+    );
+    assert!(
+        shown.contains(
+            "  On this machine\n    ■■■■■■■■■■■■□□□□\n    ■ 12 cores for tests    □ 4 kept free"
+        ),
+        "{shown}"
+    );
+    assert!(shown.contains("Enter next"), "{shown}");
 }
 
 #[test]
-fn a_short_screen_scrolls_so_the_choice_with_the_keys_shows_whole() {
+fn the_review_shows_every_pick_and_what_saving_writes() {
     let mut form = form();
-    form.step(Move::Up);
-    let shown = text(&form, &[], &Theme::exact(Scheme::Violet), 80, 6);
-    assert!(shown.contains(" › The cpu"), "{shown}");
-    assert!(shown.contains("● 25% (recommended)"), "{shown}");
-    assert!(shown.contains("Helps here."), "{shown}");
+    for _ in 0..3 {
+        form.step(Move::Next);
+    }
+    let shown = shown(&form, 100, 30);
+    assert!(
+        shown.contains("The theme      violet  recommended"),
+        "{shown}"
+    );
+    assert!(shown.contains("The insights   off\n"), "{shown}");
+    assert!(
+        shown.contains("  Saving writes\n    fastgate.toml: general.show-insights = false"),
+        "{shown}"
+    );
+    assert!(shown.contains("Enter save"), "{shown}");
 }
 
 #[test]
-fn options_wrap_between_options_and_text_between_words() {
-    let many: Vec<&str> = vec![
-        "violet", "blue", "green", "dark", "grey", "terminal", "night",
-    ];
-    let form = Form::new(vec![choice("theme", &many, 0, 0)]);
-    let shown = text(&form, &[], &Theme::exact(Scheme::Violet), 40, 20);
-    assert!(shown.lines().all(|l| l.chars().count() <= 40), "{shown}");
-    assert!(shown.contains("○ night"), "the last option shows: {shown}");
+fn the_welcome_draws_the_logo_beside_the_words_where_it_fits_and_the_words_alone_where_not() {
+    let form = form().welcoming(welcome());
+    let wide = shown(&form, 140, 40);
+    assert!(wide.contains('⣿'), "the logo: {wide}");
+    assert!(wide.contains("fastgate 1.2.3 is installed"), "{wide}");
+    let narrow = shown(&form, 60, 40);
+    assert!(!narrow.contains('⣿'), "{narrow}");
+    assert!(
+        narrow.contains("  fastgate 1.2.3 is installed\n    Home: /h (created)"),
+        "{narrow}"
+    );
+}
+
+#[test]
+fn a_short_screen_scrolls_so_the_options_show_and_a_narrow_one_puts_the_meaning_under_them() {
+    let form = form();
+    let short = shown(&form, 100, 8);
+    assert!(short.contains("● violet"), "{short}");
+    assert!(short.contains("○ dark"), "{short}");
+    let narrow = shown(&form, 40, 30);
+    assert!(narrow.lines().all(|l| l.chars().count() <= 40), "{narrow}");
+    assert!(narrow.contains("○ dark\n"), "{narrow}");
     assert_eq!(wrap("one two three", 10), vec!["one two", "three"]);
     assert_eq!(wrap("", 10), vec![String::new()]);
     assert_eq!(
