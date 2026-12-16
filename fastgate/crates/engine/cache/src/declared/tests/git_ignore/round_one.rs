@@ -105,7 +105,10 @@ fn round_one_ignored_working_directory_cannot_reuse_a_changed_script() {
 #[test]
 fn a_legacy_suite_keeps_the_working_directory_of_its_command_owned() {
     let config = CONSUMER
-        .replace("paths = ['app/*.js']", "paths = ['app/**']")
+        .replace(
+            "paths = ['app/*.js']",
+            "paths = ['app/**']\ninclude = ['app/build/**']",
+        )
         .replace(
             "command = ['/bin/true']",
             "command = ['/bin/sh', 'test.sh']\ncwd = 'app/build/suite'\ncovered-by = ['t']",
@@ -133,7 +136,7 @@ fn round_one_legacy_covered_unit_cannot_cancel_the_suites_include() {
         &CONSUMER
             .replace(
                 "paths = ['app/*.js']",
-                "paths = ['app/**']\ninclude-ignored = ['app/build']",
+                "paths = ['app/**']\ninclude = ['app/build/**']\ninclude-ignored = ['app/build']",
             )
             .replace(
                 "command = ['/bin/true']",

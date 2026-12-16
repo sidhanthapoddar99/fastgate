@@ -13,6 +13,8 @@ unowned-code = true
 tracked-ignored = true
 force-include = true
 ignored-read = true
+unwatched-folder = true
+runtime-watch = true
 
 [boundary.api]
 paths = ["apps/platform-api/**", "apps/agent-gateway/**", "Cargo.*", "src/**"]

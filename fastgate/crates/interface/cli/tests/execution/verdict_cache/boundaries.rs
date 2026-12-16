@@ -143,3 +143,31 @@ fn boundary_veto_sees_unlisted_small_tree_opens_but_ignores_tool_state() {
         run(&sample, expected);
     }
 }
+
+#[test]
+fn boundary_veto_requires_the_exact_declaration_in_head() {
+    let sample = project("web/README.md");
+    run(&sample, "fresh");
+    let config = sample.dir.path().join("fastgate.toml");
+    let original = std::fs::read_to_string(&config).unwrap();
+    let with_input = original.replace(
+        "[boundary.front]",
+        "[boundary.front]\ninclude = ['web/README.md']",
+    );
+    sample.write("fastgate.toml", &with_input);
+    // Even a staged draft cannot authorize a scoped pass.
+    crate::common::git(sample.dir.path(), &["add", "fastgate.toml"]);
+    for _ in 0..2 {
+        let result = run(&sample, "fresh");
+        let reason = result["targets"][0]["cache"]["why"].as_str().unwrap();
+        assert!(
+            reason.contains("commit") && reason.contains("fastgate.toml"),
+            "{result}"
+        );
+    }
+    commit(sample.dir.path(), "reviewed include");
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    sample.write("web/README.md", "new input");
+    run(&sample, "fresh");
+}
