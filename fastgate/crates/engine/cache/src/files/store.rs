@@ -30,14 +30,30 @@ pub(super) fn path(folder: &Path, root: &Path, exclude: &BTreeSet<String>) -> Pa
 
 /// Writes what a pass found, also one that ran out of time: a path it did not reach has no row.
 pub(super) fn write(path: &Path, root: &Path, scan: &Scan) -> io::Result<()> {
+    write_keeping(path, root, scan, None)
+}
+
+/// The same, where a path the pass did not look at keeps the row that `kept` has for it. A row is
+/// only a hint that a later look checks against a fresh stat, so a kept row never stands for bytes
+/// that changed since it was read.
+pub(super) fn write_keeping(
+    path: &Path,
+    root: &Path,
+    scan: &Scan,
+    kept: Option<&Table>,
+) -> io::Result<()> {
     let mut out = Out(vec![0; 32]);
     out.bytes(FORM);
     out.bytes(root.as_os_str().as_encoded_bytes());
     out.number(time(SystemTime::now()).0.cast_unsigned());
-    for (path, row) in scan.paths.iter().zip(&scan.rows) {
+    let had = |at: usize, path: &str| kept.and_then(|kept| kept.seen[kept.near(at, path)?]);
+    for (at, (path, row)) in scan.paths.iter().zip(&scan.rows).enumerate() {
         out.bytes(path.as_bytes());
-        let seen = row.as_ref().ok().and_then(Option::as_ref);
-        out.seen(seen.filter(|seen| seen.quiet));
+        let seen = match row.as_ref().ok().copied().flatten() {
+            Some(seen) => seen.quiet.then_some(seen),
+            None => had(at, path),
+        };
+        out.seen(seen.as_ref());
     }
     let digest = Sha256::digest(&out.0[32..]);
     out.0[..32].copy_from_slice(&digest);

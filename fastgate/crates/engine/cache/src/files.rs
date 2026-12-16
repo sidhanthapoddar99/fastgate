@@ -32,9 +32,9 @@ use scan::{Table, look, scan};
 use seen::Seen;
 use sha2::{Digest, Sha256};
 use stamp::unreadable;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Instant, SystemTime};
 
@@ -83,6 +83,9 @@ pub struct Files {
     nested: BTreeSet<String>,
     table: Table,
     whole: OnceLock<[u8; 32]>,
+    /// The look extended to each target's whole reach last made from this one, which the look
+    /// of the moment after extends from.
+    widened: Mutex<BTreeMap<String, Arc<Files>>>,
     /// The index this look began with, or for a look that found a move, the one its earlier look
     /// began with.
     kept: Option<Kept>,
@@ -128,6 +131,8 @@ impl Files {
             let list = list(repo, &look);
             (kept.join().expect("an index of any form can be read"), list)
         });
+        #[cfg(test)]
+        tests::after_index_read();
         let mut list = list?;
         let empty = Table::default();
         let was = kept.as_ref().map_or(&empty, |kept| &kept.table);
@@ -135,7 +140,8 @@ impl Files {
         let wrote = kept.is_none() || scan.stale > STALE;
         if wrote {
             // A lost index costs time and never an answer.
-            let _ = store::write(&index, &root, &scan);
+            let was = kept.as_ref().map(|kept| &kept.table);
+            let _ = store::write_keeping(&index, &root, &scan, was);
         }
         let (hashed, unwritten) = (scan.read, if wrote { 0 } else { scan.stale });
         fastgate_base::trace::record_files_hashed(hashed as u64);
@@ -151,6 +157,7 @@ impl Files {
             nested: list.nested,
             table: scan.finish()?,
             whole: OnceLock::new(),
+            widened: Mutex::default(),
             kept,
             hashed,
             unwritten,
@@ -344,6 +351,18 @@ impl Files {
         self.scopes
             .as_ref()
             .is_none_or(|scopes| scopes.covers_whole(target))
+    }
+
+    /// The look extended to `target`'s whole reach that was last made from this one.
+    pub(crate) fn widened(&self, target: &str) -> Option<Arc<Files>> {
+        let widened = self.widened.lock().unwrap_or_else(PoisonError::into_inner);
+        widened.get(target).cloned()
+    }
+
+    /// Keeps `wide`, made from this look for `target`, for the moment after to extend from.
+    pub(crate) fn keep_widened(&self, target: &str, wide: &Arc<Files>) {
+        let mut widened = self.widened.lock().unwrap_or_else(PoisonError::into_inner);
+        widened.insert(target.to_owned(), Arc::clone(wide));
     }
 
     /// Whether Git listed this path only as a candidate to add.

@@ -129,14 +129,7 @@ pub(super) fn scan(
             // A symlink has separate identity and destination stamps. Leave it to
             // the regular link reader. The observer watches the physical path.
         }
-        let found = match vouched.get(path) {
-            Some(seen) => *seen,
-            None => look.at(path, hint.as_ref())?,
-        };
-        let read = matches!(found.kind, Kind::File | Kind::Link)
-            && !hint.is_some_and(|hint| hint.quiet && hint.same(&found));
-        let lifted = found.kind == Kind::Private && excluded(&look.exclude, path.as_ref());
-        Ok(((!lifted).then_some(found), read))
+        row(&look, path, hint, vouched.get(path))
     });
     let (mut read, mut stale) = (0, 0);
     let rows = rows.into_iter().map(|row| {
@@ -151,4 +144,64 @@ pub(super) fn scan(
         read,
         stale,
     })
+}
+
+/// What is at `path` now, the file Git vouches for if it does, and whether the look read it. `hint`
+/// saves the read while its stamps vouch.
+fn row(
+    look: &Look,
+    path: &str,
+    hint: Option<Seen>,
+    vouched: Option<&Seen>,
+) -> Result<(Option<Seen>, bool), Stop> {
+    let found = match vouched {
+        Some(seen) => *seen,
+        None => look.at(path, hint.as_ref())?,
+    };
+    let read = matches!(found.kind, Kind::File | Kind::Link)
+        && !hint.is_some_and(|hint| hint.quiet && hint.same(&found));
+    let lifted = found.kind == Kind::Private && excluded(&look.exclude, path.as_ref());
+    Ok(((!lifted).then_some(found), read))
+}
+
+/// The rows of `table`, a finished look's, with each path that `scopes` needs and the look left
+/// out looked at now. `was` saves reading a file whose stamps still vouch. Git is not asked again:
+/// the paths are the look's, and a path it refused stays refused. A credential file has its row
+/// already, because every scope needs one.
+pub(super) fn widen(
+    look: Look,
+    table: &Table,
+    was: &Table,
+    scopes: &crate::declared::Scopes,
+) -> Scan {
+    let left_out = |(at, (path, seen)): (usize, (&str, Option<Seen>))| {
+        let wanted = seen.is_none() && !table.refused.contains_key(path);
+        (wanted && scopes.needs(Path::new(path))).then_some(at)
+    };
+    let places: Arc<Vec<usize>> = Arc::new(table.rows().enumerate().filter_map(left_out).collect());
+    let (until, paths, known) = (look.until, Arc::clone(&table.paths), was.clone());
+    let found = each(Arc::clone(&places), until, move |&at: &usize| {
+        let path = &paths[at];
+        let hint = known.near(at, path).and_then(|at| known.seen[at]);
+        row(&look, path, hint, None)
+    });
+    let refused = |path: &str| table.refused.get(path).cloned().map(Stop::Refused);
+    let rows = table
+        .rows()
+        .map(|(path, seen)| refused(path).map_or(Ok(seen), Err));
+    let mut rows: Vec<_> = rows.collect();
+    let (mut read, mut stale) = (0, 0);
+    for (&at, answer) in places.iter().zip(found) {
+        rows[at] = answer.unwrap_or(Err(Stop::Late)).map(|(seen, fresh)| {
+            read += usize::from(fresh);
+            stale += usize::from(fresh && seen.is_some_and(|seen| seen.quiet));
+            seen
+        });
+    }
+    Scan {
+        paths: Arc::clone(&table.paths),
+        rows,
+        read,
+        stale,
+    }
 }

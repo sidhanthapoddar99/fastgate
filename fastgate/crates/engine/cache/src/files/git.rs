@@ -19,6 +19,7 @@ const WORDS: usize = 24 << 10;
 pub const HEAD_LOG: &str = ".git/logs/HEAD";
 
 /// The project's checkout, or a submodule's inside it.
+#[derive(Clone)]
 pub(super) struct Tree {
     /// Where it lies in the project's checkout, with a slash at its end, or empty.
     pub(super) prefix: String,

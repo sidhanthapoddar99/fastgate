@@ -57,3 +57,29 @@ fn a_look_that_was_not_extended_keeps_no_key() {
         .expect_err("the look lacks the docs' bytes");
     assert!(why.0.contains("missing boundary input"), "{}", why.0);
 }
+
+/// The extended look starts from the look its moment already has, so it asks Git nothing and reads
+/// no index, in its first moment and in the moment after. The moment after names a doc that moved,
+/// which the boundary's own look does not see.
+#[test]
+fn the_extended_look_asks_git_nothing_and_names_what_moved() {
+    let repo = fixture();
+    let root = repo.path();
+    let project = project(root);
+    let mut request = request_for_project(&project, &project.root, &[]);
+    request.over = Over::Whole(Sees::Everything);
+    request.around.reach_all = true;
+    let at = boundary_look(&request).unwrap();
+    let asked = crate::files::tests::asked();
+    let wide = at.reaching_all(request.project, "t", deadline()).unwrap();
+    assert!(wide.expect("an extended look").moved().is_empty());
+    assert_eq!(crate::files::tests::asked(), asked, "the first moment");
+    fs::write(root.join("front/README.md"), "edited").unwrap();
+    let next = at.next(deadline()).unwrap();
+    let asked = crate::files::tests::asked();
+    let wide = next.reaching_all(request.project, "t", deadline()).unwrap();
+    assert_eq!(crate::files::tests::asked(), asked, "the moment after");
+    let doc = PathBuf::from("front/README.md");
+    assert!(!next.moved().contains(&doc));
+    assert_eq!(*wide.expect("an extended look").moved().as_slice(), [doc]);
+}
