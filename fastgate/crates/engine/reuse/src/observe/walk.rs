@@ -67,6 +67,57 @@ pub(super) fn walk(
     }
 }
 
+/// Single files: one watch on each one's folder, which keeps that name only and is neither listed
+/// nor entered. A folder a root already listed keeps its listing. One `symlink_metadata` per file
+/// says whether it is a regular file at arming; anything else, a missing file included, is
+/// skipped without a gap, as a listing would skip it.
+pub(super) fn files(
+    inotify: impl AsFd,
+    files: &[PathBuf],
+    bound: usize,
+    table: &mut Table,
+    gaps: &mut Vec<Gap>,
+) {
+    let mut more = 0;
+    for path in files {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            continue;
+        };
+        if !fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()) {
+            continue;
+        }
+        let known = |table: &Table| table.folders.values().any(|seen| seen.path == folder);
+        if table.folders.len() >= bound && !known(table) {
+            more += 1;
+            continue;
+        }
+        match inotify::add_watch(inotify.as_fd(), folder, EVENTS) {
+            Ok(wd) => {
+                let seen = table.folders.entry(wd).or_insert_with(|| Folder {
+                    path: folder.to_path_buf(),
+                    files: HashMap::new(),
+                });
+                seen.files.entry(name.to_owned()).or_default();
+            }
+            Err(error) => gaps.push(Gap::Folder {
+                folder: folder.to_path_buf(),
+                why: watch_error(error),
+            }),
+        }
+    }
+    if more == 0 {
+        return;
+    }
+    let reached = gaps.iter_mut().find_map(|gap| match gap {
+        Gap::TooMany { more, .. } => Some(more),
+        _ => None,
+    });
+    match reached {
+        Some(reached) => *reached += more,
+        None => gaps.push(Gap::TooMany { bound, more }),
+    }
+}
+
 /// The regular files of one folder by name, and its real subfolders queued. A folder that is
 /// gone or is not a folder holds nothing to watch, so it is skipped without a gap.
 fn list(

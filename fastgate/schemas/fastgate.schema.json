@@ -1778,12 +1778,12 @@
         },
         "ignored-read": {
           "type": "boolean",
-          "description": "Warn when a test opens a file its boundary ignores.",
+          "description": "Warn when a test opens an ignored file that no input names, which joins the pass.",
           "default": true
         },
         "unwatched-folder": {
           "type": "boolean",
-          "description": "Warn when only immediate child opens can be watched.",
+          "description": "Warn when some ignored files could not be watched while a test runs.",
           "default": true
         },
         "runtime-watch": {

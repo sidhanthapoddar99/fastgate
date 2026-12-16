@@ -13,7 +13,7 @@
 use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::narrowed::{Found, Keys};
 use super::snapshot::{Snapshot, until};
-use super::{Pending, Run, around, fresh};
+use super::{Pending, Run, around, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::{Listing, Whole};
@@ -520,7 +520,7 @@ impl<'a> Run<'a> {
         let looked = Looked {
             target,
             pending: Pending {
-                watch: None,
+                watch: boundary::Watch::Idle,
                 observed: Vec::new(),
                 attempt,
                 key,
@@ -542,9 +542,6 @@ impl<'a> Run<'a> {
     /// or outside shadow mode a match drawn for a sample. Shadow mode checks a match as a hit
     /// would, then runs fresh to compare.
     fn sort(&mut self, looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
-        if matches!(&decision, Lookup::Hit(_)) {
-            self.warn_hit(&looked.pending.before);
-        }
         match decision {
             Lookup::Hit(pass) => Some(Matched { looked, pass }),
             Lookup::Sample(pass) if self.shadow.is_some() => Some(Matched { looked, pass }),
@@ -576,7 +573,7 @@ impl<'a> Run<'a> {
             note,
         } = looked;
         pending.sampled = sampled;
-        self.watch_omissions(&target, &mut pending);
+        self.plan_watch(&target, &mut pending);
         self.decisions
             .insert(target.clone(), (Some(pending.key.clone()), note));
         self.pending.insert(target, pending);

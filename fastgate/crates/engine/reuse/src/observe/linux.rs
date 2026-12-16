@@ -1,9 +1,6 @@
 //! Arming and finishing on Linux: the bound in time, the watches and the reading thread.
 
-use std::{
-    path::{Path, PathBuf},
-    thread::{self, JoinHandle},
-};
+use std::thread::{self, JoinHandle};
 
 use rustix::{
     event::{EventfdFlags, eventfd},
@@ -13,7 +10,7 @@ use rustix::{
     time::{ClockId, clock_getres, clock_gettime},
 };
 
-use super::{Gap, Observed, drain::drain, table::Table, walk::walk};
+use super::{Gap, Observed, Watched, drain::drain, table::Table, walk};
 
 pub(super) struct Armed {
     before: (i64, i64),
@@ -23,10 +20,10 @@ pub(super) struct Armed {
 }
 
 impl Armed {
-    pub(super) fn arm(roots: &[PathBuf], prune: &dyn Fn(&Path) -> bool, bound: usize) -> Self {
+    pub(super) fn arm(watched: Watched<'_>, bound: usize) -> Self {
         let before = before_now();
         let mut gaps = Vec::new();
-        let running = start(roots, prune, bound, &mut gaps).unwrap_or_else(|why| {
+        let running = start(watched, bound, &mut gaps).unwrap_or_else(|why| {
             gaps.push(Gap::Unavailable(why));
             None
         });
@@ -74,17 +71,28 @@ pub(super) fn before_now() -> (i64, i64) {
     }
 }
 
-/// Lists and watches the folders, then starts the reader. No folder to watch starts no thread.
+/// Lists and watches the folders, then starts the reader. Nothing to watch opens no inotify
+/// instance, and no folder watched starts no thread.
 fn start(
-    roots: &[PathBuf],
-    prune: &dyn Fn(&Path) -> bool,
+    watched: Watched<'_>,
     bound: usize,
     gaps: &mut Vec<Gap>,
 ) -> Result<Option<Running>, String> {
+    if watched.roots.is_empty() && watched.files.is_empty() {
+        return Ok(None);
+    }
     let inotify = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
         .map_err(|error| format!("inotify_init1: {error}"))?;
     let mut table = Table::default();
-    walk(&inotify, roots, prune, bound, &mut table, gaps);
+    walk::walk(
+        &inotify,
+        watched.roots,
+        watched.prune,
+        bound,
+        &mut table,
+        gaps,
+    );
+    walk::files(&inotify, watched.files, bound, &mut table, gaps);
     if table.folders.is_empty() {
         return Ok(None);
     }

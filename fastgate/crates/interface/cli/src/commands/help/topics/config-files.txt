@@ -30,8 +30,8 @@ fastgate.extra.json for tool settings and a Git-ignored fastgate.local.toml for 
 Each switch under [warnings] defaults to true. Set project-dir-check to false to turn off
 both starting-folder checks, or use outside-boundaries and other-boundary separately.
 The other switches are unowned-code, tracked-ignored, force-include, ignored-read,
-unwatched-folder and runtime-watch. On Linux, large ignored folders are watched only
-for direct reads. Other platforms rely on the project's committed declarations.
+unwatched-folder and runtime-watch. On Linux, the ignored files a boundary's test may
+read are watched while it runs. Other platforms rely on the project's committed declarations.
 Silencing a warning never grants a pass.
 
 The .fastgate/ folder beside fastgate.toml is optional, and needs no include:

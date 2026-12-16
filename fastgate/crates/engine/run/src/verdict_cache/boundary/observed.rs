@@ -1,105 +1,177 @@
-//! Extra evidence can only make an existing pass harder to reuse. The receipt
-//! stores these reads beside the build inputs for the same two content checks.
-use super::{BOUNDARY_READ, Diagnostic, Pending, Run, TargetReport};
+//! What the watch on ignored files nobody named adds to a pass, or why the run stores none.
+//!
+//! A file a role already claims is left alone: an input of the key, a tool's stamp, a file the
+//! build read, fastgate's own state. Of the rest, a file a test read that changed during the run
+//! keeps this run's pass from being stored, because the pass would hold for bytes the file no
+//! longer holds. A file opened and unchanged gets a stamp of its content, which can only make the
+//! pass harder to reuse. Nothing here deletes an earlier pass.
+
+use fastgate_base::fs::inspect::Identity;
+use fastgate_base::ignored::{READ_BYTES, READ_FILES};
 use fastgate_cache::input::InputStamp;
-use fastgate_reuse::watch::Reads;
+use fastgate_reuse::observe::{Gap, Observed};
 use std::path::{Path, PathBuf};
 
-impl Run<'_> {
-    pub(super) fn stamp_observed(
-        &mut self,
-        target: &TargetReport,
-        pending: &mut Pending,
-        opened: Reads,
-        ended: Option<(i64, i64)>,
-    ) -> Result<(), String> {
-        let root = pending.before.files.root();
-        let uncovered = pending
-            .before
-            .inputs
-            .whole()
-            .map_or(&[][..], |whole| whole.uncovered());
-        let began =
-            super::super::unix_time(pending.looked).ok_or("could not establish the run start")?;
-        let mut first_ignored = None;
-        let mut ignored_count = 0;
-        for path in &opened.paths {
-            let relative = path
-                .strip_prefix(root)
-                .map_err(|_| "unresolved read outside the checkout")?;
-            let name =
-                fastgate_base::path::slashes(relative).ok_or("the opened path is not UTF-8")?;
-            let ignored = fastgate_workspace::boundary::default_ignored(&name)
-                || ignored_root(uncovered, relative);
-            if ignored {
-                first_ignored.get_or_insert(path);
-                ignored_count += 1;
-            } else if !self.in_lanes(&self.siblings, &name) {
-                return Err(format!("boundary contradicted at `{name}`"));
-            }
-            let cutoff = if opened.generated.contains(path) {
-                ended.ok_or("could not establish the end of observation")?
-            } else {
-                began
-            };
-            pending.observed.push(stamp(root, relative, cutoff)?);
-        }
-        if self.loaded.project.warnings.ignored_read
-            && let Some(first) = first_ignored
-        {
-            let name = first.strip_prefix(root).unwrap_or(first).display();
-            let more = match ignored_count {
-                1 => String::new(),
-                n => format!(" and {} more", n - 1),
-            };
-            let text = format!(
-                "The pass for `{}` will check the contents of ignored input `{name}`{more}. Declare inputs with `include` or `reads` for change selection.",
-                target.name
-            );
-            self.wrong.push(Diagnostic::warning(
-                &BOUNDARY_READ,
-                crate::session::run_redactor(&self.loaded.config, None).apply(&text),
-            ));
-        }
-        Ok(())
-    }
+/// What the target's look before its run knew.
+pub(super) struct View<'a> {
+    /// The checkout's top, which the ignored entries are relative to.
+    pub(super) root: &'a Path,
+    /// The ignored entries the key leaves out, sorted, relative to `root`.
+    pub(super) uncovered: &'a [PathBuf],
+    /// Whether a role already claims the file at an absolute path.
+    pub(super) claims: &'a dyn Fn(&Path) -> bool,
 }
 
-/// Whether `path` lies in one of the sorted `ignored` files or folders, or is one.
-fn ignored_root(ignored: &[PathBuf], path: &Path) -> bool {
-    path.ancestors().any(|parent| {
-        ignored
-            .binary_search_by(|p| p.as_path().cmp(parent))
-            .is_ok()
-    })
+#[derive(Debug, Default)]
+pub(super) struct Concluded {
+    pub(super) stamps: Vec<InputStamp>,
+    /// Why this run stores no pass.
+    pub(super) withhold: Option<String>,
+    /// The file a test read that changed during the run, relative to the checkout's top, and the
+    /// name that `[cache] exclude` takes to leave it out.
+    pub(super) changed: Option<(PathBuf, String)>,
+    /// What the pass checks now that it did not before.
+    pub(super) stamped: Option<Stamped>,
+    pub(super) gaps: Vec<Gap>,
 }
 
-/// A directory watch can name an unexpected child without a prior file digest.
-/// Verify its identity and change time around the one read that supplies the stamp.
-fn stamp(root: &Path, relative: &Path, cutoff: (i64, i64)) -> Result<InputStamp, String> {
-    use fastgate_base::fs::inspect::{self, Identity};
-    if fastgate_base::forbidden(relative) {
-        return Err("a private ignored input cannot be recorded".into());
+/// The opened ignored files the pass now answers for.
+#[derive(Debug, Default)]
+pub(super) struct Stamped {
+    /// The first, relative to the checkout's top, and its `[cache] exclude` name.
+    pub(super) first: PathBuf,
+    pub(super) name: String,
+    /// How many carry a stamp.
+    pub(super) count: usize,
+    /// Files fastgate never reads, which the pass cannot check.
+    pub(super) private: Vec<PathBuf>,
+    /// Files past the bound, which the pass does not check.
+    pub(super) left_out: usize,
+}
+
+/// The most opened files whose content a pass takes, and their bytes.
+#[derive(Clone, Copy)]
+pub(super) struct Bound {
+    pub(super) files: usize,
+    pub(super) bytes: u64,
+}
+
+pub(super) const BOUND: Bound = Bound {
+    files: READ_FILES,
+    bytes: READ_BYTES,
+};
+
+pub(super) fn conclude(observed: Observed, view: &View<'_>, bound: Bound) -> Concluded {
+    let Observed {
+        stable,
+        changed,
+        before,
+        gaps,
+    } = observed;
+    if let Some(path) = changed.iter().find_map(|path| view.unclaimed(path)) {
+        return Concluded {
+            withhold: Some(format!(
+                "the ignored `{}` was read and changed during the command, so no pass is stored",
+                path.display()
+            )),
+            changed: Some((path.clone(), view.exclude_name(&path))),
+            gaps,
+            ..Concluded::default()
+        };
     }
-    let path = root.join(relative);
-    let failed = || {
-        format!(
-            "ignored input `{}` changed during the command or could not be checked",
-            relative.display()
-        )
+    let opened: Vec<PathBuf> = stable
+        .iter()
+        .filter_map(|path| view.unclaimed(path))
+        .collect();
+    let mut done = stamp_all(&opened, view, before, bound);
+    done.gaps = gaps;
+    done
+}
+
+/// Stamps each of `opened`, relative to the checkout's top, until the bound is spent. A file that
+/// is not the one the watch found unchanged stores no pass and drops every stamp.
+fn stamp_all(opened: &[PathBuf], view: &View<'_>, before: (i64, i64), bound: Bound) -> Concluded {
+    let mut done = Concluded::default();
+    let Some(first) = opened.first() else {
+        return done;
     };
-    let meta = inspect::metadata(root, relative)
-        .ok()
-        .flatten()
-        .filter(|meta| meta.is_file())
-        .ok_or_else(failed)?;
-    let before = Identity::from_path(&path, &meta).map_err(|_| failed())?;
-    if before.changed().is_none_or(|time| time >= cutoff) {
-        return Err(failed());
+    let mut stamped = Stamped {
+        first: first.clone(),
+        name: view.exclude_name(first),
+        ..Stamped::default()
+    };
+    let mut budget = bound;
+    for relative in opened {
+        if fastgate_base::forbidden(relative) {
+            stamped.private.push(relative.clone());
+            continue;
+        }
+        match record(&view.root.join(relative), before, &mut budget) {
+            Ok(Some(stamp)) => {
+                done.stamps.push(stamp);
+                stamped.count += 1;
+            }
+            Ok(None) => stamped.left_out += 1,
+            Err(()) => {
+                done.stamps.clear();
+                done.withhold = Some(format!(
+                    "the ignored `{}` that a test opened changed while fastgate recorded it, so \
+                     no pass is stored",
+                    relative.display()
+                ));
+                return done;
+            }
+        }
     }
-    let (stamp, digest) = InputStamp::compiled_file(path.clone()).map_err(|_| failed())?;
-    if digest.is_none() || Identity::of_plain_file(&path).as_ref() != Some(&before) {
-        return Err(failed());
-    }
-    Ok(stamp)
+    done.stamped = Some(stamped);
+    done
 }
+
+impl View<'_> {
+    /// `path` relative to the checkout's top, unless a role claims it or it is fastgate's own.
+    fn unclaimed(&self, path: &Path) -> Option<PathBuf> {
+        if (self.claims)(path) {
+            return None;
+        }
+        let relative = path.strip_prefix(self.root).ok()?;
+        let name = relative.to_str()?;
+        (!fastgate_base::fs::own_output::private_path(name)).then(|| relative.to_owned())
+    }
+
+    /// The name `[cache] exclude` takes to leave `relative` out: that of the ignored entry it lies
+    /// in, which is the file itself for an entry that is one file.
+    fn exclude_name(&self, relative: &Path) -> String {
+        let entry = relative.ancestors().find(|entry| {
+            self.uncovered
+                .binary_search_by(|known| known.as_path().cmp(entry))
+                .is_ok()
+        });
+        let entry = entry.unwrap_or(relative);
+        let name = entry.file_name().unwrap_or(entry.as_os_str());
+        name.to_string_lossy().into_owned()
+    }
+}
+
+/// A stamp of the file at `path`, checked against the watch's bound in time before and after the
+/// one read that makes it. `Ok(None)` once the bound in files or bytes is spent; `Err` when the
+/// file is not the one the watch found unchanged.
+fn record(path: &Path, before: (i64, i64), budget: &mut Bound) -> Result<Option<InputStamp>, ()> {
+    let was = Identity::of_plain_file(path).ok_or(())?;
+    if was.changed().is_none_or(|changed| changed >= before) {
+        return Err(());
+    }
+    if budget.files == 0 || was.size() > budget.bytes {
+        budget.files = 0;
+        return Ok(None);
+    }
+    budget.files -= 1;
+    budget.bytes -= was.size();
+    let (stamp, digest) = InputStamp::compiled_file(path.to_owned()).map_err(|_| ())?;
+    if digest.is_none() || Identity::of_plain_file(path).as_ref() != Some(&was) {
+        return Err(());
+    }
+    Ok(Some(stamp))
+}
+
+#[cfg(test)]
+mod tests;

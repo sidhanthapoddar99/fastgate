@@ -11,6 +11,7 @@ mod holes;
 mod memory_cap;
 mod moved;
 mod narrowed;
+mod observed;
 mod own_output;
 mod reads_table;
 mod rewrites;

@@ -7,7 +7,7 @@ use std::{
 
 use rustix::time::{ClockId, Timespec, clock_getres, clock_gettime};
 
-use super::super::{Observed, Observer};
+use super::super::{Observed, Observer, Watched};
 
 /// A real, absolute temporary folder, so observed paths compare equal to the ones built here.
 pub(super) fn root() -> (tempfile::TempDir, PathBuf) {
@@ -53,7 +53,11 @@ pub(super) fn settle(paths: &[&Path]) {
 }
 
 pub(super) fn arm(root: &Path) -> Observer {
-    Observer::arm(&[root.to_path_buf()], &|_| false)
+    Observer::arm(Watched {
+        roots: &[root.to_path_buf()],
+        files: &[],
+        prune: &|_| false,
+    })
 }
 
 pub(super) fn set(paths: &[&Path]) -> BTreeSet<PathBuf> {

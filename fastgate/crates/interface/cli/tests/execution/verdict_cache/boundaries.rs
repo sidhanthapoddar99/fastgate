@@ -55,21 +55,25 @@ fn run(sample: &Sample, expected: &str) -> Value {
     doc
 }
 
+/// No file Git lists is watched: the kernel names no reader, and another program, such as a
+/// search over the checkout, may read any listed file while the test runs. A test that reads a
+/// listed file outside its lane keeps its pass.
 #[test]
-fn boundary_veto_names_an_outside_open_and_stores_nothing() {
+fn a_read_of_a_listed_file_outside_the_lane_keeps_the_pass() {
     for file in ["api/input", "unowned.rs"] {
         let sample = project(file);
-        for _ in 0..2 {
-            let doc = run(&sample, "fresh");
-            assert!(
-                doc["diagnostics"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|d| d["code"] == "FG2048" && d["cause"].as_str().unwrap().contains(file)),
-                "{doc}"
-            );
-        }
+        let doc = run(&sample, "fresh");
+        let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
+        assert!(why.contains("was stored"), "{doc}");
+        assert!(
+            !doc["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "FG2048"),
+            "{doc}"
+        );
+        run(&sample, "reused");
     }
 }
 
@@ -88,8 +92,10 @@ fn boundary_veto_keeps_only_edits_outside_a_lane_and_its_dependencies() {
     }
 }
 
+/// Large ignored trees in the lane are watched whole while a test runs, and a hit watches
+/// nothing, so neither run warns.
 #[test]
-fn boundary_veto_warns_once_for_large_ignored_trees_and_keeps_the_pass() {
+fn large_ignored_trees_keep_the_pass_unwarned() {
     let sample = project("web/input");
     sample.write(".gitignore", "/web/dist/\n/web/build/\n");
     for dir in ["dist", "build"] {
@@ -111,12 +117,7 @@ fn boundary_veto_warns_once_for_large_ignored_trees_and_keeps_the_pass() {
             .iter()
             .filter(|d| d["code"] == "FG2051")
             .collect();
-        assert_eq!(warnings.len(), 1, "{doc}");
-        let message = warnings[0]["cause"].as_str().unwrap();
-        assert!(
-            message.contains("web/") && message.contains("include"),
-            "{message}"
-        );
+        assert!(warnings.is_empty(), "{doc}");
     }
 }
 
@@ -256,13 +257,17 @@ fn changed_lane_keeps_its_pass_after_a_workspace_build() {
         }
     "#,
     );
-    for _ in 0..2 {
-        let report = run();
-        let why = report["targets"][0]["cache"]["why"]
-            .as_str()
-            .unwrap_or_default();
-        assert!(why.contains("beta/src/lib.rs"), "{report}");
-    }
+    // A read of a listed file outside the lane is not watched, so it keeps the pass.
+    let report = run();
+    let why = report["targets"][0]["cache"]["why"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(!why.contains("beta/src/lib.rs"), "{report}");
+    let next = run();
+    assert_eq!(
+        next["targets"][0]["cache"]["state"], "reused",
+        "{report}\n{next}"
+    );
 }
 
 #[test]
@@ -277,51 +282,84 @@ fn a_listed_folder_link_outside_the_boundary_cannot_keep_a_pass() {
     }
 }
 
+/// The project with the file at `path` read by `ui`, ignored where the `.gitignore` says.
+fn ignored_input(path: &str) -> Sample {
+    let sample = project(path);
+    sample.write(".gitignore", "/api/unlisted/\n/web/dist/\n");
+    sample.write(path, "first");
+    commit(sample.dir.path(), "ignored input");
+    sample
+}
+
+fn warned(doc: &Value, code: &str, path: &str) -> bool {
+    let diagnostics = doc["diagnostics"].as_array().unwrap();
+    diagnostics
+        .iter()
+        .any(|d| d["code"] == code && d["cause"].as_str().unwrap().contains(path))
+}
+
+/// A file in the lane that a test opened counts by its content: an edit that keeps the file's
+/// size and time starts the target again, and so does removing it.
+fn stamps_and_detects_restored_times(path: &str) {
+    let sample = ignored_input(path);
+    let doc = run(&sample, "fresh");
+    assert!(warned(&doc, "FG2048", path), "{doc}");
+    run(&sample, "reused");
+    sample.write("web/vendor/unread.js", "unread");
+    run(&sample, "reused");
+    let file = sample.dir.path().join(path);
+    let mtime = file.metadata().unwrap().modified().unwrap();
+    sample.write(path, "other");
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    std::fs::remove_file(file).unwrap();
+    let output = sample
+        .kept_command()
+        .args(["run", "--json", "--cache", "ui"])
+        .output()
+        .unwrap();
+    let (report, exit) = document(&output);
+    assert_eq!(exit, 1, "{report}");
+}
+
 #[test]
-fn ignored_open_stamps_only_the_observed_paths_and_detects_restored_times() {
-    for path in [
-        "web/README.md",
-        "notes.md",
-        "web/vendor/a.js",
-        "api/unlisted/input",
-        "web/dist/nested/file",
-    ] {
-        let sample = project(path);
-        sample.write(".gitignore", "/api/unlisted/\n/web/dist/\n");
-        sample.write(path, "first");
-        commit(sample.dir.path(), "ignored input");
+fn an_ignored_file_in_the_lane_is_stamped_and_detects_restored_times() {
+    stamps_and_detects_restored_times("web/dist/nested/file");
+}
+
+/// Only the target's reach is watched: its lane and the lanes it uses. A file outside it, an
+/// ignored one in another lane or a listed one in no lane, gets no stamp, so the pass is stored
+/// and an edit to it is reused.
+#[test]
+fn a_file_read_outside_the_reach_gets_no_stamp_and_keeps_the_pass() {
+    for path in ["api/unlisted/input", "notes.md"] {
+        let sample = ignored_input(path);
         let doc = run(&sample, "fresh");
-        assert!(
-            doc["diagnostics"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|d| d["code"] == "FG2048" && d["cause"].as_str().unwrap().contains(path)),
-            "{doc}"
-        );
+        assert!(!warned(&doc, "FG2048", path), "{path}: {doc}");
+        assert!(!warned(&doc, "FG6038", path), "{path}: {doc}");
         run(&sample, "reused");
-        sample.write("web/vendor/unread.js", "unread");
-        run(&sample, "reused");
-        let file = sample.dir.path().join(path);
-        let mtime = file.metadata().unwrap().modified().unwrap();
         sample.write(path, "other");
-        std::fs::File::options()
-            .write(true)
-            .open(&file)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
-        run(&sample, "fresh");
         run(&sample, "reused");
-        std::fs::remove_file(file).unwrap();
-        let output = sample
-            .kept_command()
-            .args(["run", "--json", "--cache", "ui"])
-            .output()
-            .unwrap();
-        let (report, exit) = document(&output);
-        assert_eq!(exit, 1, "{report}");
     }
+}
+
+/// A listed file in the lane under a default-ignored name: the key leaves it out, so its read
+/// must add its content.
+#[test]
+fn a_listed_file_under_an_ignored_folder_name_in_the_lane_is_stamped() {
+    stamps_and_detects_restored_times("web/vendor/a.js");
+}
+
+/// A listed doc in the lane: the key leaves it out, so its read must add its content.
+#[test]
+fn a_listed_doc_in_the_lane_is_stamped() {
+    stamps_and_detects_restored_times("web/README.md");
 }
 
 #[test]
@@ -418,25 +456,94 @@ fn committed_converted_declarations_reuse_until_the_loaded_bytes_change() {
     }
 }
 
-#[test]
-fn ignored_output_written_before_the_first_read_is_stamped() {
+const OUTPUT: &str = "web/types/vendor/test.d.ts";
+
+/// The project whose `ui` writes [`OUTPUT`] and reads it back, the same bytes on every run, with
+/// `extra` added to its target table.
+fn writes_then_reads(extra: &str) -> Sample {
     let sample = project("web/input");
     let file = sample.dir.path().join("fastgate.toml");
-    let config = std::fs::read_to_string(file).unwrap().replace(
-        r#"["cat", "web/input"]"#,
-        r#"["sh", "-ec", "cat web/input > web/types/vendor/test.d.ts && cat web/types/vendor/test.d.ts"]"#,
-    );
+    let config = std::fs::read_to_string(file)
+        .unwrap()
+        .replace(
+            r#"["cat", "web/input"]"#,
+            &format!(r#"["sh", "-ec", "mkdir -p web/types/vendor && cat web/input > {OUTPUT} && cat {OUTPUT}"]"#),
+        )
+        .replace("[target.ui]\n", &format!("[target.ui]\n{extra}"));
     sample.write("fastgate.toml", &config);
     sample.write(".gitignore", "/web/types/\n");
-    sample.write("web/types/vendor/test.d.ts", "initial");
     commit(
         sample.dir.path(),
         "write generated declarations before reading them",
     );
-    run(&sample, "fresh");
+    sample
+}
+
+fn stored(doc: &Value) -> bool {
+    let why = doc["targets"][0]["cache"]["why"]
+        .as_str()
+        .unwrap_or_default();
+    why.contains("was stored")
+}
+
+/// The test writes an ignored file and reads it back. Where the file is new, nothing was there to
+/// read, so the pass is stored. Where an earlier run left it, the watch cannot tell the test's own
+/// write from another program's, so the run stores no pass and names both settling lines, and the
+/// earlier pass stays. A committed `[cache] exclude` of its folder then stores and reuses.
+#[test]
+fn an_ignored_file_a_test_writes_over_and_reads_back_needs_an_exclude_or_rewrites() {
+    let sample = writes_then_reads("");
+    assert!(stored(&run(&sample, "fresh")));
     run(&sample, "reused");
-    sample.write("web/types/vendor/test.d.ts", "changed outside the test");
-    run(&sample, "fresh");
+    sample.write("admin/input", "second");
+    let doc = run(&sample, "fresh");
+    assert!(!stored(&doc), "{doc}");
+    let warning = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["code"] == "FG6038");
+    let cause = warning
+        .and_then(|d| d["cause"].as_str())
+        .unwrap_or_else(|| panic!("{doc}"));
+    let rewrites = format!("[target.ui]\nrewrites = [\"{OUTPUT}\"]");
+    assert!(
+        cause.contains(OUTPUT) && cause.contains(&rewrites),
+        "{cause}"
+    );
+    let name = cause
+        .split("add `")
+        .nth(1)
+        .and_then(|rest| rest.split('`').next());
+    let name = name
+        .filter(|_| cause.contains("to `[cache] exclude`"))
+        .unwrap_or_else(|| panic!("{cause}"));
+    sample.write("admin/input", "first");
+    run(&sample, "reused");
+    let file = sample.dir.path().join("fastgate.toml");
+    let config = std::fs::read_to_string(file).unwrap();
+    sample.write(
+        "fastgate.toml",
+        &format!("[cache]\nexclude = ['{name}']\n{config}"),
+    );
+    commit(sample.dir.path(), "the generated declarations are a cache");
+    sample.write("admin/input", "second");
+    assert!(stored(&run(&sample, "fresh")));
+    run(&sample, "reused");
+}
+
+/// The same bytes written on every run: a committed `rewrites` line for the file stores the pass
+/// on a later fresh run too, and the next run reuses it. The line puts the file in the key, so the
+/// run after the one that made it starts again once.
+#[test]
+fn an_ignored_file_a_test_writes_over_with_the_same_bytes_keeps_a_declared_pass() {
+    let sample = writes_then_reads(&format!("rewrites = [\"{OUTPUT}\"]\n"));
+    assert!(stored(&run(&sample, "fresh")));
+    assert!(stored(&run(&sample, "fresh")));
+    run(&sample, "reused");
+    sample.write("admin/input", "second");
+    let doc = run(&sample, "fresh");
+    assert!(stored(&doc), "{doc}");
     run(&sample, "reused");
 }
 

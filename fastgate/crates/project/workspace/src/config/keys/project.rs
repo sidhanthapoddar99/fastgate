@@ -147,9 +147,9 @@ pub struct Warnings {
     pub tracked_ignored: bool,
     /// Warn when an include restores a file ignored by default.
     pub force_include: bool,
-    /// Warn when a test opens a file its boundary ignores.
+    /// Warn when a test opens an ignored file that no input names, which joins the pass.
     pub ignored_read: bool,
-    /// Warn when only immediate child opens can be watched.
+    /// Warn when some ignored files could not be watched while a test runs.
     pub unwatched_folder: bool,
     /// Explain when the platform cannot observe opens outside a boundary.
     pub runtime_watch: bool,

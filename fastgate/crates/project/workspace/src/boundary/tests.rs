@@ -171,6 +171,43 @@ fn overlapping_boundaries_visit_only_folders_that_can_supply_inputs() {
     assert!(front.matches("lib/x.ts"));
 }
 
+/// The reach is what a boundary in scope could own, its own and those it uses, whatever their
+/// filters leave out. A glob with no wildcard reaches only itself.
+#[test]
+fn a_targets_reach_is_its_boundaries_paths_and_what_they_use() {
+    let file = &overlapping().project;
+    let front = super::Scope::new(file, "web").unwrap();
+    let other = super::Scope::new(file, "second-tests").unwrap();
+    for path in [
+        "apps/web/dist",
+        "apps/admin/x.log",
+        "ui/node_modules",
+        "lib/.cache/x",
+    ] {
+        assert!(front.reaches(path), "{path}");
+    }
+    for path in ["ui", "ui/tmp", "ui/dist/data"] {
+        assert!(other.reaches(path), "{path}");
+    }
+    for path in ["apps/other/dist", "api/x.log", "dist", "uix/a"] {
+        assert!(!front.reaches(path), "{path}");
+    }
+    for path in ["apps/web/dist", "lib/x", "app"] {
+        assert!(!other.reaches(path), "{path}");
+    }
+    let one = project(
+        "[boundary.one]\npaths=['note','data/f.json']\n[target.t]\nboundary='one'\nrunner='go'",
+    )
+    .unwrap();
+    let one = super::Scope::new(&one.project, "t").unwrap();
+    for path in ["note", "data", "data/f.json"] {
+        assert!(one.reaches(path), "{path}");
+    }
+    for path in ["notes.md", "note/x", "data/g.json", "data/f.json.bak"] {
+        assert!(!one.reaches(path), "{path}");
+    }
+}
+
 #[test]
 fn ignored_folders_and_outputs_match_at_any_depth() {
     for path in [

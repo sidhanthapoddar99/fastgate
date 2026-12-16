@@ -269,10 +269,13 @@ pub const RUN_WRITES_INPUT: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "a run writes a file that its pass depends on",
     explain: "The target passed, and a file that Git ignores, and that was there when the target \
-started, changed while it ran. Such a file can decide a result, so the pass counts for this run and is not stored, and the next run starts the \
-target again. Most often the tests themselves write it, such as a log or a database. When no test \
-reads what an earlier run left there, name its folder in `[cache] exclude`. fastgate then reuses the \
-pass while nothing else changes.",
+started, changed while it ran: the look after the run found it changed, or a test read it and it \
+changed during the run. Such a file can decide a result, so the pass counts for this run and is not \
+stored, and the next run starts the target again. Earlier passes stay. Most often the tests \
+themselves write it, such as a log or a database. If the target is the only program that writes \
+the file during its run, commit a `rewrites` line for it. When no test reads what an earlier run \
+left there, name its folder in `[cache] exclude`. fastgate then reuses the pass while nothing else \
+changes.",
     next: Some("fastgate help config-files"),
 };
 

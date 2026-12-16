@@ -411,6 +411,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "boundary.fixture.rewrites",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "boundary.fixture.rung",
           "value": "test",
           "source": "built-in default",
@@ -735,6 +741,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "target.fail.rewrites",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "target.fail.rung",
           "value": "test",
           "source": "built-in default",
@@ -856,6 +868,12 @@ exit: Some(0)
         },
         {
           "key": "target.pass.reads",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.rewrites",
           "value": "[]",
           "source": "built-in default",
           "overrides": 0

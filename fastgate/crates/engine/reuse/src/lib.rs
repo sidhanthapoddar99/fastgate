@@ -10,5 +10,4 @@ pub mod observe;
 pub mod program;
 pub mod rust;
 pub mod table;
-pub mod watch;
 pub mod whole;

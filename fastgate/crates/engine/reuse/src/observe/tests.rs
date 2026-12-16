@@ -10,9 +10,12 @@ use rustix::{
     time::{ClockId, clock_getres, clock_gettime},
 };
 
-use super::{FOLDERS, Gap, Observed, Observer, linux::before_now, table::Table, walk::walk};
+use super::{
+    FOLDERS, Gap, Observed, Observer, Watched, linux::before_now, table::Table, walk::walk,
+};
 
 mod replace;
+mod single;
 mod support;
 
 use support::{arm, put, quiet, read, root, set, settle, stamp};
@@ -115,8 +118,10 @@ fn subfolders_are_seen_pruned_and_linked_ones_are_not() {
     put(&far, "z");
     symlink(&outside, root.join("link")).unwrap();
     settle(&[&seen, &pruned, &far]);
-    let observer = Observer::arm(std::slice::from_ref(&root), &|path| {
-        path.ends_with("pruned")
+    let observer = Observer::arm(Watched {
+        roots: std::slice::from_ref(&root),
+        files: &[],
+        prune: &|path| path.ends_with("pruned"),
     });
     read(&seen);
     read(&pruned);
@@ -141,7 +146,11 @@ fn hard_links_symbolic_links_and_missing_roots_are_harmless() {
         root.clone(),
         linked.clone(),
     ];
-    let observer = Observer::arm(&roots, &|_| false);
+    let observer = Observer::arm(Watched {
+        roots: &roots,
+        files: &[],
+        prune: &|_| false,
+    });
     read(&linked);
     read(&root.join("s"));
     read(&origin);
@@ -159,7 +168,12 @@ fn folders_past_the_bound_are_one_gap() {
     put(&top, "f");
     subs.iter().for_each(|sub| put(sub, "g"));
     settle(&[&top, &subs[4]]);
-    let observer = Observer::arm_bounded(std::slice::from_ref(&root), &|_| false, 3);
+    let watched = Watched {
+        roots: std::slice::from_ref(&root),
+        files: &[],
+        prune: &|_| false,
+    };
+    let observer = Observer::arm_bounded(watched, 3);
     read(&top);
     subs.iter().for_each(|sub| read(sub));
     let observed = observer.finish();

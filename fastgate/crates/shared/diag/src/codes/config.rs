@@ -402,8 +402,8 @@ pub const BOUNDARY_BAD: Code = Code {
 pub const BOUNDARY_READ: Code = Code {
     id: "FG2048",
     exit: ExitClass::Usage,
-    title: "a test read an ignored or undeclared file",
-    explain: "Use include in the boundary for a file ignored by default. Add a file outside the boundary to its paths or the target's reads. Stable ignored reads count for reuse. A cross-boundary read or an input that could not be verified prevents storage.",
+    title: "a test opened an ignored file that no input names",
+    explain: "A test opened a file that Git ignores, that was there and unchanged when the target started, and that no input, include, rewrites line or build tool names. Its content is now part of the pass, so an edit to it starts the target again. If tests read it, name it in the boundary's include; if it is a cache, name its folder in [cache] exclude. Files Git lists are never watched. Set warnings.ignored-read to false to silence this warning.",
     next: Some("fastgate config show"),
 };
 
@@ -426,8 +426,8 @@ pub const FORCE_INCLUDE: Code = Code {
 pub const UNWATCHED_FOLDER: Code = Code {
     id: "FG2051",
     exit: ExitClass::Usage,
-    title: "only direct reads in a large ignored folder are watched",
-    explain: "Deep reads there can escape observation. Put test inputs in the boundary's include or the target's reads. Set warnings.unwatched-folder to false to silence this warning.",
+    title: "some ignored files could not be watched",
+    explain: "On Linux, fastgate watches the ignored files that a boundary's key leaves out while its test runs. A folder could not be watched, more folders were found than one watch takes, or events were lost, so a read there can go unseen. The pass is still stored. Name the files that tests read in include. Set warnings.unwatched-folder to false to silence this warning.",
     next: Some("fastgate config show"),
 };
 

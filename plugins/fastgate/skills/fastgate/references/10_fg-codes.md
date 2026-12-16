@@ -45,9 +45,9 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2042 | a `[[skip]]` entry is over, so its case runs again | Remove the entry, or ask the user for a later day |
 | FG2044, FG2045 | the starting folder is outside all boundaries or the selection is elsewhere | Verify the checkout and selected names before accepting the result |
 | FG2046 | tracked source lies outside every boundary | Add missing paths to the right boundary |
-| FG2048 | a read falls outside the inputs or the watch fails | Check the path. Stable ignored inputs are recorded for reuse. An undeclared cross-boundary read or failed check prevents storage. See `04_reuse.md` § What counts as a change |
+| FG2048 | a test opened an ignored file that no input names, and its content is now part of the pass | Name it in `include` if tests read it, or its folder in `[cache] exclude` if it is a cache. See `04_reuse.md` § What counts as a change |
 | FG2049, FG2050 | tracked files match default ignores or an include restores one | Verify generated files and real inputs under `02_config.md` § Warning switches |
-| FG2051 | only direct reads in a large ignored folder are visible | Use `include` for deeper test inputs |
+| FG2051 | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 | FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
 | FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
 | FG6016 | on a `pytest` or `cmake` target, a test passed only alone or in the project's order. On any other target this is an error, exit 1 | `07_flaky-and-slow.md` |

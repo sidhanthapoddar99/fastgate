@@ -58,18 +58,12 @@ pub(super) fn build(
     let extra_env = shared::incremental_env_pair(planned.incremental_env);
     // Alone in this run, the target has nobody to leave Cargo's answer to.
     let shared_out = if group.only_held {
-        // Keep early tests out of the interval where the build can open
-        // peer sources. The watcher has no process attribution.
-        if let Some(watch) = ctx.build_watch {
-            watch.begin_build();
-        }
-        let follow = stream.1.filter(|_| ctx.build_watch.is_none());
         let made = cargo::guarded_build(
             ctx,
             &argv,
             &extra_env,
             (funding, None),
-            (Some(stream.0), follow),
+            (Some(stream.0), stream.1),
             (metadata, (&target_dir, &build_dir)),
             planned.compiler,
             false,
@@ -122,11 +116,6 @@ pub(super) fn build(
     let others = crate::stale_guard::other_members(metadata, own);
     let observed = shared_out.made.observed_inputs;
     let compiled_inputs = observed.map(|read| read.into_compiled_inputs(&others));
-    if group.only_held
-        && let (Some(watch), Some(inputs)) = (ctx.build_watch, &compiled_inputs)
-    {
-        watch.end_build(&inputs.peer_files);
-    }
     if finished {
         let _ = planned.asked.set(super::Asked {
             packages: call.packages.clone(),

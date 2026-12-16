@@ -170,40 +170,13 @@ fn each_part_keeps_its_own_pass_and_the_shared_step_waits_for_a_miss() {
 }
 
 #[test]
-fn a_parallel_part_keeps_an_observed_read_of_its_siblings_input() {
-    let project = Project::new(&PARTS.replace("needs = ['s']\n", ""));
-    project.0.write(
-        "note",
-        r#"echo run >> .git/ran-$1
-if [ "$1" = a ]; then test "$(cat files/b.txt)" = one; fi
-"#,
-    );
-    project.run(0);
-    let report = project.run(0);
-    assert_eq!(target(&report, "t")["reused"]["passed"], 2, "{report}");
-    project.0.write("files/b.txt", "two");
-    let report = project.run(1);
-    assert_eq!(project.ran("a"), 2, "{report}");
-    assert_eq!(
-        target(&report, "t")["parts"][0]["status"],
-        "failed",
-        "{report}"
-    );
-}
-
-#[test]
 fn parts_that_run_side_by_side_reuse_their_passes_too() {
-    // A sibling's snapshot can open any existing file. A new file was
-    // unambiguously absent during both runs, so only b can depend on it.
-    let config = PARTS.replace("needs = ['s']\n", "").replace(
-        "reads = ['note', 'files/b.txt']",
-        "reads = ['note', 'files/b*.txt']",
-    );
+    let config = PARTS.replace("needs = ['s']\n", "");
     let project = Project::new(&config);
     let first = project.run(0);
     let report = project.run(0);
     assert_eq!(target(&report, "t")["reused"]["passed"], 2, "{report}");
-    project.0.write("files/b2.txt", "two");
+    project.0.write("files/b.txt", "two");
     let report = project.run(0);
     assert_eq!([project.ran("a"), project.ran("b")], [1, 2], "{report}");
     let mixed = target(&report, "t");

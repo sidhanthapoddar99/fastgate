@@ -26,7 +26,8 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
    | The `cache:` line says | Do this |
    |---|---|
    | the boundary or reads must be committed | Review the file named in the message. Its bytes must match the committed version at `HEAD` or the result of Git’s checkout conversion |
-   | FG2048 or a watch could not run | See § What counts as a change. Check the path and the platform before retrying |
+   | the ignored `x` was read and changed during the command (FG6038) | If this target alone writes `x` during its run, commit the `rewrites` line the warning prints. If `x` is a cache, add the name it gives to `[cache] exclude`. See § What counts as a change |
+   | the ignored `x` that a test opened changed while fastgate recorded it | Keep other programs away from `x` while the tests run |
    | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `[cache] exclude` |
    | the ignored `x` changed during the command | Add the name the message gives to `[cache] exclude`, if no test reads it |
    | `x` was written during the command and holds what it held before | If this target alone writes `x` during its run, commit `rewrites = ["x"]` in its table, as the message prints it (§ Files a run writes). Otherwise keep other programs away from `x` while the tests run |
@@ -71,11 +72,14 @@ For a test target, start with its boundary's paths and each boundary it uses, tr
 
 Review the paths against the code, test fixtures and build scripts. For reuse, Git must have the exact project file and relevant configuration fragments at `HEAD`. Git checkout conversions such as CRLF are accepted. This includes files that define boundaries, root filters, output exclusions, the target's assignment or its reads. An unstaged, staged-only or local change to these declarations can still drive selection and a fresh run. It cannot establish a new reusable pass. Commit the reviewed files through the project's usual workflow.
 
-On Linux fastgate watches omitted paths while an eligible test runs. If a test reads a stable file ignored by Git or the default filters, fastgate adds the path and content digest to the pass. A later run checks these files before reuse. An edit, deletion or unreadable file forces a fresh run. Observation only adds checks. It never removes a declared input or selects a target for `--changed`.
+A pass rests on two looks at the files the target counts, one before its run and one after. On Linux, while a boundary's test runs fresh, fastgate also watches the files that nobody named: files that Git ignores, that were there when the target started, that its key leaves out, and that no role claims. An input of the key, an `include`, a `rewrites` file, a file a build tool named, a tool's cache, a build's output folder and fastgate's own state are not watched. The kernel names no reader, so what the watch sees does only this:
 
-If a producer finishes writing an ignored file before the first read, the pass checks the final contents. A file that is read and then written during the run stores no pass, because the bytes at the end cannot show what the test read in between. Declare such a file in `rewrites` (§ Files a run writes), which makes it part of the key, or leave it out with `[cache] exclude` if no test reads it. A read during a write, a lost watch or an overflow prevents storage. An ordinary file read outside the boundary still prevents storage. FG2048 explains which inputs were added or why the pass was lost. Opens from other processes can count too. During parallel runs each target keeps its own key. A read inside any concurrent lane can come from a sibling worker, so only reads outside the combined lanes veto a pass. Run one target alone to check cross-lane reads. A quiet watch cannot certify a declaration. Metadata checks and attempts to open missing files can go unseen.
+- A file opened and unchanged since before the target started gets a content stamp in the pass, so a later edit starts the target again. FG2048 names the first such file and how many more, with the two lines to choose from: `include` if tests read it, `[cache] exclude` if it is a cache. A file fastgate never reads, such as a `.env`, gets no stamp, and the warning names it. Up to 5,000 files and 256 MiB count; the warning names how many more were left out.
+- A file a test read that changed, vanished or was replaced during the run keeps this run's pass from being stored, even when its bytes end as they started, because another program can write it and put it back while a test reads it. FG6038 names the file with a `rewrites` line, for a file the target alone writes, and the `[cache] exclude` name, for a cache. The run's own result stands, earlier passes stay, and nothing waits or retries.
+- A file only written, or new during the run, costs nothing. A test can make, read and remove scratch files, and rewrite a report it never reads.
+- What could not be watched, such as a folder the account cannot read, more than 4,096 folders or lost events, gives one FG2051 warning per run and never keeps a pass from being stored.
 
-Linux watches inside small ignored folders up to 5,000 files and 256 MiB. A larger tree gets a direct-child watch and a warning (FG2051). Fastgate can still reuse a pass there. Include deeper inputs explicitly. Tool caches and editor state are outside this watch. A command that selects tests from a cache, such as `pytest --lf` or `pytest --ff`, cannot provide a reusable pass.
+No file Git lists is watched, docs in a lane included: any program on the machine, such as an agent's search, may read one while a test runs. A test that reads a listed file outside its lane, or a default-ignored listed file such as a doc, must name it in `paths`, `include` or `reads`. Observation only adds checks. It never removes a declared input or selects a target for `--changed`. A hit starts no test and watches nothing. Metadata checks and attempts to open missing files go unseen. A command that selects tests from a cache, such as `pytest --lf` or `pytest --ff`, cannot provide a reusable pass.
 
 A pass is independent of the machine grant. If a test depends on granted resources, pin them in the project or disable reuse for that target.
 
@@ -126,7 +130,7 @@ One file does not count: the file that this command's own output goes to, as in 
 - If a test needs a folder to exist, have its setup create that folder. An ignored output directory may be missing in another worktree.
 - For a Rust or Go target, check ignored inputs outside the package folders, such as `web/dist` served by a Rust server. Name them in the target’s `reads` and check the Git-ignore policy with `fastgate why <target>`.
 
-**Output declared with `[cache] exclude`.** A committed exclusion says a Git-ignored path holds output. A test can create, reopen and remove that output. Fastgate leaves it out of both the key and the open watch. Use this only for state that cannot change the test result. Tracked inputs still count.
+**Output declared with `[cache] exclude`.** A committed exclusion says a Git-ignored path holds output. A test can create, reopen and remove that output. Fastgate leaves it out of both the key and the watch on ignored files. Use this only for state that cannot change the test result. Tracked inputs still count.
 
 **Installed packages.** `node_modules`, `vendor` and a Python environment count by the package manager's own record of them. If a test also reads generated data there, name the input explicitly.
 
@@ -347,6 +351,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 - a running service, such as a container that a test starts or uses from its own code (§ Containers), or a database that the target's `database` does not name. This includes a test that skips itself when the service is down;
 - the network, the date or the time;
 - a file outside the checkout, such as `../sibling/data.json` or one in the home;
+- for a target with a boundary, a file that Git lists and that the key leaves out, such as a file of another lane or a doc of its own lane, when a test reads it without a `paths`, `include` or `reads` line that names it;
 - another branch, a deleted one too, and the settings in the repository's `.git/config`;
 - a file's time, and its mode, apart from whether it can be run;
 - a `*.log` file that Git ignores, and what a link to a `.cache` folder leads to;
@@ -362,7 +367,9 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 |---|---|---|
 | FG6036, exit 3 | a file of a reused target changed while the other targets ran | Run again. The pass is deleted, so the next run starts the target. If each run writes the file and no test reads it, name it in `[cache] exclude` |
 | FG6037, warning | a fresh run gave another result than the stored pass | Trust the fresh result. Fix the flaky test, or find what decides it in § What fastgate does not see |
-| FG6038, warning | an ignored file that was there when the target started changed while it ran | Add the name the warning gives to `[cache] exclude`, if no test reads it |
+| FG6038, warning | an ignored file that was there when the target started changed while it ran, or a test read it and it changed during the run | Commit the `rewrites` line the warning prints if the target alone writes the file; add the name it gives to `[cache] exclude` if no test reads it |
+| FG2048, warning | a test opened an ignored file that no input names; its content is now part of the pass | Name it in `include` if tests read it, or its folder in `[cache] exclude` if it is a cache |
+| FG2051, warning | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 
 - In about one run in a hundred, fastgate runs one reused target again and compares the two results. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
 - A target that fails loses its pass for the same files, also under `--no-cache`, `--filter` or `--case`.

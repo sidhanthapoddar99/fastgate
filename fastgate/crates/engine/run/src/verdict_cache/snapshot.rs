@@ -54,6 +54,8 @@ fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<Stri
 pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
     pub(super) omitted: Vec<String>,
+    /// The folders the build tool names as its outputs, which nobody watches.
+    pub(super) build_outputs: Vec<PathBuf>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     pub(super) inputs: RunInputs,
@@ -295,6 +297,7 @@ impl Reader<'_> {
         Ok(Snapshot {
             warning,
             omitted,
+            build_outputs,
             files: Arc::clone(listing.files()),
             inputs,
             facts,

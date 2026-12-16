@@ -1043,18 +1043,10 @@ fn targets(
     let mut verdicts = decisions(run.verdicts.is_some());
     if let Some(verdicts) = verdicts.as_mut().filter(|_| run.drawn) {
         verdicts.sample(&run.answered.sampled);
-        // A single remaining worker also rechecks the lanes the starter
-        // answered. Their own file opens are part of this invocation.
-        if run.job.is_none()
-            && let [target] = picked.targets.as_slice()
-        {
-            verdicts.parallel_lanes(selection, target, None);
-        }
     }
     if let Some(verdicts) = verdicts.as_mut()
         && let Some(job) = run.job
     {
-        verdicts.parallel_lanes(&job.selection, &job.target, job.part.as_deref());
         if job.sample {
             verdicts.sample_every_match();
         }

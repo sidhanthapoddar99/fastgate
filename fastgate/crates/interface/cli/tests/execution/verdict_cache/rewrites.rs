@@ -135,7 +135,8 @@ fn an_omitted_ignored_file_changed_and_put_back_between_two_reads_stores_no_pass
                   if [ -e 'GIT/hold' ]; then : > 'GIT/read'\n\
                   while [ ! -e 'GIT/restored' ]; do sleep 0.05; done; fi\n\
                   test \"$seen\" = B\n";
-    let lane = "[boundary.fixture]\npaths = ['note']\n";
+    // The boundary's lane holds `data/`, so the ignored file lies in the target's reach.
+    let lane = "[boundary.fixture]\npaths = ['note', 'data/**']\n";
     for boundary in ["", lane] {
         let config = COMMAND.replace("[target.t]\n", "[target.t]\nboundary = 'fixture'\n");
         let config = match boundary {

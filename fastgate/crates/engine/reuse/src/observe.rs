@@ -75,22 +75,33 @@ pub struct Observer {
     armed: linux::Armed,
 }
 
+/// What an observer watches: whole folders, and single files whose folder it watches for that one
+/// name only, without listing or entering the folder.
+#[derive(Clone, Copy)]
+pub struct Watched<'a> {
+    /// Absolute, real folder paths, entered and listed.
+    pub roots: &'a [PathBuf],
+    /// Absolute paths of single files. One that is not a regular file at arming is skipped.
+    pub files: &'a [PathBuf],
+    /// Which subfolders of a root not to enter or watch.
+    pub prune: &'a dyn Fn(&Path) -> bool,
+}
+
 impl Observer {
-    /// Never fails. `roots` are absolute, real folder paths. `prune` says which subfolders not to
-    /// enter or watch.
-    pub fn arm(roots: &[PathBuf], prune: &dyn Fn(&Path) -> bool) -> Self {
-        Self::arm_bounded(roots, prune, FOLDERS)
+    /// Never fails. With no root and no file it starts nothing.
+    pub fn arm(watched: Watched<'_>) -> Self {
+        Self::arm_bounded(watched, FOLDERS)
     }
 
     #[cfg(target_os = "linux")]
-    fn arm_bounded(roots: &[PathBuf], prune: &dyn Fn(&Path) -> bool, bound: usize) -> Self {
+    fn arm_bounded(watched: Watched<'_>, bound: usize) -> Self {
         Self {
-            armed: linux::Armed::arm(roots, prune, bound),
+            armed: linux::Armed::arm(watched, bound),
         }
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn arm_bounded(_: &[PathBuf], _: &dyn Fn(&Path) -> bool, _: usize) -> Self {
+    fn arm_bounded(_: Watched<'_>, _: usize) -> Self {
         Self {}
     }
 
@@ -115,14 +126,18 @@ mod walk;
 
 #[cfg(all(test, not(target_os = "linux")))]
 mod tests {
-    use super::{AVAILABLE, Observer};
+    use super::{AVAILABLE, Observer, Watched};
 
     #[test]
     fn elsewhere_observes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("a");
         std::fs::write(&file, "a").unwrap();
-        let observer = Observer::arm(&[dir.path().to_path_buf()], &|_| false);
+        let observer = Observer::arm(Watched {
+            roots: &[dir.path().to_path_buf()],
+            files: std::slice::from_ref(&file),
+            prune: &|_| false,
+        });
         std::fs::read(&file).unwrap();
         let observed = observer.finish();
         const { assert!(!AVAILABLE) };

@@ -113,8 +113,6 @@ pub struct Run<'a> {
     /// What to tell a person about the passes that did not hold or cannot be stored.
     wrong: Vec<Diagnostic>,
     contracts: boundary::Contracts,
-    peers: boundary::Lanes,
-    siblings: boundary::Lanes,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
     /// Starting snapshot digests captured before the run started any target, keyed by target name.
@@ -177,8 +175,9 @@ pub struct Finished {
 }
 
 struct Pending {
-    watch: Option<Result<fastgate_reuse::watch::Watch, String>>,
-    /// Stable ignored reads checked beside the compiler's own extra inputs.
+    /// The watch on the ignored files the key leaves out, while the target runs.
+    watch: boundary::Watch,
+    /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
     observed: Vec<InputStamp>,
     attempt: Attempt,
     key: VerdictKey,
@@ -235,8 +234,6 @@ impl<'a> Run<'a> {
             checks: Checks::One(decide::first_rate()),
             wrong: Vec::new(),
             contracts: boundary::Contracts::default(),
-            peers: BTreeMap::new(),
-            siblings: BTreeMap::new(),
             drawn: BTreeSet::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
@@ -385,7 +382,7 @@ impl<'a> Run<'a> {
             if target.ran_red() && self.can_have_a_pass(&target.name, &pending) {
                 self.store.remember_failure(&pending.failed, self.run_id);
             }
-            if let Some(reason) = self.contradiction(target, &mut pending) {
+            if let Some(reason) = self.conclude_watch(target, &mut pending) {
                 skipped.insert(index, Cow::Owned(reason));
             } else if !retired {
                 skipped.insert(index, Cow::Borrowed("the run did not retire cleanly"));

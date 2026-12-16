@@ -10,20 +10,35 @@ use globset::{GlobSet, GlobSetBuilder};
 #[derive(Debug, Clone)]
 struct Patterns {
     set: GlobSet,
+    /// Each glob up to its first wildcard, and whether it has none, so matches only itself.
     prefixes: Vec<String>,
+    literal: Vec<bool>,
 }
 
 impl Patterns {
     fn compile<'a>(globs: impl Iterator<Item = &'a String>) -> Result<Self, String> {
         let mut builder = GlobSetBuilder::new();
-        let mut prefixes = Vec::new();
+        let (mut prefixes, mut literal) = (Vec::new(), Vec::new());
         for glob in globs {
             builder.add(project_glob(glob)?);
-            let end = glob.find(['*', '?', '[', '{', '\\']).unwrap_or(glob.len());
-            prefixes.push(glob[..end].to_owned());
+            let end = glob.find(['*', '?', '[', '{', '\\']);
+            prefixes.push(glob[..end.unwrap_or(glob.len())].to_owned());
+            literal.push(end.is_none());
         }
         let set = builder.build().map_err(|why| why.to_string())?;
-        Ok(Self { set, prefixes })
+        Ok(Self {
+            set,
+            prefixes,
+            literal,
+        })
+    }
+
+    /// Whether a glob could match a path below `folder`, which ends in `/`.
+    fn holds_below(&self, folder: &str) -> bool {
+        let prefixes = self.prefixes.iter().zip(&self.literal);
+        prefixes.into_iter().any(|(prefix, literal)| {
+            prefix.starts_with(folder) || !literal && folder.starts_with(prefix.as_str())
+        })
     }
 
     /// Reject a folder only if a literal prefix proves no descendant can match.
@@ -131,6 +146,15 @@ impl Scope {
         self.0
             .iter()
             .any(|(paths, filter)| paths.set.is_match(path) && !filter.ignored(path))
+    }
+
+    /// Whether a boundary in scope owns `path`, or could own a path below it, whatever its
+    /// filters leave out: the target's reach, its own lane and the lanes it uses.
+    pub fn reaches(&self, path: &str) -> bool {
+        let folder = format!("{}/", path.trim_end_matches('/'));
+        self.0
+            .iter()
+            .any(|(paths, _)| paths.set.is_match(path) || paths.holds_below(&folder))
     }
 
     /// Whether a boundary in scope owns and force-includes this file.

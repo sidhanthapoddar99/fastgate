@@ -1,15 +1,20 @@
-//! Observations can add ignored files to a pass or veto it. They never narrow
-//! the declared inputs or change which targets an edit selects.
+//! Committed boundaries, and the watch on ignored files the key of a boundary's target leaves out.
+//! What the watch sees can add an ignored file to a pass or keep this run's pass from being
+//! stored. It never narrows the declared inputs, changes which targets an edit selects, or deletes
+//! an earlier pass. A file Git lists is never watched: the kernel names no reader, and any program
+//! on the machine may read a listed file during a run.
 
+mod notice;
 mod observed;
+mod watch;
 
-use super::{Pending, Run, snapshot::Snapshot};
+pub(super) use watch::Watch;
+
+use super::{Pending, Run};
 use crate::session::TargetReport;
+use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
-use fastgate_diag::{
-    Diagnostic,
-    codes::config::{BOUNDARY_READ, UNWATCHED_FOLDER},
-};
+use fastgate_diag::Diagnostic;
 use fastgate_workspace::{config::Loaded, git::Repo};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -84,7 +89,7 @@ impl Contracts {
 }
 
 /// A compiler-proved file already contributes its bytes through the independent
-/// stamp checked before publication and on lookup. Its open is accounted for.
+/// stamp checked before publication and on lookup. Its open is claimed.
 fn compiled(root: &Path, target: &TargetReport) -> Result<BTreeSet<PathBuf>, String> {
     let mut covered = BTreeSet::new();
     if let Some(inputs) = &target.compiled_inputs {
@@ -98,82 +103,40 @@ fn compiled(root: &Path, target: &TargetReport) -> Result<BTreeSet<PathBuf>, Str
 
 /// The project owns the declaration even on a host with no open observer.
 pub fn platform_warning(loaded: &Loaded) -> Option<Diagnostic> {
-    (loaded.project.warnings.runtime_watch && !fastgate_reuse::watch::AVAILABLE).then(|| {
+    (loaded.project.warnings.runtime_watch && !fastgate_reuse::observe::AVAILABLE).then(|| {
         Diagnostic::warning(&fastgate_diag::codes::config::NO_RUNTIME_WATCH,
             "This host relies on committed boundaries and reads. Only Linux watches omitted inputs. Review paths, include and reads before relying on saved passes.")
     })
 }
 
-pub(super) type Lanes = BTreeMap<String, fastgate_workspace::boundary::Scope>;
-
 impl Run<'_> {
-    /// Kernel watches have no process attribution. Separate other targets,
-    /// whose combined lanes are allowed, from parts of the same target,
-    /// whose ambiguous reads must count toward each candidate pass.
-    pub fn parallel_lanes(&mut self, selection: &[String], own: &str, part: Option<&str>) {
-        // Siblings share one selection. Keep watching their inputs and count an
-        // ambiguous open in every part that saw it, including the actual reader.
-        if let Some(part) = part
-            && let Some(leaves) = self.loaded.config.graph.leaves(own)
-        {
-            for name in leaves
-                .iter()
-                .map(|leaf| leaf.id.run_name())
-                .filter(|name| *name != part)
-            {
-                if let Ok(scope) =
-                    fastgate_workspace::boundary::Scope::new(&self.loaded.project, name)
-                {
-                    self.siblings.insert(name.to_owned(), scope);
-                }
-            }
-        }
-        for name in selection.iter().filter(|name| name.as_str() != own) {
-            if let Ok(scope) = fastgate_workspace::boundary::Scope::new(&self.loaded.project, name)
-            {
-                self.peers.insert(name.clone(), scope);
-            }
-        }
-    }
-
-    pub(crate) fn single_watch(&self, target: &str) -> Option<&fastgate_reuse::watch::Watch> {
-        if !fastgate_reuse::watch::AVAILABLE || !self.peers.is_empty() {
-            return None;
-        }
-        self.pending.get(target)?.watch.as_ref()?.as_ref().ok()
-    }
-
-    fn in_lanes(&self, lanes: &Lanes, name: &str) -> bool {
-        if lanes.is_empty() {
-            return false;
-        }
-        let Some(relative) = name.strip_prefix(&self.place.repo.prefix) else {
-            return false;
+    /// Plans the watch of a target that runs fresh: the ignored entries its key leaves out, in
+    /// its reach.
+    pub(super) fn plan_watch(&self, target: &str, pending: &mut Pending) {
+        let before = &pending.before;
+        let Some(whole) = before.inputs.whole() else {
+            return;
         };
-        lanes.values().any(|scope| scope.matches(relative))
-            || self
-                .loaded
-                .compiled
-                .read_hits(relative)
-                .any(|(name, _)| lanes.contains_key(name))
+        let prefix = &self.place.repo.prefix;
+        let reach = watch::Reach::of(&self.loaded.project, prefix, target);
+        let root = before.files.root();
+        pending.watch = Watch::plan(root, whole.uncovered(), &before.build_outputs, &reach);
     }
 
-    pub(super) fn watch_omissions(&self, target: &str, pending: &mut Pending) {
-        let mut names = pending.before.omitted.clone();
-        if !self.peers.is_empty() {
-            names.retain(|path| {
-                !self.in_lanes(&self.peers, path) || self.in_lanes(&self.siblings, path)
-            });
-        }
-        if !names.is_empty() && fastgate_reuse::watch::AVAILABLE {
+    /// The target starts: its planned watch begins.
+    pub(crate) fn target_starts(&mut self, target: &str) {
+        if let Some(pending) = self.pending.get_mut(target)
+            && matches!(pending.watch, Watch::Planned(_))
+        {
             let _watch = fastgate_base::trace::target_span("cache_input_watch", target);
-            let root = pending.before.files.root();
-            let ignored = pending
-                .before
-                .inputs
-                .whole()
-                .map_or(&[][..], |whole| whole.uncovered());
-            pending.watch = Some(fastgate_reuse::watch::Watch::observe(root, &names, ignored));
+            pending.watch.advance(watch::Moment::Start);
+        }
+    }
+
+    /// The target ended: its watch stops, so what later targets of the run do is not its own.
+    pub(crate) fn target_ends(&mut self, target: &str) {
+        if let Some(pending) = self.pending.get_mut(target) {
+            pending.watch.advance(watch::Moment::End);
         }
     }
 
@@ -185,105 +148,47 @@ impl Run<'_> {
         }
     }
 
-    fn warn_shallow(&mut self, paths: &[String]) {
-        if paths.is_empty()
-            || !self.loaded.project.warnings.unwatched_folder
-            || self.wrong.iter().any(|d| d.code.id == UNWATCHED_FOLDER.id)
-        {
-            return;
-        }
-        let path = &paths[0];
-        let text = format!(
-            "Only direct opens in ignored folder `{path}` are watched. Deep reads cannot invalidate a pass. Add test inputs to `include`."
-        );
-        self.wrong.push(Diagnostic::warning(
-            &UNWATCHED_FOLDER,
-            crate::session::run_redactor(&self.loaded.config, None).apply(&text),
-        ));
-    }
-
-    // A hit launches no test. Revisit only the ignored folders for the
-    // warning, without installing watches on the rest of the checkout.
-    pub(super) fn warn_hit(&mut self, before: &Snapshot) {
-        if !self.loaded.project.warnings.unwatched_folder {
-            return;
-        }
-        let Some(whole) = before.inputs.whole() else {
-            return;
-        };
-        let root = before.files.root();
-        for path in whole.uncovered() {
-            let Some(name) = fastgate_base::path::slashes(path) else {
-                continue;
-            };
-            if fastgate_reuse::watch::shallow(&root.join(path)) {
-                self.warn_shallow(&[name]);
-                break;
-            }
-        }
-    }
-
-    fn accounted(
-        &self,
-        target: &TargetReport,
-        pending: &Pending,
-    ) -> Result<BTreeSet<PathBuf>, String> {
-        let mut covered = compiled(&self.loaded.root, target)?;
-        if !self.peers.is_empty()
-            && let Some(inputs) = &target.compiled_inputs
-        {
-            covered.extend(
-                inputs
-                    .peer_files
-                    .iter()
-                    .filter_map(|path| fastgate_base::path::canonical(path).ok()),
-            );
-        }
-        covered.extend(
-            pending
-                .before
-                .inputs
-                .stamps()
-                .iter()
-                .map(|stamp| stamp.path_from(&self.loaded.root)),
-        );
-        Ok(covered)
-    }
-
-    pub(super) fn contradiction(
+    /// What the watch on `target` adds to its pass, and why the run stores none, if so. Only a
+    /// passing target can store a pass, so only its watch costs a stamp or a warning.
+    pub(super) fn conclude_watch(
         &mut self,
         target: &TargetReport,
         pending: &mut Pending,
     ) -> Option<String> {
-        let watch = pending.watch.take()?;
-        if let Ok(active) = &watch {
-            self.warn_shallow(active.unwatched());
+        let observed = std::mem::take(&mut pending.watch).observed()?;
+        if target.status != TargetStatus::Passed {
+            return None;
         }
-        let result = watch.and_then(|watch| {
-            let ended = super::unix_now();
-            let mut opened = watch.reads()?;
-            if opened.paths.is_empty() {
-                return Ok(());
-            }
-            let covered = self.accounted(target, pending)?;
-            opened.paths.retain(|path| !covered.contains(path));
-            self.stamp_observed(target, pending, opened, ended)
-        });
-        let why = result.err()?;
-        let dropped = self.store.forget_verdicts(&target.name);
-        let why = match dropped {
-            Ok(()) => format!("{why}. No pass kept for `{}`", target.name),
-            Err(error) => format!("{why}. Failed to discard earlier passes: {}", error.0),
+        self.warn_gaps(&observed.gaps);
+        if observed.stable.is_empty() && observed.changed.is_empty() {
+            return None;
+        }
+        let whole = pending.before.inputs.whole()?;
+        let compiled = match compiled(&self.loaded.root, target) {
+            Ok(compiled) => compiled,
+            Err(why) => return Some(format!("{why}, so no pass is stored")),
         };
-        if self.loaded.project.warnings.ignored_read {
-            let text = format!(
-                "{why}. If this is an input, add it to the boundary's `paths` or the target's `reads`. Use `include` for an ignored file."
-            );
-            self.wrong.push(Diagnostic::warning(
-                &BOUNDARY_READ,
-                crate::session::run_redactor(&self.loaded.config, None).apply(&text),
-            ));
+        let stamps = pending.before.inputs.stamps();
+        let stamped: BTreeSet<PathBuf> = stamps
+            .iter()
+            .map(|stamp| stamp.path_from(&self.loaded.root))
+            .collect();
+        let claims = |path: &Path| {
+            compiled.contains(path) || stamped.contains(path) || whole.answers_for(path)
+        };
+        let view = observed::View {
+            root: pending.before.files.root(),
+            uncovered: whole.uncovered(),
+            claims: &claims,
+        };
+        let done = observed::conclude(observed, &view, observed::BOUND);
+        if let Some((path, name)) = &done.changed {
+            self.warn_changed(&target.name, path, name);
         }
-        Some(why)
+        if let Some(stamped) = &done.stamped {
+            self.warn_stamped(&target.name, stamped);
+        }
+        pending.observed.extend(done.stamps);
+        done.withhold
     }
 }

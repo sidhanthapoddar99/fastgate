@@ -139,11 +139,7 @@ fn outcome(pass: &Pass) -> Outcome {
 pub(super) fn run(
     req: &Request<'_>,
     t: &In<'_>,
-    (watch, programs, build_watch): (
-        &LoadWatch,
-        Option<&crate::contract::Programs>,
-        Option<&fastgate_reuse::watch::Watch>,
-    ),
+    (watch, programs): (&LoadWatch, Option<&crate::contract::Programs>),
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
     isolated_env: Option<BTreeMap<String, String>>,
@@ -200,7 +196,6 @@ pub(super) fn run(
         builder_compiler: t.compiler,
         afterwards: &afterwards,
         programs,
-        build_watch,
     };
     progress(in_part(
         Event::Start {
