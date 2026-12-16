@@ -7,7 +7,7 @@ use std::{
 
 use rustix::{
     fs::inotify::{self, CreateFlags, ReadFlags},
-    time::{ClockId, clock_getres, clock_gettime},
+    time::{ClockId, clock_gettime},
 };
 
 use super::{
@@ -275,10 +275,9 @@ fn bound_precedes_arming_and_a_later_change_is_never_stable() {
     put(&read_one, "r");
     put(&opened, "o");
     settle(&[&read_one, &opened]);
-    let tick = stamp(clock_getres(ClockId::RealtimeCoarse));
-    let start = stamp(clock_gettime(ClockId::Realtime));
+    let start = stamp(clock_gettime(ClockId::RealtimeCoarse));
     let observer = arm(&root);
-    let end = stamp(clock_gettime(ClockId::Realtime));
+    let end = stamp(clock_gettime(ClockId::RealtimeCoarse));
     put(&read_one, "R");
     put(&opened, "O");
     let mut text = String::new();
@@ -294,9 +293,8 @@ fn bound_precedes_arming_and_a_later_change_is_never_stable() {
             .unwrap(),
     );
     let observed = observer.finish();
-    let nanos = |(s, n): (i64, i64)| i128::from(s) * 1_000_000_000 + i128::from(n);
-    let before = nanos(observed.before);
-    assert!(nanos(start) - nanos(tick) <= before && before <= nanos(end) - nanos(tick));
+    // The bound is the coarse clock's own reading at arming, the clock the kernel stamps with.
+    assert!(start <= observed.before && observed.before <= end);
     assert_eq!(observed.changed, set(&[&read_one]));
     assert!(observed.stable.is_empty());
 }

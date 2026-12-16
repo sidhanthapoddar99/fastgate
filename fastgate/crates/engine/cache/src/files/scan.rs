@@ -6,6 +6,7 @@ use super::pool::each;
 use super::seen::{Kind, Look, Seen};
 use super::stamp::quiet_before;
 use crate::outputs::excluded;
+use fastgate_workspace::boundary::Tracking;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -110,6 +111,7 @@ pub(super) fn scan(
     let paths = Arc::new(std::mem::take(&mut list.paths));
     let refused = std::mem::take(&mut list.refused);
     let (until, listed, known) = (look.until, Arc::clone(&paths), was.clone());
+    let untracked = Arc::clone(&list.trees[0].untracked);
     let places = Arc::new((0..paths.len()).collect());
     let rows = each(places, until, move |&at: &usize| {
         let path = &listed[at];
@@ -118,10 +120,10 @@ pub(super) fn scan(
             return Err(Stop::Refused(why.clone()));
         }
         // Keep names for the read watch, but never manufacture a digest for omitted bytes.
-        if scopes
-            .as_ref()
-            .is_some_and(|scope| !scope.needs(Path::new(path)))
-        {
+        let needs = |scope: &Arc<crate::declared::Scopes>| {
+            scope.needs(Path::new(path), Tracking::of(untracked.contains(path)))
+        };
+        if scopes.as_ref().is_some_and(|scope| !needs(scope)) {
             let full = look.root.join(path);
             if std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file()) {
                 return Ok((None, false));
@@ -129,14 +131,7 @@ pub(super) fn scan(
             // A symlink has separate identity and destination stamps. Leave it to
             // the regular link reader. The observer watches the physical path.
         }
-        let found = match vouched.get(path) {
-            Some(seen) => *seen,
-            None => look.at(path, hint.as_ref())?,
-        };
-        let read = matches!(found.kind, Kind::File | Kind::Link)
-            && !hint.is_some_and(|hint| hint.quiet && hint.same(&found));
-        let lifted = found.kind == Kind::Private && excluded(&look.exclude, path.as_ref());
-        Ok(((!lifted).then_some(found), read))
+        row(&look, path, hint, vouched.get(path))
     });
     let (mut read, mut stale) = (0, 0);
     let rows = rows.into_iter().map(|row| {
@@ -151,4 +146,67 @@ pub(super) fn scan(
         read,
         stale,
     })
+}
+
+/// What is at `path` now, the file Git vouches for if it does, and whether the look read it. `hint`
+/// saves the read while its stamps vouch.
+fn row(
+    look: &Look,
+    path: &str,
+    hint: Option<Seen>,
+    vouched: Option<&Seen>,
+) -> Result<(Option<Seen>, bool), Stop> {
+    let found = match vouched {
+        Some(seen) => *seen,
+        None => look.at(path, hint.as_ref())?,
+    };
+    let read = matches!(found.kind, Kind::File | Kind::Link)
+        && !hint.is_some_and(|hint| hint.quiet && hint.same(&found));
+    let lifted = found.kind == Kind::Private && excluded(&look.exclude, path.as_ref());
+    Ok(((!lifted).then_some(found), read))
+}
+
+/// The rows of `table`, a finished look's, with each path that `scopes` needs and the look left
+/// out looked at now. `was` saves reading a file whose stamps still vouch. Git is not asked again:
+/// the paths are the look's, and a path it refused stays refused. A credential file has its row
+/// already, because every scope needs one. `untracked` is the look's own answer from Git, so a
+/// path counts here as it did in the look.
+pub(super) fn widen(
+    look: Look,
+    table: &Table,
+    was: &Table,
+    scopes: &crate::declared::Scopes,
+    untracked: &BTreeSet<String>,
+) -> Scan {
+    let left_out = |(at, (path, seen)): (usize, (&str, Option<Seen>))| {
+        let wanted = seen.is_none() && !table.refused.contains_key(path);
+        let tracking = Tracking::of(untracked.contains(path));
+        (wanted && scopes.needs(Path::new(path), tracking)).then_some(at)
+    };
+    let places: Arc<Vec<usize>> = Arc::new(table.rows().enumerate().filter_map(left_out).collect());
+    let (until, paths, known) = (look.until, Arc::clone(&table.paths), was.clone());
+    let found = each(Arc::clone(&places), until, move |&at: &usize| {
+        let path = &paths[at];
+        let hint = known.near(at, path).and_then(|at| known.seen[at]);
+        row(&look, path, hint, None)
+    });
+    let refused = |path: &str| table.refused.get(path).cloned().map(Stop::Refused);
+    let rows = table
+        .rows()
+        .map(|(path, seen)| refused(path).map_or(Ok(seen), Err));
+    let mut rows: Vec<_> = rows.collect();
+    let (mut read, mut stale) = (0, 0);
+    for (&at, answer) in places.iter().zip(found) {
+        rows[at] = answer.unwrap_or(Err(Stop::Late)).map(|(seen, fresh)| {
+            read += usize::from(fresh);
+            stale += usize::from(fresh && seen.is_some_and(|seen| seen.quiet));
+            seen
+        });
+    }
+    Scan {
+        paths: Arc::clone(&table.paths),
+        rows,
+        read,
+        stale,
+    }
 }

@@ -140,7 +140,7 @@ impl Timeline<'_> {
 
     /// The time that a stopped run worked, when it did not tell on what.
     fn untold(&self, mark: Span<'static>) -> Line<'static> {
-        let (sign, word, role) = outcome("interrupted");
+        let (sign, word, role) = outcome(fastgate_status::outcome::INTERRUPTED);
         let took = match silent(self.run) {
             Some(Silent::After(ms)) => ms,
             _ => self.run.whole_ms,
@@ -249,7 +249,7 @@ impl Timeline<'_> {
                     fmt::number(all(c))
                 )
             }
-            Some(c) if cost.status == "passed" => {
+            Some(c) if cost.status == fastgate_status::outcome::PASSED => {
                 format!("{} passed", fmt::number(c.passed.into()))
             }
             _ => word.to_owned(),
@@ -261,7 +261,9 @@ impl Timeline<'_> {
     fn others(&self, others: &[usize]) -> Cells {
         let t = self.cx.theme;
         let costs: Vec<_> = others.iter().map(|at| self.targets[*at].cost).collect();
-        let passed = |c: &&Option<&TargetCost>| c.is_some_and(|c| c.status == "passed");
+        let passed = |c: &&Option<&TargetCost>| {
+            c.is_some_and(|c| c.status == fastgate_status::outcome::PASSED)
+        };
         let bad = costs.len() - costs.iter().filter(passed).count();
         let names: Vec<&str> = others.iter().map(|at| self.targets[*at].name).collect();
         Cells {

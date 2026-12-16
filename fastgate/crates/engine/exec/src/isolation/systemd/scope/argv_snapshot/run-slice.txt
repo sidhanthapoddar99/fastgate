@@ -10,11 +10,14 @@ program busctl
 | ssa(sv)a(sa(sv))
 | app-qfixture-rnr27raun0c1.slice
 | fail
-| 2
+| 3
 | Description
 | s
 | fast-gate runner <nonce> 20261210-0000-fixture
 | MemorySwapMax
 | t
 | 0
+| IOAccounting
+| b
+| true
 | 0

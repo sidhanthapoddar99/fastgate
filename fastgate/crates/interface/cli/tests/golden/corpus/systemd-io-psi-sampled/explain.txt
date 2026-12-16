@@ -1,0 +1,320 @@
+$ fastgate explain FG1002
+exit: Some(0)
+--- stdout
+FG1002: no command has this name
+exit 2 (usage)
+
+The word after `fastgate`, or after a command that has subcommands, is not a command. When a command with a close name exists, the message names it. `fastgate --help` lists every command in groups.
+
+Example: `fastgate explian FG1001` suggests `fastgate explain`.
+
+Next: fastgate --help
+
+More help: the fastgate skill, page "Fix a run from its FG code".
+--- stderr
+
+$ fastgate explain FG1002 --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "explain",
+  "ok": true,
+  "exit_code": 0,
+  "code": {
+    "code": "FG1002",
+    "exit_class": "usage",
+    "exit_code": 2,
+    "title": "no command has this name",
+    "explain": "The word after `fastgate`, or after a command that has subcommands, is not a command. When a command with a close name exists, the message names it. `fastgate --help` lists every command in groups.\n\nExample: `fastgate explian FG1001` suggests `fastgate explain`.",
+    "next": "fastgate --help"
+  },
+  "skill": "the fastgate skill, page \"Fix a run from its FG code\"",
+  "diagnostics": [],
+  "next": []
+}
+--- stderr
+
+$ fastgate explain FG8003
+exit: Some(0)
+--- stdout
+FG8003: a live lease or ticket cannot be read
+exit 3 (could-not-run)
+
+A run that is still alive holds a lease or a ticket file this fastgate cannot read, so it cannot know how much of the machine that run holds, and it admits nothing rather than guess. A queue file only ever gains fields, so this means the file is damaged, or a fastgate that broke the format wrote it. The message names the file. Waiting runs wait on it rather than guess, and `fastgate queue` lists it. When its run ends, the file is set aside on its own; `fastgate queue cancel` with the run's ID ends its command now.
+
+Next: fastgate queue
+
+More help: the fastgate skill, page "Fix a run from its FG code".
+--- stderr
+
+$ fastgate explain FG8003 --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "explain",
+  "ok": true,
+  "exit_code": 0,
+  "code": {
+    "code": "FG8003",
+    "exit_class": "could-not-run",
+    "exit_code": 3,
+    "title": "a live lease or ticket cannot be read",
+    "explain": "A run that is still alive holds a lease or a ticket file this fastgate cannot read, so it cannot know how much of the machine that run holds, and it admits nothing rather than guess. A queue file only ever gains fields, so this means the file is damaged, or a fastgate that broke the format wrote it. The message names the file. Waiting runs wait on it rather than guess, and `fastgate queue` lists it. When its run ends, the file is set aside on its own; `fastgate queue cancel` with the run's ID ends its command now.",
+    "next": "fastgate queue"
+  },
+  "skill": "the fastgate skill, page \"Fix a run from its FG code\"",
+  "diagnostics": [],
+  "next": []
+}
+--- stderr
+
+$ fastgate explain
+exit: Some(0)
+--- stdout
+Every error code, its exit code and its title:
+  FG1001  2  the command line is wrong
+  FG1002  2  no command has this name
+  FG1003  2  the command has no flag with this name
+  FG1004  2  no help topic or command has this name
+  FG1005  2  no error code has this id
+  FG1006  2  a command is missing
+  FG1007  2  this command has no JSON output to describe
+  FG1010  3  fastgate could not write its output
+  FG1011  3  the current folder could not be read
+  FG1012  3  a value cannot be written as JSON
+  FG1013  3  doctor could not complete a requested repair
+  FG1015  3  the live view needs a terminal
+  FG1016  3  the terminal could not be used
+  FG1017  1  the diff weakens a check
+  FG1018  1  repeated fixes without a line-count reduction
+  FG1019  2  the run a report names is not there
+  FG1020  2  the file is not a report
+  FG1021  2  the report is longer than an issue may be
+  FG1022  2  a report is sent only after a yes
+  FG1023  3  gh could not create the issue
+  FG1024  2  fastgate is uninstalled only after a yes
+  FG1025  3  a fastgate run is active on this machine
+  FG1026  3  uninstall could not list or remove everything
+  FG1900  70  fastgate crashed
+  FG1999  3  fastgate hit an internal error
+  FG2001  2  no fastgate.toml was found
+  FG2002  2  a config file could not be read
+  FG2003  2  a config file is not valid TOML
+  FG2004  2  fastgate.extra.json is not valid JSON
+  FG2010  2  a config key is unknown
+  FG2011  2  a config value has the wrong type
+  FG2012  2  a required config key is missing
+  FG2013  2  a config value is not allowed
+  FG2014  2  a duration is not valid
+  FG2015  2  a rule needs exactly one of `owner` and `ignore`
+  FG2016  2  a group needs exactly one of `reaches` and `selects`
+  FG2017  2  an include is not valid
+  FG2018  2  this key is not allowed in this config file
+  FG2019  2  a key is set in two project files
+  FG2020  2  a target or group name is not valid
+  FG2021  2  an include glob matches no file
+  FG2023  2  a FASTGATE_ variable fastgate does not read
+  FG2025  2  an include glob did not enter a linked folder
+  FG2026  2  Git tracks or does not ignore a checkout-local config file
+  FG2027  2  the machine settings directory is invalid
+  FG2028  2  a project file chooses the machine settings folder
+  FG2029  2  the moved machine settings contain a reserve
+  FG2030  2  no config key has this name
+  FG2031  2  one config file was used in more than one layer
+  FG2032  2  the built-in directory list has no effect when git-ignore is on
+  FG2033  1  this config key has moved to a new table
+  FG2034  2  a config key is set under both its old and new names in one file
+  FG2035  2  this project requires a newer version of fastgate
+  FG2037  2  this setting is never overridden by fastgate
+  FG2038  2  invalid --set override or disallowed key
+  FG2039  2  a profile package override names no crate in this project
+  FG2040  2  this version cannot run the target's runner yet
+  FG2041  2  the target's runner cannot leave out exactly one case
+  FG2042  2  a skipped case runs again, because its entry is over
+  FG2043  2  this command requires a project fastgate.toml
+  FG2044  2  the starting folder is outside every boundary
+  FG2045  2  the run selected only other boundaries
+  FG2046  2  tracked code lies outside every boundary
+  FG2047  2  the project boundaries are invalid
+  FG2048  2  a test opened an ignored file that no input names
+  FG2049  2  Git tracks files that fastgate ignores by default
+  FG2050  2  a boundary includes files that fastgate ignores by default
+  FG2051  2  some ignored files could not be watched
+  FG2052  2  this platform cannot watch reads outside a boundary
+  FG2053  2  a boundary's settings file and fastgate.toml disagree
+  FG2054  2  a boundary's settings file cannot be read
+  FG3001  2  the project is not inside a git work tree
+  FG3002  2  the ref names no commit
+  FG3003  2  the ref has no merge base with HEAD
+  FG3004  3  git could not run or failed
+  FG3005  3  git reported a path that is not UTF-8
+  FG3006  3  a git variable points at another checkout
+  FG3007  3  the git index can hide changes to a tracked path
+  FG3008  3  the git index has unresolved conflicts
+  FG3009  2  the `--git` or `--worktree` name means more than one thing
+  FG3010  2  the `--git` or `--worktree` name names nothing in this repository
+  FG3011  2  the `--git` path is not a worktree of this repository
+  FG3012  3  the shallow clone stops before the merge base
+  FG3013  2  the `--git` branch or commit has no checked-out files
+  FG4001  2  a glob is not valid
+  FG4002  2  a name refers to no target or group
+  FG4003  2  a name is both a target and a group, or is reserved
+  FG4004  2  a `covered-by` entry is not a target that can cover this one
+  FG4006  2  a `selects` list names a group with work in it
+  FG4010  2  a rule matches no tracked file
+  FG4011  2  a rule matches tracked files but never wins
+  FG4012  2  a tracked file matches no rule
+  FG4013  2  an owner reaches no target a change can select
+  FG4014  2  a `reads` glob matches no tracked file
+  FG4015  2  a `data-readers` entry names a file, a package or a test that is not there
+  FG4016  2  the reads table `.fastgate/reads.toml` does not fit the project
+  FG4020  3  the plan must run every default target, and there is none
+  FG4021  3  an owner exception kept a check unit out of the plan
+  FG4022  3  some test inputs could not be determined
+  FG5001  2  FASTGATE_HOME is set but empty
+  FG5002  2  no home folder could be found
+  FG5003  3  the home needs a newer fastgate
+  FG5004  3  the home's VERSION file is not valid
+  FG5005  3  the home could not be read or written
+  FG5006  2  a project ID is not valid
+  FG5007  3  the home's VERSION is not a regular file
+  FG5008  3  a home entry is not what the layout says
+  FG5009  2  FASTGATE_HOME is not an absolute path
+  FG5010  3  the store could not be opened
+  FG5011  3  the store was written by a newer fastgate
+  FG5012  3  a write to the store failed
+  FG5013  3  the home holds state but no VERSION
+  FG5014  3  other users can read or write the home
+  FG5015  3  two projects claim one folder in the home
+  FG5016  3  the store is not set up yet
+  FG5017  3  a write may not survive a power cut
+  FG5018  2  the live view's settings file cannot be used
+  FG5019  3  timing history was omitted
+  FG6001  2  a target needs a step that is not declared
+  FG6002  2  a key is set that this target's runner does not read
+  FG6003  2  a heavy-tier target sets no budget
+  FG6010  1  a test case failed
+  FG6011  1  a test case ran over its time budget
+  FG6012  1  a target's command failed
+  FG6013  1  a target found no test cases
+  FG6015  3  the selection uses the serial run
+  FG6016  1  a test case passed only after a retry
+  FG6020  3  a selected case has no result
+  FG6021  3  the runner wrote no report, or an unreadable one
+  FG6022  3  the runner failed but its report says every case passed
+  FG6023  3  a case ran over its budget on an over-full machine
+  FG6024  3  a runner's program could not be started
+  FG6025  3  a step failed, so the targets that need it did not run
+  FG6026  3  no path changed, so nothing was checked
+  FG6027  3  the run stopped before every case ended
+  FG6029  2  a named target is not in the config
+  FG6030  2  a name filter matches no test case
+  FG6031  3  the memory guard is required but cannot start here
+  FG6032  2  FASTGATE_GUARD has a value fastgate does not know
+  FG6033  3  the report names a case twice, or a case that was not selected
+  FG6034  1  inputs or compiler changed while the run was going
+  FG6035  3  the run built outside the project's build lanes
+  FG6036  3  the files of a reused pass changed during the run
+  FG6037  3  a stored pass did not hold
+  FG6038  3  a run writes a file that its pass depends on
+  FG6039  2  an entry of the skip list matches no case
+  FG7001  3  Docker is not available
+  FG7002  3  a Docker command failed
+  FG7003  3  the test server did not accept connections in time
+  FG7004  3  the test server refused a broker statement
+  FG7005  2  no database run is active here
+  FG7006  3  the database run file cannot be read
+  FG7007  3  the template could not be built
+  FG7008  3  a database copy could not be made
+  FG7009  3  a database hook failed
+  FG7010  2  no such database in the project config
+  FG7011  3  the broker's state in the home cannot be read
+  FG7012  3  no free loopback port for the test server
+  FG7013  3  a database copy could not be dropped
+  FG7015  3  the test command could not be started
+  FG7016  3  a test case did not run on its own copy
+  FG7017  3  the test server has no free connection
+  FG7018  3  a container the broker did not make holds its name
+  FG7019  3  a test's variable names a database other than its copy
+  FG7020  3  the test server does not fit in Docker's memory budget
+  FG7021  3  the shared test database broker is unsupported on this platform
+  FG8001  3  the machine's free memory or CPU could not be read
+  FG8002  3  the queue's files could not be read or written
+  FG8003  3  a live lease or ticket cannot be read
+  FG8004  3  the run would wait, and --no-wait was given
+  FG8005  3  the run was cancelled
+  FG8006  2  the run asks for more than fastgate may ever use
+  FG8007  2  no run in the queue has this ID
+  FG8008  2  a run ID is not valid
+  FG8010  1  the command under the lease failed
+  FG8011  3  the command under the lease could not run to its end
+  FG8012  3  the run's memory was not measured
+  FG8013  2  a share of the machine is not written as one
+  FG8014  2  the reserve leaves fastgate nothing to run with
+  FG8015  3  a cancelled run's processes could not be stopped
+  FG8016  2  a run with this ID is already in the queue
+  FG8017  2  a connection pool's name or count is malformed
+  FG8018  2  a run's ask is malformed
+  FG8019  2  a run inside another run asks for more than that run holds
+  FG8020  1  the command left processes running, and they were stopped
+  FG8021  1  the default memory cap exceeds what the run can be granted
+  FG8022  3  the queue requires a proven local filesystem
+  FG8023  3  the user's queue folder could not be located
+  FG8024  3  the run was stopped for memory
+  FG8026  2  the configured share was clamped
+  FG8027  1  a failed job hit its own memory cap
+  FG8029  2  a nested run belongs to a different project
+  FG8032  3  fastgate killed the run at its memory budget
+  FG8035  3  the run reached its memory limit
+  FG9001  1  a lint, format or typecheck tool found problems
+  FG9002  3  a tool's program could not be started
+  FG9003  3  a tool's version is not the one the unit pins
+  FG9004  3  a tool's output could not be read
+  FG9005  3  a tool ran past its time limit and was stopped
+  FG9007  3  a unit's paths hold no file its tool checks
+  FG9008  2  a unit's settings are not valid
+  FG9009  2  a check unit is shaped so selection could take it for a test, or a test target follows one
+  FG9013  3  a file the check read changed while it ran
+  FG9014  3  a check rung has no unit to follow the changes
+  FG9015  3  lint reports exceeded their combined limit
+  FG9016  3  changed source was not covered by a native gate check
+next: fastgate explain FG1001
+--- stderr
+
+$ fastgate explain FG0000
+exit: Some(2)
+--- stdout
+--- stderr
+error[FG1005]: no error code is `FG0000`
+  = note: the closest match is `FG9009`
+  hint: run fastgate explain FG9009
+
+$ fastgate explain FG0000 --json
+exit: Some(2)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "explain",
+  "ok": false,
+  "exit_code": 2,
+  "diagnostics": [
+    {
+      "code": "FG1005",
+      "severity": "error",
+      "exit_class": "usage",
+      "title": "no error code has this id",
+      "cause": "no error code is `FG0000`",
+      "location": null,
+      "next": "fastgate explain FG9009",
+      "notes": [
+        "the closest match is `FG9009`"
+      ],
+      "rendered": "error[FG1005]: no error code is `FG0000`\n  = note: the closest match is `FG9009`\n  hint: run fastgate explain FG9009\n"
+    }
+  ],
+  "next": []
+}
+--- stderr
+

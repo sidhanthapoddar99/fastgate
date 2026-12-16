@@ -6,6 +6,7 @@
 //!   of itself, by the hash of what they were read from.
 //! - `locks/<key>`: held by the one compile of a key that runs on the machine.
 //! - `index`, `index.add`: the hashes of files read before ([`index`]).
+//! - beside the store, `<store>.size`: how many bytes it holds (`fastgate_base::fs::size`).
 //!
 //! An output goes in by a copy-on-write clone where the file system has one, else by a hard link,
 //! and comes out as a copy that is checked against its hash, so a tool that edits an object in
@@ -14,7 +15,7 @@
 pub(crate) mod clock;
 pub(crate) mod index;
 
-use fastgate_base::fs::{atomic, flock};
+use fastgate_base::fs::{atomic, flock, size};
 use index::Hash;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -54,6 +55,33 @@ impl Store {
             .try_for_each(|name| fs::create_dir_all(self.dir.join(name)))
     }
 
+    /// Folds in the hashes the last builds added, empties the store when it holds `most` bytes or
+    /// more, and makes its folders. Its size comes from its count, and from a walk of every file
+    /// only when the count is unknown or has reached `most`. Says whether it walked.
+    pub(crate) fn settle_within(&self, most: u64) -> io::Result<bool> {
+        size::add(&self.dir, index::fold(&self.dir)?);
+        let walk = || crate::folder::upkeep::bytes(&self.dir);
+        let (bytes, walked) = size::measured(&self.dir, most, &walk)?;
+        if bytes >= most {
+            let away = self
+                .dir
+                .with_extension(format!("old.{}", std::process::id()));
+            fs::rename(&self.dir, &away)?;
+            size::forget(&self.dir);
+            fs::remove_dir_all(&away)?;
+        }
+        self.make()?;
+        Ok(walked)
+    }
+
+    /// Appends what `index` hashed, for later compiles.
+    pub(crate) fn keep_index(&self, index: &index::Index) {
+        match index.keep(&self.dir) {
+            Ok(bytes) => size::add(&self.dir, i64::try_from(bytes).unwrap_or(i64::MAX)),
+            Err(_) => size::forget(&self.dir),
+        }
+    }
+
     /// A folder for files that live a moment, on the store's own file system.
     pub(crate) fn tmp(&self) -> PathBuf {
         self.dir.join("tmp")
@@ -72,9 +100,16 @@ impl Store {
         let temp = self.tmp().join(format!("put.{}", unique()));
         let made = clone(from, &temp).or_else(|_| fs::hard_link(from, &temp));
         let made = made.or_else(|_| fs::copy(from, &temp).map(drop));
-        made.and_then(|()| fs::rename(&temp, &to)).inspect_err(|_| {
+        let kept = made.and_then(|()| {
+            let bytes = fs::metadata(&temp)?.len();
+            fs::rename(&temp, &to)?;
+            Ok(bytes)
+        });
+        let bytes = kept.inspect_err(|_| {
             let _ = fs::remove_file(&temp);
-        })
+        })?;
+        size::add(&self.dir, i64::try_from(bytes).unwrap_or(i64::MAX));
+        Ok(())
     }
 
     /// Writes the kept file with the hash `hash` at `to`, as a file of its own. `false` when the
@@ -87,7 +122,9 @@ impl Store {
             read => read?,
         };
         if <Hash>::from(Sha256::digest(&bytes)) != *hash {
-            let _ = fs::remove_file(&from);
+            if fs::remove_file(&from).is_ok() {
+                size::add(&self.dir, -i64::try_from(bytes.len()).unwrap_or(i64::MAX));
+            }
             return Ok(false);
         }
         let moded = |temp: &Path| fs::set_permissions(temp, fs::Permissions::from_mode(mode));
@@ -113,7 +150,7 @@ impl Store {
         let dir = self.dir.join("keys").join(hex(key));
         fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{}.json", hex(&Sha256::digest(&bytes))));
-        write(&path, &bytes)
+        self.counted(&path, &bytes)
     }
 
     /// What was kept in `kind` for the hash `of`.
@@ -126,8 +163,18 @@ impl Store {
     pub(crate) fn write(&self, kind: &str, of: &Hash, value: &impl Serialize) {
         let path = self.dir.join(kind).join(format!("{}.json", hex(of)));
         if let Ok(bytes) = serde_json::to_vec(value) {
-            let _ = write(&path, &bytes);
+            let _ = self.counted(&path, &bytes);
         }
+    }
+
+    /// Writes `bytes` at `path` in the store, and counts what the store gained or lost by it.
+    fn counted(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let before = fs::metadata(path).map_or(0, |meta| meta.len());
+        write(path, bytes)?;
+        let after = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let change = i128::from(after) - i128::from(before);
+        size::add(&self.dir, i64::try_from(change).unwrap_or(i64::MAX));
+        Ok(())
     }
 
     /// The lock of `key`, once no other compile of the machine holds it, and whether this one

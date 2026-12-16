@@ -1,7 +1,7 @@
 //! The graph of one scan and what each test reaches in it.
 
-use super::{Paths, Sources};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use super::Paths;
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fmt;
 
 /// Why one file leads to another.
@@ -174,7 +174,14 @@ struct Reached {
 }
 
 impl Reach {
-    pub(super) fn new(sources: &Sources<'_>, paths: Paths, graph: Graph, code: Vec<bool>) -> Self {
+    /// What `always` reaches, and what each test reaches from itself and every file of `always`.
+    pub(super) fn new(
+        always: &BTreeSet<String>,
+        tests: &BTreeSet<String>,
+        paths: Paths,
+        graph: Graph,
+        code: Vec<bool>,
+    ) -> Self {
         let mut reach = Self {
             always: Reached {
                 start: Vec::new(),
@@ -187,9 +194,9 @@ impl Reach {
             graph,
             code,
         };
-        reach.always = reach.reached(sources.always.iter().collect());
-        for test in &sources.tests {
-            let starts = std::iter::once(test).chain(&sources.always).collect();
+        reach.always = reach.reached(always.iter().collect());
+        for test in tests {
+            let starts = std::iter::once(test).chain(always).collect();
             reach.tests.insert(test.clone(), reach.reached(starts));
         }
         reach

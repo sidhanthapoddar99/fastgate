@@ -212,6 +212,9 @@ impl Reader<'_> {
                 .unwrap_or_default(),
         };
         // The key of a target that may read any listed file in its reach needs the bytes of each.
+        // The look after the run starts from this moment's own look, which the extended look of
+        // the moment after extends from, so Git is asked once for every target of the moment.
+        let moment = Arc::clone(listing.files());
         let wide = match whole_reach {
             true => listing.reaching_all(&loaded.project, target, until())?,
             false => None,
@@ -307,7 +310,7 @@ impl Reader<'_> {
         }
         Ok(Snapshot {
             warning,
-            files: Arc::clone(listing.files()),
+            files: moment,
             inputs,
             facts,
             outputs: Arc::new(outputs),

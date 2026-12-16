@@ -2,6 +2,7 @@
 
 use super::{RUNGS, Report, Row, Status};
 use crate::runview::costs::{self, Costs, Origin, Rung, Stages};
+use fastgate_analytics::outcome;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -40,9 +41,9 @@ impl Report {
 
 fn settled<'a>(name: &'a str, row: &'a Row) -> Option<Rung<'a>> {
     let status = match row.status {
-        Status::Passed => "passed",
-        Status::Failed => "failed",
-        Status::CouldNotRun | Status::Interrupted => "not_run",
+        Status::Passed => outcome::PASSED,
+        Status::Failed => outcome::FAILED,
+        Status::CouldNotRun | Status::Interrupted => outcome::NOT_RUN,
         Status::NoWork | Status::NotRun => return None,
     };
     Some(Rung {

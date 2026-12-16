@@ -187,7 +187,7 @@ fn add_target(
 ) -> rusqlite::Result<()> {
     let added = Added {
         runs: 1,
-        failed: t.status == "failed",
+        failed: t.status == crate::outcome::FAILED,
         wall_ns: nanos(t.wall),
         write_bytes: t.writes.as_ref().ok().map(|(bytes, _)| clamp(*bytes)),
         cpu_ns: t.cpu.as_ref().ok().map(|b| nanos(b.cpu)),

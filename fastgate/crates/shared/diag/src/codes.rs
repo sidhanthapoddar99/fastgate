@@ -16,6 +16,7 @@ pub mod run;
 pub mod select;
 
 use crate::Code;
+
 /// Where an agent finds the fix for a code beyond its `explain` page: the skill and its page.
 pub const SKILL_PAGE: &str = "the fastgate skill, page \"Fix a run from its FG code\"";
 

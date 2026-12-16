@@ -1,7 +1,6 @@
 //! What the target's processes add up to, in the shape the judge reads.
 
 use super::Tally;
-use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::Reported;
 use fastgate_run::contract::{Executed, Filter, Listing, Report, RunEnd, ToolObservation};
 
@@ -13,9 +12,7 @@ pub(super) fn executed(target: &str, filter: Option<&Filter>, mut tally: Tally<'
         // the plugin's own word for it adds nothing.
         Some(filter) if tally.rows.is_empty() && !tally.killed && tally.version.is_some() => {
             tally.faults.clear();
-            let (flag, text) = (filter.flag(), filter.text());
-            let why = format!("target `{target}`: {flag} `{text}` matches none of its cases");
-            Listing::Missed(Diagnostic::error(&code::FILTER_MATCHES_NOTHING, why))
+            Listing::Missed(filter.missed(target))
         }
         _ => {
             // A case that skips itself is counted apart, unless the run asks for it by name,

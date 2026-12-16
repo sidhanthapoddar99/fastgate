@@ -3,6 +3,7 @@
 //! tracks out, and `[cache] exclude` any other one, because both say that no target reads it.
 
 mod kept;
+mod linked;
 mod made;
 mod scope;
 
@@ -22,14 +23,16 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 type IgnoredCell = Arc<OnceLock<Result<Arc<Ignored>, Unkeyable>>>;
 type IgnoredKey = (Wanted, Option<String>);
+/// Links to folders of the checkout, each with the folder it leads to, relative to its top.
+type Links = Vec<(PathBuf, PathBuf)>;
 
 /// What the targets of one moment share, so that a hundred of them cost little more than one.
 #[derive(Default)]
 pub(super) struct Shared {
     kept: OnceLock<Arc<Kept>>,
     entries: OnceLock<Result<Entries, Unkeyable>>,
-    /// The folders that listed links lead to.
-    linked: OnceLock<Vec<PathBuf>>,
+    /// Each listed link to a folder of the checkout, with that folder.
+    linked: OnceLock<Arc<Links>>,
     ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
 }
 
@@ -54,6 +57,12 @@ pub struct Whole {
     opens: Option<(Opens, [u8; 32])>,
     /// Whether the boundary counts every file Git lists in the target's reach.
     reach_all: bool,
+    /// The listed links to folders, read once for the moment.
+    links: Arc<Links>,
+    /// The folders that the links the target reaches lead to, whose listed files it counts.
+    behind: Vec<PathBuf>,
+    /// When the look must be done, for a file that a scoped look did not read.
+    until: Instant,
 }
 
 impl Whole {
@@ -69,7 +78,8 @@ impl Whole {
             return Err(Unkeyable(why.into()));
         }
         let folders = super::inside(listing.files().root(), derived.folders)?;
-        let wanted = wanted(request, listing, (folders, sees), until)?;
+        let links = linked(listing);
+        let wanted = wanted(request, listing, (folders, &links, sees), until)?;
         let ignored = ignored(listing, request, wanted, until)?;
         let opens = request.around.opens.cloned().map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
@@ -80,6 +90,9 @@ impl Whole {
             reach_all: false,
             kept,
             made: Made::of(request, listing)?,
+            links,
+            behind: Vec::new(),
+            until,
             ignored,
             moved: Arc::clone(listing.moved()),
         })
@@ -123,6 +136,12 @@ impl Whole {
     /// The ignored folders that nobody watches for this target.
     pub fn unwatched(&self) -> &[PathBuf] {
         &self.ignored.unwatched
+    }
+
+    /// The ignored files the key counts because the config names them, relative to the checkout's
+    /// top. Git never shows an edit to one.
+    pub fn named_ignored(&self) -> &[String] {
+        self.ignored.named()
     }
 
     /// Whether the regular file at `path`, an absolute path without links, is part of the key.
@@ -293,7 +312,7 @@ fn put_back(path: &Path) -> String {
 fn wanted(
     request: &Request<'_>,
     listing: &Listing<'_>,
-    (folders, sees): (Vec<PathBuf>, Sees),
+    (folders, links, sees): (Vec<PathBuf>, &Links, Sees),
     until: Instant,
 ) -> Result<Wanted, Unkeyable> {
     let target = |name: &&str| request.project.target.get(*name);
@@ -315,15 +334,9 @@ fn wanted(
     let tool = request.around.opens;
     let every = matches!(sees, Sees::Everything) && tool.is_none();
     // A link that Git tracks leads its readers to the folder behind it, ignored or not.
-    let linked = listing
-        .whole
-        .linked
-        .get_or_init(|| listing.files().linked_folders());
+    let linked: BTreeSet<_> = links.iter().map(|(_, folder)| folder.clone()).collect();
     let entries = entries(listing, until)?;
-    let (whole, beside) = linked
-        .iter()
-        .cloned()
-        .partition(|folder| entries.hide(folder));
+    let (whole, beside) = linked.into_iter().partition(|folder| entries.hide(folder));
     Ok(Wanted {
         node: every || tool.is_some_and(|tool| tool.node),
         python: every || tool.is_some_and(|tool| tool.python),
@@ -342,6 +355,15 @@ fn wanted(
         // Only a check tool's own list narrows what ignored files count.
         opens: tool.cloned(),
     })
+}
+
+/// The listed links to folders, resolved once for all targets of the moment.
+fn linked(listing: &Listing<'_>) -> Arc<Links> {
+    let links = listing
+        .whole
+        .linked
+        .get_or_init(|| Arc::new(listing.files().folder_links()));
+    Arc::clone(links)
 }
 
 /// What Git ignores, asked once for all targets of the moment.

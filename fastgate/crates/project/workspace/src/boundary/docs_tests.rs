@@ -1,5 +1,6 @@
 //! `docs`: set once in `[boundaries]`, overridden per boundary, and never hiding a named doc.
 
+use super::Tracking::{self, Tracked, Untracked};
 use crate::config::{Find, LoadOptions, Loaded, load};
 use crate::select::{Changes, Outcome, select};
 
@@ -42,10 +43,16 @@ const DOCS: [&str; 4] = [
     "LICENSE-MIT",
 ];
 
+/// Whether `target`'s key counts `path` as a file Git does not track, which the whole built-in
+/// list applies to.
 fn counts(loaded: &Loaded, target: &str, path: &str) -> bool {
+    counts_as(loaded, target, path, Untracked)
+}
+
+fn counts_as(loaded: &Loaded, target: &str, path: &str, tracking: Tracking) -> bool {
     super::Scope::new(&loaded.project, target)
         .unwrap()
-        .matches(path)
+        .matches(path, tracking)
 }
 
 #[test]
@@ -93,12 +100,50 @@ fn including_docs_keeps_every_other_rule() {
     assert!(!scope.may_contain("spec/docs"));
 }
 
+/// With docs left out, a file Git tracks is left out only as a doc: a tracked file under
+/// `vendor/` counts, the same file untracked stays out, and a tracked doc stays out.
+#[test]
+fn excluding_docs_leaves_a_tracked_file_out_only_as_a_doc() {
+    let loaded = lanes("", "");
+    assert!(counts_as(&loaded, "spec-t", "spec/vendor/a.js", Tracked));
+    assert!(!counts_as(&loaded, "spec-t", "spec/vendor/a.js", Untracked));
+    assert!(!counts_as(&loaded, "spec-t", "spec/README.md", Tracked));
+    assert!(!counts_as(&loaded, "spec-t", "spec/docs/a.txt", Tracked));
+}
+
+/// With docs counted, no built-in rule leaves a tracked file out, a doc included, wherever it
+/// sits.
+#[test]
+fn including_docs_leaves_no_tracked_file_out() {
+    let loaded = lanes(r#"docs = "include""#, "");
+    for path in ["spec/README.md", "spec/docs/a.txt", "spec/vendor/README.md"] {
+        assert!(counts_as(&loaded, "spec-t", path, Tracked), "{path}");
+    }
+}
+
+/// With docs counted, a file Git does not track keeps the built-in list without its doc rules:
+/// an untracked doc counts, and a file under `node_modules/` stays out, a doc there included.
+#[test]
+fn including_docs_keeps_the_list_without_its_doc_rules_for_untracked_files() {
+    let loaded = lanes(r#"docs = "include""#, "");
+    assert!(counts_as(&loaded, "spec-t", "spec/README.md", Untracked));
+    assert!(counts_as(&loaded, "spec-t", "spec/docs/a.txt", Untracked));
+    for path in [
+        "spec/node_modules/x/index.js",
+        "spec/node_modules/x/README.md",
+    ] {
+        assert!(!counts_as(&loaded, "spec-t", path, Untracked), "{path}");
+    }
+}
+
 /// `exclude` never hides a doc an include names: a test that reads it keeps it counted.
 #[test]
 fn excluding_docs_never_hides_a_doc_an_include_names() {
     let loaded = lanes(r#"docs = "exclude""#, r#"include = ["spec/fixture.md"]"#);
-    assert!(counts(&loaded, "spec-t", "spec/fixture.md"));
-    assert!(!counts(&loaded, "spec-t", "spec/other.md"));
+    for tracking in [Tracked, Untracked] {
+        assert!(counts_as(&loaded, "spec-t", "spec/fixture.md", tracking));
+        assert!(!counts_as(&loaded, "spec-t", "spec/other.md", tracking));
+    }
 }
 
 /// Selection takes the same setting as the key: an edited README selects the target of a

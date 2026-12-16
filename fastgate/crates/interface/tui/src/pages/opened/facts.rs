@@ -8,6 +8,7 @@ use crate::model::sum::{Ratio, Sum, ratio};
 use crate::pages::{Tile, Told};
 use crate::say::{self, fitting};
 use crate::theme::Role;
+use fastgate_status::outcome;
 use fastgate_status::{CaseCounts, CommandRun, TargetCost};
 use ratatui::text::{Line, Span};
 
@@ -64,7 +65,7 @@ fn tests(cx: &Cx<'_>, run: &CommandRun, _: usize) -> Told {
         () if ran.is_empty() && !run.reused.is_empty() => {
             return told("—", "every target was reused");
         }
-        () if !some && ran.iter().all(|t| t.status == "not_run") => {
+        () if !some && ran.iter().all(|t| t.status == outcome::NOT_RUN) => {
             return told("—", "no test ran");
         }
         () if counted.is_empty() => return told(UNKNOWN, "they were not counted"),
@@ -104,7 +105,7 @@ fn written(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     say::sum(cx.theme, &run_written(run), fmt::disk, cells, || {
         let like: Vec<u64> = runs_like(run, cx.runs())
             .into_iter()
-            .filter(|like| like.result == "passed")
+            .filter(|like| like.result == outcome::PASSED)
             .map(run_written)
             .filter(Sum::exact)
             .map(|s| s.known)
@@ -137,7 +138,7 @@ fn memory(_: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     };
     let peak = fmt::gib(bytes);
     // A target that was stopped may have taken more.
-    let cut = |t: &TargetCost| t.status == "interrupted" && t.peak_bytes.is_none();
+    let cut = |t: &TargetCost| t.status == outcome::INTERRUPTED && t.peak_bytes.is_none();
     let value = match run.grant_bytes {
         _ if run.targets.iter().any(cut) => [format!("at least {peak}"), format!("{peak}+")],
         Some(whole) => [fmt::gib_of(bytes, whole), peak],

@@ -7,3 +7,5 @@ paths = ["**"]
 [target.js]
 boundary = "workspace"
 runner = "jest"
+# Jest reads this generated declaration, which Git ignores, and writes it again with the same bytes.
+rewrites = ["packages/metro-runtime/types/modules/vendor/eventemitter3.d.ts"]

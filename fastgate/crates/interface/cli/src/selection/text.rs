@@ -3,7 +3,7 @@
 use super::Times;
 use super::json::tier;
 use fastgate_workspace::select::{
-    Compiled, Fate, Outcome, PathTrace, Plan, Planned, Reason, RuleRef, Why,
+    Compiled, Fate, Outcome, PathTrace, Plan, Planned, Reason, RuleRef, Unseen, Why,
 };
 use std::fmt::Write;
 
@@ -52,6 +52,7 @@ pub(crate) fn reason(r: &Reason) -> String {
         Why::NoTargetReached { rule: rr, owner } => no_target(path, rr, owner.as_deref()),
         Why::ToolConfig => format!("{path}: tool config changed"),
         Why::UnverifiedInput => format!("{path}: no earlier input state is available"),
+        Why::Unseen { by } => unseen(path, *by),
         Why::TrackedLinkChanged => {
             format!(
                 "{path}: a tracked symlink changed, so every automatic target on this rung is selected"
@@ -79,6 +80,18 @@ pub(crate) fn reason(r: &Reason) -> String {
         }
         Why::FullRun => "no change set: the full run is every default target".into(),
         Why::Follows { name } => format!("follows `{name}`, which the changes select"),
+    }
+}
+
+/// Why a file that Git never lists led to a target.
+fn unseen(path: &str, by: Unseen) -> String {
+    match by {
+        Unseen::Declared => {
+            "the target counts ignored files its config names, which Git never shows".into()
+        }
+        Unseen::Moved => format!("{path}: an ignored file the pass counts changed"),
+        Unseen::Linked => format!("{path}: in a folder the pass counts through a link"),
+        Unseen::Reach => format!("{path}: in the reach of a pass that counts every listed file"),
     }
 }
 

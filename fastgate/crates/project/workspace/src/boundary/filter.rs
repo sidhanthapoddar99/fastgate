@@ -1,8 +1,8 @@
 //! Ignore policies belong to the boundary that declares them. A target using another
 //! boundary inherits that boundary's inputs exactly as the other boundary sees them.
 
-use super::dependencies;
 use super::ignored::{builtin_ignored, ignored_tree};
+use super::{Tracking, dependencies};
 use crate::config::de::Sourced;
 use crate::config::keys::boundaries::Docs;
 use crate::config::project::{BoundaryDef, ProjectFile};
@@ -174,9 +174,12 @@ impl Filter {
         self.include.matches(path)
     }
 
-    /// Whether to skip a path after applying the combined include and ignore patterns.
-    pub fn ignored(&self, path: &str) -> bool {
-        (builtin_ignored(path, self.docs) || self.ignore.matches(path)) && !self.includes(path)
+    /// Whether to skip a path after applying the combined include and ignore patterns. The
+    /// built-in list applies as `tracking` and the boundary's `docs` say; the config's own lists
+    /// apply to every file.
+    pub fn ignored(&self, path: &str, tracking: Tracking) -> bool {
+        (builtin_ignored(path, tracking, self.docs) || self.ignore.matches(path))
+            && !self.includes(path)
     }
 }
 
@@ -205,11 +208,11 @@ impl Scope {
         Ok(Self(groups))
     }
 
-    /// Whether any boundary in scope owns and counts this file.
-    pub fn matches(&self, path: &str) -> bool {
+    /// Whether any boundary in scope owns and counts this file, which Git treats as `tracking`.
+    pub fn matches(&self, path: &str, tracking: Tracking) -> bool {
         self.0
             .iter()
-            .any(|(paths, filter)| paths.matches(path) && !filter.ignored(path))
+            .any(|(paths, filter)| paths.matches(path) && !filter.ignored(path, tracking))
     }
 
     /// Whether a boundary in scope owns `path`, or could own a path below it, whatever its

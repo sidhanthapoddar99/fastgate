@@ -1,6 +1,7 @@
 //! The targets of a run that were answered from their last pass, so nothing of them ran.
 
 use crate::runview::model::human::count;
+use fastgate_run::TargetStatus;
 use serde_json::Value;
 
 /// How to run them all the same, for a person who does not trust the answer.
@@ -15,12 +16,13 @@ pub(in crate::runview) fn is(target: &Value) -> bool {
 /// part started a workload. A missing CPU sample then leaves no work uncounted.
 pub(crate) fn idle_split(target: &Value) -> bool {
     target["cpu_ms"].is_null()
-        && target["status"] == "passed"
+        && target["status"] == TargetStatus::Passed.name()
         && is(target)
         && target["parts"].as_array().is_some_and(|parts| {
             !parts.is_empty()
                 && parts.iter().all(|part| {
-                    part["status"] == "passed" && is(part) && part["wall_ms"].as_f64() == Some(0.0)
+                    let passed = part["status"] == TargetStatus::Passed.name();
+                    passed && is(part) && part["wall_ms"].as_f64() == Some(0.0)
                 })
         })
 }

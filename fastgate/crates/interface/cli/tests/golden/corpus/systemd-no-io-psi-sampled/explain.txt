@@ -9,6 +9,8 @@ The word after `fastgate`, or after a command that has subcommands, is not a com
 Example: `fastgate explian FG1001` suggests `fastgate explain`.
 
 Next: fastgate --help
+
+More help: the fastgate skill, page "Fix a run from its FG code".
 --- stderr
 
 $ fastgate explain FG1002 --json
@@ -27,6 +29,7 @@ exit: Some(0)
     "explain": "The word after `fastgate`, or after a command that has subcommands, is not a command. When a command with a close name exists, the message names it. `fastgate --help` lists every command in groups.\n\nExample: `fastgate explian FG1001` suggests `fastgate explain`.",
     "next": "fastgate --help"
   },
+  "skill": "the fastgate skill, page \"Fix a run from its FG code\"",
   "diagnostics": [],
   "next": []
 }
@@ -41,6 +44,8 @@ exit 3 (could-not-run)
 A run that is still alive holds a lease or a ticket file this fastgate cannot read, so it cannot know how much of the machine that run holds, and it admits nothing rather than guess. A queue file only ever gains fields, so this means the file is damaged, or a fastgate that broke the format wrote it. The message names the file. Waiting runs wait on it rather than guess, and `fastgate queue` lists it. When its run ends, the file is set aside on its own; `fastgate queue cancel` with the run's ID ends its command now.
 
 Next: fastgate queue
+
+More help: the fastgate skill, page "Fix a run from its FG code".
 --- stderr
 
 $ fastgate explain FG8003 --json
@@ -59,6 +64,7 @@ exit: Some(0)
     "explain": "A run that is still alive holds a lease or a ticket file this fastgate cannot read, so it cannot know how much of the machine that run holds, and it admits nothing rather than guess. A queue file only ever gains fields, so this means the file is damaged, or a fastgate that broke the format wrote it. The message names the file. Waiting runs wait on it rather than guess, and `fastgate queue` lists it. When its run ends, the file is set aside on its own; `fastgate queue cancel` with the run's ID ends its command now.",
     "next": "fastgate queue"
   },
+  "skill": "the fastgate skill, page \"Fix a run from its FG code\"",
   "diagnostics": [],
   "next": []
 }

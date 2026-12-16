@@ -45,13 +45,19 @@ fn settle_ms(t: &Ticket) -> Option<u64> {
 }
 
 impl Walk<'_> {
+    /// The fewest threads `t` starts on when it is a long suite: a part of the most it could hold
+    /// with nothing else running, and never more than that most.
+    pub(super) fn floor(&self, t: &Ticket) -> u32 {
+        let most = self.room.reachable(t);
+        FLOOR_LEAST.max(most / FLOOR_PART).min(most)
+    }
+
     /// Why `t`, offered `offered` threads after waiting `waited_ms`, waits for its floor instead.
     /// The floor is never more than `t` could hold with nothing else running, so a run alone on an
     /// idle machine never waits for it.
     pub(super) fn below_floor(&self, t: &Ticket, offered: u32, waited_ms: u64) -> Option<Reason> {
         let settle = settle_ms(t)?;
-        let most = self.room.reachable(t);
-        let floor = FLOOR_LEAST.max(most / FLOOR_PART).min(most);
+        let floor = self.floor(t);
         (offered < floor && waited_ms < settle).then_some(Reason::Threads {
             need: floor,
             free: offered,

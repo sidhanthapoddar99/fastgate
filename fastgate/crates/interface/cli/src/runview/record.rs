@@ -177,7 +177,8 @@ impl History {
         let mut kept = Vec::new();
         for mut row in self.rows {
             if exit >= 3 {
-                row.targets.retain(|target| target.status != "passed");
+                row.targets
+                    .retain(|target| target.status != fastgate_analytics::outcome::PASSED);
                 row.cases.retain(|case| {
                     row.targets
                         .iter()

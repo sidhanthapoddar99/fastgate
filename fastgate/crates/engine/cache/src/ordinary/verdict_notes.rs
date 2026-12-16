@@ -1,5 +1,7 @@
 //! The latest cache decision in a checkout. A note cannot authorize reuse.
 
+pub mod learned;
+
 use super::{Results, VerdictKey, feed, read, write_ordinary};
 use crate::Unkeyable;
 use fastgate_base::hex;

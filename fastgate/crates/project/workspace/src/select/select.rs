@@ -8,6 +8,7 @@
 //! so adding one can never change which tests run. The plan keeps every name the paths reached, and
 //! each check rung's plan is built from that by [`crate::select::rung::for_rung`].
 
+use crate::boundary::Tracking;
 use crate::select::compiled::Compiled;
 use crate::select::matcher::RuleHit;
 use crate::select::model::{Model, RuleAction, RuleOrigin, Rung, SelectionKind};
@@ -88,7 +89,7 @@ fn traces(compiled: &Compiled, changes: &Changes) -> Result<Vec<PathTrace>, Vec<
     let mut traces = Vec::new();
     let mut faults = Vec::new();
     for path in &changes.paths {
-        match trace(compiled, path) {
+        match trace(compiled, path, changes.tracking(path)) {
             Ok(t) => traces.push(t),
             Err(d) => faults.push(*d),
         }
@@ -141,25 +142,32 @@ pub fn explain(compiled: &Compiled, place: &Place) -> Result<Plan, Vec<Diagnosti
     let changes = match place {
         Place::Inside(path) => Changes {
             paths: vec![path.clone()],
-            outside: Vec::new(),
+            ..Changes::default()
         },
         Place::Outside(path) => Changes {
-            paths: Vec::new(),
             outside: vec![path.clone()],
+            ..Changes::default()
         },
     };
     select(compiled, &changes)
 }
 
-/// One path's first explicit rule, all matching boundaries and its declared readers.
-pub fn trace(compiled: &Compiled, path: &str) -> fastgate_diag::Result<PathTrace> {
+/// One path's first explicit rule, all matching boundaries and its declared readers. A boundary's
+/// built-in list applies to the path as `tracking` says.
+pub fn trace(
+    compiled: &Compiled,
+    path: &str,
+    tracking: Tracking,
+) -> fastgate_diag::Result<PathTrace> {
     let model = compiled.model();
     let readers = compiled
         .readers(path)
         .map(|(name, p)| (name.to_string(), p.clone()))
         .collect();
     let hits = compiled.rules().hits(path);
-    let active = hits.iter().filter(|h| !compiled.ignores(h.rule, path));
+    let active = hits
+        .iter()
+        .filter(|h| !compiled.ignores(h.rule, path, tracking));
     let mut boundaries = active
         .clone()
         .filter(|h| matches!(model.rules[h.rule].origin, RuleOrigin::Boundary { .. }));

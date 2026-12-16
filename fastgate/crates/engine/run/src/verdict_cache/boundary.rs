@@ -4,10 +4,12 @@
 //! an earlier pass. A file Git lists is never watched: the kernel names no reader, and any program
 //! on the machine may read a listed file during a run.
 
+mod learned;
 mod notice;
 mod observed;
 mod watch;
 
+pub(super) use learned::Recorded;
 pub(super) use watch::Watch;
 
 use super::{Pending, Run};
@@ -173,11 +175,15 @@ impl Run<'_> {
             .iter()
             .map(|stamp| stamp.path_from(&self.loaded.root))
             .collect();
+        let root = pending.before.files.root();
         let claims = |path: &Path| {
-            compiled.contains(path) || stamped.contains(path) || whole.answers_for(path)
+            compiled.contains(path)
+                || stamped.contains(path)
+                || whole.answers_for(path)
+                || pending.learned.holds(root, path)
         };
         let view = observed::View {
-            root: pending.before.files.root(),
+            root,
             uncovered: whole.uncovered(),
             claims: &claims,
         };
@@ -189,6 +195,7 @@ impl Run<'_> {
             self.warn_stamped(&target.name, stamped);
         }
         pending.observed.extend(done.stamps);
+        pending.learned.learn(done.learned);
         done.withhold
     }
 }

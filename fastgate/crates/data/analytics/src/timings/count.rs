@@ -47,7 +47,7 @@ fn newest_run_now(
     project: &str,
     target: &str,
 ) -> fastgate_diag::Result<Option<(i64, Option<i64>)>> {
-    let written = reader.schema()?.written;
+    let written = reader.schema().written;
     let completion = if written >= COMPLETION_SCHEMA {
         "AND t.completion = 'complete'"
     } else {

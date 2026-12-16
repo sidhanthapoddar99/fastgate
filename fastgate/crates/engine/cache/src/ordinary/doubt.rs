@@ -3,7 +3,7 @@
 //! two say that something decides the result that no key holds.
 
 use super::verdict::purge;
-use super::{Attempt, Results, VerdictKey, read, unavailable, write_ordinary};
+use super::{Attempt, Results, VerdictKey, read, unavailable};
 use crate::Unkeyable;
 use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
 use fastgate_base::fs::atomic;
@@ -42,7 +42,10 @@ impl Results {
     /// the passes of these too, and stores no other either.
     pub fn remember_failure(&self, key: &VerdictKey, id: &str) {
         if let Ok(id) = serde_json::to_vec(id) {
-            let _ = write_ordinary(&self.failure(key), &id);
+            let bytes = super::sealed::seal(&id);
+            let _ = with_ordinary(&self.failure(key), LockMode::Shared, |path| {
+                crate::maintenance::automatic::write(path, &bytes)
+            });
         }
     }
 

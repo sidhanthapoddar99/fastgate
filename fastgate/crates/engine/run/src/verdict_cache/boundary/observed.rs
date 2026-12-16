@@ -25,6 +25,8 @@ pub(super) struct View<'a> {
 #[derive(Debug, Default)]
 pub(super) struct Concluded {
     pub(super) stamps: Vec<InputStamp>,
+    /// Each stamped file, relative to the checkout's top, with the revision its stamp was read at.
+    pub(super) learned: Vec<(PathBuf, Identity)>,
     /// Why this run stores no pass.
     pub(super) withhold: Option<String>,
     /// The file a test read that changed during the run, relative to the checkout's top, and the
@@ -107,13 +109,15 @@ fn stamp_all(opened: &[PathBuf], view: &View<'_>, before: (i64, i64), bound: Bou
             continue;
         }
         match record(&view.root.join(relative), before, &mut budget) {
-            Ok(Some(stamp)) => {
+            Ok(Some((stamp, was))) => {
                 done.stamps.push(stamp);
+                done.learned.push((relative.clone(), was));
                 stamped.count += 1;
             }
             Ok(None) => stamped.left_out += 1,
             Err(()) => {
                 done.stamps.clear();
+                done.learned.clear();
                 done.withhold = Some(format!(
                     "the ignored `{}` that a test opened changed while fastgate recorded it, so \
                      no pass is stored",
@@ -136,24 +140,32 @@ impl View<'_> {
         path.strip_prefix(self.root).ok().map(Path::to_owned)
     }
 
-    /// The name `[cache] exclude` takes to leave `relative` out: that of the ignored entry it lies
-    /// in, which is the file itself for an entry that is one file.
     fn exclude_name(&self, relative: &Path) -> String {
-        let entry = relative.ancestors().find(|entry| {
-            self.uncovered
-                .binary_search_by(|known| known.as_path().cmp(entry))
-                .is_ok()
-        });
-        let entry = entry.unwrap_or(relative);
-        let name = entry.file_name().unwrap_or(entry.as_os_str());
-        name.to_string_lossy().into_owned()
+        exclude_name(self.uncovered, relative)
     }
 }
 
+/// The name `[cache] exclude` takes to leave `relative` out: that of the ignored entry of
+/// `uncovered`, sorted, that it lies in, which is the file itself for an entry that is one file.
+pub(super) fn exclude_name(uncovered: &[PathBuf], relative: &Path) -> String {
+    let entry = relative.ancestors().find(|entry| {
+        uncovered
+            .binary_search_by(|known| known.as_path().cmp(entry))
+            .is_ok()
+    });
+    let entry = entry.unwrap_or(relative);
+    let name = entry.file_name().unwrap_or(entry.as_os_str());
+    name.to_string_lossy().into_owned()
+}
+
 /// A stamp of the file at `path`, checked against the watch's bound in time before and after the
-/// one read that makes it. `Ok(None)` once the bound in files or bytes is spent; `Err` when the
-/// file is not the one the watch found unchanged.
-fn record(path: &Path, before: (i64, i64), budget: &mut Bound) -> Result<Option<InputStamp>, ()> {
+/// one read that makes it, with the file's revision. `Ok(None)` once the bound in files or bytes is
+/// spent; `Err` when the file is not the one the watch found unchanged.
+fn record(
+    path: &Path,
+    before: (i64, i64),
+    budget: &mut Bound,
+) -> Result<Option<(InputStamp, Identity)>, ()> {
     let was = Identity::of_plain_file(path).ok_or(())?;
     if was.changed().is_none_or(|changed| changed >= before) {
         return Err(());
@@ -164,11 +176,17 @@ fn record(path: &Path, before: (i64, i64), budget: &mut Bound) -> Result<Option<
     }
     budget.files -= 1;
     budget.bytes -= was.size();
+    let stamp = stamp_unchanged(path, &was)?;
+    Ok(Some((stamp, was)))
+}
+
+/// A stamp of the file at `path`, read while it stays at the revision `was`.
+pub(super) fn stamp_unchanged(path: &Path, was: &Identity) -> Result<InputStamp, ()> {
     let (stamp, digest) = InputStamp::compiled_file(path.to_owned()).map_err(|_| ())?;
-    if digest.is_none() || Identity::of_plain_file(path).as_ref() != Some(&was) {
+    if digest.is_none() || Identity::of_plain_file(path).as_ref() != Some(was) {
         return Err(());
     }
-    Ok(Some(stamp))
+    Ok(stamp)
 }
 
 #[cfg(test)]

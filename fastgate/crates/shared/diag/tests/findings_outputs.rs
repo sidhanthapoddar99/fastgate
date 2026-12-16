@@ -115,3 +115,11 @@ fn external_evidence_needs_a_check_or_explicit_exclusion_for_every_operand() {
     let empty = Evidence::files(UnitResult::new("a", "ruff"), &[]).finish();
     assert_eq!(empty.status(), fastgate_diag::findings::Status::NotRun);
 }
+
+#[test]
+fn a_units_status_name_is_the_word_serde_writes() {
+    use fastgate_diag::findings::result::Status;
+    for status in [Status::Passed, Status::Failed, Status::NotRun] {
+        assert_eq!(serde_json::to_value(status).expect("a word"), status.name());
+    }
+}

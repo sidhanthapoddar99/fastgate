@@ -1,6 +1,6 @@
 //! A boundary's settings file, read through a whole load as a project would.
 
-use crate::boundary::{Owners, Scope};
+use crate::boundary::{Owners, Scope, Tracking::Tracked};
 use crate::config::{Find, LoadOptions, Loaded, load};
 use fastgate_diag::Diagnostic;
 use std::path::Path;
@@ -96,9 +96,9 @@ fn a_bang_line_takes_back_what_the_lines_before_it_matched() {
         &[(SETTINGS, file)],
     );
     let scope = Scope::new(&loaded.project, "t").unwrap();
-    assert!(scope.matches("api/fixtures/big/schema.json"));
-    assert!(!scope.matches("api/fixtures/big/data.bin"));
-    assert!(scope.matches("api/src/main.rs"));
+    assert!(scope.matches("api/fixtures/big/schema.json", Tracked));
+    assert!(!scope.matches("api/fixtures/big/data.bin", Tracked));
+    assert!(scope.matches("api/src/main.rs", Tracked));
     assert!(scope.may_contain("api/fixtures/big"));
 }
 
@@ -127,7 +127,7 @@ fn a_setting_is_read_from_the_settings_section() {
     let toml = "[boundary.api]\npaths = [\"api/**\"]\ndocs = \"fastgate.settings\"\nbudget = \"fastgate.settings\"\n";
     let (_dir, loaded) = loads(toml, &[(SETTINGS, file)]);
     let scope = Scope::new(&loaded.project, "t").unwrap();
-    assert!(scope.matches("api/README.md"));
+    assert!(scope.matches("api/README.md", Tracked));
     assert_eq!(
         loaded.config.runs["t"].budget,
         Some(std::time::Duration::from_secs(5))

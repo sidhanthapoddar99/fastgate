@@ -17,14 +17,16 @@ const AFTER_AN_ANSWER: Duration = Duration::from_secs(2);
 /// What to clean after a run's answer, once the run gave back its share of the machine.
 #[derive(Debug)]
 pub(crate) struct AfterAnswer {
-    home: PathBuf,
+    home: Home,
+    project: ProjectId,
+    pass_limit: u64,
     root: PathBuf,
     runs: Vec<Run>,
     lanes: PathBuf,
 }
 
 impl AfterAnswer {
-    /// Leaves the cleanup for a run of `targets` with the frame, when one of them builds with Cargo.
+    /// The starter leaves the project pass limit and any Cargo cleanup with the frame.
     /// A worker leaves none, because its starter gives the answer.
     pub(crate) fn leave(
         ctx: &Ctx<'_>,
@@ -32,13 +34,15 @@ impl AfterAnswer {
         targets: &[String],
         (home, project): (&Home, &ProjectId),
     ) {
-        let runs = cargo_runs(&loaded.config, targets);
-        let Some(place) = ctx.after_answer.filter(|_| !runs.is_empty()) else {
+        let Some(place) = ctx.after_answer else {
             return;
         };
+        let runs = cargo_runs(&loaded.config, targets);
         let lanes = home.path(Area::Cache).join(project.folder_name());
         let _ = place.set(Self {
-            home: home.root().to_owned(),
+            home: home.clone(),
+            project: project.clone(),
+            pass_limit: loaded.project.retention.max_pass_bytes,
             root: loaded.root.clone(),
             runs: runs.into_iter().cloned().collect(),
             lanes: lanes.join(CacheShare::Lanes.name()),
@@ -48,11 +52,17 @@ impl AfterAnswer {
     /// Cleans each folder that was not cleaned today, and says on stderr what went, unless `quiet`.
     /// Whatever goes wrong here is for the next time, because the answer is out.
     pub(crate) fn clean(self, quiet: bool) {
+        let _ =
+            fastgate_cache::maintenance::trim_passes(&self.home, &self.project, self.pass_limit);
+        if self.runs.is_empty() {
+            return;
+        }
         let until = Instant::now() + AFTER_AN_ANSWER;
         let mut folders = old::of_checkout(&self.root, &self.runs);
         folders.extend(old::of_lanes(&Lanes::at(self.lanes)));
         folders.retain(Folder::due);
-        let on = || load_global(&self.home).is_ok_and(|it| it.global.retention.clean_old_builds);
+        let on =
+            || load_global(self.home.root()).is_ok_and(|it| it.global.retention.clean_old_builds);
         if folders.is_empty() || !on() {
             return;
         }

@@ -6,10 +6,11 @@ use crate::model::runs::{run_waited, run_worked};
 use crate::model::speed::{Change, change};
 use crate::say::fitting;
 use fastgate_status::CommandRun;
+use fastgate_status::outcome;
 
 /// How its time compares. A run that was stopped is neither slow nor fast.
 fn compared(run: &CommandRun, usual: Option<u64>) -> Change {
-    let worked = run_worked(run).filter(|_| run.result != "interrupted");
+    let worked = run_worked(run).filter(|_| run.result != outcome::INTERRUPTED);
     change(worked, usual)
 }
 

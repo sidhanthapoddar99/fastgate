@@ -417,6 +417,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         let home = Home::open(&fastgate_store::locate()?)?;
         if ctx.run_worker.is_none() {
             let worktree = runview::canonical_worktree(&loaded.root)?;
+            picked
+                .warnings
+                .extend(super::cache::record_limit(&home, &project, loaded));
+            AfterAnswer::leave(ctx, loaded, &picked.targets, (&home, &project));
             runview::started::Started::now("run").keep(&home, &project, &worktree);
         }
         let logs = runview::managed_logs(loaded, &home, log_flag(m))?;
@@ -585,7 +589,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     let _setup = fastgate_base::trace::span("run_setup");
                     checkout::hold(opened)?
                 };
-                AfterAnswer::leave(ctx, loaded, &picked.targets, (home, &project));
                 return machine::launch(ctx, home, &queue, warnings, &work(&run_id), tracked);
             }
         }

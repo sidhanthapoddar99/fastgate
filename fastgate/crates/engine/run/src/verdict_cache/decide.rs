@@ -522,6 +522,7 @@ impl<'a> Run<'a> {
             pending: Pending {
                 watch: boundary::Watch::Idle,
                 observed: Vec::new(),
+                learned: boundary::Recorded::default(),
                 attempt,
                 key,
                 grouped,
@@ -574,6 +575,7 @@ impl<'a> Run<'a> {
         } = looked;
         pending.sampled = sampled;
         self.plan_watch(&target, &mut pending);
+        self.look_learned(&target, &mut pending);
         self.decisions
             .insert(target.clone(), (Some(pending.key.clone()), note));
         self.pending.insert(target, pending);

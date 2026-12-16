@@ -2,15 +2,51 @@
 
 use crate::config::keys::boundaries::Docs;
 
-/// A declaration can force any of these paths back into its boundary. Keep source folders
-/// that share a name with a build tool's output, such as Rust's `src/bin`.
-pub fn default_ignored(path: &str) -> bool {
-    builtin_ignored(path, Docs::Exclude)
+/// What Git says of a path, which decides how much of the built-in list applies to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tracking {
+    /// Git tracks the path. A caller that cannot tell says this too, so the file counts: a rerun
+    /// it did not need costs time, and a file left out could keep a wrong pass.
+    Tracked,
+    /// Git would add the path, or ignores it.
+    Untracked,
 }
 
-/// The built-in list as a boundary with this `docs` setting applies it: `include` lifts only the
-/// doc rule, so a README inside `target/` stays out.
-pub(super) fn builtin_ignored(path: &str, docs: Docs) -> bool {
+impl Tracking {
+    /// What a listing that keeps Git's untracked names says of a path: whether it is one of them.
+    pub fn of(untracked: bool) -> Self {
+        match untracked {
+            true => Self::Untracked,
+            false => Self::Tracked,
+        }
+    }
+}
+
+/// Whether the built-in list leaves `path` out of a boundary that leaves docs out.
+pub fn default_ignored_as(path: &str, tracking: Tracking) -> bool {
+    builtin_ignored(path, tracking, Docs::Exclude)
+}
+
+/// The whole list, as it applies to a file Git does not track in a boundary that leaves docs out.
+pub fn default_ignored(path: &str) -> bool {
+    builtin_ignored(path, Tracking::Untracked, Docs::Exclude)
+}
+
+/// Whether the built-in list leaves `path` out, the one place that decides it. Git tracking is
+/// the project's own statement that a file is source, so a tracked file is left out only as a
+/// doc; a file Git does not track is left out by every name of the list. `docs = "include"`
+/// lifts the doc rules for both and nothing else, so a README inside `target/` stays out. A
+/// declaration can force any of these paths back into its boundary.
+pub(super) fn builtin_ignored(path: &str, tracking: Tracking, docs: Docs) -> bool {
+    match tracking {
+        Tracking::Tracked => docs == Docs::Exclude && is_doc(path),
+        Tracking::Untracked => listed(path, docs),
+    }
+}
+
+/// Every name of the list, with the doc rules only when `docs` leaves docs out. Keep source
+/// folders that share a name with a build tool's output, such as Rust's `src/bin`.
+fn listed(path: &str, docs: Docs) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default();
     ignored_tree(path, docs)
         || matches!(

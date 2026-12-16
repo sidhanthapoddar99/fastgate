@@ -8,6 +8,7 @@ pub(crate) mod missing;
 pub(crate) mod opt_in;
 mod private;
 pub(crate) mod text;
+pub(crate) mod unseen;
 
 /// Each target's run times from the history, by name; a target with none is missing.
 pub(crate) type Times = std::collections::BTreeMap<String, fastgate_analytics::timings::Stats>;

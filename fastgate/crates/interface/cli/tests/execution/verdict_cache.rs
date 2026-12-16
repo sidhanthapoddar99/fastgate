@@ -24,6 +24,7 @@ mod rust;
 mod shadow;
 mod shadow_builds;
 mod stale_guard;
+mod unseen;
 mod whole;
 
 use crate::common::{Sample, assert_reused, code, stdout, write_script};

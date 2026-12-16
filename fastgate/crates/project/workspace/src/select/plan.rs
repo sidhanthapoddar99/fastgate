@@ -1,6 +1,7 @@
 //! What a selection returns: the targets to run, the targets covered by them, what happened to each
 //! changed path, and the reason behind every choice.
 
+use crate::boundary::Tracking;
 use crate::select::model::Pattern;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +12,15 @@ pub struct Changes {
     pub paths: Vec<String>,
     /// Changed paths outside the project root, relative to the git top level. No boundary can own them.
     pub outside: Vec<String>,
+    /// Those of `paths` that Git does not track. Every other path counts as tracked.
+    pub untracked: BTreeSet<String>,
+}
+
+impl Changes {
+    /// What Git says of one of `paths`.
+    pub fn tracking(&self, path: &str) -> Tracking {
+        Tracking::of(self.untracked.contains(path))
+    }
 }
 
 /// A path given on its own, such as to `--explain`, placed against the project root.
@@ -96,6 +106,9 @@ pub enum Why {
     },
     /// An input cannot be compared with a previous run, so its consumers must run.
     UnverifiedInput,
+    /// The target's pass counts a file that Git never lists, so Git cannot show an edit to it,
+    /// and the target is looked up. `path` is the file, or the changed path that led there.
+    Unseen { by: Unseen },
     /// A tracked symbolic link changed, so every automatic target on the rung is selected.
     TrackedLinkChanged,
     /// The Git index marks the path skip-worktree or assume-unchanged, so Git's diff can hide an
@@ -120,6 +133,19 @@ pub enum Why {
     FullRun,
     /// The target is a check unit that follows `name`, which the changes selected or reached.
     Follows { name: String },
+}
+
+/// How a target's pass counts a file that Git never lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unseen {
+    /// The config names ignored files for the target, so a new one may count.
+    Declared,
+    /// A file the pass counts is not as the pass recorded it.
+    Moved,
+    /// The changed path lies in a folder the pass counts through a link.
+    Linked,
+    /// The pass counts every listed file in the target's reach, and the changed path is there.
+    Reach,
 }
 
 /// A path or input label with no earlier state and the targets that consume it.

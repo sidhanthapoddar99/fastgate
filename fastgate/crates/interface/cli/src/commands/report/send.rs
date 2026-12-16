@@ -29,7 +29,7 @@ pub(super) const DOC: Doc = Doc {
         },
         Example {
             run: "fastgate report send report.md --yes --help",
-            does: "The same help; --yes sends without asking, after the person said yes",
+            does: "The same help; --yes sends without asking, once the person asked for the report",
         },
     ],
     failing: &[Example {
@@ -53,20 +53,18 @@ pub(super) fn command() -> Command {
              issue and its URL is printed. Otherwise nothing is sent: a new-issue link with the \
              title and the start of the report filled in is printed, with the file to paste into \
              it. On a terminal it asks first; with no terminal, or with --json, it sends only with \
-             --yes. A body over GitHub's 65,536 characters is refused.",
+             --yes. A person who asks for the report, or says yes after reading the draft, has \
+             given that yes. A body over GitHub's 65,536 characters is refused.",
         )
         .arg(
             Arg::new("file")
                 .required(true)
                 .value_name("FILE")
-                .help("The report `fastgate report draft` wrote, after the person read it"),
+                .help("The report file `fastgate report draft` wrote"),
         )
-        .arg(
-            Arg::new("yes")
-                .long("yes")
-                .action(ArgAction::SetTrue)
-                .help("Send without asking; pass it only after the person said yes"),
-        )
+        .arg(Arg::new("yes").long("yes").action(ArgAction::SetTrue).help(
+            "Send without asking; pass it when the person asked for the report or said yes to it",
+        ))
 }
 
 pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {

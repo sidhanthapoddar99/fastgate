@@ -98,6 +98,34 @@ fn a_build_folders_name_takes_out_only_what_git_ignores() {
     );
 }
 
+/// Git tracking says a file is source, so a tracked file in a folder named `bin` outside `src`, or
+/// named `obj`, is an input like any other, while what Git ignores there still counts for nothing.
+#[test]
+fn a_tracked_file_in_a_build_folders_name_is_an_input() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    for file in ["tools/bin/run.sh", "A/obj/keep.props"] {
+        project.sample.write(file, "one");
+        git(dir, &["add", "-f", file]);
+    }
+    git(
+        dir,
+        &["commit", "-qm", "tracked files in build folders' names"],
+    );
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+    project.sample.write("tools/bin/Debug/x.dll", "built");
+    assert!(
+        reused(&project, dir),
+        "an ignored file in bin counts for nothing"
+    );
+    for file in ["tools/bin/run.sh", "A/obj/keep.props"] {
+        project.sample.write(file, "two");
+        assert!(!reused(&project, dir), "{file} is an input");
+        assert!(reused(&project, dir));
+    }
+}
+
 #[test]
 fn a_change_the_build_could_see_runs_the_tests_again() {
     let project = passing();

@@ -4,6 +4,8 @@ use super::{Report, Row};
 use crate::commands::gate::TARGET;
 use crate::runview::rows;
 use fastgate_analytics::insights::{self, GateSample, NativeUnit, Observation, UnitKind};
+use fastgate_diag::findings::Status as UnitStatus;
+use fastgate_run::TargetStatus;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 use serde_json::Value;
@@ -93,10 +95,22 @@ fn measured<'a>(row: &'a Row, group: &str, duration: &str) -> impl Iterator<Item
     row.details.as_ref().into_iter().flat_map(move |details| {
         rows(details, group).filter(move |item| {
             item[duration].as_f64().is_some_and(|ms| ms > 0.0)
-                && matches!(item["status"].as_str(), Some("passed" | "failed"))
+                && item["status"].as_str().is_some_and(finished)
                 && item["name"]
                     .as_str()
                     .is_none_or(|name| details["shared_clippy"].get(name).is_none())
         })
     })
+}
+
+/// A lint or typecheck unit, or a test target, that passed or failed, so its time measured
+/// finished work. Units and targets each spell their status in their own type.
+fn finished(word: &str) -> bool {
+    [UnitStatus::Passed, UnitStatus::Failed]
+        .map(UnitStatus::name)
+        .contains(&word)
+        || matches!(
+            TargetStatus::named(word),
+            Some(TargetStatus::Passed | TargetStatus::Failed)
+        )
 }

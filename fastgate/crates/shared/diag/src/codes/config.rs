@@ -22,7 +22,8 @@ pub const UNREADABLE: Code = Code {
     exit: ExitClass::Usage,
     title: "a config file could not be read",
     explain: "fastgate found a config file but could not use it. The message names the file and why it \
-could not be read, such as a filesystem error, unsupported filename or invalid UTF-8.",
+could not be read, such as a filesystem error, unsupported filename, invalid UTF-8 or a file too \
+long to read whole.",
     next: Some("fastgate help config-files"),
 };
 
@@ -126,8 +127,8 @@ pub const NOT_IN_INCLUDE: Code = Code {
     title: "this key is not allowed in this config file",
     explain: "Each config key belongs to specific files: `general.min-version`, `general.id`, and \
 `general.include` belong only in `fastgate.toml`; `config-dir` and `[share]` belong in `fastgate.toml` \
-or `fastgate.local.toml`; `[ram]`, `[retention]`, `[reserve]`, and `[db]` belong in the global \
-`fastgate.toml`; and targets, rules, steps, and groups belong in project files.",
+or `fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
+all of `[retention]` except `max-pass-bytes`. Targets, rules, steps and groups belong in project files.",
     next: Some("fastgate help config-files"),
 };
 
@@ -365,7 +366,7 @@ pub const PROJECT_REQUIRED: Code = Code {
     id: "FG2043",
     exit: ExitClass::Usage,
     title: "this command requires a project fastgate.toml",
-    explain: "Run `fastgate init` in the project root to create fastgate.toml. If it already exists, use `--dir` to start in its project. Machine commands work without a project.",
+    explain: "This command works on a project, and no fastgate.toml was found in the starting folder or any folder above it, or the path found is not a file. Run `fastgate init` in the project root to create fastgate.toml. If it already exists, use `--dir` to start in its project. Machine commands work without a project.",
     next: Some("fastgate init --help"),
 };
 
@@ -373,7 +374,7 @@ pub const OUTSIDE_BOUNDARIES: Code = Code {
     id: "FG2044",
     exit: ExitClass::Usage,
     title: "the starting folder is outside every boundary",
-    explain: "Start at the project root or inside one of the boundary paths. Check the declared paths if the current folder belongs to a boundary. Set warnings.outside-boundaries to false to silence this warning.",
+    explain: "A warning. The run started in a folder of the project that no boundary's paths hold, so the starting folder does not say which boundary is meant. Start at the project root or inside one of the boundary paths. If the current folder belongs to a boundary, add it to that boundary's paths. Set warnings.outside-boundaries to false to silence this warning.",
     next: Some("fastgate config show"),
 };
 
@@ -381,7 +382,7 @@ pub const OTHER_BOUNDARY: Code = Code {
     id: "FG2045",
     exit: ExitClass::Usage,
     title: "the run selected only other boundaries",
-    explain: "Check the selected names or start at the project root to run across boundaries. Set warnings.other-boundary to false to silence this warning.",
+    explain: "A warning. The run started inside one boundary, but every target it selected belongs to other boundaries, so no target of the boundary you are in runs. Check the selected names, or start at the project root to run across boundaries. Set warnings.other-boundary to false to silence this warning.",
     next: Some("fastgate plan"),
 };
 
@@ -389,7 +390,7 @@ pub const UNOWNED_CODE: Code = Code {
     id: "FG2046",
     exit: ExitClass::Usage,
     title: "tracked code lies outside every boundary",
-    explain: "Add the missing path to the boundary that owns this code. Set warnings.unowned-code to false if this project intentionally leaves code outside its boundaries.",
+    explain: "A warning. Git tracks a source file that no boundary's paths hold, so no boundary owns it. Add the missing path to the boundary that owns this code. Set warnings.unowned-code to false if this project intentionally leaves code outside its boundaries.",
     next: Some("fastgate config show"),
 };
 
@@ -397,7 +398,7 @@ pub const BOUNDARY_BAD: Code = Code {
     id: "FG2047",
     exit: ExitClass::Usage,
     title: "the project boundaries are invalid",
-    explain: "Give each test target exactly one boundary. A path can belong to more than one boundary. Each dependency must name a declared boundary and the dependencies must form no cycle.",
+    explain: "The boundaries in the config do not fit together, and the message says where: a test target names no boundary or one that is not declared, a boundary has no paths or shares a name with a target or group, or a `uses` entry names an undeclared boundary, repeats one or closes a cycle. Give each test target exactly one boundary. A path can belong to more than one boundary. Each dependency must name a declared boundary and the dependencies must form no cycle.",
     next: Some("fastgate help config-files"),
 };
 
@@ -413,7 +414,7 @@ pub const TRACKED_IGNORED: Code = Code {
     id: "FG2049",
     exit: ExitClass::Usage,
     title: "Git tracks files that fastgate ignores by default",
-    explain: "Check whether these files belong in Git. If a test depends on one, name it in include or reads. Set warnings.tracked-ignored to false to silence this warning.",
+    explain: "A warning. Git tracks files whose names fastgate leaves out of every boundary by default, such as docs, logs and build output folders, so they count for no target unless an include names them. Check whether these files belong in Git. If a test depends on one, name it in include or reads. Set warnings.tracked-ignored to false to silence this warning.",
     next: Some("fastgate config show"),
 };
 
@@ -421,7 +422,7 @@ pub const FORCE_INCLUDE: Code = Code {
     id: "FG2050",
     exit: ExitClass::Usage,
     title: "a boundary includes files that fastgate ignores by default",
-    explain: "These files count because include names them. Check that each file is an input. Set warnings.force-include to false to silence this warning.",
+    explain: "A warning. A boundary's include names files that fastgate leaves out by default, such as docs, logs or build output. These files count because include names them, so an edit to one starts the boundary's targets again. Check that each file is an input. Set warnings.force-include to false to silence this warning.",
     next: Some("fastgate config show"),
 };
 
@@ -437,7 +438,7 @@ pub const NO_RUNTIME_WATCH: Code = Code {
     id: "FG2052",
     exit: ExitClass::Usage,
     title: "this platform cannot watch reads outside a boundary",
-    explain: "Only Linux watches omitted files. A pass on this platform relies on the committed boundaries and reads. Set warnings.runtime-watch to false to hide this warning.",
+    explain: "A warning. Only Linux watches the ignored files a test opens that its boundary's key leaves out. On this platform a pass relies on the committed boundaries, include and reads, so a file the tests read that none of them names can change without starting the target again. Name such files in include or reads. Set warnings.runtime-watch to false to hide this warning.",
     next: Some("fastgate config show"),
 };
 

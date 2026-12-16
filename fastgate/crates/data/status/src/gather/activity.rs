@@ -2,7 +2,8 @@
 
 use crate::doc::{ACTIVITY_NOT_ASKED, Activity, NOT_READ, Part};
 use crate::read::activity::{Read, read};
-use crate::stored::{Stamp, Stored};
+use crate::stored::Stored;
+use fastgate_analytics::store::StoreStamp;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -31,7 +32,12 @@ impl Reader {
 
     /// Reads the store again when it is wanted and due. Every age counts from today, so another
     /// day is read again although no file changed.
-    pub(super) fn refresh(&mut self, home: &Path, stamp: Stamp, (now, at_ms): (Instant, u64)) {
+    pub(super) fn refresh(
+        &mut self,
+        home: &Path,
+        stamp: Option<StoreStamp>,
+        (now, at_ms): (Instant, u64),
+    ) {
         if !self.wanted {
             return;
         }
@@ -40,7 +46,7 @@ impl Reader {
             i64::try_from(at_ms)
                 .is_ok_and(|at_ms| !(today.starts_ms..today.ends_ms).contains(&at_ms))
         });
-        if new_day || !Stored::stands(self.stored.as_ref(), &stamp, now, ACTIVITY_EVERY) {
+        if new_day || !Stored::stands(self.stored.as_ref(), stamp, now, ACTIVITY_EVERY) {
             self.stored = Some(Stored::read(home, stamp, now, |r| read(r, at_ms)));
         }
     }

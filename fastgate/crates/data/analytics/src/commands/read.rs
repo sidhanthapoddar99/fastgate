@@ -157,11 +157,12 @@ pub fn read(
     now_ms: i64,
     (commands, causes): (usize, usize),
 ) -> fastgate_diag::Result<Option<Read>> {
-    if reader.schema()?.written < COMMANDS_SCHEMA {
+    let written = reader.schema().written;
+    if written < COMMANDS_SCHEMA {
         return Ok(None);
     }
     reader.in_one_snapshot(|reader| {
-        read_rows(reader.connection(), now_ms, (commands, causes))
+        read_rows(reader.connection(), written, now_ms, (commands, causes))
             .map(Some)
             .map_err(|e| {
                 let cause = format!("reading the kept commands from the store failed: {e}");
@@ -172,6 +173,7 @@ pub fn read(
 
 fn read_rows(
     conn: &Connection,
+    written: u32,
     now_ms: i64,
     (commands, causes): (usize, usize),
 ) -> rusqlite::Result<Read> {
@@ -197,7 +199,7 @@ fn read_rows(
         |row| Ok((unsigned(row.get(0)?), row.get(1)?, unsigned(row.get(2)?))),
     )?;
     Ok(Read {
-        commands: recent::recent(conn, commands, today.ends_ms)?,
+        commands: recent::recent(conn, written, commands, today.ends_ms)?,
         ahead,
         kept,
         oldest_ms,

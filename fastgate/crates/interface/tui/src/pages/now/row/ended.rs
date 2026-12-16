@@ -100,7 +100,7 @@ fn broke(cx: &Cx<'_>, r: &CommandRun, width: u16, most: usize) -> Vec<Line<'stat
 /// in the detail's width. Nothing when that is only the time, which the row says already.
 fn took(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
     let t = cx.theme;
-    let usual = run_usual(r, cx.runs()).filter(|_| r.result == "passed");
+    let usual = run_usual(r, cx.runs()).filter(|_| r.result == fastgate_status::outcome::PASSED);
     let whole = fmt::took(r.whole_ms);
     let usually = usual.map(fmt::took).unwrap_or_default();
     let waited = run_waited(r).filter(|ms| *ms >= 1000);
@@ -127,7 +127,7 @@ fn took(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
             )
         }
         None if !against.is_empty() => format!("{whole}, {against}"),
-        None if r.result == "passed" => whole,
+        None if r.result == fastgate_status::outcome::PASSED => whole,
         None => return Vec::new(),
     };
     widgets::told(t, "It took", &text, width, NAME)

@@ -275,16 +275,24 @@ fn changed_lane_keeps_its_pass_after_a_workspace_build() {
     );
 }
 
+/// A listed link in the lane to a folder of another lane: the files Git lists behind it count for
+/// the target, and so does where it leads, so an edit behind it or a new destination reruns.
+#[cfg(unix)]
 #[test]
-fn a_listed_folder_link_outside_the_boundary_cannot_keep_a_pass() {
+fn a_listed_folder_link_outside_the_boundary_counts_what_it_leads_to() {
     let sample = project("web/linked/input");
-    std::os::unix::fs::symlink("../api", sample.dir.path().join("web/linked")).unwrap();
+    let link = |to: &str| std::os::unix::fs::symlink(to, sample.dir.path().join("web/linked"));
+    link("../api").unwrap();
     commit(sample.dir.path(), "link to a different lane");
-    for _ in 0..2 {
-        let report = run(&sample, "fresh");
-        let why = report["targets"][0]["cache"]["why"].as_str().unwrap();
-        assert!(why.contains("web/linked"), "{report}");
-    }
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    sample.write("api/input", "second");
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    std::fs::remove_file(sample.dir.path().join("web/linked")).unwrap();
+    link("../lib").unwrap();
+    run(&sample, "fresh");
+    run(&sample, "reused");
 }
 
 /// The project with the file at `path` read by `ui`, ignored where the `.gitignore` says.
@@ -309,9 +317,16 @@ fn stamps_and_detects_restored_times(path: &str) {
     let sample = ignored_input(path);
     let doc = run(&sample, "fresh");
     assert!(warned(&doc, "FG2048", path), "{doc}");
-    run(&sample, "reused");
+    detects_restored_times(&sample, path);
+}
+
+/// After a first run of `ui` on `sample`, which reads `path`: a new file Git would add under a
+/// built-in name is reused, an edit to `path` that keeps its size and time starts the target
+/// again, and removing it fails the run.
+fn detects_restored_times(sample: &Sample, path: &str) {
+    run(sample, "reused");
     sample.write("web/vendor/unread.js", "unread");
-    run(&sample, "reused");
+    run(sample, "reused");
     let file = sample.dir.path().join(path);
     let mtime = file.metadata().unwrap().modified().unwrap();
     sample.write(path, "other");
@@ -321,8 +336,8 @@ fn stamps_and_detects_restored_times(path: &str) {
         .unwrap()
         .set_modified(mtime)
         .unwrap();
-    run(&sample, "fresh");
-    run(&sample, "reused");
+    run(sample, "fresh");
+    run(sample, "reused");
     std::fs::remove_file(file).unwrap();
     let output = sample
         .kept_command()
@@ -354,11 +369,60 @@ fn a_file_read_outside_the_reach_gets_no_stamp_and_keeps_the_pass() {
     }
 }
 
-/// A listed file in the lane under a default-ignored name: the key leaves it out, so its read
-/// must add its content.
+/// A file Git tracks in the lane under a built-in name: tracking says it is source, so the key
+/// counts it by its content from the first run, and its read is no ignored read to warn of. The
+/// built-in list still leaves out a file there that Git would add.
 #[test]
 fn a_listed_file_under_an_ignored_folder_name_in_the_lane_is_stamped() {
-    stamps_and_detects_restored_times("web/vendor/a.js");
+    let path = "web/vendor/a.js";
+    let sample = ignored_input(path);
+    let doc = run(&sample, "fresh");
+    assert!(!warned(&doc, "FG2048", path), "{doc}");
+    assert!(!warned(&doc, "FG2049", path), "{doc}");
+    detects_restored_times(&sample, path);
+}
+
+/// The names of the targets a run with `--changed HEAD` chose, and why it had no work when it
+/// chose none. A run with no changed path could check nothing, so it exits 3.
+fn changed_targets(sample: &Sample) -> (Vec<String>, Value) {
+    let out = sample
+        .kept_command()
+        .args(["run", "--json", "--changed", "HEAD"])
+        .output()
+        .unwrap();
+    let (doc, exit) = document(&out);
+    let targets = doc["targets"].as_array().unwrap().iter();
+    let names: Vec<_> = targets
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(exit == 0 || exit == 3 && names.is_empty(), "{doc}");
+    (names, doc["no_work"].clone())
+}
+
+/// Under `--changed`, an edit to a file Git tracks under a built-in name selects its lane's
+/// target, as any source file does. A new file there that Git ignores is no change at all. A new
+/// file under a built-in name that Git would add is a change the built-in list leaves out, so it
+/// selects nothing and counts for nothing in the key.
+#[test]
+fn a_changed_tracked_file_under_an_ignored_folder_name_selects_its_lane() {
+    let sample = project("web/input");
+    sample.write(".gitignore", "/web/vendor/built/\n");
+    sample.write("web/vendor/a.js", "first");
+    commit(sample.dir.path(), "a tracked vendored file");
+    assert!(changed_targets(&sample).0.is_empty());
+    sample.write("web/vendor/built/x.js", "made");
+    assert!(changed_targets(&sample).0.is_empty());
+    run(&sample, "fresh");
+    sample.write("web/node_modules/pkg/x.js", "loose");
+    let (names, idle) = changed_targets(&sample);
+    assert!(
+        names.is_empty() && idle == "every_change_ignored",
+        "{names:?} {idle}"
+    );
+    run(&sample, "reused");
+    sample.write("web/vendor/a.js", "second");
+    assert_eq!(changed_targets(&sample).0, ["ui"]);
+    run(&sample, "reused");
 }
 
 /// A listed doc in the lane: the key leaves it out, so its read must add its content.

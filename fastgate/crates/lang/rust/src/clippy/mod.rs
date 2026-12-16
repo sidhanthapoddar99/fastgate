@@ -4,6 +4,7 @@ mod dependencies;
 pub mod report;
 
 use crate::metadata::lint::{Metadata as Workspace, Package};
+use crate::toolchain::Launch;
 use fastgate_diag::StaleBuildGuard;
 use fastgate_diag::findings::finding::{Finding, Level, Place};
 use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
@@ -11,7 +12,7 @@ use fastgate_lint::run::{BuildDirFault, Ctx, Watch, build_dir as build_dir_named
 use fastgate_workspace::check::{Tool, Unit};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Checks the unit's selected Cargo packages with Clippy and records what Cargo built.
@@ -24,7 +25,9 @@ pub fn run(
     let _ = fastgate_lint::run::checked_args(unit, ctx)?;
     let argv = crate::lint::clippy_argv(unit.clippy, ctx.threads);
     let cwd = unit.cwd(ctx.root);
-    let workspace = crate::lint::metadata(unit, ctx, &cwd.join("Cargo.toml"))?;
+    // One toolchain for the unit: Cargo's metadata, Clippy itself and the compiler stamp.
+    let launch = crate::toolchain::launch(unit, ctx.root)?;
+    let workspace = crate::lint::metadata(unit, ctx, &launch, &cwd.join("Cargo.toml"))?;
     let packages = workspace.selected(unit, &cwd)?;
     let selected = packages.iter().map(|package| package.id.clone()).collect();
     watch.require(
@@ -47,8 +50,15 @@ pub fn run(
     let mut environment = argv.env;
     environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
     environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir.clone()));
-    let (out, guard_report) =
-        guarded_clippy(unit, ctx, &workspace, &target_dir, &words, &environment)?;
+    let (out, guard_report) = guarded_clippy(
+        unit,
+        ctx,
+        &launch,
+        &workspace,
+        &target_dir,
+        &words,
+        &environment,
+    )?;
     let mut report = report::read(
         &out.stdout,
         Place {
@@ -111,6 +121,7 @@ pub fn run(
 fn guarded_clippy(
     unit: &Unit,
     ctx: &Ctx<'_>,
+    launch: &Launch,
     workspace: &Workspace,
     target_dir: &str,
     words: &[String],
@@ -121,11 +132,12 @@ fn guarded_clippy(
 )> {
     use crate::stale_guard::{MAX_CALLS, NextAction, Session};
 
-    let compiler = clippy_compiler(unit, ctx);
+    let compiler = clippy_compiler(unit, ctx, launch);
     let mut guard = Session::begin_for_clippy(workspace, Path::new(target_dir));
     guard.compiler = compiler;
     let failed = |why: String| invoke::unreadable(unit, &why);
-    let mut out = invoke::call(unit, ctx, words, environment)?;
+    let call = || invoke::call_in(unit, ctx, launch, None, words, environment);
+    let mut out = call()?;
     let mut retry_lock = None;
     for call_num in 1..=MAX_CALLS {
         guard.observe_output(out.stdout.as_bytes());
@@ -140,7 +152,7 @@ fn guarded_clippy(
                 guard
                     .prepare_retry(reset_units, lock_deadline)
                     .map_err(failed)?;
-                out = invoke::call(unit, ctx, words, environment)?;
+                out = call()?;
             }
         }
     }
@@ -150,23 +162,13 @@ fn guarded_clippy(
     Ok((out, report))
 }
 
-fn clippy_compiler(unit: &Unit, ctx: &Ctx<'_>) -> crate::toolchain::CompilerStamp {
-    let program = crate::toolchain::launch(unit, ctx.root)
-        .ok()
-        .map(|launch| launch.rustc())
-        .unwrap_or_else(|| PathBuf::from("rustc"));
-    let mut cmd = std::process::Command::new(program);
-    cmd.arg("-vV")
-        .current_dir(unit.cwd(ctx.root))
-        .envs(fastgate_base::env::ASK_ONLY);
-    let version = fastgate_base::launch::output(&mut cmd)
-        .ok()
-        .filter(|out| out.status.success())
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .filter(|text| !text.trim().is_empty());
+/// The compiler of the toolchain Clippy runs from.
+fn clippy_compiler(unit: &Unit, ctx: &Ctx<'_>, launch: &Launch) -> crate::toolchain::CompilerStamp {
+    let program = launch.rustc();
+    let cwd = unit.cwd(ctx.root);
     // Clippy's toolchain launcher explicitly clears `RUSTC_WRAPPER` and `RUSTC_WORKSPACE_WRAPPER`.
     crate::toolchain::CompilerStamp {
-        version,
+        version: crate::toolchain::query_rustc_version(&cwd, program.as_os_str(), &[]),
         wrappers: Some(String::new()),
     }
 }

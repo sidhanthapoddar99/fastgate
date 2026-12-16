@@ -62,7 +62,7 @@ const REUSED: &str = "UNION ALL
 fn latest(reader: &Reader, args: &[&str]) -> fastgate_diag::Result<Vec<(String, WorktreeResult)>> {
     let places: Vec<String> = (2..=args.len()).map(|at| format!("?{at}")).collect();
     let roots = places.join(", ");
-    let written = reader.schema()?.written;
+    let written = reader.schema().written;
     let complete = if written >= COMPLETION_SCHEMA {
         "t.completion = 'complete'"
     } else {

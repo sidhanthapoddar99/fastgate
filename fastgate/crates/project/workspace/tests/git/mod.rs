@@ -3,5 +3,6 @@
 mod changed;
 mod common;
 mod environment;
+mod listing;
 mod shallow;
 mod worktree;

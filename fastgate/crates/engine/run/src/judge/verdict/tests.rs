@@ -275,3 +275,15 @@ fn a_passing_report_cannot_overwrite_a_selected_cases_streamed_failure() {
     assert_eq!(verdict.cases[0].status, CaseStatus::Failed);
     assert!(codes(&verdict).contains(&"FG6033"));
 }
+
+#[test]
+fn each_status_name_is_the_word_serde_writes_and_reads_back() {
+    for status in TargetStatus::ALL {
+        assert_eq!(serde_json::to_value(status).expect("a word"), status.name());
+        assert_eq!(TargetStatus::named(status.name()), Some(status));
+    }
+    for status in CaseStatus::ALL {
+        assert_eq!(serde_json::to_value(status).expect("a word"), status.name());
+    }
+    assert_eq!(TargetStatus::named("filtered"), None);
+}

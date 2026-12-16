@@ -21,12 +21,24 @@ thread_local! {
     pub(super) static AHEAD: Cell<Duration> = const { Cell::new(Duration::ZERO) };
     static AFTER_LIST: RefCell<Option<Hook>> = const { RefCell::new(None) };
     static AFTER_READ: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    /// How many times this thread's looks asked Git for the list, and read the index on disk.
+    static ASKED: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 
 pub(super) fn after_git_lists() {
+    ASKED.set((ASKED.get().0 + 1, ASKED.get().1));
     if let Some(hook) = AFTER_LIST.take() {
         hook();
     }
+}
+
+pub(super) fn after_index_read() {
+    ASKED.set((ASKED.get().0, ASKED.get().1 + 1));
+}
+
+/// How many times this thread's looks asked Git for the list, and read the index on disk.
+pub(crate) fn asked() -> (usize, usize) {
+    ASKED.get()
 }
 
 pub(super) fn after_read() {

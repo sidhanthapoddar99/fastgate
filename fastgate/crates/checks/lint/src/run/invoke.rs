@@ -42,7 +42,7 @@ fn found_version(
     ctx: &Ctx<'_>,
     launch: &Inputs,
 ) -> Result<std::result::Result<String, String>> {
-    let command = prepare(unit, ctx, &version_words(unit), &[], None)?;
+    let command = prepare(unit, ctx, &version_words(unit), &[])?;
     let receipts = ctx.control.receipts;
     let key = launch.probe_key(&command);
     if let Some(seen) = receipts.and_then(|receipts| receipts.seen_version(&key)) {
@@ -77,40 +77,45 @@ pub fn call(
     words: &[String],
     env: &[(String, String)],
 ) -> Result<Output> {
-    call_with(unit, ctx, words, env, None)
+    start(unit, ctx, &prepare(unit, ctx, words, env)?)
 }
 
-/// Another program of the unit's pinned toolchain, the one `program` runs, called with `words`.
-pub fn call_as(
+/// As [`call`], from `toolchain`, which the caller resolved once for the unit, so each of its calls
+/// runs the programs of one toolchain. `program` names another of its programs than the tool's.
+pub fn call_in(
     unit: &Unit,
     ctx: &Ctx<'_>,
-    words: &[String],
-    program: fastgate_workspace::check::Tool,
-) -> Result<Output> {
-    call_with(unit, ctx, words, &[], Some(program))
-}
-
-fn call_with(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
+    toolchain: &dyn Toolchain,
+    program: Option<fastgate_workspace::check::Tool>,
     words: &[String],
     env: &[(String, String)],
-    program: Option<fastgate_workspace::check::Tool>,
 ) -> Result<Output> {
-    start(unit, ctx, &prepare(unit, ctx, words, env, program)?)
+    let command = command(unit, ctx, Some(toolchain), program, words, env)?;
+    start(unit, ctx, &command)
 }
 
-/// The command that runs the unit's tool, or `program` of its toolchain, with `words` and `env`.
+/// The command that runs the unit's tool from its pinned toolchain, with `words` and `env`.
 fn prepare(
     unit: &Unit,
     ctx: &Ctx<'_>,
     words: &[String],
     env: &[(String, String)],
-    program: Option<fastgate_workspace::check::Tool>,
 ) -> Result<Command> {
     let toolchain = crate::language::toolchain(unit, ctx.root).transpose()?;
-    let argv = command_line(unit, toolchain.as_deref(), program, words);
-    let configure = environment(unit, ctx, env, toolchain.as_deref());
+    command(unit, ctx, toolchain.as_deref(), None, words, env)
+}
+
+/// The command that runs the unit's tool, or `program` of `toolchain`, with `words` and `env`.
+fn command(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    toolchain: Option<&dyn Toolchain>,
+    program: Option<fastgate_workspace::check::Tool>,
+    words: &[String],
+    env: &[(String, String)],
+) -> Result<Command> {
+    let argv = command_line(unit, toolchain, program, words);
+    let configure = environment(unit, ctx, env, toolchain);
     process::command(&argv, &unit.cwd(ctx.root), configure).map_err(|f| failed(unit, f))
 }
 

@@ -5,6 +5,7 @@
 
 mod shape;
 
+use crate::boundary::Tracking;
 use crate::select::matcher::{PatternSet, RuleMatcher};
 use crate::select::model::{DEFAULT_SET, GroupEdges, Model, Name, RuleAction};
 use fastgate_diag::{Diagnostic, Location, codes};
@@ -90,11 +91,11 @@ impl Compiled {
         &self.data.model
     }
 
-    pub(super) fn ignores(&self, rule: usize, path: &str) -> bool {
+    pub(super) fn ignores(&self, rule: usize, path: &str, tracking: Tracking) -> bool {
         self.data
             .filters
             .get(&rule)
-            .is_some_and(|filter| filter.ignored(path))
+            .is_some_and(|filter| filter.ignored(path, tracking))
     }
 
     pub fn rules(&self) -> &RuleMatcher {

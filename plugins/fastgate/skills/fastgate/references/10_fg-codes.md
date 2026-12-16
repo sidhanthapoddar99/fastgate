@@ -32,7 +32,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG8011 | 3 | `the gate could not lock the checkout` | Another gate or run works in this checkout. Wait for it to end |
 | FG8011 | 3 | `the admission deadline expired` | The target's `timeout` ended while the run still waited in the queue. Run again when `fastgate queue` shows room |
 | FG8024, FG8027 | 3, 1 | the run was stopped for memory, or a job hit its memory limit | `06_queue-and-status.md` § How memory is asked for. Most often, run the same command again |
-| FG9004 | 3 | `requires an exact installed rust-toolchain.toml release` | Set `channel` in `rust-toolchain.toml` to one exact release, such as `"1.100.0"`, and install it |
+| FG9004 | 3 | `requires an exact installed release in rust-toolchain.toml or rust-toolchain` | Set `channel` in the toolchain file rustup reads for the unit's folder to one exact release, such as `"1.100.0"`, and install it. In each folder rustup reads `rust-toolchain` before `rust-toolchain.toml`, and the nearest folder with either wins |
 | FG9004 | 3 | any other cause | fastgate could not read the tool's output. Run the tool by hand to see it. Until it is fixed, check that tool in the project's own gate |
 | FG9013 | 3 | `permission denied at <path>` | Lint and typecheck scan the checkout, Git-ignored files too, to see an edit during the check, and could not read that path. Give the user that runs fastgate read access to it. Or, when no check reads it, add the line the cause gives, such as `exclude = ["pgdata"]` under `[cache]`. A path that Git tracks, or tracks something in, is still scanned |
 | FG9014 | 3 | the config has units for the rung, but no change can select one | Give a unit `follows` |
@@ -48,7 +48,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2044, FG2045 | the starting folder is outside all boundaries or the selection is elsewhere | Verify the checkout and selected names before accepting the result |
 | FG2046 | tracked source lies outside every boundary | Add missing paths to the right boundary |
 | FG2048 | a test opened an ignored file that no input names, and its content is now part of the pass | Name it in `include` if tests read it, or its folder in `[cache] exclude` if it is a cache. See `04_reuse.md` § What counts as a change |
-| FG2049, FG2050 | tracked files match default ignores or an include restores one | Verify generated files and real inputs under `02_config.md` § Warning switches |
+| FG2049, FG2050 | tracked docs match default ignores or an include restores a default-ignored file | Check the docs tests read and the real inputs under `02_config.md` § Warning switches |
 | FG2051 | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 | FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
 | FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
