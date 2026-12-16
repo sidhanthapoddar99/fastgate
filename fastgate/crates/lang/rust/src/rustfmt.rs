@@ -218,7 +218,8 @@ fn package<'a>(
     let workspace = match workspace {
         Some(index) => &workspaces[index],
         None => {
-            workspaces.push(crate::lint::metadata(unit, ctx, manifest)?);
+            let launch = crate::toolchain::launch(unit, ctx.root)?;
+            workspaces.push(crate::lint::metadata(unit, ctx, &launch, manifest)?);
             workspaces.last().expect("workspace was loaded")
         }
     };

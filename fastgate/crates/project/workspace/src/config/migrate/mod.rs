@@ -14,15 +14,15 @@ use crate::config::de::{Sink, read};
 use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::load::include::Patterns;
 use crate::config::load::migrate::{RENAMES, normalize_standalone, parts};
-use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, find};
+use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, config_text, find};
 use crate::config::tree::{json_doc, toml_doc};
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_base::fs::file as fs_file;
+use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Printed when migrating the global config file.
@@ -282,7 +282,7 @@ fn check_before_write(path: &Path, expected_text: &str) -> Result<(), Vec<Diagno
             path.display()
         )));
     }
-    let mut file = fs::File::open(path).map_err(|e| read_err(path, &e))?;
+    let file = fs::File::open(path).map_err(|e| read_err(path, &e))?;
     let meta = file.metadata().map_err(|e| read_err(path, &e))?;
     let nlink = fs_file::hard_link_count(&file).map_err(|e| read_err(path, &e))?;
     if nlink > 1 {
@@ -297,9 +297,7 @@ fn check_before_write(path: &Path, expected_text: &str) -> Result<(), Vec<Diagno
             path.display()
         )));
     }
-    let mut current = String::new();
-    file.read_to_string(&mut current)
-        .map_err(|e| read_err(path, &e))?;
+    let current = config_text(&file).map_err(|e| read_err(path, &e))?;
     if current != expected_text {
         return Err(unreadable(format!(
             "{} changed on disk while migrating; nothing was written; rerun `fastgate config migrate`",
@@ -361,15 +359,21 @@ fn resolve_editable_path(path: &Path) -> Result<PathBuf, Vec<Diagnostic>> {
     Ok(path.to_path_buf())
 }
 
+/// The text of the regular file at `path`, opened without following a link, so what is read is
+/// what was checked.
 fn read_regular_file(path: &Path) -> Result<String, Vec<Diagnostic>> {
-    let meta = fs::symlink_metadata(path).map_err(|e| read_err(path, &e))?;
-    if !meta.file_type().is_file() {
-        return Err(unreadable(format!(
-            "{} is not a regular file",
-            path.display()
-        )));
-    }
-    fs::read_to_string(path).map_err(|e| read_err(path, &e))
+    let file = match regular::open(path) {
+        Ok(Some(file)) => file,
+        Ok(None) => return Err(read_err(path, &std::io::ErrorKind::NotFound.into())),
+        Err(Refused::Failed(e)) => return Err(read_err(path, &e)),
+        Err(_) => {
+            return Err(unreadable(format!(
+                "{} is not a regular file",
+                path.display()
+            )));
+        }
+    };
+    config_text(file).map_err(|e| read_err(path, &e))
 }
 
 fn read_err(path: &Path, err: &std::io::Error) -> Vec<Diagnostic> {

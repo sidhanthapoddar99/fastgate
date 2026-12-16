@@ -148,7 +148,7 @@ fn runs(reader: &Reader, limit: &str) -> fastgate_diag::Result<Vec<RecentRun>> {
 /// The targets of the newest `limit` runs, each with its run's ID. A store from before targets
 /// recorded whether they finished counts every target as finished, as it did then.
 fn targets(reader: &Reader, limit: &str) -> fastgate_diag::Result<Vec<(String, RecentTarget)>> {
-    let completion = if reader.schema()?.written >= COMPLETION_SCHEMA {
+    let completion = if reader.schema().written >= COMPLETION_SCHEMA {
         "t.completion = 'complete'"
     } else {
         "1"
@@ -181,7 +181,7 @@ fn targets(reader: &Reader, limit: &str) -> fastgate_diag::Result<Vec<(String, R
 /// Every project's targets with a full run that ended `passed` or `failed`, with their summary,
 /// read in one query, as [`super::target_stats`] reads one.
 pub fn all_target_stats(reader: &Reader) -> fastgate_diag::Result<Vec<(String, String, Stats)>> {
-    let completion = if reader.schema()?.written >= COMPLETION_SCHEMA {
+    let completion = if reader.schema().written >= COMPLETION_SCHEMA {
         "AND t.completion = 'complete'"
     } else {
         ""

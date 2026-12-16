@@ -47,21 +47,29 @@ pub struct Activity {
 /// Adds up the kept commands as they stand at `now_ms`, in one snapshot. `None` for a store an
 /// older fastgate made and this one has not written yet, which holds no commands.
 pub fn activity(reader: &Reader, now_ms: i64) -> fastgate_diag::Result<Option<Activity>> {
-    if reader.schema()?.written < COMMANDS_SCHEMA {
+    let written = reader.schema().written;
+    if written < COMMANDS_SCHEMA {
         return Ok(None);
     }
-    reader.in_one_snapshot(|reader| read_all(reader.connection(), now_ms, MOST_BUCKETS).map(Some))
+    let columns = Columns::of(written);
+    reader.in_one_snapshot(|reader| {
+        read_all(reader.connection(), &columns, now_ms, MOST_BUCKETS).map(Some)
+    })
 }
 
-fn read_all(conn: &Connection, now_ms: i64, most: usize) -> fastgate_diag::Result<Activity> {
+fn read_all(
+    conn: &Connection,
+    columns: &Columns,
+    now_ms: i64,
+    most: usize,
+) -> fastgate_diag::Result<Activity> {
     let failed = |e: rusqlite::Error| {
         let cause = format!("adding up the kept commands from the store failed: {e}");
         Diagnostic::error(&code::STORE_OPEN, cause).boxed()
     };
     let clock = Clock::read(conn, now_ms)?;
-    let columns = Columns::of(conn).map_err(failed)?;
-    let lists = buckets::read(conn, &clock, &columns, most).map_err(failed)?;
-    let starters = starters::read(conn, &clock, &columns).map_err(failed)?;
+    let lists = buckets::read(conn, &clock, columns, most).map_err(failed)?;
+    let starters = starters::read(conn, &clock, columns).map_err(failed)?;
     Ok(Activity {
         today: clock.today,
         oldest_ms: lists.oldest_ms,
@@ -85,12 +93,12 @@ struct Columns {
 }
 
 impl Columns {
-    fn of(conn: &Connection) -> rusqlite::Result<Self> {
-        let written = conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
+    /// The columns of a store at schema `written`.
+    fn of(written: u32) -> Self {
         let asked = written >= crate::store::ASKED_SCHEMA;
         let starter = written >= crate::store::STARTER_SCHEMA;
         let pick = |has: bool, column: &'static str| if has { column } else { "NULL" };
-        Ok(Self {
+        Self {
             starter: match starter {
                 true => {
                     "CASE WHEN started_by = 'agent' AND agent IS NOT NULL THEN agent
@@ -106,6 +114,6 @@ impl Columns {
             args: pick(asked, "args"),
             wait_kind: pick(asked, "wait_kind"),
             grant_bytes: pick(asked, "grant_bytes"),
-        })
+        }
     }
 }

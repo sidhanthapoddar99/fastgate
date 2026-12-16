@@ -3,6 +3,7 @@
 use crate::app::opened::OpenTarget;
 use crate::fmt;
 use crate::model::runs::{Silent, silent};
+use fastgate_status::outcome;
 use fastgate_status::{CommandRun, Part};
 
 /// One row of the time line.
@@ -78,7 +79,11 @@ fn folded(targets: &[OpenTarget<'_>], selected: usize, room: usize) -> Vec<Row> 
     if targets.len() <= room {
         return (0..targets.len()).map(Row::Target).collect();
     }
-    let passed = |at: usize| targets[at].cost.is_some_and(|c| c.status == "passed");
+    let passed = |at: usize| {
+        targets[at]
+            .cost
+            .is_some_and(|c| c.status == outcome::PASSED)
+    };
     let wall = |at: usize| targets[at].cost.map_or(0, |c| c.wall_ms);
     let mut order: Vec<usize> = (0..targets.len()).collect();
     order.sort_by_key(|at| (*at != selected, passed(*at), std::cmp::Reverse(wall(*at))));

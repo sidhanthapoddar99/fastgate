@@ -3,6 +3,7 @@
 
 use crate::language::Rust;
 use crate::metadata::{Query, lint::Metadata};
+use crate::toolchain::Launch;
 use fastgate_diag::findings::finding::Place;
 use fastgate_diag::findings::result::Evidence;
 use fastgate_exec::process::capture::Output;
@@ -47,7 +48,12 @@ pub(crate) fn clippy_argv(options: ClippyOptions, threads: usize) -> Argv {
 }
 
 /// The locked workspace Cargo declares at `manifest`, read with the unit's pinned toolchain.
-pub(crate) fn metadata(unit: &Unit, ctx: &Ctx<'_>, manifest: &Path) -> invoke::Result<Metadata> {
+pub(crate) fn metadata(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    launch: &Launch,
+    manifest: &Path,
+) -> invoke::Result<Metadata> {
     let manifest_name = manifest
         .to_str()
         .ok_or_else(|| invoke::unreadable(unit, "needs a UTF-8 Cargo manifest path"))?;
@@ -56,7 +62,8 @@ pub(crate) fn metadata(unit: &Unit, ctx: &Ctx<'_>, manifest: &Path) -> invoke::R
         resolve: false,
     };
     // Cargo runs from the same pinned toolchain as the check.
-    let out = invoke::call_as(unit, ctx, &query.args(manifest_name), Tool::Clippy)?;
+    let words = query.args(manifest_name);
+    let out = invoke::call_in(unit, ctx, launch, Some(Tool::Clippy), &words, &[])?;
     if out.code != Some(0) {
         return Err(invoke::unreadable(
             unit,

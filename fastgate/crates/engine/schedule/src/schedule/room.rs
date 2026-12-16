@@ -25,6 +25,8 @@ pub(super) struct Room {
     available: u64,
     /// Threads left after fastgate's leases and the load outside it past the reserve.
     threads: i64,
+    /// The load outside fastgate past the reserve, which `threads` already leaves out.
+    over_threads: i64,
     memory: i64,
     /// Available memory now, less outstanding grants.
     live: i64,
@@ -90,6 +92,7 @@ impl Room {
             other_threads: others_threads,
             available: machine.memory_available,
             threads: i64::from(budget.threads) - held_threads - over_threads,
+            over_threads,
             memory: as_i64(budget.memory) - held_memory,
             live: as_i64(machine.memory_available) - held_memory,
             floor: as_i64(budget.floor.max(budget.reserve_memory)),
@@ -107,9 +110,10 @@ impl Room {
         room
     }
 
-    /// The threads no run holds, granted in this plan or before.
-    pub(super) fn free_threads(&self) -> u32 {
-        u32::try_from(self.threads.max(0)).unwrap_or(u32::MAX)
+    /// The threads no run of fastgate's holds, granted in this plan or before, whatever the load
+    /// outside it: what runs that wait together divide among themselves.
+    pub(super) fn unleased_threads(&self) -> u32 {
+        u32::try_from((self.threads + self.over_threads).max(0)).unwrap_or(u32::MAX)
     }
 
     pub(super) fn budget_threads(&self) -> u32 {

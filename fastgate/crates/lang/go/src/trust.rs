@@ -97,12 +97,13 @@ impl Trust {
 }
 
 impl Files {
-    /// Every file below `root` that Git tracks or would add. A Go file outside a `testdata` folder
-    /// is left out, because Go keys it by content where a program is built from it.
+    /// Every file below `root` that Git tracks or would add. Git lists them now, and never from a
+    /// listing the process kept, because a file that came since must make the state differ from
+    /// the one a left run started with. A Go file outside a `testdata` folder is left out, because
+    /// Go keys it by content where a program is built from it.
     fn read(root: &Path) -> Result<Self, String> {
-        let listed = Repo::open(root)
-            .and_then(|repo| repo.file_candidates())
-            .map_err(|fault| fault.cause)?;
+        let listed = Repo::open_kept(root).and_then(|repo| repo.file_candidates());
+        let listed = listed.map_err(|fault| fault.cause)?;
         let mut files = Self {
             seen: BTreeMap::new(),
             hidden: None,
@@ -160,7 +161,7 @@ fn scope(cwd: &Path, packages: &[String]) -> Result<PathBuf, String> {
     let module = cwd.ancestors().find(|dir| dir.join("go.mod").is_file());
     match module {
         Some(module) if packages.iter().all(inside) => Ok(module.to_owned()),
-        _ => Ok(Repo::open(cwd).map_err(|fault| fault.cause)?.top),
+        _ => Ok(Repo::open_kept(cwd).map_err(|fault| fault.cause)?.top),
     }
 }
 

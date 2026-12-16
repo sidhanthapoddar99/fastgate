@@ -22,7 +22,8 @@ pub const UNREADABLE: Code = Code {
     exit: ExitClass::Usage,
     title: "a config file could not be read",
     explain: "fastgate found a config file but could not use it. The message names the file and why it \
-could not be read, such as a filesystem error, unsupported filename or invalid UTF-8.",
+could not be read, such as a filesystem error, unsupported filename, invalid UTF-8 or a file too \
+long to read whole.",
     next: Some("fastgate help config-files"),
 };
 
@@ -126,8 +127,8 @@ pub const NOT_IN_INCLUDE: Code = Code {
     title: "this key is not allowed in this config file",
     explain: "Each config key belongs to specific files: `general.min-version`, `general.id`, and \
 `general.include` belong only in `fastgate.toml`; `config-dir` and `[share]` belong in `fastgate.toml` \
-or `fastgate.local.toml`; `[ram]`, `[retention]`, `[reserve]`, and `[db]` belong in the global \
-`fastgate.toml`; and targets, rules, steps, and groups belong in project files.",
+or `fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
+all of `[retention]` except `max-pass-bytes`. Targets, rules, steps and groups belong in project files.",
     next: Some("fastgate help config-files"),
 };
 

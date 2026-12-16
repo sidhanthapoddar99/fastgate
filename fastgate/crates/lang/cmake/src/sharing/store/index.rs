@@ -77,17 +77,18 @@ impl Index {
         Ok((hash, id))
     }
 
-    /// Appends what this process hashed, for later ones.
-    pub(crate) fn keep(&self, dir: &Path) {
+    /// Appends what this process hashed, for later ones, and gives how many bytes. A lost record
+    /// costs a hash later, never an answer.
+    pub(crate) fn keep(&self, dir: &Path) -> io::Result<usize> {
         if self.added.is_empty() {
-            return;
+            return Ok(0);
         }
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .create(true)
             .append(true)
-            .open(dir.join(ADDED));
-        // A lost record costs a hash later, never an answer.
-        let _ = file.and_then(|mut file| file.write_all(&self.added));
+            .open(dir.join(ADDED))?;
+        file.write_all(&self.added)?;
+        Ok(self.added.len())
     }
 }
 
@@ -114,12 +115,13 @@ pub(crate) fn read(path: &Path) -> io::Result<(Hash, Identity)> {
     Ok((hasher.finalize().into(), before))
 }
 
-/// Folds the records added since the last fold into the index of `dir`. Records that a compile
-/// appends meanwhile land in a new file and wait for the next fold.
-pub(crate) fn fold(dir: &Path) -> io::Result<()> {
+/// Folds the records added since the last fold into the index of `dir`, and gives how many bytes
+/// the folder gained by it, or lost. Records that a compile appends meanwhile land in a new file and
+/// wait for the next fold.
+pub(crate) fn fold(dir: &Path) -> io::Result<i64> {
     let taken = dir.join(format!("{ADDED}.{}", std::process::id()));
     match fs::rename(dir.join(ADDED), &taken) {
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(0),
         moved => moved?,
     }
     let mut all: BTreeMap<Key, (Identity, Hash)> = BTreeMap::new();
@@ -146,7 +148,9 @@ pub(crate) fn fold(dir: &Path) -> io::Result<()> {
     }
     let written = fastgate_base::fs::atomic::write_unflushed(&dir.join(INDEX), &bytes);
     written.map_err(|why| io::Error::other(why.cause))?;
-    fs::remove_file(taken)
+    fs::remove_file(taken)?;
+    let change = bytes.len() as i128 - old.len() as i128 - added.len() as i128;
+    Ok(i64::try_from(change).unwrap_or(i64::MAX))
 }
 
 fn keyed(record: &[u8]) -> Option<(Key, (Identity, Hash))> {

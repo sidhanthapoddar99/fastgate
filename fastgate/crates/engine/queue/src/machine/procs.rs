@@ -1,13 +1,11 @@
 //! Processes: a process's start time, whether it holds a file open, and ending a process group
 //! without systemd.
 //!
-//! On Linux a start time is the clock ticks since boot that `/proc` gives, and a process is pinned
-//! and signalled through a pidfd. Elsewhere a start time is the birth the platform names, folded
-//! into one number, a process is pinned by a wait on its exit, and no signal can be sent through a
+//! A start time is a process's birth as its platform names it, folded into one number: on Linux the
+//! clock ticks since boot that `/proc` gives. On Linux a process is pinned and signalled through a
+//! pidfd. Elsewhere a process is pinned by a wait on its exit, and no signal can be sent through a
 //! pin, so a signal fails rather than risk a process that took a reused ID.
 
-#[cfg(target_os = "linux")]
-use fastgate_base::proc;
 #[cfg(target_os = "linux")]
 use fastgate_base::process::linux as process;
 
@@ -49,42 +47,17 @@ impl Signal {
 
 /// This process's ID and start time, as a record names its holder. A start time that cannot be
 /// read is an error, because without it the record could name a later process with its ID.
-#[cfg(target_os = "linux")]
 pub fn this_process() -> fastgate_diag::Result<(u32, u64)> {
-    let pid = std::process::id();
-    let start = start_of(pid)
-        .ok_or_else(|| super::unreadable(&proc::stat_path("self"), "no start time"))?;
-    Ok((pid, start))
-}
-
-/// This process's ID and start time, as a record names its holder.
-#[cfg(not(target_os = "linux"))]
-pub fn this_process() -> fastgate_diag::Result<(u32, u64)> {
-    let me = fastgate_base::process::Identity::this()
-        .map_err(|e| super::unreadable(std::path::Path::new("this process"), &e.to_string()))?;
+    let me = fastgate_base::process::Identity::this().map_err(|e| unnamed_self(&e.to_string()))?;
     Ok((me.pid, me.birth.number()))
 }
 
 /// Why this process could not name itself, in the words [`this_process`] gives.
-#[cfg(target_os = "linux")]
-pub fn unnamed_self(_why: &str) -> Box<fastgate_diag::Diagnostic> {
-    super::unreadable(&proc::stat_path("self"), "no start time")
-}
-
-/// Why this process could not name itself, in the words [`this_process`] gives.
-#[cfg(not(target_os = "linux"))]
 pub fn unnamed_self(why: &str) -> Box<fastgate_diag::Diagnostic> {
     super::unreadable(std::path::Path::new("this process"), why)
 }
 
-/// A process's start time in clock ticks since boot, or `None` when it is gone.
-#[cfg(target_os = "linux")]
-pub fn start_of(pid: u32) -> Option<u64> {
-    process::start_ticks(pid)
-}
-
 /// A process's birth as one number, or `None` when it is gone or cannot be read.
-#[cfg(not(target_os = "linux"))]
 pub fn start_of(pid: u32) -> Option<u64> {
     let who = fastgate_base::process::Identity::of(pid).ok()??;
     Some(who.birth.number())
@@ -387,6 +360,26 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(running(pid, start), Ok(false));
+    }
+
+    /// A record holds a Linux start time as the clock ticks `/proc` gives, so records written by
+    /// an older binary still name the same process.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linux_start_time_is_the_ticks_proc_gives() {
+        let ticks = fastgate_base::process::linux::start_ticks;
+        let (pid, start) = this_process().expect("its own start time");
+        assert_eq!(Some(start), ticks(pid));
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep");
+        let start = start_of(child.id());
+        let proc_ticks = ticks(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(start.is_some());
+        assert_eq!(start, proc_ticks);
     }
 
     // Group presence reads /proc, which only Linux has.

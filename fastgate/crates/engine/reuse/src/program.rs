@@ -12,7 +12,7 @@ mod reads;
 pub use folder::{Files, files, folder};
 pub use key::{Facts, Key};
 pub use passes::{Look, Mode, Passes, storable};
-pub use reads::checkout;
+pub use reads::{Reads, checkout};
 
 /// A SHA-256 digest.
 pub type Hash = [u8; 32];

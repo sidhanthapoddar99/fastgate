@@ -337,7 +337,8 @@ impl Drawn {
                 graph.edge(from, *to, 0, Why::Import);
             }
         }
-        Reach::new(&sources, paths, graph, vec![true; self.files.len()])
+        let code = vec![true; self.files.len()];
+        Reach::new(&sources.always, &sources.tests, paths, graph, code)
     }
 }
 

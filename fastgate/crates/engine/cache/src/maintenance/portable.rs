@@ -47,6 +47,7 @@ pub(crate) fn with_ordinary<T>(
     match mode {
         LockMode::Shared => lock.lock_shared()?,
         LockMode::Exclusive => lock.lock()?,
+        LockMode::TryExclusive => lock.try_lock().map_err(io::Error::from)?,
         LockMode::TryShared => lock.try_lock_shared().map_err(io::Error::from)?,
     }
     let guard = fastgate_base::fs::flock::FileLock::from_locked(lock);

@@ -26,7 +26,9 @@ fn reader(dir: &Path) -> Reader {
 }
 
 fn read(dir: &Path, most: usize) -> Activity {
-    read_all(reader(dir).connection(), NOW, most).expect("activity")
+    let reader = reader(dir);
+    let columns = Columns::of(reader.schema().written);
+    read_all(reader.connection(), &columns, NOW, most).expect("activity")
 }
 
 /// One query on SQLite's own local clock, with `?1` the seconds since 1970.

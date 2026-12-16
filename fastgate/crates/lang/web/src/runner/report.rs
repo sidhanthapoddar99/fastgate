@@ -85,7 +85,7 @@ pub(super) fn executed(
     let outside = outside(ctx, tool, &results.errors);
     let silent = rows.is_empty() && outside.is_none() && results.fault.is_none() && !ended.killed;
     let inventory = match filter {
-        Some(filter) if silent => Listing::Missed(missed(ctx.target, filter)),
+        Some(filter) if silent => Listing::Missed(filter.missed(ctx.target)),
         _ => Listing::Cases(judged(filter, &rows)),
     };
     // An error outside the cases has its own fault, which explains the exit when no case does.
@@ -140,16 +140,5 @@ fn outside(ctx: &RunCtx<'_>, tool: &str, errors: &[String]) -> Option<Diagnostic
         errors[1..]
             .iter()
             .fold(fault, |fault, more| fault.note(more)),
-    )
-}
-
-pub(super) fn missed(target: &str, filter: &Filter) -> Diagnostic {
-    Diagnostic::error(
-        &code::FILTER_MATCHES_NOTHING,
-        format!(
-            "target `{target}`: {} `{}` matches none of its cases",
-            filter.flag(),
-            filter.text()
-        ),
     )
 }

@@ -8,6 +8,7 @@ use super::{ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, 
 use crate::config::de::{Sink, Sourced, read};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, Value, json_doc, toml_doc};
+use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
 use std::io::{self, Read};
@@ -281,13 +282,28 @@ pub(super) fn read_regular(path: &Path) -> io::Result<String> {
     options.read(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
-    let mut file = options.open(path)?;
+    let file = options.open(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("a regular configuration file is required"));
     }
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
-    Ok(text)
+    config_text(file)
+}
+
+/// The most bytes read from one config file. A config is a few KiB, and a longer file is an error
+/// that names it, never a config cut short.
+const CONFIG_CAP: usize = 8 << 20;
+
+/// The whole text of the open config `file`: UTF-8 of at most [`CONFIG_CAP`] bytes.
+pub(in crate::config) fn config_text(file: impl Read) -> io::Result<String> {
+    let bytes = regular::read_from(file, CONFIG_CAP).map_err(|refused| match refused {
+        Refused::Failed(error) => error,
+        Refused::TooLong => io::Error::other(format!(
+            "larger than {} MiB, the most read from one config file",
+            CONFIG_CAP >> 20
+        )),
+        Refused::NotRegular(what) => io::Error::other(format!("{what}, not a regular file")),
+    })?;
+    String::from_utf8(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 /// The path a source shows: relative to the root under it, absolute elsewhere.

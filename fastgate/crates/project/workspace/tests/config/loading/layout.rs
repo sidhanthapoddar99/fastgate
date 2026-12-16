@@ -200,10 +200,11 @@ fn per_key_file_roles_split_general_cache_ram_and_retention() {
     assert!(l_cache.project.cache.exclude.is_empty());
     assert!(l_cache.project.cache.git_ignore.value);
 
-    // Global-only [ram] and [retention] refused in project with FG2018.
+    // Machine-only keys are refused in project files with FG2018.
     for section in [
         "[ram]\nbudget = \"4GiB\"\n",
-        "[retention]\nmax-pass-bytes = 7\n",
+        "[retention]\nmax-trace-bytes = 7\n",
+        "[retention]\nclean-old-builds = false\n",
     ] {
         let s_proj = Setup::new(&[("fastgate.toml", &format!("{section}{TARGET}"))], &[]);
         let err = s_proj.load(&[], &[]).expect_err(section);

@@ -74,12 +74,7 @@ pub fn scan(sources: &Sources<'_>) -> Reach {
         scan.conftests(test);
     }
     let code = scan.paths.names.iter().map(|path| is_code(path)).collect();
-    let sources = Sources {
-        always,
-        tests: sources.tests.clone(),
-        ..Sources::default()
-    };
-    Reach::new(&sources, scan.paths, scan.graph, code)
+    Reach::new(&always, &sources.tests, scan.paths, scan.graph, code)
 }
 
 struct Scan {

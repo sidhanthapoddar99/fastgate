@@ -11,6 +11,7 @@
 mod checkout;
 mod diff;
 mod inherited;
+mod listing;
 mod place;
 mod run;
 mod shallow;
@@ -22,6 +23,7 @@ pub use diff::Hidden;
 use fastgate_base::fs::own_output;
 use fastgate_diag::codes;
 pub use inherited::Inherited;
+pub use listing::LsFiles;
 pub use place::{Place, left_behind, top as checkout_root};
 pub use run::command;
 use run::{fail, git, git_with, line, nul_paths, value};
@@ -315,13 +317,14 @@ impl Repo {
     /// entry whose flag can hide an edit from them. The file that this command writes its own
     /// output to is no change of the project.
     fn changed_paths(&self, base: &str) -> fastgate_diag::Result<Listed> {
-        let scratch = self.scratch_index()?;
+        let (scratch, read_from) = self.scratch_index()?;
         let index = scratch.path().join("index");
         let read =
             |args: &[&str]| git_with(&self.top, args, &[], Some(&index)).map(|ran| ran.stdout);
         // A sparse checkout can clear the bit when an entry happens to be present on disk.
         // Inspect the copied index with that adjustment disabled, before running either diff.
-        let tracked_records = read(&["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z"])?;
+        let sparse_off = ["-c", "core.sparseCheckout=false"];
+        let tracked_records = read(&[&sparse_off[..], &["ls-files", "-z", "-v", "-s"]].concat())?;
         let hidden = diff::require_complete_index(&tracked_records)?;
         let diff = |cached: &[&str]| {
             // `--ignore-submodules=none`: a moved submodule is a change, whatever the config says.
@@ -341,13 +344,17 @@ impl Repo {
         };
         let mut tracked = diff(&["--cached"])?;
         tracked.extend(diff(&[])?);
-        let mut untracked = nul_paths(&read(&[
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ])?)?;
+        let untracked_records = read(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+        let mut untracked = nul_paths(&untracked_records)?;
         untracked.retain(|path| !own_output::is_at(&self.top, path));
+        // With no entry flagged, the adjustment above changes nothing, so the look lists the same.
+        if hidden.is_none() {
+            let listed = LsFiles {
+                tracked: tracked_records.clone(),
+                untracked: untracked_records,
+            };
+            self.keep_listing(read_from, listed);
+        }
         Ok(Listed {
             tracked,
             untracked,
@@ -356,8 +363,13 @@ impl Repo {
         })
     }
 
-    /// Every file git tracks under the project root, relative to it, sorted.
+    /// Every file git tracks under the project root, relative to it, sorted. A listing this process
+    /// kept answers while the index is the file it was read from, because the index alone says
+    /// what Git tracks.
     pub fn tracked(&self) -> fastgate_diag::Result<Vec<String>> {
+        if let Some(kept) = self.kept_tracked() {
+            return Ok(kept);
+        }
         let all = nul_paths(&self.git(&["ls-files", "-z"], &[])?.stdout)?;
         Ok(self.below_root(all))
     }
@@ -489,15 +501,19 @@ impl Repo {
     /// copy keeps the index's modification time, because git compares a file no older than its index
     /// by content: with a newer time, a same-size edit in the second the index was written would
     /// look unchanged. With no index yet the copy is absent, which git reads as an empty index.
-    fn scratch_index(&self) -> fastgate_diag::Result<tempfile::TempDir> {
+    /// With it comes what the index file was while it was copied, or `None` when it changed then.
+    fn scratch_index(
+        &self,
+    ) -> fastgate_diag::Result<(
+        tempfile::TempDir,
+        Option<fastgate_base::fs::inspect::Identity>,
+    )> {
         let failed =
             |what: &str, e: std::io::Error| fail(&codes::git::GIT_FAILED, format!("{what}: {e}"));
         let dir =
             tempfile::tempdir().map_err(|e| failed("no temporary folder for the index", e))?;
-        let source = self
-            .index
-            .clone()
-            .unwrap_or_else(|| self.git_dir.join("index"));
+        let source = self.index_file();
+        let before = self.index_identity();
         let copy = dir.path().join("index");
         let copied = std::fs::copy(&source, &copy).and_then(|_| {
             let time = std::fs::metadata(&source)?.modified()?;
@@ -506,9 +522,10 @@ impl Repo {
                 .open(&copy)?
                 .set_modified(time)
         });
+        let read_from = before.filter(|before| self.index_identity().as_ref() == Some(before));
         match copied {
-            Ok(()) => Ok(dir),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(dir),
+            Ok(()) => Ok((dir, read_from)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((dir, None)),
             Err(e) => Err(failed(
                 &format!("{} could not be copied", source.display()),
                 e,

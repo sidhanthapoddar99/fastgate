@@ -125,7 +125,7 @@ impl PytestRunner<'_> {
     fn guess(&self, ctx: &RunCtx<'_>) -> BTreeMap<String, FileRecord> {
         let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
         let places: Vec<_> = self.suite.paths.iter().map(|path| cwd.join(path)).collect();
-        let files = Repo::open(ctx.root).and_then(|repo| repo.files());
+        let files = Repo::open_kept(ctx.root).and_then(|repo| repo.first_files());
         let mut costs = BTreeMap::new();
         for name in files.unwrap_or_default() {
             let path = ctx.root.join(&name);

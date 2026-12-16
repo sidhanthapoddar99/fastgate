@@ -117,7 +117,7 @@ fn parts(reader: &crate::Reader) {
     let began = Instant::now();
     let clock = Clock::read(conn, NOW).expect("clock");
     let at_clock = began.elapsed();
-    let columns = Columns::of(conn).expect("columns");
+    let columns = Columns::of(reader.schema().written);
     buckets::read(conn, &clock, &columns, 2_000).expect("buckets");
     let at_buckets = began.elapsed();
     starters::read(conn, &clock, &columns).expect("starters");

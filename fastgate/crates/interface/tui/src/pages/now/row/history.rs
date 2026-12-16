@@ -19,36 +19,27 @@ const WHEN: usize = 9;
 const TOOK: usize = 7;
 
 /// What one kept run says of the selected one: its time and its result word.
-pub(in crate::pages::now) type Of<'a> = &'a dyn Fn(&CommandRun) -> Option<(u64, &'static str)>;
+pub(in crate::pages::now) type Of<'a> = &'a dyn Fn(&CommandRun) -> Option<(u64, &str)>;
 
 /// The runs of a target, by the target's own time in each.
 pub(in crate::pages::now) fn target<'a>(
     project: &'a str,
     name: &'a str,
-) -> impl Fn(&CommandRun) -> Option<(u64, &'static str)> + 'a {
+) -> impl Fn(&CommandRun) -> Option<(u64, &str)> + 'a {
     move |run| {
         let cost = run.targets.iter().find(|t| t.target == name)?;
-        let started = cost.status != "not_run" || cost.wall_ms > 0;
-        (run.project == project && started).then_some((cost.wall_ms, outcome_word(&cost.status)))
+        let started = cost.status != fastgate_status::outcome::NOT_RUN || cost.wall_ms > 0;
+        (run.project == project && started).then_some((cost.wall_ms, cost.status.as_str()))
     }
 }
 
 /// The runs of the same command, by their whole time.
 pub(in crate::pages::now) fn command(
     like: &CommandRun,
-) -> impl Fn(&CommandRun) -> Option<(u64, &'static str)> + '_ {
+) -> impl Fn(&CommandRun) -> Option<(u64, &str)> + '_ {
     move |run| {
         let same = run.project == like.project && run_name(run) == run_name(like);
-        same.then(|| (run.whole_ms, outcome_word(&run.result)))
-    }
-}
-
-fn outcome_word(result: &str) -> &'static str {
-    match result {
-        "passed" => "passed",
-        "failed" => "failed",
-        "not_run" => "not_run",
-        _ => "interrupted",
+        same.then_some((run.whole_ms, run.result.as_str()))
     }
 }
 
@@ -64,7 +55,7 @@ pub(in crate::pages::now) fn lines(
     if rows < LEAST {
         return Vec::new();
     }
-    let runs: Vec<(&CommandRun, u64, &'static str)> = cx
+    let runs: Vec<(&CommandRun, u64, &str)> = cx
         .runs()
         .iter()
         .filter_map(|run| of(run).map(|(ms, status)| (run, ms, status)))
@@ -100,7 +91,7 @@ pub(in crate::pages::now) fn lines(
 fn usual(runs: &[(&CommandRun, u64, &str)]) -> Option<u64> {
     let mut passed: Vec<u64> = runs
         .iter()
-        .filter(|r| r.2 == "passed")
+        .filter(|r| r.2 == fastgate_status::outcome::PASSED)
         .map(|r| r.1)
         .collect();
     if passed.len() < 3 {
@@ -140,4 +131,24 @@ fn bar_line(
     line.spans.extend(bar);
     line.push_span(Span::raw(format!(" {:>TOOK$}", fmt::took(ms))));
     line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_status::{Part, outcome};
+
+    /// A target's word reaches its bar as the store wrote it, so one that found no tests is not
+    /// drawn as stopped.
+    #[test]
+    fn a_targets_word_reaches_its_bar_as_written() {
+        let Some(Part::Read(commands)) = crate::testing::story().commands else {
+            panic!("the story keeps its commands");
+        };
+        let mut run = commands.runs[0].clone();
+        run.targets[0].status = outcome::NO_TESTS.into();
+        let name = run.targets[0].target.clone();
+        let of = target(&run.project, &name);
+        assert_eq!(of(&run).map(|(_, word)| word), Some(outcome::NO_TESTS));
+    }
 }

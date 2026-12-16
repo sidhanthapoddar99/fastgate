@@ -298,6 +298,9 @@ after-copy = { command = ["scripts/test/db-hook.sh", "after-copy"], cases = ["ca
 before-drop = { command = ["scripts/test/db-hook.sh", "before-drop"], cases = ["canvas_http_ws::*"] }
 description = "the document service's database suites"
 
+[retention]
+max-pass-bytes = 1073741824
+
 [cache]
 reuse = "whole"
 git-ignore = true

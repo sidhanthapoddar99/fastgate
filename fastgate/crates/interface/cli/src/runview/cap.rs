@@ -3,6 +3,7 @@
 use super::rows;
 use fastgate_diag::codes::queue::CAP_HIT_WITH_FAILURE;
 use fastgate_diag::{Diagnostic, Location};
+use fastgate_run::CaseStatus;
 use serde_json::Value;
 
 pub(crate) fn note(doc: &Value, exit: u8, cap: Option<u64>) -> Option<Diagnostic> {
@@ -58,7 +59,7 @@ pub(super) fn action_note<'a>(doc: &'a Value, target: &str, log: &str) -> Option
 }
 
 fn reports_enomem(doc: &Value) -> bool {
-    let case = rows(doc, "failures").filter(|row| row["status"] == "failed");
+    let case = rows(doc, "failures").filter(|row| row["status"] == CaseStatus::Failed.name());
     let diagnostic = rows(doc, "diagnostics").filter(|row| row["severity"] == "error");
     case.flat_map(|row| rows(row, "cause"))
         .chain(diagnostic.flat_map(|row| std::iter::once(&row["cause"]).chain(rows(row, "notes"))))

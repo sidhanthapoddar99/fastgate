@@ -4,7 +4,6 @@
 use super::Ran;
 use super::command::Options;
 use super::results::Results;
-use super::selection::missed;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{Executed, Filter, Listing, Report, RunCtx, RunEnd};
 use fastgate_run::{CaseId, Reported};
@@ -40,7 +39,7 @@ fn ended(ctx: &RunCtx<'_>, filter: Option<&Filter>, results: Results, ran: &Ran)
     let nothing_ran = results.cases.is_empty() && faults.is_empty() && !ran.end.killed;
     let inventory = match (unbuilt, filter) {
         (Some(why), _) if nothing_ran => Listing::Unbuilt(why),
-        (None, Some(filter)) if nothing_ran => Listing::Missed(missed(ctx.target, filter)),
+        (None, Some(filter)) if nothing_ran => Listing::Missed(filter.missed(ctx.target)),
         (unbuilt, _) => {
             faults.extend(unbuilt);
             Listing::Cases(judged(filter, &results))

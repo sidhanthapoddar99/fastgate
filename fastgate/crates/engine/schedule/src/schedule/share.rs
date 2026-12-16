@@ -1,10 +1,13 @@
 //! The threads one suite starts on while others wait beside it.
 //!
 //! A run keeps its width from start to end, so a poor first width costs the whole run. A suite
-//! whose recent runs left threads idle shares the free threads evenly with as many of the suites
-//! behind it as it takes to keep those threads busy. And it does not start on a few leftover
-//! threads when a running one ends soon enough for it to finish earlier on more. A suite nothing
-//! has measured, a run that is no suite, and a run of fixed width start as they would alone.
+//! whose recent runs leave threads idle on the machine to itself divides the threads no run of
+//! fastgate holds evenly with the suites waiting behind it: as many of them at once as ends them all
+//! soonest at its pace, and never so many that one gets fewer than its floor. A moment of load
+//! outside fastgate shrinks what is free, not the parts, so it holds back the last of them rather
+//! than leave one on a thread for life. And a suite does not start on a few leftover threads when a
+//! running one ends soon enough for it to finish earlier on more. A suite nothing has measured, a
+//! run that is no suite, and a run of fixed width start as they would alone.
 
 use super::{Live, Reason, Waiter, walk::Walk};
 use crate::model::{Budget, Class, Pace, Ticket};
@@ -36,18 +39,21 @@ impl Walk<'_> {
             threads: offered,
             kept: 0,
         };
-        let free = self.room.free_threads();
-        let Some(pace) = flexible(&w.ticket).filter(|pace| pace.leaves_idle(offered)) else {
+        // Whether it leaves threads idle is a matter of the whole machine, the same at every place
+        // of the walk, so each suite that waits with it reaches the same part.
+        let whole = self.room.budget_threads().min(w.ticket.ask.threads_max);
+        let Some(pace) = flexible(&w.ticket).filter(|pace| pace.leaves_idle(whole)) else {
             return all;
         };
+        let threads = self.room.unleased_threads();
+        let floor = self.floor(&w.ticket).max(1);
         let least = w.ticket.ask.threads_min;
         let mut ahead = self.clone();
         ahead.start(w, least, self.room.settled(&w.ticket));
-        let most = pace.runs_to_fill(free) as usize;
         let mut widest = vec![offered];
-        let mut kept = 0_u64;
+        let mut memories = Vec::new();
         for (other, budget) in behind {
-            if widest.len() >= most {
+            if widest.len() >= (threads / floor).max(1) as usize {
                 break;
             }
             let ask = &other.ticket.ask;
@@ -57,11 +63,16 @@ impl Walk<'_> {
             }
             let memory = ahead.room.settled(&other.ticket);
             ahead.start(other, ask.threads_min, memory);
-            kept = kept.saturating_add(memory);
+            memories.push(memory);
             widest.push(ask.threads_max);
         }
+        widest.truncate(sharers(pace, threads, widest.len()));
+        let kept = memories
+            .iter()
+            .take(widest.len() - 1)
+            .fold(0_u64, |all, m| all.saturating_add(*m));
         Width {
-            threads: first_part(free, &widest).clamp(least, offered),
+            threads: first_part(threads, &widest).clamp(least, offered),
             kept,
         }
     }
@@ -107,6 +118,19 @@ impl Walk<'_> {
 fn left_of(usual: u64, age: u64) -> Option<u64> {
     let late = || (age < usual.saturating_mul(2)).then_some(usual / 4);
     usual.checked_sub(age).or_else(late)
+}
+
+/// How many of `waiting` suites at `pace` share `threads` at once, each on an even part: the count
+/// that ends them all soonest, taken in turns, and the fewest of equal counts, because then the
+/// first of them ends sooner.
+fn sharers(pace: Pace, threads: u32, waiting: usize) -> usize {
+    (1..=waiting.max(1))
+        .min_by_key(|&at_once| {
+            let turns = waiting.div_ceil(at_once) as u64;
+            let part = threads / u32::try_from(at_once).unwrap_or(u32::MAX);
+            turns.saturating_mul(pace.wall_at(part))
+        })
+        .unwrap_or(1)
 }
 
 /// The first one's part when `free` threads go round one at a time, each taking no more than its

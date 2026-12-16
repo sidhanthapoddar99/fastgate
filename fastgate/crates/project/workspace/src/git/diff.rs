@@ -127,26 +127,36 @@ impl Hidden {
     }
 }
 
+/// The command whose records the two checks below read.
+const LISTED: &str = "git ls-files -z -v -s";
+
+/// The tag and path of one record of [`LISTED`]: `<tag> <mode> <blob> <stage>\t<path>`.
+fn entry(record: &[u8]) -> Result<(u8, &[u8])> {
+    let [tag, b' ', ..] = record else {
+        return Err(malformed(LISTED));
+    };
+    let tab = record.iter().position(|&byte| byte == b'\t');
+    let path = tab.and_then(|at| record.get(at + 1..));
+    match path {
+        Some(path) if !path.is_empty() && tag.is_ascii_alphabetic() => Ok((*tag, path)),
+        _ => Err(malformed(LISTED)),
+    }
+}
+
 /// `ls-files -v` marks each nonzero stage M, each skip-worktree entry S and assume-unchanged
 /// entries with lowercase tags. Unmerged entries are an error; the first entry whose flag can hide
 /// an edit is returned.
 pub(super) fn require_complete_index(bytes: &[u8]) -> Result<Option<Hidden>> {
-    let command = "git ls-files -v -z";
     let mut conflicts = BTreeSet::new();
     let mut masked = None;
-    for record in records(bytes, command)? {
-        let [tag, b' ', path @ ..] = record else {
-            return Err(malformed(command));
-        };
-        if path.is_empty() || !tag.is_ascii_alphabetic() {
-            return Err(malformed(command));
-        }
+    for record in records(bytes, LISTED)? {
+        let (tag, path) = entry(record)?;
         match tag {
             b'M' | b'm' => {
                 conflicts.insert(path);
             }
-            _ if *tag == b'S' || tag.is_ascii_lowercase() => {
-                masked.get_or_insert((*tag, path));
+            _ if tag == b'S' || tag.is_ascii_lowercase() => {
+                masked.get_or_insert((tag, path));
             }
             _ => {}
         }
@@ -161,13 +171,8 @@ pub(super) fn require_complete_index(bytes: &[u8]) -> Result<Option<Hidden>> {
 
 /// File names in an index which has already passed the complete-index check.
 pub(super) fn tracked_paths(bytes: &[u8]) -> Result<Vec<String>> {
-    records(bytes, "git ls-files -v -z")?
-        .map(|entry| {
-            entry
-                .get(2..)
-                .ok_or_else(|| malformed("git ls-files -v -z"))
-                .and_then(path_string)
-        })
+    records(bytes, LISTED)?
+        .map(|record| entry(record).and_then(|(_, path)| path_string(path)))
         .collect()
 }
 

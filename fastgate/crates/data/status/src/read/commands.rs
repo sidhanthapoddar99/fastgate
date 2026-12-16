@@ -4,6 +4,7 @@ use crate::doc::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
     Commands, Cpu, FailureCause, Part, ReusedPass, TargetCost, TargetDay, TargetPhases, Writes,
 };
+use crate::outcome;
 use fastgate_analytics::Reader;
 use fastgate_analytics::commands::{self as kept, KEEP_DAYS, Measured};
 use fastgate_base::time::millis;
@@ -114,10 +115,10 @@ fn run(c: &kept::Command) -> CommandRun {
 
 fn result(exit: u8) -> &'static str {
     match exit {
-        0 => "passed",
-        1 => "failed",
-        130 => "interrupted",
-        _ => "not_run",
+        0 => outcome::PASSED,
+        1 => outcome::FAILED,
+        130 => outcome::INTERRUPTED,
+        _ => outcome::NOT_RUN,
     }
 }
 
@@ -207,7 +208,7 @@ fn cause(seen: &kept::Seen) -> FailureCause {
         target: seen.cause.target.clone(),
         location: seen.cause.location.clone(),
         cause: seen.cause.lines.clone(),
-        now: state(&places, seen.status == "not_run"),
+        now: state(&places, seen.status == outcome::NOT_RUN),
         first_ms: seen.first_ms,
         first_commit: seen.first_commit.clone(),
         last_ms: seen.last_ms,
@@ -254,17 +255,17 @@ fn days(wholes: &[kept::WholeRow]) -> Vec<CommandDay> {
                 parts_unknown: 0,
             });
         match result(row.exit) {
-            "passed" => day.passed += 1,
-            "failed" => day.failed += 1,
-            "interrupted" => day.interrupted += 1,
+            outcome::PASSED => day.passed += 1,
+            outcome::FAILED => day.failed += 1,
+            outcome::INTERRUPTED => day.interrupted += 1,
             _ => day.not_run += 1,
         }
-        if matches!(result(row.exit), "passed" | "failed") {
+        if matches!(result(row.exit), outcome::PASSED | outcome::FAILED) {
             day.whole_ms.push(millis(row.whole));
         }
         match &row.parts {
             // The time of a stopped run says nothing of how a run goes.
-            _ if result(row.exit) == "interrupted" => {}
+            _ if result(row.exit) == outcome::INTERRUPTED => {}
             Some(parts) => add(&mut day.parts, whole_parts(parts, row.whole)),
             None => day.parts_unknown += 1,
         }

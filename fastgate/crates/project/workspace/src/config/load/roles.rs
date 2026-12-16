@@ -10,7 +10,13 @@ use crate::config::keys::project::PROJECT_KEYS;
 use crate::config::tree::Node;
 use fastgate_diag::{Diagnostic, codes};
 
-const GLOBAL_ONLY_SECTIONS: &[&str] = &["ram", "reserve", "retention", "db"];
+const GLOBAL_ONLY_KEYS: &[&str] = &[
+    "ram",
+    "reserve",
+    "retention.max-trace-bytes",
+    "retention.clean-old-builds",
+    "db",
+];
 const MAIN_ONLY_GENERAL_KEYS: &[&str] = &["general.min-version", "general.id", "general.include"];
 
 /// The `[rust]` keys that decide which code is checked, so only the project's own files set them.
@@ -37,7 +43,7 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
             }
         }
         _ => {
-            for key in GLOBAL_ONLY_SECTIONS {
+            for key in GLOBAL_ONLY_KEYS {
                 refuse(key, "the global fastgate.toml");
             }
         }

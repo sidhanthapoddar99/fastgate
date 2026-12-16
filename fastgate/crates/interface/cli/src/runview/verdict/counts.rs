@@ -1,6 +1,7 @@
 //! Count selected targets from the settled report.
 
 use crate::runview::rows;
+use fastgate_run::TargetStatus;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -24,18 +25,18 @@ impl Counts {
             .collect();
         for name in rows(&doc["stopped"], "untouched_targets") {
             if let Some(name) = name.as_str() {
-                statuses.entry(name).or_insert("not_run");
+                statuses.entry(name).or_insert(TargetStatus::NotRun.name());
             }
         }
         counts.selected = statuses.len();
         let reused = rows(doc, "targets").filter(|row| crate::runview::reused::is(row));
         counts.reused = reused.count();
         for status in statuses.into_values() {
-            match status {
-                "passed" => counts.passed += 1,
-                "failed" => counts.failed += 1,
-                "no_tests" => counts.no_tests += 1,
-                _ => counts.not_run += 1,
+            match TargetStatus::named(status) {
+                Some(TargetStatus::Passed) => counts.passed += 1,
+                Some(TargetStatus::Failed) => counts.failed += 1,
+                Some(TargetStatus::NoTests) => counts.no_tests += 1,
+                Some(TargetStatus::NotRun) | None => counts.not_run += 1,
             }
         }
         counts

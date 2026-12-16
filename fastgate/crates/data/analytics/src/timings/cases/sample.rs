@@ -59,7 +59,7 @@ fn packed(
     run: &str,
     target: &str,
 ) -> fastgate_diag::Result<Option<(i64, Vec<u8>)>> {
-    if reader.schema()?.written < CASE_SETS_SCHEMA {
+    if reader.schema().written < CASE_SETS_SCHEMA {
         return Ok(None);
     }
     let read = || {
@@ -89,7 +89,7 @@ fn older(
         )
     };
     let mut source = from("case_run", "case_id");
-    if reader.schema()?.written >= CASE_KEYS_SCHEMA {
+    if reader.schema().written >= CASE_KEYS_SCHEMA {
         source = format!("{} UNION ALL {source}", from("keyed_case_run", "case_key"));
     }
     let rows = query(
