@@ -6,6 +6,7 @@
 
 - A project now needs a `fastgate.toml`. Without one, every command except `init`, `help` and `version` stops with exit 2 and names `fastgate init`.
 - Each test target names one boundary: a named group of project paths, declared as `[boundary.<name>]` with `paths`, and named in the target as `boundary = "<name>"`. A 0.2 config has no boundaries, so 0.3.0 refuses it with FG2047 and says what to add. `fastgate init` writes boundaries from the project's layout, and `fastgate help config-files` shows the shape.
+- A reads table (`.fastgate/reads.toml`) adds inputs to a target and no longer narrows its pass inside its boundary. In 0.2 an edit to a file that no test imports kept the pass of a Python or web target with a table; now an edit to any code file in the boundary runs its tests again. Split the boundary to keep such edits apart.
 
 What boundaries give you:
 
