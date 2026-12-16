@@ -45,7 +45,7 @@ impl Account {
         Sources {
             homes: self.homes(variable),
             user_home: Some(self.user.clone()),
-            queue: Some(self.user.join(".fastgate-queue")),
+            queue: Some(self.user.join(".fastgate/queue")),
             scratch: vec![
                 self.root.join("runtime/fastgate"),
                 self.root.join("tmp/fastgate-tools-1"),
@@ -79,7 +79,7 @@ fn the_default_home_goes_whole_with_the_queue_and_scratch_and_the_program_last()
     let a = Account::new();
     let home = open_home(&a.user.join(".fastgate"));
     std::fs::write(home.root().join("cache/record"), vec![7u8; 9000]).expect("record");
-    std::fs::create_dir(a.user.join(".fastgate-queue")).expect("queue");
+    std::fs::create_dir_all(a.user.join(".fastgate/queue/v5")).expect("queue");
     std::fs::create_dir_all(a.root.join("runtime/fastgate/scratch")).expect("scratch");
 
     let plan = Plan::find(&a.sources(None), false).expect("plan");
@@ -88,11 +88,11 @@ fn the_default_home_goes_whole_with_the_queue_and_scratch_and_the_program_last()
         kinds(&plan),
         [
             (Kind::Home, home.root().to_path_buf()),
-            (Kind::Queue, a.user.join(".fastgate-queue")),
             (Kind::Scratch, a.root.join("runtime/fastgate")),
             (Kind::Program, a.program.clone()),
         ],
-        "a folder that is not there is not listed"
+        "the queue goes with the default home that holds it, listed once; a folder that is not \
+         there is not listed"
     );
     assert!(plan.items[0].bytes.is_some_and(|b| b >= 9000), "{plan:?}");
     assert!(plan.left.is_empty(), "{:?}", plan.left);
@@ -125,6 +125,25 @@ fn fastgate_home_elsewhere_adds_the_default_home_and_skips_a_folder_without_vers
     let homes: Vec<_> = plan.items.iter().filter(|i| i.kind == Kind::Home).collect();
     assert_eq!(homes.len(), 2, "{plan:?}");
     assert_eq!(homes[1].path, both.root());
+}
+
+#[test]
+fn a_default_folder_that_holds_only_the_queue_goes_as_the_queue() {
+    let a = Account::new();
+    let elsewhere = open_home(&a.root.join("elsewhere"));
+    std::fs::create_dir_all(a.user.join(".fastgate/queue/v5")).expect("queue");
+
+    let plan = Plan::find(&a.sources(Some(&a.root.join("elsewhere"))), false).expect("plan");
+
+    assert_eq!(
+        kinds(&plan)[..2],
+        [
+            (Kind::Home, elsewhere.root().to_path_buf()),
+            (Kind::Queue, a.user.join(".fastgate")),
+        ],
+        "{plan:?}"
+    );
+    assert!(plan.left.is_empty(), "{:?}", plan.left);
 }
 
 #[test]

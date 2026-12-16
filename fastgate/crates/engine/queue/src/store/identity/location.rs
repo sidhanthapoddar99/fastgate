@@ -47,7 +47,7 @@ fn choose_path(
         let home = account_home()?;
         check_dir(&home)?;
         prove_local(&home)?;
-        return Ok(home.join(".fastgate-queue"));
+        return account_queue(&home.join(ACCOUNT_FOLDER));
     };
     let runtime = PathBuf::from(runtime);
     if !runtime.is_absolute() {
@@ -61,6 +61,32 @@ fn choose_path(
         Err(e) => return Err(io(&base, "read", &e)),
     }
     Ok(base.join("queue"))
+}
+
+/// The folder under the account's home that holds the queue: fastgate's default home, whatever
+/// home a run uses, so runs with different homes still share one queue.
+const ACCOUNT_FOLDER: &str = ".fastgate";
+
+/// `queue/` in `folder`. The folder may be missing, and is then made when the queue is opened. It
+/// may be a link, as fastgate's home may be, to a real folder of this user on a local disk; the
+/// queue is then named by the folder the link resolves to, so every write lands where it was
+/// checked.
+fn account_queue(folder: &Path) -> Result<PathBuf> {
+    match std::fs::canonicalize(folder) {
+        Ok(real) => {
+            check_dir(&real)?;
+            prove_local(&real)?;
+            Ok(real.join("queue"))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            match folder.symlink_metadata() {
+                // A link whose target is missing is not a folder to make.
+                Ok(_) => Err(io(folder, "read", &e)),
+                Err(_) => Ok(folder.join("queue")),
+            }
+        }
+        Err(e) => Err(io(folder, "read", &e)),
+    }
 }
 
 #[cfg(feature = "test-queue")]
@@ -104,7 +130,7 @@ mod tests {
         let account = tempfile::tempdir().expect("password database home");
         let home = tempfile::tempdir().expect("selected fastgate home");
         let runtime = tempfile::tempdir().expect("fixture runtime");
-        let expected = account.path().join(".fastgate-queue");
+        let expected = account.path().join(".fastgate").join("queue");
         for switch in ["1".into(), runtime.path().as_os_str().to_owned()] {
             let variables = |name: &str| match name {
                 fastgate_base::env::PRIVATE_QUEUE_ENV => Some(switch.clone()),
@@ -130,5 +156,27 @@ mod tests {
             !expected.exists(),
             "resolving the path leaves the real ledger untouched"
         );
+    }
+
+    #[test]
+    fn the_account_queue_sits_in_the_default_home_folder_or_where_its_link_leads() {
+        let account = tempfile::tempdir().expect("password database home");
+        let account = std::fs::canonicalize(account.path()).expect("real");
+        let home = || Ok(account.clone());
+        assert_eq!(
+            choose_path(None, home).unwrap(),
+            account.join(".fastgate/queue"),
+            "a missing folder is named, not made"
+        );
+        assert!(!account.join(".fastgate").exists());
+
+        let moved = account.join("moved-home");
+        std::fs::create_dir(&moved).expect("moved home");
+        fastgate_base::fs::link::symlink(&moved, &account.join(".fastgate")).expect("link");
+        assert_eq!(choose_path(None, home).unwrap(), moved.join("queue"));
+
+        std::fs::remove_dir(&moved).expect("dangle the link");
+        let error = choose_path(None, home).expect_err("a link to nothing");
+        assert_eq!(error.code.id, code::QUEUE_IO.id, "{error:?}");
     }
 }

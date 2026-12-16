@@ -74,8 +74,14 @@ pub(crate) struct TempRun {
 }
 
 impl TempRun {
-    pub(crate) fn root() -> io::Result<PathBuf> {
-        open_root(true).map(|(path, _)| path)
+    /// The folder for the run folders of the queue whose identity is `queue`, made when missing.
+    /// Every queue of the account has its own, because two queues number their runs separately:
+    /// in one shared folder, a sweep by one could remove a folder the other still uses.
+    pub(crate) fn root(queue: &str) -> io::Result<PathBuf> {
+        let (base, parent) = open_root(true)?;
+        let name = queue_folder(queue)?;
+        queue_root(&parent, &name)?;
+        Ok(base.join(name))
     }
 
     pub(crate) fn start(
@@ -192,6 +198,26 @@ fn open_root(create: bool) -> io::Result<(PathBuf, OwnedFd)> {
     let root = tree::subdir(&parent, OsStr::new(&name))?;
     check_private(&root)?;
     Ok((base.join(name), root))
+}
+
+const QUEUE_PREFIX: &str = "queue-";
+
+/// The name of a queue's folder under the account's RAM folder.
+fn queue_folder(queue: &str) -> io::Result<String> {
+    fastgate_base::RunId::new(queue)
+        .map_err(|_| io::Error::other("the queue's identity is not a plain name"))?;
+    Ok(format!("{QUEUE_PREFIX}{queue}"))
+}
+
+/// The queue's folder `name` in the account's RAM folder `parent`, made when missing, private.
+fn queue_root(parent: &OwnedFd, name: &str) -> io::Result<OwnedFd> {
+    match fs::mkdirat(parent, name, Mode::RWXU) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let root = tree::subdir(parent, OsStr::new(name))?;
+    check_private(&root)?;
+    Ok(root)
 }
 
 /// The folder that holds this account's run folders, there or not. A test build names one only

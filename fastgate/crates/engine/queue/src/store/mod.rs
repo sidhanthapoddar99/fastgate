@@ -1,5 +1,7 @@
 //! The queue's files. There is one queue per user, whatever home a run uses, so its live state is
-//! under the account's password-database home, in `.fastgate-queue/`:
+//! under the account's password-database home, in `.fastgate/queue/`. That is fastgate's default
+//! home, so with the default home the queue's live state sits beside what its runs leave there
+//! (`v1/`), in the same `queue/` folder:
 //!
 //! ```text
 //! admit.lock             one admission at a time
@@ -90,18 +92,21 @@ pub struct Store {
     pinned: Vec<FileId>,
     /// The same for the kept folder, when the queue made it; `None` for a queue opened to read.
     kept_pin: Option<FileId>,
+    /// The account's own queue, which every run of this user shares, and not one a test made in a
+    /// folder of its own.
+    account: bool,
 }
 
 impl Store {
     /// The user's queue, keeping what its runs leave in `home`, its folders created.
     pub fn open(home: &Home) -> fastgate_diag::Result<Self> {
         let live = queue_path()?;
-        if private_runtime().is_some()
-            && let Some(parent) = live.parent()
-        {
+        if let Some(parent) = live.parent() {
             make_dir(parent)?;
         }
-        Self::split(&live, &home.path(Area::Queue))
+        let mut store = Self::split(&live, &home.path(Area::Queue))?;
+        store.account = private_runtime().is_none();
+        Ok(store)
     }
 
     /// A test build selected an isolated queue explicitly.
@@ -114,7 +119,8 @@ impl Store {
     /// must be a real folder of this user.
     pub fn existing(kept: &Path) -> fastgate_diag::Result<Option<Self>> {
         let queue = queue_path()?;
-        Self::existing_at(&queue, kept)
+        let account = private_runtime().is_none();
+        Ok(Self::existing_at(&queue, kept)?.map(|store| Self { account, ..store }))
     }
 
     /// Where this user's live queue is, there or not. Nothing is read in it or created.
@@ -143,6 +149,7 @@ impl Store {
             kept_pin: None,
             root,
             kept: kept.join(KEPT_GENERATION),
+            account: false,
         }))
     }
 
@@ -158,6 +165,7 @@ impl Store {
         prove_local(queue)?;
         layout(root)?;
         let (id, pinned) = identify(root)?;
+        let account = private_runtime().is_none() && queue_path().is_ok_and(|q| q == queue);
         Ok(Self {
             id,
             lock: queue.join(LOCK),
@@ -165,6 +173,7 @@ impl Store {
             root: root.to_path_buf(),
             kept: root.to_path_buf(),
             kept_pin: None,
+            account,
         })
     }
 
@@ -196,6 +205,7 @@ impl Store {
             kept_pin: Some(identity(&kept)?),
             root,
             kept,
+            account: false,
         })
     }
 
@@ -229,6 +239,12 @@ impl Store {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Whether this is the account's own queue, shared by every run of this user, rather than one
+    /// a test made in a folder of its own.
+    pub(crate) fn is_account_queue(&self) -> bool {
+        self.account
     }
 
     pub(crate) fn root_id(&self) -> &str {
