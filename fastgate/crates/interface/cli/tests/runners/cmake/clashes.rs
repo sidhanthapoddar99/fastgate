@@ -311,7 +311,10 @@ fn one_thread_is_the_projects_own_order() {
     let Some(project) = project(LISTS) else {
         return;
     };
-    project.write("fastgate.toml", &format!("{CONFIG}threads = 1\n"));
+    project.write(
+        "fastgate.toml",
+        &crate::common::bounded(format!("{CONFIG}threads = 1\n")),
+    );
     let run = project.run(&["c"]);
     passes(&run);
     assert!(!run.0.to_string().contains("FG6016"), "{:#}", run.0);

@@ -195,6 +195,7 @@ fn load_pick(
     m: &ArgMatches,
     reference: &str,
     base: &mut Option<String>,
+    notices: Option<&mut Vec<Diagnostic>>,
 ) -> Result<(Loaded, Repo, pick::Pick), Failure> {
     let loaded = super::run::session_environment::load(m)?;
     let repo = Repo::open(&loaded.root)?;
@@ -203,6 +204,14 @@ fn load_pick(
     *base = Some(changed.base.clone());
     let target = m.get_one::<String>("target").map(String::as_str);
     let pick = pick::pick(kind, &loaded, &repo, &changed, &inventory, target)?;
+    if let Some(notices) = notices {
+        let names: Vec<_> = pick.units.iter().map(|unit| unit.name.clone()).collect();
+        notices.extend(crate::selection::boundaries::warnings(
+            &loaded,
+            &names,
+            Some(&inventory.tracked),
+        )?);
+    }
     Ok((loaded, repo, pick))
 }
 

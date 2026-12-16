@@ -60,7 +60,8 @@ impl Programs {
     pub(super) fn config(&self, base: &str, more: &str) {
         let ran = self.ran.display();
         let config = format!("{base}env = {{ RAN = '{ran}'{more} }}\n");
-        self.project.write("fastgate.toml", &config);
+        self.project
+            .write("fastgate.toml", &crate::common::bounded(config));
     }
 
     /// The tests that ran in a run of the target, which passes.

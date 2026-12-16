@@ -72,14 +72,14 @@ fn holding(exit: u8) -> Sample {
     );
     sample.write(
         "fastgate.toml",
-        &format!(
+        &crate::common::bounded(format!(
             r#"
 [target.work]
 runner = "command"
 timeout = "30s"
 command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" >> granted; exec python3 hold.py {exit}']
 "#
-        ),
+        )),
     );
     sample
 }
@@ -127,11 +127,11 @@ command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" > {own}.granted; n=0; unti
     };
     sample.write(
         "fastgate.toml",
-        &format!(
+        &crate::common::bounded(format!(
             "[share]\ncpu = \"4\"\nmemory = \"1200MiB\"\n{}{}",
             target("left", "right"),
             target("right", "left")
-        ),
+        )),
     );
     let runs = ["left", "right"].map(|name| {
         sample
@@ -178,7 +178,9 @@ fn rust_sample(in_build: bool) -> Sample {
     );
     sample.write(
         "fastgate.toml",
-        "[share]\nmemory = \"2048MiB\"\n[target.heavy]\nrunner = \"rust\"\n",
+        &crate::common::bounded(
+            "[share]\nmemory = \"2048MiB\"\n[target.heavy]\nrunner = \"rust\"\n",
+        ),
     );
     sample.write("asked", "600");
     sample

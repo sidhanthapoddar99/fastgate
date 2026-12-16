@@ -60,7 +60,7 @@ impl Project {
             .args(["home", "init"])
             .output();
         assert!(made.expect("run fastgate").status.success());
-        project.write("fastgate.toml", CONFIG);
+        project.write("fastgate.toml", &crate::common::bounded(CONFIG));
         for (name, text) in files {
             project.write(name, text);
         }

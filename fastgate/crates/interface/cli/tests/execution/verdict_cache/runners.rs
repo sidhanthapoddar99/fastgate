@@ -20,7 +20,7 @@ impl Project {
 
     fn configure(&self, config: &str) {
         let text = config.replace("DECLARED", "cache-inputs = 'declared'\nreads = ['note']");
-        self.0.write("fastgate.toml", &text);
+        self.0.configure(&text);
     }
 
     fn run(&self, exit: i32) -> Value {
@@ -51,11 +51,11 @@ const STEP: &str = "needs = ['s']\n[step.s]\ncommand = ['sh', 'note', 's']\ninpu
 const PER_FILE: &str = "[target.t]\nrunner = 'command'\n\
     per-file = { files = ['files/*.txt'], command = ['sh', 'note', 't', '{file}'] }\nDECLARED\n";
 
-const PARTS: &str = "[target.t]\nrunner = 'parts'\nparts = ['a', 'b']\nneeds = ['s']\n\
+const PARTS: &str = "[boundary.scripts]\npaths = ['note', 'made.in']\n[target.t]\nboundary = 'scripts'\nrunner = 'parts'\nparts = ['a', 'b']\nneeds = ['s']\n\
     [step.s]\ncommand = ['sh', 'note', 's']\ninputs = ['made.in']\n\
-    [target.a]\nrunner = 'command'\nselection = 'opt-in'\ncommand = ['sh', 'note', 'a', 'files/a.txt']\n\
+    [target.a]\nboundary = 'scripts'\nrunner = 'command'\nselection = 'opt-in'\ncommand = ['sh', 'note', 'a', 'files/a.txt']\n\
     cache-inputs = 'declared'\nreads = ['note', 'files/a.txt']\n\
-    [target.b]\nrunner = 'command'\nselection = 'opt-in'\ncommand = ['sh', 'note', 'b', 'files/b.txt']\n\
+    [target.b]\nboundary = 'scripts'\nrunner = 'command'\nselection = 'opt-in'\ncommand = ['sh', 'note', 'b', 'files/b.txt']\n\
     cache-inputs = 'declared'\nreads = ['note', 'files/b.txt']\n";
 
 #[test]
@@ -189,11 +189,7 @@ fn parts_that_run_side_by_side_reuse_their_passes_too() {
         assert!(report["effective_width"].is_number(), "{report}");
     }
     let cache = &mixed["parts"][1]["cache"];
-    assert_eq!(
-        cache["changed"],
-        serde_json::json!(["declared inputs"]),
-        "{report}"
-    );
+    assert_eq!(cache["changed"], serde_json::json!(["files"]), "{report}");
 }
 
 #[test]

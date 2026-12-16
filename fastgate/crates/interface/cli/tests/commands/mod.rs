@@ -1,3 +1,4 @@
+mod boundaries;
 mod cache;
 mod cargo_graph;
 mod catalog;

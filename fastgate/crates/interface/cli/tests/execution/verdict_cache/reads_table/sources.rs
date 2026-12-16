@@ -1,5 +1,5 @@
-//! Where a package's sources, docs and builds come from. Whatever the reads of a target cannot be
-//! listed from, the table narrows nothing for it: even an edit that no test reads runs it.
+//! A Rust target counts its boundary alongside build inputs and explicit reads.
+//! Doctest macros with unknown paths prevent storing a pass.
 
 use super::{READS_DATA, TABLE, fails_with, kept, package, project_with, ran, run};
 use crate::common::Sample;
@@ -25,22 +25,22 @@ fn link(dir: &Path, path: &str, to: &str) {
     std::os::unix::fs::symlink(to, dir.join(path)).unwrap();
 }
 
-/// After it passed and kept its pass, an edit that no test reads runs the target.
-fn narrows_nothing(sample: &Sample) {
+/// Even a table that omits this boundary file cannot remove it from the key.
+fn counts_boundary_input(sample: &Sample) {
     ran(sample);
     kept(sample);
-    sample.write("docs/notes.md", "other notes\n");
+    sample.write("extra.txt", "an input\n");
     ran(sample);
 }
 
 /// A project whose target runs the doctests too, as a target without `lib` does, shaped by `shape`.
 fn doctested(shape: impl FnOnce(&Path)) -> Sample {
     project_with(Some(TABLE), |dir| {
-        write(
-            dir,
-            "fastgate.toml",
+        crate::common::write_project(
+            dir.join("fastgate.toml"),
             "[target.rust]\nrunner = 'rust'\nbudget = '30s'\n",
-        );
+        )
+        .unwrap();
         write(dir, "docs/example.txt", "ok\n");
         shape(dir);
     })
@@ -55,7 +55,7 @@ fn doctest(path: &str) -> String {
 
 #[cfg(unix)]
 #[test]
-fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_narrows_nothing() {
+fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_prevents_reuse() {
     let sample = project_with(Some(TABLE), |dir| {
         append(dir, ".gitignore", "/crates/a/gen/\n");
         fs::create_dir_all(dir.join("crates/a/gen")).unwrap();
@@ -63,12 +63,13 @@ fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_narrows_nothing() {
         let read = "assert!(std::path::Path::new(&format!(\"{root}/crates/a/gen/linked_docs/notes.md\")).exists());";
         package(dir, "a", "", &format!("{READS_DATA}\n    {read}"));
     });
-    narrows_nothing(&sample);
+    ran(&sample);
+    ran(&sample);
 }
 
 /// Package `a`'s docs are made of `docs/guide.md`, with no example, past `form`, the attribute's
-/// name. A target that runs doctests narrows nothing, so an edit nobody reads runs them too, and
-/// one that adds a failing example to the guide fails.
+/// name. Edits inside the boundary rerun the target, and adding a failing example to
+/// the guide must fail even though the default filter ignores Markdown.
 fn a_guide_counts_by_content(form: &str) {
     let sample = doctested(|dir| {
         write(dir, "docs/guide.md", "Plain words.\n");
@@ -78,7 +79,7 @@ fn a_guide_counts_by_content(form: &str) {
         );
         package(dir, "a", &top, "");
     });
-    narrows_nothing(&sample);
+    counts_boundary_input(&sample);
     sample.write("docs/guide.md", "```\nassert!(false);\n```\n");
     let (exit, report, _) = run(&sample);
     assert_eq!(exit, 1, "the guide's doctest runs: {report}");
@@ -112,7 +113,7 @@ fn a_library_reached_through_a_link_reuses_until_the_input_changes() {
 }
 
 #[test]
-fn a_doc_macro_from_a_library_whose_own_doctests_do_not_run_narrows_nothing() {
+fn a_doc_macro_from_a_library_whose_own_doctests_do_not_run_keeps_boundary_inputs() {
     let sample = doctested(|dir| {
         let made = "#[macro_export]\nmacro_rules! doc_fn { ($d:expr) => { #[doc = $d] pub fn made() {} }; }";
         package(dir, "d", made, "");
@@ -135,7 +136,7 @@ fn a_doc_macro_from_a_library_whose_own_doctests_do_not_run_narrows_nothing() {
              [[package]]\nname = 'b'\nversion = '0.1.0'\n\n[[package]]\nname = 'd'\nversion = '0.1.0'\n",
         );
     });
-    narrows_nothing(&sample);
+    counts_boundary_input(&sample);
 }
 
 /// A tracked file stays covered even if the scanner cannot resolve its use.
@@ -321,11 +322,11 @@ fn an_ignored_file_in_a_rust_fence_is_keyed_by_content() {
 #[test]
 fn a_guide_that_git_ignores_counts_by_content_without_a_table() {
     let sample = project_with(None, |dir| {
-        write(
-            dir,
-            "fastgate.toml",
+        crate::common::write_project(
+            dir.join("fastgate.toml"),
             "[target.rust]\nrunner = 'rust'\nbudget = '30s'\n",
-        );
+        )
+        .unwrap();
         append(dir, ".gitignore", "/docs/guide.md\n");
         write(dir, "docs/guide.md", GUIDE);
         let top = "#![cfg_attr(doctest, doc = include_str!(\"../../../docs/guide.md\"))]";
@@ -375,17 +376,17 @@ fn with_path_package(dir: &Path) {
 }
 
 #[test]
-fn a_path_package_outside_the_workspace_with_a_build_script_needs_its_promise() {
+fn a_path_package_outside_the_workspace_keeps_boundary_inputs_with_or_without_a_promise() {
     let sample = project_with(Some(TABLE), with_path_package);
     ran(&sample);
     kept(&sample);
     sample.write("docs/version.txt", "2\n");
     ran(&sample);
-    // Its own entry promises what it reads outside its folder, so the target narrows again.
+    // The table entry does not remove a path the boundary explicitly includes.
     sample.write(".fastgate/reads.toml", &format!("{TABLE}\"m\" = []\n"));
     ran(&sample);
     sample.write("docs/version.txt", "3\n");
-    kept(&sample);
+    ran(&sample);
 }
 
 #[test]
@@ -443,14 +444,14 @@ fn an_included_source_outside_the_sources_reuses_until_the_input_changes() {
 }
 
 #[test]
-fn a_doc_attribute_that_is_no_plain_string_narrows_nothing() {
+fn a_doc_attribute_that_is_no_plain_string_keeps_boundary_inputs() {
     let tops = [
         "#![cfg_attr(doc, doc = core::include_str!(\"../../../docs/example.txt\"))]",
         "macro_rules! documented { ($d:expr) => { #[doc = $d] pub fn made() {} }; }\ndocumented!(\"words\");",
     ];
     for top in tops {
         let sample = doctested(|dir| package(dir, "a", top, ""));
-        narrows_nothing(&sample);
+        counts_boundary_input(&sample);
     }
 }
 

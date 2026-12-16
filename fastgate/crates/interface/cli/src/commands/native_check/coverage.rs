@@ -5,7 +5,7 @@ use fastgate_diag::{Diagnostic, codes::lint};
 use fastgate_lint::tools::js;
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::select::Rung;
+use fastgate_workspace::select::{Fate, Rung, trace};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -20,7 +20,11 @@ pub(super) fn required(
 ) -> Result<Vec<String>, Failure> {
     let mut required = Vec::new();
     for path in present.iter().filter(|path| changed.contains(*path)) {
-        if needs_check(kind, loaded, path)? {
+        // A declared reader still counts when the owner ignores the file.
+        let source = trace(&loaded.compiled, path)?;
+        if (matches!(source.fate, Fate::Owned { .. }) || !source.readers.is_empty())
+            && needs_check(kind, loaded, path)?
+        {
             required.push(path.clone());
         }
     }

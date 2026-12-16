@@ -210,7 +210,9 @@ mod tests {
     use fastgate_workspace::config::{Find, LoadOptions};
 
     fn fixture() -> (tempfile::TempDir, Loaded, Queue) {
-        configured("[target.t]\nrunner = 'command'\ncommand = ['true']\n")
+        configured(
+            "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
+        )
     }
 
     fn configured(settings: &str) -> (tempfile::TempDir, Loaded, Queue) {

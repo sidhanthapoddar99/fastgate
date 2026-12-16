@@ -1,29 +1,25 @@
-Selection: which targets a change reaches
+How a change selects tests
 
-fastgate takes the paths a change touched since a base (committed, staged, unstaged and untracked),
-and picks the targets they reach. Two things select a target, and both apply to every path: the
-targets that read it, and the first [[rule]] that matches it.
+A boundary groups project paths. Each test target names one boundary. A shared path can belong
+to several boundaries. A boundary can also name other boundaries in its uses list.
 
-  1. A target whose `reads` match a path is selected directly, even when the path is ignored.
-  2. The path also takes the first [[rule]] that matches it, like a shell `case`. An `ignore` rule
-     says no owner reads the path.
-  3. An owner that is a group with `selects` selects those targets; any other owner is followed
-     along `reaches` until nothing new is added. `@default` means every default target.
-  4. A path no rule matches adds every default target, because fastgate cannot tell what reads it.
-     So does a path that was meant to select a target and selects none, because then the rules are
-     wrong. Each path is judged on its own, so another path in the change never hides it.
-  5. A target `covered-by` a selected target is not run twice; the plan records it as covered.
+A run with no names checks the default targets. Use --all to run every test target across every
+boundary, including opt-in targets. The root flag --all is shorthand for run --all.
 
-Example: `docs/api.md` changed. The target docs-lint reads `docs/**`, and the first rule that
-matches is `docs/** -> web`. docs-lint is selected by its reads, and web, with every target web
-reaches, by the rule. Had that rule been `ignore`, only docs-lint would run.
+A run with names takes the union of the named targets and the tests in each named boundary.
+Repeated names run once. Adding --changed REF limits that selection to what changed since
+the merge base with REF, including staged, unstaged and untracked paths.
 
-Every selected target carries its reasons: the path, the rule and its line, and each `reaches` step.
-If paths changed and all were ignored, nothing runs and that is a pass. If no path changed, nothing
-was checked, and a run exits 3.
+  1. A target's reads can select it even for an ignored path.
+  2. Each boundary that counts the edited path selects its tests. A shared file selects all
+     matching boundaries, plus users of those boundaries through direct and indirect uses.
+  3. Adding a README or changing a file outside every boundary ordinarily selects nothing.
+     A boundary's include can bring a default-ignored file back into scope.
+  4. A selected covering target can do the work of a target that names it in covered-by.
 
-`fastgate plan --explain docs/api.md` shows the rule one path takes, the rules it also matches and
-the targets that read it.
+If every change is ignored, the run does no work and exits 0. If nothing changed, the run
+exits 3. Ask for a plan to see the reasons before running tests.
 
-Related:
-  fastgate help config-files    where the rules and targets are written
+  fastgate plan --changed main
+  fastgate plan --explain docs/api.md
+  fastgate help config-files    how to declare boundaries and choose warnings

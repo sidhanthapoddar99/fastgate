@@ -209,7 +209,7 @@ fn bins_exist() {
     )
     .unwrap();
     fs::write(app.join("benches/my-bench.rs"), "fn main() {}\n").unwrap();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.app]\nrunner = 'rust'\npackages = ['my-app']\nbudget = '60s'\n",
     )
@@ -277,7 +277,7 @@ fn outside_include_folder_swapped_during_build_is_not_recorded() {
         ),
     )
     .unwrap();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\n",
     )
@@ -311,7 +311,7 @@ fn package_src_folder_swapped_away_and_back_during_build_is_not_recorded() {
         ),
     ];
     write_workspace(root, &crates);
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\n",
     )
@@ -399,7 +399,7 @@ fn symlinked_crate_including_parent_path_resolves_through_os_not_lexical_clean()
     )
     .unwrap();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\n",
     )
@@ -431,7 +431,7 @@ fn doc_only_target_catches_restored_mtime_edit_in_dependency() {
         ),
     ];
     write_workspace(root, &crates);
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.d]\nrunner = 'rust'\npackages = ['d']\ndoc = true\nbudget = '60s'\ncache-inputs = 'declared'\n",
     )

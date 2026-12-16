@@ -17,7 +17,7 @@ const WAITS: &str = "[target.t]\nrunner = \"command\"\n\
 /// A sample whose newest report is green.
 fn green() -> (Sample, Value) {
     let sample = Sample::new();
-    sample.write("fastgate.toml", GREEN);
+    sample.write("fastgate.toml", &crate::common::bounded(GREEN));
     let (run, out) = sample.json(&["run", "t"]);
     assert_eq!(code(&out), 0, "{run:#}");
     let (last, out) = sample.json(&["last"]);
@@ -49,7 +49,7 @@ fn last_names_a_newer_run_or_gate_that_still_runs_or_was_killed() {
     }
     for args in [&["run", "t", "--headless"][..], &["gate", "--all"]] {
         let (sample, older) = green();
-        sample.write("fastgate.toml", WAITS);
+        sample.write("fastgate.toml", &crate::common::bounded(WAITS));
         let mut child = sample
             .command()
             .args(args)
@@ -83,7 +83,7 @@ fn last_names_a_newer_run_or_gate_that_still_runs_or_was_killed() {
         assert!(doc["exit_code"].is_null(), "{doc}");
 
         // The next run that keeps its report is the newest again.
-        sample.write("fastgate.toml", GREEN);
+        sample.write("fastgate.toml", &crate::common::bounded(GREEN));
         let (last, out) = {
             let out = sample.run_env(args, &[LIGHT_JOBS]);
             assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
@@ -121,14 +121,14 @@ fn last_names_a_newer_run_that_ended_before_its_log_opened() {
 fn a_run_that_keeps_no_log_is_named_and_an_interrupted_one_shows_its_report() {
     let (sample, older) = green();
     let silent = format!("{GREEN}\n[log]\nenabled = false\n");
-    sample.write("fastgate.toml", &silent);
+    sample.write("fastgate.toml", &crate::common::bounded(silent));
     let out = sample.run(&["run", "t", "--no-cache"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     let (text, doc) = newer(&sample, &older);
     assert!(text.contains("ended with exit 0"), "{text}");
     assert_eq!(doc["exit_code"], 0, "{doc}");
 
-    sample.write("fastgate.toml", WAITS);
+    sample.write("fastgate.toml", &crate::common::bounded(WAITS));
     let ready = sample.dir.path().join(".git/ready");
     let out = interrupt_when_ready(sample.command().args(["run", "t", "--json"]), &ready);
     assert_eq!(code(&out), 130, "{}", stdout(&out));

@@ -87,7 +87,7 @@ impl Observation {
         has_jobs: bool,
     ) -> Result<(), Failure> {
         let kind = pick.kind;
-        let (current_config, repo, current) = super::load_pick(kind, m, reference, &mut None)
+        let (current_config, repo, current) = super::load_pick(kind, m, reference, &mut None, None)
             .map_err(|_| {
                 drift(format!(
                     "the {} plan could not be verified after checking",

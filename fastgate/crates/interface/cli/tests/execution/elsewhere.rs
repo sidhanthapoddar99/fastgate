@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const CONFIG: &str = r#"
+[boundary.lane-note]
+paths = ["note.txt"]
 [target.note]
 runner = "command"
 command = ["sh", "-c", "grep -q good note.txt"]
-owns = ["note.txt"]
+boundary = 'lane-note'
 "#;
 
 /// A repository in a folder with a space in its name, its worktree on the branch `feature`, and an
@@ -32,7 +34,7 @@ impl Places {
         let away = top.join("away");
         fs::create_dir_all(repo.join("deep/er")).expect("folders");
         fs::create_dir(&away).expect("a folder");
-        fs::write(repo.join("fastgate.toml"), CONFIG).expect("a config");
+        crate::common::write_project(repo.join("fastgate.toml"), CONFIG).expect("a config");
         fs::write(repo.join("note.txt"), "good\n").expect("a file");
         fs::write(repo.join("deep/er/file"), "\n").expect("a file");
         git(&repo, &["init", "-q", "-b", "main"]);

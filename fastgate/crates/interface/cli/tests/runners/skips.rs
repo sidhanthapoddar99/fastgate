@@ -23,7 +23,7 @@ fn entry(case: &str, until: &str) -> String {
 /// Three cases, of which `specs/b.txt` fails.
 fn files(skip: &str) -> Sample {
     let sample = Sample::in_target_dir();
-    sample.write("fastgate.toml", CONFIG);
+    sample.write("fastgate.toml", &crate::common::bounded(CONFIG));
     sample.write("run.sh", SCRIPT);
     for (name, text) in [("a", "pass"), ("b", "fail"), ("bb", "pass")] {
         sample.write(&format!("specs/{name}.txt"), text);
@@ -161,7 +161,7 @@ fn a_part_names_its_skipped_case_as_the_whole_target_does() {
     let all = format!(
         "{CONFIG}selection = 'opt-in'\n[target.all]\nrunner = 'parts'\nparts = ['files']\n"
     );
-    sample.write("fastgate.toml", &all);
+    sample.write("fastgate.toml", &crate::common::bounded(all));
     for reused in [false, true] {
         let (doc, exit, _) = run(&sample, &["--cache", "all"]);
         assert_eq!(exit, 0, "{doc:#}");
@@ -183,7 +183,10 @@ fn rust_leaves_out_the_test_by_its_whole_name() {
     let root = sample.dir.path();
     let config = fs::read_to_string(root.join("fastgate.toml")).expect("config");
     let skip = entry("fork-fixture a::slow", "2999-01-01");
-    sample.write("fastgate.toml", &format!("{skip}{config}"));
+    sample.write(
+        "fastgate.toml",
+        &crate::common::bounded(format!("{skip}{config}")),
+    );
     let (doc, exit, _) = run(&sample, &[]);
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc:#}");

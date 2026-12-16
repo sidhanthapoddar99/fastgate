@@ -94,13 +94,17 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
         || format!("{name}: no explanation was recorded for this target in this checkout\n"),
         |target| describe(name, target),
     );
+    let mut warnings = loaded.warnings.clone();
+    if target.as_ref().is_some_and(|target| target.cache.is_some()) {
+        warnings.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
+    }
     Ok(Outcome::new()
         .text(text)
         .field("target", name)
         .field("source", source)
         .field("run_id", run)
         .field("explanation", target)
-        .diagnostics(loaded.warnings))
+        .diagnostics(warnings))
 }
 
 fn latest_cache(

@@ -47,7 +47,7 @@ fn a_package_that_is_not_there_is_named_by_cargo() {
     let sample = project("#[test]\nfn t() {}\n");
     let config = sample.dir.path().join("fastgate.toml");
     let text = fs::read_to_string(&config).unwrap();
-    fs::write(
+    crate::common::write_project(
         &config,
         text.replace("lib = true", "packages = ['fork-fixtur']"),
     )
@@ -86,7 +86,7 @@ fn a_place_in_a_nested_workspace_starts_at_the_projects_root() {
         fs::rename(root.join(name), root.join("core").join(name)).unwrap();
     }
     let config = "[target.rust]\nrunner = 'rust'\nlib = true\nmanifest = 'core/Cargo.toml'\n";
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let (code, text) = plain(&sample);
     assert_eq!(code, 1, "{text}");
     assert!(text.contains("\nnext: fix core/src/lib.rs:3:5\n"), "{text}");
@@ -110,7 +110,7 @@ fn a_place_in_a_nested_workspace_starts_at_the_projects_root() {
     let members = "[workspace]\nmembers = ['member']\nresolver = '3'\n";
     fs::write(root.join("core/Cargo.toml"), members).unwrap();
     let config = config.replace("core/Cargo", "core/member/Cargo");
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let (code, text) = plain(&sample);
     assert_eq!(code, 1, "{text}");
     let place = "\nnext: fix core/member/src/lib.rs:1:17\n";

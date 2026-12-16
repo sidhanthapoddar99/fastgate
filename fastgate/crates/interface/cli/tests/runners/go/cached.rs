@@ -3,7 +3,6 @@
 use super::{CONFIG, project, run};
 use crate::common::{Sample, code, write};
 use serde_json::{Value, json};
-use std::fs;
 
 /// A package no other test has, so no other test saves its result first.
 fn named(name: &str, body: &str) -> Sample {
@@ -26,7 +25,8 @@ fn an_unchanged_package_is_not_run_again_at_any_width() {
     assert_eq!(passes(&sample, &[]), Value::Null);
     assert_eq!(passes(&sample, &[]), one);
     let narrow = CONFIG.replace("threads = 2", "threads = 1");
-    fs::write(sample.dir.path().join("fastgate.toml"), narrow).expect("another width");
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), narrow)
+        .expect("another width");
     assert_eq!(passes(&sample, &[]), one);
     // Its time is of the first run, and the history holds it once.
     let (times, out) = sample.json(&["times", "go"]);
@@ -70,7 +70,8 @@ fn a_saved_time_over_the_budget_is_measured_again() {
     assert_eq!(passes(&sample, &[]), Value::Null);
     assert_ne!(passes(&sample, &[]), Value::Null);
     let tight = CONFIG.replace("threads = 2", "threads = 2\nbudget = '30ms'");
-    fs::write(sample.dir.path().join("fastgate.toml"), tight).expect("a lower budget");
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), tight)
+        .expect("a lower budget");
     let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
     assert_ne!(exit, 0, "{doc}");
     assert!(doc["targets"][0]["cached_by_go"].is_null(), "{doc}");

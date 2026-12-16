@@ -19,9 +19,15 @@ fn jobs_left(steps: &str, one: &str, two: &str, left: &[&str]) -> Result<usize, 
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("fastgate.toml");
     let target = |name, needs| {
-        format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\nneeds = [{needs}]\n")
+        format!(
+            "[target.{name}]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\nneeds = [{needs}]\n"
+        )
     };
-    let text = target("one", one) + &target("two", two) + &target("three", "") + steps;
+    let text = "[boundary.fixture]\npaths = ['**']\n".to_owned()
+        + &target("one", one)
+        + &target("two", two)
+        + &target("three", "")
+        + steps;
     std::fs::write(&file, text).unwrap();
     let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("a valid config");
     let named = |names: &[&str]| {

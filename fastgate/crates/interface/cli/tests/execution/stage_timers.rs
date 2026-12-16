@@ -36,13 +36,14 @@ impl Fixture {
         let mut config = String::new();
         for name in NAMES {
             config.push_str(&format!(
-                "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
+                "[boundary.lane-{name}]\npaths = ['{name}/**', 'Cargo.toml', 'Cargo.lock']\n\
+                 [target.{name}]\nboundary = 'lane-{name}'\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
                  budget = '30s'\ncache-inputs = 'declared'\n"
             ));
             let source = format!("#[test]\nfn ok_{name}() {{ assert_eq!(2 + 2, 4); }}\n");
             write_crate(root, name, "", &source);
         }
-        fs::write(root.join("fastgate.toml"), config).unwrap();
+        crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
         fs::write(
             root.join("Cargo.toml"),
             "[workspace]\nresolver = '3'\nmembers = ['alpha', 'beta', 'gamma']\n",
@@ -344,7 +345,7 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
 fn command_target_emits_command_run_span() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.echo]\nrunner = 'command'\ncommand = ['true']\n",
     )

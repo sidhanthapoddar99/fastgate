@@ -45,7 +45,7 @@ fn workspace() -> Sample {
 fn workspace_with(mathlib: &str, files: &[(&str, &str)]) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), TARGETS).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), TARGETS).unwrap();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
     let uses_mathlib = "[dependencies]\nmathlib = { path = '../mathlib' }\n";
     let test = "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n";
@@ -103,6 +103,18 @@ fn settle_pass(project: &Sample) {
     assert_eq!(first, 0, "{report:#}");
     let (_, warm) = run_leaf(project);
     assert!(matched_pass(&warm), "first:\n{report:#}\nwarm:\n{warm:#}");
+}
+
+/// A package link can alias an omitted input. The stale-build guard still runs even
+/// when the verdict cache cannot answer.
+fn linked_runs_fresh(project: &Sample, link: &str) {
+    for _ in 0..2 {
+        let (exit, report) = run_leaf(project);
+        assert_eq!(exit, 0, "{report:#}");
+        assert!(!matched_pass(&report), "{report:#}");
+        let why = target(&report, "leaf")["cache"]["why"].as_str().unwrap();
+        assert!(why.contains(link), "{report:#}");
+    }
 }
 
 fn write_with_restored_mtime(path: &Path, new_contents: &str) {
@@ -309,7 +321,7 @@ fn one_hour_later(text: &str) -> String {
 fn uplifted_binary_restored_mtime_and_cp_r_target_are_caught() {
     let project = Sample::new();
     let root = project.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.app]\nrunner = 'rust'\npackages = ['app']\ntests = true\nbins = true\nbudget = '30s'\ncache-inputs = 'declared'\n",
     )

@@ -131,7 +131,12 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     let mut report = Report::new(&mode);
     let worker = ctx.run_worker.is_some();
     let result = match git_target::enter(args, worker) {
-        Ok(()) => supervisor::run(ctx, args, &mode, &mut report),
+        Ok(()) => {
+            if !worker {
+                crate::frame::project::require("gate", args)?;
+            }
+            supervisor::run(ctx, args, &mode, &mut report)
+        }
         Err(usage) if !worker && fastgate_diag::exit_code(&usage.0) == 2 => return Err(usage),
         Err(fault) => Err(fault),
     };

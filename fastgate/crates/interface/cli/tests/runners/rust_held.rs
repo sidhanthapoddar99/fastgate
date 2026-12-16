@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-const ALL: &str = "[target.all]\nrunner = 'rust'\nowns = ['**/*.rs', 'Cargo.toml']\n";
+const ALL: &str = "[boundary.lane-all]\npaths = ['**/*.rs', 'Cargo.toml']\n[target.all]\nrunner = 'rust'\nboundary = 'lane-all'\n";
 const APART: &str = "
 [target.alpha]
 runner = 'rust'
@@ -23,7 +23,7 @@ packages = ['beta']
 fn workspace(config: &str) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    write(root, "fastgate.toml", config);
+    write(root, "fastgate.toml", &crate::common::bounded(config));
     write(root, ".gitignore", "/target\n");
     let extra = "pub fn extra() -> bool { cfg!(feature = \"extra\") }\n";
     let on_dep = "[dependencies]\ndep = { path = '../dep' }\n";
@@ -168,10 +168,10 @@ fn a_build_of_another_profile_or_an_unusable_record_counts_as_nothing_held() {
         ran.built("all").to_owned()
     };
     let other = format!("[rust.test.profile]\nopt-level = 1\n{ALL}");
-    write(root, "fastgate.toml", &other);
+    write(root, "fastgate.toml", &crate::common::bounded(other));
     commit(root, "another profile");
     assert_eq!(narrowed(false, "another profile"), "alone");
-    write(root, "fastgate.toml", ALL);
+    write(root, "fastgate.toml", &crate::common::bounded(ALL));
     write(root, "alpha/src/lib.rs", &alpha(true, ""));
     commit(root, "the first profile again");
     assert_eq!(narrowed(true, "the first profile"), "whole");

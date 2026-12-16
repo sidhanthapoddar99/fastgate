@@ -34,13 +34,10 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
     invoke();
     let first = metered();
 
-    f.write(
-        "fastgate.toml",
-        &CONFIG.replace(
-            "VARIANT = 'fixture'",
-            "VARIANT = 'fixture', TMPDIR = '/tmp', FG_TEMP_CONTROL = 'override'",
-        ),
-    );
+    f.configure(&CONFIG.replace(
+        "VARIANT = 'fixture'",
+        "VARIANT = 'fixture', TMPDIR = '/tmp', FG_TEMP_CONTROL = 'override'",
+    ));
     let origin = invoke()["run_id"].clone();
     assert_eq!(metered(), first, "the next run takes the free folder");
     let run = invoke();
@@ -52,12 +49,9 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
 #[test]
 fn a_target_sees_the_same_variables_whether_or_not_it_may_reuse_a_pass() {
     let f = Fixture::new();
-    f.write(
-        "fastgate.toml",
-        &format!(
-            "{CONFIG}\n[target.ambient]\nrunner = 'command'\ncommand = ['./ambient']\njunit = true\ncache-inputs = 'never'\n"
-        ),
-    );
+    f.configure(&format!(
+        "{CONFIG}\n[target.ambient]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['./ambient']\njunit = true\ncache-inputs = 'never'\n"
+    ));
     let print_environment = r#"printf '%s\n' "${HOME-unset}" "${USER-unset}" "${GOPATH-unset}" "${XDG_CONFIG_HOME-unset}" "${XDG_CACHE_HOME-unset}" "${XDG_DATA_HOME-unset}""#;
     let tally = "printf '%s\\n' \"$VARIANT\" >> \"$git_dir/executions\"";
     f.write(
@@ -142,7 +136,7 @@ fn a_private_search_directory_is_hidden_and_keeps_a_verified_pass() {
 #[test]
 fn an_executable_only_in_a_private_search_directory_cannot_pass() {
     let mut f = Fixture::new();
-    f.write("fastgate.toml", &CONFIG.replace("./reporter", "reporter"));
+    f.configure(&CONFIG.replace("./reporter", "reporter"));
     let shims = f.root().join(".git/.cswap/shims");
     fs::create_dir_all(&shims).unwrap();
     let original = f.root().join("reporter");

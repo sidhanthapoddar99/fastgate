@@ -1,0 +1,145 @@
+//! Complete command runs with committed boundaries and observable file opens.
+
+use crate::common::{Sample, commit, document};
+use serde_json::Value;
+
+fn project(file: &str) -> Sample {
+    let sample = Sample::new();
+    sample.write(
+        "fastgate.toml",
+        &format!(
+            r#"
+[boundary.front]
+paths = ["web/**", "admin/**", "overlap/**"]
+uses = ["shared"]
+[boundary.back]
+paths = ["api/**", "overlap/**"]
+[boundary.shared]
+paths = ["lib/**"]
+[target.ui]
+boundary = "front"
+runner = "command"
+command = ["cat", "{file}"]
+[target.server]
+boundary = "back"
+runner = "command"
+command = ["cat", "api/input"]
+"#
+        ),
+    );
+    for path in [
+        "api/input",
+        "web/input",
+        "web/README.md",
+        "admin/input",
+        "lib/input",
+        "overlap/input",
+        "notes.md",
+    ] {
+        sample.write(path, "first");
+    }
+    commit(sample.dir.path(), "project boundaries");
+    sample
+}
+
+fn run(sample: &Sample, expected: &str) -> Value {
+    let out = sample
+        .kept_command()
+        .args(["run", "--json", "--cache", "ui"])
+        .output()
+        .unwrap();
+    let (doc, exit) = document(&out);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["targets"][0]["cache"]["state"], expected, "{doc}");
+    doc
+}
+
+#[test]
+fn boundary_veto_names_an_ignored_or_outside_open_and_stores_nothing() {
+    for file in ["web/README.md", "api/input", "notes.md"] {
+        let sample = project(file);
+        for _ in 0..2 {
+            let doc = run(&sample, "fresh");
+            assert!(
+                doc["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["code"] == "FG2048" && d["cause"].as_str().unwrap().contains(file)),
+                "{doc}"
+            );
+        }
+    }
+}
+
+#[test]
+fn boundary_veto_keeps_only_edits_outside_a_lane_and_its_dependencies() {
+    let sample = project("web/input");
+    run(&sample, "fresh");
+    for path in ["api/input", "notes.md", "web/README.md", "api/added"] {
+        sample.write(path, "other");
+        run(&sample, "reused");
+    }
+    for path in ["admin/input", "web/input", "overlap/input", "lib/input"] {
+        sample.write(path, "other");
+        run(&sample, "fresh");
+        run(&sample, "reused");
+    }
+}
+
+#[test]
+fn boundary_veto_warns_once_for_large_ignored_trees_and_keeps_the_pass() {
+    let sample = project("web/input");
+    sample.write(".gitignore", "/web/dist/\n/web/build/\n");
+    for dir in ["dist", "build"] {
+        let name = format!("web/{dir}/nested/unread");
+        sample.write(&name, "data");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(sample.dir.path().join(name))
+            .unwrap()
+            .set_len(257 << 20)
+            .unwrap();
+    }
+    commit(sample.dir.path(), "ignore two large trees");
+    for state in ["fresh", "reused"] {
+        let doc = run(&sample, state);
+        let warnings: Vec<_> = doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "FG2051")
+            .collect();
+        assert_eq!(warnings.len(), 1, "{doc}");
+        let message = warnings[0]["cause"].as_str().unwrap();
+        assert!(
+            message.contains("web/") && message.contains("include"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn boundary_veto_sees_unlisted_small_tree_opens_but_ignores_tool_state() {
+    for (path, expected) in [
+        ("web/dist/deeper/data", "fresh"),
+        ("web/.cache/deeper/data", "reused"),
+    ] {
+        let sample = project(path);
+        sample.write(".gitignore", "/web/dist/\n/web/.cache/\n");
+        sample.write(path, "data");
+        commit(sample.dir.path(), "tool state and ignored folders");
+        let doc = run(&sample, "fresh");
+        if expected == "fresh" {
+            assert!(
+                doc["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["code"] == "FG2048" && d["cause"].as_str().unwrap().contains(path)),
+                "{doc}"
+            );
+        }
+        run(&sample, expected);
+    }
+}

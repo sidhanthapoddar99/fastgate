@@ -35,7 +35,7 @@ fn interrupt_with_full_stdout(mode: &str, settled: bool) {
     let sample = crate::queue::sample();
     let root = sample.dir.path();
     if settled {
-        fs::write(
+        crate::common::write_project(
             root.join("fastgate.toml"),
             "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
         )

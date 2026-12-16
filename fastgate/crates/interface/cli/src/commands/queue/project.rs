@@ -1,5 +1,5 @@
 //! The project a run belongs to: its ID, which the queue takes turns by, and the cap its
-//! `[share]` sets. A git repository with no fastgate.toml is a project too, with no cap.
+//! `[share]` sets.
 
 use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
@@ -9,9 +9,8 @@ use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::{config as config_code, queue as code};
 use fastgate_queue::Queue;
 use fastgate_schedule::Cap;
-use fastgate_store::ProjectId;
 use fastgate_workspace::config::de::Sourced;
-use fastgate_workspace::config::{Find, Loaded, load};
+use fastgate_workspace::config::{Loaded, load};
 use fastgate_workspace::git::Repo;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -32,15 +31,7 @@ pub(crate) fn project(
 ) -> Result<Project, Failure> {
     let (options, environment) = load_options(args)?;
     warnings.extend(environment);
-    let loaded = match load(&options) {
-        Ok(loaded) => loaded,
-        Err(faults) => {
-            return match &options.find {
-                Find::Upward(cwd) if no_config(&faults) => bare(cwd),
-                _ => Err(Failure(faults)),
-            };
-        }
-    };
+    let loaded = load(&options)?;
     warnings.extend(loaded.warnings.iter().cloned());
     let checkout = Checkout::new(&loaded.root);
     let id = crate::runview::project_id_with(&loaded, || Ok(checkout.repo()?.common_dir()?))?;
@@ -100,28 +91,6 @@ impl Checkout {
             Err(error) => return Err(Failure::from(error)),
         })
     }
-}
-
-/// Whether loading failed only because no fastgate.toml was found.
-fn no_config(faults: &[Diagnostic]) -> bool {
-    !faults.is_empty()
-        && faults
-            .iter()
-            .all(|d| d.code.id == config_code::NOT_FOUND.id)
-}
-
-/// A git repository with no fastgate.toml: the queue serves any command, so its project is the
-/// repository, named by its git common folder, with no cap.
-fn bare(cwd: &std::path::Path) -> Result<Project, Failure> {
-    let repo = fastgate_workspace::git::Repo::open(cwd)?;
-    Ok(Project {
-        id: ProjectId::from_git_common_dir(&repo.common_dir()?)
-            .as_str()
-            .to_owned(),
-        root: repo.top,
-        cap: Cap::default(),
-        checkout_cap: Cap::default(),
-    })
 }
 
 pub(crate) fn caps(

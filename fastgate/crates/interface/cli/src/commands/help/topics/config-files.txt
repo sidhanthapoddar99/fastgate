@@ -3,10 +3,34 @@ The config: one fastgate.toml per project
 fastgate.toml sits at the project root, which is the root of every path in it. fastgate finds it
 by walking up from the current folder.
 
-It names the targets (the checks fastgate can run), the groups, and the ordered [[rule]] list that
-gives each changed path an owner. `general.include` merges more TOML files in path order, and
-fastgate.extra.json beside it is merged over it for options a tool writes. A person's settings
-for one checkout go in fastgate.local.toml, beside both files and ignored by Git.
+Only init, help and version can run without a project file. Each target names one
+boundary. Paths can overlap. A target inherits settings from its boundary and overrides
+them with its own settings. General settings supply the remaining defaults.
+
+  [boundary.shared]
+  paths = ["packages/ui/**"]
+
+  [boundary.frontend]
+  paths = ["apps/web/**", "apps/admin/**"]
+  uses = ["shared"]
+  runner = "vitest"
+  ignore = ["**/generated/**"]
+  include = ["apps/web/docs/spec.md"]
+
+  [target.web]
+  boundary = "frontend"
+  cwd = "apps/web"
+
+Project-level ignore and include apply to all boundaries. A boundary can add its own globs.
+Include wins over ignore. The defaults omit dependency folders, build outputs, caches,
+reports, editor files and documentation. Name extra inputs in the target's reads.
+Use general.include to merge other configuration files. The project can also have a
+fastgate.extra.json for tool settings and a Git-ignored fastgate.local.toml for this checkout.
+
+Each switch under [warnings] defaults to true. Set project-dir-check to false to turn off
+both starting-folder checks, or use outside-boundaries and other-boundary separately.
+The other switches are unowned-code, tracked-ignored, force-include and ignored-read.
+Silencing a warning never grants a pass.
 
 The .fastgate/ folder beside fastgate.toml is optional, and needs no include:
 
@@ -55,13 +79,11 @@ A target with its own output directory and a run borrowing a lease keep Cargo's 
 
 An unknown key, a wrong type, a missing required key, a bad include, a bad duration, a name that
 refers to nothing, a bad glob and a bad covered-by fail with exit 2 and the place of the bad value,
-in every command that reads the config. `fastgate check` also measures the rules against the files
-git tracks: two targets' owns on one file is an error, and a rule that matches nothing, a rule that
-never wins and a file no rule matches are warnings. A config with no [[rule]] gets one hint in place
-of that last warning. The init command writes the first config and the .fastgate/ folder.
+in every command that reads the config. `fastgate check` also checks the paths against the files
+Git tracks. The init command writes the first config and the .fastgate/ folder.
 
 Related:
-  fastgate help selection      how the rules pick targets for a change
+  fastgate help selection      how boundaries select targets for a change
   fastgate help home-folder    where the global config lives
 
 For Go, declare runner = "go". Set cwd to a module or workspace subfolder when needed.
@@ -107,14 +129,8 @@ the only one in cwd, and profile is the configuration. fastgate starts `dotnet t
 is the project, a space, and the class and name of the test. The build writes bin and obj in the
 checkout, as it always does.
 
-An unchanged project answers from its last pass, and any edit runs the tests it can reach
-again. cache-inputs on a target says which files count. "auto", the default, takes the whole
-checkout. "declared" promises that the rules name every file the target reads, so an edit
-elsewhere keeps its pass. "never" always runs the target.
+A target with cache-inputs = "auto" counts its boundary and its dependencies, the target's
+reads, build inputs, settings and tools. Set cache-inputs = "never" to run it every time.
 
-[cache] reuse sets it for the whole project or machine. false reuses nothing, as --no-cache
-does, and --cache does not override it. true, the default, reuses the pass of a whole target,
-and that of the packages of a Rust target that a change reaches. "whole" reuses only the first.
-"opened" is a trial: it also records the files each test opens and keeps each Vitest or Jest
-test file and, on Linux, each Rust case that opened nothing that changed. It can still keep a
-wrong pass in a few known cases that are being fixed.
+[cache] reuse = false turns reuse off for the project. --no-cache turns it off for one run.
+The default is true. To reuse only whole targets, set reuse = "whole".

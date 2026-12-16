@@ -1,5 +1,5 @@
-//! A target that declares no inputs reuses its pass until anything that its tests can see changes:
-//! a file that Git tracks or would add, or the ignored state of its runner.
+//! A project-wide boundary counts tracked and untracked inputs and the ignored state
+//! its runner needs. Other projects can narrow the boundary to the paths they use.
 
 use super::rust::project_with;
 use crate::common::{Sample, commit, document, git, target};
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-/// Nothing but the runner and what it runs.
+/// The fixture writer adds a project-wide boundary to these targets.
 pub(super) const COMMAND: &str = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\n";
 pub(super) const RUST: &str = "[target.t]\nrunner = 'rust'\nlib = true\n";
 
@@ -85,6 +85,10 @@ impl Project {
     pub(super) fn write(&self, path: &str, text: &str) {
         let git = self.git.to_str().expect("a plain path");
         self.sample.write(path, &text.replace("GIT", git));
+    }
+
+    pub(super) fn configure(&self, text: &str) {
+        super::commit_config(self.root(), text);
     }
 
     /// How often the test ran in any checkout.
@@ -215,16 +219,16 @@ fn a_pass_lives_as_long_as_the_files(project: &Project) {
 }
 
 #[test]
-fn a_command_that_declares_nothing_reuses_its_pass_until_a_file_changes() {
+fn a_command_with_a_project_boundary_reuses_its_pass_until_a_file_changes() {
     a_pass_lives_as_long_as_the_files(&Project::command(COMMAND));
 }
 
 #[test]
-fn a_rust_target_that_declares_nothing_reuses_its_pass_until_a_file_changes() {
+fn a_rust_target_with_a_project_boundary_reuses_its_pass_until_a_file_changes() {
     a_pass_lives_as_long_as_the_files(&Project::rust(RUST));
 }
 
-/// Every target reuses its pass without a word in the config, and a person can turn that off for
+/// A committed target reuses its pass by default, and a person can turn that off for
 /// a project or for one target.
 #[test]
 fn a_project_that_wants_no_reuse_says_so() {
@@ -246,7 +250,7 @@ fn a_project_that_wants_no_reuse_says_so() {
 }
 
 #[test]
-fn an_installed_package_misses_for_a_command_and_not_for_rust_and_a_built_file_for_both() {
+fn installed_packages_count_for_commands_and_unread_build_outputs_are_ignored() {
     for (project, every) in [
         (Project::command(COMMAND), true),
         (Project::rust(RUST), false),
@@ -258,8 +262,8 @@ fn an_installed_package_misses_for_a_command_and_not_for_rust_and_a_built_file_f
         project.fresh_once("the first run");
         for (path, text, misses) in [
             ("node_modules/.yarn-state.yml", "two", every),
-            // What lies in a package's own folder is the target's, whatever its language.
-            ("dist/app.js", "two", true),
+            // No build tool names this output and no test reads it.
+            ("dist/app.js", "two", false),
             ("report.xml", "<a/>", true),
             (".env", "KEY=1", true),
         ] {
@@ -295,7 +299,7 @@ fn a_run_that_writes_an_ignored_report_stores_no_pass_until_the_config_leaves_it
         assert!(why(&report).contains("[cache] exclude"), "{report}");
     }
     let config = format!("[cache]\nexclude = ['report.xml']\n{COMMAND}");
-    project.write("fastgate.toml", &config);
+    project.configure(&config);
     project.fresh_once("the config takes the report out");
 }
 
@@ -327,17 +331,19 @@ fn a_step_starts_only_for_a_miss_and_need_not_say_what_it_reads() {
     assert_eq!(steps(), 2);
 }
 
-/// `declared` and `auto` never answer for each other.
+/// A narrower boundary keeps its pass across an edit outside it. The old boundary still sees it.
 #[test]
-fn a_pass_of_declared_inputs_is_none_of_the_whole_checkout() {
+fn a_pass_of_a_smaller_boundary_does_not_answer_for_a_larger_one() {
     let project = Project::command(COMMAND);
     project.fresh_once("the whole checkout");
-    let declared = format!("{COMMAND}cache-inputs = 'declared'\nreads = ['note']\n");
-    project.write("fastgate.toml", &declared);
+    let declared = format!(
+        "[boundary.script]\npaths = ['note']\n{COMMAND}boundary = 'script'\ncache-inputs = 'declared'\nreads = ['note']\n"
+    );
+    project.configure(&declared);
     project.fresh_once("the declared inputs");
     project.write("data/input.txt", "two");
     project.reused("nobody declared the file");
-    project.write("fastgate.toml", COMMAND);
+    project.configure(COMMAND);
     project.fresh("the file counts again");
 }
 
@@ -360,10 +366,7 @@ fn why_names_the_ignored_folders_and_files_that_a_rust_target_does_not_look_at()
     project.write("web/dist/app.js", "two");
     project.reused("nobody named the folder");
     let config = fs::read_to_string(project.root().join("fastgate.toml")).expect("read");
-    project.write(
-        "fastgate.toml",
-        &format!("{config}include-ignored = ['web/dist/**']\n"),
-    );
+    project.configure(&format!("{config}include-ignored = ['web/dist/**']\n"));
     let report = project.fresh_once("the config names the folder");
     let named = target(&report, "t")["cache"]["unwatched"].to_string();
     assert!(!named.contains("web"), "{report}");
@@ -371,15 +374,16 @@ fn why_names_the_ignored_folders_and_files_that_a_rust_target_does_not_look_at()
     project.fresh_once("the folder was built again");
 }
 
-/// A project in a folder of its checkout also sees what lies beside the folder.
+/// The project's boundary is rooted in its own folder, even in a larger checkout.
 #[test]
-fn a_new_file_outside_the_projects_folder_misses() {
+fn a_new_file_outside_the_projects_folder_keeps_the_pass() {
     let project = Project::command(COMMAND);
     for name in ["fastgate.toml", "note"] {
         let text = fs::read_to_string(project.root().join(name)).expect("read");
         fs::remove_file(project.root().join(name)).expect("removed");
         project.write(&format!("app/{name}"), &text);
     }
+    commit(project.root(), "move the project below the checkout root");
     let app = project.root().join("app");
     let runs = |expected: usize, what: &str| {
         let before = project.ran();
@@ -389,7 +393,9 @@ fn a_new_file_outside_the_projects_folder_misses() {
     runs(1, "the first run");
     runs(0, "nothing changed");
     project.write("shared/new.txt", "one");
-    runs(1, "a file beside the project's folder");
+    runs(0, "a file beside the project's folder");
+    project.write("app/new.txt", "one");
+    runs(1, "a file inside the project's folder");
     runs(0, "nothing changed since");
 }
 

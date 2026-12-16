@@ -13,6 +13,7 @@ pub(crate) mod folder;
 mod outcome;
 mod panic;
 mod path;
+pub(crate) mod project;
 pub(crate) mod render;
 mod shorthand;
 pub(crate) mod skill;
@@ -239,14 +240,6 @@ fn invoke(
     match root.clone().try_get_matches_from(&args) {
         Ok(m) => {
             let json = leaf(&m).get_flag("json");
-            if m.get_flag(skill::NAME) {
-                panic::set_json(json);
-                return emit::result(
-                    json,
-                    skill::NAME,
-                    skill::run(&root, m.subcommand().is_some()),
-                );
-            }
             let run = m.subcommand_matches("run");
             let json = json || run.is_some_and(|m| m.get_flag("events"));
             panic::set_json(json);
@@ -258,6 +251,32 @@ fn invoke(
                 let path = m.subcommand().map(|(name, sub)| leaf_path(name, sub));
                 let command = path.unwrap_or_default().join(" ");
                 return emit::result(json, &command, Err(failure));
+            }
+            let name = m.subcommand_name().unwrap_or_default();
+            // Gate resolves its own --git worktree before this check. Workers replay
+            // an admitted command and must return their private report format.
+            if run_worker.is_none()
+                && !matches!(name, "help" | "init" | "gate" | crash::NAME | flood::NAME)
+                && let Err(failure) = project::require(name, leaf(&m))
+            {
+                if let Some(run) = run.filter(|args| args.get_flag("events")) {
+                    stream.get_or_init(|| start(run, json));
+                }
+                let path = m.subcommand().map(|(name, sub)| leaf_path(name, sub));
+                let command = if m.get_flag(skill::NAME) {
+                    skill::NAME.to_owned()
+                } else {
+                    path.unwrap_or_default().join(" ")
+                };
+                return emit::result(json, &command, Err(failure));
+            }
+            if m.get_flag(skill::NAME) {
+                panic::set_json(json);
+                return emit::result(
+                    json,
+                    skill::NAME,
+                    skill::run(&root, m.subcommand().is_some()),
+                );
             }
             let cells = (stream, after_answer);
             dispatch(&root, &m, json, run_worker, address, cells)

@@ -1,6 +1,5 @@
 //! Each way an edit could keep a Rust pass that a fresh run would not give, under a reads table
-//! that says the truth about the tests: the target must run again. Where the table cannot account
-//! for an input, it narrows nothing, and every file counts as it does without a table.
+//! that names the test inputs. A link across a boundary prevents reuse.
 
 use super::{READS_DATA, TABLE, fails_with, kept, package, project_with, ran, run};
 use crate::common::Sample;
@@ -65,8 +64,9 @@ fn a_git_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
         write(dir, "fixtures/anchor.json", "{}\n");
         write(dir, "docs/example.txt", "ok\n");
         // The doctests run, which leaves them unlisted.
-        let config = "[target.rust]\nrunner = 'rust'\nbudget = '30s'\n";
-        write(dir, "fastgate.toml", config);
+        let config =
+            "include = ['docs/example.txt']\n[target.rust]\nrunner = 'rust'\nbudget = '30s'\n";
+        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
         let block = "/// ```\n/// assert_eq!(std::fs::read_to_string(\"../../docs/example.txt\").unwrap().trim(), \"ok\");\n/// ```\npub fn shared() {}";
         let body = format!("{READS_DATA}\n    {}", reads_ok("fixtures/gen.json"));
         package(dir, "a", block, &body);
@@ -84,7 +84,7 @@ fn a_git_ignored_file_the_target_includes_counts_by_content() {
         write(dir, "generated/schema.json", "ok\n");
         let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
                       include-ignored = ['generated/schema.json']\n";
-        write(dir, "fastgate.toml", config);
+        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
         let body = format!("{READS_DATA}\n    {}", reads_ok("generated/schema.json"));
         package(dir, "a", "", &body);
     });
@@ -103,7 +103,7 @@ fn a_git_ignored_credential_file_the_target_includes_still_counts_by_its_size() 
         write(dir, "fixtures/.env.fixture", "one\n");
         let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
                       include-ignored = ['fixtures/.env.fixture']\n";
-        write(dir, "fastgate.toml", config);
+        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
     });
     ran(&sample);
     kept(&sample);
@@ -122,7 +122,7 @@ fn a_git_ignored_table_counts_by_content() {
 
 #[cfg(unix)]
 #[test]
-fn a_tracked_link_to_a_folder_inside_a_package_narrows_nothing() {
+fn a_tracked_link_to_a_folder_inside_a_package_prevents_reuse() {
     let sample = project_with(Some(TABLE), |dir| {
         ignore(dir, "/shared_data/");
         write(dir, "shared_data/gen.txt", "ok\n");
@@ -131,19 +131,19 @@ fn a_tracked_link_to_a_folder_inside_a_package_narrows_nothing() {
         package(dir, "a", "", &body);
     });
     ran(&sample);
-    kept(&sample);
+    ran(&sample);
     sample.write("shared_data/gen.txt", "bad\n");
     breaks_a(&sample);
-    // The link leaves the target keyed by the whole checkout, so even an edit no test reads runs it.
+    // A link leaves the scope uncertain even when the input is restored.
     sample.write("shared_data/gen.txt", "ok\n");
-    kept(&sample);
+    ran(&sample);
     sample.write("docs/notes.md", "other notes\n");
     ran(&sample);
 }
 
 #[cfg(unix)]
 #[test]
-fn a_git_ignored_link_to_a_folder_inside_a_package_narrows_nothing() {
+fn a_git_ignored_link_to_a_folder_inside_a_package_prevents_reuse() {
     let sample = project_with(Some(TABLE), |dir| {
         ignore(dir, "/crates/a/linked_docs");
         write(dir, "docs/notes.md", "ok\n");
@@ -155,7 +155,7 @@ fn a_git_ignored_link_to_a_folder_inside_a_package_narrows_nothing() {
         package(dir, "a", "", &body);
     });
     ran(&sample);
-    kept(&sample);
+    ran(&sample);
     sample.write("docs/notes.md", "bad\n");
     breaks_a(&sample);
 }
@@ -176,7 +176,7 @@ fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
         package(dir, "a", "", &body);
     });
     ran(&sample);
-    kept(&sample);
+    ran(&sample);
     sample.write("seeds/value.txt", "bad\n");
     fails_with(&sample, "left: \"bad\"");
 }
@@ -209,7 +209,7 @@ fn a_link_to_a_folder_named_like_a_cache_counts_what_it_leads_to() {
     ] {
         let sample = reads_through_a_link(ignored, link);
         ran(&sample);
-        kept(&sample);
+        ran(&sample);
         sample.write("seeds/value.txt", "bad\n");
         fails_with(&sample, "left: \"bad\"");
     }
@@ -225,7 +225,7 @@ fn a_link_to_a_folder_named_like_a_cache_that_leads_elsewhere_runs_the_target() 
     ] {
         let sample = reads_through_a_link(ignored, (at, &format!("{to}seeds")));
         ran(&sample);
-        kept(&sample);
+        ran(&sample);
         let dir = sample.dir.path();
         fs::remove_file(dir.join(at)).unwrap();
         link(dir, at, &format!("{to}other"));
@@ -271,15 +271,16 @@ fn a_link_among_the_looks_keeps_no_pass() {
 fn with_doctest(table: &str, assert: &str) -> Sample {
     project_with(Some(table), |dir| {
         write(dir, "docs/example.txt", "ok\n");
-        let config = "[target.rust]\nrunner = 'rust'\nbudget = '30s'\n";
-        write(dir, "fastgate.toml", config);
+        let config =
+            "include = ['docs/example.txt']\n[target.rust]\nrunner = 'rust'\nbudget = '30s'\n";
+        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
         let doc = format!("/// ```\n/// {assert}\n/// ```\npub fn f() {{}}");
         package(dir, "a", &doc, "");
     })
 }
 
 #[test]
-fn a_doc_example_narrows_nothing() {
+fn a_doc_example_can_read_a_force_included_file() {
     // rustdoc builds the example with no record of the files it reads. Doctests start in the
     // package's folder.
     let assert =
@@ -288,13 +289,13 @@ fn a_doc_example_narrows_nothing() {
     ran(&sample);
     kept(&sample);
     sample.write("docs/notes.md", "other notes\n");
-    ran(&sample);
+    kept(&sample);
     sample.write("docs/example.txt", "bad\n");
     breaks_a(&sample);
 }
 
 #[test]
-fn a_doctest_read_nobody_can_name_narrows_nothing_even_with_an_entry() {
+fn a_doctest_can_read_a_force_included_file_through_concat() {
     let assert = r#"assert_eq!(std::fs::read_to_string(concat!("../../docs/", "example.txt")).unwrap().trim(), "ok");"#;
     // An entry for the package cannot say what its docs read, because nothing checks it.
     let table = "[rust]\n\"a\" = [\"docs/example.txt\"]\n\"b\" = [\"docs/included.md\"]\n";
@@ -302,7 +303,9 @@ fn a_doctest_read_nobody_can_name_narrows_nothing_even_with_an_entry() {
     ran(&sample);
     kept(&sample);
     sample.write("docs/notes.md", "other notes\n");
-    ran(&sample);
+    kept(&sample);
+    sample.write("docs/example.txt", "bad\n");
+    fails_with(&sample, "left: \"bad\"");
 }
 
 /// Package `a` with a build script that reads `docs/version.txt`, outside its folder, and does not
@@ -322,25 +325,24 @@ fn built_from_outside(table: &str) -> Sample {
 }
 
 #[test]
-fn a_build_script_without_its_own_entry_narrows_nothing() {
+fn an_empty_table_entry_does_not_drop_a_build_script_input() {
     let sample = built_from_outside("[rust]\n\"b\" = [\"docs/included.md\"]\n");
     ran(&sample);
     kept(&sample);
     sample.write("docs/version.txt", "2\n");
     ran(&sample);
-    // Its own entry is the project's promise that it reads nothing outside its folder, so the
-    // target narrows again, and an edit there keeps the pass.
+    // Its entry cannot take a boundary input out of the key.
     sample.write(
         ".fastgate/reads.toml",
         "[rust]\n\"a\" = []\n\"b\" = [\"docs/included.md\"]\n",
     );
     ran(&sample);
     sample.write("docs/version.txt", "3\n");
-    kept(&sample);
+    ran(&sample);
 }
 
 #[test]
-fn a_local_proc_macro_without_its_own_entry_narrows_nothing() {
+fn the_boundary_counts_a_local_proc_macro_input_even_without_an_entry() {
     let sample = project_with(Some("[rust]\n\"a\" = [\"data/**\"]\n"), |dir| {
         write(dir, "docs/version.txt", "1\n");
         write(
@@ -403,7 +405,7 @@ fn the_check_names_a_promise_that_is_missing_and_reads_every_workspace() {
     write(dir, "other/c/src/lib.rs", "#[test]\nfn c() {}\n");
     let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\n\
                   [target.other]\nrunner = 'rust'\nmanifest = 'other/Cargo.toml'\nlib = true\nbudget = '30s'\n";
-    write(dir, "fastgate.toml", config);
+    crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
     crate::common::commit(dir, "a second workspace");
     let out = sample
         .kept_command()

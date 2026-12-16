@@ -34,7 +34,7 @@ fn project(test: &str) -> Sample {
     let home = tempfile::tempdir().expect("Go cache home on disk");
     let sample = Sample::with_home(home);
     let dir = sample.dir.path();
-    fs::write(dir.join("fastgate.toml"), CONFIG).expect("config");
+    crate::common::write_project(dir.join("fastgate.toml"), CONFIG).expect("config");
     write(dir, "go.mod", "module example.test/fixture\n\ngo 1.24\n");
     fs::write(dir.join("fixture_test.go"), test).expect("test");
     git(dir, &["add", "fastgate.toml", "go.mod", "fixture_test.go"]);
@@ -215,7 +215,7 @@ fn go_trimpath_setting_preserves_runtime_caller_paths() {
     assert!(cache_reason(&doc).contains("Go trimpath is enabled by the fastgate default"));
 
     let off = CONFIG.replace("[target.go.env]", "trimpath = false\n[target.go.env]");
-    fs::write(dir.join("fastgate.toml"), off).expect("opt out of trimming");
+    crate::common::write_project(dir.join("fastgate.toml"), off).expect("opt out of trimming");
     let checked = sample.run(&["check", "--json"]);
     assert_eq!(code(&checked), 0, "{}", stdout(&checked));
     assert!(!stdout(&checked).contains(TRIMMED));
@@ -232,13 +232,13 @@ fn go_honours_trimpath_from_target_and_inherited_goflags() {
     let dir = sample.dir.path();
     let config = dir.join("fastgate.toml");
     let inherit = CONFIG.replace("GOFLAGS = ''", "");
-    fs::write(&config, inherit).expect("inherit GOFLAGS");
+    crate::common::write_project(&config, inherit).expect("inherit GOFLAGS");
     let (doc, exit) = run(&sample, dir, &[], &[("GOFLAGS", "-trimpath=false")]);
     assert_eq!(exit, 0, "{doc}");
     assert!(cache_reason(&doc).contains("Go trimpath is disabled by inherited GOFLAGS"));
 
     let target = CONFIG.replace("GOFLAGS = ''", "GOFLAGS = '-trimpath=false'");
-    fs::write(config, target).expect("set target GOFLAGS");
+    crate::common::write_project(config, target).expect("set target GOFLAGS");
     let (doc, exit) = run(&sample, dir, &[], &[("GOFLAGS", "-trimpath")]);
     assert_eq!(exit, 0, "{doc}");
     assert!(cache_reason(&doc).contains("Go trimpath is disabled by target GOFLAGS"));

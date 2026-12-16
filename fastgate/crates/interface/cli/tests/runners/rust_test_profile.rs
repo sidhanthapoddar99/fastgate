@@ -33,7 +33,7 @@ impl Workspace {
     fn new(profiles: &str, cargo_config: Option<&str>) -> Self {
         let sample = Sample::new();
         let root = sample.dir.path();
-        write(root, "fastgate.toml", TARGETS);
+        write(root, "fastgate.toml", &crate::common::bounded(TARGETS));
         write(
             root,
             "Cargo.toml",
@@ -217,7 +217,9 @@ fn rust_test_profile_groups_parts_across_separate_worker_folders() {
     write(
         workspace.sample.dir.path(),
         "fastgate.toml",
-        &format!("{targets}\n[target.suite]\nrunner = 'parts'\nparts = ['main', 'second']\n"),
+        &crate::common::bounded(format!(
+            "{targets}\n[target.suite]\nrunner = 'parts'\nparts = ['main', 'second']\n"
+        )),
     );
     let report = workspace.run(&["suite"]);
     let parts = report["targets"][0]["parts"].as_array().unwrap();
@@ -236,7 +238,7 @@ fn rust_test_profile_groups_targets_with_the_same_prepare_step() {
     write(
         workspace.sample.dir.path(),
         "fastgate.toml",
-        &format!("{targets}\n[step.prep]\ncommand = ['true']\n"),
+        &crate::common::bounded(format!("{targets}\n[step.prep]\ncommand = ['true']\n")),
     );
     let report = workspace.run(&["main", "second"]);
     let targets = report["targets"].as_array().unwrap();
@@ -281,7 +283,7 @@ fn project_with_ignored_package_env_and_dead_url_selector_runs_green_without_new
     write(
         root,
         "fastgate.toml",
-        "[target.b]\nrunner = 'rust'\npackages = ['own-b']\nlib = true\n",
+        &crate::common::bounded("[target.b]\nrunner = 'rust'\npackages = ['own-b']\nlib = true\n"),
     );
     generate_lockfile(root);
     let home = sample.home.path().join("fastgate=fixture");
@@ -306,9 +308,11 @@ fn missing_other_workspace_lockfile_is_named_in_unknown_crate_error() {
     write(
         root,
         "fastgate.toml",
-        "[rust.test.profile.package.one]\nopt-level = 1\n\
+        &crate::common::bounded(
+            "[rust.test.profile.package.one]\nopt-level = 1\n\
          [target.one]\nrunner = 'rust'\nmanifest = 'x/Cargo.toml'\npackages = ['one']\nlib = true\n\
          [target.two]\nrunner = 'rust'\nmanifest = 'y/Cargo.toml'\npackages = ['two']\nlib = true\n",
+        ),
     );
     generate_lockfile(&root.join("y"));
     let home = sample.home.path().join("fastgate=fixture");
@@ -346,8 +350,10 @@ fn cross_build_target_keeps_host_build_dependency_in_resolved_metadata() {
     write(
         root,
         "fastgate.toml",
-        "[rust.test.profile.package.hdep]\nopt-level = 3\n\
+        &crate::common::bounded(
+            "[rust.test.profile.package.hdep]\nopt-level = 3\n\
          [target.app]\nrunner = 'rust'\npackages = ['app']\nlib = true\n",
+        ),
     );
     generate_lockfile(root);
     let home = sample.home.path().join("fastgate=fixture");

@@ -8,7 +8,7 @@ fn guard_and_queue_manager_calls_receive_the_target_start_budget() {
         return;
     }
     let s = Sample::new();
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\ntimeout = \"30s\"\n",
     )
@@ -51,7 +51,7 @@ fn a_junit_target_waits_for_the_gated_scopes_invocation() {
         return;
     }
     let s = Sample::new();
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"[target.t]
 runner = "command"
@@ -123,7 +123,7 @@ fn a_spawned_launcher_with_an_expired_ownership_probe_keeps_its_claim() {
         return;
     }
     let s = Sample::new();
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\ntimeout = \"3s\"\n",
     )
@@ -280,7 +280,7 @@ fn a_user_interrupt_reports_unproved_retirement_with_exit_130() {
     }
     let fx = RefusedStop::new(Sample::new());
     let s = &fx.sample;
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ready; exec sleep 60\"]\ntimeout = \"30s\"\n",
     ).expect("config");

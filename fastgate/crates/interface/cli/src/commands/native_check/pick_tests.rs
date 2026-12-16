@@ -44,10 +44,10 @@ fn unit(tool: Tool) -> Unit {
 }
 
 #[test]
-fn unowned_paths_widen_both_named_and_automatic_lint_even_with_an_owned_edit() {
+fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
     let (_dir, loaded, repo) = fallback_fixture();
     let configs = ConfigInputs::default();
-    let assert_scope = |changes: &Changes, full: bool| {
+    let assert_scope = |changes: &Changes| {
         let named = named(Kind::Lint, &loaded, "python", changes, false, &[], &configs).unwrap();
         let selected = selected(
             Kind::Lint,
@@ -60,38 +60,24 @@ fn unowned_paths_widen_both_named_and_automatic_lint_even_with_an_owned_edit() {
             &mut None,
         )
         .unwrap();
-        for picks in [named, selected] {
-            let [pick] = picks.as_slice() else {
-                panic!("expected one Ruff job for {changes:?}");
-            };
+        assert_eq!(named.len(), usize::from(!changes.paths.is_empty()));
+        let owned = changes.paths.iter().any(|path| path == "app/a.py");
+        assert_eq!(selected.len(), usize::from(owned));
+        for pick in named.iter().chain(&selected) {
             assert_eq!(pick.name, "python");
-            assert_eq!(matches!(pick.scope, UnitScope::Full), full, "{changes:?}");
+            assert!(matches!(pick.scope, UnitScope::Changed), "{changes:?}");
         }
     };
-    let owned = "app/a.py".to_owned();
-    assert_scope(
-        &Changes {
-            paths: vec![owned.clone()],
-            outside: vec![],
-        },
-        false,
-    );
-    for mut paths in [vec![], vec![owned]] {
-        assert_scope(
-            &Changes {
-                paths: paths.clone(),
-                outside: vec!["shared.txt".into()],
-            },
-            true,
-        );
+    for mut paths in [vec![], vec!["app/a.py".to_owned()]] {
+        assert_scope(&Changes {
+            paths: paths.clone(),
+            outside: vec!["shared.txt".into()],
+        });
         paths.push("README.md".into());
-        assert_scope(
-            &Changes {
-                paths,
-                outside: vec![],
-            },
-            true,
-        );
+        assert_scope(&Changes {
+            paths,
+            outside: vec![],
+        });
     }
 }
 
@@ -103,13 +89,17 @@ fn fallback_fixture() -> (tempfile::TempDir, Loaded, Repo) {
     let path = package.join("fastgate.toml");
     fs::write(
         &path,
-        r#"[target.app-tests]
+        r#"[boundary.fixture]
+paths = ['app/*.py']
+[target.app-tests]
+boundary = 'fixture'
 runner = "command"
 command = ["true"]
 [[rule]]
 paths = ["app/*.py"]
 owner = "app-tests"
 [target.python]
+boundary = 'fixture'
 runner = "ruff"
 rung = "lint"
 version = "0.17.6"

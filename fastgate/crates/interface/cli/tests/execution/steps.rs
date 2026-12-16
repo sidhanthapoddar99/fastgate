@@ -32,7 +32,7 @@ fn needing(s: &Sample, exit: u8) -> String {
         target("a"),
         target("b"),
     );
-    std::fs::write(&path, text).expect("write");
+    crate::common::write_project(&path, text).expect("write");
     path.to_str().expect("UTF-8").to_owned()
 }
 
@@ -73,12 +73,12 @@ fn run_changed_runs_exactly_the_targets_plan_names() {
     let mark = |t: &str| dir.join(format!("ran-{t}"));
     let config = format!(
         "[[rule]]\npaths = [\"lib/**\"]\nowner = \"lib\"\n\n[group.lib]\nreaches = [\"api\"]\n\n\
-         [target.api]\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]\nowns = [\"api/**\"]\n\n\
-         [target.web]\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]\nowns = [\"web/**\"]\n",
+         [boundary.lane-api]\npaths = [\"api/**\"]\n[target.api]\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]\nboundary = 'lane-api'\n\n\
+         [boundary.lane-web]\npaths = [\"web/**\"]\n[target.web]\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]\nboundary = 'lane-web'\n",
         mark("api").display(),
         mark("web").display()
     );
-    std::fs::write(dir.join("fastgate.toml"), config).expect("write");
+    crate::common::write_project(dir.join("fastgate.toml"), config).expect("write");
     write(dir, "lib/a.rs", "a");
     std::fs::write(dir.join(".gitignore"), ".git-fixture-home/\nran-*\n").expect("write");
     git(dir, &["add", "-A"]);
@@ -102,7 +102,7 @@ fn run_changed_runs_exactly_the_targets_plan_names() {
 fn a_step_and_a_target_whose_names_could_meet_keep_their_own_transcripts() {
     let s = Sample::new();
     let path = s.dir.path().join("logs.toml");
-    std::fs::write(
+    crate::common::write_project(
         &path,
         "[step.build]\ncommand = [\"echo\", \"from-the-step\"]\n\n\
          [target.step-build]\nrunner = \"command\"\ncommand = [\"echo\", \"from-the-target\"]\nneeds = [\"build\"]\n",
@@ -128,7 +128,7 @@ fn a_later_target_whose_log_cannot_be_made_leaves_the_earlier_result_standing() 
     let s = Sample::new();
     let path = s.dir.path().join("logs.toml");
     // `a` puts a folder where `b`'s log goes, in the newest run folder, its own run's.
-    std::fs::write(
+    crate::common::write_project(
         &path,
         "[share]\ncpu = \"1\"\n\n[target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/logs/*/*/ | head -1); mkdir \\\"${d}b.log\\\"\"]\n\n\
          [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\n",
@@ -145,7 +145,7 @@ fn a_step_whose_log_cannot_be_made_says_why_in_place_of_pointing_at_it() {
     let s = Sample::new();
     let path = s.dir.path().join("steplog.toml");
     // `a` puts a folder where the step's log goes, in its own run's folder.
-    std::fs::write(
+    crate::common::write_project(
         &path,
         "[step.build]\ncommand = [\"true\"]\n\n\
          [target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/logs/*/*/ | head -1); mkdir \\\"${d}step.build.log\\\"\"]\n\n\
@@ -213,7 +213,7 @@ fn a_shared_step_output_requires_the_accounts_output_lock() {
          [external.registry]\nroot = {:?}\ntargets = [\"t\"]\n",
         outside.path().to_str().unwrap()
     );
-    std::fs::write(s.dir.path().join("fastgate.toml"), config).expect("config");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
     // A different run owns the account lock. Nothing in the external tree may run before it.
     let lock = hold_shared_lock(&s);
     let (blocked, out) = s.json(&["run", "t"]);
@@ -236,7 +236,7 @@ fn a_command_runs_from_its_configured_working_directory() {
     std::fs::create_dir(s.dir.path().join("src")).expect("cwd");
     let config =
         "[target.t]\nrunner = \"command\"\ncwd = \"src\"\ncommand = [\"touch\", \"proof\"]\n";
-    std::fs::write(s.dir.path().join("fastgate.toml"), config).expect("config");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
     let (doc, out) = s.json(&["run", "t"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert!(s.dir.path().join("src/proof").is_file());
@@ -275,7 +275,7 @@ fn a_declared_shared_input_waits_for_existing_output_ownership() {
         input.to_str().unwrap(),
         input.to_str().unwrap(),
     );
-    std::fs::write(s.dir.path().join("fastgate.toml"), config).expect("config");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
     let lock = hold_shared_lock(&s);
     let (blocked, out) = s.json(&["run", "t"]);
     assert_eq!(code(&out), 3, "{blocked}");
@@ -300,7 +300,7 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
          [step.link]\ncommand = [\"sh\", \"-ec\", 'echo link-ready; until test -e release; do sleep .02; done']\n\
          [step.write]\ncommand = [\"touch\", \"generated/proof\"]\noutputs = [\"generated/proof\"]\n";
     let root = s.dir.path();
-    std::fs::write(root.join("fastgate.toml"), config).expect("config");
+    crate::common::write_project(root.join("fastgate.toml"), config).expect("config");
     let mut child = s
         .command()
         .args(["run", "t", "--json"])

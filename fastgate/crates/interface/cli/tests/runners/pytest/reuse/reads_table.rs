@@ -162,10 +162,10 @@ fn pytest_above_the_checkout_can_collect_an_unexpected_file() {
     write(
         &tree,
         "fastgate.toml",
-        &format!(
+        &crate::common::bounded(format!(
             "[target.py]\nrunner='pytest'\nthreads=1\nexecutable='{}'\n",
             program.display()
-        ),
+        )),
     );
     write(
         parent.path(),

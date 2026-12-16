@@ -61,8 +61,8 @@ pub(crate) const SPEC: Spec = Spec {
         path: "run",
         examples: &[
             Example {
-                run: "fastgate run t --events --no-cache",
-                does: "Run the target's tests fresh and stream JSON Lines",
+                run: "fastgate run --all --events --no-cache",
+                does: "Run every test target fresh and stream JSON Lines",
             },
             Example {
                 run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
@@ -139,7 +139,7 @@ fn command() -> Command {
     Command::new("run")
         .about("Run the selected targets and judge every test case")
         .long_about(
-            "Run targets through their runners: named ones, the ones changes since a ref reach, or \
+            "Run named boundaries or targets, the ones changes since a ref reach, or \
              every default target. Every case is judged on its own time against its target's \
              budget, and the results are reconciled with the cases the runner listed, so a case \
              with no result is never a pass. Each case's time goes into the home's store for \
@@ -149,10 +149,16 @@ fn command() -> Command {
         )
         .arg(
             Arg::new("targets")
-                .value_name("TARGET")
+                .value_name("BOUNDARY_OR_TARGET")
                 .num_args(0..)
-                .conflicts_with("changed")
-                .help("Targets to run by name, opt-in ones included [default: every default target]"),
+                .help("Run these boundaries or targets, or limit --changed to them [default: every default target]"),
+        )
+        .arg(
+            Arg::new("all")
+                .long("all")
+                .action(ArgAction::SetTrue)
+                .conflicts_with_all(["targets", "changed"])
+                .help("Run every test target in every boundary, including opt-in targets"),
         )
         .arg(
             Arg::new("changed")
@@ -360,6 +366,18 @@ fn refuse_write_cap(guard: Guard) -> Result<(), Failure> {
     }
 }
 
+fn run_warnings(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    picked: &mut runview::Picked,
+) -> Result<Vec<Diagnostic>, Failure> {
+    let tracked = picked.tracked.take();
+    if ctx.run_worker.is_some() {
+        return Ok(Vec::new());
+    }
+    crate::selection::boundaries::warnings(loaded, &picked.targets, tracked.as_deref())
+}
+
 fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
     let guard = *guard;
     let write_cap = m.get_one::<u64>("write-cap").copied();
@@ -370,6 +388,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let opened = &Checkout::new(&loaded.root);
     runview::keep_cargo_answers(loaded, || Ok(opened.repo()?.common_dir()?));
     let mut picked = runview::pick(loaded, opened, m)?;
+    let notices = run_warnings(ctx, loaded, &mut picked)?;
     let filter = filter_of(m);
     if filter.is_some() {
         // An explicit case can live outside the default affected crate or test executable.
@@ -563,6 +582,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     checkout::hold(opened)?
                 };
                 AfterAnswer::leave(ctx, loaded, &picked.targets, (home, &project));
+                let mut warnings = warnings;
+                warnings.extend(notices);
                 return machine::launch(ctx, home, &queue, warnings, &work(&run_id));
             }
         }
@@ -572,6 +593,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let (run_dir, coordinator_dir) = report_directory(home, &project, &run_id, target_job)?;
     let mut diags = loaded.warnings.clone();
     diags.extend(picked.warnings.iter().cloned());
+    diags.extend(notices);
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
     use fastgate_exec::scratch::Scratch;
@@ -1063,13 +1085,24 @@ fn targets(
         let place = (run.loaded.root.as_path(), config, &languages);
         let since = machine::again::since(Some(&run.answered), run.run_id);
         let look = |leaves| {
-            machine::again::moved(leaves, place, (decisions(run.verdicts.is_some()), since))
+            machine::again::moved(
+                leaves,
+                &run.machine.lease().env(),
+                place,
+                (decisions(run.verdicts.is_some()), since),
+            )
         };
         machine::again::check(config, (&mut report, &mut finished.notes), look);
     }
     let place = (run.loaded.root.as_path(), config, &languages);
     let asked = run.verdicts.is_some() && filter.is_none();
-    machine::again::failed(&report, place, |_| asked, || decisions(true));
+    machine::again::failed(
+        &report,
+        &run.machine.lease().env(),
+        place,
+        |_| asked,
+        || decisions(true),
+    );
 
     let timing = if part.is_some() || keys.is_none() {
         None
@@ -1315,7 +1348,10 @@ outputs = [{:?}]
 root = {:?}
 targets = ["main"]
 
+[boundary.fixture]
+paths = ['**']
 [target.main]
+boundary = 'fixture'
 runner = "command"
 command = ["true"]
 needs = ["prep"]

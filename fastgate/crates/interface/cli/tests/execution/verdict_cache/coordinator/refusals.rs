@@ -43,6 +43,7 @@ fn a_change_every_target_sees_runs_every_target_fresh() {
     let config = root.join("fastgate.toml");
     let text = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("{text}# edited\n")).unwrap();
+    commit(&root, "the edited project config");
     ran_fresh(&project, &env, &NAMES);
     fully_reused(&project, &env);
 

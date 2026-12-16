@@ -56,7 +56,7 @@ impl OverrideWorkspace {
         write(
             root,
             "fastgate.toml",
-            &format!("{project_extra}\n{BASE_TARGETS}"),
+            &crate::common::bounded(format!("{project_extra}\n{BASE_TARGETS}")),
         );
         write_crates(root);
         generate_lockfile(root);
@@ -485,8 +485,10 @@ fn builtin_debug_zero_keeps_panic_location_and_drops_backtrace_line_numbers() {
     write(
         root,
         "fastgate.toml",
-        "[target.fail]\nrunner = 'rust'\npackages = ['boom']\nlib = true\n\
+        &crate::common::bounded(
+            "[target.fail]\nrunner = 'rust'\npackages = ['boom']\nlib = true\n\
          [target.fail.env]\nRUST_BACKTRACE = '1'\n",
+        ),
     );
     write(
         root,
@@ -629,7 +631,7 @@ runner = 'clippy'
 version = '0.1.90'
 reads = ['**/*.rs']
 ";
-    write(root, "fastgate.toml", cfg_mismatch);
+    write(root, "fastgate.toml", &crate::common::bounded(cfg_mismatch));
     let home = sample.home.path().join("home");
     let (doc, exit) = fixture::run_json(root, &home, &["check", "--json"], &[]);
     assert_eq!(exit, 0, "{doc}");
@@ -656,7 +658,7 @@ runner = 'clippy'
 version = '0.1.90'
 reads = ['**/*.rs']
 ";
-    write(root, "fastgate.toml", cfg_same);
+    write(root, "fastgate.toml", &crate::common::bounded(cfg_same));
     let (doc2, exit2) = fixture::run_json(root, &home, &["check", "--json"], &[]);
     assert_eq!(exit2, 0, "{doc2}");
     let hints2 = doc2["hints"].as_array();

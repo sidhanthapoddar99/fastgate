@@ -13,7 +13,7 @@ fn project() -> Sample {
     for child in ["src", "tests"] {
         fs::create_dir(folder.join(child)).expect("source folder");
     }
-    fs::write(folder.join("fastgate.toml"), CONFIG).expect("config");
+    crate::common::write_project(folder.join("fastgate.toml"), CONFIG).expect("config");
     fs::write(
         folder.join("Cargo.toml"),
         "[package]\nname = 'cargo-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
@@ -219,7 +219,7 @@ fn a_failed_link_and_a_failed_build_script_are_kept_with_what_went_wrong() {
 fn builtin_runs_and_judges_doc_cases_including_compile_fail() {
     let sample = project();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     fs::write(
         root.join("src/lib.rs"),
         LIB.replace(
@@ -255,7 +255,7 @@ fn builtin_runs_and_judges_doc_cases_including_compile_fail() {
 fn builtin_exactly_reruns_a_native_case_in_a_binary_named_doctest() {
     let sample = project();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     fs::write(
         root.join("tests/doctest.rs"),
         "#[test] fn native_failure() { panic!(\"native doctest binary\"); }\n",
@@ -277,7 +277,7 @@ fn builtin_exactly_reruns_a_native_case_in_a_binary_named_doctest() {
 fn a_should_panic_case_that_fails_is_a_failure_of_that_case() {
     let sample = project();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     fs::write(
         root.join("tests/panics.rs"),
         "#[test] #[should_panic] fn quiet() {}\n\
@@ -300,7 +300,7 @@ fn builtin_accounts_for_ignored_cases_in_each_policy() {
     let sample = project();
     let root = sample.dir.path();
     for (policy, passed) in [("default", 5), ("only", 1), ("all", 6)] {
-        fs::write(
+        crate::common::write_project(
             root.join("fastgate.toml"),
             format!("{CONFIG}run-ignored = '{policy}'\n"),
         )
@@ -320,7 +320,7 @@ fn builtin_accounts_for_ignored_cases_in_each_policy() {
 fn builtin_skips_doctests_after_a_native_fail_fast_stop() {
     let sample = project();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     let source = LIB.replace(
         "assert_eq!(4, 2 + 2);",
         "std::fs::write(\"doc-ran\", \"yes\").unwrap();",
@@ -339,7 +339,7 @@ fn builtin_skips_doctests_after_a_native_fail_fast_stop() {
 fn builtin_distinguishes_empty_and_disabled_doctests() {
     let sample = project();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     let manifest = root.join("Cargo.toml");
     let original = fs::read_to_string(&manifest).unwrap();
     fs::write(&manifest, format!("{original}\n[lib]\ndoctest = false\n")).unwrap();
@@ -363,7 +363,7 @@ fn builtin_distinguishes_empty_and_disabled_doctests() {
 fn builtin_requires_a_complete_suite_for_a_selected_library() {
     let sample = project();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     let tools = tempfile::tempdir().unwrap();
     let path = fixture::cargo_shim(
         tools.path(),
@@ -392,7 +392,8 @@ fi
         "packages = ['cargo-fixture']\n",
         "packages = ['cargo-*']\n",
     ] {
-        fs::write(root.join("fastgate.toml"), format!("{CONFIG}{selection}")).unwrap();
+        crate::common::write_project(root.join("fastgate.toml"), format!("{CONFIG}{selection}"))
+            .unwrap();
         let (doc, exit) = run(&sample, &[], &[]);
         assert_eq!(exit, 0, "binary-only selection {selection:?}: {doc}");
         assert_eq!(doc["cases"]["passed"], 2, "{doc}");
@@ -404,7 +405,7 @@ fn builtin_doctests_follow_cargos_package_selection() {
     let sample = Sample::new();
     let root = sample.dir.path();
     let glob = format!("{CONFIG}packages = ['[^ab]*']\n");
-    fs::write(root.join("fastgate.toml"), &glob).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), &glob).unwrap();
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nresolver = '3'\nmembers = ['amber', 'charcoal']\n",
@@ -442,7 +443,7 @@ fn builtin_doctests_follow_cargos_package_selection() {
     write(&amber, "main.rs", "fn main() {}\n#[test] fn unit() {}\n");
     fs::write(charcoal.join("lib.rs"), LIB).unwrap();
     for config in [format!("{CONFIG}packages = ['amber']\n"), glob] {
-        fs::write(root.join("fastgate.toml"), &config).unwrap();
+        crate::common::write_project(root.join("fastgate.toml"), &config).unwrap();
         let (doc, exit) = run(&sample, &[], &[]);
         assert_eq!(
             exit, 0,
@@ -453,7 +454,7 @@ fn builtin_doctests_follow_cargos_package_selection() {
 
     fs::remove_file(amber.join("main.rs")).unwrap();
     fs::write(amber.join("lib.rs"), LIB).unwrap();
-    fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     let (doc, exit) = run(&sample, &[], &[]);
     assert_eq!(exit, 0, "workspace-selected libraries: {doc}");
     assert_eq!(doc["cases"]["passed"], 6, "{doc}");
@@ -495,7 +496,11 @@ exec rustdoc "$@"
     .unwrap();
 
     let calls = root.join("rustdoc-calls");
-    write(root, "fastgate.toml", &format!("{CONFIG}cwd = 'runner'\n"));
+    write(
+        root,
+        "fastgate.toml",
+        &crate::common::bounded(format!("{CONFIG}cwd = 'runner'\n")),
+    );
     fs::write(&calls, "").unwrap();
     let (doc, exit) = run(&sample, &[], &[]);
     assert_eq!(exit, 0, "{doc}");

@@ -32,14 +32,18 @@ const TARGETS: &str = r#"
 id = "native-inputs"
 [share]
 memory = "512MiB"
+[boundary.lane-app-tests]
+paths = ["app/**", "whole-tree"]
 [target.app-tests]
 runner = "command"
 command = ["true"]
-owns = ["app/**"]
+boundary = 'lane-app-tests'
+[boundary.lane-peer-tests]
+paths = ["peer/**", "whole-tree"]
 [target.peer-tests]
 runner = "command"
 command = ["true"]
-owns = ["peer/**"]
+boundary = 'lane-peer-tests'
 "#;
 
 fn fixture(extra: &str) -> Sample {
@@ -57,7 +61,7 @@ fn configure(sample: Sample, extra: &str) -> Sample {
             if name == "app" { extra } else { "" },
         );
     }
-    fs::write(dir.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
     commit(dir);
     sample
 }
@@ -65,7 +69,7 @@ fn configure(sample: Sample, extra: &str) -> Sample {
 fn commit(root: &Path) {
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "native units"]);
-    fs::write(root.join("whole-tree"), "an unowned path").unwrap();
+    fs::write(root.join("whole-tree"), "a shared input").unwrap();
     git(root, &["add", "whole-tree"]);
     git(root, &["commit", "-qm", "select the full native units"]);
 }
@@ -86,6 +90,7 @@ fn write_unit(root: &Path, name: &str, config: &mut String, extra: &str) {
         config,
         r#"
 [target.{name}-types]
+boundary = "lane-{name}-tests"
 rung = "typecheck"
 runner = "tsc"
 root = "{name}"
@@ -125,14 +130,16 @@ fn owned_shared_files_in_reads_and_follows_reach_a_named_opt_in_unit() {
         let mut text = fs::read_to_string(&config).unwrap();
         text.push_str(&format!(
             r#"
+[boundary.lane-shared-tests]
+paths = ["shared/**"]
 [target.shared-tests]
 runner = "command"
 command = ["true"]
-owns = ["shared/**"]
+boundary = 'lane-shared-tests'
 {reaches}
 "#
         ));
-        fs::write(&config, text).unwrap();
+        crate::common::write_project(&config, text).unwrap();
         write(root, "shared/value.ts", "export const value = 1;");
         git(root, &["add", "shared"]);
         let named = &["app-types"];
@@ -173,7 +180,7 @@ fn configure_root_variants(root: &Path) {
         }
         writeln!(config, "[target.{target}]{unit}").unwrap();
     }
-    fs::write(path, config).unwrap();
+    crate::common::write_project(path, config).unwrap();
 }
 
 #[test]

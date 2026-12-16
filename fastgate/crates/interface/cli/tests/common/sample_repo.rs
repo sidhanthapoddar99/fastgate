@@ -3,7 +3,7 @@
 
 use std::{fs, io, path::Path, path::PathBuf, sync::OnceLock};
 
-pub(super) const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+pub(super) const CONFIG: &str = "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n";
 const IGNORE: &str = ".git-fixture-home/\n/logs/\n";
 
 pub(super) fn populate(dir: &Path) {

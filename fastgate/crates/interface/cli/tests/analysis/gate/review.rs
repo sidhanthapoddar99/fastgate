@@ -13,7 +13,7 @@ fn a_clean_project_without_automatic_tests_cannot_report_green() {
     let config = format!("{share}[target.app-lint]{native}")
         .replace("follows = [\"app-tests\"]", "reads = [\"app/**\"]");
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     git(root, &["commit", "-qam", "keep native checks only"]);
     let doc = gate(&sample, &["--changed"], 3);
     assert_eq!(
@@ -29,7 +29,7 @@ fn an_opt_in_only_linter_cannot_make_a_broken_edit_green() {
     }
     let sample = fixture();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         CONFIG.replace(
             "[target.app-lint]",
@@ -61,14 +61,14 @@ fn one_gib_share_allows_another_worktree_to_finish_while_the_gate_holds_its_gran
     let global = sample.home.path().join("fastgate/fastgate.toml");
     fs::write(global, crate::queue::GLOBAL.replace("99%", "0%")).unwrap();
     let config = with_test_command("touch .git/gate.ready; cat .git/gate.release");
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         config.replace("cpu = \"2\"", "cpu = \"1\""),
     )
     .unwrap();
     peer.write(
         "fastgate.toml",
-        &CONFIG.replace("cpu = \"2\"", "cpu = \"1\""),
+        &crate::common::bounded(CONFIG.replace("cpu = \"2\"", "cpu = \"1\"")),
     );
     fifo(&root.join(".git/gate.release"));
     let mut command = sample.command();
@@ -113,7 +113,7 @@ fn native_checks_can_use_more_threads_than_the_explicit_test_leaf() {
     let sample = fixture();
     let root = sample.dir.path();
     let config = CONFIG.replace("[target.app-tests]", "[target.app-tests]\nthreads = 1");
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let report = gate(&sample, &["--all"], 0);
     assert_eq!(report["rungs"][0]["details"]["threads"], 2, "{report}");
     assert_eq!(report["rungs"][1]["details"]["threads"], 2, "{report}");
@@ -128,7 +128,7 @@ fn the_check_rung_refuses_config_changed_by_a_test() {
     let sample = fixture();
     let config =
         with_test_command(r#"printf '\n[step.new]\ncommand = [\"true\"]\n' >> fastgate.toml"#);
-    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     let report = gate(&sample, &["--all"], 3);
     assert_eq!(
         statuses(&report),
@@ -151,7 +151,7 @@ fn two_tests_can_share_gate_memory_while_they_wait_for_each_other() {
     let config = format!(
         "{config}\n[target.peer-tests]\nthreads = 1\ntimeout = '5s'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'printf x > .git/together']\n"
     );
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let doc = gate(&sample, &["--all"], 0);
     assert_eq!(
         doc["rungs"][2]["details"]["targets"]

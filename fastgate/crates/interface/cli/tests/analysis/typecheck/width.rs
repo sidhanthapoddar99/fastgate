@@ -197,7 +197,7 @@ fn configure_child(child: &Sample, source_files: usize) {
     let root = child.dir.path();
     let config = root.join("fastgate.toml");
     let text = fs::read_to_string(&config).unwrap();
-    fs::write(
+    crate::common::write_project(
         config,
         format!("{text}\n[share]\nmemory = '768MiB'\ncpu = '4'\n"),
     )
@@ -242,7 +242,7 @@ command = ["python3", "drive.py", {bin}, {receipts}, {projects}]
 timeout = "60s"
 "#
     );
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
 }
 
 fn child_reports(parent: &Sample, count: usize) -> Vec<Value> {

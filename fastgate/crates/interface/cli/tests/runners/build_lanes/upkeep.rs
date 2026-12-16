@@ -215,7 +215,11 @@ fn a_run_of_doctests_alone_fills_a_lane() {
     let Some(lab) = Lab::new() else { return };
     let config = fs::read_to_string(lab.first().join("fastgate.toml")).expect("config");
     let config = config.replace("\"app\"],", "\"app\"], doc = true,");
-    write(lab.first(), "fastgate.toml", &config);
+    write(
+        lab.first(),
+        "fastgate.toml",
+        &crate::common::bounded(config),
+    );
     lab.run(lab.first()).built_in(1, 0);
     assert!(lab.cold().1);
 }

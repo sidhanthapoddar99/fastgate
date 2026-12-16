@@ -16,7 +16,7 @@ fn with_units(units: &[&str]) -> Sample {
             config.push_str(&format!("[target.{table}"));
         }
     }
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     git(root, &["commit", "-qam", "keep some units"]);
     sample
 }
@@ -86,7 +86,7 @@ fn a_clean_tree_is_green_and_a_config_with_no_rung_to_run_is_not() {
         "[target.app-tests]",
         "[target.app-tests]\nselection = 'opt-in'",
     );
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     git(root, &["commit", "-qam", "run nothing by itself"]);
     for mode in ["--changed", "--all"] {
         let doc = gate(&sample, &[mode], 3);

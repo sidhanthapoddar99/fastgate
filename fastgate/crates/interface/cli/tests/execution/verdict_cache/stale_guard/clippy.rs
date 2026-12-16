@@ -16,10 +16,13 @@ const CLIPPY_CONFIG: &str = r#"
 cpu = "2"
 memory = "1GiB"
 
+[boundary.sources]
+paths = ["mathlib/**", "leaf/**", "Cargo*", "rust-toolchain.toml", "fastgate.toml", ".gitignore"]
+
 [target.test]
+boundary = "sources"
 runner = "command"
 command = ["true"]
-owns = ["mathlib/**", "leaf/**", "Cargo*", "rust-toolchain.toml", "fastgate.toml", ".gitignore"]
 
 [target.clippy]
 runner = "clippy"

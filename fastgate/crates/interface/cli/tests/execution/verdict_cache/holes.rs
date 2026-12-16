@@ -31,8 +31,10 @@ fn fresh_in(project: &Project, folder: &Path) {
 }
 
 #[test]
-fn an_ignored_folder_counts_whatever_its_name_is_unless_it_is_a_known_cache() {
-    let project = Project::command(COMMAND);
+fn a_project_can_include_build_outputs_while_leaving_a_cache_ignored() {
+    let project = Project::command(&format!(
+        "include = ['bin/**', 'cmake-build-debug/**']\n{COMMAND}"
+    ));
     project.write(
         ".gitignore",
         "bin/\n__generated__/\ncmake-build-debug/\n.cache/\n",
@@ -137,7 +139,7 @@ fn packages_above_the_checkout_count() {
 
 #[test]
 fn a_change_that_is_undone_during_the_run_stores_nothing() {
-    let project = Project::command(COMMAND);
+    let project = Project::command(&format!("include = ['dist/**']\n{COMMAND}"));
     project.write(".gitignore", "dist/\n");
     project.write("dist/app.js", "one");
     commit(project.root(), "what is ignored");
@@ -187,10 +189,7 @@ fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
         "{said}"
     );
     assert!(said.contains("add `state` to `[cache] exclude`"), "{said}");
-    project.write(
-        "fastgate.toml",
-        &format!("[cache]\nexclude = ['state']\n{COMMAND}"),
-    );
+    project.configure(&format!("[cache]\nexclude = ['state']\n{COMMAND}"));
     assert_eq!(told(&project.fresh_once("nothing reads it")), None);
 
     // A folder that every run builds again from the same files says nothing of itself.
@@ -275,13 +274,18 @@ fn a_file_that_the_config_names_counts_although_git_ignores_it() {
     for (config, steps, linked) in [(reads, "", false), (step, inputs, false), ("", "", true)] {
         let project = Project::rust_in_app(&format!("{RUST}{config}"));
         let config = fs::read_to_string(project.root().join("fastgate.toml")).expect("read");
-        project.write("fastgate.toml", &format!("{config}{steps}"));
+        if !steps.is_empty() {
+            project.configure(&format!("{config}{steps}"));
+        }
         project.write(".gitignore", "target/\n/samples/\n/other/\n");
         project.write("samples/deep/a.txt", "one");
         project.write("other/a.txt", "one");
         if linked {
-            // A link that Git lists names the folder as well as a word of the config does.
             symlink("../samples", project.root().join("app/samples")).expect("a link");
+            never_kept(&project, "app/samples");
+            project.write("samples/deep/a.txt", "two");
+            never_kept(&project, "app/samples");
+            continue;
         }
         project.fresh_once("the first run");
         project.write("samples/deep/a.txt", "two");
@@ -378,7 +382,7 @@ fn run_with(project: &Project, env: &[(&str, &str)]) -> (bool, Value) {
 #[test]
 fn a_worktree_without_an_empty_folder_runs_fresh() {
     let project = Project::command(COMMAND);
-    project.write(".gitignore", "/out/\n__pycache__/\n");
+    project.write(".gitignore", "/scratch/\n__pycache__/\n");
     project.write("gone/__pycache__/a.pyc", "what a cache left");
     commit(project.root(), "what is ignored");
     project.fresh_once("the first run");
@@ -389,7 +393,7 @@ fn a_worktree_without_an_empty_folder_runs_fresh() {
     let before = project.ran();
     project.run_in(&tree);
     assert_eq!(project.ran(), before, "a cache is no reason to run");
-    for folder in ["out", "new"] {
+    for folder in ["scratch", "new"] {
         // Other files, so that the state without the folder has no pass yet.
         project.write("data/input.txt", folder);
         commit(project.root(), folder);

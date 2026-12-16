@@ -699,17 +699,21 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
 }
 
 #[test]
-fn a_repository_with_no_config_is_a_project_too() {
+fn a_repository_with_no_config_cannot_start_a_payload() {
     let s = sample();
     std::fs::remove_file(s.dir.path().join("fastgate.toml")).expect("remove the config");
-    let (doc, _) = exec(&s, EXEC_FIXTURE_MEMORY, &["true"], 0);
-    assert!(
-        !doc["exec"]["project"]
-            .as_str()
-            .unwrap_or_default()
-            .is_empty(),
-        "{doc}"
-    );
+    let out = s.run(&[
+        "queue",
+        "exec",
+        "--memory",
+        EXEC_FIXTURE_MEMORY,
+        "--",
+        "touch",
+        "payload-ran",
+    ]);
+    assert_eq!(code(&out), 2, "{}", stderr(&out));
+    assert!(stderr(&out).contains("FG2043"));
+    assert!(!s.dir.path().join("payload-ran").exists());
 }
 
 #[test]
@@ -909,7 +913,8 @@ fn queue_exec_uses_an_explicit_projects_identity_and_clamps_its_shares_once() {
     let sample = crate::common::Sample::new();
     let project = sample.dir.path().join("alt");
     std::fs::create_dir(&project).expect("project");
-    std::fs::write(
+    crate::common::write_project(project.join("fastgate.toml"), "").expect("project marker");
+    crate::common::write_project(
         project.join("named.toml"),
         "[project]\nid = \"explicit-test\"\n[share]\ncpu = \"99999\"\nmemory = \"999TiB\"\n",
     )
@@ -945,8 +950,9 @@ fn a_nested_run_names_the_project_mismatch_and_says_how_to_fix_it() {
     let s = sample();
     let root = s.dir.path();
     let outer_config = "[project]\nid = 'outer-project'\n";
-    std::fs::write(root.join("fastgate.toml"), outer_config).expect("outer project config");
-    std::fs::write(
+    crate::common::write_project(root.join("fastgate.toml"), outer_config)
+        .expect("outer project config");
+    crate::common::write_project(
         root.join("inner.toml"),
         "[project]\nid = 'inner-project'\n[target.job]\nrunner = 'command'\ncommand = ['touch', 'ran']\n",
     )
@@ -985,8 +991,12 @@ fn assert_checkout_boundary(inner_project: &str) {
     let root = s.dir.path();
     std::fs::create_dir(root.join("other")).expect("other checkout");
     crate::common::git(&root.join("other"), &["init", "-q"]);
-    write(root, "fastgate.toml", "[project]\nid = \"shared-name\"\n");
-    std::fs::write(
+    write(
+        root,
+        "fastgate.toml",
+        &crate::common::bounded("[project]\nid = \"shared-name\"\n"),
+    );
+    crate::common::write_project(
         root.join("other/fastgate.toml"),
         format!("[project]\nid = '{inner_project}'\n[share]\ncpu = '1'\n"),
     )
@@ -1017,7 +1027,7 @@ fn assert_checkout_boundary(inner_project: &str) {
 fn an_opt_in_tmpfs_stages_logs_and_publishes_them_to_the_home() {
     let s = super::sample();
     let ram = s.runtime();
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
 [target.stage]
@@ -1051,7 +1061,7 @@ command = ["sh", "-ec", 'test -n "$(ls -A "$FG_TEMP_CONTROL/logs")"; echo "$TMPD
 #[test]
 fn a_capped_run_reports_the_mode_and_retires_before_natural_exit() {
     let s = crate::common::Sample::on_disk();
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
 [target.write]

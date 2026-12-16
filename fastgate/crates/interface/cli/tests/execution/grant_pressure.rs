@@ -11,7 +11,7 @@ const COLD: u64 = 384 * MIB;
 pub(super) fn sample() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [share]
@@ -182,7 +182,7 @@ threads = 3
 junit = true
 command = ["sh", "-ec", "exec sh junit-fixture"]
 "#;
-    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     let (cold, code) = run_command(&sample, "work");
     assert_eq!(code, 0, "{cold}");
     assert_eq!(cold["cases"]["passed"], 2, "{cold}");
@@ -208,7 +208,7 @@ fn an_independently_charged_child_keeps_its_parent_bounded_cap() {
         .unwrap()
         .replace("1024MiB", "640MiB");
     let bin = env!("CARGO_BIN_EXE_fastgate");
-    fs::write(
+    crate::common::write_project(
         path,
         format!(
             r#"{config}
@@ -253,7 +253,7 @@ command = ["sh", "-ec", 'echo "$FASTGATE_LEASE_MEMORY" > granted-memory']
 {tool_override}
 "#
     );
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let (doc, code) = run_command(sample, "work");
     assert_eq!(code, 0, "{doc}");
     granted_memory(sample)

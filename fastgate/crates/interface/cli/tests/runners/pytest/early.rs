@@ -130,7 +130,7 @@ fn a_file_that_fails_only_beside_the_check_is_kept_with_no_other() {
     let keys = std::fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("config");
     suite.write(
         "fastgate.toml",
-        &keys.replace("budget = '5s'", "budget = '20s'"),
+        &crate::common::bounded(keys.replace("budget = '5s'", "budget = '20s'")),
     );
     let first = suite.run(&[]);
     first

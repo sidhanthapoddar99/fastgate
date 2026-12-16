@@ -8,7 +8,7 @@ fn config_show_effective_includes_defaults() {
     let file = dir.path().join("fastgate.toml");
     std::fs::write(
         &file,
-        "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )
     .expect("project config");
     let options = LoadOptions::files_only(Find::File(file));

@@ -19,13 +19,16 @@ const CONFIG: &str = r#"
 memory = "1GiB"
 cpu = "2"
 
+[boundary.lane-app-tests]
+paths = ["verdict.txt", "app/**"]
 [target.app-tests]
 runner = "command"
 command = ["/bin/sh", "-c", "test \"$(cat verdict.txt)\" = pass"]
 cache-inputs = "declared"
-owns = ["verdict.txt", "app/**"]
+boundary = 'lane-app-tests'
 
 [target.app-lint]
+boundary = 'lane-app-tests'
 runner = "ruff"
 rung = "lint"
 root = "app"
@@ -36,6 +39,7 @@ version = "0.17.6"
 follows = ["app-tests"]
 
 [target.app-types]
+boundary = 'lane-app-tests'
 runner = "tsc"
 rung = "typecheck"
 root = "app"
@@ -153,7 +157,7 @@ fn a_missing_tool_allows_later_rungs_and_never_certifies_green() {
 }
 
 #[test]
-fn the_test_and_check_rungs_each_report_an_observed_failure() {
+fn a_test_failure_blocks_check_but_overlapping_boundaries_pass() {
     if guard_off() {
         return;
     }
@@ -165,9 +169,9 @@ fn the_test_and_check_rungs_each_report_an_observed_failure() {
     fs::write(root.join("verdict.txt"), "pass\n").unwrap();
     let path = root.join("fastgate.toml");
     let config = fs::read_to_string(&path).unwrap();
-    fs::write(path, format!("{config}\n[target.overlap]\nrunner = 'command'\ncommand = ['true']\nowns = ['app/a.ts']\n")).unwrap();
-    let doc = gate(&sample, &["--all"], 1);
-    assert_eq!(statuses(&doc), ["passed", "passed", "passed", "failed"]);
+    crate::common::write_project(path, format!("{config}\n[boundary.lane-overlap]\npaths = ['app/a.ts']\n[target.overlap]\nrunner = 'command'\ncommand = ['true']\nboundary = 'lane-overlap'\n")).unwrap();
+    let doc = gate(&sample, &["--all"], 0);
+    assert_eq!(statuses(&doc), ["passed"; 4]);
 }
 
 #[test]

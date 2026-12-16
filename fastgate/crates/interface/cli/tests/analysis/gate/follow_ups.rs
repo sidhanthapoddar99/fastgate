@@ -29,7 +29,7 @@ fn a_failed_gate_shows_its_failure_as_run_does_and_last_knows_it() {
     assert!(last(&["--failed"]).0["last"].is_null());
 
     let command = CONFIG.replace("= pass", "= pass || { echo wrong verdict; exit 1; }");
-    fs::write(sample.dir.path().join("fastgate.toml"), command).unwrap();
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), command).unwrap();
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").unwrap();
     let out = sample.run_env(&["gate", "--all"], &[LIGHT_JOBS]);
     let text = stdout(&out);
@@ -143,7 +143,7 @@ CARGO_BUILD_BUILD_DIR = {build:?}
 CARGO_TARGET_DIR = {target:?}
 "#
     );
-    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     let report = observe_second_output_refusal(&sample, &build);
     let test = &report["rungs"][2]["details"];
     assert_eq!(report["rungs"][2]["status"], "could-not-run", "{report}");
@@ -202,14 +202,16 @@ fn fresh_gate_insights_are_structured_and_schema_checked() {
     let mut config = CONFIG.to_owned();
     config.push_str(
         r#"
+[boundary.lane-noisy]
+paths = ["noise.txt"]
 [target.noisy]
 runner = "command"
 cache-inputs = "declared"
 command = ["/bin/cat", "noise.txt"]
-owns = ["noise.txt"]
+boundary = 'lane-noisy'
 "#,
     );
-    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     sample.write("noise.txt", &"output from the test\n".repeat(60_000));
     let doc = gate(&sample, &["--all"], 0);
     assert!(

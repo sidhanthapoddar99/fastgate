@@ -190,9 +190,13 @@ fn a_failed_compile_names_the_checkouts_own_file() {
 fn a_target_that_turns_sharing_off_or_has_a_launcher_uses_no_store() {
     let Some(shared) = Shared::new() else { return };
     let off = format!("{SHARED}share-compiles = false\n");
-    shared.project.write("fastgate.toml", &off);
+    shared
+        .project
+        .write("fastgate.toml", &crate::common::bounded(off));
     passes(&shared.main());
-    shared.project.write("fastgate.toml", SHARED);
+    shared
+        .project
+        .write("fastgate.toml", &crate::common::bounded(SHARED));
     let root = shared.project.sample.dir.path();
     let own = ("CMAKE_CXX_COMPILER_LAUNCHER", "/usr/bin/env");
     passes(&shared.project.run_in(root, &["c", "--no-cache"], &[own]));

@@ -26,7 +26,7 @@ fn a_guide_named_from_the_package_s_folder_counts_by_content() {
     for declared in ["", "include-ignored = ['docs/guide.md']\n"] {
         let sample = doctested(|dir| {
             let config = format!("[target.rust]\nrunner = 'rust'\nbudget = '30s'\n{declared}");
-            write(dir, "fastgate.toml", &config);
+            crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
             append(dir, ".gitignore", "/docs/guide.md\n");
             write(dir, "docs/guide.md", GUIDE);
             let path = "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/guide.md\")";

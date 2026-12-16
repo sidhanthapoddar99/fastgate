@@ -324,7 +324,7 @@ fn native_check_sample() -> Sample {
     let root = sample.dir.path();
     let file = root.join("fastgate.toml");
     let config = std::fs::read_to_string(&file).expect("sample config");
-    std::fs::write(
+    crate::common::write_project(
         &file,
         config
             + r#"
@@ -486,7 +486,7 @@ fn a_run_with_failures_passes_its_schema() {
     let path = s.dir.path().join("fails.toml");
     let text = "[target.bad]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n\n\
                 [target.worse]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n";
-    std::fs::write(&path, text).expect("write");
+    crate::common::write_project(&path, text).expect("write");
     let (doc, out) = s.json(&["run", "--config", path.to_str().expect("UTF-8")]);
     assert_eq!(code(&out), 1);
     assert!(!doc["failures"].as_array().expect("failures").is_empty());

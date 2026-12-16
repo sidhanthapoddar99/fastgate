@@ -36,7 +36,7 @@ fn recover(guard: &str) {
     };
     let marker = s.dir.path().join("producer");
     let project = s.dir.path().join("producer.toml");
-    std::fs::write(
+    crate::common::write_project(
         &project,
         format!(
             "[target.e]\nrunner = \"command\"\njunit = true\ncommand = [\"sh\", \"-c\", \
@@ -489,7 +489,7 @@ fn a_disk_backed_private_runtime_refuses_the_run_before_producers() {
         "the fixture needs a non-tmpfs filesystem"
     );
     let expected = sample.dir.path().join("producer-was-started");
-    std::fs::write(
+    crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
         r#"[target.t]
 runner = "command"

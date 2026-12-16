@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+mod boundaries;
+pub(crate) use boundaries::{bounded, write_project};
 pub(crate) mod cargo;
 pub(crate) mod fixture;
 pub(crate) mod interrupt;
@@ -99,7 +101,7 @@ impl Sample {
         fixture::configure_home(&sample.home.path().join("fastgate"));
         std::fs::write(
             sample.dir.path().join("fastgate.toml"),
-            format!("[project]\nid = \"fixture\"\n{config}"),
+            format!("[project]\nid = \"fixture\"\n{}", bounded(config)),
         )
         .expect("a project with an explicit identity");
         sample

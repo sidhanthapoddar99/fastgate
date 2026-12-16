@@ -36,7 +36,7 @@ fn a_changed_compiler_flag_compiles_again_in_a_folder_of_its_own() {
     passes(&flagged);
     assert_eq!(project.compiled(), ["limit.cpp", "limit_test.cpp"]);
     let words = format!("{CONFIG}configure = ['-DCMAKE_CXX_FLAGS=-DLIMIT=9']\n");
-    project.write("fastgate.toml", &words);
+    project.write("fastgate.toml", &crate::common::bounded(words));
     project.write(
         "limit.h",
         "#ifndef LIMIT\n#define LIMIT 10\n#endif\nint limit();\n",
@@ -59,7 +59,10 @@ return 1;
 return 0; }\n";
     project.write("limit_test.cpp", test);
     let one = |name: &str| format!("[target.{name}]\nrunner = 'cmake'\nprofile = '{name}'\n");
-    project.write("fastgate.toml", &[one("Debug"), one("Release")].concat());
+    project.write(
+        "fastgate.toml",
+        &crate::common::bounded([one("Debug"), one("Release")].concat()),
+    );
     for _ in 0..2 {
         passes(&project.run(&["Debug"]));
         assert_eq!(project.run(&["Release"]).1, 1);
@@ -175,15 +178,15 @@ fn tests_that_an_option_turns_off_are_not_run() {
     );
     project.write("CMakeLists.txt", &lists);
     let on = format!("{CONFIG}configure = ['-DTESTS=ON']\n");
-    project.write("fastgate.toml", &on);
+    project.write("fastgate.toml", &crate::common::bounded(&on));
     passes(&project.run(&["c"]));
-    project.write("fastgate.toml", CONFIG);
+    project.write("fastgate.toml", &crate::common::bounded(CONFIG));
     let off = project.run(&["c"]);
     has_no_test(&off);
     let cause = off.0["diagnostics"][0]["cause"].as_str().expect("a cause");
     assert!(cause.contains("`TESTS` is off"), "{cause}");
     assert!(cause.contains("`configure = [\"-DTESTS=ON\"]`"), "{cause}");
-    project.write("fastgate.toml", &on);
+    project.write("fastgate.toml", &crate::common::bounded(on));
     passes(&project.run(&["c"]));
 }
 
@@ -288,7 +291,7 @@ fn a_build_that_was_cut_off_leaves_nothing_half_written() {
     };
     // Ninja keeps a log of what it finished, so there the next build finds such a file itself.
     let make = format!("{CONFIG}configure = ['-G', 'Unix Makefiles']\n");
-    project.write("fastgate.toml", &make);
+    project.write("fastgate.toml", &crate::common::bounded(make));
     passes(&project.run(&["c"]));
     let folder = project.folders().remove(0);
     let ended = |project: &Project| record(project)["build"]["Ended"].clone();

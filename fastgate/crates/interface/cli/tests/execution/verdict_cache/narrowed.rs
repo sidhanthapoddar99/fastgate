@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const CONFIG: &str = "[target.t]\nrunner = 'rust'\nowns = ['**/*.rs']\nbudget = '30s'\n";
+const CONFIG: &str = "[boundary.sources]\npaths = ['**/*.rs']\n[target.t]\nboundary = 'sources'\nrunner = 'rust'\nbudget = '30s'\n";
 const CHANGED: [&str; 2] = ["--changed", "HEAD"];
 const WHOLE: [&str; 1] = ["t"];
 
@@ -322,7 +322,9 @@ fn a_pass_of_one_test_file_does_not_answer_its_package() {
 /// target speaks of all its packages, so such a file is an input of a part too.
 #[test]
 fn a_part_rests_on_the_files_of_the_whole_target() {
-    let project = Project::new(&format!("{CONFIG}cache-inputs = 'declared'\n"));
+    let project = Project::new(&format!(
+        "{CONFIG}cache-inputs = 'declared'\nreads = ['beta/data.txt']\n"
+    ));
     project.edit("alpha", "edited");
     project.run(&CHANGED, &["alpha"]);
     project.reused(&CHANGED, ALPHA);
@@ -335,7 +337,7 @@ fn a_part_rests_on_the_files_of_the_whole_target() {
 
 #[test]
 fn a_part_of_a_parts_target_keeps_its_narrowed_pass_too() {
-    let parts = "[target.all]\nrunner = 'parts'\nparts = ['t']\nowns = ['fastgate.toml']\n";
+    let parts = "[boundary.aggregate]\npaths = ['fastgate.toml']\n[target.all]\nboundary = 'aggregate'\nrunner = 'parts'\nparts = ['t']\n";
     let project = Project::new(&format!("{CONFIG}selection = 'opt-in'\n{parts}"));
     project.edit("alpha", "edited");
     let first = project.run(&CHANGED, &["alpha"]);
@@ -392,7 +394,7 @@ fn a_check_of_a_narrowed_pass_runs_it_again_and_deletes_one_that_was_wrong() {
 fn a_narrowed_pass_whose_files_moved_during_the_run_is_taken_back() {
     let config = format!(
         "{CONFIG}reaches = ['writer']\n[target.writer]\nrunner = 'command'\ncommand = ['sh', 'write']\n\
-         owns = ['write']\ncache-inputs = 'never'\n"
+         boundary = 'script'\ncache-inputs = 'never'\n[boundary.script]\npaths = ['write']\n"
     );
     let project = Project::new(&config);
     let write = "if [ -e .git/move ]; then echo '// moved' >> alpha/src/lib.rs; fi\n";

@@ -62,7 +62,7 @@ fn solution(packages: &str, properties: &str) -> Sample {
     }
     sample.write(".gitignore", "bin\nobj\n.git-fixture-home/\n/logs/\n");
     let config = "[cache]\nreuse = true\n[target.net]\nrunner = 'dotnet'\nthreads = 2\n";
-    sample.write("fastgate.toml", config);
+    sample.write("fastgate.toml", &crate::common::bounded(config));
     commit(sample.dir.path(), "the solution");
     sample
 }

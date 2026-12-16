@@ -54,7 +54,9 @@ fn modules_that_pick_one_file_name_keep_their_reports_apart() {
     let config = std::fs::read_to_string(project.sample.dir.path().join("fastgate.toml"));
     let theirs = "env = { AfterMicrosoftNETSdkTargets = '/their.targets', ";
     let config = config.unwrap().replace("env = { ", theirs);
-    project.sample.write("fastgate.toml", &config);
+    project
+        .sample
+        .write("fastgate.toml", &crate::common::bounded(config));
     project.reports("A", A, &[("Adds", "Passed")]);
     project.reports("B", "/r/B/bin/Debug/net10.0/B.dll", &[("Adds", "Passed")]);
     project.ends(0, "Test run summary: Passed!\n  total: 2\n");

@@ -21,7 +21,7 @@ fn a_warm_gate_keeps_declared_tmpdir_headroom_and_reports_a_missing_sample() {
 fn wrapper_twice(unreadable: bool) {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     let (_unused, runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
     let cold_report = run(&sample, runtime.path());
     if unreadable {

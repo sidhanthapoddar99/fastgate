@@ -87,7 +87,7 @@ fn an_ignored_folder_behind_a_link_counts_whatever_excludes_it() {
     let project = Project::new();
     let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
     let config = format!("[cache]\nexclude = ['gen']\n{config}");
-    project.write("fastgate.toml", &config);
+    project.write("fastgate.toml", &crate::common::bounded(config));
     project.write("out/gen/b.d.ts", "export {}\n");
     project.link("link", "../out/gen");
     project.reads("link/b.d.ts");
@@ -146,7 +146,7 @@ fn a_link_the_key_holds_keeps_the_pass_and_one_it_does_not_hold_leaves_none() {
     project.settled("ts", "the link leads elsewhere");
     let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
     let config = format!("[cache]\nexclude = ['gen']\n{config}");
-    project.write("fastgate.toml", &config);
+    project.write("fastgate.toml", &crate::common::bounded(config));
     never_kept(&project, "ts", "the tool read `shared/gen`");
     // Here the key holds the link, and at first the file that it leads to.
     project.write(".git/info/exclude", "shared/gen\n.cache/\n");
