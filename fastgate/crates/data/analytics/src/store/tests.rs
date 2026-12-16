@@ -45,10 +45,7 @@ fn the_store_is_private_in_wal_mode_at_the_last_schema() {
     };
     assert_eq!(store.schema().expect("schema"), last);
     assert_eq!(
-        Reader::open(&path, MIGRATIONS)
-            .expect("reader")
-            .schema()
-            .expect("s"),
+        Reader::open(&path, MIGRATIONS).expect("reader").schema(),
         last
     );
     #[cfg(unix)]
@@ -212,7 +209,7 @@ fn an_immutable_reader_makes_no_side_file_and_keeps_the_readers_refusals() {
     };
     assert_eq!(names(), ["s.sqlite"]);
     let reader = Reader::open_immutable(&path, MIGRATIONS).expect("immutable");
-    assert_eq!(reader.schema().expect("schema").written, LAST);
+    assert_eq!(reader.schema().written, LAST);
     drop(reader);
     assert_eq!(names(), ["s.sqlite"], "an immutable read made a side file");
 

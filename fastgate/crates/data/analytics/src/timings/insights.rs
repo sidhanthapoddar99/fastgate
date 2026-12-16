@@ -118,7 +118,7 @@ fn snapshot(
     current: &[CurrentRun<'_>],
     deadline: Instant,
 ) -> fastgate_diag::Result<History> {
-    let schema = reader.schema()?.written;
+    let schema = reader.schema().written;
     let mut observations = current_observations(current)?;
     if schema >= TIMINGS_SCHEMA {
         let fresh_ids: BTreeSet<&str> = current.iter().map(|run| run.id).collect();
