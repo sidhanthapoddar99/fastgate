@@ -15,6 +15,7 @@ Find your task in the table. Open its file before your first command or edit for
 |---|---|
 | Set fastgate up in a project, or extend what `fastgate init` wrote | `references/05_setup.md`, then the nearest template below |
 | Install fastgate or pin its version | `references/01_install.md` |
+| Move a project set up under 0.2 to 0.3, or a run stops with FG2047 | `references/01_install.md` § After an update from 0.2 to 0.3 |
 | Add or change a target, a rule, a boundary, or a lint or typecheck unit | `references/02_config.md` |
 | Choose a command, and which changes it checks: `run`, `gate`, `lint`, `typecheck`, `plan` | `references/03_commands.md` |
 | A target runs every time, or a pass looks wrong | `references/04_reuse.md` § A target runs every time? |
