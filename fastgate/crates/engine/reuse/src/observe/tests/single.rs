@@ -11,6 +11,7 @@ fn arm_files(roots: &[PathBuf], files: &[PathBuf]) -> Observer {
         roots,
         files,
         prune: &|_| false,
+        cache: None,
     })
 }
 
@@ -90,6 +91,7 @@ fn single_files_past_the_bound_join_the_one_gap() {
         roots: &[],
         files: &files,
         prune: &|_| false,
+        cache: None,
     };
     let observer = Observer::arm_bounded(watched, 1);
     files.iter().for_each(|file| read(file));

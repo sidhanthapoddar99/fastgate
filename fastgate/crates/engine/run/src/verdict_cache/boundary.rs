@@ -120,7 +120,7 @@ impl Run<'_> {
         let prefix = &self.place.repo.prefix;
         let reach = watch::Reach::of(&self.loaded.project, prefix, target);
         let root = before.files.root();
-        pending.watch = Watch::plan(root, whole.uncovered(), &before.build_outputs, &reach);
+        pending.watch = Watch::plan(root, whole.uncovered(), &before.outputs, &reach);
     }
 
     /// The target starts: its planned watch begins.

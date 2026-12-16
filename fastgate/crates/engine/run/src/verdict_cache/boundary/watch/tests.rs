@@ -1,8 +1,18 @@
-use super::{Reach, Watch, unwatched};
+use super::{Reach, Watch};
+use fastgate_cache::outputs::Outputs;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The outputs in the checkout at `top`, a project at its top, whose tool named `roots` and whose
+/// config takes out `exclude`.
+fn outputs(top: &Path, roots: &[PathBuf], exclude: &[&str]) -> Arc<Outputs> {
+    let exclude: BTreeSet<String> = exclude.iter().map(|name| (*name).to_owned()).collect();
+    Arc::new(Outputs::new(top, Path::new(""), roots, &exclude, &[]).unwrap())
+}
 
 /// A plan for a target whose reach is the whole checkout.
-fn planned(root: &Path, uncovered: &[&str], outputs: &[PathBuf]) -> Watch {
+fn planned(root: &Path, uncovered: &[&str], outputs: &Arc<Outputs>) -> Watch {
     let uncovered: Vec<PathBuf> = uncovered.iter().map(PathBuf::from).collect();
     let everything = Reach {
         prefix: PathBuf::new(),
@@ -11,39 +21,43 @@ fn planned(root: &Path, uncovered: &[&str], outputs: &[PathBuf]) -> Watch {
     Watch::plan(root, &uncovered, outputs, &everything)
 }
 
-#[test]
-fn nothing_left_to_watch_plans_nothing() {
-    let root = tempfile::tempdir().unwrap();
-    let outputs = [root.path().join("out")];
-    let watch = planned(root.path(), &[], &outputs);
-    assert!(matches!(watch, Watch::Idle));
-    let watch = planned(
-        root.path(),
-        &[".cache", "out/gen", ".fastgate-held"],
-        &outputs,
-    );
-    assert!(matches!(watch, Watch::Idle));
+/// The real path of a new folder, as a checkout's top is.
+fn top() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let real = std::fs::canonicalize(dir.path()).unwrap();
+    (dir, real)
 }
 
 #[test]
-fn caches_fastgate_state_and_build_outputs_are_never_watched() {
-    let outputs = [PathBuf::from("/r/web/build")];
-    for path in [
-        "/r/web/.cache",
-        "/r/web/.pytest_cache",
-        "/r/web/build/x",
-        "/r/a/.fastgate-held",
-    ] {
-        assert!(unwatched(Path::new(path), &outputs), "{path}");
-    }
-    for path in [
-        "/r/web/dist",
-        "/r/web/builder",
-        "/r/.cachefile",
-        "/r/.fastgate-settings",
-    ] {
-        assert!(!unwatched(Path::new(path), &outputs), "{path}");
-    }
+fn nothing_left_to_watch_plans_nothing() {
+    let (_dir, root) = top();
+    let outputs = outputs(&root, &[root.join("out")], &[]);
+    let watch = planned(&root, &[], &outputs);
+    assert!(matches!(watch, Watch::Idle));
+    let watch = planned(&root, &[".cache", "out/gen"], &outputs);
+    assert!(matches!(watch, Watch::Idle));
+}
+
+/// A name of the shared list of caches, a tool's root and a name `[cache] exclude` takes out are
+/// outputs, so no watch plans them. Every other ignored entry is planned.
+#[cfg(target_os = "linux")]
+#[test]
+fn caches_tool_roots_and_excluded_names_are_never_watched() {
+    let (_dir, root) = top();
+    let outputs = outputs(&root, &[root.join("web/build")], &["scratch"]);
+    let left_out = [".cache", "web/.pytest_cache", "web/build/x", "web/scratch"];
+    let kept = [
+        "web/dist",
+        "web/builder",
+        ".cachefile",
+        ".fastgate-settings",
+    ];
+    let entries = match planned(&root, &[left_out, kept].concat(), &outputs) {
+        Watch::Planned(plan) => plan.entries,
+        _ => Vec::new(),
+    };
+    let kept: Vec<PathBuf> = kept.iter().map(|entry| root.join(entry)).collect();
+    assert_eq!(entries, kept);
 }
 
 /// A target watches only the ignored entries under its own lane and the lanes it uses, never
@@ -74,7 +88,8 @@ fn a_target_watches_only_ignored_entries_in_its_reach() {
     .collect();
     let plan = |target: &str| {
         let reach = Reach::of(&loaded.project, "proj/", target);
-        match Watch::plan(Path::new("/top"), &uncovered, &[], &reach) {
+        let none = outputs(Path::new("/top"), &[], &[]);
+        match Watch::plan(Path::new("/top"), &uncovered, &none, &reach) {
             Watch::Planned(plan) => plan.entries,
             _ => Vec::new(),
         }
@@ -101,13 +116,14 @@ fn a_target_watches_only_ignored_entries_in_its_reach() {
 #[cfg(target_os = "linux")]
 mod moves {
     use super::super::Moment;
-    use super::{Watch, planned};
+    use super::{Watch, outputs, planned};
 
     /// A plan of a folder, a single file and a path that is not there.
     fn three(root: &tempfile::TempDir) -> Watch {
         std::fs::create_dir_all(root.path().join("dist")).unwrap();
         std::fs::write(root.path().join("loose"), "x").unwrap();
-        planned(root.path(), &["dist", "loose", "missing"], &[])
+        let none = outputs(root.path(), &[], &[]);
+        planned(root.path(), &["dist", "loose", "missing"], &none)
     }
 
     /// Planned at the decision, armed at the start, ended at the end. No other move changes it.

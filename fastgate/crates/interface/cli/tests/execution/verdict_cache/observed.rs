@@ -223,3 +223,38 @@ fn a_hit_watches_nothing() {
     assert!(!watched(&hit), "{hit}");
     assert!(target(&hit, "t")["cache"]["state"] == "reused", "{hit}");
 }
+
+/// A folder that holds a `CACHEDIR.TAG` beginning with the tag's signature is an output, whatever
+/// tool the target runs: what a test reads there while another program swaps it keeps the pass,
+/// unwarned. A tag without the signature marks nothing, so the same swap stores no pass.
+#[test]
+fn a_cache_folder_marked_by_its_tag_is_never_watched() {
+    let twice = "cat data/dist/fixture.json\nhold ready release\n\
+                 cat data/dist/fixture.json\nhold read restored\n";
+    let signed = "Signature: 8a477f597d28d172789f06886806bc55\n# a cache\n";
+    for (tag, keeps) in [(signed, true), ("Signature: another tool's\n", false)] {
+        let project = lane(twice);
+        project.write("data/dist/CACHEDIR.TAG", tag);
+        project.fresh_once("the first run");
+        project.write("data/input.txt", "two");
+        let report = project.run_held(|project| {
+            project.write("data/dist/fixture.json", "B");
+            project.write(".git/release", "");
+            mark(project, "read");
+            project.write("data/dist/fixture.json", "A");
+            project.write(".git/restored", "");
+        });
+        clear(&project, &["read", "restored"]);
+        assert_eq!(
+            why(&report).contains("was stored"),
+            keeps,
+            "{tag}: {report}"
+        );
+        assert_eq!(said(&report, "FG6038").is_empty(), keeps, "{tag}: {report}");
+        if keeps {
+            for code in ["FG2048", "FG2051"] {
+                assert!(said(&report, code).is_empty(), "{code}: {report}");
+            }
+        }
+    }
+}

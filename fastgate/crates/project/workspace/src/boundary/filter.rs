@@ -7,37 +7,54 @@ use crate::config::project::{BoundaryDef, ProjectFile};
 use crate::select::matcher::project_glob;
 use globset::{GlobSet, GlobSetBuilder};
 
+/// The characters that make a glob's name match more than itself.
+const WILD: [char; 5] = ['*', '?', '[', '{', '\\'];
+
 #[derive(Debug, Clone)]
 struct Patterns {
     set: GlobSet,
-    /// Each glob up to its first wildcard, and whether it has none, so matches only itself.
+    /// Each glob up to its first wildcard.
     prefixes: Vec<String>,
-    literal: Vec<bool>,
+    globs: Vec<String>,
 }
 
 impl Patterns {
     fn compile<'a>(globs: impl Iterator<Item = &'a String>) -> Result<Self, String> {
         let mut builder = GlobSetBuilder::new();
-        let (mut prefixes, mut literal) = (Vec::new(), Vec::new());
+        let (mut prefixes, mut kept) = (Vec::new(), Vec::new());
         for glob in globs {
             builder.add(project_glob(glob)?);
-            let end = glob.find(['*', '?', '[', '{', '\\']);
-            prefixes.push(glob[..end.unwrap_or(glob.len())].to_owned());
-            literal.push(end.is_none());
+            let end = glob.find(WILD).unwrap_or(glob.len());
+            prefixes.push(glob[..end].to_owned());
+            kept.push(glob.clone());
         }
         let set = builder.build().map_err(|why| why.to_string())?;
         Ok(Self {
             set,
             prefixes,
-            literal,
+            globs: kept,
         })
     }
 
-    /// Whether a glob could match a path below `folder`, which ends in `/`.
-    fn holds_below(&self, folder: &str) -> bool {
-        let prefixes = self.prefixes.iter().zip(&self.literal);
-        prefixes.into_iter().any(|(prefix, literal)| {
-            prefix.starts_with(folder) || !literal && folder.starts_with(prefix.as_str())
+    /// Whether a glob could match a path below the folder whose names are `folder`. A `*` stays
+    /// in one name, so each name of the folder must meet a name of the glob that is the same or
+    /// has a wildcard, unless the glob reaches any depth with `**` first. A brace may hold a `/`,
+    /// so a glob with one may match anywhere.
+    fn holds_below(&self, folder: &[&str]) -> bool {
+        self.globs.iter().any(|glob| {
+            if glob.contains('{') {
+                return true;
+            }
+            let mut parts = glob.split('/');
+            for name in folder {
+                match parts.next() {
+                    None => return false,
+                    Some("**") => return true,
+                    Some(part) if part.contains(WILD) || part == *name => {}
+                    Some(_) => return false,
+                }
+            }
+            parts.next().is_some()
         })
     }
 
@@ -151,7 +168,7 @@ impl Scope {
     /// Whether a boundary in scope owns `path`, or could own a path below it, whatever its
     /// filters leave out: the target's reach, its own lane and the lanes it uses.
     pub fn reaches(&self, path: &str) -> bool {
-        let folder = format!("{}/", path.trim_end_matches('/'));
+        let folder: Vec<&str> = path.trim_end_matches('/').split('/').collect();
         self.0
             .iter()
             .any(|(paths, _)| paths.set.is_match(path) || paths.holds_below(&folder))

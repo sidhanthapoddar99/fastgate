@@ -14,6 +14,7 @@ use super::{
     FOLDERS, Gap, Observed, Observer, Watched, linux::before_now, table::Table, walk::walk,
 };
 
+mod marked;
 mod replace;
 mod single;
 mod support;
@@ -122,6 +123,7 @@ fn subfolders_are_seen_pruned_and_linked_ones_are_not() {
         roots: std::slice::from_ref(&root),
         files: &[],
         prune: &|path| path.ends_with("pruned"),
+        cache: None,
     });
     read(&seen);
     read(&pruned);
@@ -150,6 +152,7 @@ fn hard_links_symbolic_links_and_missing_roots_are_harmless() {
         roots: &roots,
         files: &[],
         prune: &|_| false,
+        cache: None,
     });
     read(&linked);
     read(&root.join("s"));
@@ -172,6 +175,7 @@ fn folders_past_the_bound_are_one_gap() {
         roots: std::slice::from_ref(&root),
         files: &[],
         prune: &|_| false,
+        cache: None,
     };
     let observer = Observer::arm_bounded(watched, 3);
     read(&top);
@@ -221,14 +225,13 @@ fn overflow_is_a_gap_and_earlier_results_stand() {
     let before = before_now();
     let inotify = inotify::init(CreateFlags::CLOEXEC).unwrap();
     let (mut table, mut gaps) = (Table::default(), Vec::new());
-    walk(
-        &inotify,
-        std::slice::from_ref(&root),
-        &|_| false,
-        FOLDERS,
-        &mut table,
-        &mut gaps,
-    );
+    let watched = Watched {
+        roots: std::slice::from_ref(&root),
+        files: &[],
+        prune: &|_| false,
+        cache: None,
+    };
+    walk(&inotify, &watched, FOLDERS, &mut table, &mut gaps);
     let wd = *table.folders.keys().next().unwrap();
     table.record(wd, ReadFlags::OPEN | ReadFlags::ACCESS, Some(c"a"));
     table.record(-1, ReadFlags::QUEUE_OVERFLOW, None);

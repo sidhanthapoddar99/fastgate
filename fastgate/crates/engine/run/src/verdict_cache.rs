@@ -706,10 +706,12 @@ impl Run<'_> {
     /// for one it did not, because then no key holds its settings.
     pub(crate) fn programs(&self, target: &str) -> Option<crate::contract::Programs> {
         use fastgate_reuse::program::Mode;
+        // A program that does not run is not watched, so the ignored files it reads would be
+        // missing from the new pass while a watch is planned or running.
         if self
             .pending
             .get(target)
-            .is_some_and(|p| !p.before.omitted.is_empty())
+            .is_some_and(|pending| pending.watch.watching())
         {
             return None;
         }

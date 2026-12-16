@@ -88,10 +88,10 @@ fn a_read_file_that_changed_withholds_this_pass_and_names_its_folder() {
 }
 
 #[test]
-fn a_file_a_role_claims_or_fastgate_keeps_is_left_alone() {
-    let checkout = Checkout::new(&["claimed", ".fastgate-held/lock", "own"]);
+fn a_file_a_role_claims_is_left_alone() {
+    let checkout = Checkout::new(&["claimed", "own"]);
     let claimed = [checkout.at("claimed")];
-    let changed = [checkout.at("claimed"), checkout.at(".fastgate-held/lock")];
+    let changed = [checkout.at("claimed")];
     let done = checkout.conclude(seen(&[checkout.at("own")], &changed), &claimed, BOUND);
     assert!(done.withhold.is_none(), "{done:?}");
     assert_eq!(done.stamped.map(|s| s.count), Some(1));

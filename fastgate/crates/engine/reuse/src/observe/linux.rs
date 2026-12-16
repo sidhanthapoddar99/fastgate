@@ -84,14 +84,7 @@ fn start(
     let inotify = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
         .map_err(|error| format!("inotify_init1: {error}"))?;
     let mut table = Table::default();
-    walk::walk(
-        &inotify,
-        watched.roots,
-        watched.prune,
-        bound,
-        &mut table,
-        gaps,
-    );
+    walk::walk(&inotify, &watched, bound, &mut table, gaps);
     walk::files(&inotify, watched.files, bound, &mut table, gaps);
     if table.folders.is_empty() {
         return Ok(None);

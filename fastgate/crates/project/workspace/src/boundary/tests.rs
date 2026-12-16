@@ -196,14 +196,32 @@ fn a_targets_reach_is_its_boundaries_paths_and_what_they_use() {
         assert!(!other.reaches(path), "{path}");
     }
     let one = project(
-        "[boundary.one]\npaths=['note','data/f.json']\n[target.t]\nboundary='one'\nrunner='go'",
+        "[boundary.one]\npaths=['note','data/f.json','*.c','a/*/b/**']\n[target.t]\nboundary='one'\nrunner='go'",
     )
     .unwrap();
     let one = super::Scope::new(&one.project, "t").unwrap();
-    for path in ["note", "data", "data/f.json"] {
+    for path in [
+        "note",
+        "data",
+        "data/f.json",
+        "x.c",
+        "a/any",
+        "a/any/b",
+        "a/any/b/c/d",
+    ] {
         assert!(one.reaches(path), "{path}");
     }
-    for path in ["notes.md", "note/x", "data/g.json", "data/f.json.bak"] {
+    // A `*` stays in one name: `*.c` reaches no folder, and `a/*/b/**` none beside `b`.
+    for path in [
+        "notes.md",
+        "note/x",
+        "data/g.json",
+        "data/f.json.bak",
+        ".fastgate-settings/fastgate.toml",
+        "src",
+        "src/x.c",
+        "a/any/c",
+    ] {
         assert!(!one.reaches(path), "{path}");
     }
 }

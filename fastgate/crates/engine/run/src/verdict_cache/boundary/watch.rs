@@ -1,10 +1,12 @@
 //! The watch on the ignored files a target's key leaves out, from the target's start to its end.
 //! Only a target that runs fresh is watched: a hit starts nothing and watches nothing.
 
-use fastgate_reuse::observe::{self, Observed, Observer, Watched};
+use fastgate_cache::outputs::{Outputs, TAG, tagged};
+use fastgate_reuse::observe::{self, Marker, Observed, Observer, Watched};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::project::ProjectFile;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Where one target's watch stands. Every move goes through [`Watch::advance`], and
 /// [`Watch::observed`] ends it.
@@ -26,11 +28,10 @@ pub(in crate::verdict_cache) enum Moment {
     End,
 }
 
-/// The ignored entries to watch, absolute, and the build tool's output folders, which nobody
-/// watches.
+/// The ignored entries to watch, absolute, and the target's outputs, which nobody watches.
 pub(in crate::verdict_cache) struct Plan {
     entries: Vec<PathBuf>,
-    outputs: Vec<PathBuf>,
+    outputs: Arc<Outputs>,
 }
 
 /// Where a target's tests may read a file nobody named: its boundary's paths and those of every
@@ -70,23 +71,26 @@ impl Reach {
 
 impl Watch {
     /// The watch of `uncovered`, ignored entries relative to `root` that the key leaves out, in
-    /// the target's reach. Nothing left to watch, or a host with no observer, plans nothing.
+    /// the target's reach and not among its `outputs`. Nothing left to watch, or a host with no
+    /// observer, plans nothing.
     pub(in crate::verdict_cache) fn plan(
         root: &Path,
         uncovered: &[PathBuf],
-        outputs: &[PathBuf],
+        outputs: &Arc<Outputs>,
         reach: &Reach,
     ) -> Self {
         if !observe::AVAILABLE || uncovered.is_empty() {
             return Self::Idle;
         }
-        let outputs = outputs.to_vec();
         let near = uncovered.iter().filter(|entry| reach.holds(entry));
         let entries = near.map(|entry| root.join(entry));
-        let entries: Vec<PathBuf> = entries.filter(|path| !unwatched(path, &outputs)).collect();
+        let entries: Vec<PathBuf> = entries
+            .filter(|path| !outputs.prune_ignored(path))
+            .collect();
         if entries.is_empty() {
             return Self::Idle;
         }
+        let outputs = Arc::clone(outputs);
         Self::Planned(Plan { entries, outputs })
     }
 
@@ -98,6 +102,11 @@ impl Watch {
             (Self::Armed(observer), Moment::End) => Self::Ended(observer.finish()),
             (state, _) => state,
         };
+    }
+
+    /// Whether the watch is planned or running.
+    pub(in crate::verdict_cache) fn watching(&self) -> bool {
+        matches!(self, Self::Planned(_) | Self::Armed(_))
     }
 
     /// What the watch saw, ending it if it still runs. `None` when it never started.
@@ -112,6 +121,8 @@ impl Watch {
 
 impl Plan {
     /// One `symlink_metadata` per entry says whether it is a folder to enter or a single file.
+    /// Every folder below an entry is ignored too, so the outputs of ignored paths prune it, and a
+    /// folder whose listing shows a cache tag is asked once whether the tag is a real one.
     fn arm(self) -> Observer {
         let (mut roots, mut files) = (Vec::new(), Vec::new());
         for entry in self.entries {
@@ -125,19 +136,13 @@ impl Plan {
         Observer::arm(Watched {
             roots: &roots,
             files: &files,
-            prune: &|path| unwatched(path, &outputs),
+            prune: &|folder| outputs.prune_ignored(folder),
+            cache: Some(Marker {
+                name: TAG,
+                marks: &tagged,
+            }),
         })
     }
-}
-
-/// Whether nobody watches `path`, because it is a tool's cache, fastgate's own state, or what the
-/// build tool makes. The one place that knows which folders are outputs.
-pub(in crate::verdict_cache) fn unwatched(path: &Path, outputs: &[PathBuf]) -> bool {
-    let name = path.file_name().and_then(|name| name.to_str());
-    name.is_some_and(|name| {
-        fastgate_base::ignored::CACHES.contains(&name)
-            || fastgate_base::fs::own_output::private_name(name)
-    }) || outputs.iter().any(|output| path.starts_with(output))
 }
 
 #[cfg(test)]

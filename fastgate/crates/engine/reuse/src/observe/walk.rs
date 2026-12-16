@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -14,7 +14,7 @@ use rustix::{
 };
 
 use super::{
-    Gap,
+    Gap, Marker, Watched,
     table::{Folder, Seen, Table},
 };
 
@@ -29,17 +29,17 @@ const EVENTS: WatchFlags = WatchFlags::OPEN
 
 /// Breadth first, so the bound leaves out the deepest folders. Each folder is listed once even
 /// when roots overlap. A folder reached by a second path that the kernel already watches keeps
-/// its first path.
+/// its first path. A folder marked as a cache is neither watched nor entered.
 pub(super) fn walk(
     inotify: impl AsFd,
-    roots: &[PathBuf],
-    prune: &dyn Fn(&Path) -> bool,
+    watched: &Watched<'_>,
     bound: usize,
     table: &mut Table,
     gaps: &mut Vec<Gap>,
 ) {
     let mut queued: HashSet<PathBuf> = HashSet::new();
-    let mut queue: VecDeque<PathBuf> = roots
+    let mut queue: VecDeque<PathBuf> = watched
+        .roots
         .iter()
         .filter(|root| queued.insert((*root).clone()))
         .cloned()
@@ -52,9 +52,14 @@ pub(super) fn walk(
             });
             return;
         }
-        let Some(files) = list(&path, prune, &mut queued, &mut queue, gaps) else {
+        let Some((files, folders)) = list(&path, gaps) else {
             continue;
         };
+        if marked(&path, &files, watched.cache) {
+            continue;
+        }
+        let entered = folders.into_iter().filter(|sub| !(watched.prune)(sub));
+        queue.extend(entered.filter(|sub| queued.insert(sub.clone())));
         match inotify::add_watch(inotify.as_fd(), &path, EVENTS) {
             Ok(wd) => {
                 table.folders.entry(wd).or_insert(Folder { path, files });
@@ -118,15 +123,15 @@ pub(super) fn files(
     }
 }
 
-/// The regular files of one folder by name, and its real subfolders queued. A folder that is
-/// gone or is not a folder holds nothing to watch, so it is skipped without a gap.
-fn list(
-    path: &Path,
-    prune: &dyn Fn(&Path) -> bool,
-    queued: &mut HashSet<PathBuf>,
-    queue: &mut VecDeque<PathBuf>,
-    gaps: &mut Vec<Gap>,
-) -> Option<HashMap<OsString, Seen>> {
+/// Whether the listing `files` of `folder` shows the cache's marker and the caller says the folder
+/// is a cache.
+fn marked(folder: &Path, files: &HashMap<OsString, Seen>, cache: Option<Marker<'_>>) -> bool {
+    cache.is_some_and(|cache| files.contains_key(OsStr::new(cache.name)) && (cache.marks)(folder))
+}
+
+/// The regular files of one folder by name, and its real subfolders. A folder that is gone or is
+/// not a folder holds nothing to watch, so it is skipped without a gap.
+fn list(path: &Path, gaps: &mut Vec<Gap>) -> Option<(HashMap<OsString, Seen>, Vec<PathBuf>)> {
     let cannot = |error: io::Error, gaps: &mut Vec<Gap>| {
         let quiet = matches!(
             error.kind(),
@@ -142,7 +147,7 @@ fn list(
     let entries = fs::read_dir(path)
         .map_err(|error| cannot(error, gaps))
         .ok()?;
-    let mut files = HashMap::new();
+    let (mut files, mut folders) = (HashMap::new(), Vec::new());
     for entry in entries {
         let entry = entry.map_err(|error| cannot(error, gaps)).ok()?;
         // The type comes from the listing itself; only a file system that leaves it out costs a
@@ -153,13 +158,10 @@ fn list(
         if kind.is_file() {
             files.insert(entry.file_name(), Seen::default());
         } else if kind.is_dir() {
-            let sub = entry.path();
-            if !prune(&sub) && queued.insert(sub.clone()) {
-                queue.push_back(sub);
-            }
+            folders.push(entry.path());
         }
     }
-    Some(files)
+    Some((files, folders))
 }
 
 fn watch_error(error: Errno) -> String {

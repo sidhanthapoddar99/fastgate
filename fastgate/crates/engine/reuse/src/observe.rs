@@ -85,6 +85,16 @@ pub struct Watched<'a> {
     pub files: &'a [PathBuf],
     /// Which subfolders of a root not to enter or watch.
     pub prune: &'a dyn Fn(&Path) -> bool,
+    /// How a folder says it is a cache, which is neither entered nor watched.
+    pub cache: Option<Marker<'a>>,
+}
+
+/// A file whose name in a folder's listing asks `marks` whether the folder is a cache. A folder
+/// without the name costs no question, so no file is opened for it.
+#[derive(Clone, Copy)]
+pub struct Marker<'a> {
+    pub name: &'a str,
+    pub marks: &'a dyn Fn(&Path) -> bool,
 }
 
 impl Observer {
@@ -137,6 +147,7 @@ mod tests {
             roots: &[dir.path().to_path_buf()],
             files: std::slice::from_ref(&file),
             prune: &|_| false,
+            cache: None,
         });
         std::fs::read(&file).unwrap();
         let observed = observer.finish();

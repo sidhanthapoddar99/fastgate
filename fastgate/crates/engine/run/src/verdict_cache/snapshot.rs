@@ -54,21 +54,15 @@ fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<Stri
 /// The inputs of a target at one moment, and the facts its language named that no file holds.
 pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
-    pub(super) omitted: Vec<String>,
-    /// The folders the build tool names as its outputs, which nobody watches.
-    pub(super) build_outputs: Vec<PathBuf>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     pub(super) inputs: RunInputs,
     pub(super) facts: Vec<(String, String)>,
     /// What the target's run may write, which counts for nothing. A walk below the checkout asks
     /// [`Outputs::prune`] of each folder before it enters it, with no file read, and
-    /// [`fastgate_cache::outputs::tagged`] of a folder whose listing shows a cache tag.
-    #[expect(
-        dead_code,
-        reason = "the observer of the omitted folders is its first reader"
-    )]
-    pub(super) outputs: Outputs,
+    /// [`fastgate_cache::outputs::tagged`] of a folder whose listing shows a cache tag. Shared
+    /// with the watch, which asks it while the target runs.
+    pub(super) outputs: Arc<Outputs>,
 }
 
 impl Snapshot {
@@ -300,19 +294,15 @@ impl Reader<'_> {
             self.answers.ask_within(query, environment, launched, limit)
         })?);
         let outputs = listing.outputs(&request)?;
-        let omitted = if check.is_some() {
-            Vec::new()
-        } else {
-            inputs.scope_to_boundary(&request, target, &outputs)?
-        };
+        if check.is_none() {
+            inputs.scope_to_boundary(&request, target, &outputs)?;
+        }
         Ok(Snapshot {
             warning,
-            omitted,
-            build_outputs,
             files: Arc::clone(listing.files()),
             inputs,
             facts,
-            outputs,
+            outputs: Arc::new(outputs),
         })
     }
 

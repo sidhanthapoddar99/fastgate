@@ -148,10 +148,15 @@ fn boundary_veto_sees_unlisted_small_tree_opens_but_ignores_tool_state() {
     }
 }
 
+/// fastgate keeps its records only in its home, its run folder or a build tool's folder, which a
+/// build tool marks with a cache tag, as Cargo does its target folder. A test that reads one there
+/// adds nothing to the pass.
 #[test]
 fn private_records_are_neither_inputs_nor_observed_reads() {
     let sample = project("web/dist/.fastgate-build-once/record");
     sample.write(".gitignore", "/web/dist/\n");
+    let tag = "Signature: 8a477f597d28d172789f06886806bc55\n# a build tool's folder\n";
+    sample.write("web/dist/CACHEDIR.TAG", tag);
     commit(sample.dir.path(), "an ignored output tree");
     let files = [
         "web/dist/.fastgate-build-once/record",

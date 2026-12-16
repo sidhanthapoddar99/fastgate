@@ -128,14 +128,12 @@ fn stamp_all(opened: &[PathBuf], view: &View<'_>, before: (i64, i64), bound: Bou
 }
 
 impl View<'_> {
-    /// `path` relative to the checkout's top, unless a role claims it or it is fastgate's own.
+    /// `path` relative to the checkout's top, unless a role claims it.
     fn unclaimed(&self, path: &Path) -> Option<PathBuf> {
         if (self.claims)(path) {
             return None;
         }
-        let relative = path.strip_prefix(self.root).ok()?;
-        let name = relative.to_str()?;
-        (!fastgate_base::fs::own_output::private_path(name)).then(|| relative.to_owned())
+        path.strip_prefix(self.root).ok().map(Path::to_owned)
     }
 
     /// The name `[cache] exclude` takes to leave `relative` out: that of the ignored entry it lies

@@ -14,19 +14,17 @@ fn build(root: &Path) {
     fs::write(root.join(".rustc_info.json"), "{}").unwrap();
 }
 
-/// The inputs at the look `at` and what they leave out, for a target whose tool named `roots`.
-fn inputs(request: &Request<'_>, at: &Listing<'_>) -> (RunInputs, Vec<String>) {
+/// The inputs at the look `at`, for a target whose tool named `roots`.
+fn inputs(request: &Request<'_>, at: &Listing<'_>) -> RunInputs {
     let mut inputs = collect_shared_verdict(request, &Derived::default(), at, deadline()).unwrap();
     let outputs = at.outputs(request).unwrap();
-    let omitted = inputs.scope_to_boundary(request, "t", &outputs).unwrap();
-    (inputs, omitted)
+    inputs.scope_to_boundary(request, "t", &outputs).unwrap();
+    inputs
 }
 
-/// What two looks around a build show.
+/// What two looks around a build show: why the later look holds no pass of the earlier one, if
+/// it holds none.
 struct Across {
-    /// What each look leaves out and watches.
-    omitted: [Vec<String>; 2],
-    /// Why the later look holds no pass of the earlier one, if it holds none.
     refused: Option<String>,
 }
 
@@ -44,10 +42,10 @@ fn across_a_build(ignore: &str, named: bool) -> Across {
         request.around.outputs = &roots;
     }
     let at = boundary_look(&request).unwrap();
-    let (before, omitted) = inputs(&request, &at);
+    let before = inputs(&request, &at);
     assert!(!roots[0].exists());
     build(&roots[0]);
-    let (after, again) = inputs(&request, &at.next(deadline()).unwrap());
+    let after = inputs(&request, &at.next(deadline()).unwrap());
     let publishing = before.verify_verdict_unchanged(&after, Some(&mut Publishing::default()));
     let strict = || before.verify_verdict_unchanged(&after, None);
     let refused = publishing.and_then(|()| strict()).err().map(|why| why.0);
@@ -60,23 +58,16 @@ fn across_a_build(ignore: &str, named: bool) -> Across {
         let parts = [&before, &after].map(|inputs| inputs.whole().unwrap().parts());
         assert_eq!(parts[0], parts[1]);
     }
-    Across {
-        omitted: [omitted, again],
-        refused,
-    }
+    Across { refused }
 }
 
 #[test]
 fn a_tool_s_root_counts_for_nothing_from_before_it_exists_whether_git_ignores_it_or_not() {
     for ignore in ["front/objects/\n", ""] {
+        // With no refusal, the build left nothing in the key, the ignored entries or the
+        // unwatched ones, as `across_a_build` checks.
         let across = across_a_build(ignore, true);
         assert_eq!(across.refused, None, "{ignore:?}");
-        let [before, after] = &across.omitted;
-        assert_eq!(before, after, "{ignore:?}");
-        assert!(
-            !after.iter().any(|path| path.contains("objects")),
-            "{after:?}"
-        );
     }
 }
 
@@ -91,8 +82,8 @@ fn the_same_folder_with_no_tool_fact_keeps_its_old_answer() {
 }
 
 /// A file that Git would add in a source folder named like a cache counts: `.claude` lies in the
-/// lane and changes the key, and `coverage`, which the boundary leaves out by name, is watched.
-/// The same folders that Git ignores still count for nothing.
+/// lane and changes the key, and `coverage`, which the boundary leaves out by name, is no output.
+/// The same folders that Git ignores still count for nothing and are outputs.
 #[test]
 fn a_name_on_the_list_of_caches_takes_out_only_what_git_ignores() {
     let ignored = "front/.claude/\nfront/coverage/\n";
@@ -104,16 +95,22 @@ fn a_name_on_the_list_of_caches_takes_out_only_what_git_ignores() {
         let mut request = request_for_project(&project, &project.root, &[]);
         request.over = Over::Whole(Sees::Everything);
         let at = boundary_look(&request).unwrap();
-        let (before, _) = inputs(&request, &at);
+        let before = inputs(&request, &at);
         for file in ["front/.claude/settings.json", "front/coverage/b.txt"] {
             fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
             fs::write(root.join(file), "new").unwrap();
         }
-        let (after, omitted) = inputs(&request, &at.next(deadline()).unwrap());
+        let later = at.next(deadline()).unwrap();
+        let after = inputs(&request, &later);
         let file = project.root.join("front/.claude/settings.json");
         assert_eq!(after.lists(&file), counts, "{ignore:?}");
-        let watched = omitted.contains(&"front/coverage/b.txt".to_owned());
-        assert_eq!(watched, counts, "{ignore:?}: {omitted:?}");
+        let outputs = later.outputs(&request).unwrap();
+        let coverage = Path::new("front/coverage/b.txt");
+        let output = match counts {
+            true => outputs.untracked(coverage),
+            false => outputs.ignored(coverage),
+        };
+        assert_eq!(output.is_none(), counts, "{ignore:?}: {output:?}");
         let changed = before.verify_verdict_unchanged(&after, None).is_err();
         assert_eq!(changed, counts, "{ignore:?}");
     }
