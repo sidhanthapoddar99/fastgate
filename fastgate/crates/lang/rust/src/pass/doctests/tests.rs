@@ -203,3 +203,25 @@ fn a_file_reached_through_a_link_counts_where_it_lies() {
         Ok(BTreeSet::from([root.join("docs/x.txt")]))
     );
 }
+
+#[test]
+fn included_document_distinguishes_wrapped_prose_from_a_split_macro_call() {
+    let (_dir, root) = checkout("#![doc=include_str!(\"../../../docs/x.txt\")]");
+    let path = root.join("docs/x.txt");
+    for text in [
+        "Examples include\n`let x = 3;` and more.",
+        "Examples include\nplain words.",
+    ] {
+        fs::write(&path, text).unwrap();
+        assert_eq!(reach_of(&root), Ok(BTreeSet::from([path.clone()])));
+    }
+    for call in [
+        "include\n!(\"missing\")",
+        "include\n# !(\"missing\")",
+        "include\n/* gap */!(\"missing\")",
+        "include\nas read",
+    ] {
+        fs::write(&path, format!("```rust\n{call}\n```")).unwrap();
+        unsure_of(&root, "docs/x.txt");
+    }
+}

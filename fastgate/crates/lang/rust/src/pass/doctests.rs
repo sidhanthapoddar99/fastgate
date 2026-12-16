@@ -168,7 +168,7 @@ fn read(source: &Path) -> Result<String, String> {
 fn plain(path: &Path) -> bool {
     let text = (!fastgate_base::forbidden(path)).then(|| std::fs::read_to_string(path).ok());
     text.flatten()
-        .is_some_and(|text| !docs::names_a_file_macro(&text))
+        .is_some_and(|text| !docs::document_names_a_file_macro(&text))
 }
 
 /// Why the scan cannot be sure, of `path`.

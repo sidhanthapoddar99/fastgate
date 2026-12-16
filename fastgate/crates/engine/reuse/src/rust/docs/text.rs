@@ -40,6 +40,14 @@ pub(super) fn unsure(source: &str, tokens: &[Token]) -> bool {
 /// In a run of line comments a following ordinary word cannot be the bang
 /// of a call. A rename ends at the alias, never with two adjacent words.
 pub(super) fn prose(rest: &str) -> bool {
+    // An inline code span following a line wrap cannot complete a call.
+    // Leave fenced blocks and rustdoc's hidden lines to the conservative scan.
+    if let Some(span) = rest.strip_prefix('`')
+        && !span.starts_with('`')
+        && span.lines().next().is_some_and(|line| line.contains('`'))
+    {
+        return true;
+    }
     let word = |s: &str| s.chars().take_while(|c| c.is_ascii_alphabetic()).count();
     let n = word(rest);
     if n == 0 {

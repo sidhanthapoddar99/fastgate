@@ -76,6 +76,12 @@ pub fn names_a_file_macro(text: &str) -> bool {
     names(text, false)
 }
 
+/// In a complete document we can inspect the next line, unlike a single
+/// comment token or one string in an attribute assembled from fragments.
+pub fn document_names_a_file_macro(text: &str) -> bool {
+    names(text, true)
+}
+
 fn names(text: &str, lines: bool) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     text.match_indices("include").any(|(at, name)| {
