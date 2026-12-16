@@ -142,13 +142,14 @@ impl Builder<'_> {
         record: &mut Record,
         configure: Configure,
     ) -> Result<(Cache, Option<String>, CompiledInputs), Stop> {
+        let whole = matches!(record.build, Build::Ended(_));
         self.configure(folder, record, configure)?;
         let entries = cache(&folder.build()).map_err(|why| self.fault(why))?;
         let several = entries
             .get("CMAKE_CONFIGURATION_TYPES")
             .is_some_and(|types| !types.is_empty());
         let config = several.then(|| self.project.build_type.unwrap_or("Debug").to_owned());
-        let compiled = self.compile(folder, record, &entries, config.as_deref())?;
+        let compiled = self.compile(folder, record, &entries, config.as_deref(), whole)?;
         Ok((entries, config, compiled))
     }
 
@@ -299,13 +300,15 @@ impl Builder<'_> {
     }
 
     /// Runs the build tool, and records what it read. A build that failed is recorded too, because
-    /// the objects it made stay. One that was stopped counts as cut off.
+    /// the objects it made stay. One that was stopped counts as cut off. `whole` says that the
+    /// folder's last build recorded what it read.
     fn compile(
         &self,
         folder: &Folder,
         record: &mut Record,
         entries: &Cache,
         config: Option<&str>,
+        whole: bool,
     ) -> Result<CompiledInputs, Stop> {
         let dir = folder.build();
         let mut argv = vec![
@@ -337,7 +340,7 @@ impl Builder<'_> {
             return Err(Stop::Fault(why));
         }
         let _deps = self.span("cmake_deps_read");
-        let read = deps::read(entries, &dir, started, &|argv, line| {
+        let read = deps::read(entries, &dir, started, whole, &|argv, line| {
             self.lines(argv, line).map_err(|why| why.cause)
         });
         let read = read.map_err(|why| self.fault(why))?;

@@ -10,11 +10,14 @@ pub(super) type Run<'a> = &'a dyn Fn(&[String], &mut dyn FnMut(&str)) -> Result<
 
 /// The files that the compilers of a build in `dir` read, by their whole paths, for every object
 /// made since `started`. What the build itself made in `dir` is left out, because the build tool
-/// makes it again by its own rules.
+/// makes it again by its own rules. `whole` says that the folder's last build ended and recorded
+/// what it read; otherwise objects it made before it was cut off stay unread, so Ninja's list is
+/// read for every object.
 pub(super) fn read(
     entries: &BTreeMap<String, String>,
     dir: &Path,
     started: Moment,
+    whole: bool,
     run: Run<'_>,
 ) -> Result<BTreeSet<String>, String> {
     let mut read = BTreeSet::new();
@@ -27,14 +30,9 @@ pub(super) fn read(
     if dir.join(".ninja_deps").is_file()
         && let Some(ninja) = entries.get("CMAKE_MAKE_PROGRAM")
     {
-        // Ninja keeps the compilers' lists in a file of its own, and prints each path indented.
-        let dir = dir.display().to_string();
-        let argv = [ninja, "-C", &dir, "-t", "deps"].map(str::to_owned);
-        run(&argv, &mut |line| {
-            if line.starts_with("    ") {
-                add(line.trim());
-            }
-        })?;
+        // Ninja keeps the compilers' lists in a file of its own.
+        let made = whole.then(|| ninja::made_since(dir, started)).flatten();
+        ninja::listed(ninja, dir, made.as_deref(), run, &mut add)?;
         return Ok(read);
     }
     let mut lists = Vec::new();
@@ -157,6 +155,8 @@ pub(super) fn named(rules: &[String], path: &str) -> bool {
     let marked = name.contains([' ', '$', '#', ':']);
     rules.is_empty() || marked || rules.iter().any(|rule| rule.contains(&*name))
 }
+
+mod ninja;
 
 #[cfg(test)]
 mod tests;
