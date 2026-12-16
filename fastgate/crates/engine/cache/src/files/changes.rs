@@ -118,7 +118,7 @@ impl Files {
         let index = self.kept.as_ref().map(|kept| &kept.table);
         let was = hints.map(|hints| &hints.table).or(index).unwrap_or(&empty);
         let look = look(&self.root, &self.exclude, until);
-        let scan = scan::widen(look, &self.table, was, &scopes);
+        let scan = scan::widen(look, &self.table, was, (&scopes, self.untracked()));
         let (read, mut unwritten) = (scan.read, self.unwritten + scan.stale);
         if unwritten > STALE {
             self.write(&scan);
