@@ -48,7 +48,7 @@ Write down every test, lint and typecheck command that CI runs. Step 4 checks th
 
 ## 3. Complete the config
 
-Start from the template of the nearest shape, listed in `SKILL.md` § References. Its top comment says what tree it fits. Then work through the rows below that fit the project.
+Start from the template of the nearest shape, listed under the table in `SKILL.md` § Before you act. Its top comment says what tree it fits. Then work through the rows below that fit the project.
 
 ### Rust
 
@@ -134,7 +134,7 @@ Let each test set up the data it reads, because a step's containers stay up betw
 3. Run `fastgate plan`, and check that it lists every default target. Run `fastgate plan --explain <path>` for a source file of each project, a shared data file and a doc page, and check that each takes the rule you meant.
 4. Hold the CI list from the survey against the config. For each command, name the target or unit that runs it, with the same features, flags and variables. Add a target for a command that none runs, or say in your reply that CI keeps it.
 5. Run `fastgate run`. Fix what the config causes: a tool that does not start (FG6024), a missing variable or service. When a test also fails under the project's own command, it is the project's failure, not the config's. Report it, and do not hide it.
-6. Run `fastgate run` again. It must say `reused from the last pass, nothing ran`. For each target that ran, run `fastgate why <target>` and fix the cause, as `SKILL.md` § A target runs every time says.
+6. Run `fastgate run` again. It must say `reused from the last pass, nothing ran`. For each target that ran, run `fastgate why <target>` and fix the cause, as `04_reuse.md` § A target runs every time? says.
 7. Edit a doc page that no test reads, and run `fastgate run`. Every target must be reused. Undo the edit. A target that ran needs an `ignore` rule for that file, or it reads the file.
 8. Edit one source file of one project, and run `fastgate run --changed HEAD`. Only its target and the targets it reaches must run. Undo the edit.
 9. Run `fastgate gate --all`. The new `fastgate.toml` makes every unit check its whole scope, so a lint or format unit can fail on files nobody changed. When CI runs the same tool, match the unit's `args` and version to CI's. When CI does not run it, ask the user before you format or fix the project's files, or leave the unit out.

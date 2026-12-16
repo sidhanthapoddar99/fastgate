@@ -1,6 +1,6 @@
 # Write and adapt fastgate.toml
 
-`fastgate.toml` names the targets (the checks fastgate can run), the groups, and the ordered `[[rule]]` list that gives each changed path an owner. Start from what `fastgate init` writes, then change it with this page. `05_setup.md` is the whole setup procedure for a real project. The templates that `SKILL.md` § References lists, one for each common shape of project, show the units, groups and rules that `init` does not write.
+`fastgate.toml` names the targets (the checks fastgate can run), the groups, and the ordered `[[rule]]` list that gives each changed path an owner. Start from what `fastgate init` writes, then change it with this page. `05_setup.md` is the whole setup procedure for a real project. The templates that `SKILL.md` § Before you act lists, one for each common shape of project, show the units, groups and rules that `init` does not write.
 
 `fastgate config explain <key>` gives any key's meaning, type and default. Look there for a key this page does not list.
 
