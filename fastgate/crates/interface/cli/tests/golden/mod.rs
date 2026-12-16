@@ -53,7 +53,7 @@ impl<'a> Recorder<'a> {
     fn text(&mut self, args: &[&str], env: &[(&str, &str)]) {
         let mut all = vec![FIXED];
         all.extend_from_slice(env);
-        let output = self.sample.run_env(args, &all);
+        let output = crate::common::fixture::run_example(self.sample, args, &all);
         let shown: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v} ")).collect();
         self.steps.push(Step {
             line: format!("{}fastgate {}", shown.concat(), args.join(" ")),

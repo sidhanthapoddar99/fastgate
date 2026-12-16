@@ -1,5 +1,8 @@
 //! One process's write charge, pinned to the identity the tree scan saw.
 
+#[cfg(feature = "test-isolation")]
+mod facts;
+
 use super::Task;
 use fastgate_base::proc::vanished;
 use rustix::fs::{Mode, OFlags, open, openat};
@@ -11,7 +14,12 @@ type Fault = (&'static str, io::Error);
 pub(super) fn sample(pid: u32, expected: &Task) -> Result<Option<u64>, String> {
     match read(pid, expected) {
         Err((_, e)) if vanished(&e) => Ok(None),
-        Err(fault) => Err(describe(pid, expected.parent, fault)),
+        Err(fault) => {
+            let message = describe(pid, expected.parent, fault);
+            #[cfg(feature = "test-isolation")]
+            facts::record(pid, expected);
+            Err(message)
+        }
         Ok(bytes) => Ok(bytes),
     }
 }

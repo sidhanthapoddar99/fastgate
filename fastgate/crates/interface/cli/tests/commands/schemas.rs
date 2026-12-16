@@ -64,7 +64,7 @@ fn example_output(sample: &Sample, run: &str, json: bool) -> Output {
     {
         args.insert(at, "--json");
     }
-    sample.run_env(&args, &env)
+    common::fixture::run_example(sample, &args, &env)
 }
 
 /// The exit an example promises: 0, or the `N` of a failing example's `Exit N: …`.

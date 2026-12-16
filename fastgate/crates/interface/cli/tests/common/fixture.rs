@@ -49,6 +49,29 @@ pub(crate) fn run_json(
     super::document(&run(dir, home, args, env))
 }
 
+/// Ask the launcher to report counter access details while the process
+/// still exists. A golden diff may show only the first few lines of JSON.
+pub(crate) fn run_example(sample: &super::Sample, args: &[&str], env: &[(&str, &str)]) -> Output {
+    if !args.contains(&"--write-cap") {
+        return sample.run_env(args, env);
+    }
+    let mut env = env.to_vec();
+    let dir = runtime();
+    let facts = dir.path().join("write-counter");
+    env.push(("FG_TEST_WRITE_COUNTER_FACTS", facts.to_str().unwrap()));
+    let output = sample.run_env(args, &env);
+    if !output.status.success() {
+        let report = std::fs::read_to_string(facts)
+            .unwrap_or_else(|why| format!("no write-counter snapshot: {why}"));
+        eprintln!(
+            "{report}\n{}\n{}",
+            super::stdout(&output),
+            super::stderr(&output)
+        );
+    }
+    output
+}
+
 /// /proc/self/io can be readable when another process's counters are
 /// private. Hold a child at stdin so its exit cannot explain a missing file.
 pub(crate) fn readable_write_counter(test: &str) -> bool {
