@@ -253,6 +253,19 @@ fn add_sample(s: &mut Records, value: Result<(f64, bool), ()>) {
 }
 
 fn sample(files: &mut PressureFiles) -> Result<(f64, bool), ()> {
+    // Fix every input to the pressure decision for the timeout fixtures.
+    // Exercise the same thresholds as a real sample on a healthy host.
+    #[cfg(feature = "test-sample")]
+    if std::env::var_os("FG_TEST_RUNTIME").is_some()
+        && let Some(value) = std::env::var_os("FG_TEST_LOAD_PER_CPU")
+    {
+        let load = match value.to_str() {
+            Some("0") => 0.0,
+            Some("2") => 2.0,
+            _ => return Err(()),
+        };
+        return Ok((load, over_full(Some(load), Some(1.0), Some(0.0), Some(0.0))));
+    }
     let cpus = std::thread::available_parallelism().map_err(|_| ())?.get() as f64;
     let load = host::loadavg().ok_or(())? / cpus;
     let memory = host::available_memory_share().ok_or(())?;
