@@ -39,8 +39,8 @@ impl Server {
             project("package fixture\nimport \"testing\"\nfunc TestQuiet(t *testing.T) {}\n");
         let dir = sample.dir.path();
         fs::remove_dir_all(dir.join(".fastgate-settings")).expect("removed");
+        crate::common::write_project(dir.join("fastgate.toml"), config).expect("config");
         for (path, text) in [
-            ("fastgate.toml", config),
             ("server/server_test.go", test),
             ("server/data.txt", "good"),
             ("server/testdata/sample.go", "good"),
