@@ -2,6 +2,7 @@
 //! and per project, inside the days and the project in view.
 
 use crate::model::look::{Days, Measure};
+use crate::widgets::stacks::Spacing;
 use fastgate_status::Bucket;
 use std::collections::BTreeMap;
 
@@ -118,10 +119,14 @@ fn most(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     }
 }
 
-/// What one slot of a graph covers: an hour of today, a day, or seven days.
+/// What one slot of a graph covers: hours of today, a day, or seven days.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Span {
-    Hour(u8),
+    /// The hours `from` to `to` of today: one, or a few where the graph has no room for each.
+    Hours {
+        from: u8,
+        to: u8,
+    },
     Day(u32),
     /// Days `from` to `to` before today, oldest first.
     Week {
@@ -134,7 +139,7 @@ impl Span {
     /// The days before today that it covers, the newest first.
     pub(super) fn ages(self) -> (u32, u32) {
         match self {
-            Self::Hour(_) => (0, 0),
+            Self::Hours { .. } => (0, 0),
             Self::Day(age) => (age, age),
             Self::Week { from, to } => (to, from),
         }
@@ -143,7 +148,7 @@ impl Span {
     /// Its length, for an average over it.
     pub(super) fn hours(self) -> u32 {
         match self {
-            Self::Hour(_) => 1,
+            Self::Hours { from, to } => u32::from(to - from) + 1,
             Self::Day(_) => 24,
             Self::Week { from, to } => 24 * (from - to + 1),
         }
@@ -161,12 +166,13 @@ pub(super) struct Slot {
     pub(super) projects: BTreeMap<String, Sums>,
 }
 
-/// The slots of the days in view: hours for today; days while the bars fit in `cells`; else weeks.
-/// `oldest`: the days before today of the oldest kept command, `None` with none.
+/// The slots of the days in view: hours for today, a few together where each hour's bar would
+/// touch its neighbour in `cells`; days while their bars fit with a gap between two; else weeks.
 pub(super) fn spans(days: Days, cells: u16, hour_now: u8) -> Vec<Span> {
+    let count = usize::try_from(days.count()).unwrap_or(usize::MAX);
     match days {
-        Days::Today => (0..=hour_now).map(Span::Hour).collect(),
-        _ if u32::from(cells) >= days.count() => (0..days.count()).rev().map(Span::Day).collect(),
+        Days::Today => hours(cells, hour_now),
+        _ if Spacing::fits(count, cells) => (0..days.count()).rev().map(Span::Day).collect(),
         _ => {
             let weeks = days.count().div_ceil(7);
             (0..weeks)
@@ -198,7 +204,7 @@ pub(super) fn slots(
         })
         .collect();
     let shown = |b: &&Bucket| project.is_none_or(|p| b.project == p);
-    let by_hour = matches!(spans.first(), Some(Span::Hour(_)));
+    let by_hour = matches!(spans.first(), Some(Span::Hours { .. }));
     let buckets = if by_hour { hours } else { days };
     for b in buckets.iter().filter(shown) {
         let found = slots.iter_mut().find(|s| holds(s.span, b));
@@ -213,9 +219,26 @@ pub(super) fn slots(
     slots
 }
 
+/// Today's hours up to `hour_now`, each alone, or in the fewest hours together that let the bars
+/// stand apart in `cells`.
+fn hours(cells: u16, hour_now: u8) -> Vec<Span> {
+    let count = usize::from(hour_now) + 1;
+    let each = (1..=count)
+        .find(|n| Spacing::fits(count.div_ceil(*n), cells))
+        .unwrap_or(count);
+    let each = u8::try_from(each).unwrap_or(u8::MAX);
+    (0..=hour_now)
+        .step_by(usize::from(each))
+        .map(|from| Span::Hours {
+            from,
+            to: from.saturating_add(each - 1).min(hour_now),
+        })
+        .collect()
+}
+
 fn holds(span: Span, b: &Bucket) -> bool {
     match span {
-        Span::Hour(hour) => b.age == 0 && b.hour == Some(hour),
+        Span::Hours { from, to } => b.age == 0 && b.hour.is_some_and(|h| (from..=to).contains(&h)),
         Span::Day(age) => b.age == age && b.hour.is_none(),
         Span::Week { from, to } => (to..=from).contains(&b.age) && b.hour.is_none(),
     }
@@ -278,6 +301,24 @@ mod tests {
         assert_eq!(kept.len(), 14);
         assert_eq!(kept.last(), Some(&Span::Week { from: 6, to: 0 }));
         assert_eq!(kept.first(), Some(&Span::Week { from: 91, to: 91 }));
+    }
+
+    #[test]
+    fn hours_and_days_too_many_to_stand_apart_are_taken_together() {
+        // 24 hours need 47 cells to stand apart; in 20 they go three at a time.
+        let narrow = spans(Days::Today, 20, 23);
+        assert_eq!(narrow.len(), 8);
+        assert_eq!(narrow[0], Span::Hours { from: 0, to: 2 });
+        assert_eq!(narrow[7], Span::Hours { from: 21, to: 23 });
+        assert_eq!(spans(Days::Today, 47, 23).len(), 24);
+        // An hour still running stays in the last slot, which may be short.
+        assert_eq!(
+            spans(Days::Today, 20, 22).last(),
+            Some(&Span::Hours { from: 21, to: 22 })
+        );
+        // 30 days need 59 cells; in 58 they fall into weeks.
+        assert_eq!(spans(Days::Month, 59, 9).len(), 30);
+        assert!(matches!(spans(Days::Month, 58, 9)[0], Span::Week { .. }));
     }
 
     #[test]

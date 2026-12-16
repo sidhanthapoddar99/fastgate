@@ -93,14 +93,17 @@ impl Limits {
 }
 
 impl Limits {
-    /// The threads the reserve keeps of `total`. A percentage scales with the machine and keeps a
-    /// thread for fastgate on the smallest one; a count is what was asked for, and may leave
-    /// nothing.
     fn reserve_threads(&self, total: u64) -> u64 {
-        match self.reserve_cpu {
-            Amount::Percent(_) => self.reserve_cpu.of(total).min(total.saturating_sub(1)),
-            Amount::Count(n) => n.min(total),
-        }
+        reserved_threads(self.reserve_cpu, total)
+    }
+}
+
+/// The threads `reserve` keeps of `total`. A percentage scales with the machine and keeps a thread
+/// for fastgate on the smallest one; a count is what was asked for, and may leave nothing.
+pub fn reserved_threads(reserve: Amount, total: u64) -> u64 {
+    match reserve {
+        Amount::Percent(_) => reserve.of(total).min(total.saturating_sub(1)),
+        Amount::Count(n) => n.min(total),
     }
 }
 

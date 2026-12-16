@@ -135,7 +135,7 @@ fn t_says_why_where_it_changes_nothing() {
     for (page, why) in [
         ("1", "Now shows"),
         ("7", "Improve always"),
-        ("8", "Setup has no"),
+        ("8", "Settings have no"),
     ] {
         let mut s = Stage::new(story());
         s.press(page);
@@ -148,11 +148,13 @@ fn t_says_why_where_it_changes_nothing() {
     let mut s = Stage::new(story());
     s.press("2 t");
     assert!(
-        s.screen(120, 40).contains("since 29 Nov · all"),
+        s.screen(120, 40).contains("counting since 29 Nov"),
         "counting began inside 30 days"
     );
     s.press("t");
-    assert!(s.screen(120, 40).contains("Today · all projects"));
+    // Today lies inside what was counted, so the title says nothing about it.
+    assert!(!s.screen(120, 40).contains("counting since"));
+    assert_eq!(s.app().scope.range, crate::model::totals::Range::Today);
     assert_eq!(listed(&mut s).len(), 10);
 }
 
@@ -190,7 +192,66 @@ fn a_history_that_began_today_names_its_hour() {
     s.press("2");
     for _ in 0..3 {
         let screen = s.screen(120, 40);
-        assert!(screen.contains("since 14:31 · all projects"), "{screen}");
+        assert!(screen.contains("counting since 14:31"), "{screen}");
         s.press("t");
     }
+}
+
+#[test]
+fn the_open_tab_and_the_chip_in_use_stand_out_and_no_two_chips_touch() {
+    use crate::shell::bars::filter::{chips, tab_chips};
+    use crate::shell::layout::Frame;
+    use crate::theme::{Scheme, Theme};
+    for theme in [Theme::plain(Scheme::Violet), Theme::exact(Scheme::Violet)] {
+        let mut s = Stage::new(story()).theme(theme);
+        s.press("6 tab");
+        let buffer = s.styled(160, 48);
+        let text = s.screen(160, 48);
+        let frame = Frame::of((160, 48));
+        let app: &crate::app::App = s.app();
+        for (row, found) in [
+            (frame.title, tab_chips(app, frame.title)),
+            (frame.filter, chips(app, frame.filter)),
+        ] {
+            let line = text.lines().nth(usize::from(row.y)).expect("the line");
+            assert!(found.len() >= 2, "{line}");
+            // Between two chips stands an empty cell that belongs to neither.
+            for pair in found.windows(2) {
+                assert!(pair[1].0.x > pair[0].0.right(), "{line}");
+            }
+            let style = |area: ratatui::layout::Rect| buffer[(area.x + 1, area.y)].style();
+            let ([on], others) = split(&found, |c| in_use(app, c));
+            for other in others {
+                assert_ne!(style(on.0), style(other.0), "{line}");
+            }
+            if theme.is_plain() {
+                let cell = |x| buffer[(x, row.y)].symbol().to_owned();
+                assert_eq!(cell(on.0.x), "[", "{line}");
+            }
+        }
+    }
+}
+
+/// The open tab, and the days in use or a project filter that is on.
+fn in_use(app: &crate::app::App, chip: crate::shell::bars::filter::Chip) -> bool {
+    use crate::shell::bars::filter::Chip;
+    match chip {
+        Chip::Tab(tab) => tab == app.scope.look.tab,
+        Chip::Days(days) => days == app.scope.look.days,
+        Chip::Project => app.scope.project.is_some(),
+    }
+}
+
+type Found = (ratatui::layout::Rect, crate::shell::bars::filter::Chip);
+
+/// The chips in use, as one array where exactly one is, and the others.
+fn split(
+    found: &[Found],
+    on: impl Fn(crate::shell::bars::filter::Chip) -> bool,
+) -> ([Found; 1], Vec<Found>) {
+    let (used, rest): (Vec<Found>, Vec<Found>) = found.iter().partition(|(_, c)| on(*c));
+    let used: [Found; 1] = used
+        .try_into()
+        .unwrap_or_else(|u: Vec<Found>| panic!("{} in use", u.len()));
+    (used, rest)
 }

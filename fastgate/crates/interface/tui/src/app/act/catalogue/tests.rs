@@ -1,0 +1,194 @@
+//! The settings pop-up on the stage: the settings read when a page opens, a change sent to the
+//! page's layer and its answer said, a refusal kept in the pop-up, and In force shown only.
+
+use crate::app::Msg;
+use crate::app::message::Effect;
+use crate::app::mode::{Mode, Step};
+use crate::catalogue::{Change, Layer, Value};
+use crate::cx::Catalogued;
+use crate::pages::Page;
+use crate::testing::{Stage, story};
+
+/// The stage on `page`, its settings read.
+fn on(page: Page) -> Stage {
+    let mut stage = Stage::new(story());
+    stage.app().page = page;
+    stage.wait(0);
+    assert!(stage.did.contains(&Effect::ReadSettings), "{:?}", stage.did);
+    assert!(matches!(stage.app().catalogue, Catalogued::Read(_)));
+    stage
+}
+
+/// Opens the pop-up of `key` on the open page, as Enter on its row does.
+fn open(stage: &mut Stage, key: &str) {
+    let app = stage.app();
+    let Catalogued::Read(catalogue) = &app.catalogue else {
+        panic!("not read");
+    };
+    let entry = catalogue.entries.iter().find(|e| e.key == key).cloned();
+    let page = app.page_for(entry.expect("the story has it"));
+    app.step(Step::Set(Box::new(page)));
+}
+
+fn sent(stage: &Stage) -> Vec<(Layer, String, Change)> {
+    let sent = stage.did.iter().filter_map(|e| match e {
+        Effect::SaveSetting { layer, key, change } => Some((*layer, key.clone(), change.clone())),
+        _ => None,
+    });
+    sent.collect()
+}
+
+fn said(stage: &mut Stage) -> String {
+    match &stage.app().notice {
+        Some(crate::app::Notice::Said(words)) => words.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_number_typed_on_project_is_saved_in_the_project_file_and_said() {
+    let mut stage = on(Page::Project);
+    open(&mut stage, "test.threads");
+    let shown = stage.screen(120, 40);
+    assert!(shown.contains("Where it is set"), "{shown}");
+    assert!(shown.contains("New value for the project file"), "{shown}");
+    stage.press("ctrl+u 12 enter");
+    let change = Change::Set(Value::Number(12));
+    assert_eq!(
+        sent(&stage),
+        [(Layer::Project, "test.threads".into(), change)]
+    );
+    assert!(matches!(stage.app().mode, Mode::Page), "the save closed it");
+    assert_eq!(
+        said(&mut stage),
+        "test.threads: 12 saved in ~/projects/fastgate/.worktrees/slot-3/fastgate.toml."
+    );
+}
+
+#[test]
+fn q_and_digits_are_text_while_the_field_has_the_keys() {
+    let mut stage = on(Page::Local);
+    open(&mut stage, "test.budget");
+    stage.press("ctrl+u 9q");
+    let Mode::Setting(page) = &stage.app().mode else {
+        panic!("closed");
+    };
+    let editor = page.editor.as_ref().expect("an editor");
+    assert_eq!(editor.value(), Ok(Value::Text("9q".into())));
+    stage.press("esc esc");
+    assert!(
+        matches!(stage.app().mode, Mode::Page),
+        "the second Esc closes"
+    );
+    assert!(sent(&stage).is_empty());
+}
+
+#[test]
+fn a_pick_is_saved_and_a_value_that_stays_below_says_what_is_in_force() {
+    let mut stage = on(Page::Project);
+    open(&mut stage, "general.tier");
+    let shown = stage.screen(120, 40);
+    assert!(shown.contains("stands above this file"), "{shown}");
+    stage.press("down enter");
+    let change = Change::Set(Value::Text("full".into()));
+    assert_eq!(
+        sent(&stage),
+        [(Layer::Project, "general.tier".into(), change)]
+    );
+    let words = said(&mut stage);
+    assert!(
+        words.ends_with("In force: full from FASTGATE_TIER."),
+        "{words}"
+    );
+}
+
+#[test]
+fn a_list_item_is_added_and_the_whole_list_saved_with_s() {
+    let mut stage = on(Page::Project);
+    open(&mut stage, "boundary.core.paths");
+    stage.press("a build.rs enter s");
+    let items = ["crates/**", "build.rs", "Cargo.toml", "Cargo.lock"].map(str::to_owned);
+    let change = Change::Set(Value::List(items.to_vec()));
+    assert_eq!(
+        sent(&stage),
+        [(Layer::Project, "boundary.core.paths".into(), change)]
+    );
+}
+
+#[test]
+fn remove_takes_the_value_out_of_this_file() {
+    let mut stage = on(Page::Local);
+    open(&mut stage, "test.budget");
+    stage.press("esc end enter");
+    assert_eq!(
+        sent(&stage),
+        [(Layer::Local, "test.budget".into(), Change::Remove)]
+    );
+    let words = said(&mut stage);
+    assert!(words.contains("is taken out of"), "{words}");
+    assert!(
+        words.ends_with("In force: 6m from the project file."),
+        "{words}"
+    );
+}
+
+#[test]
+fn a_refusal_stays_in_the_pop_up_beside_the_value() {
+    let mut stage = on(Page::Global);
+    // With no pop-up open, a refusal is said under the page.
+    stage.send(Msg::SettingSaved {
+        layer: Layer::Global,
+        key: "test.budget".into(),
+        saved: Err("a test budget must be a duration".into()),
+    });
+    assert!(matches!(
+        stage.app().notice,
+        Some(crate::app::Notice::Failed(_))
+    ));
+    open(&mut stage, "test.budget");
+    // The story saves whatever it is given, so the program's refusal is sent as it would come.
+    stage.press("ctrl+u 5x");
+    stage.send(Msg::SettingSaved {
+        layer: Layer::Global,
+        key: "test.budget".into(),
+        saved: Err("`5x` is no duration".into()),
+    });
+    let shown = stage.screen(120, 40);
+    assert!(matches!(stage.app().mode, Mode::Setting(_)), "{shown}");
+    assert!(shown.contains("Not saved: `5x` is no duration"), "{shown}");
+}
+
+#[test]
+fn in_force_shows_every_place_and_changes_nothing() {
+    let mut stage = on(Page::InForce);
+    open(&mut stage, "test.budget");
+    let shown = stage.screen(120, 40);
+    assert!(shown.contains("test · budget  in force"), "{shown}");
+    assert!(shown.contains("fastgate.local.toml:2"), "{shown}");
+    assert!(shown.contains("Change it on the Global, Project or Project local page."));
+    stage.press("s enter");
+    assert!(sent(&stage).is_empty());
+}
+
+#[test]
+fn a_key_the_layer_cannot_hold_is_shown_with_where_to_change_it() {
+    let mut stage = on(Page::Project);
+    open(&mut stage, "reserve.cpu");
+    let shown = stage.screen(120, 40);
+    assert!(
+        shown.contains("The project file cannot hold it."),
+        "{shown}"
+    );
+    assert!(shown.contains("Change it on the Global page."), "{shown}");
+}
+
+#[test]
+fn opening_another_settings_page_reads_the_settings_again() {
+    let mut stage = on(Page::Project);
+    let before = stage.did.len();
+    stage.press("8");
+    let again = stage.did[before..]
+        .iter()
+        .filter(|e| **e == Effect::ReadSettings);
+    assert_eq!(again.count(), 1);
+}

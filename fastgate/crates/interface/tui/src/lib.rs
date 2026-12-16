@@ -7,6 +7,7 @@
 //! `events` and `screen` are the only parts that meet threads and the terminal.
 
 mod app;
+pub mod catalogue;
 mod clean;
 mod copy;
 mod cx;
@@ -57,8 +58,8 @@ pub trait Source: Send + 'static {
     fn want_activity(&mut self, wanted: bool);
 }
 
-/// What the view may ask of the program. `log`, `about` and `save_theme` run on threads of their
-/// own, so they may be slow.
+/// What the view may ask of the program. Everything but `stop_asked` runs on a thread of its own,
+/// so it may be slow.
 pub trait Actions: Send + Sync + 'static {
     /// At most the last `max` bytes of a log, from wherever they begin.
     fn log(&self, path: &Path, max: usize) -> Result<LogText, String>;
@@ -66,6 +67,26 @@ pub trait Actions: Send + Sync + 'static {
     fn about(&self, key: &str) -> Result<String, String>;
     /// Saves the theme and gives back the file it is in.
     fn save_theme(&self, scheme: Scheme) -> Result<String, String>;
+    /// Every choice `fastgate setup` offers on this machine, each on what is saved now.
+    fn setup_choices(&self) -> Result<Vec<setup::Choice>, String>;
+    /// Saves one choice at option `picked` as `fastgate setup` would, and gives back the files
+    /// written: none when it was saved so already.
+    fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String>;
+    /// Every setting with its value in each layer, for the project the view was opened in.
+    fn settings(&self) -> Result<catalogue::Catalogue, String>;
+    /// Checks and saves one setting in one layer's file, keeping the file's comments. A change
+    /// that would leave the config unreadable is refused with why, and nothing is written.
+    fn save_setting(
+        &self,
+        layer: catalogue::Layer,
+        key: &str,
+        change: catalogue::Change,
+    ) -> Result<catalogue::Saved, String>;
+    /// The text of one of the project's config files, from [`catalogue::Catalogue`]'s `files` or
+    /// `sources`; any other path is refused.
+    fn config_file(&self, path: &str) -> Result<String, String>;
+    /// The coding agents fastgate's skill can be added to, and the commands that add it.
+    fn integrations(&self) -> Vec<catalogue::Integration>;
     /// Someone asked the program to end from outside.
     fn stop_asked(&self) -> bool;
 }
@@ -87,7 +108,7 @@ pub fn run(
     scheme: Scheme,
     note: Option<String>,
 ) -> std::io::Result<()> {
-    let mut screen = screen::Owned::enter()?;
+    let mut screen = screen::Owned::enter_with_mouse()?;
     let mut app = app::App::new(app::Start {
         theme: Theme::detect(scheme),
         takes: copy::Takes::detect(),

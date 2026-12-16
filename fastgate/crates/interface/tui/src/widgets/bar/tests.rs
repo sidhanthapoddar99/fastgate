@@ -79,7 +79,8 @@ fn the_cells_of_any_parts_add_up_and_every_part_of_a_percent_shows() {
 
 #[test]
 fn a_run_reads_as_its_five_fills_in_order() {
-    let t = t();
+    // Without colour each part has its own fill.
+    let t = Theme::plain(Scheme::Violet);
     let parts = CommandParts {
         waited_ms: 12,
         ready_ms: 9,
@@ -98,7 +99,7 @@ fn a_run_reads_as_its_five_fills_in_order() {
 #[test]
 fn a_lane_starts_at_its_time_and_the_shortest_part_shows() {
     use Phase::{Built, Finished, Tested, Waited};
-    let t = t();
+    let t = Theme::plain(Scheme::Violet);
     let l = |start, parts: &[(Phase, u64)], cells| plain(&lane(&t, start, parts, 100, cells));
     assert_eq!(l(20, &[(Built, 30), (Tested, 40)], 10), "  ▓▓▓████ ");
     assert_eq!(l(0, &[(Waited, 1)], 10), "·         ");
@@ -107,4 +108,22 @@ fn a_lane_starts_at_its_time_and_the_shortest_part_shows() {
     assert_eq!(l(0, &[], 3), "   ");
     assert_eq!(l(0, &[(Built, 10)], 0), "");
     assert_eq!(l(0, &[(Built, 900)], 4), "▓▓▓▓", "longer than the scale");
+}
+
+#[test]
+fn with_colour_every_part_is_a_bar_that_leaves_the_top_of_its_cell_free() {
+    let t = t();
+    let parts = CommandParts {
+        waited_ms: 10,
+        ready_ms: 10,
+        built_ms: 10,
+        tested_ms: 10,
+        finished_ms: 10,
+    };
+    let spans = phases(&t, &parts, 10);
+    assert_eq!(plain(&spans), "▆".repeat(10));
+    let colours: Vec<_> = spans.iter().map(|s| s.style.fg).collect();
+    let mut apart = colours.clone();
+    apart.dedup();
+    assert_eq!(apart.len(), 5, "each part in its own colour: {colours:?}");
 }

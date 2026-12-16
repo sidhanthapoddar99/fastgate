@@ -3,7 +3,7 @@
 use super::log::Log;
 use crate::theme::Scheme;
 use fastgate_status::Status;
-use ratatui::crossterm::event::KeyEvent;
+use ratatui::crossterm::event::{KeyEvent, MouseEvent, MouseEventKind};
 use std::path::PathBuf;
 
 /// The wall clock, and one that only goes on.
@@ -15,6 +15,8 @@ pub(crate) struct Clock {
 
 pub(crate) enum Msg {
     Key(KeyEvent),
+    /// A click or a turn of the wheel; the reader passes on no other.
+    Mouse(MouseEvent),
     Resized(u16, u16),
     Tick(Clock),
     /// `first`: the one of a start that still waits for the machine and the queue.
@@ -32,6 +34,29 @@ pub(crate) enum Msg {
         read: Result<String, String>,
     },
     ThemeSaved(Result<String, String>),
+    /// What setup offers on this machine.
+    Offered(Result<Vec<crate::setup::Choice>, String>),
+    /// The agents fastgate's skill can be added to.
+    Integrations(Vec<crate::catalogue::Integration>),
+    /// Every setting, with its value in each layer.
+    Catalogue(Result<crate::catalogue::Catalogue, String>),
+    /// The text of one config file.
+    ConfigFile {
+        path: String,
+        read: Result<String, String>,
+    },
+    /// One setting was changed in one layer's file.
+    SettingSaved {
+        layer: crate::catalogue::Layer,
+        key: String,
+        saved: Result<crate::catalogue::Saved, String>,
+    },
+    /// One setup choice was saved at option `picked`, in these files.
+    SetupSaved {
+        key: String,
+        picked: usize,
+        saved: Result<Vec<String>, String>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -44,6 +69,25 @@ pub(crate) enum Effect {
     /// To the terminal's clipboard.
     Copy(String),
     SaveTheme(Scheme),
+    /// What setup offers on this machine.
+    ReadSetup,
+    /// One setup choice at option `picked`.
+    SaveSetup {
+        key: String,
+        picked: usize,
+    },
+    /// Every setting, with its value in each layer.
+    ReadSettings,
+    /// The agents fastgate's skill can be added to.
+    ReadIntegrations,
+    /// The text of one config file.
+    ReadConfigFile(String),
+    /// One setting in one layer's file.
+    SaveSetting {
+        layer: crate::catalogue::Layer,
+        key: String,
+        change: crate::catalogue::Change,
+    },
     Refresh,
     /// The case lists are read only while a page shows them.
     ReadCases(bool),
@@ -58,5 +102,19 @@ pub(crate) enum Effect {
 pub(crate) enum Notice {
     Said(String),
     Failed(String),
-    Sent { text: String, note: Option<String> },
+    /// What the part under the mouse says in words, until the mouse leaves it.
+    Hover(String),
+    Sent {
+        text: String,
+        note: Option<String>,
+    },
+}
+
+/// The mouse moved, with no button and no wheel.
+pub(crate) fn is_move_event(event: MouseEvent) -> bool {
+    event.kind == MouseEventKind::Moved
+}
+
+pub(crate) fn is_move(msg: &Msg) -> bool {
+    matches!(msg, Msg::Mouse(event) if is_move_event(*event))
 }

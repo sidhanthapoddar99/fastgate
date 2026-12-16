@@ -16,7 +16,7 @@ use ratatui::text::{Line, Span};
 
 const NAME: u16 = 14;
 /// The column of the names at the left of each area.
-const NAMES: u16 = 12;
+pub(in crate::pages::analytics) const NAMES: u16 = 12;
 
 pub(in crate::pages::analytics) fn rows(cx: &Cx<'_>) -> u16 {
     match cx.page {

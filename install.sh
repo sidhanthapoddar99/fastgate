@@ -7,7 +7,8 @@
 # It picks the file for this system, checks it against the release's SHA256SUMS, starts it once, and
 # only then puts it in place. So a failed download or a wrong file leaves an installed fastgate as it was.
 # A release can lack a system whose build failed; then it installs the newest release that has one.
-# Then, on a terminal, it runs `fastgate setup`, where the person picks the theme and a few settings.
+# Then it hands over to `fastgate setup --welcome`, which tells a coding agent from a person: a person
+# at a terminal gets the setup screen, an agent the next steps in plain text.
 set -eu
 
 REPO=https://github.com/sidhanthapoddar99/fastgate
@@ -23,7 +24,7 @@ Usage: install.sh [--version X.Y.Z] [--to FOLDER] [--yes]
   --to FOLDER      the folder for the program  (default: ~/.local/bin)
   --from URL       a folder laid out as GitHub's releases, in place of GitHub: download/v<version>/
                    and latest/download/ with the files, and list.json, the list GitHub's API gives
-  -y, --yes        ask nothing: skip `fastgate setup`, which keeps the recommended settings
+  -y, --yes        ask nothing: keep the settings already set and the recommended ones for the rest
   -h, --help       show this help
 
 Systems: Linux (glibc 2.28 or newer), macOS and Windows (from Git Bash), each on x86_64 and arm64.
@@ -32,6 +33,19 @@ H
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'fastgate install: %s\n' "$*" >&2; exit 1; }
+
+# Colour only for a person's terminal; a pipe, such as an agent reads, or NO_COLOR gets plain words.
+# The tick needs UTF-8, so another locale gets the word ok.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+  bold=$(printf '\033[1m') green=$(printf '\033[32m') plain=$(printf '\033[0m')
+else
+  bold='' green='' plain=''
+fi
+case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
+  *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) tick='✓' ;;
+  *) tick='ok' ;;
+esac
+done_() { printf '%s%s%s %s\n' "$green" "$tick" "$plain" "$*"; }
 
 # The Rust name of this system, which the release's files carry.
 system() {
@@ -59,10 +73,20 @@ system() {
   esac
 }
 
-# Runs `fastgate setup` on the terminal, also under `curl | sh`, whose stdin is the download. With
-# --yes, with no terminal, or with a release older than setup, it asks nothing and says how to.
-choose() { # <program>
-  if [ -z "$yes" ] && (: </dev/tty) 2>/dev/null && "$1" setup --help >/dev/null 2>&1; then
+# Hands over to the program, which tells an agent from a person. Its stdin is the terminal when
+# there is one, also under `curl | sh`, whose stdin is the download; its stdout stays this script's,
+# so an agent reads its answer. A release older than `setup --welcome` gets the old two steps.
+greet() { # <program>
+  tty=/dev/null
+  if (: </dev/tty) 2>/dev/null; then tty=/dev/tty; fi
+  if "$1" setup --help 2>/dev/null | grep -q -e --welcome; then
+    "$1" setup --welcome ${yes:+--yes} <"$tty" ||
+      say "Run \`fastgate setup\` to pick the theme and settings; the recommended ones are in use."
+    return
+  fi
+  # The program is in place, so a home that cannot be made now is a note: the first run makes it.
+  "$1" home init || say "Run \`fastgate home init\` once the message above is solved."
+  if [ -z "$yes" ] && [ "$tty" = /dev/tty ] && "$1" setup --help >/dev/null 2>&1; then
     "$1" setup </dev/tty >/dev/tty 2>&1 && return
   fi
   say "Run \`fastgate setup\` to pick the theme and settings; the recommended ones are in use."
@@ -72,10 +96,21 @@ fetch() { # <url> <file>
   curl -fsSL --retry 3 -o "$2" "$1" || die "could not download $1"
 }
 
+# The program's archive, with a progress bar on a person's terminal, then its size and time.
+download() { # <url> <file>
+  bar=--silent
+  if [ -t 2 ]; then bar=--progress-bar; fi
+  curl -fSL "$bar" --retry 3 -w '%{size_download} %{time_total}' -o "$2" "$1" >"$work/took" ||
+    die "could not download $1"
+  done_ "$(awk '{ printf "downloaded %.1f MiB in %.1f s", $1 / 1048576, $2 }' "$work/took")"
+}
+
 # 0 when the file came, 1 when the server says it is not there (HTTP 404, or no such local file);
 # any other failure stops the install, because a release that cannot be read is not a missing one.
+# `landed` is the address it came from after redirects, which names the newest release's tag.
 probe() { # <url> <file>
-  code=$(curl -sL --retry 3 -w '%{http_code}' -o "$2" "$1") && status=0 || status=$?
+  got=$(curl -sL --retry 3 -w '%{http_code} %{url_effective}' -o "$2" "$1") && status=0 || status=$?
+  code=${got%% *} landed=${got#* }
   case $status:$code in
     0:200|0:000) return 0 ;;
     0:404|37:*) return 1 ;;
@@ -191,16 +226,18 @@ main() {
       die "fastgate $version has no $(family "$target") build ($archive); pick another version with --version"
   elif probe "$releases/latest/download/SHA256SUMS" "$work/SHA256SUMS" && names "$work/SHA256SUMS" "$archive"; then
     base=$releases/latest/download
+    version=$(printf '%s\n' "$landed" | sed -n 's|.*/download/v\([0-9][0-9.]*\)/SHA256SUMS$|\1|p')
   else
     walk_back
   fi
 
-  say "downloading $archive"
-  fetch "$base/$archive" "$work/$archive"
+  say "${bold}Installing fastgate ${version:-(newest)} for $(family "$target") ${target%%-*} in $to${plain}"
+  download "$base/$archive" "$work/$archive"
   want=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$work/SHA256SUMS")
   [ -n "$want" ] || die "SHA256SUMS does not name $archive"
   have=$(sum_of "$work/$archive")
   [ "$have" = "$want" ] || die "$archive is not the file the release names: its SHA-256 is $have, not $want"
+  done_ "SHA-256 matches the release"
   case $archive in
     # Only Windows gets a zip, and every supported Windows has its own tar.exe, which reads zip.
     *.zip) "$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32/tar.exe" -xf "$work/$archive" -C "$work" "$program" ||
@@ -219,10 +256,9 @@ main() {
   fi
   mv -f "$new" "$to/$program" || die "could not replace $to/$program; end the fastgate that is running, then try again"
   new=''
-  say "installed $said in $to"
-  # The program is in place, so a home that cannot be made now is a note: the first run makes it.
-  "$to/$program" home init || say "Run \`fastgate home init\` once the message above is solved."
-  choose "$to/$program"
+  done_ "installed $said in $to"
+  say ''
+  greet "$to/$program"
 
   found=$(command -v fastgate 2>/dev/null || true)
   case $found in

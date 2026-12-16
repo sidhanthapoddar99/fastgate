@@ -95,7 +95,7 @@ fn unsplit(t: &Theme, lane: Vec<Span<'static>>) -> Vec<Span<'static>> {
 /// far as that is known, then time that nobody can split.
 pub(crate) fn untold(t: &Theme, parts: Option<&CommandParts>, cells: u16) -> Vec<Span<'static>> {
     let known = parts.map_or_else(Vec::new, |parts| bar::phases(t, parts, cells));
-    let last = Phase::Finished.glyph();
+    let last = t.fill(Phase::Finished);
     let mut spans = known;
     spans.retain(|span| !span.content.starts_with(last));
     let taken: usize = spans.iter().map(Span::width).sum();

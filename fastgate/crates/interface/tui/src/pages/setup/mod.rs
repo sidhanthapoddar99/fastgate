@@ -5,14 +5,18 @@ mod ability;
 mod detail;
 mod explain;
 mod look;
+mod parts;
 mod rows;
 pub(super) mod setting;
 mod tiles;
 
-use crate::cx::{Cx, Gap, Width};
-use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, RowKey, Section, Tile};
+use crate::catalogue::{Catalogue, Entry, Held, Layer, Source};
+use crate::cx::{Catalogued, Cx, Offered};
+use crate::pages::{Copied, Detail, Enter, Fixed, PageModel, Room, Section, Tile};
+use crate::setup::Choice;
 use ability::Ability;
-use fastgate_status::{ConfigRow, ConfigView, Switch};
+use fastgate_status::Switch;
+use parts::{Boxed, files, storage};
 use ratatui::text::Line;
 
 /// Says everything about the settings, also why they do not load.
@@ -22,73 +26,117 @@ fn explain(key: &str) -> String {
     format!("fastgate config explain {key}")
 }
 
+/// Which of the settings a settings page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shelf {
+    /// What the machine lets fastgate do, setup's choices and the home's settings.
+    Machine,
+    /// The settings of the project's shared file.
+    Project,
+    /// The settings of the person's own file in this checkout.
+    Local,
+    /// Every setting in force, defaults included. It changes nothing.
+    All,
+}
+
+impl Shelf {
+    /// The layer whose file the page writes; `None` for the page that only shows.
+    pub(crate) fn layer(self) -> Option<Layer> {
+        match self {
+            Self::Machine => Some(Layer::Global),
+            Self::Project => Some(Layer::Project),
+            Self::Local => Some(Layer::Local),
+            Self::All => None,
+        }
+    }
+
+    /// Whether the page lists this setting.
+    fn holds(self, entry: &Entry) -> bool {
+        self.layer()
+            .is_none_or(|layer| entry.layers.contains(&layer))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Ability(usize),
     /// Everything that is on, in one row.
     Folded,
-    /// The theme of this view. Enter changes it.
+    /// The theme of this view, until setup's choices are read. Enter changes it.
     Theme,
-    /// A warning of the settings.
-    Warning(usize),
-    /// Why there are no settings.
-    Missing,
-    /// A setting, by its place among the settings.
-    Setting(usize),
+    /// A choice that setup offers, by its place among them. Enter opens its options.
+    Choice(usize),
+    /// Why setup's choices are not listed yet.
+    Offer,
+    /// Why there are no settings to list: they are being read, could not be, or need a project.
+    Said,
+    /// A layer that could not be read, by its place among the catalogue's problems.
+    Problem(usize),
+    /// A setting, by its place among the page's entries.
+    Entry(usize),
+    /// A number of the machine's storage, by its place among `storage::FACTS`.
+    Fact(usize),
+    /// A command that shows or clears storage, by its place among `storage::COMMANDS`.
+    Command(usize),
+    /// That nothing runs elsewhere yet.
+    Remote,
+    /// That nothing is experimental in this version.
+    Quiet,
+    /// One of the page's other config files, by its place among them.
+    Source(usize),
 }
 
-impl Place {
-    /// The section it stands in.
-    fn group(self) -> usize {
-        match self {
-            Self::Ability(_) | Self::Folded => 0,
-            Self::Theme => 1,
-            Self::Warning(_) | Self::Missing => 2,
-            Self::Setting(_) => 3,
-        }
-    }
+/// Why the page has no settings to list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Said {
+    Reading,
+    Failed(String),
+    NoProject,
 }
 
 struct Setup {
+    shelf: Shelf,
     abilities: Vec<Ability>,
-    /// The rows of the config, each list as one.
-    settings: Vec<ConfigRow>,
-    places: Vec<Place>,
-    gap: Option<Gap>,
+    /// What setup offers, on the machine's page once it is read.
+    choices: Vec<Choice>,
+    /// The setting behind each choice, where the catalogue has one, for where it comes from.
+    behind: Vec<Option<Entry>>,
+    /// The page's settings, in the catalogue's order.
+    entries: Vec<Entry>,
+    /// The page's other config files.
+    sources: Vec<Source>,
+    /// Every other config file of the project, which names a value it sets.
+    others: Vec<String>,
+    /// The project's root, which names its files shortly.
+    root: Option<String>,
+    problems: Vec<String>,
+    said: Option<Said>,
+    boxes: Vec<Boxed>,
+    /// Each row, with the box it stands in.
+    places: Vec<(Place, usize)>,
 }
 
-pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
-    let abilities = ability::all(cx);
-    let on = abilities.iter().filter(|a| a.state == Switch::On).count();
-    // A small screen folds what is on into one row. A narrow list beside the detail has rows.
-    let fold = cx.page == Width::Compact && on > 1;
-    let shown = if fold {
-        abilities.len() - on
-    } else {
-        abilities.len()
+pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
+    let choices = match (shelf, cx.offered) {
+        (Shelf::Machine, Offered::Read(choices)) => choices.clone(),
+        _ => Vec::new(),
     };
-    let mut places: Vec<Place> = (0..shown).map(Place::Ability).collect();
-    places.extend(fold.then_some(Place::Folded));
-    places.push(Place::Theme);
-    let mut settings = Vec::new();
-    let gap = match cx.config() {
-        Err(gap) => {
-            places.push(Place::Missing);
-            Some(gap)
-        }
-        Ok(config) => {
-            places.extend((0..config.warnings.len()).map(Place::Warning));
-            settings = setting::all(config);
-            places.extend((0..settings.len()).map(Place::Setting));
-            None
-        }
+    let mut setup = Setup {
+        shelf,
+        abilities: ability::all(cx),
+        choices,
+        behind: Vec::new(),
+        entries: Vec::new(),
+        sources: Vec::new(),
+        others: Vec::new(),
+        root: None,
+        problems: Vec::new(),
+        said: None,
+        boxes: Vec::new(),
+        places: Vec::new(),
     };
-    let setup = Setup {
-        abilities,
-        settings,
-        places,
-        gap,
-    };
+    setup.read(cx.catalogue);
+    setup.lay_out(cx);
     let fixed = Fixed {
         items: setup.places.iter().map(|p| setup.item(cx, *p)).collect(),
         sorts: &[],
@@ -98,62 +146,85 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     (fixed, Box::new(setup))
 }
 
+/// The setting a choice of setup changes.
+fn behind<'a>(catalogue: &'a Catalogue, choice: &Choice) -> Option<&'a Entry> {
+    let key = |e: &&Entry| e.setup.as_deref().unwrap_or(&e.key) == choice.key;
+    catalogue.entries.iter().find(key)
+}
+
 impl Setup {
-    fn item(&self, cx: &Cx<'_>, place: Place) -> Item {
-        let (key, find) = match place {
-            Place::Ability(at) => {
-                let a = &self.abilities[at];
-                let find = format!("{} {} {}", detail::word(a.state), a.title, a.how);
-                (RowKey(format!("ability:{}", a.name)), find)
-            }
-            Place::Folded => {
-                let on = self.abilities.iter().filter(|a| a.state == Switch::On);
-                let find: String = on.map(|a| format!(" {} {}", a.title, a.how)).collect();
-                (RowKey("ability:on".into()), format!("on{find}"))
-            }
-            Place::Theme => {
-                let find = format!("look theme colour color {}", cx.theme.scheme.name());
-                (RowKey("theme".into()), find)
-            }
-            Place::Warning(at) => {
-                let text = warning(cx, at).unwrap_or_default();
-                (RowKey(format!("warning:{at}")), format!("! {text}"))
-            }
-            Place::Missing => (RowKey("warning:none".into()), "settings".into()),
-            Place::Setting(at) => {
-                let row = &self.settings[at];
-                let place = cx.config().map(|config| setting::place(cx, config, row));
-                let (value, place) = (setting::value(row), place.unwrap_or_default());
-                let find = format!("{} {value} {place}", row.key);
-                (RowKey::setting(&row.key), find)
-            }
+    /// Takes the page's settings from the catalogue, or says why there are none.
+    fn read(&mut self, catalogue: &Catalogued) {
+        let catalogue: &Catalogue = match catalogue {
+            Catalogued::NotAsked | Catalogued::Reading => return self.said = Some(Said::Reading),
+            Catalogued::Failed(why) => return self.said = Some(Said::Failed(why.clone())),
+            Catalogued::Read(catalogue) => catalogue,
         };
-        Item {
-            key,
-            group: place.group(),
-            find: find.to_lowercase(),
-            vals: Vec::new(),
+        self.root.clone_from(&catalogue.root);
+        self.problems.clone_from(&catalogue.problems);
+        let in_project = matches!(self.shelf, Shelf::Project | Shelf::Local);
+        if in_project && catalogue.root.is_none() {
+            self.said = Some(Said::NoProject);
+            return;
+        }
+        let choices = self.choices.iter();
+        self.behind = choices.map(|c| behind(catalogue, c).cloned()).collect();
+        // A setting that a choice of setup changes is listed once, as the choice.
+        let chosen = |e: &Entry| {
+            let key = e.setup.as_deref().unwrap_or(&e.key);
+            self.choices.iter().any(|c| c.key == key)
+        };
+        let shelf = self.shelf;
+        let entries = catalogue.entries.iter();
+        let entries = entries.filter(|e| shelf.holds(e) && !chosen(e));
+        self.entries = entries.cloned().collect();
+        let layer = shelf.layer();
+        let sources = catalogue.sources.iter();
+        let own = sources.filter(|s| layer.is_none_or(|l| s.layer == l));
+        self.sources = own.cloned().collect();
+        self.others = catalogue.sources.iter().map(|s| s.file.clone()).collect();
+    }
+
+    /// Where a value comes from, with a file of the project other than a layer's own named by
+    /// its path, so a value set there says where to look.
+    fn from(&self, cx: &Cx<'_>, held: &Held) -> String {
+        let file = crate::catalogue::without_line(&held.file);
+        match self.others.iter().any(|other| other == file) {
+            true => setting::file(cx, self.root.as_deref(), file),
+            false => setting::from(cx, self.root.as_deref(), held),
         }
     }
 
     fn place(&self, at: usize) -> Option<Place> {
-        self.places.get(at).copied()
+        self.places.get(at).map(|(place, _)| *place)
     }
 
-    fn setting<'a>(&'a self, cx: &Cx<'a>, at: usize) -> Option<(&'a ConfigView, &'a ConfigRow)> {
-        Some((cx.config().ok()?, self.settings.get(at)?))
+    /// The title of the row that says why there are no settings, and its words.
+    fn said_words(&self) -> (&'static str, String) {
+        match &self.said {
+            None => ("", String::new()),
+            Some(Said::Reading) => ("The settings", "Reading the settings…".into()),
+            Some(Said::Failed(why)) => ("The settings could not be read", why.clone()),
+            Some(Said::NoProject) => (
+                "No project here",
+                "Open fastgate tui inside a project to see its settings.".into(),
+            ),
+        }
     }
 
-    fn missing(&self) -> (&'static str, String) {
-        self.gap
-            .as_ref()
-            .map_or_else(Default::default, detail::missing)
+    /// The title of the box above the settings that says what is wrong.
+    fn said_title(&self) -> &'static str {
+        match (self.said_words().0, self.problems.is_empty()) {
+            ("", false) => "Some settings could not be read",
+            (title, _) => title,
+        }
     }
 }
 
-fn warning<'a>(cx: &Cx<'a>, at: usize) -> Option<&'a str> {
-    cx.config().ok()?.warnings.get(at).map(String::as_str)
-}
+/// The Remote section until something runs elsewhere.
+const REMOTE: &str = "Nothing to set yet: fastgate runs every check on this machine.";
+/// The Experimental section when it holds nothing.
+const QUIET: &str = "Nothing is experimental in this version.";
 
 impl PageModel for Setup {
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
@@ -169,52 +240,63 @@ impl PageModel for Setup {
         place.map_or_else(Vec::new, |place| rows::cells(self, cx, place, widths))
     }
 
-    /// Never asked for: the theme always has its row.
-    fn empty(&self, _: &Cx<'_>) -> Vec<Line<'static>> {
-        Vec::new()
+    /// The machine's page always has the theme. The others say where their settings would go.
+    fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
+        detail::no_settings(cx, self.shelf)
     }
 
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
+        let note = |title: &str, text: &str| detail::note(cx, title, text, room);
         match self.place(at) {
             Some(Place::Ability(at)) => detail::ability(cx, &self.abilities[at], room),
             Some(Place::Folded) => detail::folded(cx, &self.abilities, room),
             Some(Place::Theme) => look::detail(cx, room),
-            Some(Place::Warning(at)) => {
-                let text = warning(cx, at).unwrap_or_default();
-                detail::note(cx, "A warning about the settings", text, room)
+            Some(Place::Choice(at)) => look::choice_detail(cx, &self.choices[at], room),
+            Some(Place::Offer) => look::offer_detail(cx, room),
+            Some(Place::Said) => note(self.said_words().0, &self.said_words().1),
+            Some(Place::Problem(at)) => {
+                note("A file of settings could not be read", &self.problems[at])
             }
-            Some(Place::Missing) => {
-                let (title, why) = self.missing();
-                detail::note(cx, title, &why, room)
-            }
-            Some(Place::Setting(at)) if let Some((config, row)) = self.setting(cx, at) => {
-                detail::setting(cx, config, row, room)
-            }
-            _ => Detail::default(),
+            Some(Place::Fact(at)) => note(storage::FACTS[at], &storage::value(cx, at).to_string()),
+            Some(Place::Command(at)) => note(storage::COMMANDS[at].0, storage::COMMANDS[at].1),
+            Some(Place::Remote) => note("Remote", REMOTE),
+            Some(Place::Quiet) => note("Experimental", QUIET),
+            // A setting's and a file's own pop-up draw them, so the words live in one place.
+            Some(Place::Entry(_) | Place::Source(_)) | None => Detail::default(),
         }
     }
 
-    /// Only the theme's own row changes it: on any other row a person means that row.
+    /// The theme's own row changes it, a choice opens its options and a command is copied.
+    /// Every other row opens its own pop-up, because the list has no detail beside it.
     fn enter(&self, _: &Cx<'_>, at: Option<usize>) -> Enter {
         match at.and_then(|at| self.place(at)) {
             Some(Place::Theme) => Enter::NextTheme,
-            _ => Enter::Nothing,
+            Some(Place::Choice(at)) => Enter::Choose(self.choices[at].key.clone()),
+            Some(Place::Command(_)) => Enter::Copy,
+            Some(_) => Enter::Setting,
+            None => Enter::Nothing,
         }
     }
 
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied {
+        let nothing = |why: &str| Copied::Nothing(why.into());
         let text = match self.place(at) {
             Some(Place::Ability(at)) => match &self.abilities[at] {
-                a if a.state == Switch::On => return Copied::Nothing("It is on already.".into()),
+                a if a.state == Switch::On => return nothing("It is on already."),
                 a => match &a.enable {
                     Some(command) => command.clone(),
-                    None => return Copied::Nothing("No command turns it on.".into()),
+                    None => return nothing("No command turns it on."),
                 },
             },
-            Some(Place::Folded) => return Copied::Nothing("They are on already.".into()),
+            Some(Place::Folded) => return nothing("They are on already."),
             Some(Place::Theme) => format!("fastgate tui theme {}", cx.theme.scheme.name()),
-            Some(Place::Setting(at)) => explain(&self.settings[at].key),
-            Some(Place::Warning(_) | Place::Missing) | None => SHOW.into(),
+            Some(Place::Choice(_) | Place::Offer) => "fastgate setup".into(),
+            Some(Place::Entry(at)) => explain(&self.entries[at].key),
+            Some(Place::Fact(_)) => storage::COMMANDS[0].0.into(),
+            Some(Place::Command(at)) => storage::COMMANDS[at].0.into(),
+            Some(Place::Source(at)) => self.sources[at].file.clone(),
+            Some(Place::Remote | Place::Quiet) => return nothing("There is nothing to copy."),
+            Some(Place::Said | Place::Problem(_)) | None => SHOW.into(),
         };
         Copied::Text {
             text,
@@ -226,7 +308,15 @@ impl PageModel for Setup {
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)> {
         match at.and_then(|at| self.place(at)) {
             Some(Place::Ability(at)) => explain::ability(&self.abilities[at]),
-            Some(Place::Setting(at)) => explain::setting(cx, &self.settings[at]),
+            Some(Place::Entry(at)) => explain::entry(cx, self.root.as_deref(), &self.entries[at]),
+            Some(Place::Source(at)) => files::explain(self, cx, at),
+            Some(Place::Command(at)) => {
+                let (command, does) = storage::COMMANDS[at];
+                vec![
+                    ("Runs".into(), command.into()),
+                    ("What it does".into(), does.into()),
+                ]
+            }
             _ => Vec::new(),
         }
     }

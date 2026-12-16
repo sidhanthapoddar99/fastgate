@@ -342,7 +342,7 @@ pub(super) fn legend(cx: &Cx<'_>, width: u16) -> Vec<Line<'static>> {
         if !line.spans.is_empty() {
             line.push_span(Span::raw("  "));
         }
-        line.push_span(Span::styled(phase.glyph(), t.phase(phase)));
+        line.push_span(Span::styled(t.fill(phase), t.phase(phase)));
         line.push_span(t.span(Role::Dim, words));
     }
     lines

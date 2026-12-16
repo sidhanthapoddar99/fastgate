@@ -34,6 +34,9 @@ pub(crate) enum Role {
     Info,
 }
 
+/// How much of its light a cell behind an open box keeps, in percent.
+const LEFT: u8 = 30;
+
 /// How much colour the terminal takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Depth {
@@ -97,6 +100,23 @@ impl Theme {
 
     pub(crate) fn is_plain(&self) -> bool {
         self.depth == Depth::Plain
+    }
+
+    /// The sign of a bar that lies along a line. With colour it fills the lower three quarters of
+    /// a cell, so bars on lines one under the other stay apart; without colour it is the whole
+    /// cell, as the other fills are.
+    pub(crate) fn bar(&self) -> &'static str {
+        if self.is_plain() { "█" } else { "▆" }
+    }
+
+    /// A part of a run along a line. With colour, the colour tells the parts apart and each is a
+    /// bar; without colour, each part has its own fill.
+    pub(crate) fn fill(&self, phase: Phase) -> &'static str {
+        if self.is_plain() {
+            phase.glyph()
+        } else {
+            self.bar()
+        }
     }
 
     /// Another scheme on the same terminal.
@@ -218,6 +238,70 @@ impl Theme {
             Style::new().add_modifier(Modifier::BOLD)
         } else {
             Style::new().bg(self.shade(self.palette().raised, Color::Reset))
+        }
+    }
+
+    /// The style of a cell behind an open box: its own colours with most of their light gone, as
+    /// under a dark sheet, so the box alone is bright. The terminal's own colours cannot be mixed,
+    /// so there every cell takes the dark grey, and without colour the dim modifier says it.
+    pub(crate) fn behind(&self, style: Style) -> Style {
+        let flat = style.remove_modifier(Modifier::BOLD);
+        if self.is_plain() {
+            return flat.add_modifier(Modifier::DIM);
+        }
+        if self.is_own() {
+            let flat = flat.remove_modifier(Modifier::REVERSED);
+            return flat.fg(Color::DarkGray).add_modifier(Modifier::DIM);
+        }
+        let dark = |colour: Color| match colour {
+            Color::Rgb(r, g, b) => {
+                let (r, g, b) = cube::darker((r, g, b), LEFT);
+                Color::Rgb(r, g, b)
+            }
+            Color::Indexed(at) => {
+                Color::Indexed(cube::nearest(cube::darker(cube::colour(at), LEFT)))
+            }
+            own => own,
+        };
+        Style {
+            fg: style.fg.map(dark),
+            bg: style.bg.map(dark),
+            ..flat
+        }
+    }
+
+    /// A tab: the open one filled with the accent and its text in the ground's colour, the others
+    /// on the raised ground, so each reads as a tab. On the terminal's own colours the open one is
+    /// the accent reversed and the others dim; without colour the open one is bold, and the
+    /// caller marks it with brackets.
+    pub(crate) fn tab(&self, open: bool) -> Style {
+        let bold = Modifier::BOLD;
+        match (open, self.is_plain(), self.is_own()) {
+            (true, true, _) => Style::new().add_modifier(bold),
+            (true, _, true) => Style::new()
+                .fg(self.accent())
+                .add_modifier(bold | Modifier::REVERSED),
+            (true, ..) => Style::new()
+                .fg(self.bg())
+                .bg(self.accent())
+                .add_modifier(bold),
+            (false, false, false) => self.style(Role::Dim).patch(self.selected()),
+            (false, ..) => self.style(Role::Dim),
+        }
+    }
+
+    /// A choice of the filter line: each on the raised ground, the one in use bold in the accent.
+    /// On the terminal's own colours and without colour, the one in use is bold and underlined,
+    /// and the caller marks it with brackets too.
+    pub(crate) fn chip(&self, on: bool) -> Style {
+        let ground = self.selected();
+        match (on, self.is_plain() || self.is_own()) {
+            (true, true) => Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            (true, false) => ground
+                .patch(self.style(Role::Accent))
+                .add_modifier(Modifier::BOLD),
+            (false, true) => self.style(Role::Dim),
+            (false, false) => ground.patch(self.style(Role::Dim)),
         }
     }
 

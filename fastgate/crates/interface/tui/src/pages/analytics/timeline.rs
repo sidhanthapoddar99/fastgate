@@ -4,7 +4,9 @@
 use super::data::{Data, GUTTER};
 use super::say;
 use super::sums::{Slot, Span};
+use super::tabs::{agents, machine};
 use crate::cx::Cx;
+use crate::model::look::Tab;
 use crate::pages::{Item, RowKey};
 use crate::theme::Theme;
 use crate::widgets::chart::{Axes, time_axis};
@@ -39,6 +41,18 @@ pub(super) fn items(cx: &Cx<'_>, data: &Data) -> Vec<Item> {
         .collect()
 }
 
+/// The cells for the bars in the box the open tab draws its chart in: Summary's under the list,
+/// the others across the page, Agents and Machine after their names.
+pub(super) fn chart_cells(cx: &Cx<'_>) -> u16 {
+    let width = match cx.scope.look.tab {
+        Tab::Summary => cx.list,
+        Tab::Agents => cx.wide.saturating_sub(agents::NAMES),
+        Tab::Machine => cx.wide.saturating_sub(machine::NAMES),
+        Tab::Runs | Tab::Activity => cx.wide,
+    };
+    width.saturating_sub(GUTTER)
+}
+
 /// The cells the bars take and how they stand in them.
 pub(super) fn spacing(data: &Data, width: u16) -> (u16, Spacing) {
     let cells = width.saturating_sub(GUTTER);
@@ -48,7 +62,7 @@ pub(super) fn spacing(data: &Data, width: u16) -> (u16, Spacing) {
 /// When the first slot began at the left, and `now` at the right.
 pub(super) fn axis(cx: &Cx<'_>, t: &Theme, data: &Data, cells: u16) -> Line<'static> {
     let from = match data.slots.first().map(|s| s.span) {
-        Some(Span::Hour(hour)) => format!("{hour:02}:00"),
+        Some(Span::Hours { from, .. }) => format!("{from:02}:00"),
         Some(span) => say::slot(cx, span),
         None => String::new(),
     };
@@ -61,12 +75,13 @@ pub(super) fn axis(cx: &Cx<'_>, t: &Theme, data: &Data, cells: u16) -> Line<'sta
     time_axis(t, &axes, cells)
 }
 
-/// `per hour`, `a day` or `a week`, for a graph's title.
-pub(super) fn each(data: &Data) -> &'static str {
+/// `an hour`, `every 2 hours`, `a day` or `a week`, for a graph's title.
+pub(super) fn each(data: &Data) -> String {
     match data.slots.first().map(|s| s.span) {
-        Some(Span::Hour(_)) => "an hour",
-        Some(Span::Week { .. }) => "a week",
-        _ => "a day",
+        Some(Span::Hours { from, to }) if from == to => "an hour".into(),
+        Some(Span::Hours { from, to }) => format!("every {} hours", to - from + 1),
+        Some(Span::Week { .. }) => "a week".into(),
+        _ => "a day".into(),
     }
 }
 

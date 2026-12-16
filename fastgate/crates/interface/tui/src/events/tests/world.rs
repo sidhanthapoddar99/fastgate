@@ -51,6 +51,30 @@ impl Actions for Does {
         self.saved.fetch_add(1, Ordering::Relaxed);
         Ok("tui.toml".into())
     }
+    fn setup_choices(&self) -> Result<Vec<crate::setup::Choice>, String> {
+        Ok(Vec::new())
+    }
+    fn save_setup(&self, _: &str, _: usize) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+    fn settings(&self) -> Result<crate::catalogue::Catalogue, String> {
+        Ok(crate::catalogue::Catalogue::default())
+    }
+    fn save_setting(
+        &self,
+        _: crate::catalogue::Layer,
+        _: &str,
+        _: crate::catalogue::Change,
+    ) -> Result<crate::catalogue::Saved, String> {
+        Err("the world saves nothing".to_owned())
+    }
+    fn config_file(&self, path: &str) -> Result<String, String> {
+        crate::testing::catalogue::text(path)
+    }
+
+    fn integrations(&self) -> Vec<crate::catalogue::Integration> {
+        Vec::new()
+    }
     fn stop_asked(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }

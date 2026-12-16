@@ -98,7 +98,38 @@ fn hints(app: &App) -> Vec<Hint> {
             at(Act::Quit, "quit", 2),
         ],
         Mode::Opened(run) => of_run(run, at),
+        Mode::Setting(page) if page.choice.is_some() => vec![
+            at(select, "pick", 1),
+            at(Act::Enter, "save", 0),
+            at(Act::Back, "close", 0),
+            at(Act::Explain, "help", 2),
+            at(Act::Quit, "quit", 3),
+        ],
+        Mode::Setting(page) if page.editor.as_ref().is_some_and(|e| e.typing) => vec![
+            at(Act::Keep, "done", 0),
+            at(Act::Cursor(1), "cursor", 2),
+            at(Act::Back, "stop typing", 1),
+        ],
+        Mode::Setting(page) if page.editor.as_ref().is_some_and(|e| e.edits()) => vec![
+            at(select, "select", 1),
+            at(Act::Enter, "choose", 0),
+            at(Act::Save, "save", 0),
+            at(Act::Back, "close", 0),
+            at(Act::Explain, "help", 2),
+            at(Act::Quit, "quit", 3),
+        ],
+        Mode::Setting(_) => vec![
+            at(Act::Back, "close", 0),
+            at(Act::Explain, "help", 1),
+            at(Act::Quit, "quit", 2),
+        ],
         Mode::Page => of_page(app, at),
+        Mode::Menu => vec![
+            at(Act::Turn(1), "pages", 1),
+            at(Act::Into, "go in", 0),
+            at(Act::Explain, "help", 2),
+            at(Act::Quit, "quit", 3),
+        ],
     }
 }
 
@@ -120,6 +151,9 @@ fn deeper(app: &App) -> String {
             return format!("runs of {}", fmt::fit(&name.unwrap_or(project), NAME));
         }
         Enter::NextTheme => "change theme",
+        Enter::Setting => "open",
+        Enter::Choose(_) => "change",
+        Enter::Copy => "copy",
     }
     .into()
 }
@@ -145,7 +179,7 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         hints.push(at(Act::Copy, "copy", 4));
     }
     if let Some(cx) = app.cx() {
-        if !cx.facts.names.projects().is_empty() && app.page != Page::Setup {
+        if !cx.facts.names.projects().is_empty() && !app.page.is_setup() {
             hints.push(at(Act::Project, "project", 7));
         }
         if app.page.has_range() {
@@ -252,14 +286,16 @@ fn said(app: &App, notice: &Notice, width: u16) -> Vec<Line<'static>> {
     let t = &app.theme;
     let (text, note) = match notice {
         Notice::Said(text) => return vec![Line::from(t.span(Role::Accent, text.clone()))],
+        Notice::Hover(text) => return vec![Line::from(t.span(Role::Text, text.clone()))],
         Notice::Failed(text) => {
             return vec![Line::from(t.span(Role::Bad, format!("! {text}")))];
         }
         Notice::Sent { text, note } => (text, note),
     };
+    // The view takes the mouse, so a plain drag selects nothing; most terminals select with Shift.
     let head = match app.takes {
-        Takes::Never => "This terminal cannot take a copy. Select it here:",
-        _ => "Sent to the clipboard. If paste gives nothing, select it here:",
+        Takes::Never => "This terminal cannot take a copy. Hold Shift to select it here:",
+        _ => "Sent to the clipboard. If paste gives nothing, hold Shift to select it here:",
     };
     let mut lines = vec![Line::from(t.span(Role::Accent, head))];
     let mut notes: Vec<String> = note.iter().cloned().collect();

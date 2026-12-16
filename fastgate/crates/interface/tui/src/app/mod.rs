@@ -77,6 +77,10 @@ pub(crate) struct App {
     tickets: u64,
     /// The settings whose words were asked for.
     asked: BTreeSet<String>,
+    /// What setup offers, read when Setup is first shown and again after each save.
+    pub(crate) offered: crate::cx::Offered,
+    pub(crate) catalogue: crate::cx::Catalogued,
+    pub(crate) agents: crate::cx::Agents,
     need: Need,
     dirty: bool,
 }
@@ -85,7 +89,7 @@ impl App {
     pub(crate) fn new(start: Start) -> Self {
         Self {
             held: None,
-            mode: Mode::Page,
+            mode: Mode::Menu,
             page: Page::Now,
             scope: Scope {
                 project: None,
@@ -103,6 +107,9 @@ impl App {
             home: start.home,
             tickets: 0,
             asked: BTreeSet::new(),
+            offered: crate::cx::Offered::NotAsked,
+            catalogue: crate::cx::Catalogued::NotAsked,
+            agents: crate::cx::Agents::NotAsked,
             need: Need::Nothing,
             dirty: true,
         }
@@ -111,10 +118,16 @@ impl App {
     /// Takes one message. It gives back what the program must do.
     pub(crate) fn take(&mut self, msg: Msg) -> Vec<Effect> {
         let page = self.page;
-        self.dirty |= !matches!(msg, Msg::Tick(_));
+        // A move of the mouse changes the screen only where it starts or ends a hover.
+        self.dirty |= !matches!(msg, Msg::Tick(_)) && !message::is_move(&msg);
         let mut effects = Vec::new();
         match msg {
             Msg::Key(key) => effects = self.key(key),
+            Msg::Mouse(event) if message::is_move_event(event) => self.hover(event),
+            Msg::Mouse(event) => {
+                self.notice = None;
+                effects = self.mouse(event);
+            }
             Msg::Resized(width, height) => self.resize((width, height)),
             Msg::Tick(clock) => {
                 // The clock on the screen shows seconds.
@@ -125,6 +138,19 @@ impl App {
             Msg::Log { ticket, read } => self.log(ticket, read),
             Msg::About { key, read } => self.about(key, read),
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
+            Msg::Offered(read) => self.offered_read(read),
+            Msg::Catalogue(read) => self.catalogue_read(read),
+            Msg::ConfigFile { path, read } => self.config_file_read(&path, read),
+            Msg::Integrations(read) => {
+                self.agents = crate::cx::Agents::Read(read);
+                self.need = Need::Document;
+            }
+            Msg::SettingSaved { layer, key, saved } => {
+                effects = self.setting_saved(layer, &key, saved);
+            }
+            Msg::SetupSaved { key, picked, saved } => {
+                effects = self.setup_saved(&key, picked, saved);
+            }
         }
         self.follow(page, &mut effects);
         effects
@@ -152,9 +178,15 @@ impl App {
     pub(crate) fn place(&self) -> Where {
         match self.mode {
             _ if !layout::fits(self.size) => Where::Small,
+            Mode::Menu => Where::Menu,
             Mode::Page => Where::Page,
             Mode::Opened(_) => Where::Opened,
             Mode::Explaining { .. } => Where::Help,
+            // A setting's text field takes every letter while it has the keys.
+            Mode::Setting(ref page) if page.editor.as_ref().is_some_and(|e| e.typing) => {
+                Where::Typing
+            }
+            Mode::Setting(_) => Where::Setting,
             Mode::Finding | Mode::FindingInLog(_) | Mode::Picking(_) => Where::Typing,
         }
     }
@@ -192,7 +224,7 @@ impl App {
         }
     }
 
-    fn saved(&self, saved: Result<String, String>) -> Notice {
+    pub(crate) fn saved(&self, saved: Result<String, String>) -> Notice {
         let theme = self.theme.scheme.name();
         match saved {
             Err(why) => Notice::Failed(format!("The theme is not saved: {why}")),
@@ -208,7 +240,7 @@ impl App {
         }
     }
 
-    fn say(&mut self, what: &str) {
+    pub(crate) fn say(&mut self, what: &str) {
         self.notice = Some(Notice::Said(what.to_owned()));
     }
 
@@ -226,6 +258,9 @@ impl App {
                 None => self.clock.wall_ms.max(at_ms),
             },
             theme: &self.theme,
+            offered: &self.offered,
+            catalogue: &self.catalogue,
+            agents: &self.agents,
             width,
             list,
             page,

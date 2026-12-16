@@ -6,12 +6,14 @@ mod analytics;
 mod disk;
 mod errors;
 pub(crate) mod improve;
+mod integrations;
 mod now;
 pub(crate) mod opened;
 mod runs;
 mod setup;
 mod soon;
 mod speed;
+mod which;
 pub(crate) use act::{Copied, Enter};
 
 use crate::cx::{Cx, Gap};
@@ -29,13 +31,23 @@ pub enum Page {
     Disk,
     Analytics,
     Improve,
-    Setup,
+    /// Every setting in force here, with where it comes from. It changes nothing.
+    InForce,
+    /// What this machine lets fastgate do, and the settings kept for every project on it.
+    Global,
+    /// The settings the project in view keeps, for everyone who works on it.
+    Project,
+    /// The settings a person keeps for this checkout alone.
+    Local,
+    /// How to give a coding agent fastgate's skill.
+    Integrations,
     RemoteCi,
     SlopGuard,
 }
 
 impl Page {
-    pub const ALL: [Page; 10] = [
+    /// In the order of the side menu, which the menu's arrows follow.
+    pub const ALL: [Page; 14] = [
         Page::Now,
         Page::Runs,
         Page::Errors,
@@ -43,9 +55,13 @@ impl Page {
         Page::Disk,
         Page::Analytics,
         Page::Improve,
-        Page::Setup,
         Page::RemoteCi,
         Page::SlopGuard,
+        Page::InForce,
+        Page::Global,
+        Page::Project,
+        Page::Local,
+        Page::Integrations,
     ];
 
     pub fn title(self) -> &'static str {
@@ -57,10 +73,19 @@ impl Page {
             Self::Disk => "Disk",
             Self::Analytics => "Analytics",
             Self::Improve => "Improve",
-            Self::Setup => "Setup",
+            Self::InForce => "In force",
+            Self::Global => "Global",
+            Self::Project => "Project",
+            Self::Local => "Project local",
+            Self::Integrations => "Integrations",
             Self::RemoteCi => "Remote CI",
             Self::SlopGuard => "Slop guard",
         }
+    }
+
+    /// Its name in the side menu, which has 15 cells for it.
+    pub(crate) fn menu_name(self) -> &'static str {
+        self.title()
     }
 
     /// What the page answers.
@@ -73,7 +98,11 @@ impl Page {
             Self::Disk => "What writes to my disk, and how much?",
             Self::Analytics => "How much is tested, at what cost, and by whom?",
             Self::Improve => "What should I change first?",
-            Self::Setup => "What is fastgate using here?",
+            Self::Global => "What may fastgate use on this machine?",
+            Self::Project => "What does this project set for everyone?",
+            Self::Local => "What do you set for yourself here?",
+            Self::InForce => "What is in force here, and who set it?",
+            Self::Integrations => "How do my coding agents learn fastgate?",
             Self::RemoteCi => "Where else will these checks run?",
             Self::SlopGuard => "Is agent-written code getting worse?",
         }
@@ -82,9 +111,19 @@ impl Page {
     /// The part of the page's width that the list takes beside the detail, in percent.
     pub(crate) fn split(self) -> u16 {
         match self {
+            // The setup pages are lists alone, across the whole page.
+            page if page.is_setup() => 100,
             Self::Now => 52,
             _ => 55,
         }
+    }
+
+    /// The setup pages, which show settings, not what happened, so they have no days.
+    pub(crate) fn is_setup(self) -> bool {
+        matches!(
+            self,
+            Self::Global | Self::Project | Self::Local | Self::InForce | Self::Integrations
+        )
     }
 
     /// Whether `t` means something: Runs, Errors, Speed, Disk and Analytics.
@@ -100,8 +139,8 @@ impl Page {
         Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
     }
 
-    /// The digit that opens it, in the order of the side menu. A page that is coming soon has
-    /// none, because `0` beside a name reads as a count; Tab reaches it.
+    /// The digit that opens it, in the order of the side menu. A page past the ninth or coming
+    /// soon has none, because `0` beside a name reads as a count; Tab and a click reach it.
     pub(crate) fn key(self) -> Option<char> {
         Some(match self {
             Page::Now => '1',
@@ -111,8 +150,11 @@ impl Page {
             Page::Disk => '5',
             Page::Analytics => '6',
             Page::Improve => '7',
-            Page::Setup => '8',
-            Page::RemoteCi | Page::SlopGuard => return None,
+            Page::InForce => '8',
+            Page::Global => '9',
+            Page::Project | Page::Local | Page::Integrations | Page::RemoteCi | Page::SlopGuard => {
+                return None;
+            }
         })
     }
 
@@ -188,6 +230,7 @@ pub(crate) trait PageModel {
 pub(crate) struct RowKey(pub(crate) String);
 
 const SETTING: &str = "setting:";
+const FILE: &str = "file:";
 
 impl RowKey {
     /// Speed's rows, which Improve opens.
@@ -204,6 +247,16 @@ impl RowKey {
     /// The setting this row is, when it is one.
     pub(crate) fn as_setting(&self) -> Option<&str> {
         self.0.strip_prefix(SETTING)
+    }
+
+    /// A config file's row, which opens the file's text.
+    pub(crate) fn file(path: &str) -> Self {
+        Self(format!("{FILE}{path}"))
+    }
+
+    /// The config file this row is, when it is one.
+    pub(crate) fn as_file(&self) -> Option<&str> {
+        self.0.strip_prefix(FILE)
     }
 }
 
@@ -404,8 +457,12 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Speed => speed::model(cx),
         Page::Disk => disk::model(cx),
         Page::Improve => improve::model(cx),
-        Page::Setup => setup::model(cx),
+        Page::Global => setup::model(cx, setup::Shelf::Machine),
+        Page::Project => setup::model(cx, setup::Shelf::Project),
+        Page::Local => setup::model(cx, setup::Shelf::Local),
+        Page::InForce => setup::model(cx, setup::Shelf::All),
         Page::Analytics => analytics::model(cx),
+        Page::Integrations => integrations::model(cx),
         Page::RemoteCi | Page::SlopGuard => soon::model(page),
     }
 }

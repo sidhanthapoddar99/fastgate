@@ -54,7 +54,9 @@ pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result
     let of_projects = projects
         .iter()
         .filter_map(|it| Some(lanes(home?, &it.project)));
-    let builds = old_builds::status(&mut text, of_projects);
+    let set = home.and_then(|home| fastgate_workspace::config::load_global(home.root()).ok());
+    let retention = set.map(|it| it.global.retention).unwrap_or_default();
+    let builds = old_builds::status(&mut text, of_projects, old_builds::by_hand(&retention));
     Ok(Outcome::new()
         .text(with_empty_status(text))
         .field("projects", rows)
@@ -178,7 +180,11 @@ pub(super) fn prune(
     }
     // The checkout around the current folder may be another project's than the one that was named.
     let mut builds = match project {
-        None => old_builds::prune(&mut text, apply),
+        None => old_builds::prune(
+            &mut text,
+            apply,
+            old_builds::by_hand(&global.global.retention),
+        ),
         Some(_) => Vec::new(),
     };
     let faults = builds

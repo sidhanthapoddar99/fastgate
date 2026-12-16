@@ -1,6 +1,8 @@
 //! The one place that says where everything goes. Drawing and the keys that move by a screen
 //! both ask it, so they never disagree.
 
+mod sheet;
+
 use crate::app::{App, Shown};
 use crate::cx::Width;
 use crate::pages::{Column, Page, Room, Size};
@@ -35,9 +37,11 @@ pub(crate) struct Frame {
     /// The warning of a late document, in the row under the head that is empty otherwise.
     pub(crate) late: Rect,
     pub(crate) menu: Rect,
-    /// The page's name, its question, and the range and project it follows.
+    /// The page's name and its question, or Analytics' tabs.
     pub(crate) title: Rect,
-    /// Under the title, down to the row above the notice.
+    /// The days and the project the page follows, as chips.
+    pub(crate) filter: Rect,
+    /// Under the filter line, down to the row above the notice.
     pub(crate) page: Rect,
     pub(crate) notice: Rect,
     pub(crate) keys: Rect,
@@ -54,9 +58,19 @@ impl Frame {
             late: Rect::new(0, 1, width, 1),
             menu: Rect::new(1, 2, menu_w, notice.saturating_sub(2)),
             title: Rect::new(x, 2, page_w, 1),
-            page: Rect::new(x, 3, page_w, notice.saturating_sub(3)),
+            filter: Rect::new(x, 3, page_w, 1),
+            page: Rect::new(x, 4, page_w, notice.saturating_sub(4)),
             notice: Rect::new(0, notice, width, 1),
             keys: Rect::new(0, height.saturating_sub(1), width, 1),
+        }
+    }
+
+    /// The page with the filter line's row too, for what has no filter: an opened run, the help.
+    pub(crate) fn unfiltered(&self) -> Rect {
+        Rect {
+            y: self.filter.y,
+            height: self.page.height + 1,
+            ..self.page
         }
     }
 
@@ -119,6 +133,7 @@ pub(crate) enum Piece {
 }
 
 /// Where the parts of a page go. A part without room is empty.
+#[derive(Default)]
 pub(crate) struct Body {
     pub(crate) tiles: Rect,
     /// The sections that have rows, in their order. The last one of the list takes the rows
@@ -131,6 +146,9 @@ pub(crate) struct Body {
     pub(crate) below: Rect,
     /// The box across the page over the list: Analytics' graphs.
     pub(crate) graph: Rect,
+    /// On a page that scrolls as a whole, which part of it is in view. The areas above are then
+    /// places on the sheet, not on the screen.
+    pub(crate) sheet: Option<sheet::Sheet>,
 }
 
 impl Body {
@@ -139,9 +157,13 @@ impl Body {
         let (cx, shown) = (app.cx()?, app.shown.as_ref()?);
         let frame = Frame::of(app.size);
         let page = frame.page;
-        let tiles = match shown.model.tiles(&cx).is_empty() {
-            true => Rect { height: 0, ..page },
-            false => Rect {
+        let tiled = !shown.model.tiles(&cx).is_empty();
+        if app.page.is_setup() && !shown.rows.is_empty() {
+            return Some(sheet::body(app, shown, tiled, page));
+        }
+        let tiles = match tiled {
+            false => Rect { height: 0, ..page },
+            true => Rect {
                 height: TILE.min(page.height),
                 ..page
             },
@@ -168,11 +190,8 @@ impl Body {
         let beside = page.width >= BESIDE && !groups.is_empty();
         let mut body = Self {
             tiles,
-            boxes: Vec::new(),
-            empty: Rect::default(),
-            detail: Rect::default(),
-            below: Rect::default(),
             graph,
+            ..Self::default()
         };
         let top = app.state().top;
         let at = app.position();
@@ -220,8 +239,14 @@ impl Body {
         let used: u16 = spanning.iter().map(|b| b.area.height).sum();
         let lower = down(rest, used);
         let list_w = list_width(page.width, app.page.split());
-        // The box below goes under the list, so the detail has the whole height beside them.
-        let below = shown.model.below_rows(&cx).min(lower.height / 2);
+        // The box below goes under the list, so the detail has the whole height beside them. A
+        // short list takes only the lines its rows need, and the box below takes the rest.
+        let least = shown.model.below_rows(&cx).min(lower.height / 2);
+        let needs: u16 = narrow.iter().map(|g| need(shown, g)).sum();
+        let below = match least {
+            0 => 0,
+            least => lower.height.saturating_sub(needs).max(least),
+        };
         let list = Rect {
             width: list_w,
             height: lower.height - below,
@@ -242,16 +267,23 @@ impl Body {
         Some(body)
     }
 
-    /// How many rows the box of the selected row shows: the step of one screen.
+    /// How many rows the box of the selected row shows, or a sheet's window: the step of one
+    /// screen.
     pub(crate) fn screen(&self, at: Option<usize>) -> usize {
+        if let Some(sheet) = &self.sheet {
+            return self.rows_in(sheet.view()).count().max(1);
+        }
         let held = |b: &&Boxed| at.is_some_and(|at| b.rows.contains(&at));
         let found = self.boxes.iter().find(held).or(self.boxes.last());
         found.map_or(1, Boxed::shown)
     }
 
-    /// Where the last box of the list starts its rows, which is what scrolls.
+    /// Where what scrolls starts: a sheet's lines, else the rows of the list's last box.
     pub(crate) fn top(&self) -> usize {
-        self.boxes.last().map_or(0, |b| b.top)
+        match &self.sheet {
+            Some(sheet) => usize::from(sheet.top),
+            None => self.boxes.last().map_or(0, |b| b.top),
+        }
     }
 
     /// The room of the detail's lines inside its box.
@@ -313,6 +345,12 @@ fn stack(
     boxes
 }
 
+/// The lines a box needs for all its rows: its edges, its head and the rows.
+fn need(shown: &Shown, (g, rows): &(usize, Vec<usize>)) -> u16 {
+    let head = u16::from(shown.sections.get(*g).is_some_and(|s| s.head));
+    EDGES + head + u16::try_from(rows.len()).unwrap_or(u16::MAX)
+}
+
 fn stack_all(
     shown: &Shown,
     groups: &[(usize, Vec<usize>)],
@@ -321,9 +359,7 @@ fn stack_all(
     top: usize,
 ) -> Vec<Boxed> {
     let head = |g: usize| u16::from(shown.sections.get(g).is_some_and(|s| s.head));
-    let need = |(g, rows): &(usize, Vec<usize>)| {
-        EDGES + head(*g) + u16::try_from(rows.len()).unwrap_or(u16::MAX)
-    };
+    let need = |group: &(usize, Vec<usize>)| need(shown, group);
     let least = |(g, _): &(usize, Vec<usize>)| EDGES + head(*g) + 1;
     // A later box of a few rows, such as a total, keeps them all, so the boxes before it give way.
     let kept = |group: &(usize, Vec<usize>)| match group.1.len() <= FEW {
@@ -412,14 +448,14 @@ pub(crate) fn down(area: Rect, rows: u16) -> Rect {
 pub(crate) fn detail_rows(page: Page, height: u16) -> u16 {
     let (small, large) = match page {
         Page::Now => (3, 6),
-        Page::Runs => (3, 10),
+        Page::Runs => (3, 16),
         Page::Errors => (4, 13),
         Page::Speed => (3, 13),
         Page::Disk => (4, 16),
         Page::Analytics => (3, 12),
         Page::Improve => (4, 15),
-        Page::Setup => (2, 4),
-        Page::RemoteCi | Page::SlopGuard => (2, 4),
+        Page::Global | Page::Project | Page::Local | Page::InForce => (2, 4),
+        Page::RemoteCi | Page::SlopGuard | Page::Integrations => (2, 4),
     };
     small + (large - small) * height.clamp(30, 40).saturating_sub(30) / 10
 }

@@ -10,16 +10,26 @@ use std::path::PathBuf;
 const STARTER: &str = include_str!("starter.toml");
 
 #[derive(Serialize)]
-struct Made {
-    path: PathBuf,
+pub(crate) struct Made {
+    pub(crate) path: PathBuf,
     source: fastgate_store::Source,
     /// Whether this command made the home, or found it there.
-    created: bool,
+    pub(crate) created: bool,
     settings: PathBuf,
     settings_created: bool,
 }
 
 pub(super) fn run(json: bool) -> Result<Outcome, Failure> {
+    let (made, warnings) = make()?;
+    let logo = if json { None } else { logo() };
+    Ok(Outcome::new()
+        .text(logo.unwrap_or_default() + &text(&made))
+        .diagnostics(warnings)
+        .field("home", &made))
+}
+
+/// Makes the home and its settings file where they are missing, and says what it found.
+pub(crate) fn make() -> Result<(Made, Vec<fastgate_diag::Diagnostic>), Failure> {
     let located = fastgate_store::locate()?;
     let created = fastgate_store::Home::existing(&located)?.is_none();
     let home = fastgate_store::Home::open(&located)?;
@@ -34,11 +44,7 @@ pub(super) fn run(json: bool) -> Result<Outcome, Failure> {
         settings,
         settings_created,
     };
-    let logo = if json { None } else { logo() };
-    Ok(Outcome::new()
-        .text(logo.unwrap_or_default() + &text(&made))
-        .diagnostics(home.warnings().iter().cloned())
-        .field("home", &made))
+    Ok((made, home.warnings().to_vec()))
 }
 
 fn text(made: &Made) -> String {
@@ -60,10 +66,7 @@ fn logo() -> Option<String> {
         return None;
     }
     let (columns, rows) = fastgate_tui::run::size()?;
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .into_iter()
-        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
-        .unwrap_or_default();
+    let locale = locale();
     drawn(&Terminal {
         columns,
         rows,
@@ -71,4 +74,12 @@ fn logo() -> Option<String> {
         locale: &locale,
     })
     .map(|art| art + "\n")
+}
+
+/// The locale that names the character set, or empty when none is set.
+pub(crate) fn locale() -> String {
+    ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_default()
 }

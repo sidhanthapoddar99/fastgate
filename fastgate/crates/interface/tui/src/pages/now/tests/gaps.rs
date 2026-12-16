@@ -3,6 +3,7 @@
 use super::{line, with};
 use crate::testing::{Stage, blank, story};
 use fastgate_status::{Part, Switch};
+use ratatui::crossterm::event::MouseEventKind;
 
 #[test]
 fn the_first_document_is_being_read_and_not_unknown() {
@@ -34,7 +35,7 @@ fn one_part_that_is_unknown_leaves_the_others() {
     doc.disks = None;
     let screen = Stage::new(doc).screen(120, 40);
     // The machine's part of the menu: fastgate's share of the processor and of the memory.
-    assert_eq!(screen.matches("fastgate unknown").count(), 2, "{screen}");
+    assert_eq!(menu(&screen).matches(" ?/").count(), 2, "{screen}");
     assert!(line(&screen, "Writes ").contains("unknown"), "{screen}");
     let mut doc = story();
     doc.queue = Part::Unknown { why: locked() };
@@ -46,7 +47,7 @@ fn one_part_that_is_unknown_leaves_the_others() {
     );
     assert!(screen.contains("Ask it       fastgate queue"), "{screen}");
     assert!(screen.contains("╭ Last finished "), "{screen}");
-    assert!(screen.contains("23.1 of 32 threads"), "{screen}");
+    assert!(screen.contains("18.8/23.1/32"), "{screen}");
 }
 
 #[test]
@@ -58,12 +59,12 @@ fn a_part_that_could_not_be_measured_is_a_floor() {
     let mut stage = Stage::new(doc);
     // The machine's part of the menu has room for the short form of a floor.
     let wide = stage.screen(120, 40);
-    assert!(wide.contains("fastgate 18.8+"), "{wide}");
-    assert!(wide.contains("fastgate 18.6+ GiB"), "{wide}");
+    assert!(wide.contains("18.8+/23.1/32"), "{wide}");
+    assert!(wide.contains("18.6+/41.3/64.0"), "{wide}");
     // The small menu has no machine part, and nothing there may show the floor as a whole.
     let small = stage.screen(80, 24);
     assert!(
-        !small.contains("fastgate 18.8 ") && !small.contains("fastgate 18.6 GiB"),
+        !small.contains("18.8/") && !small.contains("18.6/"),
         "{small}"
     );
     stage.press("?");
@@ -96,19 +97,55 @@ fn every_unknown_of_the_selected_row_has_its_reason() {
 
 #[test]
 fn the_disk_part_says_where_it_is_turned_on() {
-    let screen = menu(&Stage::new(story()).screen(120, 40));
-    assert!(screen.contains("fastgate's part: off in Setup"), "{screen}");
+    let said = |doc| hovered(&mut Stage::new(doc), "Writes");
+    assert!(said(story()).contains("fastgate's part is off in Setup"));
     let mut doc = story();
     for ability in &mut doc.capabilities {
         ability.state = Switch::Unknown;
     }
-    let screen = menu(&Stage::new(doc.clone()).screen(120, 40));
-    assert!(screen.contains("fastgate's part unknown"), "{screen}");
+    assert!(said(doc.clone()).contains("fastgate's part is unknown"));
     for ability in &mut doc.capabilities {
         ability.state = Switch::On;
     }
-    let screen = menu(&Stage::new(doc).screen(120, 40));
-    assert!(screen.contains("all programs together"), "{screen}");
+    assert!(said(doc).ends_with("all programs together."));
+}
+
+#[test]
+fn the_machine_says_its_numbers_in_words_where_the_mouse_rests() {
+    let mut s = Stage::new(story());
+    let processor = hovered(&mut s, "Processor");
+    assert_eq!(
+        processor,
+        "Processor: fastgate uses 18.8 threads, 23.1 of 32 threads are busy."
+    );
+    assert_eq!(
+        hovered(&mut s, "Memory"),
+        "Memory: fastgate uses 18.6 GiB, 41.3 of 64.0 GiB are in use."
+    );
+    // Off the machine, the words go.
+    s.mouse(MouseEventKind::Moved, (60, 10));
+    assert!(s.app().notice.is_none());
+}
+
+/// What the notice says with the mouse on the menu's line that starts with `name`.
+fn hovered(s: &mut Stage, name: &str) -> String {
+    let screen = s.screen(120, 40);
+    let y = screen
+        .lines()
+        .position(|l| {
+            l.split('│')
+                .nth(1)
+                .is_some_and(|m| m.trim().starts_with(name))
+        })
+        .expect("the line is drawn");
+    s.mouse(
+        MouseEventKind::Moved,
+        (4, u16::try_from(y).expect("on screen")),
+    );
+    match &s.app().notice {
+        Some(crate::app::Notice::Hover(says)) => says.clone(),
+        other => panic!("no hover: {other:?}"),
+    }
 }
 
 /// The words of the side menu, where a narrow line wraps onto the next one, joined by spaces.

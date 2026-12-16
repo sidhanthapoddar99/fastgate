@@ -44,6 +44,19 @@ enum Ask {
 enum Work {
     Save(Scheme),
     About(String),
+    ReadSetup,
+    SaveSetup {
+        key: String,
+        picked: usize,
+    },
+    ReadSettings,
+    ReadIntegrations,
+    ReadConfigFile(String),
+    SaveSetting {
+        layer: crate::catalogue::Layer,
+        key: String,
+        change: crate::catalogue::Change,
+    },
 }
 
 /// The ways from the screen's thread to the others.
@@ -97,6 +110,18 @@ impl Links {
             Effect::ReadCases(wanted) => drop(self.asks.send(Ask::Cases(wanted))),
             Effect::ReadActivity(wanted) => drop(self.asks.send(Ask::Activity(wanted))),
             Effect::About(key) => drop(self.work.send(Work::About(key))),
+            Effect::ReadSetup => drop(self.work.send(Work::ReadSetup)),
+            Effect::SaveSetup { key, picked } => {
+                self.saving += 1;
+                drop(self.work.send(Work::SaveSetup { key, picked }));
+            }
+            Effect::ReadSettings => drop(self.work.send(Work::ReadSettings)),
+            Effect::ReadConfigFile(path) => drop(self.work.send(Work::ReadConfigFile(path))),
+            Effect::ReadIntegrations => drop(self.work.send(Work::ReadIntegrations)),
+            Effect::SaveSetting { layer, key, change } => {
+                self.saving += 1;
+                drop(self.work.send(Work::SaveSetting { layer, key, change }));
+            }
             Effect::SaveTheme(scheme) => {
                 self.saving += 1;
                 drop(self.work.send(Work::Save(scheme)));
@@ -121,7 +146,10 @@ impl Links {
                 slot.take().map(|(doc, first)| Msg::Document { doc, first })
             }
             Mail::Said(msg) => {
-                if matches!(msg, Msg::ThemeSaved(_)) {
+                if matches!(
+                    msg,
+                    Msg::ThemeSaved(_) | Msg::SetupSaved { .. } | Msg::SettingSaved { .. }
+                ) {
                     self.saving = self.saving.saturating_sub(1);
                 }
                 Some(msg)
@@ -187,7 +215,7 @@ fn act(
     let mail = first.into_iter().chain(inbox.try_iter());
     // A person pressed the key while the old numbers were on the screen, so it acts on them.
     let (keys, rest): (Vec<Mail>, Vec<Mail>) =
-        mail.partition(|m| matches!(m, Mail::Said(Msg::Key(_))));
+        mail.partition(|m| matches!(m, Mail::Said(Msg::Key(_) | Msg::Mouse(_))));
     for mail in keys.into_iter().chain(rest) {
         let Some(msg) = links.message(mail)? else {
             continue;

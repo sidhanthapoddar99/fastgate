@@ -22,6 +22,20 @@ impl App {
             },
             Mode::Opened(_) => self.shift_log(by),
             Mode::Explaining { .. } => self.shift_help(by),
+            // The menu's arrows turn the page; nothing in the page moves.
+            Mode::Menu => {}
+            Mode::Setting(page) => {
+                if let Some(file) = &mut page.file {
+                    let rows = crate::shell::over::file::rows(self.size);
+                    super::file::scroll_by(file, by, rows);
+                }
+                if let Some(choice) = &mut page.choice {
+                    super::setting::pick_by(choice, by);
+                }
+                if let Some(editor) = &mut page.editor {
+                    super::setting::edit_by(editor, by);
+                }
+            }
         }
     }
 
@@ -40,9 +54,35 @@ impl App {
             return;
         };
         let at = moved(at, shown.rows.len(), screen, by);
-        if let Some(key) = shown.keys().get(at).map(|key| (*key).clone()) {
+        self.select(at);
+        if let Some(top) = layout::Body::of(self).and_then(|body| body.landed(at)) {
+            self.state_mut().top = top;
+        }
+    }
+
+    /// Selects the listed row at this place, and pins it.
+    pub(super) fn select(&mut self, at: usize) {
+        let shown = self.shown.as_ref();
+        let key = shown.and_then(|s| s.keys().get(at).map(|key| (*key).clone()));
+        if let Some(key) = key {
             self.state_mut().choice = Choice::Row { key, at };
         }
+    }
+
+    /// Turns a page that scrolls as a whole by so many lines, the selection with it once its row
+    /// leaves the screen. `false` on a page whose lists scroll on their own.
+    pub(super) fn turn_sheet(&mut self, by: i8) -> bool {
+        let Some(at) = self.position().filter(|_| matches!(self.mode, Mode::Page)) else {
+            return false;
+        };
+        let Some((top, row)) = layout::Body::of(self).and_then(|body| body.wheeled(by, at)) else {
+            return false;
+        };
+        self.state_mut().top = top;
+        if row != at {
+            self.select(row);
+        }
+        true
     }
 
     fn shift_log(&mut self, by: By) {
@@ -67,7 +107,7 @@ impl App {
 
     fn shift_help(&mut self, by: By) {
         // The page shows a window of the help's sheet, as tall as the page.
-        let page = layout::Frame::of(self.size).page;
+        let page = layout::Frame::of(self.size).unfiltered();
         let rows = usize::from(page.height);
         let lines = usize::from(help::sheet(self, page.width).height);
         if let Mode::Explaining { top, .. } = &mut self.mode {

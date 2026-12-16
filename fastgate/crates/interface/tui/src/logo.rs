@@ -33,14 +33,21 @@ impl Terminal<'_> {
 
 /// The drawing as large as the terminal allows, or `None` where it cannot be shown well.
 pub fn drawn(terminal: &Terminal) -> Option<String> {
-    let picture = Picture::read(PICTURE)?;
-    let columns = usize::from(terminal.columns).saturating_sub(1).min(WIDEST);
+    let columns = usize::from(terminal.columns).saturating_sub(1);
     let rows = usize::from(terminal.rows).saturating_sub(WORDS);
-    (NARROWEST..=columns)
-        .rev()
-        .find(|&columns| picture.rows(columns) <= rows)
-        .filter(|_| terminal.shows_dots())
-        .map(|columns| picture.draw(columns))
+    terminal.fitted(columns, rows)
+}
+
+impl Terminal<'_> {
+    /// The drawing as large as fits in `columns` by `rows`, or `None` where it cannot be shown well.
+    pub fn fitted(&self, columns: usize, rows: usize) -> Option<String> {
+        let picture = Picture::read(PICTURE)?;
+        (NARROWEST..=columns.min(WIDEST))
+            .rev()
+            .find(|&columns| picture.rows(columns) <= rows)
+            .filter(|_| self.shows_dots())
+            .map(|columns| picture.draw(columns))
+    }
 }
 
 struct Picture<'a> {

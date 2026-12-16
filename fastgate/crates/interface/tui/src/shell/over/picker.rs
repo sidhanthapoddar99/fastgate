@@ -12,7 +12,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
-pub(super) fn draw(t: &Theme, picker: &Picker, buf: &mut Buffer, area: Rect) {
+pub(in crate::shell) fn draw(t: &Theme, picker: &Picker, buf: &mut Buffer, area: Rect) {
     let width = area.width.saturating_sub(INDENT + 1);
     let title = Line::from(vec![
         Span::styled("Which project?   ", t.bold()),

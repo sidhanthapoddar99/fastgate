@@ -39,6 +39,18 @@ const ASIDE: &str = ".fastgate-old-builds";
 /// The file there whose time says when the last cleanup ended.
 const ENDED: &str = "ended";
 
+/// Which versions are old: those no build wrote for `after_days` days, on at least as many later
+/// days of building, up to two, so that a weekend makes nothing old; never the `keep` newest of a
+/// crate. In five checkouts that were built in all day, up to one version in six was built again
+/// after a day without a build, and at most one in twenty after two. One round of `build`,
+/// `check` and `clippy`, each also for the tests, makes six versions of a crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rule {
+    /// At least 1; a cleanup that is off is never started.
+    pub after_days: u32,
+    pub keep: u32,
+}
+
 /// One of Cargo's build folders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder {
@@ -142,7 +154,7 @@ impl Folder {
     }
 
     /// What is there now. It takes no lock and changes nothing.
-    pub fn size(&self) -> Size {
+    pub fn size(&self, rule: Rule) -> Size {
         let owners = self.owners();
         let mut size = Size {
             folder: self.build.display().to_string(),
@@ -152,7 +164,7 @@ impl Folder {
             let all = versions::read(&profile, &|path| self.owner(&owners, path));
             size.versions += all.len();
             size.bytes += all.iter().map(Version::bytes).sum::<u64>();
-            let old = versions::old(all, now_ms());
+            let old = versions::old(all, now_ms(), rule);
             size.old_versions += old.len();
             size.old_bytes += old.iter().map(Version::bytes).sum::<u64>();
         }
@@ -163,7 +175,7 @@ impl Folder {
     }
 
     /// Removes the old versions, and what an earlier cleanup left, until `until` at most.
-    pub fn clean(&self, until: Option<Instant>) -> Cleaned {
+    pub fn clean(&self, until: Option<Instant>, rule: Rule) -> Cleaned {
         let mut cleaned = Cleaned {
             folder: self.build.display().to_string(),
             ..Cleaned::default()
@@ -175,7 +187,7 @@ impl Folder {
         self.delete(until, &mut cleaned);
         if !cleaned.unfinished {
             for (number, profile) in profiles.iter().enumerate() {
-                cleaned.busy |= !self.move_aside(profile, number);
+                cleaned.busy |= !self.move_aside(profile, number, rule);
             }
             self.delete(until, &mut cleaned);
         }
@@ -212,7 +224,7 @@ impl Folder {
     }
 
     /// Moves a profile's old versions aside, or says no when a build holds the profile or the lane.
-    fn move_aside(&self, profile: &Path, number: usize) -> bool {
+    fn move_aside(&self, profile: &Path, number: usize, rule: Rule) -> bool {
         let lane = self.lane.as_deref().map(lane::locked);
         if lane.as_ref().is_some_and(Option::is_none) {
             return false;
@@ -222,7 +234,7 @@ impl Folder {
         };
         let owners = self.owners();
         let all = versions::read(profile, &|path| self.owner(&owners, path));
-        let old = versions::old(all, now_ms());
+        let old = versions::old(all, now_ms(), rule);
         let batch = self.aside().join(format!("{}-{number}", now_ms()));
         if !old.is_empty() && fs::create_dir(&batch).is_ok() {
             for version in old {

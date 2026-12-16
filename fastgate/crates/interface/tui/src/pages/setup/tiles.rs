@@ -18,6 +18,20 @@ const SMALL: [u16; 4] = [21, 24, 17, 18];
 /// The tiles at the widest widths the row holds, else each as wide as its fewest words, else
 /// an even share of the row; the words of each are those that fit its width.
 pub(super) fn all(setup: &Setup, cx: &Cx<'_>) -> Vec<Tile> {
+    // The other pages say the file they write and count their own; the machine's numbers are
+    // on Global.
+    if setup.shelf != super::Shelf::Machine {
+        let widths = [44, WIDE[2]];
+        let words = [
+            file(setup, cx, usize::from(widths[0] - 2)),
+            settings(setup, cx, usize::from(widths[1] - 2)),
+        ];
+        let heads: Vec<_> = words.iter().map(|w| w.0).zip(widths).collect();
+        return Tile::row(
+            &heads,
+            words.into_iter().map(|(_, v, c)| (v.into(), c.into())),
+        );
+    }
     let tell = |widths: [u16; 4]| {
         let room = |at: usize| usize::from(widths[at].saturating_sub(2));
         [
@@ -119,7 +133,7 @@ fn abilities(setup: &Setup, cx: &Cx<'_>, room: usize) -> Words {
             t.span(Role::Dim, say::fitting(&texts, room))
         }
         0 if unknown > 0 && on + off > 0 => t.span(Role::Dim, format!("{unknown} unknown")),
-        0 if unknown > 0 => t.span(Role::Dim, "none could be checked"),
+        0 if unknown > 0 => t.span(Role::Dim, "unknown"),
         0 => Span::default(),
         n => {
             let texts = [
@@ -132,35 +146,71 @@ fn abilities(setup: &Setup, cx: &Cx<'_>, room: usize) -> Words {
     ("Abilities", value, context)
 }
 
+/// How many of the page's settings someone set: in this page's file, or anywhere for the page
+/// that only shows.
 fn settings(setup: &Setup, cx: &Cx<'_>, room: usize) -> Words {
     let t = cx.theme;
-    let (value, context) = match cx.config() {
-        Err(Gap::Nothing(_)) => (dash(t), t.span(Role::Dim, "no file here")),
-        Err(missing) => (gap(t, &missing), Span::default()),
-        Ok(config) => {
-            let changed = setup
-                .settings
-                .iter()
-                .filter(|r| setting::changed(r))
-                .count() as u64;
-            let changed = fmt::number(changed);
-            let context = match config.warnings.len() as u64 {
-                0 => {
-                    let texts = [
-                        format!("{changed} changed from default"),
-                        format!("{changed} changed"),
-                    ];
-                    t.span(Role::Dim, say::fitting(&texts, room))
-                }
-                n => t.span(
-                    Role::Warn,
-                    format!("! {}", fmt::count(n, "warning", "warnings")),
-                ),
-            };
-            (Span::raw(fmt::number(setup.settings.len() as u64)), context)
-        }
+    if let Some(said) = &setup.said {
+        let value = match said {
+            super::Said::Reading => gap(t, &Gap::Reading),
+            _ => dash(t),
+        };
+        return ("Settings", value, Span::default());
+    }
+    let set = |e: &&crate::catalogue::Entry| match setup.shelf.layer() {
+        Some(layer) => e.at(layer).is_some(),
+        None => setting::is_set(e),
     };
-    ("Settings", value, context)
+    let set = setup.entries.iter().filter(set).count() as u64;
+    let context = match setup.problems.len() as u64 {
+        0 => {
+            let all = fmt::number(setup.entries.len() as u64);
+            t.span(
+                Role::Dim,
+                say::fitting(&[format!("of {all} it can set"), format!("of {all}")], room),
+            )
+        }
+        n => t.span(
+            Role::Warn,
+            format!("! {}", fmt::count(n, "problem", "problems")),
+        ),
+    };
+    let word = match setup.shelf.layer() {
+        Some(_) => "set here",
+        None => "set",
+    };
+    (
+        "Settings",
+        Span::raw(format!("{} {word}", fmt::number(set))),
+        context,
+    )
+}
+
+/// The file the page writes, and who reads it; the page that only shows says so.
+fn file(setup: &Setup, cx: &Cx<'_>, room: usize) -> Words {
+    let t = cx.theme;
+    let Some(layer) = setup.shelf.layer() else {
+        let value = Span::raw("view only");
+        return (
+            "Writes to",
+            value,
+            t.span(Role::Dim, "change one on its own page"),
+        );
+    };
+    let Some(file) = setting::layer_file(cx, layer) else {
+        return ("Writes to", dash(t), Span::default());
+    };
+    let path = setting::file(cx, setup.root.as_deref(), &file);
+    let who = match layer {
+        crate::catalogue::Layer::Global => "every project on this machine",
+        crate::catalogue::Layer::Project => "everyone, through git",
+        crate::catalogue::Layer::Local => "you alone; keep it out of git",
+    };
+    (
+        "Writes to",
+        Span::raw(say::tail(&path, room)),
+        t.span(Role::Dim, say::tail(who, room)),
+    )
 }
 
 fn machines(cx: &Cx<'_>, wide: bool, room: usize) -> Words {

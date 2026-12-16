@@ -1,6 +1,7 @@
 //! The versions in one profile's incremental folder: which there are, when a build last wrote each,
 //! and which of them are old.
 
+use super::Rule;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
@@ -8,15 +9,8 @@ use std::path::{Path, PathBuf};
 pub(super) const INCREMENTAL: &str = "incremental";
 const HOUR_MS: u64 = 60 * 60 * 1000;
 const DAY_MS: u64 = 24 * HOUR_MS;
-/// How long no build may have written a version before it is old. In five checkouts that were built
-/// in all day, up to one version in six was built again after a day without a build, and at most
-/// one in twenty after two.
-const IDLE_MS: u64 = 48 * HOUR_MS;
-/// On how many later days the profile was built in, so that a weekend makes nothing old.
-const LATER_DAYS: usize = 2;
-/// How many versions of one crate stay whatever their age. One round of `build`, `check` and
-/// `clippy`, each also for the tests, makes six.
-const STAY: usize = 8;
+/// On how many later days the profile was built in, at most, so that a weekend makes nothing old.
+const LATER_DAYS: u64 = 2;
 /// How long the hash is at the end of a version's name.
 const HASH: usize = 13;
 /// How every name starts in a version's folder.
@@ -62,7 +56,11 @@ pub(super) fn read(profile: &Path, owner: &dyn Fn(&Path) -> Option<String>) -> V
 
 /// The versions that no build needs soon, as far as their times tell. The times say when a build
 /// wrote a version and not when one read it, but a compiler that reads a version also writes it.
-pub(super) fn old(mut versions: Vec<Version>, now: u64) -> Vec<Version> {
+/// The versions that `rule` calls old at `now`.
+pub(super) fn old(mut versions: Vec<Version>, now: u64, rule: Rule) -> Vec<Version> {
+    let idle_ms = u64::from(rule.after_days) * DAY_MS;
+    let later_days = usize::try_from(LATER_DAYS.min(u64::from(rule.after_days))).unwrap_or(0);
+    let stay = usize::try_from(rule.keep).unwrap_or(usize::MAX);
     let day = |version: &Version| version.written / DAY_MS;
     let days: BTreeSet<u64> = versions.iter().map(day).collect();
     versions.sort_by_key(|version| std::cmp::Reverse(version.written));
@@ -72,7 +70,7 @@ pub(super) fn old(mut versions: Vec<Version>, now: u64) -> Vec<Version> {
         *newer += 1;
         let since = |other: &&u64| **other > day(version) && **other <= now / DAY_MS;
         let later = days.iter().filter(since).count();
-        *newer > STAY && now.saturating_sub(version.written) >= IDLE_MS && later >= LATER_DAYS
+        *newer > stay && now.saturating_sub(version.written) >= idle_ms && later >= later_days
     };
     versions.retain(is_old);
     versions

@@ -6,8 +6,9 @@ use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::run_worked;
 use crate::pages::now::say;
+use crate::pages::which::{self, Which};
 use crate::pages::{Detail, Room};
-use crate::say::{fitting, list, starter};
+use crate::say::{fitting, list};
 use crate::theme::Role;
 use crate::widgets::bar::bar;
 use crate::widgets::{label, told, wrapped};
@@ -21,28 +22,43 @@ const BAR: u16 = 40;
 const LAST: usize = 5;
 
 pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Detail {
-    let title = say::running(cx, r);
-    let mut lines = Vec::new();
-    if let Ok(q) = cx.queue() {
-        lines = block(cx, q, room);
-        lines.extend(trouble(cx, r, room));
-        lines.extend(uses(cx, r, room.width));
-        let width = room.width;
-        let said = [
-            waited_for(cx, q, r),
-            inside(cx, r),
-            last_runs(cx, r),
-            kind(cx, r),
-        ];
-        for (name, text) in said.into_iter().flatten() {
-            lines.extend(told(cx.theme, name, &text, width, NAME));
-        }
-    }
+    let which = Which {
+        project: &r.project,
+        worktree: &r.worktree.to_string_lossy(),
+        started_ms: started_ms(cx, r),
+        by: &r.started_by,
+    };
+    let facts = which::lines(cx, &which, (room.width, NAME));
+    let mut lines = which::first(facts, live(cx, r, room), room.rows);
     let left = usize::from(room.rows).saturating_sub(lines.len());
     let of = super::history::target(&r.project, &r.target);
     lines.extend(super::history::lines(cx, &r.target, &of, room.width, left));
     lines.truncate(usize::from(room.rows));
-    Detail::new(cx, title, started(cx, r), lines)
+    Detail {
+        title: Line::raw("Details"),
+        right: progress(cx, r),
+        lines,
+    }
+}
+
+/// What it does now: what holds the queue, what is wrong, what it uses, and whom it holds up.
+fn live(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
+    let Ok(q) = cx.queue() else {
+        return Vec::new();
+    };
+    let mut lines = block(cx, q, room);
+    lines.extend(trouble(cx, r, room));
+    lines.extend(uses(cx, r, room.width));
+    let said = [
+        waited_for(cx, q, r),
+        inside(cx, r),
+        last_runs(cx, r),
+        kind(cx, r),
+    ];
+    for (name, text) in said.into_iter().flatten() {
+        lines.extend(told(cx.theme, name, &text, room.width, NAME));
+    }
+    lines
 }
 
 /// A line's name and its words, which wrap under it in a narrow detail.
@@ -60,17 +76,27 @@ fn kind(_: &Cx<'_>, r: &Running) -> Said {
     (!said.is_empty()).then(|| ("Kind", said.join(", ")))
 }
 
-fn started(cx: &Cx<'_>, r: &Running) -> String {
-    let Ok(q) = cx.queue() else {
-        return String::new();
-    };
+/// When it started, by the queue's clock. `None` while the queue cannot be read.
+fn started_ms(cx: &Cx<'_>, r: &Running) -> Option<i64> {
+    let q = cx.queue().ok()?;
     let at = q.clock.read_at_ms.saturating_sub(r.running_ms);
-    let at = i64::try_from(at).unwrap_or(i64::MAX);
-    let at = cx.facts.time.when(at);
-    match starter::by(&r.started_by) {
-        Some(by) => format!("started {at} {by}"),
-        None => format!("started {at}"),
-    }
+    Some(i64::try_from(at).unwrap_or(i64::MAX))
+}
+
+/// How far it is, `25s of ~58s`, or how far past its usual time, as the list's row says.
+fn progress(cx: &Cx<'_>, r: &Running) -> Line<'static> {
+    let t = cx.theme;
+    let ran = say::rough(r.running_ms);
+    let (role, text) = match r.usual_ms {
+        Some(usual) if r.running_ms > usual => {
+            let over = say::rough(r.running_ms - usual);
+            let text = format!("! {ran}, {over} over the usual {}", say::rough(usual));
+            (Role::Warn, text)
+        }
+        Some(usual) => (Role::Dim, format!("{ran} of {}", say::about(usual))),
+        None => (Role::Dim, format!("running {ran}, no usual time yet")),
+    };
+    Line::from(t.span(role, text))
 }
 
 /// What needs a person: the process that started it is gone, or the queue's own note.

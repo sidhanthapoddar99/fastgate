@@ -4,8 +4,9 @@
 use crate::frame::spec::Ctx;
 use fastgate_base::format;
 use fastgate_lang_rust::builds::lane::Lanes;
-use fastgate_lang_rust::builds::old::{self, Cleaned, Folder, Size};
+use fastgate_lang_rust::builds::old::{self, Cleaned, Folder, Rule, Size};
 use fastgate_store::{Area, CacheShare, Home, ProjectId};
+use fastgate_workspace::config::keys::global::RetentionSection;
 use fastgate_workspace::config::{Config, Find, LoadOptions, Loaded, Run, RunKind, load_global};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -61,13 +62,15 @@ impl AfterAnswer {
         let mut folders = old::of_checkout(&self.root, &self.runs);
         folders.extend(old::of_lanes(&Lanes::at(self.lanes)));
         folders.retain(Folder::due);
-        let on =
-            || load_global(self.home.root()).is_ok_and(|it| it.global.retention.clean_old_builds);
-        if folders.is_empty() || !on() {
+        if folders.is_empty() {
             return;
         }
+        let set = load_global(self.home.root()).ok();
+        let Some(rule) = set.and_then(|it| automatic(&it.global.retention)) else {
+            return;
+        };
         for folder in folders {
-            let cleaned = folder.clean(Some(until));
+            let cleaned = folder.clean(Some(until), rule);
             if !quiet && cleaned.versions > 0 {
                 let _ = writeln!(io::stderr().lock(), "fastgate: {}", removed(&cleaned));
             }
@@ -84,6 +87,23 @@ pub(crate) fn cargo_runs<'a>(config: &'a Config, targets: &[String]) -> Vec<&'a 
     })
     .filter(|run| fastgate_lang_rust::builds::native(run))
     .collect()
+}
+
+/// The automatic cleanup's rule from the global settings, or `None` when it is off.
+fn automatic(retention: &RetentionSection) -> Option<Rule> {
+    (retention.old_builds_after_days > 0).then_some(Rule {
+        after_days: retention.old_builds_after_days,
+        keep: retention.old_builds_keep,
+    })
+}
+
+/// The rule `cache status` and `cache prune` follow: the settings', and the default age when the
+/// automatic cleanup is off, because a person who asks for a prune wants one.
+pub(super) fn by_hand(retention: &RetentionSection) -> Rule {
+    automatic(retention).unwrap_or(Rule {
+        after_days: RetentionSection::default().old_builds_after_days,
+        keep: retention.old_builds_keep,
+    })
 }
 
 /// Cargo's build folders in the checkout around the current folder: those of its project's targets,
@@ -119,11 +139,15 @@ fn removed(cleaned: &Cleaned) -> String {
 }
 
 /// Adds to `cache status` what the checkout around the current folder and the projects' `lanes` hold.
-pub(super) fn status(text: &mut String, lanes: impl Iterator<Item = Lanes>) -> Vec<Size> {
+pub(super) fn status(
+    text: &mut String,
+    lanes: impl Iterator<Item = Lanes>,
+    rule: Rule,
+) -> Vec<Size> {
     let folders = here()
         .into_iter()
         .chain(lanes.flat_map(|it| old::of_lanes(&it)));
-    let mut sizes: Vec<Size> = folders.map(|folder| folder.size()).collect();
+    let mut sizes: Vec<Size> = folders.map(|folder| folder.size(rule)).collect();
     sizes.retain(|size| size.bytes + size.old_bytes > 0);
     text.extend(sizes.iter().map(|size| line(size) + "\n"));
     sizes
@@ -131,13 +155,13 @@ pub(super) fn status(text: &mut String, lanes: impl Iterator<Item = Lanes>) -> V
 
 /// Removes the old versions in the checkout around the current folder, or without `apply` only says
 /// what would go. A lane's go with the lane.
-pub(super) fn prune(text: &mut String, apply: bool) -> Vec<Cleaned> {
+pub(super) fn prune(text: &mut String, apply: bool, rule: Rule) -> Vec<Cleaned> {
     let mut all = Vec::new();
     for folder in here() {
         let cleaned = if apply {
-            folder.clean(None)
+            folder.clean(None, rule)
         } else {
-            let size = folder.size();
+            let size = folder.size(rule);
             Cleaned {
                 folder: size.folder,
                 bytes: size.old_bytes,

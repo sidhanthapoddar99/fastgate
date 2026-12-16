@@ -82,8 +82,11 @@ fn a_theme_chosen_just_before_the_end_is_saved() {
             if frame.contains("Disk") && !frame.contains("Reading") && !done {
                 done = true;
                 let enter = || pressed(KeyCode::Enter);
-                let to_theme = "8/theme".chars().map(key);
-                for press in to_theme.chain([enter(), enter(), key('q')]) {
+                // Into Global from the menu, then find the theme and pick it.
+                let into = [key('9'), enter()];
+                let to_theme = "/theme".chars().map(key);
+                let presses = into.into_iter().chain(to_theme);
+                for press in presses.chain([enter(), enter(), key('q')]) {
                     hands.mail.send(press).expect("the loop listens");
                 }
             }
@@ -130,6 +133,10 @@ fn a_key_acts_on_the_row_that_was_drawn_not_on_one_that_came_with_it() {
             0 if frame.contains("dev-desktop") => {
                 step = 1;
                 hands.press('2');
+                hands
+                    .mail
+                    .send(pressed(KeyCode::Enter))
+                    .expect("the loop listens");
             }
             1 if frame.contains("How did each run go") => {
                 step = 2;

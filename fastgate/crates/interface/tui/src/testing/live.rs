@@ -1,0 +1,108 @@
+//! The real view in this terminal over the moving story, for a person to try it with data in it:
+//!
+//! `cargo test -p fastgate-tui live_story -- --ignored --nocapture`
+//!
+//! Each second shows the timeline's next document, and after its last second it begins again.
+//! Logs and the help for keys are not there, and a pick of setup is kept in memory only. `q` quits.
+
+use super::timeline;
+use crate::{Actions, LogText, Scheme, Source};
+use fastgate_status::Status;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+struct Story {
+    started: Instant,
+}
+
+impl Source for Story {
+    fn first(&mut self) -> Status {
+        timeline::at(0)
+    }
+
+    fn status(&mut self) -> Status {
+        let second = self.started.elapsed().as_secs() % (timeline::SECONDS + 1);
+        timeline::at(second)
+    }
+
+    fn refresh(&mut self) {}
+
+    fn want_cases(&mut self, _: bool) {}
+
+    fn want_activity(&mut self, _: bool) {}
+}
+
+/// Saves nothing to disk. Setup's picks are kept in memory, so the story shows them.
+struct Nothing {
+    choices: std::sync::Mutex<Vec<crate::setup::Choice>>,
+    settings: std::sync::Mutex<crate::catalogue::Catalogue>,
+}
+
+impl Actions for Nothing {
+    fn log(&self, _: &Path, _: usize) -> Result<LogText, String> {
+        Err("the story has no logs".to_owned())
+    }
+
+    fn about(&self, _: &str) -> Result<String, String> {
+        Err("the story has no config".to_owned())
+    }
+
+    fn save_theme(&self, _: Scheme) -> Result<String, String> {
+        Err("the story saves nothing".to_owned())
+    }
+
+    fn setup_choices(&self) -> Result<Vec<crate::setup::Choice>, String> {
+        Ok(fastgate_base::sync::lock(&self.choices).clone())
+    }
+
+    fn settings(&self) -> Result<crate::catalogue::Catalogue, String> {
+        Ok(fastgate_base::sync::lock(&self.settings).clone())
+    }
+
+    fn save_setting(
+        &self,
+        layer: crate::catalogue::Layer,
+        key: &str,
+        change: crate::catalogue::Change,
+    ) -> Result<crate::catalogue::Saved, String> {
+        let mut settings = fastgate_base::sync::lock(&self.settings);
+        super::catalogue::save(&mut settings, layer, key, change)
+    }
+
+    fn config_file(&self, path: &str) -> Result<String, String> {
+        super::catalogue::text(path)
+    }
+
+    fn integrations(&self) -> Vec<crate::catalogue::Integration> {
+        super::catalogue::integrations()
+    }
+
+    fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String> {
+        let mut choices = fastgate_base::sync::lock(&self.choices);
+        let choice = choices.iter_mut().find(|c| c.key == key);
+        let choice = choice.ok_or_else(|| format!("the story offers no {key}"))?;
+        if choice.picked == picked {
+            return Ok(Vec::new());
+        }
+        choice.picked = picked;
+        Ok(vec![super::choices::FILE.to_owned()])
+    }
+
+    fn stop_asked(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+#[ignore = "opens the view in this terminal for a person"]
+fn live_story() {
+    let story = Story {
+        started: Instant::now(),
+    };
+    let actions = Nothing {
+        choices: std::sync::Mutex::new(super::choices::all()),
+        settings: std::sync::Mutex::new(super::catalogue::story()),
+    };
+    crate::run(story, Arc::new(actions), Scheme::Violet, None).expect("the view ran");
+}

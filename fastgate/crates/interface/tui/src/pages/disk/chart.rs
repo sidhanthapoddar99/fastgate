@@ -13,7 +13,6 @@ use ratatui::text::{Line, Span};
 
 /// So many days have a line.
 const DAYS: usize = 7;
-const THICK: &str = "█";
 const THIN: &str = "━";
 /// Under so many cells the bars say too little to be drawn.
 const FEWEST: u16 = 6;
@@ -177,7 +176,7 @@ fn stacked(cx: &Cx<'_>, ours: u64, took: Option<Took>, top: u64, cells: u16) -> 
     // A little is not nothing.
     let thick = at(ours).max(usize::from(ours > 0));
     Line::from(vec![
-        cx.theme.span(Role::Measure, THICK.repeat(thick)),
+        cx.theme.span(Role::Measure, cx.theme.bar().repeat(thick)),
         cx.theme
             .span(Role::Dim, THIN.repeat(all.saturating_sub(thick))),
     ])
@@ -221,7 +220,7 @@ fn whole(cx: &Cx<'_>, took: Option<Took>) -> Line<'static> {
 
 fn legend(cx: &Cx<'_>, disk: bool) -> Line<'static> {
     let mut line = Line::from(vec![
-        cx.theme.span(Role::Measure, THICK),
+        cx.theme.span(Role::Measure, cx.theme.bar()),
         cx.theme.span(Role::Dim, " fastgate"),
     ]);
     if disk {

@@ -35,6 +35,12 @@ pub(crate) enum Enter {
     },
     /// "change theme".
     NextTheme,
+    /// "open": the selected row's pop-up, with its words.
+    Setting,
+    /// "change": the pop-up of the choice of setup with this key, with its options.
+    Choose(String),
+    /// "copy": the row's command, as `c` copies it.
+    Copy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

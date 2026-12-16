@@ -4,7 +4,7 @@ use super::{Ask, Links, Mail, Msg, Slot, Work, to_second};
 use crate::{Actions, Source};
 use fastgate_base::sync::lock;
 use fastgate_status::Status;
-use ratatui::crossterm::event::{Event, KeyEventKind, read};
+use ratatui::crossterm::event::{Event, KeyEventKind, MouseButton, MouseEventKind, read};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
@@ -22,6 +22,9 @@ pub(crate) fn read_keys(links: &Links) -> std::io::Result<()> {
                 Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => {
                     mail.send(Mail::Said(Msg::Key(key)))
                 }
+                Ok(Event::Mouse(event)) if wanted(event.kind) => {
+                    mail.send(Mail::Said(Msg::Mouse(event)))
+                }
                 Ok(Event::Resize(width, height)) => {
                     mail.send(Mail::Said(Msg::Resized(width, height)))
                 }
@@ -37,6 +40,17 @@ pub(crate) fn read_keys(links: &Links) -> std::io::Result<()> {
             }
         }
     })
+}
+
+/// A click, the wheel, or a move, which can start or end a hover. Drags ask for nothing here.
+fn wanted(kind: MouseEventKind) -> bool {
+    matches!(
+        kind,
+        MouseEventKind::Down(MouseButton::Left)
+            | MouseEventKind::Moved
+            | MouseEventKind::ScrollDown
+            | MouseEventKind::ScrollUp
+    )
 }
 
 /// Where the reader leaves documents. However the reader ends, a panic included, the screen
@@ -99,6 +113,23 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
             Work::Save(scheme) => Msg::ThemeSaved(actions.save_theme(scheme)),
             Work::About(key) => Msg::About {
                 read: actions.about(&key),
+                key,
+            },
+            Work::ReadSetup => Msg::Offered(actions.setup_choices()),
+            Work::SaveSetup { key, picked } => Msg::SetupSaved {
+                saved: actions.save_setup(&key, picked),
+                key,
+                picked,
+            },
+            Work::ReadSettings => Msg::Catalogue(actions.settings()),
+            Work::ReadConfigFile(path) => Msg::ConfigFile {
+                read: actions.config_file(&path),
+                path,
+            },
+            Work::ReadIntegrations => Msg::Integrations(actions.integrations()),
+            Work::SaveSetting { layer, key, change } => Msg::SettingSaved {
+                saved: actions.save_setting(layer, &key, change),
+                layer,
                 key,
             },
         };

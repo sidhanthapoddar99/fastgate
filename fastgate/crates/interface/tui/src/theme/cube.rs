@@ -25,9 +25,38 @@ pub(super) fn nearest((r, g, b): (u8, u8, u8)) -> u8 {
     if grey.1 < cube.1 { grey.0 } else { cube.0 }
 }
 
+/// The colour of an entry that [`nearest`] gives.
+pub(super) fn colour(at: u8) -> (u8, u8, u8) {
+    let step = |n: u8| STEPS[usize::from(n % 6)];
+    match at {
+        232.. => {
+            let grey = 8 + 10 * (at - 232);
+            (grey, grey, grey)
+        }
+        _ => {
+            let at = at.saturating_sub(16);
+            (step(at / 36), step(at / 6), step(at))
+        }
+    }
+}
+
+/// The colour with this much of its light left, in percent.
+pub(super) fn darker((r, g, b): (u8, u8, u8), left: u8) -> (u8, u8, u8) {
+    let part = |v: u8| u8::try_from(u16::from(v) * u16::from(left.min(100)) / 100).unwrap_or(v);
+    (part(r), part(g), part(b))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::nearest;
+    use super::{colour, darker, nearest};
+
+    #[test]
+    fn an_entry_s_colour_is_the_one_it_stands_for() {
+        for at in 16..=255 {
+            assert_eq!(colour(nearest(colour(at))), colour(at), "{at}");
+        }
+        assert_eq!(darker((200, 100, 10), 30), (60, 30, 3));
+    }
 
     #[test]
     fn a_dark_tint_is_a_grey_and_never_pure_navy() {

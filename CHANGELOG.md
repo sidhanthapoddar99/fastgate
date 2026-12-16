@@ -46,6 +46,10 @@ Also:
 - `fastgate init` never writes `.fastgate/**` into a boundary's `paths`, also when the project's `.fastgate/` folder is there before it runs.
 - A changed ignored file is read once, not again on every run, and two targets with different boundaries no longer make each other read their ignored files again.
 - A test that runs out of memory no longer takes fastgate's cleanup with it: the kernel now picks the test's processes before fastgate's own launcher.
+- The installer shows its download as it goes. Run by a coding agent, it asks nothing and prints what it did.
+- `fastgate setup` is a set of pages with a picture for each choice: the cores tests may use, the memory Rust builds may take against the whole machine, the space for stored passes (which can be turned off), the clean-up of old Rust builds, and the theme. Each page has a row to type your own value. Arrows, WASD, hjkl and the mouse all work, and Back returns to an earlier page. Its last page opens the live view.
+- Old Rust builds are cleaned by two settings: `retention.old-builds-after-days` (0 turns it off, up to 30, default 2) and `retention.old-builds-keep`, the copies of a crate kept (1 to 32, default 8). The old `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key.
+- The live view (`fastgate tui`) starts in its menu: the arrows go through the pages, Enter goes into a page, whose arrows move its rows, and Esc comes back out. A click opens a page or selects a row, a second click opens it, and the wheel scrolls. Because the view takes the mouse, hold Shift to select text in it.
 
 ## 0.2.1
 

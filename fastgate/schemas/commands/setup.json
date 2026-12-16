@@ -14,9 +14,10 @@
             "saved",
             "left",
             "yes",
-            "not-asked"
+            "not-asked",
+            "agent"
           ],
-          "description": "How the picks were made: `saved` and `left` on the terminal's screen, `yes` with `--yes`, `not-asked` with no terminal or with `--json` alone, which changes nothing."
+          "description": "How the picks were made: `saved` and `left` on the terminal's pages, `yes` with `--yes`, `not-asked` with no terminal or with `--json` alone, and `agent` when a coding agent ran it. `not-asked` and `agent` change nothing."
         },
         "choices": {
           "type": "array",
@@ -40,7 +41,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "The options as the screen shows them. A value set in the file that is none of them is added, marked `(set now)`."
+                "description": "The options as the screen shows them. A row of values set by hand is one entry, such as `manual: 0 kept free to 15 kept free`. A value set in the file that is none of them is added, marked `(set now)`."
               },
               "recommended": {
                 "type": "string",
@@ -90,6 +91,41 @@
         "skill": {
           "type": "string",
           "description": "How to teach a coding agent fastgate. Setup never edits an agent's settings."
+        },
+        "home": {
+          "type": "object",
+          "required": [
+            "path",
+            "source",
+            "created",
+            "settings",
+            "settings_created"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "variable",
+                "default"
+              ],
+              "description": "What chose the path: FASTGATE_HOME, or the default."
+            },
+            "created": {
+              "type": "boolean",
+              "description": "Whether this command made the home; false when it was there."
+            },
+            "settings": {
+              "type": "string",
+              "description": "This machine's settings file."
+            },
+            "settings_created": {
+              "type": "boolean",
+              "description": "Whether this command wrote the settings file; false when it was there, which leaves it as it was."
+            }
+          },
+          "description": "With `--welcome`: the home it made or found, as `fastgate home init` says it."
         }
       }
     }

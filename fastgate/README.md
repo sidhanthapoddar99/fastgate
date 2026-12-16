@@ -175,7 +175,7 @@ and the project's build lanes. It removes a crate's version when no build wrote 
 days, the profile was built in on two later days, and eight newer versions of that crate are there.
 It starts after the answer is printed, takes Cargo's own locks without waiting, and stops
 after about two seconds. `fastgate cache prune --apply` does the checkout's at once, and
-`[retention] clean-old-builds = false` turns the daily cleanup off.
+`[retention] old-builds-after-days` sets how many days unused make a build old (default 2, up to 30; 0 turns the daily cleanup off), and `old-builds-keep` how many of each crate always stay (default 8, 1 to 32).
 
 ### Retry-aware JUnit reports
 

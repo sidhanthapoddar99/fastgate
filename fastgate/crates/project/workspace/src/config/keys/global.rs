@@ -149,17 +149,27 @@ pub struct RetentionSection {
     pub max_trace_bytes: u64,
     /// After a run that built Rust, at most once a day, remove the old versions that the compiler
     /// keeps for incremental builds in the checkout's target folder and in the project's build
-    /// lanes: those that no build wrote for two days, never the newest eight of a crate. Linux
+    /// lanes: those that no build wrote for this many days. Zero turns the cleanup off. Linux
     /// only.
-    pub clean_old_builds: bool,
+    #[cfg_attr(feature = "schema", schemars(range(max = 30)))]
+    pub old_builds_after_days: u32,
+    /// How many versions of each crate the cleanup always keeps, whatever their age.
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 32)))]
+    pub old_builds_keep: u32,
 }
+
+/// The days `old-builds-after-days` takes; 0 is off.
+pub const OLD_BUILDS_AFTER_DAYS: std::ops::RangeInclusive<u32> = 0..=30;
+/// The versions of a crate `old-builds-keep` takes.
+pub const OLD_BUILDS_KEEP: std::ops::RangeInclusive<u32> = 1..=32;
 
 impl Default for RetentionSection {
     fn default() -> Self {
         Self {
             max_pass_bytes: 512 << 20,
             max_trace_bytes: 64 << 20,
-            clean_old_builds: true,
+            old_builds_after_days: 2,
+            old_builds_keep: 8,
         }
     }
 }

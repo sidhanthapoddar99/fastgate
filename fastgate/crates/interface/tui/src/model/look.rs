@@ -57,6 +57,27 @@ pub(crate) enum Days {
 }
 
 impl Days {
+    /// The same days as a page's range. Every page has these three.
+    pub(crate) fn of(range: super::totals::Range) -> Self {
+        use super::totals::Range;
+        match range {
+            Range::Today => Self::Today,
+            Range::Week => Self::Week,
+            Range::Month => Self::Month,
+        }
+    }
+
+    /// The range of the other pages, where they have these days. They keep no 92 days.
+    pub(crate) fn range(self) -> Option<super::totals::Range> {
+        use super::totals::Range;
+        match self {
+            Self::Today => Some(Range::Today),
+            Self::Week => Some(Range::Week),
+            Self::Month => Some(Range::Month),
+            Self::Kept => None,
+        }
+    }
+
     pub(crate) fn count(self) -> u32 {
         match self {
             Self::Today => 1,
@@ -92,15 +113,6 @@ impl Days {
             Self::Week => "the week before",
             Self::Month => "the 30 days before",
             Self::Kept => "the days before",
-        }
-    }
-
-    pub(crate) fn next(self) -> Self {
-        match self {
-            Self::Today => Self::Week,
-            Self::Week => Self::Month,
-            Self::Month => Self::Kept,
-            Self::Kept => Self::Today,
         }
     }
 }

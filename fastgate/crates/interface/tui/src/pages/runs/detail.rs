@@ -7,11 +7,11 @@ use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::silent;
 use crate::pages::opened::{fault, words};
+use crate::pages::which::{self, Which};
 use crate::pages::{Copied, Detail, Room};
 use crate::say;
 use crate::theme::Role;
-use crate::theme::Theme;
-use crate::widgets::{ends, label, wrapped};
+use crate::widgets::{ends, label, under, wrapped};
 use fastgate_status::CommandRun;
 use ratatui::text::{Line, Span};
 
@@ -20,26 +20,21 @@ pub(super) const NAME: u16 = 13;
 
 pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> Detail {
     let t = cx.theme;
-    let time = say::usual::against(run, row.usual_ms);
-    let (time, role) = match say::usual::marked(run, row.usual_ms) {
-        true => (format!("▲ {time}"), Role::Warn),
-        false => (time, Role::Text),
-    };
-    // Why a stopped run has nothing to be held against says nothing of it.
-    let timed = run.result != "interrupted" || row.usual_ms.is_some();
     let beside = match super::row::set(cx, false) {
         Set::Few => super::row::told_beside(cx, row, run, room.width),
         Set::Small => super::row::told_reused(cx, run),
         Set::Full | Set::Wide => Vec::new(),
     };
-    let mut lines = why(cx, run, room.width);
-    if timed {
-        lines.extend(under(
-            t,
-            ("Time", NAME),
-            wrapped(t, role, &time, room.width - NAME),
-        ));
-    }
+    let which = Which {
+        project: &run.project,
+        worktree: &run.worktree,
+        started_ms: Some(run.started_ms),
+        by: &run.started_by,
+    };
+    let facts = which::lines(cx, &which, (room.width, NAME));
+    let mut judged = took(cx, row, run, room.width);
+    judged.extend(why(cx, run, room.width));
+    let lines = which::first(facts, judged, room.rows);
     let again = Copied::run(run, None).lines(cx, ("Run it again", NAME), room.width);
     // The list's bars have their signs here, last, so they give way first.
     let signs = match super::row::set(cx, false) {
@@ -56,10 +51,26 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
     };
     let lines = lines.into_iter().chain(beside).chain(again).chain(signs);
     Detail {
-        title: Line::raw(words::title(cx, run)),
+        title: Line::raw("Details"),
         right: result(cx, run),
         lines: lines.take(usize::from(room.rows)).collect(),
     }
+}
+
+/// How long it took, failed or not, held against its usual time.
+fn took(cx: &Cx<'_>, row: &Row, run: &CommandRun, width: u16) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let took = fmt::took(run.whole_ms);
+    // A stopped run with no usual time has nothing to be held against, and says nothing of it.
+    let time = match run.result == "interrupted" && row.usual_ms.is_none() {
+        true => took,
+        false => format!("{took}, {}", say::usual::against(run, row.usual_ms)),
+    };
+    let (time, role) = match say::usual::marked(run, row.usual_ms) {
+        true => (format!("▲ {time}"), Role::Warn),
+        false => (time, Role::Text),
+    };
+    under(t, ("Time", NAME), wrapped(t, role, &time, width - NAME))
 }
 
 /// What broke, or after how long it was stopped. Nothing for a run that passed.
@@ -74,15 +85,6 @@ fn result(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
         _ => return Line::default(),
     };
     Line::from(cx.theme.span(role, text))
-}
-
-/// The first line beside its name, the others under it.
-fn under(t: &Theme, (name, names): (&str, u16), lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
-    let named = lines.into_iter().enumerate().map(|(at, line)| {
-        let name = if at == 0 { name } else { "" };
-        label(t, name, names, line.spans)
-    });
-    named.collect()
 }
 
 /// What broke first and where, or what is not known of a run that was stopped too early. Words

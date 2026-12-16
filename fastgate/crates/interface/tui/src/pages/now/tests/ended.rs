@@ -165,7 +165,12 @@ fn the_only_checkout_of_a_project_is_left_out_of_the_name() {
     stage.styled(160, 48);
     stage.press("down down");
     let screen = stage.screen(160, 48);
-    assert!(screen.contains("╭ notes · gate  ✓ passed"), "{screen}");
+    assert!(line(&screen, "╭ Details").contains("✓ passed"), "{screen}");
+    assert!(screen.contains("│ Project      notes"), "{screen}");
+    assert!(
+        line(&screen, "│ Folder ").contains("~/projects/notes"),
+        "{screen}"
+    );
     let row = line(&screen, "▌✓");
     assert!(row.contains("● notes") && row.contains("gate"), "{screen}");
     assert!(row.contains(" main "), "{screen}");
@@ -240,4 +245,48 @@ fn a_target_keeps_the_letters_of_its_name() {
         line(&screen, "What broke").contains("  broken "),
         "{screen}"
     );
+}
+
+#[test]
+fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
+    let mut stage = Stage::new(story());
+    stage.screen(120, 40);
+    // The list leads with the first in line; the last running run stands above it.
+    stage.press("up");
+    let running = stage.screen(120, 40);
+    for said in [
+        "╭ Details",
+        "Project      fastgate",
+        "~/projects/fastgate/",
+        "Started",
+        "this machine, dev-desktop",
+        "Ubuntu 24.04.1 LTS",
+        "Threads",
+    ] {
+        assert!(running.contains(said), "{said}\n{running}");
+    }
+    // The first run that failed says its result on the edge and still how long it took.
+    let mut failed = stage.screen(120, 40);
+    for _ in 0..12 {
+        if failed.lines().any(|l| l.contains("│▌✗")) {
+            break;
+        }
+        stage.press("down");
+        failed = stage.screen(120, 40);
+    }
+    assert!(line(&failed, "╭ Details").contains("✗ failed"), "{failed}");
+    // The list's row alone, without the detail beside it: its time stands before its hour.
+    let pieces = line(&failed, "│▌✗").split("│ │");
+    let row = pieces
+        .into_iter()
+        .find(|p| p.contains("▌✗"))
+        .unwrap_or_default();
+    let took = row
+        .split_whitespace()
+        .rev()
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(line(&failed, "It took").contains(&took), "{took}\n{failed}");
+    assert!(failed.contains("this machine, dev-desktop"), "{failed}");
 }

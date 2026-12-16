@@ -25,21 +25,25 @@ pub(crate) struct Spacing {
 }
 
 impl Spacing {
-    /// The widest bars that put `count` of them in `cells`: a gap of one while bars are wider than
-    /// two cells, else none.
+    /// The widest bars that put `count` of them in `cells` with an empty cell between two, so
+    /// neighbours never touch. Only where even bars of one cell leave no room for the gaps do they
+    /// stand side by side; the caller makes fewer, wider slots before that, with [`Self::fits`].
     pub(crate) fn of(count: usize, cells: u16) -> Self {
         let count = u16::try_from(count.max(1)).unwrap_or(u16::MAX);
-        let roomy = cells / count;
+        // The last bar needs no gap after it.
+        let roomy = (cells + 1) / count;
         match roomy {
-            0..=2 => Self {
-                each: roomy.max(1),
-                gap: 0,
-            },
+            0..=1 => Self { each: 1, gap: 0 },
             _ => Self {
                 each: (roomy - 1).min(16),
                 gap: 1,
             },
         }
+    }
+
+    /// Whether `count` bars of one cell, with a cell between two, fit in `cells`.
+    pub(crate) fn fits(count: usize, cells: u16) -> bool {
+        count.saturating_mul(2).saturating_sub(1) <= usize::from(cells)
     }
 
     /// The cells from the left edge to where bar `at` starts.
@@ -239,7 +243,30 @@ mod tests {
     fn the_spacing_fits_the_bars_in_the_cells() {
         assert_eq!(Spacing::of(30, 90), Spacing { each: 2, gap: 1 });
         assert_eq!(Spacing::of(92, 90), Spacing { each: 1, gap: 0 });
-        assert_eq!(Spacing::of(7, 90), Spacing { each: 11, gap: 1 });
+        assert_eq!(Spacing::of(7, 90), Spacing { each: 12, gap: 1 });
         assert!(Spacing::of(30, 90).start(30) <= 90 + 1);
+        // Two cells for each of 24 hours: bars of one cell with a gap, not two touching.
+        assert_eq!(Spacing::of(24, 57), Spacing { each: 1, gap: 1 });
+        assert!(Spacing::fits(24, 47) && !Spacing::fits(24, 46));
+    }
+
+    #[test]
+    fn no_two_neighbouring_bars_touch_wherever_they_fit_with_a_gap() {
+        let t = Theme::plain(Scheme::Violet);
+        for (count, cells) in [(24, 47), (24, 57), (15, 60), (7, 90), (30, 61), (92, 200)] {
+            assert!(Spacing::fits(count, cells), "{count} in {cells}");
+            let spacing = Spacing::of(count, cells);
+            let full: Vec<Bar> = (0..count)
+                .map(|_| Some(vec![(1.0, Style::new())]))
+                .collect();
+            let line = text(&bars(&t, &full, 1.0, 1, spacing)).remove(0);
+            assert!(
+                line.chars().count() <= usize::from(cells),
+                "{count} in {cells}: {line}"
+            );
+            // Every bar stands alone: its cells, then a blank one before the next.
+            let blocks: Vec<&str> = line.split(' ').filter(|b| !b.is_empty()).collect();
+            assert_eq!(blocks.len(), count, "{count} in {cells}: {line}");
+        }
     }
 }

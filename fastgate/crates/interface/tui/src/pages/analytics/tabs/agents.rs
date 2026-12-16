@@ -14,7 +14,7 @@ use crate::widgets::label;
 use ratatui::text::{Line, Span};
 
 /// The column of the names at the left of each line.
-const NAMES: u16 = 14;
+pub(in crate::pages::analytics) const NAMES: u16 = 14;
 const NAME: u16 = 14;
 /// Lines in the box at most.
 const MOST: usize = 8;

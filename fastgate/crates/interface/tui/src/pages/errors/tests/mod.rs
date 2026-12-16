@@ -158,7 +158,8 @@ fn today_still_lists_what_broke_yesterday_and_nothing_passed_since() {
         friday.places[0].passed_ms = None;
     });
     let screen = page(doc, FULL, "t t");
-    line(&screen, "Today · all projects");
+    // `t` went from 7 days to 30 and round to today, on the filter line under the title.
+    line(&screen, " t [Today]  7 days   30 days ");
     line(&screen, "unused variable:");
     assert!(
         !screen.contains("connection refused"),
@@ -217,7 +218,8 @@ fn a_cause_without_words_says_so_and_why() {
 fn a_long_cause_is_cut_in_the_list_and_whole_under_it() {
     let words: Vec<String> = (0..40).map(|n| format!("word{n}")).collect();
     let doc = changed(|c| c.causes[0].cause = vec![words.join(" ")]);
-    let screen = page(doc, FULL, "");
+    // One line taller than the full screen, so the detail has room for every word.
+    let screen = page(doc, (FULL.0, FULL.1 + 1), "");
     let row = line(&screen, "▌✗ new 14:24");
     assert!(row.contains('…') && !row.contains("word20"), "{row}");
     let says = &screen[screen.find("│ Says").expect("what it says")..];
@@ -263,11 +265,11 @@ fn the_end_of_a_long_list_claims_only_what_is_true() {
         let note = top.rsplit("── ").next().unwrap_or_default();
         note.trim_end_matches(['─', '╮', ' ']).to_owned()
     };
-    assert_eq!(more(story()), "6 of 15, all passing now");
+    assert_eq!(more(story()), "5 of 15, all passing now");
     let one_gone = changed(|c| {
         let last = c.causes.iter_mut().rev().find(|c| c.target == "vector");
         last.expect("an old cause").now = CauseState::Gone;
     });
-    assert_eq!(more(one_gone), "6 of 15");
+    assert_eq!(more(one_gone), "5 of 15");
     assert!(more(busy()).ends_with("the newest 100 causes are listed"));
 }

@@ -4,38 +4,30 @@
 use super::wait::NAME;
 use crate::cx::{Cx, Width};
 use crate::fmt;
-use crate::model::runs::{outcome, run_ended, run_name, run_usual, run_waited, run_worked};
+use crate::model::runs::{outcome, run_name, run_usual, run_waited, run_worked};
 use crate::model::speed::{Change, change};
-use crate::pages::now::say;
 use crate::pages::opened::fault;
+use crate::pages::which::{self, Which};
 use crate::pages::{Copied, Detail, Room};
-use crate::say::{cause, starter};
-use crate::theme::Role;
+use crate::say::cause;
 use crate::widgets::{self, told_in};
 use fastgate_status::CommandRun;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
 /// Says everything about the queue, also why it cannot be read.
 pub(in crate::pages::now) const QUEUE: &str = "fastgate queue";
 
 pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> Detail {
-    let t = cx.theme;
-    let time = &cx.facts.time;
     let (sign, word, role) = outcome(&r.result);
-    let name = say::full_name(cx, &r.project, &run_name(r), &r.worktree);
-    let title = vec![
-        Span::raw(format!("{name}  ")),
-        t.span(role, format!("{sign} {word}")),
-    ];
-    let rows = usize::from(room.rows);
-    let took = took(cx, r, room.width);
-    let again = again(cx, r, room.width);
-    // The time and the command stand under what broke.
-    let under = again.len() + took.len();
-    let mut lines = broke(cx, r, room.width, rows.saturating_sub(under));
-    lines.extend(took);
-    lines.extend(again);
-    let left = rows.saturating_sub(lines.len());
+    let which = Which {
+        project: &r.project,
+        worktree: &r.worktree,
+        started_ms: Some(r.started_ms),
+        by: &r.started_by,
+    };
+    let facts = which::lines(cx, &which, (room.width, NAME));
+    let mut lines = which::first(facts, judged(cx, r, room), room.rows);
+    let left = usize::from(room.rows).saturating_sub(lines.len());
     let of = super::history::command(r);
     lines.extend(super::history::lines(
         cx,
@@ -44,31 +36,33 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> 
         room.width,
         left,
     ));
-    lines.truncate(rows);
-    let (at, ago) = (time.when(run_ended(r)), time.ago(run_ended(r)));
-    // Before this machine's clock is read there is only how long ago.
-    let when = match at.ends_with(" ago") {
-        true => format!("ended {ago}"),
-        false => format!("ended {at}, {ago}"),
-    };
-    let by = starter::by(&r.started_by);
-    let whole = match &by {
-        Some(by) => format!("{when}, {by}"),
-        None => when,
-    };
-    // Beside the title where it fits. Else only who started it, as the row has the time, and
-    // where even that does not fit, the row's own columns say both.
-    let beside = usize::from(room.width).saturating_sub(fmt::cells(&name) + fmt::cells(word) + 8);
-    let when = [Some(whole), by]
-        .into_iter()
-        .flatten()
-        .find(|text| fmt::cells(text) <= beside)
-        .unwrap_or_default();
+    lines.truncate(usize::from(room.rows));
     Detail {
-        title: Line::from(title),
-        right: Line::from(t.span(Role::Dim, when)),
+        title: Line::raw("Details"),
+        right: Line::from(cx.theme.span(role, format!("{sign} {word}"))),
         lines,
     }
+}
+
+/// What broke, how long it took, and the command that does it again. Where they do not all fit,
+/// the time gives way first, because the row says it, and then what broke is cut.
+fn judged(cx: &Cx<'_>, r: &CommandRun, room: Room) -> Vec<Line<'static>> {
+    let mut took = took(cx, r, room.width);
+    let again = again(cx, r, room.width);
+    let whole = broke(cx, r, room.width, usize::MAX).len();
+    if whole + took.len() + again.len() > usize::from(room.rows) {
+        took.clear();
+    }
+    let under = again.len() + took.len();
+    let mut lines = broke(
+        cx,
+        r,
+        room.width,
+        usize::from(room.rows).saturating_sub(under),
+    );
+    lines.extend(took);
+    lines.extend(again);
+    lines
 }
 
 /// How much failed, and the first failure with its place.
@@ -96,8 +90,8 @@ fn broke(cx: &Cx<'_>, r: &CommandRun, width: u16, most: usize) -> Vec<Line<'stat
     lines
 }
 
-/// How its time compares, and how much of it was the wait, which no usual time has in it, wrapped
-/// in the detail's width. Nothing when that is only the time, which the row says already.
+/// How long it took, how that compares, and how much of it was the wait, which no usual time has
+/// in it, wrapped in the detail's width.
 fn took(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
     let t = cx.theme;
     let usual = run_usual(r, cx.runs()).filter(|_| r.result == fastgate_status::outcome::PASSED);
@@ -127,8 +121,8 @@ fn took(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
             )
         }
         None if !against.is_empty() => format!("{whole}, {against}"),
-        None if r.result == fastgate_status::outcome::PASSED => whole,
-        None => return Vec::new(),
+        // A run that failed still says how long it took.
+        None => whole,
     };
     widgets::told(t, "It took", &text, width, NAME)
 }

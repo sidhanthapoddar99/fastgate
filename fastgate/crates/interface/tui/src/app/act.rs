@@ -1,14 +1,20 @@
 //! What a key means, and doing it. An act changes the view alone. What the program must do for
 //! it, such as reading a log, goes back as an effect.
 
+mod catalogue;
 mod deeper;
+mod file;
+mod mouse;
 mod moves;
+mod setting;
 
 use super::mode::{Mode, Step};
 use super::trail::{Choice, Picker};
 use super::{App, Effect, Need, Notice};
 use crate::copy;
+use crate::model::look::Days;
 use crate::pages::Page;
+use crate::shell::bars::filter;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Act {
@@ -16,6 +22,8 @@ pub(crate) enum Act {
     Stop,
     Page(Page),
     Turn(i8),
+    /// From the menu into the page.
+    Into,
     Move(By),
     Enter,
     Back,
@@ -29,6 +37,14 @@ pub(crate) enum Act {
     Range,
     Copy,
     Target(i8),
+    /// A setting's pop-up: the option beside the picked one in a shared row; `←` elsewhere closes.
+    Side(i8),
+    /// A text field of a setting's pop-up: the cursor a character either way, or to an end.
+    Cursor(i8),
+    /// A setting's pop-up: save the value it shows.
+    Save,
+    /// A setting's list: `1` adds an item, `-1` deletes the selected one.
+    Item(i8),
     Failure(i8),
     Match(i8),
     /// Analytics: the next tab, what its graphs count, what colours their bars.
@@ -55,7 +71,7 @@ pub(crate) enum Edit {
 
 impl Edit {
     /// The longest text a field takes.
-    const MOST: usize = 200;
+    pub(crate) const MOST: usize = 200;
 
     fn apply(self, text: &mut String) {
         match self {
@@ -80,6 +96,7 @@ impl App {
             Act::Stop => return vec![Effect::Stop],
             Act::Page(page) => self.go(page),
             Act::Turn(by) => self.go(self.page.turned(by)),
+            Act::Into => self.step(Step::Into),
             Act::Move(by) => self.shift(by),
             Act::Enter => return self.deeper(),
             Act::Back => self.back(),
@@ -90,12 +107,16 @@ impl App {
             }
             Act::Find => self.step(Step::StartFind),
             Act::Type(edit) => self.typed(edit),
-            Act::Keep => self.keep(),
+            Act::Keep => return self.keep(),
             Act::Sort(by) => self.sort(by),
             Act::Project => self.pick(),
             Act::Range => self.range(),
             Act::Copy => return self.copy(),
             Act::Target(by) => return self.turn_target(by),
+            Act::Side(by) => self.side(by),
+            Act::Cursor(by) => self.editor(|e| e.cursor(by)),
+            Act::Save => return self.save_shown(),
+            Act::Item(by) => self.editor(|e| e.item(by)),
             Act::Failure(by) => {
                 let shown = self.mode.opened_mut().map(|o| o.show_failure(by));
                 if let Some(Err(why)) = shown {
@@ -130,22 +151,32 @@ impl App {
                 edit.apply(&mut picker.typed);
                 picker.at = 0;
             }
+            Mode::Setting(page) => {
+                if let Some(editor) = &mut page.editor {
+                    editor.typed(edit);
+                }
+            }
             _ => {}
         }
     }
 
-    fn keep(&mut self) {
-        let Mode::Picking(picker) = &self.mode else {
-            self.step(Step::EndFind);
-            return;
+    fn keep(&mut self) -> Vec<Effect> {
+        let picker = match &self.mode {
+            Mode::Setting(_) => return self.save_pick(),
+            Mode::Picking(picker) => picker,
+            _ => {
+                self.step(Step::EndFind);
+                return Vec::new();
+            }
         };
         let Some(project) = picker.marked().map(|row| row.project.clone()) else {
             self.say("No project has this name. Esc keeps what was on.");
-            return;
+            return Vec::new();
         };
         self.scope.project = project;
         self.need = Need::Person;
         self.step(Step::Close);
+        Vec::new()
     }
 
     fn pick(&mut self) {
@@ -190,33 +221,47 @@ impl App {
         self.need = Need::Person;
     }
 
+    /// The next of the days the page can count, round to the first.
     fn range(&mut self) {
-        let why = match self.page {
-            Page::Analytics => {
-                self.scope.look.days = self.scope.look.days.next();
-                self.need = Need::Person;
-                return;
-            }
-            Page::Now => "Now shows this moment.",
-            Page::Improve => "Improve always looks at 7 days, because one day holds too few runs.",
-            Page::Setup => "Setup has no time range.",
-            Page::RemoteCi | Page::SlopGuard => "This page is coming soon and has no time range.",
-            _ => {
-                self.scope.range = self.scope.range.next();
-                self.need = Need::Person;
-                return;
-            }
+        let days = filter::days_of(self.page);
+        let Some(at) = days.iter().position(|d| *d == filter::days_now(self)) else {
+            let why = match self.page {
+                Page::Now => "Now shows this moment.",
+                Page::Improve => {
+                    "Improve always looks at 7 days, because one day holds too few runs."
+                }
+                page if page.is_setup() => "Settings have no time range.",
+                _ => "This page is coming soon and has no time range.",
+            };
+            self.say(why);
+            return;
         };
-        self.say(why);
+        self.set_days(days[(at + 1) % days.len()]);
+    }
+
+    /// The days every page counts. Analytics alone has 92 days; the other pages keep the days
+    /// they had, so each shows what it can of the same choice.
+    pub(super) fn set_days(&mut self, days: Days) {
+        self.scope.look.days = days;
+        if let Some(range) = days.range() {
+            self.scope.range = range;
+        }
+        self.need = Need::Person;
     }
 
     fn copy(&mut self) -> Vec<Effect> {
         let Some(cx) = self.cx() else {
             return Vec::new();
         };
-        let copied = match (self.mode.opened(), self.selected(), &self.shown) {
-            (Some(opened), ..) => opened.rerun(),
-            (None, Some(at), Some(shown)) => shown.model.copy(&cx, at),
+        let file = self.file_path();
+        let copied = match (file, self.mode.opened(), self.selected(), &self.shown) {
+            (Some(path), ..) => crate::pages::Copied::Text {
+                text: path,
+                folder: None,
+                note: None,
+            },
+            (None, Some(opened), ..) => opened.rerun(),
+            (None, None, Some(at), Some(shown)) => shown.model.copy(&cx, at),
             _ => return Vec::new(),
         };
         match copy::ready(copied, &cx.doc.folder) {

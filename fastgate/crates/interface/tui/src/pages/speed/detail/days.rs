@@ -78,7 +78,7 @@ fn one(t: &Theme, row: &Row, day: &Bar, length: impl Fn(u64) -> u16) -> Line<'st
     let sums = &day.totals;
     let cells = length(usual);
     if !row.is_test() {
-        line.push_span(t.span(Role::Measure, "█".repeat(usize::from(cells))));
+        line.push_span(t.span(Role::Measure, t.bar().repeat(usize::from(cells))));
         return line;
     }
     let Some(s) = Split::of(sums) else {

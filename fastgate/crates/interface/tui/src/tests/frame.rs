@@ -73,6 +73,7 @@ fn every_page_and_every_layer_fits_at_every_size_in_every_theme() {
         "6",
         "7",
         "8",
+        "9",
         "2 enter",
         "2 enter enter",
         "p",
@@ -82,7 +83,8 @@ fn every_page_and_every_layer_fits_at_every_size_in_every_theme() {
         fits(&story(), keys);
     }
     for doc in [sample(), blank(), fresh()] {
-        for keys in ["1", "2", "3", "4", "5", "6", "7", "8", "1 ?"] {
+        // In force reads the settings, not the document, so Global stands for the settings here.
+        for keys in ["1", "2", "3", "4", "5", "6", "7", "9", "1 ?"] {
             fits(&doc, keys);
         }
     }
@@ -166,7 +168,7 @@ fn the_menu_counts_what_needs_a_person_and_stays_whole() {
     for entry in [
         "▌Now ●3 1",
         "Errors ✗2 3",
-        "Setup !1 8",
+        "Global !1 9",
         "Analytics 6",
         "Help ?",
     ] {
@@ -183,7 +185,7 @@ fn the_menu_counts_what_needs_a_person_and_stays_whole() {
         "{head}"
     );
     let small = menu(&s, 80, 24);
-    for entry in ["▌1 ●3", "2", "3 ✗2", "8 !1", "?"] {
+    for entry in ["▌1 ●3", "2", "3 ✗2", "9 !1", "?"] {
         assert!(small.iter().any(|e| e == entry), "{entry} in {small:?}");
     }
     s.press("3");
@@ -264,10 +266,26 @@ fn the_selected_row_and_the_open_page_have_their_colours() {
                 "the row to the box's edge in {}",
                 scheme.name()
             );
+            assert_ne!(
+                buffer[(4, open)].bg,
+                behind,
+                "the open page has only its mark while the page has the keys in {}",
+                scheme.name()
+            );
+        }
+        assert_eq!(
+            Some(buffer[(2, open)].fg),
+            t.style(Role::Dim).fg,
+            "{}",
+            scheme.name()
+        );
+        s.press("esc");
+        let buffer = s.styled(120, 40);
+        if let Some(behind) = t.selected().bg {
             assert_eq!(
                 buffer[(4, open)].bg,
                 behind,
-                "the open page in {}",
+                "the open page has the ground while the menu has the keys in {}",
                 scheme.name()
             );
         }

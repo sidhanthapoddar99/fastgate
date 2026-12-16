@@ -138,7 +138,7 @@ pub(crate) fn phases(t: &Theme, parts: &CommandParts, cells: u16) -> Vec<Span<'s
     let spans = Phase::ALL.into_iter().zip(allot(&sizes, cells));
     shown(
         spans
-            .map(|(p, n)| run(t.phase(p), p.glyph(), usize::from(n)))
+            .map(|(p, n)| run(t.phase(p), t.fill(p), usize::from(n)))
             .collect(),
     )
 }
@@ -156,7 +156,7 @@ pub(crate) fn split(
     if sizes.iter().all(|s| *s == 0) {
         return shown(vec![run(t.rail(), RAIL, usize::from(cells))]);
     }
-    let part = |p: Phase, n: u16| run(t.phase(p), p.glyph(), usize::from(n));
+    let part = |p: Phase, n: u16| run(t.phase(p), t.fill(p), usize::from(n));
     shown(vec![
         part(Phase::Built, sizes[0]),
         part(Phase::Tested, sizes[1]),
@@ -190,7 +190,7 @@ pub(crate) fn lane(
     }
     row.chunk_by(|a, b| a == b)
         .map(|same| match same[0] {
-            Some(p) => run(t.phase(p), p.glyph(), same.len()),
+            Some(p) => run(t.phase(p), t.fill(p), same.len()),
             None => Span::raw(" ".repeat(same.len())),
         })
         .collect()

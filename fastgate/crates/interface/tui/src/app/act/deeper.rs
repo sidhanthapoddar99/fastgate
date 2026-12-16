@@ -26,6 +26,9 @@ impl App {
             self.step(Step::Deeper);
             return Vec::new();
         }
+        if matches!(self.mode, Mode::Setting(_)) {
+            return self.save_pick();
+        }
         match self.enter() {
             Enter::Nothing => Vec::new(),
             Enter::Run(id) => self.open_run(&id),
@@ -46,6 +49,9 @@ impl App {
                 }
                 Vec::new()
             }
+            Enter::Setting => self.open_setting(None),
+            Enter::Choose(key) => self.open_setting(Some(&key)),
+            Enter::Copy => self.copy(),
             Enter::NextTheme => {
                 self.theme = self.theme.with(self.theme.scheme.next());
                 vec![Effect::SaveTheme(self.theme.scheme)]
@@ -159,8 +165,16 @@ impl App {
             Mode::Opened(opened) if !opened.find.is_empty() => {
                 opened.clear_find();
             }
-            Mode::Picking(_) | Mode::Opened(_) | Mode::Explaining { .. } => self.step(Step::Close),
+            Mode::Setting(page) if page.editor.as_ref().is_some_and(|e| e.typing) => {
+                if let Some(editor) = &mut page.editor {
+                    editor.back();
+                }
+            }
+            Mode::Picking(_) | Mode::Opened(_) | Mode::Setting(_) | Mode::Explaining { .. } => {
+                self.step(Step::Close)
+            }
             Mode::Page => self.back_on_page(),
+            Mode::Menu => self.say("Nothing to go back to. q quits."),
         }
     }
 
@@ -175,7 +189,7 @@ impl App {
         } else if self.scope.project.take().is_some() {
             self.need = Need::Person;
         } else {
-            self.say("Nothing to go back to. q quits.");
+            self.step(Step::Out);
         }
     }
 

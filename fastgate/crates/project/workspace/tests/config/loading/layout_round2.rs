@@ -265,3 +265,49 @@ fn explain_target_parts_and_lint_rules() {
         );
     }
 }
+
+#[test]
+fn the_old_cleanup_switch_reads_as_its_days_with_a_warning_and_a_disagreeing_pair_is_refused() {
+    let global = |text: &str| {
+        let s = Setup::new(&[("fastgate.toml", "")], &[("fastgate.toml", text)]);
+        fastgate_workspace::config::load_global(s.home.path())
+    };
+    let off = global("[retention]\nclean-old-builds = false\n").expect("loads");
+    assert_eq!(
+        off.global.retention.old_builds_after_days, 0,
+        "false is off"
+    );
+    let warned: Vec<&str> = off.warnings.iter().map(|w| w.cause.as_str()).collect();
+    assert_eq!(off.warnings[0].code.id, "FG2033", "{warned:?}");
+    assert!(warned[0].contains("is now `retention.old-builds-after-days`"));
+    let on = global("[retention]\nclean-old-builds = true\n").expect("loads");
+    assert_eq!(
+        on.global.retention.old_builds_after_days, 2,
+        "true is the default"
+    );
+    let both = "[retention]\nclean-old-builds = false\nold-builds-after-days = 0\n";
+    assert!(global(both).is_ok(), "a pair that agrees loads");
+    let disagree = "[retention]\nclean-old-builds = false\nold-builds-after-days = 3\n";
+    let err = global(disagree).expect_err("a pair that disagrees");
+    assert_eq!(err[0].code.id, "FG2034", "{err:?}");
+}
+
+#[test]
+fn the_cleanup_numbers_are_checked_against_their_ranges() {
+    let global = |text: &str| {
+        let s = Setup::new(&[("fastgate.toml", "")], &[("fastgate.toml", text)]);
+        fastgate_workspace::config::load_global(s.home.path())
+    };
+    let set =
+        global("[retention]\nold-builds-after-days = 30\nold-builds-keep = 1\n").expect("loads");
+    assert_eq!(set.global.retention.old_builds_after_days, 30);
+    assert_eq!(set.global.retention.old_builds_keep, 1);
+    for text in [
+        "[retention]\nold-builds-after-days = 31\n",
+        "[retention]\nold-builds-keep = 0\n",
+        "[retention]\nold-builds-keep = 33\n",
+    ] {
+        let err = global(text).expect_err(text);
+        assert!(err[0].cause.contains("is out of range"), "{err:?}");
+    }
+}

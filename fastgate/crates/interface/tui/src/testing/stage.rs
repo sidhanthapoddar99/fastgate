@@ -9,7 +9,7 @@ use crate::shell;
 use crate::theme::{Scheme, Theme};
 use fastgate_status::Status;
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -25,6 +25,10 @@ pub(crate) struct Stage {
     /// Keeps logs back until [`Stage::answer`], as a slow disk does.
     pub(crate) slow: bool,
     kept: Vec<(u64, PathBuf)>,
+    /// Setup's choices as the program would read them, with every pick saved so far.
+    setup: Vec<crate::setup::Choice>,
+    /// Every setting as the program would read it, with every change saved so far.
+    pub(crate) settings: crate::catalogue::Catalogue,
 }
 
 impl Stage {
@@ -54,9 +58,41 @@ impl Stage {
             did: Vec::new(),
             slow: false,
             kept: Vec::new(),
+            setup: super::choices::all(),
+            settings: super::catalogue::story(),
         };
         stage.wait(0);
+        // The view starts in the menu. Most tests are about a page, so the stage goes into it; a
+        // test of the menu presses `esc` first.
+        stage.press("enter");
         stage
+    }
+
+    /// The choices, the theme's on the theme the view shows, as the program reads it from its
+    /// file.
+    fn read_setup(&self) -> Vec<crate::setup::Choice> {
+        let scheme = self.app.borrow().theme.scheme;
+        let mut read = self.setup.clone();
+        for choice in read.iter_mut().filter(|c| c.theme) {
+            let at = choice.options.iter().position(|o| o.label == scheme.name());
+            choice.picked = at.unwrap_or(choice.picked);
+        }
+        read
+    }
+
+    /// Keeps the pick, and names the file only when it changed, as the program does.
+    fn save_setup(&mut self, key: &str, picked: usize) -> Vec<String> {
+        let Some(choice) = self.setup.iter_mut().find(|c| c.key == key) else {
+            return Vec::new();
+        };
+        let changed = choice.picked != picked;
+        choice.picked = picked;
+        // The program keeps the theme in the view's own file.
+        let file = match choice.theme {
+            true => format!("{}/.fastgate/tui.toml", story::HOME),
+            false => super::choices::FILE.to_owned(),
+        };
+        changed.then_some(file).into_iter().collect()
     }
 
     pub(crate) fn theme(self, theme: Theme) -> Self {
@@ -110,6 +146,39 @@ impl Stage {
                     key: key.clone(),
                     read: Ok(format!("What {key} does.")),
                 }),
+                Effect::ReadSetup => {
+                    let read = self.read_setup();
+                    self.send(Msg::Offered(Ok(read)));
+                }
+                Effect::SaveSetup { key, picked } => {
+                    let saved = self.save_setup(key, *picked);
+                    self.send(Msg::SetupSaved {
+                        key: key.clone(),
+                        picked: *picked,
+                        saved: Ok(saved),
+                    });
+                }
+                Effect::ReadIntegrations => {
+                    self.send(Msg::Integrations(super::catalogue::integrations()));
+                }
+                Effect::ReadSettings => {
+                    let read = self.settings.clone();
+                    self.send(Msg::Catalogue(Ok(read)));
+                }
+                Effect::SaveSetting { layer, key, change } => {
+                    let saved =
+                        super::catalogue::save(&mut self.settings, *layer, key, change.clone());
+                    self.send(Msg::SettingSaved {
+                        layer: *layer,
+                        key: key.clone(),
+                        saved,
+                    });
+                }
+                Effect::ReadConfigFile(path) => {
+                    let read = super::catalogue::text(path);
+                    let path = path.clone();
+                    self.send(Msg::ConfigFile { path, read });
+                }
                 Effect::SaveTheme(_) => {
                     let file = format!("{}/.fastgate/tui.toml", story::HOME);
                     self.send(Msg::ThemeSaved(Ok(file)));
@@ -154,6 +223,17 @@ impl Stage {
 
     pub(crate) fn key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         self.send(Msg::Key(KeyEvent::new(code, modifiers)));
+    }
+
+    /// A click, or a turn of the wheel, at a cell of the screen.
+    pub(crate) fn mouse(&mut self, kind: MouseEventKind, (column, row): (u16, u16)) {
+        let modifiers = KeyModifiers::NONE;
+        self.send(Msg::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers,
+        }));
     }
 
     /// The screen as text, without the spaces at the end of each line.

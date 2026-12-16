@@ -3,7 +3,7 @@
 //! open.
 
 use super::{Declared, FILE_NAME, FOLDER, at_key, build, declared, refusal};
-use crate::config::load::layers::{Found, read_regular};
+use crate::config::load::layers::Found;
 use crate::config::load::{ConfigFile, Layer};
 use crate::config::tree::join_key;
 use fastgate_diag::{Diagnostic, Location, codes};
@@ -31,7 +31,7 @@ pub(in crate::config::load) fn apply(root: &Path, layers: &mut Vec<Layer>, found
     }
     for (name, file) in files {
         found.files.insert(file.clone(), ConfigFile::Required);
-        let Some(text) = found.read(&file, read_regular(&file)) else {
+        let Some(text) = found.read_file(&file) else {
             continue;
         };
         let said = &declared[&name];

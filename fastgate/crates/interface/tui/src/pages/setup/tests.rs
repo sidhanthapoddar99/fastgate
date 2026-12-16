@@ -1,29 +1,82 @@
-//! The page as a person meets it.
+//! The settings pages as a person meets them.
 
+use crate::app::Msg;
+use crate::catalogue::{Catalogue, From, Held};
+use crate::testing::catalogue::story as settings_story;
 use crate::testing::{Stage, blank, committed, fits, story};
 use crate::theme::{Scheme, Theme};
-use fastgate_status::{Capability, NOT_READ, Part, Status, Switch};
+use fastgate_status::{Capability, Part, Status, Switch};
 
 mod lists;
 mod look;
+mod scroll;
+mod sections;
 
-/// The page in colour, after these keys.
+/// The pages' digits and moves: In force is `8`, Global `9`, and the menu goes on from Global.
+const IN_FORCE: &str = "8";
+const GLOBAL: &str = "9";
+const PROJECT: &str = "9 esc down enter";
+const LOCAL: &str = "9 esc down down enter";
+
+/// Global in colour, after these keys.
 fn stage(doc: Status, keys: &str, width: u16, height: u16) -> Stage {
+    on(doc, GLOBAL, keys, (width, height))
+}
+
+/// In force in colour, after these keys.
+fn settings(doc: Status, keys: &str, width: u16, height: u16) -> Stage {
+    on(doc, IN_FORCE, keys, (width, height))
+}
+
+fn on(doc: Status, page: &str, keys: &str, size: (u16, u16)) -> Stage {
+    on_with(settings_story(), doc, page, keys, size)
+}
+
+/// With these settings read, as the program would give them.
+fn on_with(
+    catalogue: Catalogue,
+    doc: Status,
+    page: &str,
+    keys: &str,
+    (width, height): (u16, u16),
+) -> Stage {
     let mut stage = Stage::new(doc).theme(Theme::exact(Scheme::Violet));
+    stage.settings = catalogue.clone();
+    stage.send(Msg::Catalogue(Ok(catalogue)));
     stage.styled(width, height);
-    stage.press(&format!("8 {keys}"));
+    stage.press(&format!("{page} {keys}"));
     stage
 }
 
-/// Beside the detail at 120 columns the list leaves how an ability works and where a setting is
-/// set to the detail.
-fn screen(doc: Status, keys: &str) -> String {
-    stage(doc, keys, 120, 40).screen(120, 40)
+/// Wide enough for the list's full columns, and tall enough for Global's abilities.
+fn full(doc: Status, keys: &str) -> String {
+    stage(doc, keys, 200, 80).screen(200, 80)
 }
 
-/// Wide enough for the list's full columns beside the detail.
-fn full(doc: Status, keys: &str) -> String {
-    stage(doc, keys, 200, 50).screen(200, 50)
+/// The keys that move the selection from the first row to the first one whose key starts so.
+fn to(stage: &mut Stage, starts: &str) -> String {
+    let shown = stage.app().shown.as_ref().expect("a page is shown");
+    let keys = shown.rows.iter().map(|at| &shown.fixed.items[*at].key.0);
+    let at = keys.clone().position(|key| key.starts_with(starts));
+    let at = at.unwrap_or_else(|| panic!("no row {starts:?} among {:?}", keys.collect::<Vec<_>>()));
+    vec!["down"; at].join(" ")
+}
+
+/// Global at this size, on the first row whose key starts so, after these keys.
+fn at_row(doc: Status, starts: &str, keys: &str, (width, height): (u16, u16)) -> Stage {
+    let mut stage = stage(doc, "", width, height);
+    let down = to(&mut stage, starts);
+    stage.press(&format!("{down} {keys}"));
+    stage
+}
+
+/// Where each text first stands, as a row of the screen.
+fn rows_of(screen: &str, texts: &[&str]) -> Vec<usize> {
+    let at = |text: &&str| {
+        let found = screen.lines().position(|l| l.contains(text));
+        found.unwrap_or_else(|| panic!("no {text:?} in\n{screen}"))
+    };
+    texts.iter().map(at).collect()
 }
 
 /// The first line of the screen that holds the text.
@@ -41,45 +94,76 @@ fn with_ability(name: &str, change: impl Fn(&mut Capability)) -> Status {
 
 #[test]
 fn every_screen_is_as_committed() {
-    let at = |name: &str, doc, keys: &str, w, h| {
-        let text = stage(doc, keys, w, h).screen(w, h);
+    let at = |name: &str, doc, page: &str, keys: &str, w, h| {
+        let text = on(doc, page, keys, (w, h)).screen(w, h);
         (format!("{name}, {w} by {h}"), text)
     };
     committed(
         "setup",
         &[
-            at("One ability is off", story(), "", 80, 24),
-            at("One ability is off", story(), "", 120, 40),
-            at("One ability is off", story(), "", 160, 48),
-            at("A setting is selected", story(), "/ budget enter", 80, 24),
-            at("The theme is selected", story(), "down down", 80, 24),
-            at("Nothing could be read", blank(), "", 80, 24),
+            at("Global", story(), GLOBAL, "", 80, 24),
+            at("Global", story(), GLOBAL, "", 120, 40),
+            at("Global", story(), GLOBAL, "", 160, 48),
+            at("Global, at its end", story(), GLOBAL, "end", 120, 40),
+            at("Nothing could be read", blank(), GLOBAL, "", 80, 24),
+            at("In force", story(), IN_FORCE, "", 120, 40),
+            at("In force", story(), IN_FORCE, "", 80, 24),
+            at(
+                "A setting is open",
+                story(),
+                IN_FORCE,
+                "/ budget enter enter",
+                80,
+                24,
+            ),
+            at(
+                "The room for passes set by hand",
+                story(),
+                GLOBAL,
+                "/ stored enter enter down down pgup",
+                120,
+                40,
+            ),
+            at("The project's own", story(), PROJECT, "", 120, 40),
+            at("Your own", story(), LOCAL, "", 120, 40),
         ],
     );
 }
 
 #[test]
-fn long_values_and_warnings_fit_at_every_size() {
-    let mut doc = story();
-    if let Part::Read(config) = &mut doc.config {
-        config.warnings = vec!["a key is not known ".repeat(30); 4];
-        for row in &mut config.rows {
-            (row.value, row.overrides) = ("a long value ".repeat(40), 12);
+fn long_values_and_problems_fit_at_every_size() {
+    let mut catalogue = settings_story();
+    catalogue.problems = vec!["a key is not known ".repeat(30); 2];
+    for entry in &mut catalogue.entries {
+        entry.key = format!("{}.{}", entry.key, "very-long-name".repeat(3));
+        for held in &mut entry.set {
+            held.value = format!("\"{}\"", "a long value ".repeat(40));
         }
     }
-    fits(&doc, "8 down down down down down down");
-    fits(&doc, "8 end");
+    for keys in ["8", "8 end", "9 end", "9 esc down enter end"] {
+        for size in [(80, 24), (120, 40), (200, 60)] {
+            let stage = on_with(catalogue.clone(), story(), keys, "", size);
+            let shown = stage.screen(size.0, size.1);
+            let wide = |l: &str| crate::fmt::cells(l) > usize::from(size.0);
+            assert!(!shown.lines().any(wide), "{shown}");
+        }
+    }
+    fits(&story(), "9 down down down down down down");
 }
 
 #[test]
 fn what_is_off_comes_first_with_the_command_that_turns_it_on() {
-    let mut stage = stage(story(), "", 120, 40);
+    let mut stage = at_row(story(), "ability:", "", (120, 40));
     let screen = stage.screen(120, 40);
-    assert!(line(&screen, "▌").contains("! off"), "{screen}");
-    // The command wraps under its name, where one line would cut it.
-    assert!(line(&screen, "Turn it on    ").contains("fastgate doctor --fix"));
-    assert!(line(&screen, "io-accounting").contains("              io-accounting"));
+    // The first ability selected is the one that is off; the menu's own mark is left aside.
+    assert!(screen.contains("│▌! off"), "{screen}");
     assert!(screen.contains("4 of 5 on") && screen.contains("! 1 can be turned on"));
+    // Its own page says how to turn it on; 50 columns make the command wrap under its name.
+    let page = at_row(story(), "ability:", "enter", (80, 40)).screen(80, 40);
+    assert!(
+        line(&page, "Turn it on    ").contains("fastgate doctor --fix"),
+        "{page}"
+    );
     stage.press("c");
     let sent = format!("{:?}", stage.did);
     assert!(
@@ -127,127 +211,29 @@ fn a_disk_that_cannot_be_asked_says_why_and_what_helps() {
             disk.wear_fix = Some("sudo systemctl enable --now udisks2".into());
         }
     }
-    let screen = full(doc.clone(), "down");
+    assert!(full(doc.clone(), "").contains("3 of 4 on"));
+    let screen = at_row(doc.clone(), "ability:", "down enter", (200, 80)).screen(200, 80);
     assert!(screen.contains("How worn the disk is: unknown"), "{screen}");
     assert!(screen.contains("the udisks service is not running"));
     assert!(screen.contains("Turn it on    sudo systemctl enable --now udisks2"));
-    assert!(screen.contains("3 of 4 on"));
     // Beside a narrow list the words wrap, and none is lost.
-    let narrow = self::screen(doc, "down");
+    let narrow = at_row(doc, "ability:", "down enter", (80, 40)).screen(80, 40);
     for word in ["udisks", "service", "running", "systemctl", "udisks2"] {
         assert!(narrow.contains(word), "{word}:\n{narrow}");
     }
-    assert!(!narrow.contains('…'), "{narrow}");
-}
-
-#[test]
-fn a_config_that_does_not_load_leaves_the_abilities() {
-    let why = "fastgate.toml:4:1: expected `=`";
-    for (part, said) in [
-        (
-            Part::Unknown { why: why.into() },
-            "The settings could not be read",
-        ),
-        (
-            Part::None {
-                why: "no fastgate.toml here".into(),
-            },
-            "no settings of its own",
-        ),
-        (
-            Part::None {
-                why: NOT_READ.into(),
-            },
-            "The settings are being read",
-        ),
-    ] {
-        for (width, height) in [(80, 24), (120, 30)] {
-            let mut doc = story();
-            doc.config = part.clone();
-            let mut stage = stage(doc, "end", width, height);
-            let screen = stage.screen(width, height);
-            assert!(screen.contains(said), "{screen}");
-            assert!(
-                screen.contains("Bytes a run is writing right now"),
-                "{screen}"
-            );
-            assert!(screen.contains("4 of 5 on"), "{screen}");
-            stage.press("c");
-            assert!(format!("{:?}", stage.did).contains("fastgate config show"));
-        }
-    }
-}
-
-#[test]
-fn what_someone_set_stands_before_the_defaults_without_the_column() {
-    let screen = stage(story(), "", 200, 60).screen(200, 60);
-    let at = |text: &str| {
-        let found = screen.lines().position(|l| l.contains(text));
-        found.unwrap_or_else(|| panic!("no {text:?} in\n{screen}"))
+    // In the box no word is cut; the page dimmed behind it may cut its own.
+    let said = ["Why ", "Turn it on "];
+    let boxed = narrow
+        .lines()
+        .filter(|l| said.iter().any(|s| l.contains(s)));
+    let inside = |l: &str| {
+        l.split('│')
+            .find(|p| said.iter().any(|s| p.contains(s)))
+            .map(str::to_owned)
     };
-    assert!(at("target.fastgate.runner ") < at("beta.intelligence.enabled"));
-    // The row in the list's box, without the detail on the same line.
-    let row = |text: &str| {
-        let boxes = line(&screen, text).split('│');
-        boxes
-            .into_iter()
-            .find(|b| b.contains(text))
-            .unwrap_or_default()
-            .trim_end()
-    };
-    let cpu = row("reserve.cpu");
     assert!(
-        cpu.contains("8 threads") && cpu.ends_with("/fastgate.toml:3"),
-        "{cpu}"
-    );
-    assert!(row("test.budget").ends_with("  fastgate.toml:6"));
-    assert!(line(&screen, "cache.git-ignore").contains(" yes "));
-}
-
-#[test]
-fn a_secret_never_shows() {
-    for (width, height) in [(80, 24), (120, 40), (200, 60)] {
-        let mut stage = stage(story(), "/ api_token enter", width, height);
-        let screen = stage.screen(width, height);
-        assert!(screen.contains("hidden"), "{screen}");
-        assert!(!screen.contains("[redacted]"), "{screen}");
-        stage.press("?");
-        assert!(!stage.screen(width, height).contains("[redacted]"));
-    }
-}
-
-#[test]
-fn a_warning_about_the_settings_stands_above_them() {
-    let mut doc = story();
-    if let Part::Read(config) = &mut doc.config {
-        config.warnings = vec!["`cache.size` is not known, and it is ignored".into()];
-    }
-    for width in [80, 120] {
-        let screen = stage(doc.clone(), "", width, 40).screen(width, 40);
-        let at = |text: &str| screen.lines().position(|l| l.contains(text));
-        assert!(
-            at("! `cache.size` is not known") < at("reserve.cpu"),
-            "{screen}"
-        );
-        assert!(line(&screen, "0.1.230").contains("66") || screen.contains("! 1 warning"));
-    }
-}
-
-#[test]
-fn the_selected_setting_says_what_it_does_and_what_it_wins_over() {
-    let screen = screen(story(), "/ test.budget enter");
-    // The value has its own line where the title and the place do not both fit.
-    assert!(line(&screen, "Value         ").contains("1s"), "{screen}");
-    assert!(screen.contains("set in fastgate.toml:6"), "{screen}");
-    assert!(screen.contains("What test.budget does."), "{screen}");
-    // Beside a narrow list the sentences wrap, and every word stays.
-    let wins = line(&screen, "Wins over");
-    assert!(wins.contains("the same setting in 1"), "{screen}");
-    assert!(line(&screen, "other place").contains("              other place"));
-    assert!(line(&screen, "Read more").contains("fastgate config explain"));
-    assert!(
-        line(&screen, "              test.budget").contains("│"),
-        "{screen}"
+        !boxed.filter_map(inside).any(|p| p.contains('…')),
+        "{narrow}"
     );
 }
 
@@ -268,11 +254,156 @@ fn other_versions_are_compared_by_number() {
 
 #[test]
 fn help_keeps_the_exact_words() {
-    let help = screen(story(), "?");
+    let help = at_row(story(), "ability:", "?", (120, 40)).screen(120, 40);
     assert!(
         help.contains("the user manager does not expose `io`"),
         "{help}"
     );
-    let blank = screen(blank(), "?");
+    let blank = at_row(blank(), "ability:", "?", (120, 40)).screen(120, 40);
     assert!(blank.contains("the store is locked"), "{blank}");
+}
+
+#[test]
+fn the_settings_say_why_they_are_not_there() {
+    let cases = [(
+        crate::cx::Catalogued::Failed("fastgate.toml:4: expected `=`".into()),
+        IN_FORCE,
+        "! fastgate.toml:4: expected `=`",
+    )];
+    for (catalogued, page, said) in cases {
+        let mut stage = Stage::new(story());
+        stage.press(page);
+        if let crate::cx::Catalogued::Failed(why) = catalogued {
+            stage.send(Msg::Catalogue(Err(why)));
+        }
+        for (w, h) in [(80, 24), (120, 30)] {
+            let screen = stage.screen(w, h);
+            assert!(screen.contains(said), "{screen}");
+        }
+    }
+    // Outside a project only the machine's settings are there.
+    let mut outside = settings_story();
+    outside.root = None;
+    let project = on_with(outside.clone(), story(), PROJECT, "", (120, 30)).screen(120, 30);
+    assert!(
+        project.contains("Open fastgate tui inside a project"),
+        "{project}"
+    );
+    let global = on_with(outside, story(), GLOBAL, "", (120, 30)).screen(120, 30);
+    assert!(global.contains("tier"), "{global}");
+}
+
+#[test]
+fn in_force_says_each_value_and_where_it_comes_from() {
+    let screen = settings(story(), "", 200, 90).screen(200, 90);
+    // Each group of settings is a box of its own.
+    for title in ["General", "Test", "Boundary core", "Target fastgate"] {
+        assert!(screen.contains(&format!("╭ {title} ")), "{title}\n{screen}");
+    }
+    // A variable wins over the project's file, and the mark says something else set it too.
+    let tier = line(&screen, "tier ");
+    assert!(
+        tier.contains("full") && tier.contains("FASTGATE_TIER") && tier.contains("+1"),
+        "{tier}"
+    );
+    let budget = line(&screen, "budget ");
+    assert!(
+        budget.contains("4m") && budget.contains("project local"),
+        "{budget}"
+    );
+    // A list reads with commas, and nobody's value reads as the default.
+    assert!(
+        line(&screen, "paths ").contains("crates/**, Cargo.toml, Cargo.lock"),
+        "{screen}"
+    );
+    assert!(
+        line(&screen, "max-pass-bytes").contains("default"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn each_page_lists_what_its_file_may_hold_and_what_it_holds() {
+    let page = |keys: &str| on(story(), keys, "", (200, 90)).screen(200, 90);
+    let (global, project, local) = (page(GLOBAL), page(PROJECT), page(LOCAL));
+    // A key only the machine may hold is on Global alone, as setup's choice.
+    assert!(global.contains("Cores tests may use"), "{global}");
+    assert!(!project.contains("reserve.cpu") && !local.contains("reserve.cpu"));
+    assert!(
+        !global.contains("╭ Boundary core"),
+        "a boundary is the project's\n{global}"
+    );
+    // The file's own value, or `·` where it sets none.
+    assert!(line(&project, "threads ").contains(" 8 "), "{project}");
+    assert!(line(&local, "threads ").contains(" · "), "{local}");
+    // The project's budget is in its file, but the person's own one wins.
+    let budget = line(&project, "budget ");
+    assert!(
+        budget.contains("6m") && budget.contains("! 4m  project local"),
+        "{budget}"
+    );
+    // What the view does not edit says where to.
+    assert!(
+        line(&project, "rule").contains("edit in fastgate.toml"),
+        "{project}"
+    );
+    // Each page says the file it writes.
+    assert!(project.contains("Writes to") && project.contains("everyone, through git"));
+    assert!(local.contains("fastgate.local.toml"), "{local}");
+}
+
+#[test]
+fn a_problem_with_a_file_stands_above_the_settings() {
+    let mut catalogue = settings_story();
+    catalogue.problems = vec!["fastgate.local.toml:3: `test.budgett` is not known".into()];
+    let screen = on_with(catalogue, story(), IN_FORCE, "", (120, 40)).screen(120, 40);
+    let at = |text: &str| screen.lines().position(|l| l.contains(text));
+    assert!(at("! fastgate.local.toml:3") < at("│ budget"), "{screen}");
+    assert!(screen.contains("! 1 problem"), "{screen}");
+}
+
+#[test]
+fn a_setting_opens_in_a_pop_up_with_every_place_that_sets_it() {
+    let mut stage = settings(story(), "/ budget enter", 120, 40);
+    let list = stage.screen(120, 40);
+    stage.press("enter");
+    let page = stage.screen(120, 40);
+    // The pop-up names the key, says what it does and every place that sets it, the one in
+    // force first, and that this page changes nothing.
+    assert!(line(&page, "test · budget").contains('╭'), "{page}");
+    assert!(
+        page.contains("How long one run of the tests may take"),
+        "{page}"
+    );
+    assert!(
+        line(&page, "● 4m").contains("fastgate.local.toml:2"),
+        "{page}"
+    );
+    assert!(line(&page, "6m").contains("fastgate.toml:9"), "{page}");
+    assert!(line(&page, "10m").contains("the default"), "{page}");
+    assert!(page.contains("Change it on the Global, Project or Project local page."));
+    stage.press("esc");
+    assert_eq!(stage.screen(120, 40), list);
+}
+
+#[test]
+fn a_value_from_another_file_of_the_project_is_named_by_it() {
+    let mut catalogue = settings_story();
+    let entry = catalogue
+        .entries
+        .iter_mut()
+        .find(|e| e.key == "test.threads");
+    entry.expect("the story has it").set = vec![Held {
+        value: "6".into(),
+        from: From::Other,
+        file: format!(
+            "{}/.fastgate/targets/web.toml:2",
+            catalogue.root.clone().unwrap_or_default()
+        ),
+    }];
+    let screen = on_with(catalogue, story(), IN_FORCE, "", (200, 50)).screen(200, 50);
+    assert!(
+        line(&screen, "threads ").contains(".fastgate/targets/web.toml"),
+        "{screen}"
+    );
 }

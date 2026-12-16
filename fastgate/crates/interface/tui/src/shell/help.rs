@@ -193,7 +193,7 @@ fn pairs(t: &Theme, said: Vec<(String, String)>, width: u16) -> Vec<Line<'static
 
 /// The parts that the page uses and the document does not have, each with the reason.
 fn missing(cx: &Cx<'_>, page: Page) -> Vec<(String, String)> {
-    use Page::{Disk, Errors, Improve, Now, Runs, Setup, Speed};
+    use Page::{Disk, Errors, Global, Improve, Now, Runs, Speed};
     let parts: [(&str, Option<Gap>, &[Page]); 9] = [
         ("The queue", cx.queue().err(), &[Now]),
         ("The machine", cx.machine().err(), &[Now]),
@@ -205,8 +205,8 @@ fn missing(cx: &Cx<'_>, page: Page) -> Vec<(String, String)> {
         ),
         ("The tests", cx.cases().err(), &[Speed]),
         ("The suggestions", cx.insights().err(), &[Improve]),
-        ("The settings", cx.config().err(), &[Improve, Setup]),
-        ("The disks", cx.disks().err(), &[Now, Disk, Setup]),
+        ("The settings", cx.config().err(), &[Improve, Global]),
+        ("The disks", cx.disks().err(), &[Now, Disk, Global]),
         ("The build folders", cx.builds().err(), &[Disk]),
     ];
     let parts = parts.into_iter().filter_map(|(name, gap, pages)| {
@@ -242,11 +242,14 @@ fn keys_of(t: &Theme, over_run: bool, width: u16) -> (String, Vec<Line<'static>>
     let (place, name) = if over_run {
         (Where::Opened, "Keys in an opened run")
     } else {
-        (Where::Page, "Keys, the same on every page")
+        (Where::Page, "Keys in the menu, then on every page")
     };
-    let all = keys::TABLE
+    // Over a page, the menu's own keys come first: those that only the menu has.
+    let menu = keys::TABLE
         .iter()
-        .filter(|k| k.at.contains(&place) && !k.help.is_empty());
+        .filter(|k| !over_run && k.at.contains(&Where::Menu) && !k.at.contains(&Where::Page));
+    let here = keys::TABLE.iter().filter(|k| k.at.contains(&place));
+    let all = menu.chain(here).filter(|k| !k.help.is_empty());
     let lines = all
         .flat_map(|k| sample(t, vec![Span::styled(k.name, t.bold())], k.help, 11, width))
         .collect();

@@ -23,7 +23,11 @@ fn a_command_for_another_worktree_goes_there_first() {
     let text = "cd /home/dev/projects/harbor/.worktrees/slot-3 && fastgate run web";
     assert_eq!(sent(&s), [text]);
     let screen = s.screen(120, 40);
-    assert!(screen.contains("Sent to the clipboard. If paste gives nothing, select it here:"));
+    assert!(
+        screen.contains(
+            "Sent to the clipboard. If paste gives nothing, hold Shift to select it here:"
+        )
+    );
     assert!(screen.contains(text), "{screen}");
     assert!(!screen.contains("copied"), "the terminal never answers");
     s.press("down");
@@ -41,7 +45,7 @@ fn a_terminal_without_a_clipboard_gets_the_text_to_select() {
     assert!(sent(&s).is_empty());
     assert!(
         s.screen(80, 24)
-            .contains("This terminal cannot take a copy. Select it here:")
+            .contains("This terminal cannot take a copy. Hold Shift to select it here:")
     );
     let mut s = Stage::reading().takes(Takes::Tmux);
     s.document(story());
@@ -81,15 +85,21 @@ fn a_long_command_is_shown_with_its_end_marked() {
 #[test]
 fn a_saved_theme_shows_at_once_and_without_colour_it_says_why_not() {
     let mut s = Stage::new(story());
-    s.press("8 / theme enter enter");
-    assert!(s.did.contains(&Effect::SaveTheme(Scheme::Blue)));
+    // Setup's theme row opens its pop-up; the next theme is picked and saved.
+    s.press("9 / colours enter enter down enter");
+    let blue = Scheme::ALL.iter().position(|s| *s == Scheme::Blue);
+    let saved = Effect::SaveSetup {
+        key: "theme".into(),
+        picked: blue.expect("a theme"),
+    };
+    assert!(s.did.contains(&saved), "{:?}", s.did);
     assert_eq!(
         said(s.app()),
         "blue is saved. It does not show here, because NO_COLOR is set."
     );
     let exact = Theme::exact(Scheme::Violet);
     let mut s = Stage::new(story()).theme(exact);
-    s.press("8 / theme enter enter");
+    s.press("9 / colours enter enter down enter");
     assert_eq!(said(s.app()), "blue is saved in ~/.fastgate/tui.toml.");
     assert_eq!(s.app().theme.scheme, Scheme::Blue);
 }

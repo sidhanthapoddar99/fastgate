@@ -59,6 +59,9 @@ pub(in crate::config) fn normalize_standalone(
 pub(super) fn normalize_layer(tree: &mut Node, kind: &LayerKind, found: &mut Found) {
     let is_global = matches!(kind, LayerKind::Global | LayerKind::Reserve);
     normalize_testing_alias(tree, is_global, found);
+    if is_global {
+        normalize_old_builds_switch(tree, found);
+    }
     let mut touched_parents = BTreeSet::new();
     for rename in RENAMES.iter().filter(|r| r.applies(is_global)) {
         let (old, new) = (parts(rename.old), parts(rename.new));
@@ -92,6 +95,38 @@ pub(super) fn normalize_layer(tree: &mut Node, kind: &LayerKind, found: &mut Fou
         found.deprecated(&entry.key_source, table.old, what);
         prune_empty_tables(tree, &path);
     }
+}
+
+/// `retention.clean-old-builds` was the old Rust builds cleanup's switch. Now
+/// `old-builds-after-days = 0` is the one way to turn it off, so `false` reads as 0 and `true` as
+/// the default. A value of another type moves too, so its type check names it.
+fn normalize_old_builds_switch(tree: &mut Node, found: &mut Found) {
+    const OLD: &str = "retention.clean-old-builds";
+    const NEW: &str = "retention.old-builds-after-days";
+    let Some(mut entry) = tree.take(&parts(OLD)) else {
+        return;
+    };
+    let what = format!("`{OLD}` is now `{NEW}`, where 0 turns the cleanup off");
+    found.deprecated(&entry.key_source, OLD, what);
+    if let Some(existing) = tree.entry(&parts(NEW)) {
+        let agrees = match entry.node.value {
+            Value::Bool(false) => matches!(existing.node.value, Value::Integer(0)),
+            Value::Bool(true) => !matches!(existing.node.value, Value::Integer(0)),
+            _ => false,
+        };
+        if !agrees {
+            let diag = duplicate_diag(NEW, OLD, &entry.key_source, NEW, &existing.key_source);
+            found.faults.push(diag);
+        }
+        return;
+    }
+    match entry.node.value {
+        Value::Bool(true) => return,
+        Value::Bool(false) => entry.node.value = Value::Integer(0),
+        _ => {}
+    }
+    entry.node.original_key = Some(OLD.to_owned());
+    tree.put(&parts(NEW), entry);
 }
 
 fn normalize_testing_alias(tree: &mut Node, is_global: bool, found: &mut Found) {

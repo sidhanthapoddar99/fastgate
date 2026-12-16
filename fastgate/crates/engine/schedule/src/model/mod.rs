@@ -9,7 +9,7 @@ mod record;
 mod sizing;
 
 pub use disk::DiskPolicy;
-pub use limits::{Budget, Limits, WaitingPolicy};
+pub use limits::{Budget, Limits, WaitingPolicy, reserved_threads};
 pub use machine::{CgroupMemory, Machine};
 pub use pace::Pace;
 pub use record::{
