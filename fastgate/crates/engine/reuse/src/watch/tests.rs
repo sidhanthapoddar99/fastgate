@@ -155,10 +155,15 @@ fn a_compiler_stamp_never_silences_a_second_unaccounted_read() {
         fs::read(&compiled).unwrap();
     }
     fs::read(root.join(GUIDE)).unwrap();
-    assert!(watch.finish_with(&covered).unwrap_err().contains(GUIDE));
+    assert!(
+        watch
+            .finish_with(|| Ok(covered.clone()))
+            .unwrap_err()
+            .contains(GUIDE)
+    );
     let next = Watch::start(root, &["source".into()]).unwrap();
     fs::read(&compiled).unwrap();
-    next.finish_with(&covered).unwrap();
+    next.finish_with(|| Ok(covered.clone())).unwrap();
 }
 
 #[test]
@@ -175,10 +180,20 @@ fn a_write_or_a_lock_open_is_never_ignored_for_a_compiled_input() {
         .unwrap();
     lock.try_lock().unwrap();
     drop(lock);
-    assert!(watch.finish_with(&covered).unwrap_err().contains(GUIDE));
+    assert!(
+        watch
+            .finish_with(|| Ok(covered.clone()))
+            .unwrap_err()
+            .contains(GUIDE)
+    );
     let watch = start(root);
     fs::write(&file, "old").unwrap();
-    assert!(watch.finish_with(&covered).unwrap_err().contains(GUIDE));
+    assert!(
+        watch
+            .finish_with(|| Ok(covered.clone()))
+            .unwrap_err()
+            .contains(GUIDE)
+    );
 }
 
 #[test]

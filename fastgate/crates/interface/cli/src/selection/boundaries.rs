@@ -27,6 +27,17 @@ pub(crate) fn warnings(
     targets: &[String],
     tracked: Option<&[String]>,
 ) -> Result<Vec<Diagnostic>, Failure> {
+    warnings_with(loaded, targets, tracked, || {
+        Repo::open(&loaded.root)?.tracked()
+    })
+}
+
+pub(crate) fn warnings_with(
+    loaded: &Loaded,
+    targets: &[String],
+    tracked: Option<&[String]>,
+    list: impl FnOnce() -> fastgate_diag::Result<Vec<String>>,
+) -> Result<Vec<Diagnostic>, Failure> {
     let project = &loaded.project;
     let flags = project.warnings;
     let includes = flags.force_include
@@ -50,7 +61,7 @@ pub(crate) fn warnings(
             Some(paths) => paths,
             None if !in_a_checkout(&loaded.root) => &[][..],
             None => {
-                listed = Repo::open(&loaded.root)?.tracked()?;
+                listed = list()?;
                 &listed
             }
         };

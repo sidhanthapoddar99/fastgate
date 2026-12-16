@@ -348,6 +348,10 @@ mod hex32 {
 pub struct CompiledInputs {
     /// Each absolute path with what the build found there.
     pub files: BTreeMap<PathBuf, CompiledDigest>,
+    /// Files the same build compiled for another target. A parallel watcher
+    /// can see these reads. They never enter this target's input digest.
+    #[serde(skip)]
+    pub peer_files: Vec<PathBuf>,
     /// The folders Cargo writes the build into (`target_dir`, `build_dir`).
     pub output_dirs: BTreeSet<PathBuf>,
     /// Why no pass may rest on this build, when what it read is not known in full.
@@ -375,6 +379,7 @@ impl CompiledInputs {
                 Entry::Occupied(_) => {}
             }
         }
+        self.peer_files.extend(other.peer_files);
         self.output_dirs.extend(other.output_dirs);
         self.env_vars.extend(other.env_vars);
     }

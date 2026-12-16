@@ -120,7 +120,12 @@ impl Watch {
     }
 
     /// Check the paths before draining the queue so a change during verification counts too.
-    pub fn finish_with(self, covered: &BTreeSet<PathBuf>) -> Result<(), String> {
+    pub fn finish_with(
+        self,
+        covered: impl FnOnce() -> Result<BTreeSet<PathBuf>, String>,
+    ) -> Result<(), String> {
+        // On the usual quiet invocation, never resolve the compiler's input paths.
+        let covered = std::cell::LazyCell::new(covered);
         for (path, stamp) in self.names.values() {
             if matches!(stamp, Stamp::Output) {
                 continue;
@@ -158,7 +163,12 @@ impl Watch {
                 use std::os::unix::ffi::OsStrExt;
                 path.join(std::ffi::OsStr::from_bytes(name.to_bytes()))
             });
-            if reads.contains(event.events()) && covered.contains(leaf.as_ref().unwrap_or(path)) {
+            if reads.contains(event.events())
+                && covered
+                    .as_ref()
+                    .map_err(Clone::clone)?
+                    .contains(leaf.as_ref().unwrap_or(path))
+            {
                 continue;
             }
             if let Some(leaf) = leaf {

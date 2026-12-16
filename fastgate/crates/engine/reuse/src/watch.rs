@@ -33,7 +33,7 @@ impl Watch {
 
     pub fn finish_with(
         self,
-        _covered: &std::collections::BTreeSet<std::path::PathBuf>,
+        _covered: impl FnOnce() -> Result<std::collections::BTreeSet<std::path::PathBuf>, String>,
     ) -> Result<(), String> {
         Ok(())
     }
@@ -46,7 +46,7 @@ impl Watch {
     }
 
     pub fn finish(self) -> Result<(), String> {
-        self.finish_with(&Default::default())
+        self.finish_with(|| Ok(Default::default()))
     }
 
     #[cfg(test)]

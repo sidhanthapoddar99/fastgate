@@ -186,16 +186,28 @@ impl Run<'_> {
             self.warn_shallow(active.unwatched());
         }
         let result = watch.and_then(|watch| {
-            let mut covered = compiled(&self.loaded.root, target)?;
-            covered.extend(
-                pending
-                    .before
-                    .inputs
-                    .stamps()
-                    .iter()
-                    .map(|stamp| self.loaded.root.join(stamp.key().0)),
-            );
-            watch.finish_with(&covered)
+            watch.finish_with(|| {
+                let mut covered = compiled(&self.loaded.root, target)?;
+                if !self.peers.is_empty()
+                    && let Some(inputs) = &target.compiled_inputs
+                {
+                    covered.extend(
+                        inputs
+                            .peer_files
+                            .iter()
+                            .filter_map(|path| fastgate_base::path::canonical(path).ok()),
+                    );
+                }
+                covered.extend(
+                    pending
+                        .before
+                        .inputs
+                        .stamps()
+                        .iter()
+                        .map(|stamp| self.loaded.root.join(stamp.key().0)),
+                );
+                Ok(covered)
+            })
         });
         let why = result.err()?;
         let dropped = self.store.forget_verdicts(&target.name);

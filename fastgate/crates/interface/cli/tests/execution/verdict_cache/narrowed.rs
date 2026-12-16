@@ -340,7 +340,7 @@ fn a_part_rests_on_the_files_of_the_whole_target() {
 
 #[test]
 fn a_part_of_a_parts_target_keeps_its_narrowed_pass_too() {
-    let parts = "[boundary.aggregate]\npaths = ['fastgate.toml']\n[target.all]\nboundary = 'aggregate'\nrunner = 'parts'\nparts = ['t']\n";
+    let parts = "[boundary.aggregate]\npaths = ['fastgate.toml']\nuses = ['sources']\n[target.all]\nboundary = 'aggregate'\nrunner = 'parts'\nparts = ['t']\n";
     let project = Project::new(&format!("{CONFIG}selection = 'opt-in'\n{parts}"));
     project.edit("alpha", "edited");
     let first = project.run(&CHANGED, &["alpha"]);

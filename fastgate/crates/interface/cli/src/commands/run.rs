@@ -369,6 +369,7 @@ fn refuse_write_cap(guard: Guard) -> Result<(), Failure> {
 
 fn run_warnings(
     ctx: &Ctx,
+    opened: &Checkout,
     loaded: &Loaded,
     picked: &mut runview::Picked,
 ) -> Result<Vec<Diagnostic>, Failure> {
@@ -376,7 +377,9 @@ fn run_warnings(
     if ctx.run_worker.is_some() {
         return Ok(Vec::new());
     }
-    crate::selection::boundaries::warnings(loaded, &picked.targets, tracked.as_deref())
+    crate::selection::boundaries::warnings_with(loaded, &picked.targets, tracked.as_deref(), || {
+        opened.repo()?.tracked()
+    })
 }
 
 fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
@@ -389,7 +392,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let opened = &Checkout::new(&loaded.root);
     runview::keep_cargo_answers(loaded, || Ok(opened.repo()?.common_dir()?));
     let mut picked = runview::pick(loaded, opened, m)?;
-    let notices = run_warnings(ctx, loaded, &mut picked)?;
+    let notices = run_warnings(ctx, opened, loaded, &mut picked)?;
     let filter = filter_of(m);
     if filter.is_some() {
         // An explicit case can live outside the default affected crate or test executable.
@@ -1036,6 +1039,13 @@ fn targets(
     let mut verdicts = decisions(run.verdicts.is_some());
     if let Some(verdicts) = verdicts.as_mut().filter(|_| run.drawn) {
         verdicts.sample(&run.answered.sampled);
+        // A single remaining worker also rechecks the lanes the starter
+        // answered. Their own file opens are part of this invocation.
+        if run.job.is_none()
+            && let [target] = picked.targets.as_slice()
+        {
+            verdicts.parallel_lanes(selection, target);
+        }
     }
     if let Some(verdicts) = verdicts.as_mut()
         && let Some(job) = run.job
