@@ -128,6 +128,32 @@ impl Graph {
         }
         found
     }
+
+    /// The fewest steps from each node to one of `ends`, with 0 for an end itself, or nothing
+    /// when no edge leads from it to any of them. One walk that follows the edges backwards from
+    /// all the ends at once finds them for every node.
+    fn steps_to(&self, ends: &[usize]) -> Vec<Option<usize>> {
+        let mut into: Vec<Vec<usize>> = vec![Vec::new(); self.edges.len()];
+        for (from, edges) in self.edges.iter().enumerate() {
+            for edge in edges {
+                into[edge.to].push(from);
+            }
+        }
+        let mut steps: Vec<Option<usize>> = vec![None; self.edges.len()];
+        let mut next: VecDeque<(usize, usize)> = ends.iter().map(|&end| (end, 0)).collect();
+        for &end in ends {
+            steps[end] = Some(0);
+        }
+        while let Some((to, far)) = next.pop_front() {
+            for &from in &into[to] {
+                if steps[from].is_none() {
+                    steps[from] = Some(far + 1);
+                    next.push_back((from, far + 1));
+                }
+            }
+        }
+        steps
+    }
 }
 
 /// What each test file reaches.
@@ -262,16 +288,18 @@ impl Reach {
         Some(steps.collect())
     }
 
-    /// The fewest steps from a test to one of `files` along the ways the scan knows, with 0 for the
-    /// test itself. Nothing when the test is not known or no known way leads to any of them.
-    pub fn nearest<'f>(
-        &self,
-        test: &str,
-        files: impl IntoIterator<Item = &'f str>,
-    ) -> Option<usize> {
-        let found = self.graph.walk(&self.tests.get(test)?.start);
-        let steps = |file: &str| Some(back(&found, self.paths.at(file)?)?.len());
-        files.into_iter().filter_map(steps).min()
+    /// The fewest steps from each test the scan knows to one of `changed` along the ways it knows,
+    /// from the test or a file that every test loads, with 0 for a changed test. A test that no
+    /// known way leads from to any of them is left out. One walk back from the changed files
+    /// answers every test.
+    pub fn steps(&self, changed: &[&str]) -> BTreeMap<String, usize> {
+        let known = |file: &&str| self.paths.at(file);
+        let ends: Vec<usize> = changed.iter().filter_map(known).collect();
+        let far = self.graph.steps_to(&ends);
+        let fewest = |reached: &Reached| reached.start.iter().filter_map(|at| far[*at]).min();
+        let tests = self.tests.iter();
+        let tests = tests.filter_map(|(test, reached)| Some((test.clone(), fewest(reached)?)));
+        tests.collect()
     }
 }
 

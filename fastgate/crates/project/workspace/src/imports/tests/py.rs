@@ -1,5 +1,9 @@
 use super::{chain, reached, tree, wide};
+use crate::imports::graph::{Graph, Why};
 use crate::imports::python::scan;
+use crate::imports::{Paths, Reach, Sources};
+use crate::near::{Steps, placed};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// What `tests/test_a.py` with this text reaches in a project of a few modules.
 #[track_caller]
@@ -246,16 +250,132 @@ fn the_nearest_of_some_files_is_the_fewest_steps_to_one_of_them() {
         ("test_b.py", ""),
     ];
     let found = scan(&tree(&files).sources());
-    assert_eq!(found.nearest("test_a.py", ["test_a.py"]), Some(0));
-    assert_eq!(found.nearest("test_a.py", ["app/one.py"]), Some(1));
-    assert_eq!(found.nearest("test_a.py", ["app/two.py"]), Some(2));
-    assert_eq!(
-        found.nearest("test_a.py", ["app/two.py", "app/one.py"]),
-        Some(1)
-    );
-    // No known way, a file that is not there, and a test that no scan knows say nothing.
-    assert_eq!(found.nearest("test_a.py", ["app/far.py"]), None);
-    assert_eq!(found.nearest("test_a.py", ["gone.py"]), None);
-    assert_eq!(found.nearest("test_b.py", ["app/one.py"]), None);
-    assert_eq!(found.nearest("test_new.py", ["app/one.py"]), None);
+    let tests: BTreeSet<String> = ["test_a.py", "test_b.py", "test_new.py"]
+        .map(str::to_owned)
+        .into();
+    let near = |changed: &[&str]| {
+        let changed: Vec<String> = changed.iter().map(|file| (*file).to_owned()).collect();
+        placed(&found, &tests, &changed)
+    };
+    let test_a = |steps: usize| Steps::from([("test_a.py".to_owned(), steps)]);
+    assert_eq!(near(&["test_a.py"]), test_a(0));
+    // No known way leads from test_b.py to app/one.py, and no scan knows test_new.py.
+    assert_eq!(near(&["app/one.py"]), test_a(1));
+    assert_eq!(near(&["app/two.py"]), test_a(2));
+    assert_eq!(near(&["app/two.py", "app/one.py"]), test_a(1));
+    // No known way and a file that is not there say nothing.
+    assert_eq!(near(&["app/far.py"]), Steps::new());
+    assert_eq!(near(&["gone.py"]), Steps::new());
+}
+
+/// Numbers that look random and are the same on every run.
+struct Dice(u64);
+
+impl Dice {
+    /// A number below `n`.
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005);
+        self.0 = self.0.wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(self.0 >> 33).unwrap_or(0) % n
+    }
+}
+
+/// A graph drawn by the dice: the files `f00.py` and on, which are the nodes of their numbers, the
+/// nodes of groups after them, and the edges that leave each node.
+struct Drawn {
+    files: Vec<String>,
+    edges: Vec<Vec<usize>>,
+}
+
+impl Drawn {
+    fn new(dice: &mut Dice) -> Self {
+        let count = 1 + dice.below(12);
+        let files: Vec<String> = (0..count).map(|at| format!("f{at:02}.py")).collect();
+        let nodes = count + dice.below(3);
+        let mut edges = vec![Vec::new(); nodes];
+        for _ in 0..dice.below(3 * nodes) {
+            let from = dice.below(nodes);
+            edges[from].push(dice.below(nodes));
+        }
+        // A cycle through three nodes, or a shorter one when they meet.
+        let ring = [dice.below(nodes), dice.below(nodes), dice.below(nodes)];
+        for (from, to) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            edges[*from].push(*to);
+        }
+        Self { files, edges }
+    }
+
+    /// Some of the files, each one in `one_in`, and sometimes `unknown`, which is no file.
+    fn some(&self, dice: &mut Dice, one_in: usize, unknown: &str) -> BTreeSet<String> {
+        let chosen = self.files.iter().filter(|_| dice.below(one_in) == 0);
+        let mut chosen: BTreeSet<String> = chosen.cloned().collect();
+        if dice.below(3) == 0 {
+            chosen.insert(unknown.to_owned());
+        }
+        chosen
+    }
+
+    /// What a scan of this graph knows, given these `tests` and `always` files.
+    fn reach(&self, tests: &BTreeSet<String>, always: &BTreeSet<String>) -> Reach {
+        let empty: &[u8] = b"";
+        let file = |name: &String| (name.clone(), Some(empty));
+        let sources = Sources {
+            files: self.files.iter().map(file).collect(),
+            tests: tests.clone(),
+            always: always.clone(),
+            ..Sources::default()
+        };
+        let paths = Paths::new(&sources);
+        let mut numbered = self.files.iter().enumerate();
+        assert!(numbered.all(|(at, file)| paths.at(file) == Some(at)));
+        let mut graph = Graph::new(self.files.len());
+        for group in self.files.len()..self.edges.len() {
+            assert_eq!(graph.group(format!("group {group}")), group);
+        }
+        for (from, edges) in self.edges.iter().enumerate() {
+            for to in edges {
+                graph.edge(from, *to, 0, Why::Import);
+            }
+        }
+        Reach::new(&sources, paths, graph, vec![true; self.files.len()])
+    }
+}
+
+/// The fewest steps from one of `starts` to one of `ends` along `edges`, by a walk of its own.
+fn fewest(edges: &[Vec<usize>], starts: &[usize], ends: &[usize]) -> Option<usize> {
+    let mut steps: Vec<Option<usize>> = vec![None; edges.len()];
+    let mut next: VecDeque<(usize, usize)> = starts.iter().map(|at| (*at, 0)).collect();
+    while let Some((at, far)) = next.pop_front() {
+        if steps[at].is_some() {
+            continue;
+        }
+        steps[at] = Some(far);
+        next.extend(edges[at].iter().map(|to| (*to, far + 1)));
+    }
+    ends.iter().filter_map(|end| steps[*end]).min()
+}
+
+#[test]
+fn one_walk_back_from_the_change_gives_every_test_its_fewest_steps() {
+    let mut dice = Dice(7);
+    for round in 0..500 {
+        let drawn = Drawn::new(&mut dice);
+        let tests = drawn.some(&mut dice, 2, "gone.py");
+        let always = drawn.some(&mut dice, 6, "own.py");
+        let changed = drawn.some(&mut dice, 4, "new.py");
+        let at = |file: &String| drawn.files.iter().position(|known| known == file);
+        let ends: Vec<usize> = changed.iter().filter_map(at).collect();
+        // Each test walks on its own from itself and the files every test loads.
+        let walked = |test: &String| {
+            let starts = std::iter::once(test).chain(&always);
+            let starts: Vec<usize> = starts.filter_map(at).collect();
+            Some((test.clone(), fewest(&drawn.edges, &starts, &ends)?))
+        };
+        let expected: BTreeMap<String, usize> = tests.iter().filter_map(walked).collect();
+        let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
+        let found = drawn.reach(&tests, &always).steps(&changed);
+        let graph = &drawn.edges;
+        let given = format!("{graph:?} with {tests:?}, {always:?} and {changed:?}");
+        assert_eq!(found, expected, "round {round}: {given}");
+    }
 }

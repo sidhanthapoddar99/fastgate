@@ -83,9 +83,10 @@ fn checkout(root: &Path, reads: fn(&str) -> bool) -> Option<BTreeMap<String, Opt
 
 /// The `tests` that a known way leads from to a changed file, each with its fewest steps.
 pub fn placed(reach: &Reach, tests: &BTreeSet<String>, changed: &[String]) -> Steps {
-    let changed = || changed.iter().map(String::as_str);
-    let near = |test: &String| Some((test.clone(), reach.nearest(test, changed())?));
-    tests.iter().filter_map(near).collect()
+    let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
+    let mut steps = reach.steps(&changed);
+    steps.retain(|test, _| tests.contains(test));
+    steps
 }
 
 #[cfg(test)]
