@@ -269,8 +269,15 @@ impl<'a> Run<'a> {
         self.answers.install_shared(metadata);
     }
 
+    /// Records the `cargo metadata` answers this run asks before its commands, to hand to its
+    /// workers. Only a coordinator that hands answers to its workers asks for this, because
+    /// recording parses each whole answer and reads every manifest that it names.
+    pub fn record_shared_metadata(&mut self) {
+        self.answers.record_shared();
+    }
+
     /// Returns the verified pre-run `cargo metadata` answers captured in this run, to hand to
-    /// workers.
+    /// workers. It is empty unless [`Self::record_shared_metadata`] asked for them.
     pub fn shared_metadata(&self) -> SharedMetadata {
         self.answers.export_shared()
     }

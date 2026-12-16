@@ -120,6 +120,9 @@ impl Driver<'_, '_> {
         dir: &Folder,
         (planned, languages, mut verdicts): (&Config, &Languages<'_>, verdict_cache::Run<'_>),
     ) -> Result<(), Failure> {
+        // Before any tool is asked, because an answer cached before this is never recorded, and
+        // then every worker asks Cargo again.
+        verdicts.record_shared_metadata();
         let asked = self.asked(batch, planned, languages, &verdicts);
         if asked.is_empty() {
             return Ok(());

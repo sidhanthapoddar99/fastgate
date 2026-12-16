@@ -44,7 +44,10 @@ pub(super) struct Answers {
     keys: CaseKeys,
     local: Mutex<BTreeMap<Asked, AnswerCell>>,
     shared: Option<SharedMetadata>,
-    recorded: Mutex<SharedMetadata>,
+    /// The `cargo metadata` answers this phase records to hand to workers, or `None` while nobody
+    /// asked for them, because recording parses each whole answer and reads every manifest that
+    /// it names.
+    recorded: Option<Mutex<SharedMetadata>>,
     /// The look at the checkout that this phase's snapshots took.
     moment: Mutex<Moment>,
     /// What the phase before answered, for the questions whose answer it settles.
@@ -61,7 +64,7 @@ impl Answers {
             keys,
             local: Mutex::new(BTreeMap::new()),
             shared: None,
-            recorded: Mutex::new(SharedMetadata::default()),
+            recorded: None,
             moment: Mutex::default(),
             earlier: None,
             #[cfg(test)]
@@ -91,6 +94,13 @@ impl Answers {
         self.shared.is_some()
     }
 
+    /// Records each `cargo metadata` answer of this phase from now on, for a coordinator that
+    /// hands them to its workers. The next phase records nothing, because its answers come after
+    /// commands ran and are never shared.
+    pub(super) fn record_shared(&mut self) {
+        self.recorded = Some(Mutex::default());
+    }
+
     /// Clears all cached and inherited probe answers while keeping the store's HMAC key.
     pub(super) fn reset(&mut self) {
         self.next_phase();
@@ -112,10 +122,7 @@ impl Answers {
             self.earlier = Earlier::of(moment, local);
         }
         self.shared = None;
-        *self
-            .recorded
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner) = SharedMetadata::default();
+        self.recorded = None;
     }
 
     /// Notes that a snapshot of this phase took the look `files` at the checkout.
@@ -125,7 +132,10 @@ impl Answers {
     }
 
     pub(super) fn export_shared(&self) -> SharedMetadata {
-        self.recorded
+        let Some(recorded) = &self.recorded else {
+            return SharedMetadata::default();
+        };
+        recorded
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -226,8 +236,10 @@ impl Answers {
                 }
             }
             let result = run(query, env, limit);
-            if let Ok(answer) = &result {
-                let mut recorded = self.recorded.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Ok(answer) = &result
+                && let Some(recorded) = &self.recorded
+            {
+                let mut recorded = recorded.lock().unwrap_or_else(PoisonError::into_inner);
                 recorded.record(&self.keys, query, effective, env, answer);
             }
             result

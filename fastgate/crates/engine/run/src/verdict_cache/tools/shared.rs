@@ -382,4 +382,110 @@ mod tests {
         fastgate_base::fs::link::symlink(&target2, &link).unwrap();
         assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
     }
+
+    /// Only a run that hands its answers to workers records them, and only before its commands.
+    #[cfg(all(test, unix))]
+    mod recording {
+        use super::*;
+        use crate::verdict_cache::tools::Answers;
+
+        /// A Cargo that prints the fixture's answer to `cargo metadata` in a folder.
+        struct FakeCargo {
+            query: ToolQuery,
+            env: BTreeMap<String, String>,
+            answer: String,
+            member: PathBuf,
+        }
+
+        impl FakeCargo {
+            fn new(dir: &Path) -> Self {
+                let (_, member, answer) = metadata_fixture(dir);
+                assert!(!answer.contains('\''), "the script quotes {answer}");
+                let script = dir.join("cargo-script");
+                make_executable(&script, &format!("#!/bin/sh\nprintf '%s' '{answer}'\n"));
+                let bin = dir.join("bin");
+                fs::create_dir(&bin).unwrap();
+                // `cp` writes the program, not this process: a child that another test starts
+                // during the write would hold the file open, and starting it would fail with
+                // "text file busy".
+                let copied = std::process::Command::new("cp")
+                    .arg(&script)
+                    .arg(bin.join("cargo"))
+                    .status()
+                    .unwrap();
+                assert!(copied.success(), "{copied}");
+                let query = ToolQuery {
+                    program: "cargo".into(),
+                    args: vec!["metadata".into()],
+                    cwd: dir.to_owned(),
+                };
+                let path = bin.to_string_lossy().into_owned();
+                Self {
+                    query,
+                    env: BTreeMap::from([("PATH".to_owned(), path)]),
+                    answer,
+                    member,
+                }
+            }
+
+            fn ask(&self, answers: &Answers) -> String {
+                let asked = answers.ask(&self.query, &effective(&self.env), &self.env);
+                asked.expect("the fake Cargo answers")
+            }
+        }
+
+        #[test]
+        fn a_run_not_asked_to_share_records_nothing() {
+            let dir = tempfile::tempdir().unwrap();
+            let cargo = FakeCargo::new(dir.path());
+            let answers = Answers::new(test_keys(&dir.path().join("home")));
+            assert_eq!(cargo.ask(&answers), cargo.answer);
+            assert_eq!(answers.calls(), 1);
+            assert!(answers.export_shared().is_empty());
+        }
+
+        #[test]
+        fn the_after_phase_records_nothing() {
+            let dir = tempfile::tempdir().unwrap();
+            let cargo = FakeCargo::new(dir.path());
+            let mut answers = Answers::new(test_keys(&dir.path().join("home")));
+            answers.record_shared();
+            assert_eq!(cargo.ask(&answers), cargo.answer);
+            assert!(!answers.export_shared().is_empty());
+            // The commands ran, so Cargo is asked again, and that answer is never shared.
+            answers.next_phase();
+            assert_eq!(cargo.ask(&answers), cargo.answer);
+            assert_eq!(answers.calls(), 2);
+            assert!(answers.export_shared().is_empty());
+        }
+
+        #[test]
+        fn workers_still_receive_and_verify_shared_answers() {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path().join("home");
+            let cargo = FakeCargo::new(dir.path());
+            let mut coordinator = Answers::new(test_keys(&home));
+            coordinator.record_shared();
+            assert_eq!(cargo.ask(&coordinator), cargo.answer);
+            let shared = coordinator.export_shared();
+            assert!(!shared.is_empty());
+
+            // The worker takes the coordinator's answer without asking Cargo.
+            let mut worker = Answers::new(test_keys(&home));
+            worker.install_shared(shared.clone());
+            assert_eq!(cargo.ask(&worker), cargo.answer);
+            assert_eq!(worker.calls(), 0);
+
+            // A member manifest edited after the coordinator asked makes the worker ask Cargo.
+            fs::write(
+                &cargo.member,
+                "[package]\nname = 'pkg'\nversion = '0.1.0'\n# edited\n",
+            )
+            .unwrap();
+            let mut later = Answers::new(test_keys(&home));
+            later.install_shared(shared);
+            assert_eq!(cargo.ask(&later), cargo.answer);
+            assert_eq!(later.calls(), 1);
+        }
+    }
 }
