@@ -3,6 +3,7 @@
 
 mod kind;
 
+use super::cover::Cover;
 use super::glob::Globs;
 use super::packages::Packages;
 use super::{Wanted, excluded, name, node, noise, python};
@@ -64,6 +65,8 @@ pub(super) struct Walk<'a> {
     pub(super) folder_links: Vec<String>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
+    /// The folders the walk listed and what they held.
+    pub(super) cover: Cover,
     /// How many entries the walk met in all.
     entries: usize,
 }
@@ -88,6 +91,7 @@ impl<'a> Walk<'a> {
             counted: Vec::new(),
             folder_links: Vec::new(),
             resolved: BTreeMap::new(),
+            cover: Cover::default(),
             entries: 0,
         }
     }
@@ -416,6 +420,7 @@ impl<'a> Walk<'a> {
                 name,
             });
         }
+        self.cover.listed(path);
         Ok(children)
     }
 

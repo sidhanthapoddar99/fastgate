@@ -1,6 +1,7 @@
 //! The ignored files that count one by one.
 
 use super::Digests;
+use super::cover::Cover;
 use super::walk::{Folder, too_much};
 use crate::files::pool::each;
 use crate::files::scan::{Scan, Table};
@@ -10,6 +11,7 @@ use crate::files::store;
 use crate::files::{Opens, Stop};
 use fastgate_base::forbidden;
 use fastgate_base::fs::file::is_link;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,10 +19,6 @@ use std::sync::Arc;
 use fastgate_base::ignored::{READ_BYTES, READ_FILES};
 /// Ignored files beside listed ones count by content up to this many.
 const READ_LOOSE: usize = 2_000;
-/// The index of ignored files is written when a look had to read more than this, because reading
-/// little costs less than a file more to keep.
-const STALE_FILES: usize = 100;
-const STALE_BYTES: u64 = 8 << 20;
 
 /// What counts file by file.
 pub(super) struct Output {
@@ -29,6 +27,8 @@ pub(super) struct Output {
     /// Links to folders, which count by their text. They stay apart from the loose files, so that
     /// they never push those past the bound below which they count by content.
     pub(super) links: Vec<String>,
+    /// What the walk listed, which says which kept rows of the index are gone.
+    pub(super) cover: Cover,
 }
 
 /// What stands for each file that counts.
@@ -88,7 +88,7 @@ impl Output {
         }
         let names = names.into_iter().flatten();
         read.files.extend(names.map(|path| (path, named())));
-        keep(index, look, &known, found);
+        keep(index, look, &known, found, &self.cover);
         Ok(read)
     }
 }
@@ -132,28 +132,53 @@ impl Read {
     }
 }
 
-/// Writes the index again when this look read much that the next one need not. A lost index costs
-/// time and never an answer.
-fn keep(index: &Path, look: &Look, known: &Table, found: Vec<(String, Seen)>) {
-    let fresh = |(path, seen): &&(String, Seen)| {
-        seen.quiet && !known.at(path).is_some_and(|known| known.same(seen))
+/// Writes the index again when a row differs from what this look found: a file that changed,
+/// one that is new, one whose stamp can vouch now, or one that is gone. A look that finds every
+/// row as it was writes nothing. Rows of files this look did not visit stay unless the walk listed
+/// their folder, so a look over other folders never makes this one read its files again. A lost
+/// index costs time and never an answer, because a row is only a hint that a fresh stat checks.
+fn keep(index: &Path, look: &Look, known: &Table, found: Vec<(String, Seen)>, cover: &Cover) {
+    let (differs, rowed) = compare(known, &found);
+    // When the look visited every kept row, none can be gone, and no set is built.
+    let unvisited: Vec<&String> = if rowed == known.paths.len() {
+        Vec::new()
+    } else {
+        let visited: BTreeSet<&str> = found.iter().map(|(path, _)| path.as_str()).collect();
+        let unvisited = known.paths.iter();
+        unvisited
+            .filter(|path| !visited.contains(path.as_str()))
+            .collect()
     };
-    let stale: Vec<u64> = found
-        .iter()
-        .filter(fresh)
-        .map(|(_, seen)| seen.size())
-        .collect();
-    if stale.len() <= STALE_FILES && stale.iter().sum::<u64>() <= STALE_BYTES {
+    let (gone, stays) = cover.split(unvisited);
+    if !differs && gone.is_empty() {
         return;
     }
-    let (paths, rows): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+    let stays = stays.into_iter().map(|path| (path.clone(), None));
+    let found = found.into_iter().map(|(path, seen)| (path, Some(seen)));
+    let mut rows: Vec<(String, Option<Seen>)> = found.chain(stays).collect();
+    rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let (paths, rows): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
     let scan = Scan {
         paths: Arc::new(paths),
-        rows: rows.into_iter().map(|seen| Ok(Some(seen))).collect(),
+        rows: rows.into_iter().map(Ok).collect(),
         read: 0,
         stale: 0,
     };
-    let _ = store::write(index, &look.root, &scan);
+    let _ = store::write_keeping(index, &look.root, &scan, Some(known));
+}
+
+/// Whether a row differs from what the look found, and how many found files have a row.
+fn compare(known: &Table, found: &[(String, Seen)]) -> (bool, usize) {
+    let (mut differs, mut rowed) = (false, 0);
+    for (path, seen) in found {
+        let Some(at) = known.position(path) else {
+            differs = true;
+            continue;
+        };
+        rowed += 1;
+        differs |= known.seen[at].map_or(seen.quiet, |row| !row.same(seen));
+    }
+    (differs, rowed)
 }
 
 /// What stands for the file at `path`: its content, or its size and time when `read` is false.
