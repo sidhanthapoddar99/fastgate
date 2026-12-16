@@ -161,7 +161,13 @@ Set `max-pass-bytes` under `[retention]` in the project's `fastgate.toml` to ove
 the machine default of 512 MiB per project. A value in `fastgate.local.toml` wins
 over both. The last run across the project's worktrees records the override for
 pruning, even from outside a checkout. Run again after removing an override to
-follow the current machine default. Zero removes all passes at the next applied prune.
+follow the current machine default.
+
+After reporting a result, fastgate checks the project's running byte count. If the
+store exceeds the limit, it removes the oldest passes until at most 90% of the
+limit is in use. The gap leaves room for the next runs. Zero clears the project's
+passes after each run. A busy store waits for another run. Automatic cleanup leaves
+trace history, refusal records, and other projects alone.
 
 On Linux, a run or a gate that built Rust also cleans Cargo's `incremental` folders, at
 most once a day for each build folder: the checkout's own, when it lies in the checkout,

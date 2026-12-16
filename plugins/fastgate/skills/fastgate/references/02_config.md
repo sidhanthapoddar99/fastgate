@@ -497,7 +497,7 @@ max-pass-bytes = 1073741824
 
 Use a whole number of bytes. The global config sets the default (512 MiB per project). The project overrides it and `fastgate.local.toml` wins over both. Check the value and its source with `fastgate config show --effective`.
 
-Run the project after a change. All worktrees share the limit that the last run recorded. `fastgate cache prune` previews what would go and `fastgate cache prune --apply` removes the oldest passes over the limit. Zero removes all stored passes for that project when you apply the prune.
+All worktrees share one store. After reporting its result, a run that leaves the project over its limit removes the oldest passes until at most 90% of the limit is in use. Zero clears the project's passes after each run. A busy store waits for a later run. For manual cleanup, `fastgate cache prune` previews what would go and `fastgate cache prune --apply` applies the limit last recorded by a run or the current machine default.
 
 ## The variables a test sees
 

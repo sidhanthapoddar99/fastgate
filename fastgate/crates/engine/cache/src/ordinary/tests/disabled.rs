@@ -348,3 +348,44 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
     });
     assert!(matches!(v.lookup(&key, 0), Lookup::Miss(_)));
 }
+
+#[test]
+fn a_replacement_counts_only_its_growth_and_a_purge_subtracts_the_receipt() {
+    use crate::maintenance::trim_passes;
+    use fastgate_base::fs::size;
+    let v = Verdict::new();
+    let store = &v.fixture.store;
+    let key = v.key(&v.inputs(&["input"], "same"));
+    let counter = store.folder().join(".passes");
+    let check = || {
+        trim_passes(&v.fixture.home, &v.fixture.project, u64::MAX).unwrap();
+        let actual: u64 = fs::read_dir(store.folder())
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("pass-"))
+            .map(|entry| entry.metadata().unwrap().len())
+            .sum();
+        assert_eq!(size::read(&counter), Some(actual));
+    };
+    check();
+    for origin in ["original", "a longer replacement", "short"] {
+        v.remember(&attempt(store, &v.root, "t", &key), &key, origin)
+            .unwrap();
+        check();
+    }
+    store.remember_failure(&key, "failed");
+    check();
+    store.forget_verdicts("t").unwrap();
+    check();
+    #[cfg(target_os = "linux")]
+    {
+        use crate::maintenance::{Policy, prune};
+        let policy = Policy {
+            max_pass_bytes: 0,
+            max_trace_bytes: u64::MAX,
+        };
+        let pruned = prune(&v.fixture.home, Some(&v.fixture.project), policy, true).unwrap();
+        assert_eq!(pruned[v.fixture.project.as_str()].passes, 1);
+        check();
+    }
+}

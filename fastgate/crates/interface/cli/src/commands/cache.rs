@@ -94,7 +94,7 @@ fn command() -> Command {
         .subcommand(
             Command::new("prune")
                 .about("Preview or apply cache retention")
-                .after_help("Each project uses the max-pass-bytes override recorded at its last run, or the current machine default. See fastgate help config-files.")
+                .after_help("Runs automatically trim stored passes to 90% when over max-pass-bytes. Manual pruning uses the last recorded project override or the current machine default. See fastgate help config-files.")
                 .arg(project("Only prune this project"))
                 .arg(
                     Arg::new("apply")

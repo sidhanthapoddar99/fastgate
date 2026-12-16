@@ -7,6 +7,9 @@ use sha2::{Digest, Sha256};
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod automatic;
+pub use automatic::trim_passes;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(not(target_os = "linux"))]
@@ -27,6 +30,13 @@ pub(crate) const ORDINARY: &str = "ordinary-v2";
 pub struct Policy {
     pub max_pass_bytes: u64,
     pub max_trace_bytes: u64,
+}
+
+fn digest(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 const PASS_LIMIT: &str = "max-pass-bytes";
@@ -101,7 +111,6 @@ pub(crate) enum LockMode {
     Shared,
     Exclusive,
     TryShared,
-    #[cfg(target_os = "linux")]
     TryExclusive,
 }
 

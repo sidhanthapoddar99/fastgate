@@ -39,6 +39,7 @@ pub(super) fn run(
     warnings.retain(|w| !loaded.warnings.contains(w));
     warnings.extend(home.warnings().iter().cloned());
     if ctx.run_worker.is_none() {
+        crate::commands::cache::old_builds::AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
         warnings.extend(crate::commands::cache::record_limit(
             &home, &project, loaded,
         ));

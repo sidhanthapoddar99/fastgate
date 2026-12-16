@@ -43,7 +43,10 @@ impl Results {
     /// the passes of these too, and stores no other either.
     pub fn remember_failure(&self, key: &VerdictKey, id: &str) {
         if let Ok(id) = serde_json::to_vec(id) {
-            let _ = write_ordinary(&self.failure(key), &id);
+            let bytes = super::sealed::seal(&id);
+            let _ = with_ordinary(&self.failure(key), LockMode::Shared, |path| {
+                crate::maintenance::automatic::write(path, &bytes)
+            });
         }
     }
 
