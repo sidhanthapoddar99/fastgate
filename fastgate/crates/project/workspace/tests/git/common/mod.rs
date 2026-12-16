@@ -7,6 +7,17 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+/// The paths changed since the merge base of `reference` and HEAD, from the comparison a
+/// selection runs.
+pub(super) fn changes(
+    repo: &fastgate_workspace::git::Repo,
+    reference: &str,
+    skip_untracked: impl Fn(&str) -> bool,
+) -> fastgate_diag::Result<fastgate_workspace::git::Changed> {
+    repo.changed_tracked(reference, skip_untracked)
+        .map(|(changed, _)| changed)
+}
+
 /// A child with a cleared environment: only PATH, a HOME of its own and no user or system git
 /// config. Inside a git hook the caller's GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE are set, and a
 /// fixture that inherited them would commit into the caller's repository.

@@ -216,7 +216,7 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
         Some(list_calls + 3),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(46), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(42), "{counts:?}");
     assert!(
         counts["child_processes"].as_u64().unwrap_or(0) >= 10,
         "{counts:?}"
@@ -257,7 +257,7 @@ fn assert_reused_run(reused: &Value) {
         Some(1 + workers),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(13), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(12), "{counts:?}");
     assert_eq!(counts["list_calls"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(counts["case_temp_dirs"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(
@@ -317,6 +317,10 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
     assert!(has_stage(&changed, "change_detection"));
     assert!(has_stage(&changed, "selection"));
     assert_no_nested_stage(&changed, "selection");
+    // Each process that picks opens its checkout once and reads the tracked names from the
+    // comparison's own copy of the index.
+    let counts = &changed["counts"];
+    assert_eq!(counts["git_processes"].as_u64(), Some(44), "{counts}");
 
     // A run its stored passes answer in part sizes one queue request, for what they left.
     fs::write(

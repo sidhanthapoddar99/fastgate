@@ -1,7 +1,7 @@
 //! The git variables a calling process passes down: a hook's own index, a variable that names
 //! another checkout, and config given through the environment.
 
-use crate::git::common::{CHILD, hook_index, in_child, none, repo, write};
+use crate::git::common::{CHILD, changes, hook_index, in_child, none, repo, write};
 use fastgate_workspace::git::Repo;
 use std::ffi::OsStr;
 use std::fs;
@@ -13,7 +13,7 @@ fn a_hooks_own_index_is_read_when_it_belongs_to_this_checkout() {
         "git::environment::a_hooks_own_index_is_read_when_it_belongs_to_this_checkout";
     if std::env::var_os(CHILD).is_some() {
         let dir = Path::new(&std::env::var_os("FG_TEST_REPO").unwrap()).to_path_buf();
-        let changed = Repo::open(&dir).unwrap().changed("main", none).unwrap();
+        let changed = changes(&Repo::open(&dir).unwrap(), "main", none).unwrap();
         assert_eq!(changed.paths, ["README.md", "api/generated.py"]);
         return;
     }
@@ -29,7 +29,7 @@ fn a_hooks_own_index_is_read_when_it_belongs_to_this_checkout() {
     // Without the hook's index the file is invisible, which is what the test above guards.
     let plain =
         Repo::open_with(tmp.path(), &fastgate_workspace::git::Inherited::default()).unwrap();
-    assert_eq!(plain.changed("main", none).unwrap().paths, ["README.md"]);
+    assert_eq!(changes(&plain, "main", none).unwrap().paths, ["README.md"]);
 }
 
 /// In the child: the repo opens, or fails with FG3006 and exit 3 when the variable is foreign.
@@ -86,7 +86,7 @@ fn config_passed_by_environment_reaches_git() {
     const NAME: &str = "git::environment::config_passed_by_environment_reaches_git";
     if std::env::var_os(CHILD).is_some() {
         let dir = Path::new(&std::env::var_os("FG_TEST_REPO").unwrap()).to_path_buf();
-        let changed = Repo::open(&dir).unwrap().changed("main", none).unwrap();
+        let changed = changes(&Repo::open(&dir).unwrap(), "main", none).unwrap();
         assert_eq!(
             changed.paths,
             ["new.txt"],

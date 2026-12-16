@@ -4,7 +4,7 @@
 pub(super) mod capture;
 mod docs;
 mod exec;
-pub(super) mod project;
+pub(crate) mod project;
 pub(super) mod show;
 mod steer;
 

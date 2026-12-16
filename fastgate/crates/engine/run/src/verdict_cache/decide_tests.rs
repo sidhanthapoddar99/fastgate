@@ -219,6 +219,7 @@ impl Checkout {
                 dir,
                 languages,
                 shadow: false,
+                repo: fastgate_workspace::git::Repo::open(&self.loaded.root).unwrap(),
             },
             reload,
         )

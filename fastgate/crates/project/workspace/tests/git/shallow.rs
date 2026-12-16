@@ -1,7 +1,7 @@
 //! Merge bases in a clone whose history was cut at a depth.
 
 use crate::child_tests;
-use crate::git::common::{commit, git, none, write};
+use crate::git::common::{changes, commit, git, none, write};
 use fastgate_workspace::git::Repo;
 use std::path::Path;
 
@@ -42,7 +42,7 @@ child_tests! {
     fn a_shallow_clone_cut_above_the_merge_base_cannot_know_the_changes() {
         let (_tmp, clone) = shallow_clone(1);
         assert!(shallow(&clone));
-        let d = Repo::open(&clone).unwrap().changed("origin/side", none).unwrap_err();
+        let d = changes(&Repo::open(&clone).unwrap(), "origin/side", none).unwrap_err();
         assert_eq!(d.code.id, "FG3012", "{d}");
         assert_eq!(d.exit_code(), 3, "missing history is could-not-run, not a usage error");
         assert_eq!(d.next_command(), Some("git fetch --unshallow"));
@@ -52,13 +52,13 @@ child_tests! {
     fn a_shallow_clone_that_holds_the_merge_base_selects_from_it() {
         let (_tmp, clone) = shallow_clone(3);
         assert!(shallow(&clone));
-        let changed = Repo::open(&clone).unwrap().changed("origin/side", none).unwrap();
+        let changed = changes(&Repo::open(&clone).unwrap(), "origin/side", none).unwrap();
         assert_eq!(changed.paths, ["a.txt"]);
     }
 
     fn an_unfetched_ref_in_a_shallow_clone_says_the_clone_is_shallow() {
         let (_tmp, clone) = shallow_clone(1);
-        let d = Repo::open(&clone).unwrap().changed("no-such-branch", none).unwrap_err();
+        let d = changes(&Repo::open(&clone).unwrap(), "no-such-branch", none).unwrap_err();
         assert_eq!(d.code.id, "FG3002", "{d}");
         assert!(d.notes.iter().any(|note| note.contains("shallow")), "{d:?}");
     }
@@ -68,8 +68,8 @@ child_tests! {
         git(&clone, &["fetch", "-q", "--unshallow"]);
         assert!(!shallow(&clone));
         let repo = Repo::open(&clone).unwrap();
-        assert_eq!(repo.changed("origin/side", none).unwrap().paths, ["a.txt"]);
-        let d = repo.changed("no-such-branch", none).unwrap_err();
+        assert_eq!(changes(&repo, "origin/side", none).unwrap().paths, ["a.txt"]);
+        let d = changes(&repo, "no-such-branch", none).unwrap_err();
         assert_eq!(d.code.id, "FG3002", "{d}");
         assert!(d.notes.is_empty(), "{d:?}");
     }

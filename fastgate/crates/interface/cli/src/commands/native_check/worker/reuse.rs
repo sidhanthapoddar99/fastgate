@@ -40,6 +40,8 @@ pub(super) struct Ground<'a> {
     began: Option<(i64, i64)>,
     /// The ignore rules that all worktrees share. ty reads them in a linked worktree too.
     exclude: PathBuf,
+    /// The checkout the command opened.
+    repo: Repo,
 }
 
 /// The checks that stored passes answered, and what decides the passes of the others.
@@ -86,6 +88,7 @@ impl<'a> Ground<'a> {
                 began.subsec_nanos().into(),
             )),
             exclude: repo.common_dir().ok()?.join("info/exclude"),
+            repo: repo.clone(),
         };
         for job in jobs.iter().filter(|job| matches!(job.scope, Scope::Full)) {
             ground.add(job, observed);
@@ -162,6 +165,7 @@ impl<'a> Ground<'a> {
             languages: &self.languages,
             shadow: false,
             scoped: &NARROWED,
+            repo: self.repo.clone(),
         };
         let reload = Box::new(|| Some(self.loaded.options.clone()));
         Some(verdict_cache::Run::new(scope, reload)?.with_checks(self.checks.clone()))

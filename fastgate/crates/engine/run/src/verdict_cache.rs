@@ -73,6 +73,8 @@ pub struct Scope<'a> {
     pub languages: &'a Languages<'a>,
     /// Run every target fresh, and record which ones a verified pass would have let the run skip.
     pub shadow: bool,
+    /// The checkout that holds the project root, as the command opened it.
+    pub repo: Repo,
 }
 
 pub struct Run<'a> {
@@ -190,7 +192,7 @@ struct Pending {
 
 impl<'a> Run<'a> {
     pub fn new(run: Scope<'a>, reload: Reload<'a>) -> Option<Self> {
-        let repo = Repo::open(&run.loaded.root).ok()?;
+        let repo = run.repo;
         let store = Results::open_verdict(run.home, run.project).ok()?;
         let keys = run.home.case_keys().ok()?;
         let excluded = run.loaded.project.cache.exclude.iter();
@@ -317,6 +319,9 @@ impl<'a> Run<'a> {
             .collect()
     }
 
+    /// Whether the config files and the project's place in its repository are still those the run
+    /// started from. The checkout is opened again here on purpose: the run's own open is older
+    /// than the decision, and this open is what sees a checkout that moved since.
     fn config_matches(&self) -> bool {
         (self.reload)().is_some_and(|options| {
             config_unchanged(self.loaded, &options)

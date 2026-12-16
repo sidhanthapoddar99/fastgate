@@ -193,7 +193,8 @@ pub(crate) struct Made {
 
 fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Failure> {
     if let Some(reference) = m.get_one::<String>("changed") {
-        return changed(loaded, compiled, reference, rung(m));
+        let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
+        return changed(loaded, compiled, reference, rung(m), &repo);
     }
     Ok(Made {
         plan: for_rung(compiled, full(compiled)?, rung(m))?,
@@ -249,30 +250,26 @@ fn place(root: &Path, input: &str) -> Result<Place, Failure> {
     })
 }
 
-/// The plan for the changes since `reference`.
+/// The plan for the changes since `reference` in `repo`, the checkout that holds the project
+/// root. The tracked names come from the same copy of the index as the changed paths. When they
+/// cannot be read the selection goes on without them, which only widens it.
 pub(crate) fn changed(
     loaded: &Loaded,
     compiled: &Compiled,
     reference: &str,
     rung: Rung,
+    repo: &fastgate_workspace::git::Repo,
 ) -> Result<Made, Failure> {
-    let (repo, changed, tracked) = {
+    let (changed, tracked) = {
         let _span = fastgate_base::trace::span("change_detection");
-        let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
-        let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
-        let tracked = changed
-            .unsure()
-            .is_none()
-            .then(|| repo.tracked().ok())
-            .flatten();
-        (repo, changed, tracked)
+        repo.changed_tracked(reference, |p| compiled.ignores_untracked(p))?
     };
     changed_from(
         loaded,
         compiled,
         reference,
         rung,
-        &repo,
+        repo,
         changed,
         tracked.as_deref(),
     )

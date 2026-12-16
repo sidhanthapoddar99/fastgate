@@ -157,6 +157,7 @@ impl Checkout {
             dir: &dir,
             languages: &languages,
             shadow: false,
+            repo: fastgate_workspace::git::Repo::open(&self.loaded.root).unwrap(),
         };
         let mut run = Run::new(scope, Box::new(move || Some(options.clone()))).unwrap();
         run.checks = Checks::Drawn;

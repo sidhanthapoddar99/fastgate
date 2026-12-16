@@ -374,7 +374,13 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
     picked
 }
 
-pub(crate) fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
+/// The targets the command line names, or those `--changed` selects in `opened`, or every
+/// default target.
+pub(crate) fn pick(
+    loaded: &Loaded,
+    opened: &crate::commands::queue::project::Checkout,
+    m: &ArgMatches,
+) -> Result<Picked, Failure> {
     let names: Vec<String> = m
         .get_many::<String>("targets")
         .map(|v| v.cloned().collect())
@@ -383,10 +389,19 @@ pub(crate) fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
         let _span = fastgate_base::trace::span("selection");
         return named(loaded, &names);
     }
-    choose(loaded, m.get_one::<String>("changed").map(String::as_str))
+    choose(
+        loaded,
+        opened,
+        m.get_one::<String>("changed").map(String::as_str),
+    )
 }
 
-pub(crate) fn choose(loaded: &Loaded, changed: Option<&str>) -> Result<Picked, Failure> {
+/// The targets `changed` selects in `opened`, which is opened only then, or every default target.
+pub(crate) fn choose(
+    loaded: &Loaded,
+    opened: &crate::commands::queue::project::Checkout,
+    changed: Option<&str>,
+) -> Result<Picked, Failure> {
     let compiled = &loaded.compiled;
     if let Some(reference) = changed {
         let made = crate::commands::plan::changed(
@@ -394,6 +409,7 @@ pub(crate) fn choose(loaded: &Loaded, changed: Option<&str>) -> Result<Picked, F
             compiled,
             reference,
             fastgate_workspace::select::Rung::Test,
+            opened.repo()?,
         )?;
         return Ok(from_changed(loaded, made));
     }

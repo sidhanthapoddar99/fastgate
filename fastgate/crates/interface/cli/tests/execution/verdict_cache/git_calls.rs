@@ -1,6 +1,7 @@
 //! A cached run asks Git where the checkout is once in each process that only starts or
-//! coordinates, and in the process that runs a target once more for the verdict cache and once
-//! for each of its two decisions. No process asks for the common folder on its own.
+//! coordinates. The process that runs a target asks once more for each of its two decisions,
+//! whose check that the checkout did not move must read it again; its verdict cache uses the
+//! process's own open. No process asks for the common folder on its own.
 
 use super::*;
 use std::collections::BTreeMap;
@@ -19,7 +20,7 @@ fn calls_by_process(log: &Path) -> BTreeMap<String, Vec<String>> {
 }
 
 /// Checks one run's calls against each process's budget: a process that lists files runs a
-/// target and may open the checkout 4 times; any other process may open it once.
+/// target and may open the checkout 3 times; any other process may open it once.
 fn assert_budgets(run: &str, log: &Path) {
     let by_process = calls_by_process(log);
     assert!(!by_process.is_empty(), "{run}: no git call was logged");
@@ -35,7 +36,7 @@ fn assert_budgets(run: &str, log: &Path) {
             .filter(|call| call.contains(" rev-parse --is-inside-work-tree"))
             .count();
         let leaf = calls.iter().any(|call| call.contains(" ls-files "));
-        let budget = if leaf { 4 } else { 1 };
+        let budget = if leaf { 3 } else { 1 };
         assert!(
             opens <= budget,
             "{run}: process {process} opened the checkout {opens} times, over its {budget}: {calls:#?}"

@@ -369,7 +369,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     crate::frame::worker::receive_known(ctx, fastgate_link::report::SEAL);
     let opened = &Checkout::new(&loaded.root);
     runview::keep_cargo_answers(loaded, || Ok(opened.repo()?.common_dir()?));
-    let mut picked = runview::pick(loaded, m)?;
+    let mut picked = runview::pick(loaded, opened, m)?;
     let filter = filter_of(m);
     if filter.is_some() {
         // An explicit case can live outside the default affected crate or test executable.
@@ -597,6 +597,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 invocation_folder: coordinator_dir.as_ref().unwrap_or(&run_dir),
                 scratch: &scratch,
                 machine,
+                checkout: opened,
                 job: target_job,
                 fail_fast,
                 commit: commit.as_deref(),
@@ -873,6 +874,8 @@ struct Started<'a> {
     invocation_folder: &'a Folder,
     scratch: &'a fastgate_exec::scratch::Scratch,
     machine: &'a machine::Reserved,
+    /// The project's Git checkout, opened once for the whole command.
+    checkout: &'a Checkout,
     job: Option<&'a crate::frame::TargetJob>,
     fail_fast: bool,
     commit: Option<&'a str>,
@@ -986,6 +989,7 @@ fn targets(
     };
     let decisions = |look: bool| {
         let args = look.then_some(run.args)?;
+        let repo = run.checkout.repo().ok()?.clone();
         let scope = fastgate_run::verdict_cache::Scope {
             loaded: &planned,
             scoped: &scoped,
@@ -995,6 +999,7 @@ fn targets(
             dir: run.run_dir,
             languages: &languages,
             shadow: reuse::shadow(args),
+            repo,
         };
         fastgate_run::verdict_cache::Run::new(
             scope,

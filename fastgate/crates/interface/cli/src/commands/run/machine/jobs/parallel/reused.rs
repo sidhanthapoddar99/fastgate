@@ -91,22 +91,25 @@ impl Work<'_> {
             fastgate_lang_rust::builds::group::loaded_for_run(self.loaded, self.selection);
         let scopes = &self.picked.rust_scopes;
         let scoped = fastgate_lang_rust::cargo::scoped_runs(&planned.config.runs, scopes);
-        let scope = verdict_cache::Scope {
-            loaded: &planned,
-            scoped: &scoped,
-            home,
-            project: self.project,
-            run_id: self.run_id,
-            dir,
-            languages: &languages,
-            shadow,
-        };
         let reload = Box::new(move || {
             crate::commands::load_args::load_options(args)
                 .ok()
                 .map(|(options, _)| options)
         });
-        let verdicts = verdict_cache::Run::new(scope, reload);
+        let verdicts = self.checkout.repo().ok().and_then(|repo| {
+            let scope = verdict_cache::Scope {
+                loaded: &planned,
+                scoped: &scoped,
+                home,
+                project: self.project,
+                run_id: self.run_id,
+                dir,
+                languages: &languages,
+                shadow,
+                repo: repo.clone(),
+            };
+            verdict_cache::Run::new(scope, reload)
+        });
         decide(verdicts, &planned.config, &languages)
     }
 }

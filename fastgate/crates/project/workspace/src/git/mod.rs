@@ -187,17 +187,6 @@ impl Repo {
         Ok(line(&resolved.stdout))
     }
 
-    /// Every path changed since the merge base of `reference` and HEAD: in the index, in the working
-    /// tree with both ends of a rename, and untracked files that are not ignored. `skip_untracked` gets each
-    /// untracked path under the project root, relative to it, and leaves out those it accepts.
-    pub fn changed(
-        &self,
-        reference: &str,
-        skip_untracked: impl Fn(&str) -> bool,
-    ) -> fastgate_diag::Result<Changed> {
-        Ok(self.compare(reference, skip_untracked)?.changed)
-    }
-
     /// The current index, working tree and untracked paths compared with one exact commit.
     pub fn changed_since(
         &self,
@@ -209,7 +198,28 @@ impl Repo {
             .changed)
     }
 
-    /// Select changes and capture the native checker inventory in the same Git comparison.
+    /// Every path changed since the merge base of `reference` and HEAD: in the index, in the
+    /// working tree with both ends of a rename, and untracked files that are not ignored.
+    /// `skip_untracked` gets each untracked path under the project root, relative to it, and leaves
+    /// out those it accepts. With it come the tracked names under the project root, read from the
+    /// same copy of the index, or `None` when a name is not UTF-8, so a caller that only narrows
+    /// its work with them goes on without them.
+    pub fn changed_tracked(
+        &self,
+        reference: &str,
+        skip_untracked: impl Fn(&str) -> bool,
+    ) -> fastgate_diag::Result<(Changed, Option<Vec<String>>)> {
+        let Compared {
+            changed,
+            tracked_records,
+            ..
+        } = self.compare(reference, skip_untracked)?;
+        let tracked = diff::tracked_paths(&tracked_records).ok();
+        Ok((changed, tracked.map(|names| self.below_root(names))))
+    }
+
+    /// As [`Repo::changed_tracked`], with the untracked names too. Every name must be read, so
+    /// one that is not UTF-8 is an error.
     pub fn changed_inventory(
         &self,
         reference: &str,
@@ -221,22 +231,24 @@ impl Repo {
             untracked,
         } = self.compare(reference, skip_untracked)?;
         let tracked = diff::tracked_paths(&tracked_records)?;
-        let relative = |names: Vec<String>| {
-            let mut paths: Vec<_> = names
-                .into_iter()
-                .filter_map(|name| self.relative(&name).map(str::to_owned))
-                .collect();
-            paths.sort();
-            paths.dedup();
-            paths
-        };
         Ok((
             changed,
             Inventory {
-                tracked: relative(tracked),
-                untracked: relative(untracked),
+                tracked: self.below_root(tracked),
+                untracked: self.below_root(untracked),
             },
         ))
+    }
+
+    /// The names under the project root, relative to it, sorted and each once.
+    fn below_root(&self, names: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> {
+        let mut paths: Vec<String> = names
+            .into_iter()
+            .filter_map(|name| self.relative(name.as_ref()).map(str::to_owned))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
     }
 
     fn compare(
@@ -347,13 +359,7 @@ impl Repo {
     /// Every file git tracks under the project root, relative to it, sorted.
     pub fn tracked(&self) -> fastgate_diag::Result<Vec<String>> {
         let all = nul_paths(&self.git(&["ls-files", "-z"], &[])?.stdout)?;
-        let mut paths: Vec<String> = all
-            .iter()
-            .filter_map(|p| self.relative(p).map(String::from))
-            .collect();
-        paths.sort();
-        paths.dedup();
-        Ok(paths)
+        Ok(self.below_root(all))
     }
 
     /// The canonical Git directory shared by linked worktrees. The path the opening call printed

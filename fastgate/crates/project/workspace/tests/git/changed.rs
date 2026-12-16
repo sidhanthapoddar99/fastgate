@@ -3,7 +3,7 @@
 use crate::child_tests;
 #[cfg(unix)]
 use crate::git::common::isolated;
-use crate::git::common::{commit, git, hook_index, none, repo, write};
+use crate::git::common::{changes, commit, git, hook_index, none, repo, write};
 use fastgate_workspace::git::{Changed, Repo};
 use std::fs;
 use std::path::Path;
@@ -27,7 +27,7 @@ fn a_fixture_child_inherits_nothing_from_the_caller() {
 
 /// What changed in the checkout at `dir` since it left `main`.
 fn changed(dir: &Path) -> Changed {
-    Repo::open(dir).unwrap().changed("main", none).unwrap()
+    changes(&Repo::open(dir).unwrap(), "main", none).unwrap()
 }
 
 child_tests! {
@@ -75,9 +75,8 @@ child_tests! {
         write(dir, "debug.log", "x\n");
         write(dir, "Binary/setup.exe", "x\n");
         write(dir, "keep.txt", "x\n");
-        let changed = Repo::open(dir)
-            .unwrap()
-            .changed("main", |p| p.starts_with("Binary/"))
+        let changed = changes(&Repo::open(dir)
+            .unwrap(), "main", |p| p.starts_with("Binary/"))
             .unwrap();
         assert_eq!(changed.paths, [".gitignore", "keep.txt"]);
         assert_eq!(changed.skipped_untracked, 1);
@@ -92,7 +91,7 @@ child_tests! {
         write(dir, "sub/other.txt", "x\n");
         let r = Repo::open(&dir.join("sub/proj")).unwrap();
         assert_eq!(r.prefix, "sub/proj/");
-        let changed = r.changed("main", |p| p == "fresh.txt").unwrap();
+        let changed = changes(&r, "main", |p| p == "fresh.txt").unwrap();
         assert_eq!(changed.paths, ["in.txt"]);
         assert_eq!(changed.outside, ["sub/other.txt", "top.txt"]);
         assert_eq!(r.tracked().unwrap(), ["in.txt"]);
@@ -126,7 +125,7 @@ child_tests! {
         let tmp = repo(&["a.txt"]);
         let r = Repo::open(tmp.path()).unwrap();
         for bad in ["no-such-branch", "--output=/tmp/x"] {
-            let d = r.changed(bad, none).unwrap_err();
+            let d = changes(&r, bad, none).unwrap_err();
             assert_eq!(d.code.id, "FG3002", "{bad}: {d}");
             assert_eq!(d.exit_code(), 2);
         }
@@ -137,7 +136,7 @@ child_tests! {
         let dir = tmp.path();
         git(dir, &["checkout", "-q", "--orphan", "island"]);
         commit(dir);
-        let d = Repo::open(dir).unwrap().changed("main", none).unwrap_err();
+        let d = changes(&Repo::open(dir).unwrap(), "main", none).unwrap_err();
         assert_eq!(d.code.id, "FG3003");
         assert_eq!(d.exit_code(), 2);
     }
@@ -201,7 +200,7 @@ child_tests! {
         file.set_modified(later).unwrap();
         drop(file);
         let before = fs::read(d.join(".git/index")).unwrap();
-        let changed = Repo::open(d).unwrap().changed("main", none).unwrap();
+        let changed = changes(&Repo::open(d).unwrap(), "main", none).unwrap();
         assert!(changed.paths.is_empty(), "{changed:?}");
         assert!(fs::read(d.join(".git/index")).unwrap() == before, "the index was written");
     }
@@ -224,7 +223,7 @@ child_tests! {
         // than the file, so git would trust the equal stat data and miss the edit. This sets up
         // that condition; it waits for nothing.
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        let changed = Repo::open(d).unwrap().changed("main", none).unwrap();
+        let changed = changes(&Repo::open(d).unwrap(), "main", none).unwrap();
         assert_eq!(changed.paths, ["a.txt"]);
     }
 
@@ -238,7 +237,7 @@ child_tests! {
         let second = git(d, &["rev-parse", "HEAD"]);
         git(d, &["update-index", "--cacheinfo", &format!("160000,{second},sub")]);
         git(d, &["config", "diff.ignoreSubmodules", "all"]);
-        let changed = Repo::open(d).unwrap().changed("main", none).unwrap();
+        let changed = changes(&Repo::open(d).unwrap(), "main", none).unwrap();
         assert_eq!(changed.paths, ["sub"]);
     }
 
@@ -252,7 +251,7 @@ child_tests! {
             ..Default::default()
         };
         let hook = Repo::open_with(d, &inherited(".git/next-index-1.lock")).unwrap();
-        let changed = hook.changed("main", none).unwrap();
+        let changed = changes(&hook, "main", none).unwrap();
         assert_eq!(changed.paths, ["README.md", "api/generated.py"]);
         // The value a plain `git commit` gives its hooks.
         let plain = Repo::open_with(d, &inherited(".git/index")).unwrap();
@@ -278,7 +277,52 @@ child_tests! {
     }
 }
 
+// Only Unix file names may hold bytes that are not UTF-8.
+#[cfg(unix)]
 child_tests! {
+    /// A tracked name that is not UTF-8 leaves the changes readable and the tracked names unknown,
+    /// so a selection widens instead of stopping.
+    fn a_tracked_name_that_is_not_utf8_leaves_the_changes_and_no_names() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = repo(&["a.txt"]);
+        let dir = tmp.path();
+        let odd = std::ffi::OsStr::from_bytes(b"odd-\xff.txt");
+        git(dir, &["checkout", "-q", "main"]);
+        fs::write(dir.join(odd), "x\n").unwrap();
+        commit(dir);
+        git(dir, &["checkout", "-q", "work"]);
+        git(dir, &["merge", "-q", "--ff-only", "main"]);
+        write(dir, "a.txt", "two\n");
+        let (changed, tracked) = Repo::open(dir).unwrap().changed_tracked("main", none).unwrap();
+        assert_eq!(changed.paths, ["a.txt"]);
+        assert_eq!(tracked, None);
+    }
+}
+
+child_tests! {
+    /// The selection takes its tracked names from the comparison's copy of the index, in place of
+    /// a second `git ls-files`, so the two lists must hold the same names. A sparse checkout that
+    /// hides entries is refused before any name is used.
+    fn the_comparison_lists_the_tracked_names_git_lists() {
+        let tmp = repo(&["a/x.txt", "b/y.txt", "top.txt", "sub/proj/in.txt"]);
+        let dir = tmp.path();
+        write(dir, "sub/proj/new.txt", "x\n");
+        write(dir, "a/x.txt", "two\n");
+        for root in [dir.to_path_buf(), dir.join("sub/proj")] {
+            let r = Repo::open(&root).unwrap();
+            let (_, tracked) = r.changed_tracked("main", none).unwrap();
+            let (_, inventory) = r.changed_inventory("main", none).unwrap();
+            assert_eq!(tracked.unwrap(), r.tracked().unwrap(), "{}", root.display());
+            assert_eq!(inventory.tracked, r.tracked().unwrap(), "{}", root.display());
+        }
+        git(dir, &["sparse-checkout", "set", "--cone", "a"]);
+        let r = Repo::open(dir).unwrap();
+        // A sparse checkout's skip-worktree entries can hide an edit, so the comparison still
+        // answers but names the hidden entry, and a changed-only run selects every target.
+        let (changed, _) = r.changed_tracked("main", none).unwrap();
+        assert!(changed.hidden.is_some(), "{changed:?}");
+    }
+
     fn a_tracked_file_deleted_but_not_staged_is_not_listed() {
         let tmp = repo(&["a.txt", "gone.txt"]);
         fs::remove_file(tmp.path().join("gone.txt")).unwrap();
