@@ -63,6 +63,8 @@ fn ignore(dir: &Path, line: &str) {
 /// The exit code and report of a run of the target, and whether it reused its pass.
 fn run(sample: &Sample) -> (i32, Value, bool) {
     let mut command = sample.kept_command();
+    // Each module starts with an empty Go cache. A profile can rebuild the standard library.
+    command.env(crate::common::LIGHT_JOBS.0, "1024");
     for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
         command.env_remove(name);
     }
