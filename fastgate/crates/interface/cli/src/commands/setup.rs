@@ -36,12 +36,12 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Pick the theme and the machine-wide settings, one page for each",
             },
             Example {
-                run: "fastgate setup --yes",
-                does: "Keep what is set and take the recommended choice for the rest, without asking",
+                run: "fastgate setup --welcome",
+                does: "Make fastgate's home and open on a welcome page, as the installer does",
             },
             Example {
-                run: "fastgate setup --json",
-                does: "List every choice, its options and what is set now, changing nothing",
+                run: "fastgate setup --yes",
+                does: "Keep what is set and take the recommended choice for the rest, without asking",
             },
         ],
         failing: &[Example {
@@ -69,7 +69,7 @@ fn command() -> Command {
     Command::new("setup")
         .about("Pick the live view's theme and fastgate's machine-wide settings")
         .long_about(
-            "Pick the live view's theme and a few machine-wide settings: the cores kept free, \
+            "Pick the live view's theme and a few machine-wide settings: the cores tests may use, \
              tips after a run, the room for stored passes, and, where the system has them, \
              cleaning old Rust builds and Rust builds in memory. Each choice has its own page: \
              every option says what it means for you, with a sketch of what it does on this \
@@ -79,7 +79,8 @@ fn command() -> Command {
              would write. It writes only `fastgate.toml` and `tui.toml` in fastgate's home, \
              keeps their comments and other keys, and writes a setting only when your pick \
              differs from the file. With no terminal, or when a coding agent runs it, it asks \
-             nothing and changes nothing; an agent gets its next steps.",
+             nothing and changes nothing; an agent gets its next steps. With `--json` it lists \
+             every choice, its options and what is set now, and asks nothing.",
         )
         .arg(
             Arg::new("welcome")

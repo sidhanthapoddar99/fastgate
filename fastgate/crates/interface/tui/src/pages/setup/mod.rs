@@ -16,7 +16,7 @@ use crate::pages::{Copied, Detail, Enter, Fixed, PageModel, Room, Section, Tile}
 use crate::setup::Choice;
 use ability::Ability;
 use fastgate_status::Switch;
-use parts::{Boxed, files, storage};
+use parts::{Boxed, files, languages, storage};
 use ratatui::text::Line;
 
 /// Says everything about the settings, also why they do not load.
@@ -233,6 +233,13 @@ impl PageModel for Setup {
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
         rows::sections(self, cx)
+    }
+
+    fn heading(&self, at: usize) -> Option<&'static str> {
+        match self.place(at)? {
+            Place::Entry(at) => languages::heading(&self.entries[at].key),
+            _ => None,
+        }
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {

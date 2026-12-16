@@ -88,9 +88,10 @@ pub(crate) const NO_TUI_VAR: EnvVar = EnvVar {
     default: None,
 };
 
-const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors, 4 Speed, 5 Disk, 6 Analytics, 7 Improve, 8 \
-Setup, and Remote CI and Slop guard, which are coming soon. Keys: 1 to 8 or Tab to change page, arrows or j and k to select a row, Enter to open it, Esc to go back, / to \
-find, s to sort, p to show one project, t to change the time range, c to copy the command that the \
+const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors, 4 Speed, 5 Disk, 6 Analytics, 7 Improve, \
+Remote CI and Slop guard, which are coming soon, and the settings: 8 In force, 9 Global, Project and \
+Project local. Keys: 1 to 9 or Tab to change page, arrows or j and k to select a row, Enter to open \
+it, Esc to go back, / to find, s to sort, p to show one project, t to change the time range, c to copy the command that the \
 row stands for, r to read everything again, ? to explain the page, q to quit.";
 
 fn command() -> Command {
@@ -99,8 +100,9 @@ fn command() -> Command {
         .about("Open the live view: what runs, what failed and why, what is slow, what the disk takes")
         .long_about(format!(
             "Open the live view, a full-screen view of `fastgate status --machine` that reads it \
-             again about once a second. It only reads: each change is a fastgate command, and \
-             the view shows and copies that command. Only the theme is saved from inside it. A value that could not be read \
+             again about once a second. The settings pages save the \
+             settings you change there, the theme too, in the file each page names. Every other \
+             change is a fastgate command, which the view shows and copies. A value that could not be read \
              shows as unknown, never 0. It needs stdin and stdout to be a terminal; an agent or a \
              script reads `fastgate status --machine --json` instead. Bare `fastgate` opens it \
              too when both are a terminal.\n\n{KEYS}"
