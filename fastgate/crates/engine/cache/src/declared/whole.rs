@@ -115,6 +115,12 @@ impl Whole {
         &self.ignored.unwatched
     }
 
+    /// The ignored files the key counts because the config names them, relative to the checkout's
+    /// top. Git never shows an edit to one.
+    pub fn named_ignored(&self) -> &[String] {
+        self.ignored.named()
+    }
+
     /// Whether the regular file at `path`, an absolute path without links, is part of the key.
     pub(super) fn holds(&self, path: &Path) -> bool {
         let files = &self.kept.files;

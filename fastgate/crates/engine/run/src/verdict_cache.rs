@@ -130,6 +130,8 @@ pub struct Run<'a> {
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
+    /// What the checkout's passes count that Git never lists, read when a fresh run first needs it.
+    records: Option<fastgate_cache::ordinary::learned::Records>,
     #[cfg(test)]
     snapshot_threads: Option<usize>,
 }
@@ -179,6 +181,8 @@ struct Pending {
     watch: boundary::Watch,
     /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
     observed: Vec<InputStamp>,
+    /// The files that a test opened in this run or for an earlier pass.
+    learned: boundary::Recorded,
     attempt: Attempt,
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
@@ -240,6 +244,7 @@ impl<'a> Run<'a> {
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
+            records: None,
             #[cfg(test)]
             snapshot_threads: None,
         })
@@ -384,6 +389,8 @@ impl<'a> Run<'a> {
             }
             if let Some(reason) = self.conclude_watch(target, &mut pending) {
                 skipped.insert(index, Cow::Owned(reason));
+            } else if let Some(reason) = self.recheck_learned(target, &mut pending) {
+                skipped.insert(index, Cow::Owned(reason));
             } else if !retired {
                 skipped.insert(index, Cow::Borrowed("the run did not retire cleanly"));
             } else if let Err(why) = &cap {
@@ -497,7 +504,7 @@ impl<'a> Run<'a> {
     fn publish(
         &mut self,
         target: &TargetReport,
-        pending: Pending,
+        mut pending: Pending,
         after: Snapshot,
     ) -> Result<&'static str, Unkeyable> {
         if proof::built_other_than_keyed(
@@ -592,6 +599,7 @@ impl<'a> Run<'a> {
         };
         if let Some((pass, report)) = pass {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
+            let learned = std::mem::take(&mut pending.learned);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extra_stamps);
             artifacts.extend(pending.observed);
@@ -603,6 +611,7 @@ impl<'a> Run<'a> {
                 artifacts,
             );
             if saved.is_ok() {
+                self.keep_learned(&target.name, learned, &after);
                 return Ok(match self.scoped.contains_key(&target.name) {
                     true => "a verified pass of that part alone was stored",
                     false => "a verified pass was stored",

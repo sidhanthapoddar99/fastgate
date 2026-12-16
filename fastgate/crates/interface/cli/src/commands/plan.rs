@@ -329,12 +329,21 @@ pub(super) fn changed_from(
     let only_go_source = narrow
         && changed.skipped_untracked == 0
         && fastgate_lang_go::changes_only_source(&loaded.config, &changes);
-    let (plan, rust_scopes) = if narrow {
+    let (plan, mut rust_scopes) = if narrow {
         fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, tracked, plan)
             .map_err(Failure)?
     } else {
         (plan, Default::default())
     };
+    let (plan, seen) = with_unseen(
+        loaded,
+        repo,
+        &changes,
+        (rung, limit),
+        plan,
+        &mut rust_scopes,
+    );
+    let only_go_source = only_go_source && seen;
     Ok(Made {
         plan,
         tracked: None,
@@ -346,6 +355,27 @@ pub(super) fn changed_from(
         warnings: changed.hidden.iter().map(Hidden::warning).collect(),
         depth: repo.prefix.matches('/').count(),
     })
+}
+
+/// `plan` with each target that a file Git never lists reaches, and whether there was none. Such a
+/// target runs whole, after narrowing, and no tool's saved answer may stand in for what the change
+/// set does not show.
+fn with_unseen(
+    loaded: &Loaded,
+    repo: &fastgate_workspace::git::Repo,
+    changes: &Changes,
+    (rung, limit): (Rung, Option<&[String]>),
+    plan: Plan,
+    rust_scopes: &mut fastgate_lang_rust::cargo::Scopes,
+) -> (Plan, bool) {
+    let mut unseen = selection::unseen::unseen(loaded, repo, changes);
+    unseen.retain(|(name, _)| limit.is_none_or(|names| names.contains(name)));
+    for (name, _) in &unseen {
+        rust_scopes.remove(name);
+    }
+    let none = unseen.is_empty();
+    let plan = fastgate_workspace::select::with_unseen(&loaded.compiled, plan, rung, unseen);
+    (plan, none)
 }
 
 fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<Outcome, Failure> {

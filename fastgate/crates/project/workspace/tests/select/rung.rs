@@ -2,7 +2,9 @@
 //! follow what the changes selected or reached, as a project can map test targets to check targets.
 
 use crate::selection::common::{M, plan};
-use fastgate_workspace::select::{Outcome, Rung, SelectionKind, Why, for_rung, full};
+use fastgate_workspace::select::{
+    Outcome, Reason, Rung, SelectionKind, Unseen, Why, for_rung, full, with_unseen,
+};
 
 fn model() -> M {
     M::new()
@@ -106,4 +108,50 @@ fn a_check_unit_owns_no_path_and_a_test_target_follows_nothing() {
         .unit("x", Rung::Lint, SelectionKind::Default, &["nope"])
         .faults();
     assert_eq!(unknown[0].code.id, "FG4002");
+}
+
+/// A pass that counts a file Git never lists adds its target to a plan, beside what the changes
+/// selected, and keeps out what Git's changes would keep out: another rung, an opt-in unit and a
+/// name the model does not know.
+#[test]
+fn a_target_whose_pass_counts_an_unseen_file_joins_the_plan_of_its_rung() {
+    let c = model().compile();
+    let moved = |path: &str| Reason {
+        path: Some(path.into()),
+        why: Why::Unseen { by: Unseen::Moved },
+    };
+    let unseen = |names: &[&str]| -> Vec<(String, Reason)> {
+        let picks = names
+            .iter()
+            .map(|name| ((*name).to_owned(), moved("dist/data.json")));
+        picks.collect()
+    };
+    let nothing = for_rung(&c, plan(&c, &[]), Rung::Test).expect("rung plan");
+    assert_eq!(nothing.outcome, Outcome::NothingChanged);
+    let p = with_unseen(
+        &c,
+        nothing,
+        Rung::Test,
+        unseen(&["api", "web-oxlint", "gone"]),
+    );
+    assert_eq!(names(&p), ["api"]);
+    assert_eq!(p.outcome, Outcome::Selected);
+    assert_eq!(p.run[0].reasons, [moved("dist/data.json")]);
+    let web = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Lint).expect("rung plan");
+    let p = with_unseen(
+        &c,
+        web,
+        Rung::Lint,
+        unseen(&["deep-lint", "api-ruff", "web-oxlint"]),
+    );
+    assert_eq!(names(&p), ["api-ruff", "web-oxlint"]);
+    assert_eq!(
+        p.run[1].reasons.len(),
+        2,
+        "its own reason stays: {:?}",
+        p.run[1]
+    );
+    let kept = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Test).expect("rung plan");
+    let same = with_unseen(&c, kept.clone(), Rung::Test, Vec::new());
+    assert_eq!(same, kept);
 }

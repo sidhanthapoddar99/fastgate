@@ -50,8 +50,15 @@ pub(crate) struct Trust {
 
 impl Trust {
     /// Reads the module's files before a run in `cwd` over `packages`. An error means that Go's
-    /// saved results cannot be trusted, so the run must not ask for them.
-    pub(crate) fn start(cache: &Path, cwd: &Path, packages: &[String]) -> Result<Self, String> {
+    /// saved results cannot be trusted, so the run must not ask for them. With `forget`, a file
+    /// that Go keys by its size and time changed in a way it may not see, so every result saved
+    /// before is left alone from now on.
+    pub(crate) fn start(
+        cache: &Path,
+        cwd: &Path,
+        packages: &[String],
+        forget: bool,
+    ) -> Result<Self, String> {
         let root = scope(cwd, packages)?;
         let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
         let folder = cache.join(FOLDER).join(&hex::encode(key)[..16]);
@@ -59,6 +66,9 @@ impl Trust {
         let before = Files::read(&root)?;
         let state = before.digest();
         settle_left(&folder, &state)?;
+        if forget {
+            mark(&folder)?;
+        }
         let (open, lock) = open(&folder, &state)?;
         let mark = read(&folder.join(MARK))?;
         Ok(Self {
