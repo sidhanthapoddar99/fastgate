@@ -251,3 +251,53 @@ fn a_listed_folder_link_outside_the_boundary_cannot_keep_a_pass() {
         assert!(why.contains("web/linked"), "{report}");
     }
 }
+
+#[test]
+fn committed_converted_declarations_reuse_until_the_loaded_bytes_change() {
+    use crate::common::git;
+    for filter in ["text eol=crlf", "filter=declaration"] {
+        let sample = project("web/input");
+        let root = sample.dir.path();
+        if filter.starts_with("filter") {
+            git(
+                root,
+                &[
+                    "config",
+                    "filter.declaration.smudge",
+                    "sed 's/# checked/# local/'",
+                ],
+            );
+            git(
+                root,
+                &[
+                    "config",
+                    "filter.declaration.clean",
+                    "sed 's/# local/# checked/'",
+                ],
+            );
+        }
+        sample.write(".gitattributes", &format!("fastgate.toml {filter}\n"));
+        let path = root.join("fastgate.toml");
+        let content = std::fs::read_to_string(&path).unwrap();
+        sample.write("fastgate.toml", &format!("# checked\n{content}"));
+        commit(root, "convert on checkout");
+        std::fs::remove_file(&path).unwrap();
+        git(root, &["checkout", "HEAD", "--", "fastgate.toml"]);
+        let checked = std::fs::read_to_string(&path).unwrap();
+        assert!(checked.contains("\r\n") || checked.contains("# local"));
+        run(&sample, "fresh");
+        run(&sample, "reused");
+        sample.write("fastgate.toml", &format!("{checked}# changed\n"));
+        git(root, &["add", "fastgate.toml"]);
+        for _ in 0..2 {
+            let report = run(&sample, "fresh");
+            assert!(
+                report["targets"][0]["cache"]["why"]
+                    .as_str()
+                    .unwrap()
+                    .contains("commit"),
+                "{report}"
+            );
+        }
+    }
+}

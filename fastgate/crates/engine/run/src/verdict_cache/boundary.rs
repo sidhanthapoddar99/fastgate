@@ -9,7 +9,7 @@ use fastgate_diag::{
     codes::config::{BOUNDARY_READ, UNWATCHED_FOLDER},
 };
 use fastgate_workspace::{config::Loaded, git::Repo};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -29,12 +29,20 @@ impl Contracts {
             })
             .collect::<Vec<_>>();
         let ids = repo.committed_blobs(&names).map_err(Unkeyable)?;
-        let matches = |(name, id): (String, String)| {
-            let file = loaded.root.join(&name);
-            let bytes = loaded.loaded_bytes(&file)?;
-            fastgate_cache::input::matches_blob(bytes, &id).then_some(name)
-        };
-        Ok(ids.into_iter().filter_map(matches).collect())
+        let mut verified = BTreeSet::new();
+        let mut filtered = BTreeMap::new();
+        for (name, id) in ids {
+            let Some(bytes) = loaded.loaded_bytes(&loaded.root.join(&name)) else {
+                continue;
+            };
+            if fastgate_cache::input::matches_blob(bytes, &id) {
+                verified.insert(name);
+            } else {
+                filtered.insert(name, (id, bytes));
+            }
+        }
+        verified.extend(repo.converted_declarations(&filtered).map_err(Unkeyable)?);
+        Ok(verified)
     }
 
     pub(super) fn check(

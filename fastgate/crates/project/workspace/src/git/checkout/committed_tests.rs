@@ -58,3 +58,41 @@ fn committed_file_never_returns_a_link_blob() {
     let repo = Repo::open_with(dir.path(), &Inherited::default()).unwrap();
     assert!(repo.committed_blobs(&["link".into()]).unwrap().is_empty());
 }
+
+#[test]
+fn committed_layers_share_checkout_conversion_with_a_project_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("app root");
+    fs::create_dir_all(&project).unwrap();
+    git(dir.path(), &["init", "-q"]);
+    git(dir.path(), &["config", "core.autocrlf", "true"]);
+    let names = ["fastgate.toml".to_owned(), "extra layer.toml".to_owned()];
+    for name in &names {
+        fs::write(project.join(name), format!("# {name}\n")).unwrap();
+    }
+    git(&project, &["add", "."]);
+    git(&project, &["commit", "-qm", "initial"]);
+    let repo = Repo::open_with(&project, &Inherited::default()).unwrap();
+    let ids = repo.committed_blobs(&names).unwrap();
+    let mut layers = std::collections::BTreeMap::from([
+        (
+            names[0].clone(),
+            (ids[&names[0]].clone(), b"# fastgate.toml\r\n".as_slice()),
+        ),
+        (
+            names[1].clone(),
+            (ids[&names[1]].clone(), b"# extra layer.toml\r\n".as_slice()),
+        ),
+    ]);
+    assert_eq!(
+        repo.converted_declarations(&layers).unwrap(),
+        names.clone().into()
+    );
+    fs::write(project.join(&names[0]), b"# edited\r\n").unwrap();
+    git(&project, &["add", "."]);
+    layers.get_mut(&names[0]).unwrap().1 = b"# edited\r\n";
+    assert_eq!(
+        repo.converted_declarations(&layers).unwrap(),
+        [names[1].clone()].into()
+    );
+}
