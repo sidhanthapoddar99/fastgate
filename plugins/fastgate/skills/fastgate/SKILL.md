@@ -67,7 +67,7 @@ Stop and ask the user before:
 - installing or upgrading fastgate or its skill, because a program installed for the account is the user's to choose;
 - `FASTGATE_GUARD=off` outside CI, because it removes the memory guard;
 - `fastgate queue cancel` on a run you did not start, because the queue holds every project's runs on the machine;
-- `fastgate report send`, because it posts a public issue that cannot be taken back.
+- `fastgate report send`, because it posts a public issue that cannot be taken back. A user who asked you to report it has already said yes (`references/11_report.md`).
 
 ## Hard limits
 

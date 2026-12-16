@@ -23,6 +23,12 @@ pub(super) fn transient_command(claim: &SliceClaim, deadline: Instant) -> Comman
         &[
             ["Description", "s", &description],
             ["MemorySwapMax", "t", "0"],
+            // A slice asks for I/O accounting itself, so the manager keeps the `io` controller on
+            // for it until the slice stops. Otherwise it turns `io` off when the last scope that
+            // asked for it ends, which deletes the slice's `io.stat` before its writes are read
+            // and makes a new one, with a new counter, when the next scope starts. A manager that
+            // does not delegate `io` accepts the setting and counts nothing.
+            ["IOAccounting", "b", "true"],
         ],
     );
     cmd
