@@ -362,9 +362,7 @@ fn keys_and_each_build(
     run: &mut Run<'_>,
     asked: &[(String, BTreeMap<String, String>)],
 ) -> ([Option<Bytes>; 4], EachBuild) {
-    let listing = run
-        .moment(asked)
-        .expect("a look at the checkout");
+    let listing = run.moment(asked).expect("a look at the checkout");
     let jobs = run.prepare_jobs(asked);
     let before = run.take(&jobs, &listing).remove(0).expect("a snapshot");
     let (job, loaded) = (&jobs[0], run.loaded);
@@ -583,7 +581,11 @@ fn a_config_change_during_the_run_stores_no_target() {
 
 #[test]
 fn parallel_decision_matches_single_thread_results_and_notes() {
-    let checkout = Checkout::with_sources(names("t", 12), |_| "shared.txt", |name| format!("{name}/**"));
+    let checkout = Checkout::with_sources(
+        names("t", 12),
+        |_| "shared.txt",
+        |name| format!("{name}/**"),
+    );
     // Prime targets 0..8; leave 8..12 unprimed (misses).
     checkout.prime(&checkout.names[..8]);
     // Edit 6 and 7 so they produce miss notes with change diffs, while 0..6 hit.

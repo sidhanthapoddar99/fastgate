@@ -142,7 +142,9 @@ fn run_in(
 }
 
 fn one_target(script: &str) -> String {
-    format!("[target.one]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', '{script}']\n")
+    format!(
+        "[target.one]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', '{script}']\n"
+    )
 }
 
 fn says(target: &TargetReport, words: &str) -> bool {

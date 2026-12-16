@@ -494,7 +494,8 @@ mod tests {
 
     #[test]
     fn each_runner_and_everything_around_a_target_has_its_own_action() {
-        let command = "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\n";
+        let command =
+            "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\n";
         let step = |body: &str| {
             format!(
                 "{command}needs = [\"s\"]\n[step.s]\ncommand = [\"make\"]\ninputs = [\"a\"]\n{body}"
