@@ -160,6 +160,11 @@
       "description": "Project-relative globs that override the built-in and configured ignore lists.",
       "default": []
     },
+    "boundaries": {
+      "$ref": "#/$defs/BoundariesSection",
+      "description": "Settings every boundary inherits, such as `docs`. It names no paths.",
+      "default": {}
+    },
     "boundary": {
       "type": "object",
       "additionalProperties": {
@@ -959,382 +964,922 @@
       },
       "description": "`[go]`: Go language settings and `[go.test]` test settings."
     },
+    "BoundariesSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "docs": {
+          "description": "Whether documentation counts as an input of every boundary: `exclude`, the default, leaves\nMarkdown, `docs/` folders, README, LICENSE and CHANGELOG out; `include` counts them like\nany other file. A boundary's own `docs` wins.",
+          "$ref": "#/$defs/Docs"
+        }
+      },
+      "description": "`[boundaries]`: settings every boundary inherits. It names no paths; each `[boundary.<name>]`\ndoes, and a setting there wins over the same setting here."
+    },
+    "Docs": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "exclude",
+          "description": "Leave documentation out: an edit to it selects no test and keeps every pass. An `include`\nor a target's `reads` still counts the doc it names."
+        },
+        {
+          "type": "string",
+          "const": "include",
+          "description": "Count documentation like any other file of the boundary."
+        }
+      ],
+      "description": "Whether documentation counts as an input of a boundary."
+    },
     "BoundaryDef": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Project-relative globs for the paths of this boundary.",
-          "minItems": 1
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Project-relative globs for the paths of this boundary.",
+              "minItems": 1
+            },
+            {
+              "const": "fastgate.file"
+            }
+          ],
+          "description": "Project-relative globs for the paths of this boundary."
         },
         "uses": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Other boundaries that supply inputs to this one, transitively.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Other boundaries that supply inputs to this one, transitively.",
           "default": []
         },
         "ignore": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Project-relative globs ignored in this boundary.",
+              "default": []
+            },
+            {
+              "const": "fastgate.file"
+            }
+          ],
           "description": "Project-relative globs ignored in this boundary.",
           "default": []
         },
         "include": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Globs that override the ignored paths in this boundary.",
+              "default": []
+            },
+            {
+              "const": "fastgate.file"
+            }
+          ],
           "description": "Globs that override the ignored paths in this boundary.",
           "default": []
         },
+        "docs": {
+          "anyOf": [
+            {
+              "description": "Whether documentation counts as an input of this boundary: `exclude` or\n`include`. Without it, the boundary takes `[boundaries] docs`, else `exclude`.",
+              "$ref": "#/$defs/Docs"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "Whether documentation counts as an input of this boundary: `exclude` or\n`include`. Without it, the boundary takes `[boundaries] docs`, else `exclude`."
+        },
         "runner": {
-          "description": "Runner to use when the target sets none.",
-          "$ref": "#/$defs/Runner"
+          "anyOf": [
+            {
+              "description": "Runner to use when the target sets none.",
+              "$ref": "#/$defs/Runner"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "Runner to use when the target sets none."
         },
         "test-paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Default runner paths for targets that accept a `paths` setting.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Default runner paths for targets that accept a `paths` setting.",
           "default": []
         },
         "cache-inputs": {
-          "$ref": "#/$defs/CacheInputs",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CacheInputs",
+              "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` always runs the target.",
+              "default": "auto"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` always runs the target.",
           "default": "auto"
         },
         "path-independent": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
         },
         "container-images": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The images that this target's containers start from, such as `postgres:17`, by the names that\nDocker or Podman knows them by. Naming them promises that the containers keep nothing that\nchanges a result, so the target can reuse a pass until an image has another ID. Without\nit, a target whose command or script starts containers always runs.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "The images that this target's containers start from, such as `postgres:17`, by the names that\nDocker or Podman knows them by. Naming them promises that the containers keep nothing that\nchanges a result, so the target can reuse a pass until an image has another ID. Without\nit, a target whose command or script starts containers always runs.",
           "default": []
         },
         "git-ignore": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
         },
         "include-ignored": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Additional checkout-relative folders or globs to read even if Git ignores them.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Additional checkout-relative folders or globs to read even if Git ignores them.",
           "default": []
         },
         "rung": {
-          "$ref": "#/$defs/Rung",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rung",
+              "description": "The gate rung this target belongs to.",
+              "default": "test"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "The gate rung this target belongs to.",
           "default": "test"
         },
         "root": {
-          "type": "string",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For a tool runner: the working folder relative to the project root."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a tool runner: the working folder relative to the project root."
         },
         "launcher": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "For a tool runner, Vitest, Jest and Bun: wrapper words before fastgate appends the tool.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a tool runner, Vitest, Jest and Bun: wrapper words before fastgate appends the tool.",
           "default": []
         },
         "executable": {
-          "type": "string",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For a tool runner: path to the tool binary. For pytest: the Python to run it with. For\nVitest, Jest, Bun and Unity: the tool or the Editor, when the one fastgate finds is wrong."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a tool runner: path to the tool binary. For pytest: the Python to run it with. For\nVitest, Jest, Bun and Unity: the tool or the Editor, when the one fastgate finds is wrong."
         },
         "version": {
-          "type": "string",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For a tool runner: the exact version the project accepts."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a tool runner: the exact version the project accepts."
         },
         "project-file": {
-          "type": "string",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For tsc: the TypeScript project file, relative to the tool's working folder. For .NET: the\nsolution or project to test, relative to the project root."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For tsc: the TypeScript project file, relative to the tool's working folder. For .NET: the\nsolution or project to test, relative to the project root."
         },
         "args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Extra options for tools that report per-file coverage, and for pytest, Vitest, Jest, Bun,\n`dotnet test` and CTest.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Extra options for tools that report per-file coverage, and for pytest, Vitest, Jest, Bun,\n`dotnet test` and CTest.",
           "default": []
         },
         "follows": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "For a check rung: test targets, groups or check units whose selection selects this unit.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a check rung: test targets, groups or check units whose selection selects this unit.",
           "default": []
         },
         "cwd": {
-          "type": "string",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Working directory for this target. Defaults to the project root."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Working directory for this target. Defaults to the project root."
         },
         "parts": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order.",
-          "minItems": 1
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order.",
+              "minItems": 1
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order."
         },
         "command": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "For `runner = \"command\"`: the program and its arguments, run from the project root.\nSupply this or `per-file`.",
-          "minItems": 1,
-          "prefixItems": [
+          "anyOf": [
             {
-              "type": "string",
-              "minLength": 1
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "For `runner = \"command\"`: the program and its arguments, run from the project root.\nSupply this or `per-file`.",
+              "minItems": 1,
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                }
+              ]
+            },
+            {
+              "const": "fastgate.settings"
             }
-          ]
+          ],
+          "description": "For `runner = \"command\"`: the program and its arguments, run from the project root.\nSupply this or `per-file`."
         },
         "per-file": {
-          "description": "For `runner = \"command\"`: launch one command per tracked file matched by the globs.",
-          "$ref": "#/$defs/PerFileDef"
+          "anyOf": [
+            {
+              "description": "For `runner = \"command\"`: launch one command per tracked file matched by the globs.",
+              "$ref": "#/$defs/PerFileDef"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "For `runner = \"command\"`: launch one command per tracked file matched by the globs."
         },
         "junit": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "For `runner = \"command\"`: the command writes a JUnit XML report, for one result per test\ncase. fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and\nin place of `{junit}` in the command's arguments. A per-file command gets a fresh\nreport for each file. Without it, the exit status decides whether the launch passed."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For `runner = \"command\"`: the command writes a JUnit XML report, for one result per test\ncase. fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and\nin place of `{junit}` in the command's arguments. A per-file command gets a fresh\nreport for each file. Without it, the exit status decides whether the launch passed."
         },
         "manifest": {
-          "type": "string",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For a Rust runner: the `Cargo.toml` of the workspace or package to test, relative to\nthe project root. Defaults to `Cargo.toml`."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a Rust runner: the `Cargo.toml` of the workspace or package to test, relative to\nthe project root. Defaults to `Cargo.toml`."
         },
         "packages": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "For Rust: packages as `cargo -p` takes them, or Cargo's default. For Go: package\npatterns as `go test` takes them, or `./...` when empty.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For Rust: packages as `cargo -p` takes them, or Cargo's default. For Go: package\npatterns as `go test` takes them, or `./...` when empty.",
           "default": []
         },
         "trimpath": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "For Go: trim source paths to share builds across worktrees. Defaults to true.\nA trimpath flag in GOFLAGS takes precedence."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For Go: trim source paths to share builds across worktrees. Defaults to true.\nA trimpath flag in GOFLAGS takes precedence."
         },
         "features": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "For a Rust runner: Cargo features to turn on.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a Rust runner: Cargo features to turn on.",
           "default": []
         },
         "filter": {
-          "type": "string",
-          "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default.",
-          "minLength": 1
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default.",
+              "minLength": 1
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default."
         },
         "run-ignored": {
-          "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
-          "$ref": "#/$defs/RunIgnored"
+          "anyOf": [
+            {
+              "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
+              "$ref": "#/$defs/RunIgnored"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "For a Rust runner: whether cases marked `#[ignore]` run."
         },
         "data-readers": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "string",
-              "minLength": 1
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "description": "For a Rust target: which other packages read a data file of a package, each glob with its\nreaders. A reader is a package, as `\"api\"`, or one integration test of it, as\n`\"api --test fixtures\"`. Set, even empty, it promises that every other file in a package is\nread by that package and the packages built from it alone, so a run over a change that\nholds such files leaves the others out. Without it, such a change runs every package."
+            },
+            {
+              "const": "fastgate.settings"
             }
-          },
+          ],
           "description": "For a Rust target: which other packages read a data file of a package, each glob with its\nreaders. A reader is a package, as `\"api\"`, or one integration test of it, as\n`\"api --test fixtures\"`. Set, even empty, it promises that every other file in a package is\nread by that package and the packages built from it alone, so a run over a change that\nholds such files leaves the others out. Without it, such a change runs every package."
         },
         "target-dir": {
-          "type": "string",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For a Rust runner: Cargo's build folder, relative to the project root. Defaults to\nwhat Cargo picks."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a Rust runner: Cargo's build folder, relative to the project root. Defaults to\nwhat Cargo picks."
         },
         "lib": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "For a Rust target: select library tests."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a Rust target: select library tests."
         },
         "bins": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "For a Rust target: select all binary targets."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a Rust target: select all binary targets."
         },
         "tests": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "For a Rust target: select all test targets."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a Rust target: select all test targets."
         },
         "test": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "For a Rust target: select named integration test targets.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a Rust target: select named integration test targets.",
           "default": []
         },
         "doc": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "For a Rust target: select only documentation tests."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a Rust target: select only documentation tests."
         },
         "profile": {
-          "type": "string",
-          "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
-          "minLength": 1
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
+              "minLength": 1
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration."
         },
         "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
+          "anyOf": [
+            {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 1,
+              "description": "For a command target: the exact CPU width to reserve when set.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For a command target: the exact CPU width to reserve when set.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
         },
         "split": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "For pytest: split the test files into groups that run side by side. Defaults to true."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For pytest: split the test files into groups that run side by side. Defaults to true."
         },
         "isolate": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "For Bun: give each test file its own globals. Defaults to true."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For Bun: give each test file its own globals. Defaults to true."
         },
         "source": {
-          "type": "string",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For CMake: the folder of the top `CMakeLists.txt`, relative to the project root. Defaults\nto the project root."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For CMake: the folder of the top `CMakeLists.txt`, relative to the project root. Defaults\nto the project root."
         },
         "preset": {
-          "type": "string",
-          "description": "For CMake: the configure preset to start from.",
-          "minLength": 1
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For CMake: the configure preset to start from.",
+              "minLength": 1
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "For CMake: the configure preset to start from."
         },
         "configure": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "For CMake: extra words for the configure call, such as `-DBUILD_TESTING=ON`.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For CMake: extra words for the configure call, such as `-DBUILD_TESTING=ON`.",
           "default": []
         },
         "share-compiles": {
-          "type": "boolean",
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "For CMake: share compiled C and C++ files between the project's worktrees through\nfastgate's own store. Defaults to true. A compiler launcher of the project's own always\nwins."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For CMake: share compiled C and C++ files between the project's worktrees through\nfastgate's own store. Defaults to true. A compiler launcher of the project's own always\nwins."
         },
         "mode": {
-          "description": "For Unity: the test platform. Defaults to `edit`.",
-          "$ref": "#/$defs/UnityMode"
+          "anyOf": [
+            {
+              "description": "For Unity: the test platform. Defaults to `edit`.",
+              "$ref": "#/$defs/UnityMode"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "For Unity: the test platform. Defaults to `edit`."
         },
         "wrap": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"scripts/common/memory-scope.sh\", \"--\"]`.",
-          "minItems": 1,
-          "prefixItems": [
+          "anyOf": [
             {
-              "type": "string",
-              "minLength": 1
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"scripts/common/memory-scope.sh\", \"--\"]`.",
+              "minItems": 1,
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                }
+              ]
+            },
+            {
+              "const": "fastgate.settings"
             }
-          ]
+          ],
+          "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"scripts/common/memory-scope.sh\", \"--\"]`."
         },
         "case-wrap": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "A command prefix for each built-in Rust test case, such as `[\"fastgate\", \"wrap-db\"]`.",
-          "minItems": 1,
-          "prefixItems": [
+          "anyOf": [
             {
-              "type": "string",
-              "minLength": 1
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "A command prefix for each built-in Rust test case, such as `[\"fastgate\", \"wrap-db\"]`.",
+              "minItems": 1,
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                }
+              ]
+            },
+            {
+              "const": "fastgate.settings"
             }
-          ]
+          ],
+          "description": "A command prefix for each built-in Rust test case, such as `[\"fastgate\", \"wrap-db\"]`."
         },
         "database": {
-          "type": "string",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`."
         },
         "env": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Variables set for every child of this target. In a value, `{root}` becomes the absolute path\nof the checkout that runs. Any other word in braces stays as written.",
+              "default": {}
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Variables set for every child of this target. In a value, `{root}` becomes the absolute path\nof the checkout that runs. Any other word in braces stays as written.",
           "default": {}
         },
         "budget": {
-          "type": "string",
-          "description": "The time budget of one test case. Defaults to `test.budget` in the fast tier; a\nheavy-tier target sets its own. A case over its budget fails.",
-          "minLength": 1,
-          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "The time budget of one test case. Defaults to `test.budget` in the fast tier; a\nheavy-tier target sets its own. A case over its budget fails.",
+              "minLength": 1,
+              "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "The time budget of one test case. Defaults to `test.budget` in the fast tier; a\nheavy-tier target sets its own. A case over its budget fails."
         },
         "timeout": {
-          "type": "string",
-          "description": "The outer time limit of each process the target starts, as a backstop for a runner that\nhangs outside any one case. Past it, the target's processes are stopped and the target has\nnot run. Defaults to `60m`.",
-          "minLength": 1,
-          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "The outer time limit of each process the target starts, as a backstop for a runner that\nhangs outside any one case. Past it, the target's processes are stopped and the target has\nnot run. Defaults to `60m`.",
+              "minLength": 1,
+              "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "The outer time limit of each process the target starts, as a backstop for a runner that\nhangs outside any one case. Past it, the target's processes are stopped and the target has\nnot run. Defaults to `60m`."
         },
         "needs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Steps, by name, that run before this target, once per run.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Steps, by name, that run before this target, once per run.",
           "default": []
         },
         "selection": {
-          "$ref": "#/$defs/Selection",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selection",
+              "description": "Which runs include this target.",
+              "default": "default"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Which runs include this target.",
           "default": "default"
         },
         "tier": {
-          "description": "The tier this target runs in. Defaults to `general.tier`.",
-          "$ref": "#/$defs/Tier"
+          "anyOf": [
+            {
+              "description": "The tier this target runs in. Defaults to `general.tier`.",
+              "$ref": "#/$defs/Tier"
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
+          "description": "The tier this target runs in. Defaults to `general.tier`."
         },
         "reaches": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Targets or groups this target's own changes reach, followed until nothing new is added.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Targets or groups this target's own changes reach, followed until nothing new is added.",
           "default": []
         },
         "reads": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Globs of paths that select this target whatever their owner, even when a rule ignores them.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Globs of paths that select this target whatever their owner, even when a rule ignores them.",
           "default": []
         },
         "rewrites": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Exact project-relative files that the target writes again during its run, from its keyed\ninputs, such as a fixture that a test edits and puts back. Each one is an input, counted by\nits content at the start also where Git ignores it, and an edit to it selects the target.\nA fresh run whose file ends as it started keeps its pass. Only add a file when this target\nis the only writer of the file during its run. Like the boundaries, it must be committed.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Exact project-relative files that the target writes again during its run, from its keyed\ninputs, such as a fixture that a test edits and puts back. Each one is an input, counted by\nits content at the start also where Git ignores it, and an edit to it selects the target.\nA fresh run whose file ends as it started keeps its pass. Only add a file when this target\nis the only writer of the file during its run. Like the boundaries, it must be committed.",
           "default": []
         },
         "covered-by": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Targets that run this one's work too. When one of them is selected, this one is not run.",
+              "default": []
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "Targets that run this one's work too. When one of them is selected, this one is not run.",
           "default": []
         },
         "description": {
-          "type": "string",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "What the target checks."
+            },
+            {
+              "const": "fastgate.settings"
+            }
+          ],
           "description": "What the target checks."
         }
       },

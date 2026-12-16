@@ -117,6 +117,9 @@ Use project-relative globs with `/` separators. A single `*` stays inside one fo
 ignore = ["**/*.scratch"]
 include = ["apps/web/docs/spec.md"]  # This page is a test fixture.
 
+[boundaries]                         # Settings every boundary inherits. No paths here.
+docs = "exclude"
+
 [boundary.shared]
 paths = ["packages/ui/**", "bun.lock"]
 
@@ -163,10 +166,50 @@ An edit under `schema/` reaches both boundaries. Both count it for reuse. An edi
 
 The boundary's `paths` determine ownership. Its `test-paths` supplies the target's runner setting `paths`. Put any other shared runner settings directly on the boundary. Keep runner-specific options on individual targets when members use different tools.
 
+### Settings for every boundary
+
+`[boundaries]` holds the settings every `[boundary.<name>]` inherits. It names no paths: a `paths` key there is an error (FG2047), because paths belong to one named boundary. A boundary's own setting wins over the one in `[boundaries]`.
+
+| Key | Values |
+|---|---|
+| `docs` | `"exclude"` leaves documentation out of the boundary's inputs; `"include"` counts it. Without the key anywhere, docs are excluded. `fastgate init` writes `docs = "exclude"` so a reader sees it. Any other value is an error (FG2013) |
+
+### Long lists in a settings file
+
+A boundary can keep its lists and settings in `.fastgate/boundaries/<name>/settings`, so `fastgate.toml` stays short. The TOML says where each value lives: a list key set to `"fastgate.file"` reads the file's section of the same name, and a setting set to `"fastgate.settings"` reads the file's `[settings]`.
+
+```toml
+[boundary.api]
+paths = "fastgate.file"      # The [paths] section of .fastgate/boundaries/api/settings.
+ignore = "fastgate.file"     # Its [ignore] section.
+docs = "fastgate.settings"   # Its [settings] section.
+```
+
+```
+# Paths count from the project root, where fastgate.toml lives.
+[paths]
+services/api/
+packages/shared/
+
+[ignore]
+services/api/fixtures/big/**
+!services/api/fixtures/big/schema.json
+
+[settings]
+docs = include
+```
+
+- Sections: `[paths]`, `[ignore]` and `[include]` hold one pattern per line; `[settings]` holds `key = value` lines, where the value is a TOML value or a bare word. Each section appears once. Blank lines and lines starting with `#` are skipped. A line that is only `[word]` is a section header.
+- Patterns follow `.gitignore`, except that every pattern counts from the project root, never from the file's folder. A trailing `/` names a folder and everything below it. A pattern with no `/` before its end matches that name at any depth. Any other pattern, with or without a leading `/`, starts at the project root. A pattern that names a folder also covers everything below it. `*` stays inside one name, `**` spans folders, `?` and `[...]` match one character. `!` takes back what the lines before it matched; write every `!` line after the lines it takes back. A `!` line can bring back a file inside a folder an earlier line named, which Git cannot.
+- A pattern Git reads differently from fastgate's glob engine is refused: braces, a backslash escape other than a leading `\#`, and a name that starts with `!`. Fix it as FG2054 says.
+- `"fastgate.file"` fits only `paths`, `ignore` and `include`; `"fastgate.settings"` fits every other key of `[boundary.<name>]`. The wrong word is an error that names the right one. `[boundaries]` has no file, so neither word works there.
+- fastgate does not start (FG2053) when a list or setting is set both in the TOML and in the file, when the file holds a section or setting no key points at, when a key points at a file, section or line that is missing, or when `.fastgate/boundaries/` holds a folder that names no declared boundary or any file besides a boundary's `settings`.
+- The file is config like `fastgate.toml`: its bytes are part of every pass's key, and a boundary's pass is stored only while the file is committed as it is read (`04_reuse.md` § What counts as a change). A boundary's `paths`, `ignore` and `include` in the TOML take `!` entries too, with the same rule: every `!` entry after the plain ones. The root `ignore` and `include` take none, because they join every boundary's lists ahead of them.
+
 ### What counts inside a boundary
 
 - By default fastgate skips dependency folders such as `node_modules`, `vendor`, `.venv` and `Pods`, build outputs such as `target`, `build`, `dist`, `.next`, `cmake-build-*` and .NET `bin` and `obj`, and tool caches, reports, logs and editor files. Rust's `src/bin` stays in scope. Installed dependencies and built programs can still count through package records and build inputs.
-- Markdown, `docs/`, README, LICENSE and CHANGELOG are also skipped. If a test reads one, name it in `include` or the target's `reads` so an edit can select that test.
+- Documentation is skipped while `docs = "exclude"`: Markdown, `docs/` folders, README, LICENSE and CHANGELOG. If a test reads one, name it in `include` or the target's `reads` so an edit can select that test; `exclude` never hides a doc that `include` names. `docs = "include"` counts every doc of the boundary like any other file, and keeps the rest of the built-in list and the boundary's own `ignore`.
 - A boundary adds its filters to the root `ignore` and `include`. An include from either level wins over all ignores for paths the boundary covers. It does not extend ownership. To count another folder, add it to `paths` or use a dependency. Use `reads` for a single target's extra input.
 - Check overlapping boundaries independently. A file ignored by one can still count for the other. Keep include globs narrow so fastgate can skip the rest of an ignored tree.
 - `[general] include` loads other configuration files. It has no effect on input filtering. Review and commit the project declarations before expecting reuse (`04_reuse.md` § What counts as a change).
@@ -466,6 +509,7 @@ Its hints are advice and no fault, such as a project with tests that no target c
 `fastgate init` writes the smallest `fastgate.toml` that runs the project's tests, in the current folder, and the `.fastgate/` folder: `targets/example.toml`, a comment that defines nothing, and a `.gitignore` for `local/`. It starts no project tool and never replaces a file. In a project that has a `fastgate.toml` it adds only what the folder lacks, and exits 2 when nothing is missing. `fastgate init --print` prints the text, names the other files and writes nothing.
 
 - It reads the manifests of Rust, Go, pytest, Vitest, Jest, Bun, CMake and .NET projects.
+- It writes `[boundaries]` with `docs = "exclude"`, so the file says that docs do not count.
 - It writes no rule, no lint or typecheck unit, no budget, no database, no step and no slow suite. Add them yourself.
 - It names what it left out, with the reason, in its output and in the file's comments. It skips manifests below folders named `fixtures`, `__fixtures__`, `testdata`, `test-data`, `vendor` and `third_party` without naming them.
 - A JS package's `test` script becomes a `vitest`, `jest` or `bun` target when it only calls that tool, after at most `eslint`, `oxlint`, `biome`, `prettier` or `tsc --noEmit`. Any other script becomes a `command` target that runs `<manager> run test` and is judged as one case.

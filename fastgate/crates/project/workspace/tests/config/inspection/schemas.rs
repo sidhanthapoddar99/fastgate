@@ -30,6 +30,7 @@ fn the_global_schema_no_longer_offers_the_dropped_sweep_key() {
 
 /// Every key path a schema allows, with `<name>` for any name and `[]` for any element.
 fn schema_keys(v: &serde_json::Value, defs: &serde_json::Value, at: &str, out: &mut Vec<String>) {
+    let v = pointed(v);
     let v = match v.get("$ref").and_then(|r| r.as_str()) {
         Some(r) => &defs[r.trim_start_matches("#/$defs/")],
         None => v,
@@ -50,6 +51,20 @@ fn schema_keys(v: &serde_json::Value, defs: &serde_json::Value, at: &str, out: &
     }
     if let Some(items) = v.get("items") {
         schema_keys(items, defs, &format!("{at}[]"), out);
+    }
+}
+
+/// A boundary key's own schema, without the word that points it at the boundary's settings file.
+fn pointed(v: &serde_json::Value) -> &serde_json::Value {
+    let word = |c: &serde_json::Value| {
+        matches!(
+            c["const"].as_str(),
+            Some("fastgate.file" | "fastgate.settings")
+        )
+    };
+    match v["anyOf"].as_array().map(Vec::as_slice) {
+        Some([own, other]) if word(other) => own,
+        _ => v,
     }
 }
 
@@ -112,7 +127,7 @@ fn the_two_samples_set_every_key() {
             return false;
         };
         let field = path.split('.').next().expect("a boundary field");
-        let inherited = &schema["$defs"]["BoundaryDef"]["properties"][field];
+        let inherited = pointed(&schema["$defs"]["BoundaryDef"]["properties"][field]);
         let target = &schema["$defs"]["TargetDef"]["properties"][field];
         !target.is_null() && inherited == target && set.contains(&format!("target.<name>.{path}"))
     };

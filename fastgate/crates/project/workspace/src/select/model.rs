@@ -48,6 +48,8 @@ pub enum RuleOrigin {
         name: String,
         ignore: Vec<String>,
         include: Vec<String>,
+        /// Whether documentation counts in this boundary.
+        docs: crate::config::keys::boundaries::Docs,
     },
 }
 

@@ -29,7 +29,7 @@ fn settings(tree: &Node, target: &Node) -> Option<Node> {
     let mut defaults = Node::empty_table();
     for (field, entry) in &boundary.entries {
         let output = match field.as_str() {
-            "paths" | "uses" | "ignore" | "include" => continue,
+            "paths" | "uses" | "ignore" | "include" | "docs" => continue,
             "test-paths" => "paths",
             setting => setting,
         };

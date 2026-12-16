@@ -59,7 +59,7 @@ impl Contracts {
         target: &str,
     ) -> Result<(), Unkeyable> {
         for layer in &loaded.layers {
-            let scopes = ["boundary", "include", "ignore"]
+            let scopes = ["boundaries", "boundary", "include", "ignore"]
                 .iter()
                 .any(|key| layer.tree.at(&[key]).is_some());
             let assigns = ["boundary", "reads", "rewrites"]

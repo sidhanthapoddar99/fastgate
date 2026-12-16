@@ -14,6 +14,7 @@ pub(in crate::config) mod migrate;
 pub(in crate::config) mod path;
 pub mod process;
 pub(in crate::config) mod roles;
+pub mod settings_file;
 
 pub use discover::find;
 pub use folder::{LOCAL_FOLDER, PROJECT_FOLDER, is_home as folder_is_home};
@@ -437,6 +438,11 @@ fn gather(
         user_home,
         found,
     ));
+    // The boundaries' settings files belong to the project's folder, which fastgate's own home
+    // never is.
+    if !globs.is_empty() {
+        settings_file::apply(root, &mut layers, found);
+    }
     let includes = layers
         .iter()
         .filter(|layer| layer.kind == LayerKind::Include)

@@ -1,8 +1,10 @@
 //! Ignore policies belong to the boundary that declares them. A target using another
 //! boundary inherits that boundary's inputs exactly as the other boundary sees them.
 
-use super::{default_ignored, dependencies, ignored::ignored_tree};
+use super::dependencies;
+use super::ignored::{builtin_ignored, ignored_tree};
 use crate::config::de::Sourced;
+use crate::config::keys::boundaries::Docs;
 use crate::config::project::{BoundaryDef, ProjectFile};
 use crate::select::matcher::project_glob;
 use globset::{GlobSet, GlobSetBuilder};
@@ -10,19 +12,28 @@ use globset::{GlobSet, GlobSetBuilder};
 /// The characters that make a glob's name match more than itself.
 const WILD: [char; 5] = ['*', '?', '[', '{', '\\'];
 
+/// A list of globs. An entry that starts with `!` takes back what the entries before it matched;
+/// the check of a list refuses a plain entry after one, so a path matches when a plain entry
+/// matches it and no `!` entry does.
 #[derive(Debug, Clone)]
 struct Patterns {
     set: GlobSet,
-    /// Each glob up to its first wildcard.
+    /// The `!` entries, without their `!`.
+    taken_back: GlobSet,
+    /// Each plain glob up to its first wildcard.
     prefixes: Vec<String>,
     globs: Vec<String>,
 }
 
 impl Patterns {
     fn compile<'a>(globs: impl Iterator<Item = &'a String>) -> Result<Self, String> {
-        let mut builder = GlobSetBuilder::new();
+        let (mut builder, mut back) = (GlobSetBuilder::new(), GlobSetBuilder::new());
         let (mut prefixes, mut kept) = (Vec::new(), Vec::new());
         for glob in globs {
+            if let Some(taken) = glob.strip_prefix('!') {
+                back.add(project_glob(taken)?);
+                continue;
+            }
             builder.add(project_glob(glob)?);
             let end = glob.find(WILD).unwrap_or(glob.len());
             prefixes.push(glob[..end].to_owned());
@@ -31,9 +42,15 @@ impl Patterns {
         let set = builder.build().map_err(|why| why.to_string())?;
         Ok(Self {
             set,
+            taken_back: back.build().map_err(|why| why.to_string())?,
             prefixes,
             globs: kept,
         })
+    }
+
+    /// Whether a plain entry matches the path and no `!` entry takes it back.
+    fn matches(&self, path: &str) -> bool {
+        self.set.is_match(path) && (self.taken_back.is_empty() || !self.taken_back.is_match(path))
     }
 
     /// Whether a glob could match a path below the folder whose names are `folder`. A `*` stays
@@ -72,6 +89,8 @@ pub struct Filter {
     ignore: Patterns,
     subtrees: GlobSet,
     include: Patterns,
+    /// Whether the built-in doc rule leaves documentation out.
+    docs: Docs,
 }
 
 impl Filter {
@@ -96,7 +115,12 @@ impl Filter {
     ) -> Result<Self, String> {
         let (ignore, mut include) = Self::globs(project, boundary);
         include.extend(more.map(str::to_owned));
-        Self::from_globs(&ignore, &include)
+        Self::from_globs(&ignore, &include, Self::docs(project, boundary))
+    }
+
+    /// The boundary's own `docs`, else `[boundaries] docs`, else `exclude`.
+    pub(crate) fn docs(project: &ProjectFile, boundary: &BoundaryDef) -> Docs {
+        project.boundaries.docs(boundary.docs.as_ref())
     }
 
     /// The rule model carries these combined lists so it need not retain the project.
@@ -118,9 +142,11 @@ impl Filter {
     }
 
     /// Compile combined project and boundary patterns already stored on a selection rule.
-    pub fn from_globs(ignore: &[String], include: &[String]) -> Result<Self, String> {
+    pub fn from_globs(ignore: &[String], include: &[String], docs: Docs) -> Result<Self, String> {
         let mut subtrees = GlobSetBuilder::new();
-        for glob in ignore {
+        // A `!` entry can take back a path below an ignored folder, so no folder is skipped whole.
+        let whole = !ignore.iter().any(|glob| glob.starts_with('!'));
+        for glob in ignore.iter().filter(|_| whole) {
             if glob == "**" {
                 subtrees.add(project_glob(glob)?);
             } else if let Some(folder) = glob.strip_suffix("/**") {
@@ -131,11 +157,12 @@ impl Filter {
             subtrees: subtrees.build().map_err(|why| why.to_string())?,
             ignore: Patterns::compile(ignore.iter())?,
             include: Patterns::compile(include.iter())?,
+            docs,
         })
     }
 
     fn skips_tree(&self, path: &str) -> bool {
-        ignored_tree(path)
+        ignored_tree(path, self.docs)
             || (!self.subtrees.is_empty()
                 && std::path::Path::new(path)
                     .ancestors()
@@ -144,12 +171,12 @@ impl Filter {
 
     /// Whether an include explicitly overrides ignores. This does not check ownership.
     pub fn includes(&self, path: &str) -> bool {
-        self.include.set.is_match(path)
+        self.include.matches(path)
     }
 
     /// Whether to skip a path after applying the combined include and ignore patterns.
     pub fn ignored(&self, path: &str) -> bool {
-        (default_ignored(path) || self.ignore.set.is_match(path)) && !self.includes(path)
+        (builtin_ignored(path, self.docs) || self.ignore.matches(path)) && !self.includes(path)
     }
 }
 
@@ -182,7 +209,7 @@ impl Scope {
     pub fn matches(&self, path: &str) -> bool {
         self.0
             .iter()
-            .any(|(paths, filter)| paths.set.is_match(path) && !filter.ignored(path))
+            .any(|(paths, filter)| paths.matches(path) && !filter.ignored(path))
     }
 
     /// Whether a boundary in scope owns `path`, or could own a path below it, whatever its
@@ -191,14 +218,14 @@ impl Scope {
         let folder: Vec<&str> = path.trim_end_matches('/').split('/').collect();
         self.0
             .iter()
-            .any(|(paths, _)| paths.set.is_match(path) || paths.holds_below(&folder))
+            .any(|(paths, _)| paths.matches(path) || paths.holds_below(&folder))
     }
 
     /// Whether a boundary in scope owns and force-includes this file.
     pub fn explicitly_includes(&self, path: &str) -> bool {
         self.0
             .iter()
-            .any(|(paths, filter)| paths.set.is_match(path) && filter.includes(path))
+            .any(|(paths, filter)| paths.matches(path) && filter.includes(path))
     }
 
     /// Whether a forced include could reach a descendant of this directory.

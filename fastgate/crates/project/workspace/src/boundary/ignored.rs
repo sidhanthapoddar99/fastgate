@@ -1,10 +1,18 @@
 //! The common ignore list for boundary selection, cache walks and warnings.
 
+use crate::config::keys::boundaries::Docs;
+
 /// A declaration can force any of these paths back into its boundary. Keep source folders
 /// that share a name with a build tool's output, such as Rust's `src/bin`.
 pub fn default_ignored(path: &str) -> bool {
+    builtin_ignored(path, Docs::Exclude)
+}
+
+/// The built-in list as a boundary with this `docs` setting applies it: `include` lifts only the
+/// doc rule, so a README inside `target/` stays out.
+pub(super) fn builtin_ignored(path: &str, docs: Docs) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default();
-    ignored_tree(path)
+    ignored_tree(path, docs)
         || matches!(
             name,
             ".DS_Store" | "Thumbs.db" | ".coverage" | "coverage.xml" | "lcov.info"
@@ -13,13 +21,13 @@ pub fn default_ignored(path: &str) -> bool {
         || name.ends_with(".pyc")
         || name.ends_with(".pyo")
         || name.ends_with(".tsbuildinfo")
-        || doc_name(name)
+        || (docs == Docs::Exclude && doc_name(name))
 }
 
-pub(super) fn ignored_tree(path: &str) -> bool {
+pub(super) fn ignored_tree(path: &str, docs: Docs) -> bool {
     let mut parent = "";
     for piece in path.split('/') {
-        if ignored_folder(parent, piece) {
+        if ignored_folder(parent, piece) || (docs == Docs::Exclude && doc_folder(piece)) {
             return true;
         }
         parent = piece;
@@ -74,14 +82,18 @@ fn ignored_folder(parent: &str, name: &str) -> bool {
             | ".turbo-cache"
     ) || name.starts_with("cmake-build-")
         || (name == "bin" && parent != "src")
-        || name.eq_ignore_ascii_case("docs")
+}
+
+/// A folder whose files are all documentation.
+fn doc_folder(name: &str) -> bool {
+    name.eq_ignore_ascii_case("docs")
 }
 
 /// Common documentation files. A name such as `license.ts` is still source.
 pub fn is_doc(path: &str) -> bool {
     let mut parts = path.rsplit('/');
     let name = parts.next().unwrap_or_default();
-    if parts.any(|part| part.eq_ignore_ascii_case("docs")) {
+    if parts.any(doc_folder) {
         return true;
     }
     doc_name(name)

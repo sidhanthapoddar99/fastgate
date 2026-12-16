@@ -68,6 +68,7 @@ impl M {
                 name: target.into(),
                 ignore: vec![],
                 include: vec![],
+                docs: fastgate_workspace::config::keys::boundaries::Docs::Exclude,
             },
             source: Location::file("fastgate.toml"),
         });

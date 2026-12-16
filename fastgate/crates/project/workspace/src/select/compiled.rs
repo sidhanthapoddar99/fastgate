@@ -40,10 +40,13 @@ impl Compiled {
         let mut filters = BTreeMap::new();
         for (i, rule) in model.rules.iter().enumerate() {
             if let crate::select::RuleOrigin::Boundary {
-                ignore, include, ..
+                ignore,
+                include,
+                docs,
+                ..
             } = &rule.origin
             {
-                match crate::boundary::Filter::from_globs(ignore, include) {
+                match crate::boundary::Filter::from_globs(ignore, include, *docs) {
                     Ok(filter) => {
                         filters.insert(i, filter);
                     }
