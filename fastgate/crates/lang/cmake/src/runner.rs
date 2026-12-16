@@ -161,19 +161,13 @@ impl CmakeRunner<'_> {
         fastgate_base::trace::record_list_call();
         let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
         let argv = self.ctest(built, &["--show-only=json-v1".to_owned()]);
-        let mut printed = String::new();
-        let ended = ctx
-            .launcher
-            .run(&argv, &[], ctx.target_cap(), &mut |line| {
-                printed.push_str(line);
-                printed.push('\n');
-                false
-            })?;
+        // Listing runs no test, so it is a question; one a plain child cannot answer is asked
+        // under the guard, whose log keeps what CTest said.
+        let printed = match ctx.launcher.ask_plainly(&argv, ctx.run.timeout) {
+            Some(printed) => printed,
+            None => listed_under_guard(ctx, &argv)?,
+        };
         ctx.launcher.freeze()?;
-        if ended.exit != Some(0) {
-            let why = format!("CTest could not list the tests (exit {:?})", ended.exit);
-            return Err(fault(ctx, &why));
-        }
         Tests::read(&printed, &built.dir).map_err(|why| fault(ctx, &why))
     }
 
@@ -309,4 +303,19 @@ fn fault(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {
         format!("target `{}`: {why}", ctx.target),
     )
     .boxed()
+}
+
+/// What CTest printed for `argv` as a supervised child, or why it could not list the tests.
+fn listed_under_guard(ctx: &RunCtx<'_>, argv: &[String]) -> fastgate_diag::Result<String> {
+    let mut printed = String::new();
+    let ended = ctx.launcher.run(argv, &[], ctx.target_cap(), &mut |line| {
+        printed.push_str(line);
+        printed.push('\n');
+        false
+    })?;
+    if ended.exit != Some(0) {
+        let why = format!("CTest could not list the tests (exit {:?})", ended.exit);
+        return Err(fault(ctx, &why));
+    }
+    Ok(printed)
 }
