@@ -90,12 +90,12 @@ fn a_macro_called_through_a_macro_s_argument_makes_the_source_unsure_wherever_it
 fn a_file_macro_in_doc_text_or_under_another_name_makes_the_source_unsure() {
     for source in [
         "/// ```\n/// let x = include_str!(\"../x.txt\");\n/// ```\npub fn f() {}",
-        "/** include_bytes!(\"x\") */ pub fn f() {}",
+        "/** ```rust\n * include_bytes!(\"x\")\n * ``` */ pub fn f() {}",
         "#![doc = \"```\\ninclude!(\\\"x\\\");\\n```\"]",
         "#[doc = concat!(\"use std::include_str as load;\")] pub fn f() {}",
         "use std::include_str as load;\n#[doc = load!(\"../x.md\")] pub fn f() {}",
-        "#[doc = \"\\x69nclude_str!(\\\"x\\\")\"] pub fn f() {}",
-        "/// let v: &str = include\n/// !(\"x\");\npub fn f() {}",
+        "#[doc = \"```rust\\n\\x69nclude_str!(\\\"x\\\")\\n```\"] pub fn f() {}",
+        "/// ```\n/// let v: &str = include\n/// !(\"x\");\n/// ```\npub fn f() {}",
     ] {
         assert!(mentions(source), "{source}");
         assert!(read(source).unsure.is_some(), "{source}");
@@ -157,17 +157,39 @@ pub fn demo() {}"###,
 #[test]
 fn a_real_include_beside_prose_or_inside_a_hidden_line_still_refuses() {
     for source in [
-        "/// More words include\n/// # !(\"data\");\npub fn f() {}",
+        "/// ```rust\n/// let data = include\n/// # !(\"data\");\n/// ```\npub fn f() {}",
         "/// ```rust\n/// let s = \"text\"; include!(\"data\");\n/// ```\npub fn f() {}",
         "/// ```rust\n/// let s = r#\"text\"#;\n/// # include_str!(\"data\");\n/// ```",
         "/// ```\n/// # use std::include as name;\n/// name!(\"guide\");\n/// ```",
         "#[doc = concat!(\"include\", \"!(path)\")] fn f() {}",
-        "guide!(\"include\");",
+        "guide!(\"```rust\\ninclude!(path)\\n```\");",
         r##"#[doc = concat!("incl", "ude_str!(data)")] fn f() {}"##,
         r##"#[cfg_attr(doctest, doc = concat!("incl", env!("MACRO")))] fn f() {}"##,
         "/// ```\n/// include // next\n/// !(env!(\"FILE\"));\n/// ```",
     ] {
         assert!(mentions(source), "{source}");
         assert!(read(source).unsure.is_some(), "{source}");
+    }
+}
+
+#[test]
+fn only_markdown_examples_that_rustdoc_can_compile_can_open_a_file() {
+    for markdown in [
+        "A module can include\n`from . import b`. See also `include_str!(\"example\")`.",
+        "Text with include_str!(\"not a call\") in a sentence.",
+        "```text\ninclude_str!(\"example\");\n```",
+        "```python\ninclude_str!(\"example\");\n```",
+        "~~~rust,ignore\ninclude_str!(\"example\");\n~~~",
+    ] {
+        assert!(!super::document_names_a_file_macro(markdown), "{markdown}");
+    }
+    for markdown in [
+        "```rust\ninclude_str!(\"example\");\n```",
+        "```no_run\n# include_str!(\"example\");\n```",
+        "~~~rust,should_panic\ninclude_bytes!(\"example\");\n~~~",
+        "Example\n\n    include_str!(\"example\");",
+        "> ```\n> include!(\"example\");\n> ```",
+    ] {
+        assert!(super::document_names_a_file_macro(markdown), "{markdown}");
     }
 }

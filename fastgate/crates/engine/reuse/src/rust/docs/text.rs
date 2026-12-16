@@ -1,168 +1,141 @@
-//! A line break in prose, a value returned from a match and an example containing
-//! sample source code can all contain the name of a file macro without calling it.
+//! Markdown chooses the examples. Rust tokens inside each compiled example
+//! distinguish an actual macro from a comment or a quoted sample program.
 
-use super::{Kind, Token, cooked, names, names_a_file_macro, tokens};
+use super::{Kind, MACROS, Token, bare, cooked, tokens};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-pub(super) fn unsure(source: &str, tokens: &[Token]) -> bool {
+pub(super) fn unsure(source: &str, all: &[Token]) -> bool {
+    let mut docs = String::new();
     let mut at = 0;
-    while let Some(token) = tokens.get(at) {
-        let text = token.text(source);
+    while let Some(token) = all.get(at) {
         match token.kind {
-            Kind::Doc if text.starts_with("//") => {
-                let mut lines = Vec::new();
-                let prefix = &text[..3];
-                while let Some(next) = tokens.get(at).filter(|t| t.kind == Kind::Doc)
-                    && let Some(line) = next.text(source).strip_prefix(prefix)
-                {
-                    lines.push(line.strip_prefix(' ').unwrap_or(line));
-                    at += 1;
-                }
-                if comments(&lines) {
-                    return true;
-                }
-                continue;
+            Kind::Doc => append(&mut docs, token.text(source)),
+            Kind::Comment => {}
+            Kind::Punct('#') if let Some((end, line)) = literal_doc(source, all, at) => {
+                docs.push_str(&line);
+                docs.push('\n');
+                at = end;
             }
-            Kind::Doc if names_a_file_macro(text) => return true,
-            Kind::Literal => {
-                let value = cooked(text);
-                let value = value.as_deref().unwrap_or(text);
-                if names_a_file_macro(value) && !returned(source, tokens, at, value) {
+            _ => {
+                if document(&docs) {
                     return true;
                 }
+                docs.clear();
+                // A literal passed to a macro may itself be a document.
+                if token.kind == Kind::Literal
+                    && cooked(token.text(source)).is_some_and(|s| document(&s))
+                {
+                    return true;
+                }
+            }
+        }
+        at += 1;
+    }
+    document(&docs)
+}
+
+fn literal_doc(source: &str, all: &[Token], at: usize) -> Option<(usize, String)> {
+    let text = |i| all.get(i).map(|t: &Token| t.text(source));
+    let open = at + 1 + usize::from(text(at + 1) == Some("!"));
+    if text(open) != Some("[")
+        || text(open + 1) != Some("doc")
+        || text(open + 2) != Some("=")
+        || text(open + 4) != Some("]")
+    {
+        return None;
+    }
+    Some((open + 4, cooked(text(open + 3)?)?))
+}
+
+fn append(docs: &mut String, comment: &str) {
+    let block = comment.starts_with("/*");
+    let body = &comment[3..comment.len() - if block { 2 } else { 0 }];
+    for line in body.split('\n') {
+        let line = if block {
+            line.trim_start().strip_prefix('*').unwrap_or(line)
+        } else {
+            line
+        };
+        docs.push_str(line.strip_prefix(' ').unwrap_or(line));
+        docs.push('\n');
+    }
+}
+
+pub(super) fn document(markdown: &str) -> bool {
+    if !markdown.contains("include") {
+        return false;
+    }
+    let mut code = String::new();
+    let mut rust = false;
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS;
+    for event in Parser::new_ext(markdown, options) {
+        match event {
+            Event::Start(Tag::CodeBlock(kind)) => {
+                rust = match kind {
+                    CodeBlockKind::Indented => true,
+                    CodeBlockKind::Fenced(info) => compiled(&info),
+                };
+                code.clear();
+            }
+            Event::Text(s) if rust => code.push_str(&s),
+            Event::End(TagEnd::CodeBlock) => {
+                if rust && reads(&code) {
+                    return true;
+                }
+                rust = false;
             }
             _ => {}
         }
-        at += 1;
     }
     false
 }
 
-/// In a run of line comments a following ordinary word cannot be the bang
-/// of a call. A rename ends at the alias, never with two adjacent words.
-pub(super) fn prose(rest: &str) -> bool {
-    // An inline code span following a line wrap cannot complete a call.
-    // Leave fenced blocks and rustdoc's hidden lines to the conservative scan.
-    if let Some(span) = rest.strip_prefix('`')
-        && !span.starts_with('`')
-        && span.lines().next().is_some_and(|line| line.contains('`'))
-    {
-        return true;
-    }
-    let word = |s: &str| s.chars().take_while(|c| c.is_ascii_alphabetic()).count();
-    let n = word(rest);
-    if n == 0 {
-        return false;
-    }
-    if &rest[..n] != "as" {
-        return true;
-    }
-    let name = rest[n..].trim_start();
-    let end = word(name);
-    end > 0 && name[end..].starts_with(char::is_whitespace) && word(name[end..].trim_start()) > 0
-}
-
-/// Accept a simple label used directly as a match arm's value or format.
-/// Never do this inside an attribute or in the input or body of a macro.
-fn returned(source: &str, all: &[Token], at: usize, value: &str) -> bool {
-    if !value.ends_with("include")
-        || !value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
-    {
-        return false;
-    }
-    let preceding = |n| at.checked_sub(n).map(|i| all[i].text(source));
-    let format = preceding(1) == Some(",")
-        && preceding(3) == Some("(")
-        && preceding(4) == Some("!")
-        && preceding(5) == Some("write");
-    let offset = if format { 5 } else { 0 };
-    if preceding(offset + 1) != Some(">") || preceding(offset + 2) != Some("=") {
-        return false;
-    }
-    let mut stack = Vec::new();
-    for (i, t) in all[..at - offset].iter().enumerate() {
-        match t.kind {
-            Kind::Punct('(' | '[' | '{') => stack.push(i),
-            Kind::Punct(')' | ']' | '}') => {
-                stack.pop();
-            }
-            _ => {}
+fn compiled(info: &str) -> bool {
+    let tags = info
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|t| !t.is_empty());
+    let mut rust = false;
+    let mut other = false;
+    for tag in tags {
+        match tag {
+            "ignore" | "text" => return false,
+            "rust" => rust = true,
+            "should_panic" | "no_run" | "compile_fail" | "allow_fail" | "test_harness"
+            | "standalone_crate" => {}
+            _ if tag.starts_with("edition")
+                || tag.starts_with("ignore-")
+                || tag.starts_with('E') => {}
+            _ => other = true,
         }
     }
-    let Some(&open) = stack.last() else {
-        return false;
-    };
-    open >= 2
-        && all[open - 2].text(source) == "match"
-        && stack.into_iter().all(|i| {
-            all[i].kind == Kind::Punct('{')
-                && !all[..i]
-                    .iter()
-                    .rev()
-                    .filter(|t| t.is_code())
-                    .take(2)
-                    .any(|t| t.kind == Kind::Punct('!'))
-        })
+    rust || !other
 }
 
-/// Only a complete, plain fenced example has a known start for the Rust
-/// lexer. Indented code, other Markdown and a broken fence stay conservative.
-fn comments(lines: &[&str]) -> bool {
-    if !lines.iter().any(|line| names_a_file_macro(line)) {
+fn reads(code: &str) -> bool {
+    if !code.contains("include") {
         return false;
     }
-    let text = lines.join("\n");
-    if !names(&text, true) {
-        return false;
-    }
-    let fences: Vec<_> = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| line.contains("```") || line.contains("~~~"))
-        .map(|(i, _)| i)
-        .collect();
-    let [start, end] = fences.as_slice() else {
-        return true;
-    };
-    if !matches!(lines[*start], "```rust" | "```") || lines[*end] != "```" {
-        return true;
-    }
-    if names(&lines[..*start].join("\n"), true) || names(&lines[*end + 1..].join("\n"), true) {
-        return true;
-    }
-    let body = lines[*start + 1..*end]
-        .iter()
-        .map(|line| line.trim_start().strip_prefix("# ").unwrap_or(line))
+    let body = code
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim();
+            if trimmed == "#" {
+                ""
+            } else if trimmed.starts_with("##") {
+                &trimmed[1..]
+            } else {
+                trimmed.strip_prefix("# ").unwrap_or(line)
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
-    example(body)
-}
-
-/// Restrict the exception to raw string initializers. A file macro in any
-/// surrounding code, including a hidden line, must still be seen.
-fn example(mut source: String) -> bool {
-    let Some(code) = tokens(&source) else {
+    let Some(tokens) = tokens(&body) else {
         return true;
     };
-    let mut values = Vec::new();
-    for group in code.windows(5) {
-        let [a, b, c, d, e] = group else {
-            continue;
-        };
-        if a.text(&source) == "let"
-            && b.kind == Kind::Ident
-            && c.text(&source) == "="
-            && d.kind == Kind::Literal
-            && d.text(&source).starts_with("r#")
-            && cooked(d.text(&source)).is_some()
-            && e.text(&source) == ";"
-        {
-            values.push(d.start..d.end);
-        }
-    }
-    for range in values.into_iter().rev() {
-        source.replace_range(range, "\"\"");
-    }
-    names_a_file_macro(&source)
+    tokens
+        .iter()
+        .any(|t| t.kind == Kind::Ident && MACROS.contains(&bare(t.text(&body))))
 }

@@ -73,16 +73,16 @@ pub fn mentions(source: &str) -> bool {
 /// before `!`, `as` or a comment, or at the end of a line, where the next line of a doc comment can
 /// go on with `!`. The word `include` inside a sentence does not.
 pub fn names_a_file_macro(text: &str) -> bool {
-    names(text, false)
+    names(text)
 }
 
 /// In a complete document we can inspect the next line, unlike a single
 /// comment token or one string in an attribute assembled from fragments.
 pub fn document_names_a_file_macro(text: &str) -> bool {
-    names(text, true)
+    text::document(text)
 }
 
-fn names(text: &str, lines: bool) -> bool {
+fn names(text: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     text.match_indices("include").any(|(at, name)| {
         if text[..at].chars().next_back().is_some_and(word) {
@@ -107,8 +107,7 @@ fn names(text: &str, lines: bool) -> bool {
             .strip_prefix("as")
             .is_some_and(|after| !after.starts_with(word));
         let commented = rest.starts_with("/*") || rest.starts_with("//");
-        let prose = lines && text::prose(rest);
-        rest.starts_with('!') || commented || ((renamed || ends_a_line) && !prose)
+        rest.starts_with('!') || commented || renamed || ends_a_line
     })
 }
 
