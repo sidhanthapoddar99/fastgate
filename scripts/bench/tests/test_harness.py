@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -166,6 +167,28 @@ class Cells(Lab):
         code, text = self.summarise()
         self.assertEqual(code, 1)
         self.assertIn("nothing to compare them with", text)
+
+    def test_the_measured_tool_sees_none_of_the_harness_s_own_variables(self):
+        self.run_plan(["unchanged", "four-worktrees"], tools=["fastgate"])
+        self.assertTrue((self.lab / "results/toy/unchanged").is_dir(), "the driver keeps its own results folder")
+        seen = set((self.lab / "seen.log").read_text().split())
+        self.assertEqual(seen, {"BENCH_REPO", "BENCH_TOOL", "FG_LAB"})
+
+
+class SampleEnv(unittest.TestCase):
+    """fastgate keys every variable it does not know, so a harness variable such as the results folder
+    would make a pass that one plan stored miss in the next."""
+
+    def test_only_the_names_an_adapter_or_tool_reads_reach_a_sample(self):
+        import adapter
+        harness = dict.fromkeys(["FG_RESULTS", "FG_INSTANCE", "FG_REFERENCE", "FG_NO_FETCH", "FG_UNIT", "FG_INPUTS",
+                                 "FG_BUSY", "FG_SOME_LATER_NAME", "BENCH_PRIVATE_DIR"], "x")
+        read = {"FG_LAB": "/lab", "FG_RAM_BUDGET": "14GiB", "FG_GRADLE_BUILD_CACHE": "/cache", "CARGO_HOME": "/cargo"}
+        with mock.patch.dict(os.environ, {**harness, **read}):
+            env = adapter.sample_env("toy", "fastgate")
+        self.assertEqual(sorted(set(harness) & set(env)), [])
+        self.assertEqual({name: env.get(name) for name in read}, read)
+        self.assertEqual((env["BENCH_REPO"], env["BENCH_TOOL"], env["LC_ALL"]), ("toy", "fastgate", "C"))
 
 
 class Plans(unittest.TestCase):

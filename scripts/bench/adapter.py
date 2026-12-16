@@ -14,12 +14,21 @@ SCRIPTS = Path(__file__).resolve().parent
 RESULTS = Path(os.environ.get("FG_RESULTS") or LAB / "bench" / "results")
 PROJECTS = SCRIPTS / "projects"
 PRIVATE = os.environ.get("BENCH_PRIVATE_DIR")
+# The FG_ names that an adapter, or a tool that one starts, reads. Every other FG_ name, and
+# BENCH_PRIVATE_DIR, is the harness's own, such as where its results go.
+TOOL_READS = {"FG_LAB", "FG_RAM_BUDGET", "FG_GRADLE_BUILD_CACHE"}
+
+
+def harness_only(name):
+    return name == "BENCH_PRIVATE_DIR" or name.startswith("FG_") and name not in TOOL_READS
 
 
 def sample_env(repo, tool):
-    """The one environment of a tool's warm-up and timed runs. A Rust pass key holds all of it, so a
-    variable that only one of the two sets makes every stored pass miss."""
-    return dict(os.environ, LC_ALL="C", BENCH_REPO=repo, BENCH_TOOL=tool)
+    """The one environment of a tool's warm-up and timed runs. A pass key holds all of it, so a
+    variable that only one of the two sets makes every stored pass miss, and a variable of the harness
+    itself, such as the results folder, makes a pass that one plan stored miss in the next."""
+    kept = {name: value for name, value in os.environ.items() if not harness_only(name)}
+    return dict(kept, LC_ALL="C", BENCH_REPO=repo, BENCH_TOOL=tool)
 
 
 def project_root(repo):

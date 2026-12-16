@@ -24,6 +24,9 @@ lab = home.parents[3]
 mode = json.loads((lab / "fake.json").read_text()) if (lab / "fake.json").exists() else {}
 with (lab / "calls.log").open("a") as out:
     out.write(" ".join(sys.argv[1:]) + "\n")
+# fastgate keys every variable it does not know, so the harness's tests read what reached it.
+with (lab / "seen.log").open("a") as out:
+    out.write(" ".join(sorted(name for name in os.environ if name.startswith(("FG_", "BENCH_")))) + "\n")
 if mode.get("hang"):
     print("a line before it hangs", flush=True)
     subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", f"--slice=app-fastgate_{lab.name.split('.')[-1]}.slice",
