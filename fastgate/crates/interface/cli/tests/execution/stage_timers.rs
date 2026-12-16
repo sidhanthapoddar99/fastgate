@@ -321,10 +321,12 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
     assert!(has_stage(&changed, "change_detection"));
     assert!(has_stage(&changed, "selection"));
     assert_no_nested_stage(&changed, "selection");
-    // Each process that picks opens its checkout once and reads the tracked names from the
-    // comparison's own copy of the index.
+    // The changed lane alone reaches a worker. Each process that picks opens the checkout
+    // once and takes the tracked names from the same comparison.
+    assert_eq!(changed["targets"].as_array().unwrap().len(), 1, "{changed}");
+    assert_eq!(changed["targets"][0]["name"], "alpha", "{changed}");
     let counts = &changed["counts"];
-    assert_eq!(counts["git_processes"].as_u64(), Some(44), "{counts}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(34), "{counts}");
 
     // A run its stored passes answer in part sizes one queue request, for what they left.
     fs::write(
