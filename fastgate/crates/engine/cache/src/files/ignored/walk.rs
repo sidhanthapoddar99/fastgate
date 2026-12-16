@@ -186,7 +186,10 @@ impl<'a> Walk<'a> {
         if take != Take::Whole && !traverse && !self.installed_or_built(path) {
             return self.omit(path);
         }
-        let spelled = self.globs.spells(path) || self.globs.scoped() && traverse;
+        // A broad read still uses installation records for dependencies.
+        // Only a direct mention of the store asks for individual files.
+        let spelled = self.globs.spells(path)
+            || self.globs.scoped() && traverse && by_name != Some(Kind::Node);
         if by_name == Some(Kind::Cache) && !spelled {
             return self.omit(path);
         }
@@ -278,7 +281,7 @@ impl<'a> Walk<'a> {
             Kind::Cargo => {}
             Kind::Node if whole || self.wanted.node => {
                 let none = BTreeSet::new();
-                let generated = node::installed(self.look, path, &none, &mut self.packages)?;
+                let generated = node::installed(self.look, path, &none, &mut self.packages, whole)?;
                 next.extend(generated.into_iter().map(|path| (path, Take::Whole)));
                 self.installed.push(path.to_owned());
             }

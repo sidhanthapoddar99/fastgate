@@ -92,6 +92,14 @@ impl Globs {
     /// thousand files that nobody thought of.
     pub(super) fn spells(&self, folder: &str) -> bool {
         self.starts.iter().any(|start| start.starts_with(folder))
+            || self
+                .inside(folder)
+                .and_then(Path::to_str)
+                .is_some_and(|path| {
+                    self.scope
+                        .as_ref()
+                        .is_some_and(|scope| scope.may_include(path))
+                })
     }
 
     /// The path counts although `exclude` takes one of its names out, because the config names it
