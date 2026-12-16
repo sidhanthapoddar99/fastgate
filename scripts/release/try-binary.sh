@@ -53,7 +53,12 @@ run() { # <expected exit code> <text the output holds> <arguments…>
   echo "· fastgate $*"
   said=$(fastgate "$@" 2>&1) || code=$?
   printf '%s\n' "$said" | sed 's/^/    /'
-  [[ $code == "$want" ]] || die "fastgate $* ended with $code, not $want"
+  if [[ $code != "$want" ]]; then
+    # The run's own report says why it ended; without it a failed try names only an exit code.
+    echo "    the last run's report:"
+    fastgate last 2>&1 | sed 's/^/      /' || true
+    die "fastgate $* ended with $code, not $want"
+  fi
   [[ $said == *"$text"* ]] || die "fastgate $* did not say: $text"
 }
 run 0 '' init
