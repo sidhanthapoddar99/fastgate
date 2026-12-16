@@ -116,7 +116,7 @@ pub(super) fn snapshot(
     let mut stamps = BTreeSet::new();
     let mut beside = Vec::new();
     for (path, kind) in keys {
-        match listed(listing, &path, kind)? {
+        match listed(listing, &path, kind, None)? {
             Some(stamp) => drop(stamps.insert(stamp)),
             None => beside.push((path, kind)),
         }
@@ -143,13 +143,14 @@ fn listed(
     listing: &Listing<'_>,
     path: &Path,
     kind: InputKind,
+    late: Option<Instant>,
 ) -> Result<Option<InputStamp>, Unkeyable> {
     let content = matches!(kind, InputKind::Content | InputKind::NativeContent);
     let top = listing.files().root();
     let Some(inside) = path.strip_prefix(top).ok().filter(|_| content) else {
         return Ok(None);
     };
-    let stamp = listing.files().stamp(inside, kind)?;
+    let stamp = listing.files().stamp(inside, kind, late)?;
     let prefix = Path::new(&listing.place.repo.prefix);
     Ok(stamp.map(|stamp| match inside.strip_prefix(prefix) {
         Ok(own) => stamp.at(own.to_owned()),
@@ -170,6 +171,11 @@ fn stamp_cell(
     probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
     let root = listing.root();
     listing.stamps.fill(cell, || {
+        if listing.files().is_scoped()
+            && let Some(stamp) = listed(listing, path, kind, Some(until))?
+        {
+            return Ok(stamp);
+        }
         let key = path.strip_prefix(root).unwrap_or(path);
         let hint = listing.place.hints.get(&(key.to_owned(), kind));
         recheck_input(root, path.to_path_buf(), kind, hint)

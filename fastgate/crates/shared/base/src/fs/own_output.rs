@@ -23,9 +23,38 @@ pub fn files() -> &'static [FileId] {
     FILES.get().map_or(&[], Vec::as_slice)
 }
 
+/// Private state may live under a project's own output or temporary folder.
+/// Do not reserve the whole prefix: .fastgate-settings can hold project inputs.
+pub fn private_name(name: &str) -> bool {
+    let uid = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    if let Some(suffix) = name.strip_prefix(".fastgate-") {
+        matches!(
+            suffix,
+            "build-once"
+                | "build-guard"
+                | "cargo-metadata"
+                | "funded-builds"
+                | "held"
+                | "old-builds"
+                | "doctests"
+                | "queue"
+                | "claim"
+        ) || suffix.starts_with("guard-mark-")
+            || uid(suffix)
+    } else {
+        name.strip_prefix("fastgate-tools-").is_some_and(uid)
+    }
+}
+
+/// A Git-relative path in fastgate's own records, locks or scratch.
+pub fn private_path(path: &str) -> bool {
+    path.contains("fastgate-") && path.split('/').any(private_name)
+}
+
 /// Whether the entry at `path` is one of them. One whose identity cannot be read is not.
-pub fn is_at(path: &Path) -> bool {
-    !files().is_empty() && id_at(path).is_ok_and(|id| files().contains(&id))
+pub fn is_at(root: &Path, path: &str) -> bool {
+    private_path(path)
+        || !files().is_empty() && id_at(&root.join(path)).is_ok_and(|id| files().contains(&id))
 }
 
 /// The regular files that this process's own standard output and standard error lead to and that

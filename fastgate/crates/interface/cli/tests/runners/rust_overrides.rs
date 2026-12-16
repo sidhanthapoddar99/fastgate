@@ -60,6 +60,7 @@ impl OverrideWorkspace {
         );
         write_crates(root);
         generate_lockfile(root);
+        crate::common::commit(root, "the workspace and its build profile");
         let cargo = Recorder::new();
         let workspace = Self { sample, cargo };
         workspace.set_global(global_extra);

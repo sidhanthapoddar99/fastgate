@@ -171,7 +171,7 @@ fn a_failed_prerequisite_blocks_only_its_dependents() {
             .append(true)
             .open(&config)
             .expect("config"),
-        "[target.independent]\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]",
+        "[target.independent]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]",
         s.dir.path().join("independent.done").display()
     )
     .expect("append");

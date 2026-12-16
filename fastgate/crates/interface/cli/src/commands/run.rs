@@ -1048,13 +1048,13 @@ fn targets(
         if run.job.is_none()
             && let [target] = picked.targets.as_slice()
         {
-            verdicts.parallel_lanes(selection, target);
+            verdicts.parallel_lanes(selection, target, None);
         }
     }
     if let Some(verdicts) = verdicts.as_mut()
         && let Some(job) = run.job
     {
-        verdicts.parallel_lanes(&job.selection, &job.target);
+        verdicts.parallel_lanes(&job.selection, &job.target, job.part.as_deref());
         if job.sample {
             verdicts.sample_every_match();
         }

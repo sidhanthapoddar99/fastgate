@@ -11,6 +11,7 @@ fn project(target: &str, packages: &str) -> Project {
     project.sample.write("global.json", json);
     let assets = format!(r#"{{"targets":{{"net10.0":{{{PLATFORM}{packages}}}}}}}"#);
     project.tool("assets", &assets);
+    crate::common::commit(project.sample.dir.path(), "the platform target");
     project
 }
 

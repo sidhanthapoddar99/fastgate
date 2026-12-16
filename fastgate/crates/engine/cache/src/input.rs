@@ -80,6 +80,20 @@ impl InputStamp {
         (&self.path, self.kind)
     }
 
+    /// A listed file above a nested project has leading parent components.
+    /// Resolve those against the real project root so the watch and the
+    /// checkout inventory recognize the same file without following links.
+    pub fn path_from(&self, mut root: &Path) -> PathBuf {
+        let mut path = self.path.as_path();
+        while let Ok(rest) = path.strip_prefix("..")
+            && let Some(parent) = root.parent()
+        {
+            root = parent;
+            path = rest;
+        }
+        root.join(path)
+    }
+
     /// The input fingerprint, independent of the optional stat memo used to compute it.
     pub fn digest(&self) -> &[u8; 32] {
         &self.digest

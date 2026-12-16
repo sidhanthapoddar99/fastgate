@@ -190,6 +190,7 @@ impl Reader<'_> {
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
             folders,
+            build_outputs,
             packages: _,
             mut files,
             mut facts,
@@ -289,7 +290,7 @@ impl Reader<'_> {
         let omitted = if check.is_some() {
             Vec::new()
         } else {
-            inputs.scope_to_boundary(&request, target)?
+            inputs.scope_to_boundary(&request, target, &build_outputs)?
         };
         Ok(Snapshot {
             warning,

@@ -113,7 +113,8 @@ pub struct Run<'a> {
     /// What to tell a person about the passes that did not hold or cannot be stored.
     wrong: Vec<Diagnostic>,
     contracts: boundary::Contracts,
-    peers: BTreeMap<String, fastgate_workspace::boundary::Scope>,
+    peers: boundary::Lanes,
+    siblings: boundary::Lanes,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
     /// Starting snapshot digests captured before the run started any target, keyed by target name.
@@ -236,6 +237,7 @@ impl<'a> Run<'a> {
             wrong: Vec::new(),
             contracts: boundary::Contracts::default(),
             peers: BTreeMap::new(),
+            siblings: BTreeMap::new(),
             drawn: BTreeSet::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,

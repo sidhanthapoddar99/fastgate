@@ -129,13 +129,17 @@ fn a_gate_takes_back_the_answer_of_a_test_whose_files_another_rung_wrote() {
     }
     let sample = fixture();
     let root = sample.dir.path();
-    // A write to a real input invalidates a pass, even when another rung does it.
+    // Keep the input in the pass but out of Git's change list. Otherwise a changed
+    // gate plan stops the rung before it can revoke its earlier answer.
+    fs::write(root.join(".gitignore"), "/app/input.txt\n").unwrap();
+    let config = format!("[cache]\ninclude-ignored = ['app/input.txt']\n{CONFIG}");
+    fs::write(root.join("fastgate.toml"), config).unwrap();
     fs::write(root.join("app/input.txt"), "one").unwrap();
     let tool = fs::read_to_string(root.join("app/ruff")).unwrap();
     let writes = "\n[ -e ../.git/writes ] && date +%N > input.txt\n";
     let (first, rest) = tool.split_once('\n').unwrap();
     fs::write(root.join("app/ruff"), format!("{first}{writes}{rest}")).unwrap();
-    commit(root, "a tracked input of the test rung");
+    commit(root, "an ignored input of the test rung");
     let tests = |report: &serde_json::Value| report["rungs"][2]["details"].clone();
     gate(&sample, &["--all"], 0);
     let report = gate(&sample, &["--all"], 0);

@@ -98,7 +98,19 @@ pub fn inputs(
         let programs: Vec<_> = found.programs.into_iter().collect();
         facts.push(("programs".to_owned(), programs.join("\n")));
     }
+    // A parallel worker may see the build folder before Cargo creates
+    // its cache markers. Use the output paths Cargo already reported.
+    let target = test
+        .build
+        .target_dir
+        .as_ref()
+        .map(|path| cwd.join(path))
+        .or_else(|| metadata.target_directory.clone());
+    let build = metadata
+        .build_directory
+        .filter(|path| Some(path) != metadata.target_directory.as_ref());
     Ok(PassInputs {
+        build_outputs: target.into_iter().chain(build).collect(),
         warning: found.warning,
         promised: listed.promised.into_keys().collect(),
         unlisted: listed.unlisted,

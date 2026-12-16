@@ -261,6 +261,7 @@ impl Files {
         &self,
         path: &Path,
         kind: InputKind,
+        late: Option<Instant>,
     ) -> Result<Option<InputStamp>, Unkeyable> {
         let Some(text) = fastgate_base::path::slashes(path) else {
             return Ok(None);
@@ -268,10 +269,19 @@ impl Files {
         if let Some(why) = self.table.refused.get(&text) {
             return Err(Unkeyable(why.clone()));
         }
-        let seen = self
-            .table
-            .at(&text)
-            .filter(|seen| seen.kind != Kind::Absent);
+        let Some(index) = self.table.position(&text) else {
+            return Ok(None);
+        };
+        // A tool can name a file after the scoped scan omitted its bytes.
+        // Read it with the same fingerprint and revision as a wider scan.
+        let seen = match (self.table.seen[index], late) {
+            (None, Some(until)) if self.is_scoped() && !fastgate_base::forbidden(path) => {
+                let hint = self.kept.as_ref().and_then(|kept| kept.table.at(&text));
+                Some(look(&self.root, &self.exclude, until).at(&text, hint.as_ref())?)
+            }
+            (seen, _) => seen,
+        };
+        let seen = seen.filter(|seen| seen.kind != Kind::Absent);
         Ok(seen.map(|seen| {
             let state = [seen.kind as u8, u8::from(seen.executable)];
             let digest = stamp::sealed(&[&state, &seen.digest]);
@@ -325,6 +335,11 @@ impl Files {
         self.scopes
             .as_ref()
             .is_some_and(|scopes| scopes.covers(target))
+    }
+
+    /// Whether Git listed this path only as a candidate to add.
+    pub(crate) fn is_untracked(&self, name: &str) -> bool {
+        self.trees[0].untracked.contains(name)
     }
 
     /// A shared scoped look leaves unneeded regular files without a digest.

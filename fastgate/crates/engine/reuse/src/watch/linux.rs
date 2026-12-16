@@ -230,6 +230,14 @@ impl Watch {
             });
             let path = leaf.as_ref().unwrap_or(path);
             if matches!(stamp, Stamp::Output) {
+                if leaf.is_some()
+                    && path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(fastgate_base::fs::own_output::private_name)
+                {
+                    continue;
+                }
                 if !order.record(path, event.events())? {
                     continue;
                 }

@@ -51,6 +51,8 @@ pub mod graph {
     #[derive(Clone, Serialize, Deserialize)]
     pub struct Metadata {
         pub workspace_root: PathBuf,
+        pub target_directory: Option<PathBuf>,
+        pub build_directory: Option<PathBuf>,
         pub workspace_members: BTreeSet<String>,
         pub workspace_default_members: BTreeSet<String>,
         pub packages: Vec<Package>,

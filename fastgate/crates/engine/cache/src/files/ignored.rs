@@ -86,8 +86,6 @@ pub struct Ignored {
     pub(crate) uncovered: Vec<PathBuf>,
     /// Credential files that count by size and time, because fastgate never opens one.
     pub unopened: Vec<PathBuf>,
-    /// Links to folders, which count by their text, while what they lead to counts where it lies.
-    pub folder_links: Vec<String>,
 }
 
 type Digests = BTreeMap<String, [u8; 32]>;
@@ -251,6 +249,9 @@ fn collect(
     let mut walk = Walk::new(look, (wanted, globs), repo);
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
+        if fastgate_base::fs::own_output::private_path(path) {
+            continue;
+        }
         if *folder {
             walk.ignored_folder(path)?;
             continue;
@@ -276,7 +277,9 @@ fn collect(
     for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
         // Git names a folder here too that holds only ignored ones, which were walked above.
         let mut ignored = entries.ignored.iter();
-        if !ignored.any(|entry| Path::new(&entry.path).starts_with(path)) {
+        if !fastgate_base::fs::own_output::private_path(path)
+            && !ignored.any(|entry| Path::new(&entry.path).starts_with(path))
+        {
             walk.empty_folder(path);
         }
     }
@@ -298,11 +301,10 @@ fn collect(
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
     // a link that leads elsewhere changes the key though neither folder changed.
-    let links = folder_links.clone();
     let output = Output {
         folders,
         loose,
-        links,
+        links: folder_links,
     };
     let mut read = output.read(look, index, wanted.opens.as_ref())?;
     // The slash keeps a folder apart from a file of the same name.
@@ -319,7 +321,6 @@ fn collect(
         unwatched,
         uncovered,
         unopened: read.unopened,
-        folder_links,
     })
 }
 

@@ -8,7 +8,13 @@ use crate::common::{target, write};
 #[test]
 fn streaming_early_case_never_stores_stale_pass_after_edit() {
     let names = ["leaf", "leaf2", "trailer"];
-    let config = format!("[share]\ncpu = '2'\n{}", targets(&names, DECLARED));
+    let config = format!(
+        "[share]\ncpu = '2'\n\
+         [boundary.leaves]\npaths = ['leaf/**', 'leaf2/**', 'mathlib/**', 'Cargo.*']\n\
+         [boundary.last]\npaths = ['trailer/**', 'Cargo.*']\n{}{}",
+        targets(&names[..2], &format!("boundary = 'leaves'\n{DECLARED}")),
+        targets(&names[2..], &format!("boundary = 'last'\n{DECLARED}")),
+    );
     let [leaf, leaf2] = ["leaf", "leaf2"].map(|name| {
         format!(
             r#"#[test]

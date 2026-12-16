@@ -347,7 +347,7 @@ impl Repo {
             "--exclude-standard",
             "-z",
         ])?)?;
-        untracked.retain(|path| !own_output::is_at(&self.top.join(path)));
+        untracked.retain(|path| !own_output::is_at(&self.top, path));
         Ok(Listed {
             tracked,
             untracked,
@@ -417,6 +417,7 @@ impl Repo {
         let all = nul_paths(&self.git(&args, &[])?.stdout)?;
         let mut paths: Vec<String> = all
             .iter()
+            .filter(|path| !own_output::is_at(&self.top, path))
             .filter_map(|p| self.relative(p).map(String::from))
             .collect();
         paths.sort();
@@ -437,6 +438,7 @@ impl Repo {
         let all = nul_paths(&self.git(&args, &[])?.stdout)?;
         Ok(all
             .iter()
+            .filter(|path| !own_output::private_path(path))
             .filter_map(|path| {
                 let relative = self.relative(path).or_else(|| {
                     (path.ends_with('/') && self.prefix.starts_with(path)).then_some("/")

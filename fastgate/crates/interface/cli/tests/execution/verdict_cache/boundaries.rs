@@ -148,6 +148,28 @@ fn boundary_veto_sees_unlisted_small_tree_opens_but_ignores_tool_state() {
 }
 
 #[test]
+fn private_records_are_neither_inputs_nor_observed_reads() {
+    let sample = project("web/dist/.fastgate-build-once/record");
+    sample.write(".gitignore", "/web/dist/\n");
+    commit(sample.dir.path(), "an ignored output tree");
+    let files = [
+        "web/dist/.fastgate-build-once/record",
+        "web/custom/.fastgate-held/lock",
+        "web/.fastgate-build-guard/unit",
+    ];
+    for path in files {
+        sample.write(path, "first");
+    }
+    run(&sample, "fresh");
+    for path in files {
+        sample.write(path, "second");
+    }
+    run(&sample, "reused");
+    sample.write("web/.fastgate-settings/helper", "project input");
+    run(&sample, "fresh");
+}
+
+#[test]
 fn boundary_veto_requires_the_exact_declaration_in_head() {
     let sample = project("web/README.md");
     run(&sample, "fresh");

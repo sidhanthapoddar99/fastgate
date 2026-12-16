@@ -18,6 +18,7 @@ impl RunInputs {
         &mut self,
         request: &Request<'_>,
         target: &str,
+        build_outputs: &[PathBuf],
     ) -> Result<Vec<String>, Unkeyable> {
         let whole = self.whole.as_mut().ok_or_else(|| {
             refusal("a boundary requires a checkout inventory to check omitted reads")
@@ -30,13 +31,21 @@ impl RunInputs {
         }
         let files = &whole.kept.files;
         let lane = Lane::new(request, target, files.root(), &self.stamps)?;
-        let (kept, mut omitted) = lane.partition(files)?;
+        // Build products can appear before the build tool creates its markers.
+        // Only drop watches on generated paths, never on tracked inputs.
+        let roots: Vec<_> = build_outputs
+            .iter()
+            .filter_map(|dir| dir.strip_prefix(files.root()).ok())
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .collect();
+        let generated = |path: &Path| roots.iter().any(|root| path.starts_with(root));
+        let (kept, mut omitted) = lane.partition(files, &generated)?;
         // A tool can stamp a Git-ignored path directly, even though the
         // ignored walk does not visit that file. Count its bytes once.
         for path in whole
             .uncovered()
             .iter()
-            .filter(|path| !lane.stamped.contains(*path))
+            .filter(|path| !lane.stamped.contains(*path) && !generated(path))
         {
             let name = fastgate_base::path::slashes(path)
                 .ok_or_else(|| refusal("a boundary path is not UTF-8"))?;
@@ -44,7 +53,7 @@ impl RunInputs {
         }
         omitted.sort_unstable();
         omitted.dedup();
-        whole.apply(kept)?;
+        whole.apply(kept);
         Ok(omitted)
     }
 }
@@ -70,7 +79,7 @@ impl Lane {
             ))
         })?;
         let stamped = stamps.iter().filter_map(|stamp| {
-            let file = root.join(stamp.key().0);
+            let file = stamp.path_from(&root);
             file.strip_prefix(top).ok().map(Path::to_owned)
         });
         Ok(Self {
@@ -84,7 +93,11 @@ impl Lane {
         })
     }
 
-    fn partition(&self, files: &Files) -> Result<(Vec<PathBuf>, Vec<String>), Unkeyable> {
+    fn partition(
+        &self,
+        files: &Files,
+        generated: &dyn Fn(&Path) -> bool,
+    ) -> Result<(Vec<PathBuf>, Vec<String>), Unkeyable> {
         if let Some((path, why)) = files.refused().next() {
             return Err(Unkeyable(format!(
                 "cannot scope `{}`: {why}",
@@ -110,14 +123,17 @@ impl Lane {
                     }
                     kept.push(path.to_owned());
                 }
-                None if self.stamped.contains(path) || fastgate_base::forbidden(path) => {}
-                None if self.scope.needs(path) => {
-                    return Err(Unkeyable(format!("missing boundary input `{name}`")));
+                // A tool's exact stamp already counts this file. Do not also
+                // count it in the lane just because a peer needed its bytes.
+                None if fastgate_base::forbidden(path) => {}
+                None | Some(Kind::File) if !self.scope.needs(path) => {
+                    if !(self.stamped.contains(path) || generated(path) && files.is_untracked(name))
+                    {
+                        omitted.push(name.to_owned());
+                    }
                 }
-                None => omitted.push(name.to_owned()),
-                Some(Kind::File) if !self.stamped.contains(path) && !self.scope.needs(path) => {
-                    omitted.push(name.to_owned());
-                }
+                None if self.stamped.contains(path) => {}
+                None => return Err(Unkeyable(format!("missing boundary input `{name}`"))),
                 _ => kept.push(path.to_owned()),
             }
         }
@@ -126,12 +142,7 @@ impl Lane {
 }
 
 impl Whole {
-    fn apply(&mut self, kept: Vec<PathBuf>) -> Result<(), Unkeyable> {
-        if let Some(link) = self.ignored.folder_links.first() {
-            return Err(Unkeyable(format!(
-                "cannot scope the ignored folder link `{link}`"
-            )));
-        }
+    fn apply(&mut self, kept: Vec<PathBuf>) {
         let opens = Opens {
             within: Some(kept.into_iter().collect()),
             ..Opens::default()
@@ -143,7 +154,6 @@ impl Whole {
         hash.update(files.digest(&|path| opens.holds(path)));
         self.opens = Some((opens, hash.finalize().into()));
         self.kept = Kept::new(files, BTreeSet::new());
-        Ok(())
     }
 
     /// Files and folder roots omitted while walking Git's ignored entries, all

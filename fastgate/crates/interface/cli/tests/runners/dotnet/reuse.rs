@@ -49,6 +49,8 @@ fn a_build_folder_that_holds_a_tracked_file_keeps_the_pass_too() {
     let project = passing();
     let dir = project.sample.dir.path();
     project.sample.write("A/bin/tool.txt", "one");
+    project.configure("[cache]", "include = ['A/bin/tool.txt']\n[cache]");
+    git(dir, &["add", "fastgate.toml"]);
     git(dir, &["add", "-f", "A/bin/tool.txt"]);
     git(dir, &["commit", "-qm", "a tool"]);
     assert!(!reused(&project, dir));
@@ -110,6 +112,7 @@ fn the_files_a_target_adds_after_the_sdk_hold_its_pass() {
     let theirs = beside.path().join("their.targets");
     let named = format!("env = {{ {AFTER_SDK} = '{}', ", theirs.display());
     project.configure("env = { ", &named);
+    commit(dir, "the target names its additional SDK input");
     assert!(!reused(&project, dir));
     assert!(reused(&project, dir));
     std::fs::write(&theirs, "<Project/>").expect("a file");

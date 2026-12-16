@@ -38,6 +38,17 @@ child_tests! {
         assert_eq!(changed.base, git(tmp.path(), &["rev-parse", "main"]));
     }
 
+    fn private_records_do_not_select_work_or_hide_the_projects_settings() {
+        let tmp = repo(&["app/main.rs"]);
+        let root = tmp.path();
+        for name in ["app/.fastgate-build-once/run.json", "out/.fastgate-held/lock",
+                     "tmp/.fastgate-123/run-1/data/file", ".fastgate-settings/tool"] {
+            write(root, name, "changed");
+        }
+        assert_eq!(changed(root).paths, [".fastgate-settings/tool"]);
+        assert_eq!(Repo::open(root).unwrap().files().unwrap(), [".fastgate-settings/tool", "app/main.rs"]);
+    }
+
     fn a_rename_counts_at_both_ends() {
         let tmp = repo(&["old/name.txt"]);
         fs::create_dir_all(tmp.path().join("new")).unwrap();

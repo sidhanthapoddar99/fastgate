@@ -55,14 +55,15 @@ fn branches(
         }
         for entry in std::fs::read_dir(&path).map_err(failed)? {
             let entry = entry.map_err(failed)?;
+            let basename = entry.file_name();
+            let component = basename.to_str();
+            if component.is_some_and(fastgate_base::fs::own_output::private_name) {
+                continue;
+            }
             let file = entry.path();
             let meta = std::fs::symlink_metadata(&file).map_err(failed)?;
             if meta.is_dir() {
-                if !entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|s| CACHES.contains(&s))
-                {
+                if !component.is_some_and(|s| CACHES.contains(&s)) {
                     pending.push(file);
                 }
             } else {

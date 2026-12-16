@@ -6,16 +6,13 @@ use fastgate_reuse::watch::Reads;
 use std::path::Path;
 
 impl Run<'_> {
-    pub(super) fn stamp_ignored(
+    pub(super) fn stamp_observed(
         &mut self,
         target: &TargetReport,
         pending: &mut Pending,
         opened: Reads,
         ended: Option<(i64, i64)>,
     ) -> Result<(), String> {
-        let Some(first) = opened.paths.first() else {
-            return Ok(());
-        };
         let root = pending.before.files.root();
         pending.outputs.rewritten.extend(
             opened
@@ -30,6 +27,8 @@ impl Run<'_> {
             .map_or(&[][..], |whole| whole.uncovered());
         let began =
             super::super::unix_time(pending.looked).ok_or("could not establish the run start")?;
+        let mut first_ignored = None;
+        let mut ignored_count = 0;
         for path in &opened.paths {
             let relative = path
                 .strip_prefix(root)
@@ -38,7 +37,10 @@ impl Run<'_> {
                 fastgate_base::path::slashes(relative).ok_or("the opened path is not UTF-8")?;
             let ignored = fastgate_workspace::boundary::default_ignored(&name)
                 || super::starting::ignored_root(uncovered, relative);
-            if !ignored {
+            if ignored {
+                first_ignored.get_or_insert(path);
+                ignored_count += 1;
+            } else if !self.in_lanes(&self.siblings, &name) {
                 return Err(format!("boundary contradicted at `{name}`"));
             }
             let rewritten = opened.rewritten.contains(path);
@@ -52,9 +54,11 @@ impl Run<'_> {
                 .observed
                 .push(stamp(root, relative, cutoff, prior, rewritten)?);
         }
-        if self.loaded.project.warnings.ignored_read {
+        if self.loaded.project.warnings.ignored_read
+            && let Some(first) = first_ignored
+        {
             let name = first.strip_prefix(root).unwrap_or(first).display();
-            let more = match opened.paths.len() {
+            let more = match ignored_count {
                 1 => String::new(),
                 n => format!(" and {} more", n - 1),
             };

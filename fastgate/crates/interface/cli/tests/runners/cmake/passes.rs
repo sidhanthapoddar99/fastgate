@@ -41,6 +41,10 @@ fn a_pass_rests_on_each_header_that_a_compiler_read() {
         "fastgate.toml",
         &crate::common::bounded(format!("{CONFIG}cache-inputs = 'declared'\n")),
     );
+    commit(
+        project.sample.dir.path(),
+        "declare the target that reads the header",
+    );
     let flags = format!("-isystem {}", system.path().display());
     let run = || project.run_env(&["--cache", "c"], &[("CXXFLAGS", &flags)]);
     let first = run();

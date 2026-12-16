@@ -86,8 +86,8 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// No bytes under an omitted directory are read by this walk. The watcher
-    /// must be able to observe its real name, so a link cannot stand in for it.
+    /// Watch omissions by their real names. An omitted directory link
+    /// counts by its link text and the inputs named by the tool.
     pub(super) fn omit(&mut self, path: &str) -> Result<(), Stop> {
         // An explicit output exclusion also covers producers reopening
         // their temporary files. This walk only handles Git-ignored paths.
@@ -98,6 +98,13 @@ impl<'a> Walk<'a> {
         }
         if self.globs.scoped() && known(name(path)) != Some(Kind::Cache) {
             if is_link(&self.look.root.join(path)) {
+                // A directory watch cannot follow an alias. Keep its destination
+                // in the key, alongside any inputs the tool names through it.
+                if self.look.root.join(path).is_dir() {
+                    self.folder_links.push(path.to_owned());
+                    self.unwatched.push(path.into());
+                    return Ok(());
+                }
                 return Err(refused(path, "is a link across a test boundary"));
             }
             self.uncovered.push(path.into());
@@ -348,6 +355,9 @@ impl<'a> Walk<'a> {
             self.count()?;
             let name = entry.file_name().into_string();
             let name = name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
+            if fastgate_base::fs::own_output::private_name(&name) {
+                continue;
+            }
             let kind = entry.file_type().map_err(failed)?;
             if !kind.is_dir() && !kind.is_file() && !kind.is_symlink() {
                 continue;

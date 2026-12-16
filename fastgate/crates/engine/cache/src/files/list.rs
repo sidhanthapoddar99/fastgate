@@ -76,7 +76,7 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
         }
         for path in others {
             let path = tree.prefix.clone() + &path;
-            if excluded(&look.exclude, path.as_ref()) || own_output::is_at(&look.root.join(&path)) {
+            if excluded(&look.exclude, path.as_ref()) || own_output::is_at(&look.root, &path) {
                 continue;
             }
             if let Some(nested) = path.strip_suffix('/') {

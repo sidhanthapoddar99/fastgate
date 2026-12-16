@@ -103,11 +103,30 @@ pub fn platform_warning(loaded: &Loaded) -> Option<Diagnostic> {
     })
 }
 
+pub(super) type Lanes = BTreeMap<String, fastgate_workspace::boundary::Scope>;
+
 impl Run<'_> {
-    /// Kernel watches have no process attribution. A worker can observe the
-    /// compiler and tests of its peers, so only opens outside all their lanes
-    /// are attributable. Each target keeps its own input key.
-    pub fn parallel_lanes(&mut self, selection: &[String], own: &str) {
+    /// Kernel watches have no process attribution. Separate other targets,
+    /// whose combined lanes are allowed, from parts of the same target,
+    /// whose ambiguous reads must count toward each candidate pass.
+    pub fn parallel_lanes(&mut self, selection: &[String], own: &str, part: Option<&str>) {
+        // Siblings share one selection. Keep watching their inputs and count an
+        // ambiguous open in every part that saw it, including the actual reader.
+        if let Some(part) = part
+            && let Some(leaves) = self.loaded.config.graph.leaves(own)
+        {
+            for name in leaves
+                .iter()
+                .map(|leaf| leaf.id.run_name())
+                .filter(|name| *name != part)
+            {
+                if let Ok(scope) =
+                    fastgate_workspace::boundary::Scope::new(&self.loaded.project, name)
+                {
+                    self.siblings.insert(name.to_owned(), scope);
+                }
+            }
+        }
         for name in selection.iter().filter(|name| name.as_str() != own) {
             if let Ok(scope) = fastgate_workspace::boundary::Scope::new(&self.loaded.project, name)
             {
@@ -123,20 +142,26 @@ impl Run<'_> {
         self.pending.get(target)?.watch.as_ref()?.as_ref().ok()
     }
 
+    fn in_lanes(&self, lanes: &Lanes, name: &str) -> bool {
+        if lanes.is_empty() {
+            return false;
+        }
+        let Some(relative) = name.strip_prefix(&self.place.repo.prefix) else {
+            return false;
+        };
+        lanes.values().any(|scope| scope.matches(relative))
+            || self
+                .loaded
+                .compiled
+                .read_hits(relative)
+                .any(|(name, _)| lanes.contains_key(name))
+    }
+
     pub(super) fn watch_omissions(&self, target: &str, pending: &mut Pending) {
         let mut names = pending.before.omitted.clone();
         if !self.peers.is_empty() {
-            let prefix = &self.place.repo.prefix;
             names.retain(|path| {
-                let Some(relative) = path.strip_prefix(prefix) else {
-                    return true;
-                };
-                !self.peers.values().any(|scope| scope.matches(relative))
-                    && !self
-                        .loaded
-                        .compiled
-                        .read_hits(relative)
-                        .any(|(name, _)| self.peers.contains_key(name))
+                !self.in_lanes(&self.peers, path) || self.in_lanes(&self.siblings, path)
             });
         }
         if !names.is_empty() && fastgate_reuse::watch::AVAILABLE {
@@ -229,7 +254,7 @@ impl Run<'_> {
                 .inputs
                 .stamps()
                 .iter()
-                .map(|stamp| self.loaded.root.join(stamp.key().0)),
+                .map(|stamp| stamp.path_from(&self.loaded.root)),
         );
         Ok(covered)
     }
@@ -251,7 +276,7 @@ impl Run<'_> {
             }
             let covered = self.accounted(target, pending)?;
             opened.paths.retain(|path| !covered.contains(path));
-            self.stamp_ignored(target, pending, opened, ended)
+            self.stamp_observed(target, pending, opened, ended)
         });
         pending.outputs.files.clear();
         let why = result.err()?;
