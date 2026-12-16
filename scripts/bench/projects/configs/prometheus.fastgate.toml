@@ -6,6 +6,13 @@
 [cache]
 exclude = ["data", "data-agent"]
 
+# The CLI suite compares its generated help with the command-line docs.
+
+[boundary.module]
+paths = ["**"]
+include = ["docs/**", "**/testdata/**/*.md"]
+
 [target.go]
+boundary = "module"
 runner = "go"
 budget = "2m"

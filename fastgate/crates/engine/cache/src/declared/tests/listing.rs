@@ -140,8 +140,8 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
     let mut config = String::new();
     for i in 0..6 {
         config.push_str(&format!(
-            "[target.t{i}]\nrunner = \"command\"\ncache-inputs = \"declared\"\n\
-             command = [\"/bin/sh\", \"shared.sh\"]\nowns = [\"own_{i}.txt\"]\n\
+            "[boundary.lane{i}]\npaths=['own_{i}.txt']\n[target.t{i}]\nboundary='lane{i}'\nrunner = \"command\"\ncache-inputs = \"declared\"\n\
+             command = [\"/bin/sh\", \"shared.sh\"]\n\
              reads = [\"shared.sh\", \"common.txt\"]\n\n"
         ));
         fs::write(root.join(format!("own_{i}.txt")), format!("own {i}\n")).unwrap();

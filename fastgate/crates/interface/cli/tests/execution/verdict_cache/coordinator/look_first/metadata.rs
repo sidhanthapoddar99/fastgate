@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-const ONE: &str = "[target.t]\nrunner = 'rust'\nowns = ['**/*.rs']\nbudget = '30s'\n";
+const ONE: &str = "[boundary.sources]\npaths = ['**/*.rs']\n[target.t]\nboundary = 'sources'\nrunner = 'rust'\nbudget = '30s'\n";
 const RUN: [&str; 4] = ["run", "--json", "--changed", "HEAD"];
 
 /// `alpha` and `beta` below `crates`, which a member glob picks, and `outer` outside the checkout,
@@ -199,7 +199,7 @@ fn a_later_run_takes_its_runners_answer_until_a_file_it_rests_on_changes() {
 
 #[test]
 fn every_worker_of_a_run_takes_the_answer() {
-    let other = "[target.u]\nrunner = 'rust'\nthreads = 1\nbudget = '30s'\n";
+    let other = "[target.u]\nboundary = 'sources'\nrunner = 'rust'\nthreads = 1\nbudget = '30s'\n";
     let project = Project::quiet(&format!("{ONE}{other}"));
     let (report, exit) = project.waits(&RUN, || {});
     assert_eq!((exit, project.full_answers()), (0, 1), "{report}");

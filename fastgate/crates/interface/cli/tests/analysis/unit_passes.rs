@@ -95,14 +95,14 @@ impl Project {
         };
         let units: String = UNITS.iter().map(unit).collect();
         let config = format!(
-            "{units}[target.tests]\nrunner = 'command'\ncommand = ['true']\nowns = ['notes.md']\n"
+            "{units}[boundary.lane-tests]\npaths = ['notes.md']\ninclude = ['notes.md']\n[target.tests]\nrunner = 'command'\ncommand = ['true']\nboundary = 'lane-tests'\n"
         );
         let project = Self {
             sample,
             env: Vec::new(),
         };
         for (file, text) in [
-            ("fastgate.toml", config.as_str()),
+            ("fastgate.toml", crate::common::bounded(&config).as_str()),
             ("web/tsc", TSC),
             ("web/tsconfig.json", "{}\n"),
             ("web/a.ts", "export {}\n"),
@@ -232,7 +232,7 @@ fn a_switch_that_turns_reuse_off_runs_the_tool() {
     let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
     project.write(
         "fastgate.toml",
-        &format!("[cache]\nreuse = false\n{config}"),
+        &crate::common::bounded(format!("[cache]\nreuse = false\n{config}")),
     );
     for _ in 0..2 {
         project.fresh("ts", "`[cache] reuse = false`");
@@ -244,7 +244,7 @@ fn a_switch_that_turns_reuse_off_runs_the_tool() {
     );
     project.write(
         "fastgate.toml",
-        &declared.replace("reads = ['web/**']", "reads = ['web/tsc']"),
+        &crate::common::bounded(declared.replace("reads = ['web/**']", "reads = ['web/tsc']")),
     );
     project.write("web/tsc", &format!("{TSC}\n"));
     project.settled("ts", "`cache-inputs = \"declared\"`");
@@ -254,7 +254,7 @@ fn a_switch_that_turns_reuse_off_runs_the_tool() {
         "runner = 'tsc'\n",
         "runner = 'tsc'\ncache-inputs = 'never'\n",
     );
-    project.write("fastgate.toml", &never);
+    project.write("fastgate.toml", &crate::common::bounded(never));
     for _ in 0..2 {
         project.fresh("ts", "`cache-inputs = \"never\"`");
     }
@@ -319,7 +319,10 @@ fn no_cache_runs_each_unit_fresh_and_a_finding_takes_its_pass() {
     }
     let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
     for cached in ["# two\n", "[python.typecheck.mypy]\nincremental = true\n"] {
-        project.write("fastgate.toml", &format!("{config}{cached}"));
+        project.write(
+            "fastgate.toml",
+            &crate::common::bounded(format!("{config}{cached}")),
+        );
         for unit in ["ts", "py"] {
             project.settled(unit, "this config");
             project.write(".git/fail", "");

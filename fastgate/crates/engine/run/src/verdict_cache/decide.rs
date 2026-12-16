@@ -180,7 +180,7 @@ impl<'a> Run<'a> {
             }
             return decided;
         }
-        let lookups = match self.moment() {
+        let lookups = match self.moment(asked) {
             Ok(lookups) => lookups,
             Err(why) => {
                 for (target, _) in asked {
@@ -227,7 +227,7 @@ impl<'a> Run<'a> {
         if !self.config_matches() {
             return digests;
         }
-        let Ok(listing) = self.moment() else {
+        let Ok(listing) = self.moment(asked) else {
             return digests;
         };
         let jobs = self.prepare_jobs(asked);
@@ -259,15 +259,27 @@ impl<'a> Run<'a> {
     }
 
     /// The checkout now. A later decision of one run asks what moved since the one before, and
-    /// shares its look when nothing did. Before the run's commands, the first takes the file list
-    /// this process took first, because each answer from it waits for a later look that lists
-    /// again: the second look of a match, and the look after a run before its pass is stored.
-    /// After them it lists the checkout now, because a failure is remembered by that look alone.
-    pub(super) fn moment(&mut self) -> Result<Listing<'a>, Unkeyable> {
+    /// shares its look when nothing did.
+    pub(super) fn moment(
+        &mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+    ) -> Result<Listing<'a>, Unkeyable> {
         let place = Arc::clone(&self.place);
         let listing = match self.files.take() {
-            None if self.after_run => Listing::look(place, until()),
-            None => Listing::first(place, until()),
+            None if self.checked.is_empty() => Listing::look_scoped(
+                place,
+                until(),
+                &self.loaded.project,
+                asked.iter().map(|(name, _)| name.as_str()),
+            ),
+            None => Listing::look(place, until()),
+            Some(files) if self.checked.is_empty() => Listing::after_scoped(
+                place,
+                &files,
+                until(),
+                &self.loaded.project,
+                asked.iter().map(|(name, _)| name.as_str()),
+            ),
             Some(files) => Listing::after(place, &files, until()),
         }?;
         self.files = Some(Arc::clone(listing.files()));
@@ -342,7 +354,7 @@ impl<'a> Run<'a> {
                 &pending.launched,
                 &confirmations,
             )?;
-            pending.before.verify_unchanged(&after, &BTreeSet::new())
+            pending.before.verify_unchanged(&after, None)
         });
         let mut confirmed = Vec::new();
         for (found, outcome) in matched.into_iter().zip(outcomes) {
@@ -508,6 +520,9 @@ impl<'a> Run<'a> {
         let looked = Looked {
             target,
             pending: Pending {
+                watch: None,
+                observed: Vec::new(),
+                outputs: Default::default(),
                 attempt,
                 key,
                 grouped,
@@ -528,6 +543,9 @@ impl<'a> Run<'a> {
     /// or outside shadow mode a match drawn for a sample. Shadow mode checks a match as a hit
     /// would, then runs fresh to compare.
     fn sort(&mut self, looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
+        if matches!(&decision, Lookup::Hit(_)) {
+            self.warn_hit(&looked.pending.before);
+        }
         match decision {
             Lookup::Hit(pass) => Some(Matched { looked, pass }),
             Lookup::Sample(pass) if self.shadow.is_some() => Some(Matched { looked, pass }),
@@ -559,6 +577,7 @@ impl<'a> Run<'a> {
             note,
         } = looked;
         pending.sampled = sampled;
+        self.watch_omissions(&target, &mut pending);
         self.decisions
             .insert(target.clone(), (Some(pending.key.clone()), note));
         self.pending.insert(target, pending);
@@ -576,6 +595,9 @@ impl<'a> Run<'a> {
             ledger.would_reuse(&looked.target, &pass.origin);
             self.wait(looked, Some(pass));
             return None;
+        }
+        if !self.checked.contains_key(&looked.target) {
+            self.warn_platform_once();
         }
         let Looked {
             target,

@@ -72,10 +72,12 @@ fn fixture() -> Sample {
         fs::create_dir_all(root.join(directory)).unwrap();
     }
     let config = format!(
-        r#"[target.web-tests]
+        r#"[boundary.lane-web-tests]
+paths = ["web/*.ts"]
+[target.web-tests]
 runner = "command"
 command = ["true"]
-owns = ["web/*.ts"]
+boundary = 'lane-web-tests'
 [target.python-types]
 {PYTHON}
 [target.web-types]
@@ -96,7 +98,7 @@ ignore = true
 "#,
     );
     for (file, content) in [
-        ("fastgate.toml", config.as_str()),
+        ("fastgate.toml", crate::common::bounded(&config).as_str()),
         ("app/mypy", MYPY),
         ("app/pkg/a.py", "value = 1\n"),
         ("app/pkg/b.py", "from a import value\n"),
@@ -171,7 +173,7 @@ command = ["python3", "drive.py", {bin}, {receipts}]
 timeout = "60s"
 "#
     ));
-    fs::write(config, text).unwrap();
+    crate::common::write_project(config, text).unwrap();
     let (doc, out) = sample.json_env(&["run", "outer"], &[("FG_TEST_COLD_MEMORY_MIB", "4096")]);
     let children = (0..4)
         .map(|n| {
@@ -294,7 +296,7 @@ fn changing_the_literal_extends_file_selects_the_project() {
     let sample = fixture();
     let root = sample.dir.path();
     let config = root.join("fastgate.toml");
-    fs::write(
+    crate::common::write_project(
         &config,
         fs::read_to_string(&config)
             .unwrap()
@@ -324,7 +326,7 @@ fn a_whole_unit_cannot_be_covered_by_a_different_native_check() {
     let config = fs::read_to_string(&project).unwrap();
     let different = PYTHON.replace(r#"paths = ["pkg"]"#, r#"paths = ["pkg/a.py"]"#);
     let configure = |cover: &str| {
-        fs::write(
+        crate::common::write_project(
             &project,
             format!(
                 "{}\n[target.narrow-types]\nselection = \"affected\"\n{cover}",
@@ -404,7 +406,7 @@ fn typecheck_uses_its_whole_unit_memory_estimate_up_to_the_project_cap() {
     let sample = fixture();
     let file = sample.dir.path().join("fastgate.toml");
     let config = fs::read_to_string(&file).unwrap();
-    fs::write(file, format!("{config}\n[share]\nmemory = \"2GiB\"\n")).unwrap();
+    crate::common::write_project(file, format!("{config}\n[share]\nmemory = \"2GiB\"\n")).unwrap();
     let out = sample
         .command()
         .args(["typecheck", "web-types", "--json"])
@@ -601,7 +603,7 @@ fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
         "launcher = [\"sh\"]\nexecutable = \"./mypy\"",
         &format!("executable = {:?}", tool.to_str().unwrap()),
     );
-    fs::write(config, text).unwrap();
+    crate::common::write_project(config, text).unwrap();
     fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
 
     let (doc, out) = sample.json(&["typecheck", "python-types"]);
@@ -804,6 +806,6 @@ fn pth_fixture(root: &Path, interpreter: &str, pth: &str, driver: &str) {
         "launcher = [\"sh\"]\nexecutable = \"./mypy\"",
         "executable = \"./.venv/bin/mypy\"",
     );
-    fs::write(config, text).unwrap();
+    crate::common::write_project(config, text).unwrap();
     write(root, ".git/info/exclude", ".fastgate-settings/\n.venv/\n");
 }

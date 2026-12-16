@@ -7,6 +7,9 @@ fn migrates_project_includes_local_preserves_comments_and_is_idempotent() {
     fs::create_dir(dir.path().join(".git")).unwrap();
     let orig_main = "\
 # Project header comment
+[boundary.suite]
+paths = ['src/**']
+
 [project]
 # Project ID comment
 id = \"demo\" # inline id
@@ -30,6 +33,7 @@ opt-level = 1
 incremental = false
 
 [target.t]
+boundary = 'suite'
 runner = \"command\"
 command = [\"true\"]
 ";
@@ -135,6 +139,13 @@ fn assert_equivalent_project_config(before: &crate::config::Loaded, after: &crat
         let mut config = loaded.config.clone();
         for target in config.model.targets.values_mut() {
             target.source.line = None;
+        }
+        for group in config.model.groups.values_mut() {
+            if let crate::select::GroupEdges::Reaches(users) = &mut group.edges {
+                for user in users {
+                    user.source.line = None;
+                }
+            }
         }
         config
     };

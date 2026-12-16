@@ -288,9 +288,29 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
     if proof.read_exact(&mut grant).is_err() || grant != *b"y" {
         return 3;
     }
+    yield_to_the_launcher_in_an_oom();
     let _ = fastgate_base::launch::replace(Command::new(executable).args(argv));
     let _ = proof.write_all(b"f");
     3
+}
+
+/// The kernel's highest `oom_score_adj`: a process with it is killed for memory before one with a
+/// lower score, whatever their sizes, unless that one holds nearly all the memory under the cap.
+const OOM_SCORE_ADJ_MAX: &str = "1000";
+
+/// Has the kernel kill the payload, and every process it starts, before its launcher when the run
+/// runs out of memory. The launcher shares the run's scope, and its watch is what ends the scope
+/// whole on a kill and its receipt what records the run's end. Ranked by size alone, the launcher
+/// can be the largest process left: right after a kill, the victim's memory is still charged while
+/// it exits, so any read the launcher makes is charged to the full scope and has the kernel choose
+/// again, and the launcher then dies before its watch ends the rest. Any process may raise its own
+/// score, and what it starts inherits it. A host that refuses the write keeps the kernel's order,
+/// and the waiter's watch outside the scope still ends the scope.
+fn yield_to_the_launcher_in_an_oom() {
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/proc/self/oom_score_adj")
+        .and_then(|mut score| score.write_all(OOM_SCORE_ADJ_MAX.as_bytes()));
 }
 
 fn address(name: &OsStr) -> io::Result<SocketAddr> {

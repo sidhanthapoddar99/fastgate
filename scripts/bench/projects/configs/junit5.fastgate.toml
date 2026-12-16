@@ -19,77 +19,64 @@
 # itself, so an edit to any main module selects every test project. A test-source edit selects
 # only its own project.
 
-[project]
+[general]
 id = "junit5"
 
-[defaults]
+[test]
 budget = "10m"
 
-[group.everything]
-reaches = ["@default"]
-
-[[rule]]
-paths = ["**/*.md", ".github/**", ".idea/**", ".editorconfig", ".gitattributes", ".gitignore", ".jitpack.yml", "KEYS"]
-ignore = true
-
-[[rule]]
-paths = ["jupiter-tests/**"]
-owner = "jupiter-tests"
-
-[[rule]]
-paths = ["platform-tests/**"]
-owner = "platform-tests"
-
-[[rule]]
-paths = ["platform-tooling-support-tests/**"]
-ignore = true
-
-[[rule]]
-paths = ["documentation/**"]
-owner = "documentation"
-
-[[rule]]
-paths = ["junit-vintage-engine/src/test/**"]
-owner = "junit-vintage-engine"
-
-# Main modules, the build logic and the wrapper: every test project reads them.
-[[rule]]
+[boundary.modules]
 paths = ["junit-*/**", "gradle/**", "*.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat"]
-owner = "everything"
+ignore = ["junit-vintage-engine/src/test/**"]
+
+[boundary.jupiter]
+paths = ["jupiter-tests/**"]
+uses = ["modules"]
+
+[boundary.platform]
+paths = ["platform-tests/**"]
+uses = ["modules"]
+
+[boundary.examples]
+paths = ["documentation/**"]
+uses = ["modules"]
+
+[boundary.vintage]
+paths = ["junit-vintage-engine/src/test/**"]
+uses = ["modules"]
 
 [target.jupiter-tests]
+boundary = "jupiter"
 runner = "command"
 command = ["bash", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; rm -rf jupiter-tests/build/test-results/test; ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :jupiter-tests:test --rerun --console=plain; e=$?; python3 \"$HOME/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" 'jupiter-tests/build/test-results/test/*.xml'; exit $e"]
 junit = true
 threads = 8
-cache-inputs = "declared"
 path-independent = true
 description = "The Jupiter API, engine and params tests"
 
 [target.platform-tests]
+boundary = "platform"
 runner = "command"
 command = ["bash", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; rm -rf platform-tests/build/test-results/test; ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :platform-tests:test --rerun --console=plain; e=$?; python3 \"$HOME/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" 'platform-tests/build/test-results/test/*.xml'; exit $e"]
 junit = true
 threads = 8
-cache-inputs = "declared"
 path-independent = true
 description = "The JUnit Platform tests"
 
-
 [target.documentation]
+boundary = "examples"
 runner = "command"
 command = ["bash", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; rm -rf documentation/build/test-results/test; ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :documentation:test --rerun --console=plain; e=$?; python3 \"$HOME/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" 'documentation/build/test-results/test/*.xml'; exit $e"]
 junit = true
 threads = 8
-cache-inputs = "declared"
 path-independent = true
 description = "The user guide's example tests"
 
 [target.junit-vintage-engine]
+boundary = "vintage"
 runner = "command"
 command = ["bash", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; rm -rf junit-vintage-engine/build/test-results/test; ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :junit-vintage-engine:test --rerun --console=plain; e=$?; python3 \"$HOME/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" 'junit-vintage-engine/build/test-results/test/*.xml'; exit $e"]
 junit = true
 threads = 8
-cache-inputs = "declared"
 path-independent = true
 description = "The Vintage engine's tests"

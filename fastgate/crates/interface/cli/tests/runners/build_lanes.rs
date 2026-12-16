@@ -46,8 +46,9 @@ const PROJECT: &str = r#"
 === fastgate.toml
 general.id = "lanes"
 rust.test.share-builds = true
-target.app = { runner = "rust", packages = ["app"], threads = 1, cache-inputs = "declared" }
-target.quick = { runner = "command", command = ["true"] }
+boundary.fixture.paths = ["**"]
+target.app = { boundary = "fixture", runner = "rust", packages = ["app"], threads = 1, cache-inputs = "declared" }
+target.quick = { boundary = "fixture", runner = "command", command = ["true"] }
 === .gitignore
 target
 .git-fixture-home

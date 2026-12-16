@@ -28,18 +28,23 @@ reaches = ["api", "web"]
 [group.layout]
 selects = ["web-focus"]
 
+[boundary.lane-api]
+paths = ["api/**"]
 [target.api]
 runner = "command"
 command = ["true"]
-owns = ["api/**"]
+boundary = 'lane-api'
 reads = ["docs/api.md"]
 
+[boundary.lane-web]
+paths = ["web/**"]
 [target.web]
 runner = "command"
 command = ["true"]
-owns = ["web/**"]
+boundary = 'lane-web'
 
 [target.web-focus]
+boundary = 'lane-web'
 runner = "command"
 command = ["true"]
 selection = "affected"
@@ -75,7 +80,7 @@ fn write_sources(dir: &Path) {
 fn project() -> Sample {
     let s = Sample::new();
     let dir = s.dir.path();
-    fs::write(dir.join("fastgate.toml"), CONFIG).expect("config");
+    crate::common::write_project(dir.join("fastgate.toml"), CONFIG).expect("config");
     write_sources(dir);
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", "project"]);
@@ -135,7 +140,11 @@ fn a_plan_of_mixed_changes_gives_each_target_its_reasons_in_json_and_text() {
         serde_json::json!([shown, reason["rule"]["glob"]]),
         serde_json::json!([["lib/a.rs", "lib", ["web"]], "lib/**"])
     );
-    assert_eq!(doc["targets"][1]["paths"], serde_json::json!(["lib/a.rs"]));
+    // The explicit group and the web boundary both contribute reasons.
+    assert_eq!(
+        doc["targets"][1]["paths"],
+        serde_json::json!(["lib/a.rs", "web/layout/d.ts"])
+    );
     assert_eq!(names(&doc, "covered"), ["web-focus"]);
     assert_eq!(doc["covered"][0]["covered_by"], "web");
     assert_eq!(doc["skipped_untracked"], 1);
@@ -148,12 +157,12 @@ fn a_plan_of_mixed_changes_gives_each_target_its_reasons_in_json_and_text() {
 }
 
 #[test]
-fn an_unowned_path_runs_every_default_target() {
+fn an_unowned_path_reaches_no_target() {
     let s = project();
     write(s.dir.path(), "Makefile");
     let (doc, _) = s.json(&["plan", "--changed", "main"]);
-    assert_eq!(doc["outcome"], "unowned");
-    assert_eq!(names(&doc, "targets"), ["api", "web"]);
+    assert_eq!(doc["outcome"], "all-ignored");
+    assert!(names(&doc, "targets").is_empty());
     assert_eq!(doc["paths"][0]["fate"], "unowned");
 }
 
@@ -177,28 +186,28 @@ fn explain_shows_the_rule_the_lost_rules_and_the_targets() {
     let (doc, out) = s.json(&["plan", "--explain", "web/layout/d.ts"]);
     assert_eq!(code(&out), 0);
     let path = &doc["paths"][0];
-    assert_eq!(path["owner"], "layout");
-    assert_eq!(path["shadowed"][0]["glob"], "web/**");
-    assert_eq!(names(&doc, "targets"), ["web-focus"]);
+    assert_eq!(path["owner"], "lane-web");
+    assert_eq!(path["shadowed"][0]["glob"], "web/layout/**");
+    assert_eq!(names(&doc, "targets"), ["web"]);
     let text = stdout(&s.run(&["plan", "--explain", "./web/layout/d.ts"]));
     assert!(text.contains("also matches, but loses"), "{text}");
 }
 
 #[test]
-fn explaining_a_path_outside_the_project_uses_the_default_targets() {
+fn explaining_a_path_outside_the_project_reaches_no_target() {
     let s = project_without_git();
     let outside = s.dir.path().parent().expect("a parent").join("x.rs");
     for path in [outside.to_str().expect("UTF-8"), "../sibling/README.md"] {
         let (doc, out) = s.json(&["plan", "--explain", path]);
         assert_eq!(code(&out), 0, "{path}: {doc:#}");
-        assert_eq!(doc["outcome"], "unowned", "{path}");
+        assert_eq!(doc["outcome"], "all-ignored", "{path}");
         assert_eq!(doc["paths"][0]["fate"], "outside-root", "{path}");
-        assert_eq!(names(&doc, "targets"), ["api", "web"], "{path}");
+        assert!(names(&doc, "targets").is_empty(), "{path}");
     }
     let root = s.dir.path().canonicalize().expect("a root");
     let inside = root.join("web/layout/d.ts");
     let (doc, _) = s.json(&["plan", "--explain", inside.to_str().expect("UTF-8")]);
-    assert_eq!(doc["paths"][0]["owner"], "layout");
+    assert_eq!(doc["paths"][0]["owner"], "lane-web");
 }
 
 #[test]
@@ -216,7 +225,7 @@ fn an_invalid_model_exits_2_before_any_selection() {
         "reaches = [\"api\", \"web\"]",
         "reaches = [\"api\", \"ghost\"]",
     );
-    fs::write(s.dir.path().join("fastgate.toml"), bad).expect("config");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), bad).expect("config");
     let (doc, out) = s.json(&["plan"]);
     assert_eq!(code(&out), 2);
     assert_eq!(doc["diagnostics"][0]["code"], "FG4002");
@@ -279,11 +288,13 @@ fn a_check_rung_with_no_follows_to_load_could_not_be_planned() {
 fn a_plan_names_the_targets_that_run_only_by_name() {
     let sample = Sample::new();
     let target = |name: &str, more: &str| {
-        format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\n{more}")
+        format!(
+            "[target.{name}]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n{more}"
+        )
     };
     let parts = "[target.all]\nrunner = 'parts'\nparts = ['piece']\n";
     let main = target("unit", "") + &target("piece", "selection = 'opt-in'\n") + parts;
-    sample.write("fastgate.toml", &main);
+    sample.write("fastgate.toml", &crate::common::bounded(main));
     let suites: String = (0..10)
         .map(|n| {
             target(

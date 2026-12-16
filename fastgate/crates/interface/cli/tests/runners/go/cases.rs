@@ -18,7 +18,7 @@ fn goflags_cannot_leave_a_case_out() {
     let dir = sample.dir.path();
     for flag in ["-skip=^TestLeftOut$", "-run=^TestNone$"] {
         let config = CONFIG.replace("GOFLAGS = ''", &format!("GOFLAGS = '{flag}'"));
-        std::fs::write(dir.join("fastgate.toml"), config).expect("test selection");
+        crate::common::write_project(dir.join("fastgate.toml"), config).expect("test selection");
         let (doc, exit) = run(&sample, dir, &[], &[]);
         assert_eq!(exit, 1, "{doc}");
         assert_eq!(doc["cases"]["failed"], 1, "{doc}");

@@ -5,6 +5,8 @@
 //! every file again and keeps only the earlier selection mapping, when no file came or went.
 
 mod git_state;
+mod scoped;
+pub(crate) use scoped::Scopes;
 
 use super::excludes::{Entries, GitIgnored};
 use super::refusal;
@@ -104,15 +106,6 @@ impl<'a> Listing<'a> {
     pub fn look(place: Arc<Place<'a>>, until: Instant) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
         let files = Files::look(&place.repo, &place.folder, &place.exclude, until)?;
-        Ok(Self::of(place, Arc::new(files), Vec::new()))
-    }
-
-    /// Looks at the checkout now as [`Files::first`] does: with the file list this process took
-    /// first, for the first moment before a run. Every answer from it waits for [`Listing::next`]
-    /// or [`Listing::after`], which list again.
-    pub fn first(place: Arc<Place<'a>>, until: Instant) -> Result<Self, Unkeyable> {
-        let _list = fastgate_base::trace::span("cache_checkout_list");
-        let files = Files::first(&place.repo, &place.folder, &place.exclude, until)?;
         Ok(Self::of(place, Arc::new(files), Vec::new()))
     }
 

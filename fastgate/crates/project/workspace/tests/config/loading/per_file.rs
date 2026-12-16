@@ -1,7 +1,8 @@
 use crate::config::common::{Setup, TARGET};
 use fastgate_workspace::config::RunKind;
 
-const HEAD: &str = "[target.t]\nrunner = 'command'\n";
+const HEAD: &str =
+    "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'command'\n";
 const FORM: &str =
     "per-file = { files = ['tests/**/*.test.ts'], command = ['bun', 'test', '{file}'] }\n";
 
@@ -67,7 +68,9 @@ fn per_file_and_whole_command_are_exclusive() {
 
 #[test]
 fn per_file_is_only_for_the_command_runner() {
-    let text = format!("[target.t]\nrunner = 'go'\n{FORM}");
+    let text = format!(
+        "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'go'\n{FORM}"
+    );
     let faults = Setup::new(&[("fastgate.toml", &text)], &[])
         .load(&[], &[])
         .expect_err("key belongs to the command runner");

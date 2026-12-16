@@ -1,28 +1,34 @@
 use super::*;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 
+const BOUNDARY: &str = r#"
+[boundary.workspace]
+paths = ["**"]
+runner = "rust"
+"#;
+
 const TARGETS: &str = r#"
 [target.alpha]
-runner = "rust"
+boundary = "workspace"
 packages = ["alpha"]
 [target.beta]
-runner = "rust"
+boundary = "workspace"
 packages = ["beta", "alpha"]
 [target.gamma]
-runner = "rust"
+boundary = "workspace"
 packages = ["gamma"]
 [target.featured]
-runner = "rust"
+boundary = "workspace"
 packages = ["delta"]
 features = ["extra"]
 [target.unnamed]
-runner = "rust"
+boundary = "workspace"
 [target.elsewhere]
-runner = "rust"
+boundary = "workspace"
 packages = ["epsilon"]
 profile = "release"
 [target.solo]
-runner = "rust"
+boundary = "workspace"
 packages = ["zeta"]
 profile = "release"
 cwd = "nested"
@@ -31,7 +37,11 @@ cwd = "nested"
 fn loaded(rust: &str, targets: &str) -> Loaded {
     let dir = tempfile::tempdir().expect("project");
     std::fs::create_dir(dir.path().join("nested")).expect("nested folder");
-    std::fs::write(dir.path().join("fastgate.toml"), format!("{rust}{targets}")).expect("config");
+    std::fs::write(
+        dir.path().join("fastgate.toml"),
+        format!("{BOUNDARY}{rust}{targets}"),
+    )
+    .expect("config");
     load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).expect("loads")
 }
 
@@ -141,30 +151,30 @@ fn together_names_the_selected_members_of_each_group_that_builds_at_once() {
 fn a_featured_target_joins_when_its_features_can_be_named_by_its_package() {
     let targets = r#"
 [target.plain]
-runner = "rust"
+boundary = "workspace"
 packages = ["plain"]
 [target.spelled]
-runner = "rust"
+boundary = "workspace"
 packages = ["mu"]
 features = ["mu/x", "y z,w"]
 [target.pair]
-runner = "rust"
+boundary = "workspace"
 packages = ["eta", "theta"]
 features = ["x"]
 [target.versioned]
-runner = "rust"
+boundary = "workspace"
 packages = ["iota@0.1.0"]
 features = ["x"]
 [target.foreign]
-runner = "rust"
+boundary = "workspace"
 packages = ["kappa"]
 features = ["dep/x"]
 [target.implicit]
-runner = "rust"
+boundary = "workspace"
 packages = ["lambda"]
 features = ["dep:x"]
 [target.weak]
-runner = "rust"
+boundary = "workspace"
 packages = ["nu"]
 features = ["nu/dep?/x"]
 "#;
@@ -181,25 +191,25 @@ features = ["nu/dep?/x"]
 fn named_kinds_merge_and_default_kinds_stay_apart() {
     let targets = r#"
 [target.lib-only]
-runner = "rust"
+boundary = "workspace"
 packages = ["nu"]
 lib = true
 [target.lib-tests]
-runner = "rust"
+boundary = "workspace"
 packages = ["xi"]
 lib = true
 test = ["named"]
 [target.bins]
-runner = "rust"
+boundary = "workspace"
 packages = ["omicron"]
 bins = true
 test = ["named", "other"]
 features = ["x"]
 [target.default-one]
-runner = "rust"
+boundary = "workspace"
 packages = ["pi"]
 [target.default-two]
-runner = "rust"
+boundary = "workspace"
 packages = ["rho"]
 "#;
     let groups = declared(&loaded("", targets).config);
@@ -235,25 +245,25 @@ packages = ["rho"]
 fn a_featured_target_builds_alone_where_another_member_asks_other_features_of_its_package() {
     let targets = r#"
 [target.a-with-x]
-runner = "rust"
+boundary = "workspace"
 packages = ["a"]
 features = ["x"]
 [target.a-plain]
-runner = "rust"
+boundary = "workspace"
 packages = ["a"]
 [target.b-with-y]
-runner = "rust"
+boundary = "workspace"
 packages = ["b"]
 features = ["y"]
 [target.b-also-y]
-runner = "rust"
+boundary = "workspace"
 packages = ["b"]
 features = ["b/y", "y"]
 [target.c-and-d]
-runner = "rust"
+boundary = "workspace"
 packages = ["c", "d"]
 [target.d-with-z]
-runner = "rust"
+boundary = "workspace"
 packages = ["d"]
 features = ["z"]
 "#;
@@ -272,15 +282,15 @@ features = ["z"]
 fn a_featured_target_builds_alone_beside_a_package_only_cargo_can_name() {
     let versioned = r#"
 [target.e-with-x]
-runner = "rust"
+boundary = "workspace"
 packages = ["e"]
 features = ["x"]
 [target.f-with-x]
-runner = "rust"
+boundary = "workspace"
 packages = ["f"]
 features = ["x"]
 [target.e-versioned]
-runner = "rust"
+boundary = "workspace"
 packages = ["e@0.1.0"]
 "#;
     let groups = declared(&loaded("", versioned).config);
@@ -288,14 +298,14 @@ packages = ["e@0.1.0"]
     assert_eq!(groups[0].members, names(&["e-versioned", "f-with-x"]));
     let by_path = r#"
 [target.g-with-x]
-runner = "rust"
+boundary = "workspace"
 packages = ["g"]
 features = ["x"]
 [target.h]
-runner = "rust"
+boundary = "workspace"
 packages = ["h"]
 [target.somewhere]
-runner = "rust"
+boundary = "workspace"
 packages = ["path+file:///w/somewhere#0.1.0"]
 "#;
     let groups = declared(&loaded("", by_path).config);
@@ -319,15 +329,15 @@ fn a_target_with_its_own_output_settings_gets_its_own_key() {
     let changed = config(
         r#"
 [target.dir]
-runner = "rust"
+boundary = "workspace"
 packages = ["alpha"]
 target-dir = "elsewhere"
 [target.env]
-runner = "rust"
+boundary = "workspace"
 packages = ["alpha"]
 env = { CARGO_TARGET_DIR = "other" }
 [target.docs]
-runner = "rust"
+boundary = "workspace"
 packages = ["alpha"]
 doc = true
 "#,
@@ -349,7 +359,7 @@ doc = true
 fn only_a_variable_that_can_choose_the_output_folder_is_in_its_key() {
     let with = |name: &str| {
         config(&format!(
-            "[target.env]\nrunner = \"rust\"\npackages = [\"beta\"]\nenv = {{ {name} = \"other\" }}\n"
+            "[target.env]\nboundary = \"workspace\"\npackages = [\"beta\"]\nenv = {{ {name} = \"other\" }}\n"
         ))
     };
     let alike = |config: &Config| {

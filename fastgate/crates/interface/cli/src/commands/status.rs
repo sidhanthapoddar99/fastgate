@@ -15,6 +15,7 @@ pub(super) use worktree::age;
 pub(crate) const SPEC: Spec = Spec {
     name: "status",
     group: Group::Results,
+    project: crate::frame::spec::Project::When(|args| !args.get_flag("machine")),
     command,
     run,
     docs: &[Doc {

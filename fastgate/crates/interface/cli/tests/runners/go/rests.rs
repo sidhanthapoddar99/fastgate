@@ -39,8 +39,8 @@ impl Server {
             project("package fixture\nimport \"testing\"\nfunc TestQuiet(t *testing.T) {}\n");
         let dir = sample.dir.path();
         fs::remove_dir_all(dir.join(".fastgate-settings")).expect("removed");
+        crate::common::write_project(dir.join("fastgate.toml"), config).expect("config");
         for (path, text) in [
-            ("fastgate.toml", config),
             ("server/server_test.go", test),
             ("server/data.txt", "good"),
             ("server/testdata/sample.go", "good"),
@@ -127,9 +127,15 @@ fn source_that_the_package_is_not_built_from_lets_it_rest_only_over_a_change() {
 fn a_run_over_a_change_still_answers_from_a_pass_of_the_whole_target() {
     let mut server = Server::new(CONFIG, SERVER);
     server.edit_other();
-    assert!(!server.rested(&[], 0));
-    let doc = server.run(CHANGED, 0);
-    assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
+    // The quiet package can replay from Go's own cache. The server
+    // must run and the entire target must supply a reusable pass.
+    let fresh = server.run(&[], 0);
+    let why = target(&fresh, "go")["cache"]["why"].as_str().unwrap();
+    assert!(why.contains("pass was stored"), "{fresh}");
+    for args in [&[][..], CHANGED] {
+        let doc = server.run(args, 0);
+        assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
+    }
 }
 
 #[test]

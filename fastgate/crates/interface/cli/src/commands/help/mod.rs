@@ -13,6 +13,7 @@ use fastgate_diag::{Diagnostic, codes::cli as code};
 pub(crate) const SPEC: Spec = Spec {
     name: "help",
     group: Group::Start,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: &[Doc {

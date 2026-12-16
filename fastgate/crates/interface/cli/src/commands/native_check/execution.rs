@@ -11,7 +11,9 @@ pub(super) fn execute(
     reference: &str,
     base: &mut Option<String>,
 ) -> Result<(Outcome, worker::report::Evidence), Failure> {
-    let (loaded, repo, pick) = load_pick(kind, m, reference, base)?;
+    let mut warnings = Vec::new();
+    let notices = ctx.run_worker.is_none().then_some(&mut warnings);
+    let (loaded, repo, pick) = load_pick(kind, m, reference, base, notices)?;
     let no_work = pick.no_work(&loaded);
     let mut observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
     let binding = observed.binding(&loaded, &pick, reference)?;
@@ -37,7 +39,6 @@ pub(super) fn execute(
         return Ok((report, receipt));
     }
     verify_receipt(&mut receipt.live, &loaded, &pick)?;
-    let mut warnings = Vec::new();
     if report.exit_code(ctx.json) == 0 {
         warnings.extend(measured.and_then(super::history::Pending::record));
     }

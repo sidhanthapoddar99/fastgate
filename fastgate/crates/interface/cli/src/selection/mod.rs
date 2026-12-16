@@ -1,6 +1,7 @@
 //! What `plan` and `check` share about selection: the config loaded and compiled, the tree check,
 //! and a plan as text and as JSON.
 
+pub(crate) mod boundaries;
 pub(crate) mod inputs;
 pub(crate) mod json;
 pub(crate) mod missing;
@@ -67,7 +68,7 @@ pub(crate) fn tree(loaded: &Loaded, compiled: &Compiled) -> (Vec<Diagnostic>, Ve
         Err(d) => (
             vec![(*d).note(
                 "the tree checks need the files git tracks: a rule that matches none, a rule that \
-             never wins, a file no rule matches",
+             never wins, tracked files missing from boundaries",
             )],
             Vec::new(),
         ),

@@ -59,12 +59,15 @@ fn check(root: &Path, found: &Found, files: &[(&str, &str)]) -> Loaded {
     loaded
 }
 
-/// The config without its first line and its comments.
+/// Check target settings separately from their boundary declarations.
 fn targets(found: &Found) -> String {
     let text = found.config();
     let lines: Vec<_> = text
         .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .skip_while(|line| !line.starts_with("[target."))
+        .filter(|line| {
+            !line.starts_with("boundary = ") && !line.starts_with('#') && !line.is_empty()
+        })
         .collect();
     lines.join("\n")
 }
@@ -157,12 +160,10 @@ runner = "go"
 [target.go-compliance]
 runner = "go"
 cwd = "compliance"
-owns = ["compliance/**"]
 [target.js-web-ui]
 runner = "command"
 cwd = "web/ui"
-command = ["pnpm", "run", "test"]
-owns = ["web/ui/**"]"#
+command = ["pnpm", "run", "test"]"#
     );
     assert!(
         left(&found)[0].starts_with("web/ui/package.json: 2 `test` scripts below it"),
@@ -211,8 +212,7 @@ command = [".venv/bin/python", "-m", "pytest"]
 [target.js-web]
 runner = "command"
 cwd = "web"
-command = ["pnpm", "run", "test"]
-owns = ["web/**"]"#
+command = ["pnpm", "run", "test"]"#
     );
     assert!(
         left(&found)[0].contains("cannot run CTest"),
@@ -228,11 +228,9 @@ runner = "pytest"
 [target.js-web]
 runner = "vitest"
 cwd = "web"
-owns = ["web/**"]
 [target.cmake-native]
 runner = "cmake"
-source = "native"
-owns = ["native/**"]"#
+source = "native""#
     );
 }
 
@@ -246,7 +244,10 @@ fn the_list_the_loader_refuses_by_decides_what_is_written() {
 
     let file = dir.path().join(PROJECT_FILE);
     for runner in [Runner::Pytest, Runner::Vitest, Runner::Cmake, Runner::Go] {
-        let text = format!("[target.t]\nrunner = {:?}\n", runner.name());
+        let text = format!(
+            "[boundary.app]\npaths=['**']\n[target.t]\nboundary='app'\nrunner = {:?}\n",
+            runner.name()
+        );
         fs::write(&file, text).expect("config");
         let loads = load(&LoadOptions::files_only(Find::File(file.clone()))).is_ok();
         assert_eq!(

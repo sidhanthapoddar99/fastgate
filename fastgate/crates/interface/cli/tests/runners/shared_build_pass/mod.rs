@@ -55,7 +55,7 @@ impl Checkout {
     ) -> Self {
         let sample = Sample::new();
         let root = sample.dir.path().to_owned();
-        write(&root, "fastgate.toml", config);
+        write(&root, "fastgate.toml", &crate::common::bounded(config));
         write(&root, ".gitignore", "/target\n");
         write_workspace(&root, crates);
         prepare(&root);

@@ -22,19 +22,8 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-
-pub(super) fn git(root: &Path, args: &[&str]) {
-    let mut command = Command::new("git");
-    command
-        .args(args)
-        .current_dir(root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default());
-    assert!(command.status().unwrap().success());
-}
 
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
@@ -127,26 +116,37 @@ static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
 
 /// A checkout of Rust targets, each over the package folder of its own name, with a home for their
 /// passes and a stub `cargo` on the search path they run with.
-pub(super) struct Checkout {
+struct Checkout {
     dir: tempfile::TempDir,
-    pub(super) names: Vec<String>,
-    pub(super) loaded: Loaded,
-    pub(super) home: Home,
+    names: Vec<String>,
+    loaded: Loaded,
+    home: Home,
     project: ProjectId,
     env: BTreeMap<String, String>,
 }
 
 impl Checkout {
-    /// Each target of `names` also reads the file that `reads` gives its name.
-    pub(super) fn new(names: Vec<String>, reads: impl Fn(&str) -> &'static str) -> Self {
+    /// These targets all count the same sources plus their own declared reads.
+    fn new(names: Vec<String>, reads: impl Fn(&str) -> &'static str) -> Self {
+        Self::with_sources(names, reads, |_| "**/*.rs".to_owned())
+    }
+
+    /// The read and the source glob may vary independently for each target.
+    fn with_sources(
+        names: Vec<String>,
+        reads: impl Fn(&str) -> &'static str,
+        sources: impl Fn(&str) -> String,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
         fs::create_dir(&root).unwrap();
         let mut config = String::new();
         for name in &names {
             let read = reads(name);
+            let source = sources(name);
             config.push_str(&format!(
-                "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\n\
+                "[boundary.{name}-src]\npaths = ['{source}', 'Cargo.toml']\n\
+                 [target.{name}]\nboundary = '{name}-src'\nrunner = \"rust\"\npackages = [\"{name}\"]\n\
                  cache-inputs = \"declared\"\nreads = [\"{read}\"]\n\n"
             ));
             fs::write(root.join(read), "before\n").unwrap();
@@ -155,8 +155,7 @@ impl Checkout {
         }
         fs::write(root.join("fastgate.toml"), config).unwrap();
         fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
-        git(&root, &["init", "-q"]);
-        git(&root, &["add", "--", "."]);
+        super::tests::committed_checkout(&root);
         let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         Self {
             names,
@@ -168,27 +167,22 @@ impl Checkout {
         }
     }
 
-    pub(super) fn write(&self, path: &str, text: &str) {
+    fn write(&self, path: &str, text: &str) {
         fs::write(self.loaded.root.join(path), text).unwrap();
     }
 
-    pub(super) fn claim(&self, name: &str) -> Folder {
+    fn claim(&self, name: &str) -> Folder {
         Folder::claim(&self.dir.path().join(name)).unwrap()
     }
 
-    pub(super) fn asked(&self, names: &[String]) -> Vec<(String, BTreeMap<String, String>)> {
+    fn asked(&self, names: &[String]) -> Vec<(String, BTreeMap<String, String>)> {
         names
             .iter()
             .map(|name| (name.clone(), self.env.clone()))
             .collect()
     }
 
-    pub(super) fn run<'a>(
-        &'a self,
-        home: &'a Home,
-        dir: &'a Folder,
-        languages: &'a Languages<'a>,
-    ) -> Run<'a> {
+    fn run<'a>(&'a self, home: &'a Home, dir: &'a Folder, languages: &'a Languages<'a>) -> Run<'a> {
         self.run_of(&NONE, home, dir, languages)
     }
 
@@ -234,7 +228,7 @@ impl Checkout {
     }
 
     /// Stores a pass of each of `names`.
-    pub(super) fn prime(&self, names: &[String]) {
+    fn prime(&self, names: &[String]) {
         let lang = StubRust::default();
         let languages = Languages::new().with(&lang);
         let dir = self.claim("prime");
@@ -260,7 +254,7 @@ impl Checkout {
 /// optionally asking a tool for the compiler version, or panicking on a chosen
 /// `(pkg, call_index)` to test worker panic safety.
 #[derive(Default)]
-pub(super) struct StubRust {
+struct StubRust {
     warning: Option<&'static str>,
     asks_a_tool: bool,
     panic_pkg: Option<&'static str>,
@@ -368,7 +362,7 @@ fn keys_and_each_build(
     run: &mut Run<'_>,
     asked: &[(String, BTreeMap<String, String>)],
 ) -> ([Option<Bytes>; 4], EachBuild) {
-    let listing = run.moment().expect("a look at the checkout");
+    let listing = run.moment(asked).expect("a look at the checkout");
     let jobs = run.prepare_jobs(asked);
     let before = run.take(&jobs, &listing).remove(0).expect("a snapshot");
     let (job, loaded) = (&jobs[0], run.loaded);
@@ -455,7 +449,7 @@ fn keys_equal_one_verdict_key_per_build() {
 }
 
 /// `count` target names that start with `prefix`.
-pub(super) fn names(prefix: &str, count: usize) -> Vec<String> {
+fn names(prefix: &str, count: usize) -> Vec<String> {
     (0..count).map(|i| format!("{prefix}{i}")).collect()
 }
 
@@ -587,7 +581,11 @@ fn a_config_change_during_the_run_stores_no_target() {
 
 #[test]
 fn parallel_decision_matches_single_thread_results_and_notes() {
-    let checkout = Checkout::new(names("t", 12), |_| "shared.txt");
+    let checkout = Checkout::with_sources(
+        names("t", 12),
+        |_| "shared.txt",
+        |name| format!("{name}/**"),
+    );
     // Prime targets 0..8; leave 8..12 unprimed (misses).
     checkout.prime(&checkout.names[..8]);
     // Edit 6 and 7 so they produce miss notes with change diffs, while 0..6 hit.

@@ -116,6 +116,14 @@ mod tests {
     use super::*;
     use fastgate_workspace::config::{Find, LoadOptions, load};
 
+    pub(super) const GO_PROJECT: &str = "
+[boundary.module]
+paths = ['**']
+[target.go]
+boundary = 'module'
+runner = 'go'
+";
+
     fn only_source(config: &str, inside: &[&str], outside: &[&str]) -> bool {
         let dir = tempfile::tempdir().expect("project");
         let path = dir.path().join("fastgate.toml");
@@ -131,9 +139,7 @@ mod tests {
 
     #[test]
     fn only_go_files_outside_testdata_are_source() {
-        let only = |inside: &[&str], outside: &[&str]| {
-            only_source("[target.go]\nrunner = 'go'\n", inside, outside)
-        };
+        let only = |inside: &[&str], outside: &[&str]| only_source(GO_PROJECT, inside, outside);
         assert!(only(&["a/b.go", "mytestdata/c.go"], &["other/d.go"]));
         assert!(!only(&["a/b.go", "a/data.txt"], &[]));
         assert!(!only(&["a/b.go"], &["go.mod"]));
@@ -144,7 +150,7 @@ mod tests {
     #[test]
     fn a_step_of_a_go_target_can_build_what_go_does_not_see() {
         let step = "[step.build]\ncommand = ['go', 'build', './server']\n";
-        let go = "[target.go]\nrunner = 'go'\n";
+        let go = GO_PROJECT;
         assert!(only_source(&format!("{go}{step}"), &["a.go"], &[]));
         let needs = format!("{go}needs = ['build']\n{step}");
         assert!(!only_source(&needs, &["a.go"], &[]));

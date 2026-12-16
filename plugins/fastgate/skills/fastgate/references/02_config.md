@@ -1,6 +1,6 @@
 # Write and adapt fastgate.toml
 
-`fastgate.toml` names the targets (the checks fastgate can run), the groups, and the ordered `[[rule]]` list that gives each changed path an owner. Start from what `fastgate init` writes, then change it with this page. `05_setup.md` is the whole setup procedure for a real project. The templates that `SKILL.md` § Before you act lists, one for each common shape of project, show the units, groups and rules that `init` does not write.
+Define named boundaries in `fastgate.toml`. A boundary lists project paths, the other boundaries it uses and any settings its targets share. Every test target and check unit names exactly one boundary. Start with `fastgate init`. See `05_setup.md` for the survey and verification steps and `SKILL.md` § Before you act for complete templates.
 
 `fastgate config explain <key>` gives any key's meaning, type and default. Look there for a key this page does not list.
 
@@ -10,6 +10,7 @@
 - Where the config lives
 - The project's `.fastgate/` folder
 - Skip one case until a day
+- Boundaries, filters and warnings
 - Targets
 - Selection: from changed paths to targets
 - Lint, format and typecheck units
@@ -36,7 +37,7 @@
 
 ## Where the config lives
 
-`fastgate.toml` sits at the project root. fastgate finds it by walking up from the current folder to the checkout root. Every path in it is relative to that root.
+`fastgate.toml` sits at the project root. fastgate finds it by walking up from the current folder to the checkout root. Boundary globs and target `reads` start at the project root. Commands that select, run or explain a project need this file. Machine administration, help, schema output and `init` work anywhere. A named `--config` still needs a sibling `fastgate.toml` (FG2043, exit 2).
 
 Values come in layers. A later one wins:
 
@@ -46,12 +47,12 @@ Values come in layers. A later one wins:
 4. `fastgate.extra.json` beside it, for options a tool writes;
 5. `fastgate.local.toml` beside it and `.fastgate/local/*.toml`, for one person's settings in one checkout. Let Git ignore them, else FG2026 warns. Two of these files that set one key are an error (FG2019);
 6. `FASTGATE_*` variables, such as `FASTGATE_BUDGET`;
-7. flags, such as `--budget 5s` and `--set <key>=<value>`. `--set` takes the tier, budgets, thread counts and Rust build settings, and `budget`, `threads` and `timeout` of an existing target, as in `--set target.api.budget=5s`. It refuses any other key with FG2038.
+7. flags, such as `--budget 5s` and `--set <key>=<value>`. `--set` takes warning switches, the tier, budgets, thread counts and Rust build settings, and `budget`, `threads` and `timeout` of an existing target, as in `--set target.api.budget=5s`. It refuses any other key with FG2038.
 
 When several tables set the same option, such as `threads` or `budget`:
 
-1. A key in `[target.<name>]` beats every wider table.
-2. Between files, the higher layer wins, also through a wider table. `[test] threads` in `fastgate.local.toml` beats `[rust.test] threads` in `fastgate.toml`.
+1. A key in `[target.<name>]` beats its boundary. A key in `[boundary.<name>]` beats the general tables. A target can replace an inherited list with an empty list when the setting allows it.
+2. Among general tables, the higher layer wins, even through a wider table. `[test] threads` in `fastgate.local.toml` beats `[rust.test] threads` in `fastgate.toml`.
 3. Within one file, the narrowest table wins: `[test]`, then `[rust]`, then `[rust.test]`.
 
 | To see | Run |
@@ -60,7 +61,7 @@ When several tables set the same option, such as `threads` or `budget`:
 | which file won a setting for one target, and what lost | `fastgate config explain <target> <key>` |
 | the JSON Schema of the file | `fastgate config schema` |
 
-Set `[general] min-version = "0.2.1"` when the config needs a newer fastgate. An older program then stops with FG2035 and exit 2, instead of failing on a key it does not know.
+Set `min-version` under `[general]` to the minimum tested fastgate release. An older program then stops with FG2035 and exit 2, instead of failing on a key it does not know.
 
 ## The project's `.fastgate/` folder
 
@@ -73,12 +74,13 @@ The folder is optional. `fastgate init` makes it, also in a project that has a `
 | `.fastgate/local/*.toml` | one person's own targets and settings | ignores it, by the line `local/` in `.fastgate/.gitignore` |
 | `.fastgate/scripts/` | the project's own scripts; fastgate does nothing with them | keeps it |
 
-- A target that only this folder defines is `opt-in`, so it runs when someone names it: `fastgate run browser`. Set `selection` to change that. Put slow suites here, so that a plain run stays short. `fastgate plan` names the opt-in targets it leaves out.
+- A target that only this folder defines is `opt-in`, so a plain run leaves it out. Run it by name, through its boundary or with `fastgate run --all`. Set `selection` to change that. Put slow suites here, so that a plain run stays short. `fastgate plan` names the opt-in targets it leaves out.
 - fastgate's results, builds and logs never go here. They go to its home, `~/.fastgate`. A `.fastgate` folder that is that home is never read as a project's folder.
 
 ```toml
 # .fastgate/targets/browser.toml
 [target.browser]
+boundary = "frontend"    # Declared in fastgate.toml.
 description = "The slow browser suite"
 runner = "command"
 command = ["npm", "run", "test:browser"]
@@ -106,6 +108,85 @@ owner = "payments"                       # optional
 - `rust`, `pytest`, `cmake` and `command` with `per-file` can leave out exactly one case. With any other runner, and for a Rust doctest, the entry is an error (FG2041), because their patterns could hide another test too. Skip the case in the test's own code there. Under pytest-xdist the run stops.
 - In CMake, a test that sets up a fixture for others, or that shares its name with another, cannot be skipped. The run then stops with exit 3.
 
+## Boundaries, filters and warnings
+
+Use project-relative globs with `/` separators. A single `*` stays inside one folder. Write `**` as a whole component to span folders. Give each boundary a distinct name across boundaries, groups and targets so that `fastgate run frontend` has one meaning. Unknown dependencies, dependency cycles, empty path lists and missing assignments are errors.
+
+```toml
+# Root keys go before the first table.
+ignore = ["**/*.scratch"]
+include = ["apps/web/docs/spec.md"]  # This page is a test fixture.
+
+[boundary.shared]
+paths = ["packages/ui/**", "bun.lock"]
+
+[boundary.frontend]
+paths = ["apps/web/**", "apps/admin/**", "schema/**"]
+uses = ["shared"]
+ignore = ["apps/web/screenshots/**"]
+include = ["apps/admin/dist/fixture.json"]
+runner = "vitest"
+test-paths = ["src"]                 # Runner paths, relative to each target's cwd.
+budget = "30s"
+
+[boundary.server]
+paths = ["services/api/**", "schema/**"]
+
+[target.web]
+boundary = "frontend"
+cwd = "apps/web"
+reads = ["fixtures/rates.json"]      # An input outside the boundary.
+
+[target.admin]
+boundary = "frontend"
+cwd = "apps/admin"
+budget = "1m"
+
+[target.api]
+boundary = "server"
+runner = "go"
+cwd = "services/api"
+
+[warnings]
+project-dir-check = true
+outside-boundaries = true
+other-boundary = true
+unowned-code = true
+tracked-ignored = true
+force-include = true
+ignored-read = true
+unwatched-folder = true
+runtime-watch = true
+```
+
+An edit under `schema/` reaches both boundaries. Both count it for reuse. An edit under `packages/ui/` reaches the frontend because it uses `shared`. This dependency works in one direction and follows further `uses` links. A shared boundary can have no test target of its own.
+
+The boundary's `paths` determine ownership. Its `test-paths` supplies the target's runner setting `paths`. Put any other shared runner settings directly on the boundary. Keep runner-specific options on individual targets when members use different tools.
+
+### What counts inside a boundary
+
+- By default fastgate skips dependency folders such as `node_modules`, `vendor`, `.venv` and `Pods`, build outputs such as `target`, `build`, `dist`, `.next`, `cmake-build-*` and .NET `bin` and `obj`, and tool caches, reports, logs and editor files. Rust's `src/bin` stays in scope. Installed dependencies and built programs can still count through package records and build inputs.
+- Markdown, `docs/`, README, LICENSE and CHANGELOG are also skipped. If a test reads one, name it in `include` or the target's `reads` so an edit can select that test.
+- A boundary adds its filters to the root `ignore` and `include`. An include from either level wins over all ignores for paths the boundary covers. It does not extend ownership. To count another folder, add it to `paths` or use a dependency. Use `reads` for a single target's extra input.
+- Check overlapping boundaries independently. A file ignored by one can still count for the other. Keep include globs narrow so fastgate can skip the rest of an ignored tree.
+- `[general] include` loads other configuration files. It has no effect on input filtering. Review and commit the project declarations before expecting reuse (`04_reuse.md` § What counts as a change).
+
+### Warning switches
+
+All seven switches default to `true`. Set an individual switch to `false` only after checking the indicated files. For one command, use a flag such as `--set warnings.tracked-ignored=false`.
+
+| Key | What to check |
+|---|---|
+| `project-dir-check` | The master switch for the next two warnings. Starting at the project root skips both |
+| `outside-boundaries` | FG2044 means the starting folder lies outside all boundary paths |
+| `other-boundary` | FG2045 means the run selects only other boundaries |
+| `unowned-code` | FG2046 names tracked source files outside all boundaries. Check for missing paths |
+| `tracked-ignored` | FG2049 flags tracked paths on the built-in ignore list. Check for committed output or a real input |
+| `force-include` | FG2050 identifies tracked, default-ignored inputs restored by an include |
+| `ignored-read` | FG2048 reports ignored inputs added to a pass, an undeclared read or a failed watch. Silencing it leaves the checks in place |
+| `unwatched-folder` | FG2051 names a large ignored tree where only direct reads are watched. Include any deeper test inputs |
+| `runtime-watch` | FG2052 explains the reliance on committed declarations on macOS and Windows. It appears on the first reuse in a checkout, in `check` and in `why` for a cached target |
+
 ## Targets
 
 A target is `[target.<name>]`. Its `runner` says how it runs.
@@ -127,11 +208,11 @@ Keys every test target can take:
 | Key | Meaning |
 |---|---|
 | `description` | what the target checks |
-| `owns` | globs of paths this target owns; they become a rule after every `[[rule]]` |
+| `boundary` | name of this target’s one boundary, required even for an opt-in suite |
 | `reaches` | targets or groups this target's own changes reach too |
 | `reads` | globs that select this target whatever their owner, even an ignored path |
 | `covered-by` | targets that run this one's work too; when one is selected, this one is skipped |
-| `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes only), `opt-in` (by name only). A target in `.fastgate/` starts as `opt-in`, any other as `default` |
+| `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes), `opt-in` (skipped by automatic selection). Explicit names and `run --all` can run all three. A target in `.fastgate/` starts as `opt-in`, any other as `default` |
 | `tier`, `budget`, `timeout` | § Time limits |
 | `needs` | steps that run before this target, once per run |
 | `env` | variables for every child of the target. `{root}` in a value becomes the checkout's absolute path, as in `env = { TZDIR = "{root}/testdata/zoneinfo" }`, so one config serves every worktree. Other words in braces stay as written |
@@ -147,7 +228,11 @@ Keys every test target can take:
 - Use `per-file` for test files that run on their own. Set either `command` or `per-file`, not both.
 
 ```toml
+[boundary.checks]
+paths = ["apps/web/**"]
+
 [target.frontend]
+boundary = "checks"
 runner = "command"
 per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file}"] }
 ```
@@ -185,20 +270,13 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 
 ## Selection: from changed paths to targets
 
-fastgate takes every path changed since a base, committed, staged, unstaged and untracked, and picks the targets they reach. `fastgate help selection` is the full rule. In short:
+Use `fastgate plan --explain <path>` to see what one path selects. Use `fastgate why <target> --changed <ref>` for one target.
 
-1. A target whose `reads` match a path is selected, even when a rule ignores the path.
-2. The path takes the first `[[rule]]` whose `paths` match it and whose `except` does not. A rule has `owner = "<target or group>"` or `ignore = true`, never both.
-3. Each target's `owns` adds a rule after all the `[[rule]]` entries. Two targets' `owns` on one path is an error (FG4005).
-4. An owner that is a target is selected, and fastgate follows its `reaches`. A group names `reaches`, or `selects` targets directly. `@default` means every default target.
-5. A path no rule matches selects every default target, because fastgate cannot tell what reads it.
-6. If every changed path is ignored, nothing runs and that is a pass. If no path changed, `fastgate run --changed` exits 3 (FG6026), because it checked nothing.
-
-- Order the rules from narrow to broad, because the first match wins.
-- `*` stays inside one folder, and `**` is a whole path component, so `**/*.md` matches Markdown at any depth.
-- Give files that every project reads, such as a lockfile at the root, to a group with `reaches = ["@default"]`.
-- `fastgate plan --explain <path>` shows the rule one path takes. `fastgate why <target> --changed <ref>` explains one target.
-- `fastgate plan` can add Rust targets that the rules miss, because it reads Cargo's own dependency graph.
+1. Each matching boundary counts the change unless its filters skip the path. Changes reach its test targets and the boundaries that use it. A target's `reads` also selects that target, even for an ignored path.
+2. If no active boundary matches, the first matching `[[rule]]` can assign `owner = "<target or group>"` or set `ignore = true`. A rule matches its `paths` minus its `except`. Use `selects` in a group to pick targets directly or `reaches` to follow more names. `@default` means every default target.
+3. An ordinary path outside all boundaries with no matching rule or reader selects nothing. A changed tracked symlink may redirect inputs, so fastgate can select all automatic targets.
+4. Within the selected targets, native build information can narrow the package list. Name a boundary or target alongside `--changed` to limit the result, as in `fastgate run frontend --changed main`.
+5. If changes select nothing, report that no tests ran. If no path changed at all, `fastgate run --changed` exits 3 (FG6026).
 
 ## Lint, format and typecheck units
 
@@ -211,16 +289,18 @@ A unit is a target whose `runner` is one of these tools. Its `rung` must match, 
 | `oxfmt`, `rustfmt` | `"format"` |
 | `mypy`, `ty`, `tsc` | `"typecheck"` |
 
-This is a filled example for one Rust crate whose test target is `core`:
+This is a filled example for one Rust crate whose test target `core` belongs to the `crates` boundary:
 
 ```toml
 [target.core-clippy]
+boundary = "crates"
 runner = "clippy"
 rung = "lint"
 version = "0.1.100"          # `cargo clippy --version` prints `clippy 0.1.100 (…)`
 follows = ["core"]           # runs when a change selects the target `core`
 
 [target.core-rustfmt]
+boundary = "crates"
 runner = "rustfmt"
 rung = "format"
 version = "1.11.0-stable"    # `rustfmt --version` prints `rustfmt 1.11.0-stable (…)`
@@ -238,8 +318,8 @@ components = ["clippy", "rustfmt"]
 | Key | What to write |
 |---|---|
 | `version` | the exact version, as `<tool> --version` prints it, without the build hash. Another version stops the unit with FG9003 |
-| `follows` | the test targets, groups or other check units whose selection selects this unit |
-| `reads` | globs that select the unit by themselves. A default unit needs `follows` or `reads`, because nothing else can select it |
+| `follows` | the test targets, groups or other check units whose selection selects this unit. With no explicit list the unit follows its boundary |
+| `reads` | globs that select the unit by themselves. |
 | `root` | the unit's working folder, relative to the project root |
 | `paths` | the files or folders it checks |
 | `executable` | the tool's path, relative to `root`, such as `.venv/bin/ruff`. Without it, the tool comes from `PATH` |
@@ -290,10 +370,14 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 
 ### Which packages a changed data file runs
 
-A run over a change runs the packages that an edit to Rust source reaches. A snapshot, a fixture or a page inside a package is not Rust source, and fastgate cannot see which tests read it. So such a change runs every package, until the target says who reads those files:
+A run over a change runs the packages that an edit to Rust source reaches. For an in-scope snapshot or fixture, fastgate cannot see which tests read it. So such a change runs every package, until the target says who reads those files:
 
 ```toml
+[boundary.crates]
+paths = ["Cargo.toml", "Cargo.lock", "crates/**", "rust-toolchain.toml", ".cargo/**"]
+
 [target.rust]
+boundary = "crates"
 runner = "rust"
 
 [target.rust.data-readers]
@@ -305,7 +389,7 @@ Each line is a glob, relative to the project root, and the packages that read th
 - `"formatter"` adds the package and the packages that depend on it.
 - `"checker --test corpus"` says that only the integration test `corpus` of `checker` reads the files. It adds `checker` alone, because no package is built from a test. Use it when you can, because the packages that depend on a reader are often most of the test time.
 - Leave out a reader that already depends on the package with the files. It runs anyway.
-- Every package still runs for a change to `Cargo.toml`, `Cargo.lock`, the toolchain file or `.cargo/config.toml`, or to a file outside every package. To leave out a file outside them that no test reads, such as `docs/**`, give it an `ignore` rule.
+- Include workspace manifests, lockfiles and toolchain settings in the boundary so an edit can select every affected package.
 - Both names of a moved file count.
 - A glob that matches no file, and a package or a test that does not exist, stop the run and `fastgate check` with exit 2 (FG4015), because the readers of a moved file would be left out.
 - The setting does nothing on a target that sets `packages`, `features`, `filter`, `needs`, `env`, `wrap`, `cwd` or the tests to build. A run over a change runs all of such a target.
@@ -317,7 +401,11 @@ To find the readers, search the packages for paths that leave their own folder: 
 `database = "<name>"` gives each case its own copy of a PostgreSQL database (Linux, with Docker):
 
 ```toml
+[boundary.storage]
+paths = ["Cargo.toml", "Cargo.lock", "crates/**", "migrations/**", "scripts/migrate.sh"]
+
 [target.store-db]
+boundary = "storage"
 runner = "rust"
 packages = ["store"]
 run-ignored = "only"          # the database cases carry #[ignore], so plain `cargo test` skips them
@@ -357,15 +445,14 @@ No fastgate key changes which code is checked or what a failure means, such as a
 
 ## `fastgate check`
 
-`fastgate check` checks every key, type, value, name and glob. Then it compares the rules with the files Git tracks. `git add` new files before you run it, because it reads only tracked files.
+`fastgate check` checks every key, type, value, name and glob. It compares boundaries and rules with the files Git tracks. A fresh file must enter the Git index before that comparison can see it.
 
-Fix every warning before you trust selection, because each one means a run does more than it needs to, or a rule never fires. Warnings keep exit 0:
+Review boundary warnings under § Warning switches. These additional warnings help verify selection. Warnings alone keep exit 0.
 
 | Code | Warning | Fix |
 |---|---|---|
 | FG4010 | a rule matches no tracked file | fix its globs, or delete it |
 | FG4011 | a rule matches tracked files but never wins | an earlier rule takes them; reorder or narrow |
-| FG4012 | the config has rules, and a tracked file matches none, so a change to it runs every default target | give it an owner, or an `ignore` rule |
 | FG4013 | an owner reaches no target a change can select | point its `reaches` at a default or affected target |
 | FG4014 | a `reads` glob matches no tracked file | fix the glob |
 | FG4015 | a target's `data-readers` does nothing, or Cargo could not list the packages to check its names. An entry that names something that is not there is an error, exit 2 | § Which packages a changed data file runs |
@@ -382,7 +469,7 @@ Its hints are advice and no fault, such as a project with tests that no target c
 - It names what it left out, with the reason, in its output and in the file's comments. It skips manifests below folders named `fixtures`, `__fixtures__`, `testdata`, `test-data`, `vendor` and `third_party` without naming them.
 - A JS package's `test` script becomes a `vitest`, `jest` or `bun` target when it only calls that tool, after at most `eslint`, `oxlint`, `biome`, `prettier` or `tsc --noEmit`. Any other script becomes a `command` target that runs `<manager> run test` and is judged as one case.
 - A JS workspace root with a `test` script of its own gets one target, and the packages below it get none.
-- With several targets, each one in its own folder `owns` that folder and `reaches` the projects that depend on it.
+- Review the generated `paths` and `uses` before committing. A manifest may omit shared fixtures and files a test opens at runtime.
 
 ## Other sections
 

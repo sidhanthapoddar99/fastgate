@@ -99,15 +99,17 @@ fn configure(fixture: &Sample, args: &[&str]) {
     write(
         fixture,
         "fastgate.toml",
-        &format!(
-            r#"[target.t]
+        &crate::common::bounded(format!(
+            r#"[boundary.lane-t]
+paths = ["*.py", "*.js", "*.mjs", "package.json", "package-lock.json", "tests/**"]
+[target.t]
 runner = "command"
 junit = true
 command = {}
-owns = ["*.py", "*.js", "*.mjs", "package.json", "package-lock.json", "tests/**"]
+boundary = 'lane-t'
 "#,
             serde_json::to_string(args).unwrap()
-        ),
+        )),
     );
 }
 

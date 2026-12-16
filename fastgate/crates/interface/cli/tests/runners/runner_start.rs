@@ -26,7 +26,7 @@ runner = "command"
 command = ["sh", "-c", "test \"$ready\" = target"]
 env = { ready = "target" }
 "#;
-    std::fs::write(s.dir.path().join("fastgate.toml"), settings).expect("config");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), settings).expect("config");
     let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
 }
@@ -40,7 +40,7 @@ fn a_missing_executable_and_a_started_program_exiting_127_differ() {
         (r#"["sh", "-c", "exit 125"]"#, 1, "failed"),
         (r#"["sh", "-c", "exit 127"]"#, 1, "failed"),
     ] {
-        std::fs::write(
+        crate::common::write_project(
             &path,
             format!("[target.t]\nrunner='command'\ncommand={command}\n"),
         )
@@ -61,7 +61,7 @@ fn a_missing_executable_and_a_started_program_exiting_127_differ() {
 fn a_whole_command_killed_by_a_signal_is_exit_3() {
     let s = Sample::new();
     let command = "[target.t]\nrunner='command'\ncommand=['sh', '-c', 'kill -KILL $$']\n";
-    std::fs::write(s.dir.path().join("fastgate.toml"), command).expect("config");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), command).expect("config");
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 3, "{doc}");
     assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
@@ -77,7 +77,7 @@ runner = "command"
 command = ["/usr/bin/printenv", "my.setting"]
 env = { "my.setting" = "value-sent" }
 "#;
-    std::fs::write(s.dir.path().join("fastgate.toml"), settings).expect("config");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), settings).expect("config");
     let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -118,7 +118,7 @@ exec /bin/bash "$@"
     // The fixture's cap covers queue and scope setup as well as the held producer.
     let settings =
         "[target.t]\nrunner='command'\ncommand=['touch', 'workload-ran']\ntimeout='4s'\n";
-    std::fs::write(root.join("fastgate.toml"), settings).expect("config");
+    crate::common::write_project(root.join("fastgate.toml"), settings).expect("config");
     let out = run_to_preflight(&s, &path);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
     assert_eq!(code(&out), 3, "{doc}");
@@ -193,7 +193,7 @@ fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
     );
     s.write(
         "fastgate.toml",
-        "[target.t]\nrunner='command'\ntimeout='120s'\ncommand=['true']\n",
+        &crate::common::bounded("[target.t]\nrunner='command'\ntimeout='120s'\ncommand=['true']\n"),
     );
     let began = std::time::Instant::now();
     let out = s.run_env(
@@ -239,7 +239,9 @@ exec /usr/bin/systemd-run "$@"
     );
     s.write(
         "fastgate.toml",
-        "[target.t]\nrunner='command'\ncommand=['touch','workload-done']\n",
+        &crate::common::bounded(
+            "[target.t]\nrunner='command'\ncommand=['touch','workload-done']\n",
+        ),
     );
     let out = s.run_env(
         &["run", "--json"],

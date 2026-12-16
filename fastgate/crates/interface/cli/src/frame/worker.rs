@@ -324,25 +324,33 @@ mod tests {
             r#"
 [step.prep]
 command = ["true"]
+[boundary.fixture]
+paths = ['**']
 [target.suite]
+boundary = 'fixture'
 runner = "parts"
 parts = ["alpha", "beta"]
 [target.alpha]
+boundary = 'fixture'
 runner = "rust"
 packages = ["alpha"]
 selection = "opt-in"
 [target.beta]
+boundary = 'fixture'
 runner = "rust"
 packages = ["beta"]
 selection = "opt-in"
 [target.after]
+boundary = 'fixture'
 runner = "rust"
 packages = ["gamma"]
 needs = ["prep"]
 [target.prepared]
+boundary = 'fixture'
 runner = "parts"
 parts = ["later"]
 [target.later]
+boundary = 'fixture'
 runner = "rust"
 packages = ["delta"]
 needs = ["prep"]

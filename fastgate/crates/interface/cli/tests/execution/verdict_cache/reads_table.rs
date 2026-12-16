@@ -1,7 +1,5 @@
-//! A Rust target in a project with a reads table keeps its pass after an edit that none of its
-//! programs is built from or reads: a document outside every package. An edit to a file the table
-//! names, to a package's file, or a file added anywhere runs it again. Without the table, or with
-//! one that lets a program read anything, every edit runs it, as before.
+//! A committed boundary counts its inputs even without a reads table. The table can
+//! add tracked or Git-ignored paths. Rust's build record covers compiled documents.
 
 use super::rust::run_targets;
 use crate::common::{Sample, assert_reused, commit, document};
@@ -63,9 +61,9 @@ fn project_with(table: Option<&str>, shape: impl FnOnce(&Path)) -> Sample {
     fs::write(dir.join("docs/notes.md"), "notes\n").unwrap();
     fs::write(dir.join("docs/included.md"), "ok\n").unwrap();
     fs::write(dir.join(".gitignore"), "/target\n").unwrap();
-    fs::write(
+    crate::common::write_project(
         dir.join("fastgate.toml"),
-        "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n",
+        "include = ['docs/version.txt']\n[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n",
     )
     .unwrap();
     if let Some(table) = table {
@@ -151,7 +149,6 @@ fn an_edit_no_program_reads_keeps_the_pass_and_any_other_runs_the_target() {
     kept(&sample);
 
     sample.write("docs/new.md", "a new document\n");
-    ran(&sample);
     kept(&sample);
 
     sample.write("data/input.txt", "broken\n");
@@ -175,7 +172,7 @@ fn an_edit_no_program_reads_keeps_the_pass_and_any_other_runs_the_target() {
 }
 
 #[test]
-fn without_a_table_that_narrows_every_edit_runs_the_target() {
+fn the_boundary_counts_ordinary_files_and_skips_docs_without_a_specific_read() {
     for table in [
         None,
         Some("[rust]\n\"a\" = [\"**\"]\n"),
@@ -185,16 +182,14 @@ fn without_a_table_that_narrows_every_edit_runs_the_target() {
         ran(&sample);
         kept(&sample);
         sample.write("docs/notes.md", "other notes\n");
-        let report = ran(&sample);
-        assert!(
-            report["targets"][0]["reused"].is_null(),
-            "{table:?}: {report}"
-        );
+        kept(&sample);
+        sample.write("data/input.txt", "broken\n");
+        fails_with(&sample, "left: \"broken\"");
     }
 }
 
 #[test]
-fn a_wrapper_from_the_checkout_keeps_every_file_counting() {
+fn the_boundary_counts_a_wrapper_from_the_checkout() {
     // A case wrapper needs no such test: its target never keeps a pass.
     let sample = project(Some("[rust]\n\"a\" = [\"data/**\"]\n"));
     let dir = sample.dir.path();
@@ -205,7 +200,7 @@ fn a_wrapper_from_the_checkout_keeps_every_file_counting() {
         "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\nwrap = ['sh', '{}']\n",
         dir.join("scripts/wrap.sh").display()
     );
-    fs::write(dir.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
     commit(dir, "a wrapper");
     ran(&sample);
     kept(&sample);
@@ -215,16 +210,12 @@ fn a_wrapper_from_the_checkout_keeps_every_file_counting() {
 }
 
 #[test]
-fn a_read_the_table_leaves_out_is_seen_only_by_a_fresh_run() {
-    // The table is the project's promise: here it leaves out what `a` reads, so the edit keeps a
-    // pass that a fresh run would not give. This is the one way the table can be wrong, and the
-    // reason `fastgate check` and the sampled reruns check it.
+fn a_table_that_omits_a_boundary_input_cannot_hide_a_failure() {
     let sample = project(Some("[rust]\n\"b\" = [\"docs/**\"]\n"));
     ran(&sample);
-    sample.write("data/input.txt", "broken\n");
     kept(&sample);
-    let (exit, report) = run_targets(&sample, &["--no-cache"], &["rust"], &[]);
-    assert_ne!(exit, 0, "a fresh run sees the edit: {report}");
+    sample.write("data/input.txt", "broken\n");
+    fails_with(&sample, "left: \"broken\"");
 }
 
 #[test]
@@ -262,7 +253,7 @@ fn the_check_names_each_entry_that_does_not_fit_the_project() {
 #[test]
 fn reads_table_checks_native_suite_targets_and_globs_by_language() {
     let sample = Sample::new();
-    sample.write("fastgate.toml", "[target.test]\nrunner='bun'\n[target.py]\nrunner='pytest'\n[target.unit]\nrunner='vitest'\n[target.other]\nrunner='jest'\n");
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), "[target.test]\nrunner='bun'\n[target.py]\nrunner='pytest'\n[target.unit]\nrunner='vitest'\n[target.other]\nrunner='jest'\n").unwrap();
     sample.write(
         ".fastgate/reads.toml",
         "[web]\ntest=[]\nunit=[]\nother=[]\npy=[]\n'*'=['lost/**']\n[python]\npy=[]\ngone=[]\n",

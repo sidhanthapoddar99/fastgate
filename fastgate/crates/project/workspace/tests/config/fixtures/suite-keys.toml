@@ -1,8 +1,13 @@
 # A target for each runner that hands its suite to a test tool, with every key that runner reads of
 # its own. Tests read it; keep it complete.
 
-[target.py]
+[boundary.tools]
+paths = ["**"]
 runner = "pytest"
+test-paths = []
+
+[target.py]
+boundary = "tools"
 cwd = "."
 paths = ["tests"]
 args = ["-m", "not slow"]
@@ -11,6 +16,7 @@ split = false
 threads = 4
 
 [target.web]
+boundary = "tools"
 runner = "vitest"
 paths = ["src"]
 args = ["--config", "vitest.unit.ts"]
@@ -18,15 +24,18 @@ launcher = ["mise", "exec", "--"]
 executable = "node_modules/.bin/vitest"
 
 [target.web-old]
+boundary = "tools"
 runner = "jest"
 args = ["--config", "jest.unit.js"]
 
 [target.scripts]
+boundary = "tools"
 runner = "bun"
 paths = ["scripts"]
 isolate = false
 
 [target.native]
+boundary = "tools"
 runner = "cmake"
 source = "."
 preset = "ci"
@@ -36,12 +45,14 @@ share-compiles = false
 args = ["-LE", "slow"]
 
 [target.net]
+boundary = "tools"
 runner = "dotnet"
 project-file = "All.slnx"
 profile = "Release"
 args = ["-p:X=1"]
 
 [target.play]
+boundary = "tools"
 runner = "unity"
 executable = "/opt/unity/Editor/Unity"
 mode = "play"

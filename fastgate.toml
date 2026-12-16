@@ -1,0 +1,10 @@
+# The Rust workspace reads the shipped configuration templates and CLI guide.
+[boundary.cli]
+paths = ["fastgate/**", "plugins/fastgate/**", ".mise.toml"]
+include = ["fastgate/**/README.md", "plugins/fastgate/skills/fastgate/**/*.md"]
+
+[target.fastgate]
+boundary = "cli"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"

@@ -71,7 +71,7 @@ mod unrelated {
 
 fn write_fixture(dir: &Path, lanes: u32) {
     write(dir, "src/lib.rs", CASES);
-    fs::write(dir.join("fastgate.toml"), settings(lanes)).expect("targets");
+    crate::common::write_project(dir.join("fastgate.toml"), settings(lanes)).expect("targets");
     fs::write(
         dir.join("Cargo.toml"),
         "[package]\nname = 'fail-fast-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
@@ -188,7 +188,7 @@ fn an_unfiltered_stop_keeps_full_target_history_and_verified_case_results() {
     let sample = Sample::new();
     let dir = sample.dir.path();
     write_fixture(dir, 1);
-    fs::write(
+    crate::common::write_project(
         dir.join("fastgate.toml"),
         format!("[project]\nid = 'fail-fast-history'\n{}", settings(1)),
     )
@@ -263,7 +263,7 @@ fn assert_full_history(home: &Home) {
 #[test]
 fn a_complete_failed_command_still_contributes_a_full_timing() {
     let sample = Sample::new();
-    fs::write(
+    crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
         r#"
 [project]
@@ -303,7 +303,7 @@ command = ["false"]
 runner = "command"
 command = ["touch", "later-ran"]
 "#;
-    fs::write(dir.join("fastgate.toml"), targets).expect("default config");
+    crate::common::write_project(dir.join("fastgate.toml"), targets).expect("default config");
     let (stopped, output) = sample.json(&["run", "a", "b"]);
     assert_eq!(code(&output), 1, "{stopped}");
     assert_eq!(

@@ -1,4 +1,9 @@
 # fastgate.toml for metro v0.88.2: the Jest suite. The project's test script builds first, which Jest does
 # not need here.
+
+[boundary.workspace]
+paths = ["**"]
+
 [target.js]
+boundary = "workspace"
 runner = "jest"

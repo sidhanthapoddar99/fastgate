@@ -80,7 +80,7 @@ fn a_run_refused_by_the_coordinator_cannot_add_a_pass_to_status() {
     let sample = crate::queue::sample();
     let settings = [crate::common::LIGHT_JOBS];
     // Give the passing target the sole project slot before the later ticket becomes runnable.
-    fs::write(
+    crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
         r#"
 [share]
@@ -150,7 +150,7 @@ fn stdout_failure_retains_the_refused_verdict_in_last() {
 fn last_can_find_a_failure_behind_a_newer_pass_in_one_worktree() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken >&2; exit 1\"]\n",
     )
@@ -170,7 +170,7 @@ fn last_can_find_a_failure_behind_a_newer_pass_in_one_worktree() {
     );
     assert!(stdout(&failure_text).contains("run.log"));
 
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )

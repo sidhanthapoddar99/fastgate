@@ -1,6 +1,8 @@
 //! Plant changes through the real run command and count actual producer executions.
 
 mod absent;
+#[cfg(target_os = "linux")]
+mod boundaries;
 mod containers;
 mod coordinator;
 mod environment;
@@ -43,7 +45,7 @@ impl Fixture {
             sample: Sample::new(),
             search: FIXTURE_PATH.into(),
         };
-        fixture.write("fastgate.toml", CONFIG);
+        fixture.configure(CONFIG);
         fixture.write(".gitignore", "/node_modules/\n");
         fixture.write("fixture.in", "stable");
         fixture.write("shared.in", "dependency one");
@@ -62,31 +64,16 @@ impl Fixture {
         self.sample.write(name, text);
     }
 
+    fn configure(&self, text: &str) {
+        commit_config(self.root(), text);
+    }
+
     fn git(&self, args: &[&str]) {
-        let out = Command::new("git")
-            .env("PATH", FIXTURE_PATH)
-            .current_dir(self.root())
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        crate::common::git(self.root(), args);
     }
 
     fn commit_inputs(&self) {
-        self.git(&["add", "."]);
-        self.git(&[
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "commit",
-            "-m",
-            "Record the declared inputs",
-        ]);
+        crate::common::commit(self.root(), "Record the declared inputs");
     }
 
     fn tool(&self, version: &str) {
@@ -172,6 +159,21 @@ impl Fixture {
     }
 }
 
+/// Commit only the sample's tracked contract, keeping pending input edits out of HEAD.
+fn commit_config(root: &Path, text: &str) {
+    crate::common::write_project(root.join("fastgate.toml"), text).unwrap();
+    crate::common::git(
+        root,
+        &[
+            "commit",
+            "-qm",
+            "Set the test boundary",
+            "--",
+            "fastgate.toml",
+        ],
+    );
+}
+
 fn passed(out: Output) -> Value {
     assert_eq!(
         code(&out),
@@ -193,7 +195,7 @@ fn a_command_that_says_never_or_a_project_without_reuse_runs_every_time() {
     assert_ne!(never, CONFIG);
     for config in [never, format!("[cache]\nreuse = false\n{CONFIG}")] {
         let f = Fixture::new();
-        f.write("fastgate.toml", &config);
+        f.configure(&config);
         f.run("one");
         let report = f.run("one");
         assert_eq!(f.count(), 2, "{config}: {report}");
@@ -412,15 +414,11 @@ fn why_shows_the_reuse_origin_and_the_changed_key_part() {
     let fresh = f.run("one");
     assert_eq!(
         fresh["targets"][0]["cache"]["changed"],
-        serde_json::json!(["declared inputs"])
+        serde_json::json!(["files"])
     );
     let note = why(&[]);
     assert_eq!(note["state"], "fresh", "{note}");
-    assert_eq!(
-        note["changed"],
-        serde_json::json!(["declared inputs"]),
-        "{note}"
-    );
+    assert_eq!(note["changed"], serde_json::json!(["files"]), "{note}");
 }
 
 #[test]
@@ -438,10 +436,7 @@ fn version_is_an_input_only_when_declared_like_other_files() {
         unchanged["targets"][0]["cache"]["origin"], known["targets"][0]["reused"]["origin"],
         "{unchanged}"
     );
-    f.write(
-        "fastgate.toml",
-        &CONFIG.replace("reads = [", "reads = [\"apps/*/VERSION\", "),
-    );
+    f.configure(&CONFIG.replace("reads = [", "reads = [\"apps/*/VERSION\", "));
     f.run("one");
     f.assert_reused();
     f.write("apps/fastgate/VERSION", "0.1.2");
@@ -450,7 +445,7 @@ fn version_is_an_input_only_when_declared_like_other_files() {
     assert_eq!(f.count(), before + 1);
     assert_eq!(
         changed["targets"][0]["cache"]["changed"],
-        serde_json::json!(["declared inputs"]),
+        serde_json::json!(["files"]),
         "{changed}"
     );
 }
@@ -460,7 +455,15 @@ const CONFIG: &str = r#"
 cpu = "1"
 memory = "512MiB"
 
+[boundary.suite]
+paths = ["reporter", "suite.sh", "ambient", "compose.yaml"]
+uses = ["support"]
+
+[boundary.support]
+paths = ["shared.in"]
+
 [target.t]
+boundary = "suite"
 runner = "command"
 command = ["./reporter"]
 junit = true
@@ -471,11 +474,10 @@ reads = ["fixture.in", "optional.in", "node_modules/.package-lock.json", "db-ima
 env = { VARIANT = 'fixture' }
 
 [target.library]
+boundary = "support"
 runner = "command"
 selection = "opt-in"
 command = ["true"]
-owns = ["shared.in"]
-reaches = ["t"]
 "#;
 
 const REPORTER: &str = r#"#!/bin/sh

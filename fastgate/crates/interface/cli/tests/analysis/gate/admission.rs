@@ -54,7 +54,7 @@ fn configure(sample: &Sample, output: &Path, parent: Option<&str>) {
         )
     });
     let (_, native) = CONFIG.split_once("[target.app-lint]").unwrap();
-    let native = native.replace(
+    let native = native.replace("lane-app-tests", "fixture").replace(
         "follows = [\"app-tests\"]",
         &format!("follows = ['{}']", parent.unwrap_or("first")),
     );
@@ -81,7 +81,7 @@ command = ["/bin/true"]
 [target.app-lint]{native}
 "#
     );
-    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
 }
 
 /// The test rung is answered before the gate asks the queue, so the gate's grant needs to fund the
@@ -97,11 +97,11 @@ fn a_whole_gate_runs_its_other_rungs_when_stored_passes_answer_its_tests() {
     fs::write(root.join("app/report.xml"), report).unwrap();
     let command = "echo ran >> .git/tests; cp app/report.xml \\\"$FASTGATE_JUNIT\\\"";
     let config = with_test_command(command).replacen(
-        "cache-inputs = \"declared\"\nowns",
-        "cache-inputs = \"declared\"\njunit = true\nthreads = 1\npath-independent = true\nowns",
+        "cache-inputs = \"declared\"\nboundary",
+        "cache-inputs = \"declared\"\njunit = true\nthreads = 1\npath-independent = true\nboundary",
         1,
     );
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     commit(root, "a test rung that stores its pass");
     let ran = |log: &str| {
         let text = fs::read_to_string(root.join(".git").join(log)).unwrap();
@@ -129,16 +129,13 @@ fn a_gate_takes_back_the_answer_of_a_test_whose_files_another_rung_wrote() {
     }
     let sample = fixture();
     let root = sample.dir.path();
-    let undeclared = CONFIG.replacen("cache-inputs = \"declared\"\nowns", "owns", 1);
-    fs::write(root.join("fastgate.toml"), undeclared).unwrap();
-    fs::write(root.join(".gitignore"), "out/\n").unwrap();
-    fs::create_dir(root.join("out")).unwrap();
-    fs::write(root.join("out/kept"), "one").unwrap();
+    // A write to a real input invalidates a pass, even when another rung does it.
+    fs::write(root.join("app/input.txt"), "one").unwrap();
     let tool = fs::read_to_string(root.join("app/ruff")).unwrap();
-    let writes = "\n[ -e ../.git/writes ] && date +%N > ../out/made\n";
+    let writes = "\n[ -e ../.git/writes ] && date +%N > input.txt\n";
     let (first, rest) = tool.split_once('\n').unwrap();
     fs::write(root.join("app/ruff"), format!("{first}{writes}{rest}")).unwrap();
-    commit(root, "a test rung that may read an ignored folder");
+    commit(root, "a tracked input of the test rung");
     let tests = |report: &serde_json::Value| report["rungs"][2]["details"].clone();
     gate(&sample, &["--all"], 0);
     let report = gate(&sample, &["--all"], 0);
@@ -149,7 +146,7 @@ fn a_gate_takes_back_the_answer_of_a_test_whose_files_another_rung_wrote() {
     assert!(report.to_string().contains("FG6036"), "{report}");
     // The files are as they were, and the deleted pass does not answer for them.
     fs::remove_file(root.join(".git/writes")).unwrap();
-    fs::remove_file(root.join("out/made")).unwrap();
+    fs::write(root.join("app/input.txt"), "one").unwrap();
     let report = gate(&sample, &["--all"], 0);
     let target = &tests(&report)["targets"][0];
     assert!(target["reused"].is_null(), "{report}");

@@ -44,6 +44,7 @@ impl Files {
     pub fn again(&self, until: Instant) -> Result<(), Changed> {
         match self.later(until) {
             Ok(None) => Ok(()),
+            Ok(Some((_, moved))) if moved.is_empty() => Ok(()),
             Ok(Some((_, moved))) => Err(Changed::Files(moved)),
             Err(why) => Err(Changed::Unknown(why.0)),
         }
@@ -54,16 +55,21 @@ impl Files {
     /// still vouch, as the index on disk does for [`Files::look`].
     pub(crate) fn later(&self, until: Instant) -> Result<Option<(Files, Vec<PathBuf>)>, Unkeyable> {
         let look = look(&self.root, &self.exclude, until);
-        let mut list = list(&self.repo, &look, false)?;
+        let mut list = list(&self.repo, &look)?;
         let head = list.heads != self.heads;
-        let scan = scan(look, &mut list, &self.table)?;
+        let scan = scan(look, &mut list, &self.table, self.scopes.clone())?;
         let (read, stale) = (scan.read, scan.stale);
         let table = scan.finish()?;
         let mut moved = moved(&self.table, &table);
         if head {
             moved.push(HEAD_LOG.into());
         }
-        if moved.is_empty() {
+        let same_folders = self
+            .trees
+            .iter()
+            .map(|tree| &tree.folders)
+            .eq(list.trees.iter().map(|tree| &tree.folders));
+        if moved.is_empty() && same_folders {
             return Ok(None);
         }
         let mut unwritten = self.unwritten + stale;
@@ -74,6 +80,7 @@ impl Files {
         fastgate_base::trace::record_files_hashed(read as u64);
         let files = Files {
             repo: self.repo.clone(),
+            scopes: self.scopes.clone(),
             root: self.root.clone(),
             folder: self.folder.clone(),
             exclude: self.exclude.clone(),

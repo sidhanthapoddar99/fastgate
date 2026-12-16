@@ -259,7 +259,7 @@ mod tests {
             e.message,
             "expected an array, found the string `a map of a sequence`"
         );
-        assert_eq!(edit_distance("ownz", "owns"), 1);
+        assert_eq!(edit_distance("pathz", "paths"), 1);
         assert_eq!(edit_distance("lits", "list"), 1);
     }
 }

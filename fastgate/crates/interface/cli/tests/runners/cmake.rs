@@ -100,7 +100,10 @@ fn a_time_out_is_the_budgets_cap_for_a_test_without_its_own() {
     let Some(project) = Project::new(&[("CMakeLists.txt", &lists), ("modes.c", C_MAIN)]) else {
         return;
     };
-    project.write("fastgate.toml", &CONFIG.replace("20s", "200ms"));
+    project.write(
+        "fastgate.toml",
+        &crate::common::bounded(CONFIG.replace("20s", "200ms")),
+    );
     let (doc, exit) = project.run(&["c", "--case", "modes slow"]);
     assert_timeout(&doc, exit, "modes slow");
     assert!(doc.to_string().contains("Timeout"), "{doc:#}");
@@ -247,7 +250,10 @@ fn a_preset_gives_its_settings_and_no_folder() {
     let test = "#ifndef PRESET\n#error no preset\n#endif\nint main() { return 0; }\n";
     project.write("limit_test.cpp", test);
     assert_eq!(project.run(&["c"]).1, 1);
-    project.write("fastgate.toml", &format!("{CONFIG}preset = 'ci'\n"));
+    project.write(
+        "fastgate.toml",
+        &crate::common::bounded(format!("{CONFIG}preset = 'ci'\n")),
+    );
     passes(&project.run(&["c"]));
     assert!(!project.sample.dir.path().join("out").exists());
 }

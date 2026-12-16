@@ -254,8 +254,8 @@ fn a_grouped_target_reads_every_manifest_of_its_groups_call() {
         assert!(grouped.files.contains(&manifest), "{name}: {grouped:?}");
     }
     assert!(
-        !alone.files.contains(&root.join("a/Cargo.toml")),
-        "{alone:?}"
+        alone.files.contains(&root.join("a/Cargo.toml")),
+        "Cargo resolves all workspace manifests even for a single package: {alone:?}"
     );
     let targets = grouped
         .facts

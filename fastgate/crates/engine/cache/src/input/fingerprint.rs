@@ -337,6 +337,18 @@ fn open_content(path: &Path) -> io::Result<File> {
 // same object ID in Git. The SHA-256 contribution also covers SHA-1 collisions.
 struct Blob(Sha1, Sha256);
 
+/// Compare bytes the config loader already read to a regular blob in HEAD.
+/// Git repositories can use either hash format.
+pub fn matches_blob(bytes: &[u8], id: &str) -> bool {
+    let mut blob = Blob::new(bytes.len() as u64);
+    blob.update(bytes);
+    match id.len() {
+        40 => fastgate_base::hex::encode(blob.0.finalize()) == id,
+        64 => fastgate_base::hex::encode(blob.1.finalize()) == id,
+        _ => false,
+    }
+}
+
 impl Blob {
     fn new(size: u64) -> Self {
         let mut blob = Self(Sha1::new(), Sha256::new());
@@ -514,11 +526,12 @@ mod tests {
 
     #[test]
     fn the_working_bytes_use_gits_blob_framing() {
-        let mut blob = Blob::new(3);
-        blob.update(b"abc");
-        assert_eq!(
-            fastgate_base::hex::encode(blob.0.finalize()),
-            "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f"
-        );
+        for id in [
+            "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f",
+            "c1cf6e465077930e88dc5136641d402f72a229ddd996f627d60e9639eaba35a6",
+        ] {
+            assert!(matches_blob(b"abc", id));
+            assert!(!matches_blob(b"abd", id));
+        }
     }
 }

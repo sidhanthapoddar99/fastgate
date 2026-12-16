@@ -11,12 +11,16 @@ const CFG: &str = "\
 opt-level = 1
 debug = 2
 
+[boundary.lane]
+paths=['**']
 [target.api]
+boundary = 'lane'
 runner = \"rust\"
 packages = [\"api\"]
 budget = \"20s\"
 
 [target.cmd]
+boundary = 'lane'
 runner = \"command\"
 command = [\"true\"]
 junit = true

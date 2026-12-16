@@ -21,7 +21,7 @@ pub(super) struct Kept {
 }
 
 impl Kept {
-    fn new(files: &Arc<Files>, without: BTreeSet<PathBuf>) -> Arc<Self> {
+    pub(super) fn new(files: &Arc<Files>, without: BTreeSet<PathBuf>) -> Arc<Self> {
         Arc::new(Self {
             files: Arc::clone(files),
             without,

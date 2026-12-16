@@ -77,9 +77,9 @@ pub(super) fn scoped_workspace() -> Sample {
         "consumer/qa/check.rs",
         "#[test]\nfn selected_integration() {}\n",
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
-        "[target.workspace]\nrunner = 'rust'\nowns = ['**/*.rs', 'Cargo.toml']\n",
+        "[boundary.lane-workspace]\npaths = ['**/*.rs', 'Cargo.toml']\n[target.workspace]\nrunner = 'rust'\nboundary = 'lane-workspace'\n",
     )
     .unwrap();
     commit(root, "built-in Rust workspace");

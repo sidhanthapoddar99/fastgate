@@ -102,13 +102,7 @@ fn select_rungs(
             )?,
             (None, None) => return Err(failure("no project selection was verified")),
         };
-        selected.extend(runnable(
-            kind,
-            loaded,
-            lane,
-            !changes.outside.is_empty(),
-            &configs.global,
-        )?);
+        selected.extend(runnable(kind, loaded, lane, &configs.global)?);
     }
     Ok(selected)
 }
@@ -117,19 +111,18 @@ fn runnable(
     kind: Kind,
     loaded: &Loaded,
     lane: Plan,
-    outside: bool,
     global: &BTreeSet<String>,
 ) -> Result<Vec<UnitPick>, Failure> {
     let mut run: BTreeMap<_, _> = lane
         .run
         .into_iter()
         .map(|unit| {
-            let pick = planned(kind, loaded, unit, outside, global)?;
+            let pick = planned(kind, loaded, unit, global)?;
             Ok((pick.name.clone(), pick))
         })
         .collect::<Result<_, Failure>>()?;
     for covered in lane.covered {
-        let pick = planned(kind, loaded, covered.target, outside, global)?;
+        let pick = planned(kind, loaded, covered.target, global)?;
         // A declared cover can only replace full native evidence when its own invocation
         // can establish the same check across the full set.
         if matches!(pick.scope, UnitScope::Full)
@@ -150,7 +143,6 @@ fn planned(
     kind: Kind,
     loaded: &Loaded,
     unit: Planned,
-    outside: bool,
     global: &BTreeSet<String>,
 ) -> Result<UnitPick, Failure> {
     if !loaded.config.checks.contains_key(&unit.name) {
@@ -164,7 +156,6 @@ fn planned(
     let tool = check.tool;
     let full = kind.whole_unit()
         || tool == fastgate_workspace::check::Tool::Clippy
-        || outside
         || unit.reasons.iter().any(|r| match r.why {
             Why::Unowned
             | Why::OutsideRoot

@@ -36,10 +36,6 @@ impl Layout {
             Self::TestReads => "test-reads",
         }
     }
-
-    fn stores_declared_pass(self) -> bool {
-        !matches!(self, Self::Outside)
-    }
 }
 
 struct CaseFixture {
@@ -137,7 +133,7 @@ fn make_layout(layout: Layout, declared: bool, edit_during_run: bool) -> CaseFix
     } else {
         ""
     };
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             "[target.leaf2]\nrunner = 'rust'\npackages = ['leaf2']\nlib = true\nbudget = '30s'\n{cache_line}"
@@ -172,31 +168,17 @@ fn check_between_runs(layout: Layout, declared: bool) {
     let (rc1, r1) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
     assert_eq!(rc1, 0, "{name} (declared={declared}) run 1 failed: {r1}");
 
-    if declared {
-        if layout.stores_declared_pass() {
-            // Unchanged rerun must reuse the stored pass.
-            let (rc_same, r_same) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
-            assert_eq!(rc_same, 0, "{name} unchanged rerun failed: {r_same}");
-            assert_eq!(
-                cache_state(&r_same),
-                "reused",
-                "{name} unchanged rerun should reuse its stored pass: {r_same}"
-            );
-        } else {
-            let why = cache_why(&r1);
-            assert!(
-                why.contains("mathlib/src/d") && why.contains("outside"),
-                "{name} should name external symlink, got: {why}"
-            );
-            // Unchanged rerun must NOT reuse a pass because none was stored.
-            let (rc_same, r_same) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
-            assert_eq!(rc_same, 0, "{name} unchanged rerun failed: {r_same}");
-            assert_eq!(
-                cache_state(&r_same),
-                "fresh",
-                "{name} must not have stored a pass: {r_same}"
-            );
-        }
+    let (rc_same, r_same) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
+    assert_eq!(rc_same, 0, "{name} unchanged rerun failed: {r_same}");
+    if matches!(layout, Layout::Outside) {
+        let why = cache_why(&r1);
+        assert!(
+            why.contains("mathlib/src/d") && why.contains("outside"),
+            "{name} should name the external link, got: {why}"
+        );
+        assert_eq!(cache_state(&r_same), "fresh", "{name}: {r_same}");
+    } else {
+        assert_eq!(cache_state(&r_same), "reused", "{name}: {r_same}");
     }
 
     // Edit the file behind the layout (with restored old mtime!) and verify the next run runs
@@ -301,7 +283,7 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
         "[dependencies]\nmathlib = { path = '../mathlib' }\n",
         "#[test] fn witness() { assert!(mathlib::head_len() > 0); assert_eq!(mathlib::value(), 3); }\n",
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.leaf2]\nrunner = 'rust'\npackages = ['leaf2']\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\n",
     )
@@ -378,10 +360,15 @@ fn group_build_stamped_compiled_input_invalidates_only_its_target() {
         ),
     ];
     write_workspace(root, &crates);
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "\
+[boundary.pure]
+paths = ['clean/**', 'purelib/**', '**/Cargo.toml']
+[boundary.consumer]
+paths = ['dirty/**', 'dirtylib/**', '**/Cargo.toml']
 [target.clean]
+boundary = 'pure'
 runner = 'rust'
 packages = ['clean']
 lib = true
@@ -389,6 +376,7 @@ budget = '30s'
 cache-inputs = 'declared'
 
 [target.dirty]
+boundary = 'consumer'
 runner = 'rust'
 packages = ['dirty']
 lib = true

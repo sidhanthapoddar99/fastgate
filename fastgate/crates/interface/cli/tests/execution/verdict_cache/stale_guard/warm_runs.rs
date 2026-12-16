@@ -37,7 +37,7 @@ fn always_rerun_build_script_with_test_named_like_crate_never_exits_3() {
         "[dependencies]\napi = { path = '../api' }\n",
         "#[test] fn w() { assert_eq!(api::value(), 3); }\n",
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.all]\nrunner = 'rust'\nbudget = '60s'\n",
     )
@@ -79,7 +79,7 @@ fn editing_test_only_module_does_not_flag_dependents_or_trigger_guard_retry() {
             "#[test] fn ok() { assert_eq!(mathlib::value(), 3); }\n",
         );
     }
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.all]\nrunner = 'rust'\nlib = true\nbudget = '60s'\n",
     )
@@ -128,7 +128,7 @@ fn gitignored_generated_folder_and_file_settle_with_zero_compiles() {
         ),
     ];
     write_workspace(root, &crates);
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '60s'\n",
     )
@@ -181,7 +181,7 @@ fn build_script_generated_gitignored_folder_records_on_first_call() {
         "[dependencies]\nmathlib = { path = '../mathlib' }\n",
         "#[test] fn ok() { assert_eq!(mathlib::value(), 3); }\n",
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '60s'\n",
     )
@@ -245,7 +245,7 @@ fn cargo_config_rustc_and_rustc_wrapper_changes_are_caught() {
         ),
     ];
     write_workspace(root, &crates);
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '60s'\n",
     )
@@ -312,7 +312,7 @@ fn separate_builds_in_one_folder_under_retry_lock_never_hit_exit_3() {
             "[target.{leaf}]\nrunner = 'rust'\npackages = ['{leaf}']\nlib = true\nbudget = '60s'\n"
         ));
     }
-    fs::write(root.join("fastgate.toml"), cfg).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), cfg).unwrap();
     commit_workspace(root);
     let targets = ["l1", "l2", "l3", "l4"];
 
@@ -362,7 +362,7 @@ fn profile_config_flips_and_incremental_env_agree_with_guard_and_single_rustc_vv
     ];
     write_workspace(root, &crates);
     let write_cfg = |dir: &Path, profile_block: &str| {
-        fs::write(
+        crate::common::write_project(
             dir.join("fastgate.toml"),
             format!(
                 "{profile_block}\n[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '60s'\n"

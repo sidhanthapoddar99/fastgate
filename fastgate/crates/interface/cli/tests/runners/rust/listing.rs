@@ -23,7 +23,7 @@ fn four_binaries(wrapper: &str) -> Sample {
         &script,
         &wrapper.replace("TRACE", &trace.display().to_string()),
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.rust]\nrunner = 'rust'\nlib = true\ntests = true\nbudget = '30s'\n\
          threads = 4\nwrap = ['./list-wrapper']\n",

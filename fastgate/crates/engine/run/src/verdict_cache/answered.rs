@@ -21,6 +21,9 @@ pub type Asked = (String, BTreeMap<String, String>, Vec<String>);
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answered {
+    /// Already rendered by the starter, never sent to a worker.
+    #[serde(skip)]
+    pub warnings: Vec<fastgate_diag::Diagnostic>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub passes: BTreeMap<String, Answer>,
     /// The targets drawn for a verification sample: each runs fresh, however often it is decided.
@@ -75,10 +78,18 @@ impl Answered {
 
 impl Run<'_> {
     /// Decides each of `asked` before the run has a grant, and keeps the note of each one settled.
-    pub fn answer(mut self, asked: &[(String, BTreeMap<String, String>)]) -> Answered {
+    pub fn answer(
+        mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+        inspected: impl FnOnce(&fastgate_cache::files::Files),
+    ) -> Answered {
         let at = unix_now();
         self.draw_test_samples();
         let decided = self.decide_all(asked);
+        if let Some(files) = self.files.as_deref() {
+            inspected(files);
+        }
+        let warnings = std::mem::take(&mut self.wrong);
         let mut notes = self.keep_reused();
         let passes = decided.reused.into_iter().filter_map(|(name, found)| {
             let (pass, skipped) = found;
@@ -93,6 +104,7 @@ impl Run<'_> {
             ))
         });
         Answered {
+            warnings,
             passes: passes.collect(),
             sampled: decided.sampled,
             at,
@@ -109,7 +121,6 @@ impl Run<'_> {
         since: Option<(i64, i64)>,
     ) -> BTreeMap<String, Moved> {
         self.checks = Checks::Drawn;
-        self.after_run = true;
         let names: Vec<String> = asked.iter().map(|(name, ..)| name.clone()).collect();
         let alone = self.placed(asked);
         let still = self.decide_all(&alone).reused;
@@ -140,9 +151,8 @@ impl Run<'_> {
     /// Remembers that each of `asked` failed over the files as they are now, in a run that looked
     /// for no pass. One without a key has no pass that a later run could find.
     pub fn failed(mut self, asked: Vec<Asked>) {
-        self.after_run = true;
         let asked = self.placed(asked);
-        let Ok(listing) = self.moment() else {
+        let Ok(listing) = self.moment(&asked) else {
             return;
         };
         let jobs = self.prepare_jobs(&asked);
@@ -234,6 +244,7 @@ mod tests {
             },
         };
         Answered {
+            warnings: Vec::new(),
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
             at: None,

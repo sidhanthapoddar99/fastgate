@@ -90,7 +90,7 @@ fn first_failure_crosses_the_pipe(link: Option<(&str, &str)>) {
 }
 
 fn write_held_runners(root: &Path) {
-    fs::write(root.join("fastgate.toml"), r#"
+    crate::common::write_project(root.join("fastgate.toml"), r#"
 [share]
 cpu = "3"
 
@@ -209,7 +209,7 @@ fn stripping_a_terminal_identity_keeps_one_complete_event_stream() {
     for index in 0..128 {
         config.push_str(&format!("\n[group.fixture-{index}]\nselects = ['t']\n"));
     }
-    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     let out = sample.run_env(
         &["run", "t", "--events"],
         &[("HC_TERMINAL_ID", "fixture-terminal"), LIGHT_JOBS],
@@ -258,7 +258,7 @@ fn the_summary_reuses_the_single_json_verdict_and_keeps_usage_distinct() {
 #[test]
 fn closing_stdout_after_start_does_not_change_the_verified_exit() {
     let sample = Sample::new();
-    fs::write(
+    crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
         r#"
 [target.t]
@@ -291,7 +291,7 @@ command = ["sh", "-c", "touch ran; exit 1"]
 fn why_uses_the_recorded_rule_instead_of_a_later_tree() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [[rule]]
@@ -381,7 +381,7 @@ fn a_wait_is_provisional_and_the_admission_reason_survives_into_why() {
 fn a_full_queue_reports_admission_timeout_without_executing() {
     let sample = crate::queue::sample();
     let _full = crate::queue::fill(&sample);
-    fs::write(
+    crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
         "[target.t]\nrunner = 'command'\ncommand = ['touch', 'started']\nbudget = '1s'\ntimeout = '20s'\n",
     )
@@ -416,7 +416,7 @@ fn a_full_queue_reports_admission_timeout_without_executing() {
 fn junit_failure_is_masked_and_a_missing_report_cannot_earn_green() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [target.t]
@@ -455,7 +455,7 @@ exit 1
 fn a_verified_empty_selection_has_its_own_verdict() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [[rule]]
@@ -487,7 +487,7 @@ command = ["true"]
 #[test]
 fn a_mixed_failure_and_unrunnable_target_keeps_both_facts() {
     let sample = Sample::new();
-    fs::write(
+    crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
         r#"
 [share]

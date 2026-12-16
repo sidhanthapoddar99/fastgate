@@ -1,0 +1,166 @@
+//! Ignore policies belong to the boundary that declares them. A target using another
+//! boundary inherits that boundary's inputs exactly as the other boundary sees them.
+
+use super::{default_ignored, dependencies, ignored::ignored_tree};
+use crate::config::de::Sourced;
+use crate::config::project::{BoundaryDef, ProjectFile};
+use crate::select::matcher::project_glob;
+use globset::{GlobSet, GlobSetBuilder};
+
+#[derive(Debug, Clone)]
+struct Patterns {
+    set: GlobSet,
+    prefixes: Vec<String>,
+}
+
+impl Patterns {
+    fn compile<'a>(globs: impl Iterator<Item = &'a String>) -> Result<Self, String> {
+        let mut builder = GlobSetBuilder::new();
+        let mut prefixes = Vec::new();
+        for glob in globs {
+            builder.add(project_glob(glob)?);
+            let end = glob.find(['*', '?', '[', '{', '\\']).unwrap_or(glob.len());
+            prefixes.push(glob[..end].to_owned());
+        }
+        let set = builder.build().map_err(|why| why.to_string())?;
+        Ok(Self { set, prefixes })
+    }
+
+    /// Reject a folder only if a literal prefix proves no descendant can match.
+    fn below(&self, folder: &str) -> bool {
+        self.prefixes
+            .iter()
+            .any(|prefix| prefix.starts_with(folder) || folder.starts_with(prefix))
+    }
+}
+
+/// Project and boundary filters combined. Explicit includes win over all ignores.
+#[derive(Clone, Debug)]
+pub struct Filter {
+    ignore: Patterns,
+    subtrees: GlobSet,
+    include: Patterns,
+}
+
+impl Filter {
+    /// Combine project settings with those of the named boundary.
+    pub fn new(project: &ProjectFile, name: &str) -> Result<Self, String> {
+        let entry = project
+            .boundary
+            .get(name)
+            .ok_or_else(|| format!("no boundary `{name}`"))?;
+        Self::of(project, &entry.value)
+    }
+
+    fn of(project: &ProjectFile, boundary: &BoundaryDef) -> Result<Self, String> {
+        let (ignore, include) = Self::globs(project, boundary);
+        Self::from_globs(&ignore, &include)
+    }
+
+    /// The rule model carries these combined lists so it need not retain the project.
+    pub(crate) fn globs(
+        project: &ProjectFile,
+        boundary: &BoundaryDef,
+    ) -> (Vec<String>, Vec<String>) {
+        let both = |global: &[Sourced<String>], local: &[Sourced<String>]| {
+            global
+                .iter()
+                .chain(local)
+                .map(|g| g.value.clone())
+                .collect()
+        };
+        (
+            both(&project.ignore, &boundary.ignore),
+            both(&project.include, &boundary.include),
+        )
+    }
+
+    /// Compile combined project and boundary patterns already stored on a selection rule.
+    pub fn from_globs(ignore: &[String], include: &[String]) -> Result<Self, String> {
+        let mut subtrees = GlobSetBuilder::new();
+        for glob in ignore {
+            if glob == "**" {
+                subtrees.add(project_glob(glob)?);
+            } else if let Some(folder) = glob.strip_suffix("/**") {
+                subtrees.add(project_glob(folder)?);
+            }
+        }
+        Ok(Self {
+            subtrees: subtrees.build().map_err(|why| why.to_string())?,
+            ignore: Patterns::compile(ignore.iter())?,
+            include: Patterns::compile(include.iter())?,
+        })
+    }
+
+    fn skips_tree(&self, path: &str) -> bool {
+        ignored_tree(path)
+            || (!self.subtrees.is_empty()
+                && std::path::Path::new(path)
+                    .ancestors()
+                    .any(|p| self.subtrees.is_match(p)))
+    }
+
+    /// Whether an include explicitly overrides ignores. This does not check ownership.
+    pub fn includes(&self, path: &str) -> bool {
+        self.include.set.is_match(path)
+    }
+
+    /// Whether to skip a path after applying the combined include and ignore patterns.
+    pub fn ignored(&self, path: &str) -> bool {
+        (default_ignored(path) || self.ignore.set.is_match(path)) && !self.includes(path)
+    }
+}
+
+/// A target's transitive project paths, before its explicit reads and build facts are added.
+#[derive(Clone, Debug)]
+pub struct Scope(Vec<(Patterns, Filter)>);
+
+impl Scope {
+    /// Compile ownership and filters for the target and the boundaries it uses.
+    pub fn new(project: &ProjectFile, target: &str) -> Result<Self, String> {
+        let mut groups = Vec::new();
+        for boundary in dependencies(project, target)? {
+            let paths = Patterns::compile(boundary.paths.iter().map(|p| &p.value))?;
+            groups.push((paths, Filter::of(project, boundary)?));
+        }
+        Ok(Self(groups))
+    }
+
+    /// Whether any boundary in scope owns and counts this file.
+    pub fn matches(&self, path: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(paths, filter)| paths.set.is_match(path) && !filter.ignored(path))
+    }
+
+    /// Whether a boundary in scope owns and force-includes this file.
+    pub fn explicitly_includes(&self, path: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(paths, filter)| paths.set.is_match(path) && filter.includes(path))
+    }
+
+    /// Whether a forced include could reach a descendant of this directory.
+    pub fn may_include(&self, path: &str) -> bool {
+        let folder = if path.is_empty() || path == "." {
+            String::new()
+        } else {
+            format!("{}/", path.trim_end_matches('/'))
+        };
+        self.0
+            .iter()
+            .any(|(paths, filter)| paths.below(&folder) && filter.include.below(&folder))
+    }
+
+    /// Whether a walk must enter a directory. A glob that matches just the directory name may
+    /// leave its children visible, so only prune full subtrees.
+    pub fn may_contain(&self, path: &str) -> bool {
+        if path.is_empty() || path == "." {
+            return true;
+        }
+        let folder = format!("{}/", path.trim_end_matches('/'));
+        self.0.iter().any(|(paths, filter)| {
+            paths.below(&folder) && (!filter.skips_tree(path) || filter.include.below(&folder))
+        })
+    }
+}

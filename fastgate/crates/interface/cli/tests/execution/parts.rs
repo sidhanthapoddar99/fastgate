@@ -33,7 +33,8 @@ command = ["sh", "-c", "touch \"$FASTGATE_RUN_DIR/fixture\" && printf step >> \"
 const FIRST_COMMAND: &str = r#"command = ["sh", "-c", "printf first >> \"$FASTGATE_RUN_DIR/order\"; cp \"$FASTGATE_RUN_DIR/order\" order; exit 1"]"#;
 
 fn config(sample: &Sample, text: &str) {
-    fs::write(sample.dir.path().join("fastgate.toml"), text).expect("target config");
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), text)
+        .expect("target config");
 }
 
 fn order(sample: &Sample) -> String {

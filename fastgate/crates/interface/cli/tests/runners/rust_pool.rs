@@ -35,7 +35,7 @@ pub fn wait_for(count: usize) {
 pub(super) fn workspace(config: &str, crates: &[(&str, &str)]) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    write(root, "fastgate.toml", config);
+    write(root, "fastgate.toml", &crate::common::bounded(config));
     let uses_marks = "[dependencies]\nmarks = { path = '../marks' }\n";
     let mut all = vec![("marks", "", MARKS)];
     all.extend(

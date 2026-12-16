@@ -4,7 +4,7 @@ use super::Stop;
 use super::stamp::{Stamp, refused, unreadable};
 use crate::key::feed;
 use fastgate_base::forbidden;
-use fastgate_workspace::git::{Inherited, LsFiles, Repo};
+use fastgate_workspace::git::{Inherited, Repo};
 use sha2::Sha256;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -23,6 +23,11 @@ pub(super) struct Tree {
     /// Where it lies in the project's checkout, with a slash at its end, or empty.
     pub(super) prefix: String,
     pub(super) repo: Repo,
+    /// Git collapses a folder with no tracked children into one entry. Keep those
+    /// names even if the folder is empty and the expanded file list omits it.
+    pub(super) folders: Vec<String>,
+    /// Only names missing from the top-level index need separate storage.
+    pub(super) untracked: BTreeSet<String>,
 }
 
 /// When HEAD last moved. A branch that was checked out and left again leaves every file as it was,
@@ -43,34 +48,25 @@ pub(super) enum Tracked {
 struct Answer(mpsc::Receiver<Option<Vec<u8>>>);
 
 impl Answer {
-    /// What Git printed.
-    fn bytes(self, until: Instant) -> Result<Vec<u8>, Stop> {
-        let left = until.saturating_duration_since(Instant::now());
-        match self.0.recv_timeout(left) {
-            Ok(Some(bytes)) => Ok(bytes),
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(Stop::Late),
-            _ => {
-                let why = "`git ls-files` could not answer for the checkout";
-                Err(Stop::Refused(why.into()))
-            }
-        }
-    }
-
     /// What Git printed, cut at each NUL.
     fn wait(self, until: Instant) -> Result<Vec<String>, Stop> {
-        texts(&self.bytes(until)?)
+        let left = until.saturating_duration_since(Instant::now());
+        let bytes = match self.0.recv_timeout(left) {
+            Ok(Some(bytes)) => bytes,
+            Err(mpsc::RecvTimeoutError::Timeout) => return Err(Stop::Late),
+            _ => {
+                let why = "`git ls-files` could not answer for the checkout";
+                return Err(Stop::Refused(why.into()));
+            }
+        };
+        let texts = bytes
+            .split(|&byte| byte == 0)
+            .filter(|text| !text.is_empty());
+        let texts = texts.map(|text| String::from_utf8(text.to_vec()));
+        texts
+            .collect::<Result<_, _>>()
+            .map_err(|_| Stop::Refused("Git lists a path that is not UTF-8".into()))
     }
-}
-
-/// Git's answer cut at each NUL.
-fn texts(bytes: &[u8]) -> Result<Vec<String>, Stop> {
-    let texts = bytes
-        .split(|&byte| byte == 0)
-        .filter(|text| !text.is_empty());
-    let texts = texts.map(|text| String::from_utf8(text.to_vec()));
-    texts
-        .collect::<Result<_, _>>()
-        .map_err(|_| Stop::Refused("Git lists a path that is not UTF-8".into()))
 }
 
 impl Tree {
@@ -96,52 +92,57 @@ impl Tree {
     /// Every path in the index, and every file that Git would add. A nested repository is one path
     /// with a slash at its end. Paths are relative to this tree.
     /// Each line of the index is fed into `index`, so its digest says what is staged.
-    /// A `first` look takes the listing this process kept while the index is the same file. Every
-    /// listing Git gives here is kept in its place, so the next first look takes the newest.
     pub(super) fn files(
-        &self,
+        &mut self,
         index: &mut Sha256,
         until: Instant,
-        first: bool,
     ) -> Result<(Vec<Tracked>, Vec<String>), Stop> {
-        let ask = || -> Result<LsFiles, Stop> {
-            let others = self.ask(&["--others", "--exclude-standard"]);
-            let tracked = self.ask(&["-v", "-s"]).bytes(until)?;
-            let untracked = others.bytes(until)?;
-            Ok(LsFiles { tracked, untracked })
-        };
-        let kept = first.then(|| self.repo.kept_listing()).flatten();
-        let listed = match kept {
-            Some(listed) => listed,
-            None => self.repo.list_and_keep(ask)?,
-        };
-        let tracked = texts(&listed.tracked)?;
-        for line in &tracked {
-            feed(index, self.prefix.as_bytes(), line.as_bytes());
+        let rows = self
+            .ask(&[
+                "-v",
+                "--stage",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--directory",
+            ])
+            .wait(until)?;
+        let mut tracked = Vec::with_capacity(rows.len());
+        let mut loose = Vec::new();
+        for row in rows {
+            if let Some(path) = row.strip_prefix("? ") {
+                if path.ends_with('/') {
+                    self.folders.push(path.to_owned());
+                } else {
+                    loose.push(path.to_owned());
+                }
+                continue;
+            }
+            feed(index, self.prefix.as_bytes(), row.as_bytes());
+            let unknown = || Stop::Refused("Git's index has an entry of an unknown form".into());
+            tracked.push(parse(&row).ok_or_else(unknown)?);
         }
-        let tracked = tracked
-            .iter()
-            .map(|line| parse(line))
-            .collect::<Option<_>>();
-        let why = "Git's index has an entry of an unknown form";
-        let tracked = tracked.ok_or_else(|| Stop::Refused(why.into()))?;
-        Ok((tracked, texts(&listed.untracked)?))
+        if !self.folders.is_empty() {
+            // Expand only when Git collapsed at least one folder. Git decides
+            // nested repository boundaries and per-directory ignore rules.
+            loose = self.ask(&["--others", "--exclude-standard"]).wait(until)?;
+        }
+        if self.prefix.is_empty() {
+            self.untracked
+                .extend(loose.iter().map(|p| p.trim_end_matches('/').to_owned()));
+        }
+        Ok((tracked, loose))
     }
 
-    /// What Git ignores: files, and folders with a slash at their end. A folder that holds only
-    /// ignored files is one folder, and nothing inside a folder is named again.
-    /// The second list holds each folder in which Git tracks nothing and that it does not ignore.
-    pub(super) fn ignored(&self, until: Instant) -> Result<(Vec<String>, Vec<String>), Stop> {
-        let flags = ["--others", "--exclude-standard", "--directory"];
-        let folders = self.ask(&flags);
+    /// Ignored files and directory roots. This query is independent of the
+    /// visible listing because --ignored reverses the exclusion rules.
+    pub(super) fn ignored(&self, until: Instant) -> Result<Vec<String>, Stop> {
         let mut paths = self
-            .ask(&[&flags[..], &["--ignored"]].concat())
+            .ask(&["--others", "--exclude-standard", "--directory", "--ignored"])
             .wait(until)?;
         paths.sort_unstable();
         paths.dedup_by(|path, above| above.ends_with('/') && path.starts_with(above.as_str()));
-        let mut folders = folders.wait(until)?;
-        folders.retain(|path| path.ends_with('/'));
-        Ok((paths, folders))
+        Ok(paths)
     }
 
     /// Those of `paths` whose files Git says are not the blobs of its index.

@@ -1,7 +1,8 @@
 //! The stamps a pass takes for what its build read beyond the declared inputs.
 
 use super::compiled::extra_compiled_stamps;
-use super::shared_build_tests::snapshot_fixture;
+use super::shared_build_tests::{CONFIG, snapshot_fixture};
+use super::tests::committed_checkout;
 use crate::contract::{CompiledDigest, CompiledInputs};
 use fastgate_cache::input::{InputKind, declared_input, verify_inputs_at};
 use sha2::{Digest, Sha256};
@@ -12,18 +13,9 @@ use std::time::{Duration, Instant, SystemTime};
 fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    std::fs::write(
-        root.join("fastgate.toml"),
-        "[target.a]\nrunner = 'command'\ncommand = ['true']\ncache-inputs = 'declared'\nreads = ['in.txt']\n",
-    )
-    .unwrap();
+    std::fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
     std::fs::write(root.join("in.txt"), "ok").unwrap();
-    let init = std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(root)
-        .status()
-        .unwrap();
-    assert!(init.success());
+    committed_checkout(root);
     std::fs::create_dir_all(root.join("proto")).unwrap();
     std::fs::write(root.join("proto/a.proto"), "a").unwrap();
     std::fs::create_dir_all(root.join("pkg")).unwrap();
@@ -136,17 +128,8 @@ fn only_the_compilers_own_sources_need_no_stamp() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "x").unwrap();
     }
-    std::fs::write(
-        root.join("fastgate.toml"),
-        "[target.a]\nrunner = 'command'\ncommand = ['true']\ncache-inputs = 'declared'\nreads = ['in.txt']\n",
-    )
-    .unwrap();
-    let init = std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(&root)
-        .status()
-        .unwrap();
-    assert!(init.success());
+    std::fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    committed_checkout(&root);
     let mut snap = snapshot_fixture("rustc 1.100.1", &root);
     let rustc = declared_input(&root, prefix.join("bin/rustc"), InputKind::Executable).unwrap();
     snap.inputs.include([rustc]);
@@ -188,10 +171,7 @@ mod linked {
             ("repo/one/v.in", "3"),
             ("repo/two/v.in", "4"),
             ("repo/pkg/src/lib.rs", ""),
-            (
-                "repo/fastgate.toml",
-                "[target.a]\nrunner = 'command'\ncommand = ['true']\ncache-inputs = 'declared'\nreads = ['in.txt']\n",
-            ),
+            ("repo/fastgate.toml", CONFIG),
         ] {
             std::fs::create_dir_all(base.join(name).parent().unwrap()).unwrap();
             std::fs::write(base.join(name), text).unwrap();
@@ -199,12 +179,7 @@ mod linked {
         symlink(base.join("home/registry/a"), root.join("away")).unwrap();
         symlink("home/registry/a", root.join("near")).unwrap();
         symlink("two", root.join("current")).unwrap();
-        let init = std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&root)
-            .status()
-            .unwrap();
-        assert!(init.success());
+        committed_checkout(&root);
         let mut snap = snapshot_fixture("rustc 1.100.1", &root);
         let listed = declared_input(&root, root.join("two/v.in"), InputKind::Content).unwrap();
         snap.inputs.include([listed]);

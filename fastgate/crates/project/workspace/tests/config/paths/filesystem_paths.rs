@@ -14,7 +14,7 @@ fn a_runner_path_can_leave_the_project_only_through_a_declared_external_root() {
     let p = Setup::new(
         &[(
             "fastgate.toml",
-            "[target.t]\nrunner = \"rust\"\ncwd = \"linked\"\nmanifest = \"linked/Cargo.toml\"\n",
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"rust\"\ncwd = \"linked\"\nmanifest = \"linked/Cargo.toml\"\n",
         )],
         &[],
     );
@@ -101,7 +101,7 @@ fn a_literal_relative_path_can_name_an_external_file_directly() {
     let p = Setup::new(
         &[(
             "sub/fastgate.toml",
-            "[target.t]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n",
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n",
         )],
         &[],
     );
@@ -125,7 +125,7 @@ fn a_rust_target_directory_can_be_the_project_root() {
     let p = Setup::new(
         &[(
             "fastgate.toml",
-            "[target.t]\nrunner = \"rust\"\ntarget-dir = \".\"\n",
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"rust\"\ntarget-dir = \".\"\n",
         )],
         &[],
     );
@@ -166,7 +166,7 @@ fn a_step_output_can_name_a_sibling_folder_relative_to_the_project() {
     let p = Setup::new(
         &[(
             "sub/fastgate.toml",
-            "[step.prep]\ncommand = [\"true\"]\noutputs = [\"../generated/*\"]\n",
+            "[boundary.lane]\npaths=['**']\n[step.prep]\ncommand = [\"true\"]\noutputs = [\"../generated/*\"]\n",
         )],
         &[],
     );
@@ -193,7 +193,7 @@ fn the_default_manifest_resolves_links_using_the_same_boundary_as_an_explicit_ma
     let external = tempfile::tempdir().expect("outside project");
     let manifest = external.path().join("Cargo.toml");
     std::fs::write(&manifest, "[workspace]\n").expect("external manifest");
-    let target = "[target.t]\nrunner = \"rust\"\n";
+    let target = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"rust\"\n";
     let p = Setup::new(&[("fastgate.toml", target)], &[]);
     let root = p.project.path();
     symlink(&manifest, root.join("Cargo.toml")).expect("outward default link");
@@ -223,7 +223,7 @@ fn a_higher_config_layer_cannot_hide_invalid_path_spellings() {
         &[
             (
                 "fastgate.toml",
-                "[target.t]\nrunner = \"rust\"\ncwd = \"~other/work\"\nmanifest = \"$WORK/Cargo.toml\"\ntarget-dir = \"$WORK/target\"\n[step.setup]\ncommand = [\"true\"]\ninputs = [\"~other/input\"]\noutputs = [\"generated/*/../out\"]\n[external.shared]\nroot = \"$WORK/shared\"\ntargets = [\"t\"]\n",
+                "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"rust\"\ncwd = \"~other/work\"\nmanifest = \"$WORK/Cargo.toml\"\ntarget-dir = \"$WORK/target\"\n[step.setup]\ncommand = [\"true\"]\ninputs = [\"~other/input\"]\noutputs = [\"generated/*/../out\"]\n[external.shared]\nroot = \"$WORK/shared\"\ntargets = [\"t\"]\n",
             ),
             (
                 "fastgate.local.toml",

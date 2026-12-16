@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-pub(super) const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+pub(super) const TARGET: &str = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
 /// The source position of a token within a unique excerpt of the every-key sample.
 pub(super) fn every_key_position(excerpt: &str, token: &str) -> (u32, u32) {

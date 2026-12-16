@@ -55,7 +55,10 @@ fn fixture(settings: &str) -> Sample {
     let root = sample.dir.path();
     fs::create_dir(root.join("app")).unwrap();
     for (file, text) in [
-        ("fastgate.toml", format!("{settings}{CONFIG}").as_str()),
+        (
+            "fastgate.toml",
+            crate::common::bounded(format!("{settings}{CONFIG}")).as_str(),
+        ),
         ("app/mypy", MYPY),
         ("app/a.py", "a = 1\n"),
         ("app/b.py", "b = 1\n"),
@@ -116,7 +119,7 @@ fn mypys_cache_lives_in_the_home_and_answers_the_next_check() {
     let off = ["--set", "python.typecheck.mypy.incremental=false"];
     assert_eq!(cached(&sample, &off), Value::Null);
     let config = format!("[cache]\nreuse = false\n{ON}{CONFIG}");
-    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     for _ in 0..2 {
         assert_eq!(cached(&sample, &[]), Value::Null);
     }
@@ -135,7 +138,7 @@ fn a_changed_config_or_unit_empties_mypys_cache() {
     assert_eq!(cached(&sample, &[]), Value::Null);
     assert_eq!(cached(&sample, &[]), json!(2));
     let fewer = CONFIG.replace("\"a.py\", ", "");
-    fs::write(root.join("fastgate.toml"), format!("{ON}{fewer}")).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), format!("{ON}{fewer}")).unwrap();
     assert_eq!(cached(&sample, &[]), Value::Null);
 }
 
@@ -145,8 +148,8 @@ fn a_gate_names_the_answers_from_mypys_cache_and_no_cache_takes_none() {
         return;
     }
     let sample = fixture(&format!(
-        "{ON}[share]\nmemory = \"1GiB\"\ncpu = \"2\"\n[target.t]\nrunner = \"command\"\n\
-         command = [\"true\"]\nowns = [\"app/**\"]\n"
+        "{ON}[share]\nmemory = \"1GiB\"\ncpu = \"2\"\n[boundary.lane-t]\npaths = [\"app/**\"]\n[target.t]\nrunner = \"command\"\n\
+         command = [\"true\"]\nboundary = 'lane-t'\n"
     ));
     let gate = |args: &[&str]| {
         let out = sample.run_env(&[&["gate"], args].concat(), &[LIGHT_JOBS]);

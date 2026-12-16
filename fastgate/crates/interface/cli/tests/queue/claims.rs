@@ -34,7 +34,7 @@ fn processes_a_command_leaves_behind_are_stopped_and_named() {
 #[test]
 fn an_inherited_run_refuses_conflicting_prepare_recipes_before_any_step() {
     let s = sample();
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
 [step.a]
@@ -126,7 +126,7 @@ fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
         &tool,
         "#!/bin/sh\n/usr/bin/touch cargo-producer-started\nexit 1\n",
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             r#"
@@ -193,7 +193,7 @@ fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
             env!("CARGO")
         ),
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             r#"

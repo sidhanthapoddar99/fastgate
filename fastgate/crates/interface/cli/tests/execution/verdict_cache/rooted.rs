@@ -15,7 +15,7 @@ command = ["sh", "-c", 'printf %s "$HERE" > "$(git rev-parse --absolute-git-dir)
 inputs = ["fixture.in"]
 env = { HERE = "-I{root}" }
 "#;
-    f.write("fastgate.toml", &format!("{config}{step}"));
+    f.configure(&format!("{config}{step}"));
     let note = "printf '%s|%s' \"$DATA\" \"$FLAGS\" > \"$git_dir/rooted\"\ncat fixture.in";
     f.write("reporter", &REPORTER.replacen("cat fixture.in", note, 1));
     f
@@ -60,10 +60,7 @@ fn another_text_that_gives_the_same_value_is_another_key() {
     let config = fs::read_to_string(f.root().join("fastgate.toml")).unwrap();
     let root = fastgate_base::path::canonical(f.root()).unwrap();
     let before = f.count();
-    f.write(
-        "fastgate.toml",
-        &config.replace("-I{root}/x", &format!("-I{}/y", root.display())),
-    );
+    f.configure(&config.replace("-I{root}/x", &format!("-I{}/y", root.display())));
     f.run("one");
     assert_eq!(f.count(), before + 1);
 }

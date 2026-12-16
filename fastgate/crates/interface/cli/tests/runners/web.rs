@@ -43,7 +43,7 @@ impl Project {
         }
         let path = format!("{}:/usr/bin:/bin", bin.path().display());
         let config = format!("[target.web]\n{target}\nenv = {{ PATH = '{path}' }}\n");
-        sample.write("fastgate.toml", &config);
+        sample.write("fastgate.toml", &crate::common::bounded(config));
         sample.write(".gitignore", "node_modules\n.git-fixture-home/\n/logs/\n");
         sample.write("a.test.ts", "");
         for (name, version) in [("vitest", "5.1.2"), ("jest", "30.5.2")] {

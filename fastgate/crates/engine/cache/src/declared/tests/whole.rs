@@ -15,7 +15,7 @@ impl Checkout {
             dir: tempfile::tempdir().unwrap(),
             made: Vec::new(),
         };
-        let target = "[target.t]\nrunner = \"command\"\ncommand = [\"tool\"]\n";
+        let target = "[boundary.suite]\npaths=['**']\n[target.t]\nboundary='suite'\nrunner = \"command\"\ncommand = [\"tool\"]\n";
         checkout.write("app/fastgate.toml", &format!("{target}{config}"));
         checkout.write("app/src.txt", "one");
         checkout.write("beside.txt", "one");
@@ -45,7 +45,6 @@ impl Checkout {
         let derived = Derived {
             folders,
             files: &[],
-            wide: None,
         };
         verdict(&request, &derived)
     }
@@ -70,7 +69,7 @@ impl Checkout {
         let before = collect(&listing);
         change(self);
         let after = collect(&listing.next(deadline()).unwrap());
-        let checked = before.verify_verdict_unchanged(&after, &BTreeSet::new());
+        let checked = before.verify_verdict_unchanged(&after, None);
         checked.err().map(|why| why.0)
     }
 }
@@ -289,4 +288,11 @@ fn a_repository_inside_the_checkout_gives_no_key_until_it_is_excluded() {
     assert!(why.starts_with("`inner` is a Git repository"), "{why}");
     checkout.write(".gitignore", "/inner/\n");
     checkout.inputs(Sees::Everything, &[]).unwrap();
+}
+
+#[test]
+fn a_new_ignored_output_during_lookup_cannot_confirm_a_hit() {
+    let checkout = Checkout::new("");
+    let changed = checkout.during(|now| now.write("app/dist/generated.txt", "other process"));
+    assert!(changed.is_some(), "no command ran to produce this file");
 }

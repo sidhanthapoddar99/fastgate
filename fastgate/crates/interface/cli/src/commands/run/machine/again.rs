@@ -21,6 +21,7 @@ pub(in crate::commands::run) type Leaf = (String, Vec<String>);
 /// Those of `leaves` whose pass no longer matches, `since` being when the run was answered.
 pub(in crate::commands::run) fn moved(
     leaves: Vec<Leaf>,
+    lease: &[(String, String)],
     (root, config, languages): (&Path, &Config, &Languages<'_>),
     (verdicts, since): (Option<verdict_cache::Run<'_>>, Option<(i64, i64)>),
 ) -> BTreeMap<String, Moved> {
@@ -28,7 +29,7 @@ pub(in crate::commands::run) fn moved(
     let names: Vec<String> = leaves.iter().map(|(name, _)| name.clone()).collect();
     let asked = leaves
         .into_iter()
-        .map(|leaf| keyed(leaf, (root, config, languages)));
+        .map(|leaf| keyed(leaf, lease, (root, config, languages)));
     match (verdicts, asked.collect()) {
         (Some(verdicts), Some(asked)) => verdicts.moved(asked, since),
         // What cannot be looked at again proves nothing.
@@ -42,10 +43,22 @@ pub(in crate::commands::run) fn moved(
 /// `leaf` with the environment that its pass is keyed by, or `None` when nothing can key it.
 fn keyed(
     (name, above): Leaf,
+    lease: &[(String, String)],
     (root, config, languages): (&Path, &Config, &Languages<'_>),
 ) -> Option<verdict_cache::Asked> {
     let run = config.runs.get(&name)?;
-    let env = session::keyed_environment(config, languages, root, run, run.env.clone())?;
+    let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
+    if let Some(width) = run.kind.command_width() {
+        for key in std::iter::once(fastgate_base::env::THREADS_ENV)
+            .chain(fastgate_base::env::TOOL_WIDTH_ENV_NAMES)
+        {
+            if let Some(value) = environment.get_mut(key) {
+                *value = width.min(value.parse().ok()?).to_string();
+            }
+        }
+    }
+    environment.extend(run.env.clone());
+    let env = session::keyed_environment(config, languages, root, run, environment)?;
     Some((name, env, above))
 }
 
@@ -53,6 +66,7 @@ fn keyed(
 /// looked for its pass. The next run would reuse it over the same files. A green run opens nothing.
 pub(in crate::commands::run) fn failed<'v>(
     report: &Report,
+    lease: &[(String, String)],
     place: (&Path, &Config, &Languages<'_>),
     asked: impl Fn(&str) -> bool,
     verdicts: impl FnOnce() -> Option<verdict_cache::Run<'v>>,
@@ -63,7 +77,9 @@ pub(in crate::commands::run) fn failed<'v>(
         target.red_leaves(run.map_or(&[][..], |run| &run.needs))
     });
     let leaves = leaves.map(|(name, above)| (name.to_owned(), above.to_vec()));
-    let failed: Vec<_> = leaves.filter_map(|leaf| keyed(leaf, place)).collect();
+    let failed: Vec<_> = leaves
+        .filter_map(|leaf| keyed(leaf, lease, place))
+        .collect();
     if !failed.is_empty()
         && let Some(verdicts) = verdicts()
     {
@@ -87,6 +103,7 @@ impl Work<'_> {
         home: &Home,
         dir: &Folder,
         leaves: Vec<Leaf>,
+        lease: &[(String, String)],
     ) -> BTreeMap<String, Moved> {
         let Some(args) = self.reuse.filter(|_| !leaves.is_empty()) else {
             return BTreeMap::new();
@@ -94,7 +111,7 @@ impl Work<'_> {
         self.deciding(home, dir, args, |verdicts, config, languages| {
             let since = since(self.answered, self.run_id);
             let place = (self.loaded.root.as_path(), config, languages);
-            moved(leaves, place, (verdicts, since))
+            moved(leaves, lease, place, (verdicts, since))
         })
     }
 }
@@ -105,7 +122,7 @@ impl Work<'_> {
         let leaves = self.picked.targets.iter();
         let leaves: Vec<Leaf> = leaves.map(|name| (name.clone(), Vec::new())).collect();
         match self.looking_from(home) {
-            Some(dir) => self.moved(home, &dir, leaves),
+            Some(dir) => self.moved(home, &dir, leaves, &[]),
             None => leaves
                 .into_iter()
                 .map(|(name, _)| (name, Moved::default()))

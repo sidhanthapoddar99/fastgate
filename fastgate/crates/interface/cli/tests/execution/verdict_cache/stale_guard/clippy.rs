@@ -16,12 +16,16 @@ const CLIPPY_CONFIG: &str = r#"
 cpu = "2"
 memory = "1GiB"
 
+[boundary.sources]
+paths = ["mathlib/**", "leaf/**", "Cargo*", "rust-toolchain.toml", "fastgate.toml", ".gitignore"]
+
 [target.test]
+boundary = "sources"
 runner = "command"
 command = ["true"]
-owns = ["mathlib/**", "leaf/**", "Cargo*", "rust-toolchain.toml", "fastgate.toml", ".gitignore"]
 
 [target.clippy]
+boundary = "sources"
 runner = "clippy"
 rung = "lint"
 follows = ["test"]
@@ -29,6 +33,7 @@ timeout = "30s"
 version = "0.1.100"
 
 [target.rust-types]
+boundary = "sources"
 runner = "clippy"
 rung = "typecheck"
 follows = ["test"]

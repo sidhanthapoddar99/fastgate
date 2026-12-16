@@ -3,18 +3,26 @@
 #   apps/web/        TypeScript, tested with bun
 #   services/api/    Python managed with uv, tested with pytest
 #   schema/          data files that both read
-# Suites that run only by name go in `.fastgate/targets/*.toml`, and a test that cannot pass for
+# Suites that are opt-in go in `.fastgate/targets/*.toml`, and a test that cannot pass for
 # now goes in `.fastgate/skip.toml` with its last day.
 # Set each `version` to the exact version installed in that project. Each unit checks the changes
 # of the target it `follows`.
 
+# Both applications read the schema. Each boundary can include the same paths.
+[boundary.frontend]
+paths = ["apps/web/**", "schema/**", ".mise.toml", "fastgate.toml", ".fastgate/**"]
+
+[boundary.backend]
+paths = ["services/api/**", "schema/**", ".mise.toml", "fastgate.toml", ".fastgate/**"]
+
 [target.web]
+boundary = "frontend"
 runner = "bun"
 cwd = "apps/web"
-owns = ["apps/web/**"]
 
 # `root` is the unit's working folder, and `executable` is relative to it.
 [target.web-oxlint]
+boundary = "frontend"
 runner = "oxlint"
 rung = "lint"
 root = "apps/web"
@@ -23,6 +31,7 @@ version = "1.98.0"
 follows = ["web"]
 
 [target.web-tsc]
+boundary = "frontend"
 runner = "tsc"
 rung = "typecheck"
 root = "apps/web"
@@ -31,35 +40,15 @@ version = "7.0.2"
 follows = ["web"]
 
 [target.api]
+boundary = "backend"
 runner = "pytest"
 cwd = "services/api"
-owns = ["services/api/**"]
 
 [target.api-ruff]
+boundary = "backend"
 runner = "ruff"
 rung = "lint"
 root = "services/api"
 executable = ".venv/bin/ruff"
 version = "0.17.7"
 follows = ["api"]
-
-# A change below schema/ tests both projects that read it.
-[group.schema]
-reaches = ["web", "api"]
-
-# A change to a file that every project reads runs every default target.
-[group.repo]
-reaches = ["@default"]
-
-[[rule]]
-paths = ["schema/**"]
-owner = "schema"
-
-[[rule]]
-paths = ["fastgate.toml", ".fastgate/**", ".mise.toml", ".gitignore"]
-owner = "repo"
-
-# Files no test reads. A change to only these runs nothing and passes.
-[[rule]]
-paths = ["**/*.md", "LICENSE*", "docs/**"]
-ignore = true

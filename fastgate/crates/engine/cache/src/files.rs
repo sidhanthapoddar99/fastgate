@@ -17,10 +17,11 @@ mod store;
 
 pub use changes::Changed;
 pub use git::HEAD_LOG;
-pub use opens::{Opens, Within};
+pub use opens::Opens;
 pub use seen::Kind;
 
 use crate::Unkeyable;
+use crate::declared::Scopes;
 use crate::input::{InputKind, InputStamp};
 use crate::key::feed;
 use fastgate_base::path::canonical;
@@ -33,7 +34,7 @@ use sha2::{Digest, Sha256};
 use stamp::unreadable;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Instant, SystemTime};
 
@@ -70,6 +71,7 @@ pub struct FileState {
 /// Paths are relative to the checkout's top.
 pub struct Files {
     repo: Repo,
+    scopes: Option<Arc<Scopes>>,
     root: PathBuf,
     /// The folder of the indexes.
     folder: PathBuf,
@@ -107,28 +109,15 @@ impl Files {
         exclude: &BTreeSet<String>,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
-        Self::look_with(repo, (folder, exclude), until, false)
+        Self::look_with(repo, folder, exclude, until, None)
     }
 
-    /// As [`Files::look`], with the file list this process took first of the checkout while its
-    /// index is the same file, and the list kept for later readers when there was none. Every
-    /// file in the list is read now, but a file Git would add that came since the list is missing
-    /// and one that went is still named, so no answer may rest on this look alone: a later look,
-    /// such as [`Files::again`], lists again and names each of them as moved.
-    pub fn first(
+    pub(crate) fn look_with(
         repo: &Repo,
         folder: &Path,
         exclude: &BTreeSet<String>,
         until: Instant,
-    ) -> Result<Self, Unkeyable> {
-        Self::look_with(repo, (folder, exclude), until, true)
-    }
-
-    fn look_with(
-        repo: &Repo,
-        (folder, exclude): (&Path, &BTreeSet<String>),
-        until: Instant,
-        first: bool,
+        scopes: Option<Arc<Scopes>>,
     ) -> Result<Self, Unkeyable> {
         let root =
             canonical(&repo.top).map_err(|why| unreadable(&repo.top.to_string_lossy(), &why))?;
@@ -136,13 +125,13 @@ impl Files {
         let look = look(&root, exclude, until);
         let (kept, list) = thread::scope(|threads| {
             let kept = threads.spawn(|| store::read(&index, &root));
-            let list = list(repo, &look, first);
+            let list = list(repo, &look);
             (kept.join().expect("an index of any form can be read"), list)
         });
         let mut list = list?;
         let empty = Table::default();
         let was = kept.as_ref().map_or(&empty, |kept| &kept.table);
-        let scan = scan(look, &mut list, was)?;
+        let scan = scan(look, &mut list, was, scopes.clone())?;
         let wrote = kept.is_none() || scan.stale > STALE;
         if wrote {
             // A lost index costs time and never an answer.
@@ -152,6 +141,7 @@ impl Files {
         fastgate_base::trace::record_files_hashed(hashed as u64);
         Ok(Self {
             repo: repo.clone(),
+            scopes,
             root,
             folder: folder.into(),
             exclude: exclude.clone(),
@@ -312,12 +302,59 @@ impl Files {
         let to_folder = |_: &str, seen: &Seen| seen.kind == Kind::Link && seen.behind.is_none();
         let links = self.those(to_folder).into_iter();
         let real = |link: PathBuf| {
-            let real = canonical(self.root.join(&link))
-                .ok()
-                .filter(|real| real.is_dir())?;
-            Some((link, real.strip_prefix(&self.root).ok()?.to_owned()))
+            let folder = self.linked_folder(&link)?;
+            Some((link, folder))
         };
         links.filter_map(real).collect()
+    }
+
+    /// The physical checkout directory behind a link, relative to its top.
+    pub(crate) fn linked_folder(&self, link: &Path) -> Option<PathBuf> {
+        let real = canonical(self.root.join(link))
+            .ok()
+            .filter(|real| real.is_dir())?;
+        Some(real.strip_prefix(&self.root).ok()?.to_owned())
+    }
+
+    /// Whether this snapshot was taken for the union of specific test boundaries.
+    pub(crate) fn is_scoped(&self) -> bool {
+        self.scopes.is_some()
+    }
+
+    pub(crate) fn covers_target(&self, target: &str) -> bool {
+        self.scopes
+            .as_ref()
+            .is_some_and(|scopes| scopes.covers(target))
+    }
+
+    /// A shared scoped look leaves unneeded regular files without a digest.
+    pub(crate) fn listed_kinds(&self) -> impl Iterator<Item = (&str, Option<Kind>)> {
+        self.table
+            .rows()
+            .map(|(name, seen)| (name, seen.map(|seen| seen.kind)))
+    }
+
+    /// The project paths from this checkout's own index. Warnings use these
+    /// names instead of spawning Git again. A submodule contributes its entry.
+    pub fn tracked(&self) -> Vec<String> {
+        let loose = &self.trees[0].untracked;
+        let inside = |name: &&String| {
+            !loose.contains(*name)
+                && (self.nested.is_empty()
+                    || !Path::new(name)
+                        .ancestors()
+                        .skip(1)
+                        .filter_map(Path::to_str)
+                        .any(|p| self.nested.contains(p)))
+        };
+        let names = self.table.paths.iter().chain(&self.nested).filter(inside);
+        let own = names.filter_map(|path| path.strip_prefix(&self.repo.prefix));
+        let mut paths = own.map(str::to_owned).collect::<Vec<_>>();
+        if !self.nested.is_empty() {
+            paths.sort_unstable();
+            paths.dedup();
+        }
+        paths
     }
 
     /// Every listed path, sorted, with the deleted ones.

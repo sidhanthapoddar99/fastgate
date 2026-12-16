@@ -13,7 +13,7 @@ fn every_file_is_read_and_checked_whatever_another_holds() {
             ("parts/a.toml", "this is not toml\n"),
             (
                 "parts/b.toml",
-                "[project]\nid = \"b\"\n[target.u]\nrunner = \"command\"\ncommand = [\"u\"]\nshards = 99999999999999999999\n",
+                "[project]\nid = \"b\"\n[target.u]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"u\"]\nshards = 99999999999999999999\n",
             ),
             ("parts/c.toml", "[[rule]]\npaths = [\"c/**\"]\n"),
             ("fastgate.extra.json", r#"{"defaults": {"tier": "warm"}}"#),
@@ -87,7 +87,7 @@ fn an_out_of_range_value_is_reported_once_and_not_as_missing() {
     let s = Setup::new(
         &[(
             "fastgate.toml",
-            "[target.t]\nrunner = 99999999999999999999\ncommand = [\"x\"]\n[target.u]\nrunner = \"command\"\n",
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 99999999999999999999\ncommand = [\"x\"]\n[target.u]\nboundary='lane'\nrunner = \"command\"\n",
         )],
         &[],
     );

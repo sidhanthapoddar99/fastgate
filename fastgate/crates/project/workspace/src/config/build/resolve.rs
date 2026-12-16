@@ -7,7 +7,7 @@ use super::graph::RunGraph;
 use super::join::{Place, Resolver};
 use super::names::check_name;
 use super::paths::{ExternalInput, Paths};
-use super::rules::{explicit_rule, owns_rule, patterns};
+use super::rules::{boundaries, explicit_rule, patterns};
 use super::runs::{Run, RunKind, Step, check_needs, run_of, step_of};
 use super::settings::{BuildSettings, resolve_target};
 use crate::config::de::Sourced;
@@ -139,6 +139,7 @@ pub fn resolve(
             model.groups.insert(name.clone(), g);
         }
     }
+    boundaries(file, &mut model, &mut faults);
     let mut runs = BTreeMap::new();
     let mut setting_sources = BTreeMap::new();
     let mut checks = BTreeMap::new();
@@ -175,7 +176,6 @@ pub fn resolve(
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
-        model.rules.extend(owns_rule(name, target, &mut faults));
         let effective_tier = resolver.target_tier(name);
         let t = target_of(target, effective_tier, &mut faults);
         let heavy = t.tier == Tier::Heavy;
@@ -389,7 +389,11 @@ fn target_of(
         reaches: names(&def.reaches, faults),
         reads: patterns(&def.reads, faults),
         covered_by: names(&def.covered_by, faults),
-        follows: names(&def.follows, faults),
+        follows: if def.rung != Rung::Test && def.follows.is_empty() {
+            names(def.boundary.as_slice(), faults)
+        } else {
+            names(&def.follows, faults)
+        },
         description: def.description.clone(),
         source: location(target, faults),
     }

@@ -103,11 +103,8 @@ fn contents<'a>(scan: Scan, listing: &'a Listing<'_>) -> Option<BTreeMap<&'a Str
     let mut bytes = BTreeMap::new();
     let mut remaining = 32 << 20;
     for path in listing.inventory() {
-        let state = listing.files().file(Path::new(path))?;
-        if state.kind == Kind::Link {
-            return None;
-        }
         if scan.reads(path) {
+            let state = listing.files().file(Path::new(path))?;
             if state.kind != Kind::File || fastgate_base::forbidden(Path::new(path)) {
                 return None;
             }

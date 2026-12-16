@@ -29,7 +29,7 @@ fn workspace_with(extra: impl Fn(&str) -> String) -> Sample {
     let mut config = "[rust]\none-target = 'alone'\n".to_owned();
     for name in NAMES {
         config.push_str(&format!(
-            "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
+            "[boundary.{name}-src]\npaths = ['{name}/**', '**/Cargo.toml']\n[target.{name}]\nboundary = '{name}-src'\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
              budget = '30s'\ncache-inputs = 'declared'\n{}",
             extra(name)
         ));

@@ -50,7 +50,7 @@ impl Suite {
         let home = tempfile::tempdir().expect("a home on disk");
         let suite = Self(Sample::with_home(home));
         let config = format!("[target.py]\nrunner = 'pytest'\n{keys}");
-        suite.write("fastgate.toml", &config);
+        suite.write("fastgate.toml", &crate::common::bounded(config));
         suite.write(".gitignore", "__pycache__/\n");
         for (name, text) in files {
             suite.write(name, text);

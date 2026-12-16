@@ -75,7 +75,7 @@ fn a_terminal_gets_the_live_view_and_no_color_the_same_lines_plainly() {
 fn a_red_run_on_a_terminal_marks_the_failed_target_and_names_the_next_step() {
     let s = Sample::new();
     let config = s.dir.path().join("two.toml");
-    std::fs::write(
+    crate::common::write_project(
         &config,
         "[target.ok]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
          [target.bad]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n",

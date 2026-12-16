@@ -78,7 +78,7 @@ impl Project {
         project.write("build.sh", "true\n");
         project.write(".gitignore", "/target\n");
         fixture::lock(dir_of(&project), "db-fixture");
-        project.write("fastgate.toml", CONFIG);
+        project.write("fastgate.toml", &crate::common::bounded(CONFIG));
         commit(dir_of(&project), "a crate with database cases");
         project
     }
@@ -285,10 +285,7 @@ fn the_pass_of_a_narrowed_run_rests_on_the_database_too() {
         project.write(&format!("{name}/src/lib.rs"), &case);
     }
     generate_lockfile(root);
-    project.configure(
-        "lib = true",
-        "owns = [\"**/*.rs\"]\ncache-inputs = \"declared\"",
-    );
+    project.configure("lib = true", "cache-inputs = \"declared\"");
     // A target with variables of its own is not narrowed.
     project.configure("\nenv = { OWN", "\n# env = { OWN");
     commit(dir_of(&project), "two crates");

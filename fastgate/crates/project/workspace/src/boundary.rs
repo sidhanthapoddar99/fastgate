@@ -1,0 +1,110 @@
+//! Ownership and filtering for project-relative paths with `/` separators.
+//!
+//! `[boundary.<name>]` declares `paths` and optional `uses`. Every target names exactly one
+//! boundary. A setting on the target overrides the boundary's setting, which overrides the
+//! general tables. Boundary `test-paths` supplies the runner's `paths` independently of ownership.
+//!
+//! Use [Owners] for raw membership and [Scope] for the files that affect a target. Each boundary
+//! in a target's dependency graph applies its own [Filter]. Project and boundary ignores add
+//! to the built-in list. An include from either level wins inside that boundary's paths.
+//! A file in overlapping boundaries counts if any applicable boundary keeps it.
+
+mod filter;
+mod ignored;
+pub use filter::{Filter, Scope};
+pub use ignored::{default_ignored, is_code, is_doc};
+
+use crate::config::project::{BoundaryDef, ProjectFile};
+use crate::select::matcher::project_glob;
+use globset::{GlobSet, GlobSetBuilder};
+use std::collections::BTreeSet;
+
+/// All globs of a target's boundary and its transitive dependencies. A diamond contributes each
+/// boundary once. A name with no test target has no input paths.
+pub fn paths(project: &ProjectFile, target: &str) -> Vec<String> {
+    dependencies(project, target)
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|boundary| &boundary.paths)
+        .map(|path| path.value.clone())
+        .collect()
+}
+
+fn dependencies<'a>(
+    project: &'a ProjectFile,
+    target: &str,
+) -> Result<Vec<&'a BoundaryDef>, String> {
+    let boundary = project
+        .target
+        .get(target)
+        .and_then(|t| t.value.boundary.as_ref())
+        .ok_or_else(|| format!("no boundary for target `{target}`"))?;
+    let mut pending = vec![boundary.value.as_str()];
+    let mut seen = BTreeSet::new();
+    let mut result = Vec::new();
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name) {
+            continue;
+        }
+        let entry = project
+            .boundary
+            .get(name)
+            .ok_or_else(|| format!("no boundary `{name}`"))?;
+        result.push(&entry.value);
+        pending.extend(entry.value.uses.iter().rev().map(|u| u.value.as_str()));
+    }
+    Ok(result)
+}
+
+/// The project's boundary globs compiled together for a walk over many files.
+#[derive(Debug, Clone)]
+pub struct Owners {
+    set: GlobSet,
+    names: Vec<String>,
+}
+
+impl Owners {
+    pub fn new(project: &ProjectFile) -> Result<Self, String> {
+        let mut builder = GlobSetBuilder::new();
+        let mut names = Vec::new();
+        for (name, boundary) in &project.boundary {
+            for path in &boundary.value.paths {
+                builder.add(project_glob(&path.value)?);
+                names.push(name.clone());
+            }
+        }
+        let set = builder.build().map_err(|why| why.to_string())?;
+        Ok(Self { set, names })
+    }
+
+    /// Whether at least one boundary covers a path, without allocating a list of names.
+    pub fn owns(&self, path: &str) -> bool {
+        self.set.is_match(path)
+    }
+
+    /// All boundaries owning a path before ignore and include settings are applied.
+    pub fn owners(&self, path: &str) -> Vec<String> {
+        let mut names: Vec<_> = self
+            .set
+            .matches(path)
+            .into_iter()
+            .map(|i| self.names[i].clone())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// A directory is also covered by a glob that names its contents with `/**`.
+    pub fn owners_of_dir(&self, path: &str) -> Vec<String> {
+        let path = path.trim_end_matches('/');
+        let mut names = self.owners(path);
+        names.extend(self.owners(&format!("{path}/")));
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+}
+
+#[cfg(test)]
+mod tests;

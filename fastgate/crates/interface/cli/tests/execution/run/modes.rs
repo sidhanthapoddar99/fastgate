@@ -72,7 +72,7 @@ fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
 fn a_red_run_names_its_failure_and_the_next_step_within_its_lines() {
     let s = Sample::new();
     let config = s.dir.path().join("two.toml");
-    std::fs::write(
+    crate::common::write_project(
         &config,
         "[target.ok]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
          [target.bad]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n",
@@ -283,7 +283,7 @@ fn out_of_area_log_settings_are_refused_before_work_starts() {
     let target = "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ran\"]\n";
     let s = Sample::new();
     let config = s.dir.path().join("fastgate.toml");
-    std::fs::write(&config, target).unwrap();
+    crate::common::write_project(&config, target).unwrap();
     let outside = s.dir.path().join("outside.log");
     let result = s.run(&["run", "t", "--log", outside.to_str().unwrap()]);
     assert_eq!(code(&result), 3, "{}", stderr(&result));
@@ -293,7 +293,7 @@ fn out_of_area_log_settings_are_refused_before_work_starts() {
     assert!(stderr(&result).contains("hint: run fastgate run --help"));
     assert!(!outside.exists() && !s.dir.path().join("ran").exists());
 
-    std::fs::write(
+    crate::common::write_project(
         &config,
         format!("{target}\n[log]\ndir = \"{}\"\n", s.dir.path().display()),
     )

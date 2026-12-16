@@ -21,6 +21,7 @@ pub struct Compiled {
 struct CompiledModel {
     model: Model,
     rules: RuleMatcher,
+    filters: BTreeMap<usize, crate::boundary::Filter>,
     /// Each target's `reads`, for the targets that have any.
     reads: BTreeMap<String, PatternSet>,
     ignore_untracked: PatternSet,
@@ -36,6 +37,23 @@ impl Compiled {
         check_covers(&model, &mut faults);
         shape::check(&model, &mut faults);
         let rules = RuleMatcher::new(&model.rules, &mut faults);
+        let mut filters = BTreeMap::new();
+        for (i, rule) in model.rules.iter().enumerate() {
+            if let crate::select::RuleOrigin::Boundary {
+                ignore, include, ..
+            } = &rule.origin
+            {
+                match crate::boundary::Filter::from_globs(ignore, include) {
+                    Ok(filter) => {
+                        filters.insert(i, filter);
+                    }
+                    Err(why) => faults.push(
+                        Diagnostic::error(&codes::config::BOUNDARY_BAD, why)
+                            .at(rule.source.clone()),
+                    ),
+                }
+            }
+        }
         let mut reads = BTreeMap::new();
         for (name, target) in &model.targets {
             let what = format!("the `reads` of target `{name}`");
@@ -55,6 +73,7 @@ impl Compiled {
                 data: Arc::new(CompiledModel {
                     model,
                     rules,
+                    filters,
                     reads,
                     ignore_untracked,
                 }),
@@ -65,6 +84,13 @@ impl Compiled {
 
     pub fn model(&self) -> &Model {
         &self.data.model
+    }
+
+    pub(super) fn ignores(&self, rule: usize, path: &str) -> bool {
+        self.data
+            .filters
+            .get(&rule)
+            .is_some_and(|filter| filter.ignored(path))
     }
 
     pub fn rules(&self) -> &RuleMatcher {
@@ -99,7 +125,7 @@ impl Compiled {
 }
 
 /// Every fault in the model: bad globs, names that refer to nothing, clashing names and bad
-/// `covered-by`. Empty when the model is valid. Two `owns` matching one path is found per path, by
+/// `covered-by`. Empty when the model is valid. Overlapping boundaries are evaluated by
 /// selection and by the tree check, because it depends on the paths that exist.
 pub fn validate(model: &Model) -> Vec<Diagnostic> {
     Compiled::new(model.clone()).err().unwrap_or_default()

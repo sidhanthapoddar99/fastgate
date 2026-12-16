@@ -11,6 +11,8 @@ impl Listing<'_> {
     /// staged, and with `branch` the name of the branch. Every answer about the state of the tree
     /// follows from these and the files, so Git is not asked to compare them again.
     pub fn git_state(&self, branch: bool) -> Result<[u8; 32], Unkeyable> {
+        // The target key already includes its own working files. Git
+        // history, refs and the index are separate inputs of Git commands.
         let refs = self.refs.get_or_init(|| {
             let repo = &self.place.repo;
             let failed = || refusal("Git could not say which commit HEAD is");

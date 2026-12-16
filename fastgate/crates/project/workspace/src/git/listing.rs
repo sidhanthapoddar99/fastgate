@@ -133,18 +133,6 @@ impl Repo {
         listed
     }
 
-    /// Lists the checkout with `list`, which asks Git from this checkout's index, and keeps the
-    /// answer when the index stayed the same file meanwhile.
-    pub fn list_and_keep<E>(
-        &self,
-        list: impl FnOnce() -> Result<LsFiles, E>,
-    ) -> Result<Arc<LsFiles>, E> {
-        let before = self.index_identity();
-        let listed = list()?;
-        let same = before.filter(|before| self.index_identity().as_ref() == Some(before));
-        Ok(self.keep_listing(same, listed))
-    }
-
     /// The kept index entries under the project root, relative to it and sorted, which are the
     /// ones Git would list now. `None` when no listing is kept for the index as it is.
     pub(super) fn kept_tracked(&self) -> Option<Vec<String>> {

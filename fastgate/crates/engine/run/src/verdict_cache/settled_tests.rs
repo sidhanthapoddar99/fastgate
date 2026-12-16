@@ -12,7 +12,6 @@ use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run as TargetConfig,
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
 
@@ -106,17 +105,19 @@ impl Checkout {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
         fs::create_dir_all(root.join("pkg")).unwrap();
-        fs::write(root.join("fastgate.toml"), "[target.go]\nrunner = \"go\"\n").unwrap();
+        let config = "[boundary.module]\npaths = ['pkg/**']\n[target.go]\nboundary = 'module'\nrunner = 'go'\n";
+        fs::write(root.join("fastgate.toml"), config).unwrap();
         fs::write(root.join("pkg/a.go"), "package pkg\n").unwrap();
-        let path = std::env::var("PATH").unwrap_or_default();
-        for args in [&["init", "-q"][..], &["add", "--", "."]] {
-            let mut git = Command::new("git");
-            git.args(args)
-                .current_dir(&root)
-                .env_clear()
-                .env("PATH", &path);
-            assert!(git.status().unwrap().success());
-        }
+        // Only the question stub is run. Give its synthetic Go runner a
+        // local executable for the same tool identity checks as a real run.
+        let go = dir
+            .path()
+            .join(format!("go{}", std::env::consts::EXE_SUFFIX));
+        fs::copy(std::env::current_exe().unwrap(), go).unwrap();
+        let system = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::iter::once(dir.path().to_owned()).chain(std::env::split_paths(&system));
+        let path = std::env::join_paths(dirs).unwrap().into_string().unwrap();
+        super::tests::committed_checkout(&root);
         let beside = dir.path().join("beside");
         fs::create_dir(&beside).unwrap();
         let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();

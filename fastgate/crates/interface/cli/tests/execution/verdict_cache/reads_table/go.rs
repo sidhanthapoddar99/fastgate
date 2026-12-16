@@ -11,7 +11,7 @@ use std::path::Path;
 
 mod native;
 
-const CONFIG: &str = "[target.go]\nrunner = 'go'\nthreads = 2\n\
+const CONFIG: &str = "[boundary.module]\npaths = ['**']\n[target.go]\nboundary = 'module'\nrunner = 'go'\nthreads = 2\n\
 [target.go.env]\nGOENV = 'off'\nGOFLAGS = ''\nGOTOOLCHAIN = 'local'\nCGO_ENABLED = '1'\n";
 
 /// Package `a` fails unless the data file outside its folder says `ok`.
@@ -116,7 +116,6 @@ fn an_edit_no_go_test_reads_keeps_the_pass_and_any_other_runs_the_target() {
     ran(&sample);
     kept(&sample);
     sample.write("docs/new.md", "a new document\n");
-    ran(&sample);
     kept(&sample);
     // The module's file sets the language version its code builds with.
     sample.write("go.mod", "module example.test/m\n\ngo 1.25\n");
@@ -146,7 +145,7 @@ fn a_file_a_go_test_reads_outside_its_package_counts_when_the_table_names_it() {
 }
 
 #[test]
-fn without_a_table_that_narrows_every_edit_runs_the_go_target() {
+fn go_counts_the_boundary_inputs_without_a_specific_read() {
     let tables = [
         None,
         Some("[go]\n\"example.test/m/a\" = [\"**\"]\n"),
@@ -157,7 +156,9 @@ fn without_a_table_that_narrows_every_edit_runs_the_go_target() {
         ran(&sample);
         kept(&sample);
         sample.write("docs/notes.md", "other notes\n");
-        ran(&sample);
+        kept(&sample);
+        sample.write("data/input.txt", "broken\n");
+        broke(&sample, "input.txt broken");
     }
 }
 
@@ -291,7 +292,12 @@ fn an_ignored_file_a_test_reads_through_a_link_to_its_folder_counts_by_content()
             write(dir, "a/a_test.go", &a_test(&["../data/input.txt", read]));
         });
         ran(&sample);
-        kept(&sample);
+        if link.starts_with("a/gen/") {
+            // Git does not list the link itself. Its destination is uncertain.
+            ran(&sample);
+        } else {
+            kept(&sample);
+        }
         sample.write("seeds/value.txt", "broken\n");
         broke(&sample, "value.txt broken");
     }
@@ -312,7 +318,7 @@ fn a_link_to_a_folder_named_like_a_cache_that_leads_elsewhere_runs_the_target() 
         write(dir, "a/a_test.go", &reads);
     });
     ran(&sample);
-    kept(&sample);
+    ran(&sample);
     let link = sample.dir.path().join("a/gen/.cache");
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink("../../other", &link).unwrap();
@@ -337,7 +343,7 @@ fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
         );
     });
     ran(&sample);
-    kept(&sample);
+    ran(&sample);
     sample.write("seeds/value.txt", "broken\n");
     broke(&sample, "value.txt broken");
 }
@@ -358,7 +364,7 @@ fn a_link_to_a_folder_named_like_a_cache_counts_what_it_leads_to() {
         );
     });
     ran(&sample);
-    kept(&sample);
+    ran(&sample);
     sample.write("seeds/value.txt", "broken\n");
     broke(&sample, "value.txt broken");
 }
@@ -386,7 +392,7 @@ fn an_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
     let sample = Sample::new();
     let dir = sample.dir.path();
     let config = config("-ldflags=-s", "").replace("runner = 'go'", "runner = 'go'\ncwd = 'mod'");
-    write(dir, "fastgate.toml", &config);
+    crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
     write(dir, "mod/go.mod", "module example.test/m\n\ngo 1.24\n");
     write(dir, "mod/a/a_test.go", &a_test(&["../../fixtures/gen.txt"]));
     write(dir, "fixtures/anchor.txt", "tracked\n");

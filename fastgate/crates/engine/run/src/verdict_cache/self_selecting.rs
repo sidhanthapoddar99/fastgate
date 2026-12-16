@@ -3,12 +3,15 @@
 //! pass of it answers for no files.
 
 /// Options that make a test tool choose by change or by its last run, whichever tool it is.
-const OPTIONS: [&str; 20] = [
+const OPTIONS: [&str; 23] = [
     "--affected",
     "--changed",
     "--changed-since",
     "--changedSince",
     "--failed",
+    "--failed-first",
+    "--ff",
+    "--lastfailed",
     "--last-failed",
     "--last-run",
     "--lastCommit",
@@ -110,6 +113,9 @@ mod tests {
             (&["vitest", "run", "--changed"][..], "--changed"),
             (&["vitest", "--changed=HEAD~1"], "--changed=HEAD~1"),
             (&["pytest", "--lf"], "--lf"),
+            (&["pytest", "--ff"], "--ff"),
+            (&["pytest", "--failed-first"], "--failed-first"),
+            (&["pytest", "--lastfailed"], "--lastfailed"),
             (&["node_modules/.bin/jest", "-o"], "jest -o"),
             (&["npx", "nx", "affected", "-t", "test"], "nx affected"),
             (&["pre-commit", "run"], "pre-commit"),

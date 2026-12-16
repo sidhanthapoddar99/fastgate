@@ -1,736 +1,1030 @@
-# fastgate.toml for prometheus 2498042078: one Go target per package that has tests, and a group
-# for each package without tests. reaches come from go list -test -deps, so a change selects
-# exactly the packages whose test binaries build the changed package.
+# Prometheus 2498042078. Each package uses the packages its tests build.
+# Packages with mutual test dependencies share the storage-and-query boundary.
+# The CLI tests read the generated docs and example configuration.
+include = ["**/testdata/**/*.md"]
 
-# go test's own cold run peaked at 9.3 GiB. 85% of the budget made each run ask 20.8 GiB, and the
-# queue then waited for that plus its 6.1 GiB reserve, 27 GiB of a 30 GiB machine.
 [share]
 memory = "16GiB"
 
-[defaults]
+[test]
 budget = "2m"
 
-[group.repo]
-reaches = ["@default"]
-description = "go.mod, go.sum and the Makefiles"
+[boundary.pkg-cmd-prometheus]
+paths = ["cmd/prometheus/*", "cmd/prometheus/testdata/**", "documentation/examples/**"]
+uses = ["pkg-discovery-gce", "pkg-plugins", "pkg-tracing", "pkg-util-documentcli", "pkg-web"]
 
-[[rule]]
-paths = ["go.mod", "go.sum", "Makefile", "Makefile.common"]
-owner = "repo"
+[boundary.pkg-cmd-promtool]
+paths = ["cmd/promtool/*", "cmd/promtool/testdata/**", "docs/command-line/**"]
+uses = [
+  "pkg-discovery-gce",
+  "pkg-plugins",
+  "pkg-rules",
+  "pkg-util-documentcli",
+  "pkg-util-fmtutil",
+  "pkg-util-junitxml",
+]
+include = ["docs/command-line/**"]
 
-[[rule]]
-paths = ["*.md", ".github/**", "web/ui/**"]
-ignore = true
+[boundary.pkg-config]
+paths = ["config/*", "config/testdata/**"]
+uses = [
+  "pkg-discovery-aws",
+  "pkg-discovery-azure",
+  "pkg-discovery-consul",
+  "pkg-discovery-digitalocean",
+  "pkg-discovery-dns",
+  "pkg-discovery-eureka",
+  "pkg-discovery-file",
+  "pkg-discovery-hetzner",
+  "pkg-discovery-http",
+  "pkg-discovery-ionos",
+  "pkg-discovery-kubernetes",
+  "pkg-discovery-linode",
+  "pkg-discovery-marathon",
+  "pkg-discovery-moby",
+  "pkg-discovery-nomad",
+  "pkg-discovery-oci",
+  "pkg-discovery-openstack",
+  "pkg-discovery-outscale",
+  "pkg-discovery-ovhcloud",
+  "pkg-discovery-puppetdb",
+  "pkg-discovery-scaleway",
+  "pkg-discovery-stackit",
+  "pkg-discovery-triton",
+  "pkg-discovery-uyuni",
+  "pkg-discovery-vultr",
+  "pkg-discovery-xds",
+  "pkg-discovery-zookeeper",
+  "pkg-model-relabel",
+  "pkg-storage-remote-azuread",
+  "pkg-storage-remote-googleiam",
+]
 
-[group.go-discovery-gce]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool"]
+[boundary.pkg-discovery]
+paths = ["discovery/*", "discovery/testdata/**"]
+uses = ["pkg-discovery-targetgroup", "pkg-model-labels", "pkg-util-features", "pkg-util-testutil"]
 
-[[rule]]
+[boundary.pkg-discovery-aws]
+paths = ["discovery/aws/*", "discovery/aws/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-azure]
+paths = ["discovery/azure/*", "discovery/azure/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-consul]
+paths = ["discovery/consul/*", "discovery/consul/testdata/**"]
+uses = ["pkg-discovery", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-digitalocean]
+paths = ["discovery/digitalocean/*", "discovery/digitalocean/testdata/**"]
+uses = ["pkg-discovery-refresh"]
+
+[boundary.pkg-discovery-dns]
+paths = ["discovery/dns/*", "discovery/dns/testdata/**"]
+uses = ["pkg-discovery-refresh"]
+
+[boundary.pkg-discovery-eureka]
+paths = ["discovery/eureka/*", "discovery/eureka/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-file]
+paths = ["discovery/file/*", "discovery/file/testdata/**"]
+uses = ["pkg-discovery"]
+
+[boundary.pkg-discovery-gce]
 paths = ["discovery/gce/*"]
-owner = "go-discovery-gce"
 
-[group.go-discovery-install]
-reaches = ["@default"]
+[boundary.pkg-discovery-hetzner]
+paths = ["discovery/hetzner/*", "discovery/hetzner/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
 
-[[rule]]
+[boundary.pkg-discovery-http]
+paths = ["discovery/http/*", "discovery/http/testdata/**"]
+uses = ["pkg-discovery-refresh"]
+
+[boundary.pkg-discovery-install]
 paths = ["discovery/install/*"]
-owner = "go-discovery-install"
 
-[group.go-documentation-examples-custom-sd-adapter-usage]
-reaches = ["@default"]
+[boundary.pkg-discovery-ionos]
+paths = ["discovery/ionos/*", "discovery/ionos/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
 
-[[rule]]
+[boundary.pkg-discovery-kubernetes]
+paths = ["discovery/kubernetes/*", "discovery/kubernetes/testdata/**"]
+uses = ["pkg-discovery", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-linode]
+paths = ["discovery/linode/*", "discovery/linode/testdata/**"]
+uses = ["pkg-discovery-refresh"]
+
+[boundary.pkg-discovery-marathon]
+paths = ["discovery/marathon/*", "discovery/marathon/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-moby]
+paths = ["discovery/moby/*", "discovery/moby/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-nomad]
+paths = ["discovery/nomad/*", "discovery/nomad/testdata/**"]
+uses = ["pkg-discovery-refresh"]
+
+[boundary.pkg-discovery-oci]
+paths = ["discovery/oci/*", "discovery/oci/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-openstack]
+paths = ["discovery/openstack/*", "discovery/openstack/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-outscale]
+paths = ["discovery/outscale/*", "discovery/outscale/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-ovhcloud]
+paths = ["discovery/ovhcloud/*", "discovery/ovhcloud/testdata/**"]
+uses = ["pkg-discovery-refresh"]
+
+[boundary.pkg-discovery-puppetdb]
+paths = ["discovery/puppetdb/*", "discovery/puppetdb/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-refresh]
+paths = ["discovery/refresh/*", "discovery/refresh/testdata/**"]
+uses = ["pkg-discovery"]
+
+[boundary.pkg-discovery-scaleway]
+paths = ["discovery/scaleway/*", "discovery/scaleway/testdata/**"]
+uses = ["pkg-discovery-refresh"]
+
+[boundary.pkg-discovery-stackit]
+paths = ["discovery/stackit/*", "discovery/stackit/testdata/**"]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-targetgroup]
+paths = ["discovery/targetgroup/*", "discovery/targetgroup/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-discovery-triton]
+paths = ["discovery/triton/*", "discovery/triton/testdata/**"]
+uses = ["pkg-discovery-refresh"]
+
+[boundary.pkg-discovery-uyuni]
+paths = ["discovery/uyuni/*", "discovery/uyuni/testdata/**"]
+uses = ["pkg-discovery-refresh"]
+
+[boundary.pkg-discovery-vultr]
+paths = ["discovery/vultr/*", "discovery/vultr/testdata/**"]
+uses = ["pkg-discovery-refresh"]
+
+[boundary.pkg-discovery-xds]
+paths = ["discovery/xds/*", "discovery/xds/testdata/**"]
+uses = ["pkg-discovery", "pkg-util-osutil", "pkg-util-strutil"]
+
+[boundary.pkg-discovery-zookeeper]
+paths = ["discovery/zookeeper/*", "discovery/zookeeper/testdata/**"]
+uses = ["pkg-discovery", "pkg-util-strutil", "pkg-util-treecache"]
+
+[boundary.pkg-documentation-examples-custom-sd-adapter]
+paths = ["documentation/examples/custom-sd/adapter/*", "documentation/examples/custom-sd/adapter/testdata/**"]
+uses = ["pkg-discovery"]
+
+[boundary.pkg-documentation-examples-custom-sd-adapter-usage]
 paths = ["documentation/examples/custom-sd/adapter-usage/*"]
-owner = "go-documentation-examples-custom-sd-adapter-usage"
 
-[group.go-model-exemplar]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-model-textparse", "go-prompb-io-prometheus-write-v2", "go-prompb-rwcommon", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-wlog", "go-util-fmtutil", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
-
-[[rule]]
+[boundary.pkg-model-exemplar]
 paths = ["model/exemplar/*"]
-owner = "go-model-exemplar"
 
-[group.go-model-timestamp]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-chunkenc", "go-tsdb-wlog", "go-util-fuzzing", "go-util-httputil", "go-util-teststorage", "go-web", "go-web-api-v1"]
+[boundary.pkg-model-histogram]
+paths = ["model/histogram/*", "model/histogram/testdata/**"]
+uses = ["pkg-model-labels", "pkg-model-value", "pkg-util-kahansum"]
 
-[[rule]]
+[boundary.pkg-model-labels]
+paths = ["model/labels/*", "model/labels/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-model-metadata]
+paths = ["model/metadata/*", "model/metadata/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-model-relabel]
+paths = ["model/relabel/*", "model/relabel/testdata/**"]
+uses = ["pkg-model-metadata", "pkg-schema"]
+
+[boundary.pkg-model-rulefmt]
+paths = ["model/rulefmt/*", "model/rulefmt/testdata/**"]
+uses = ["pkg-template", "pkg-util-namevalidationutil"]
+
+[boundary.pkg-model-textparse]
+paths = ["model/textparse/*", "model/textparse/testdata/**"]
+uses = ["pkg-config", "pkg-model-exemplar", "pkg-prompb-io-prometheus-client", "pkg-util-convertnhcb"]
+
+[boundary.pkg-model-timestamp]
 paths = ["model/timestamp/*"]
-owner = "go-model-timestamp"
 
-[group.go-model-value]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-histogram", "go-model-rulefmt", "go-model-textparse", "go-prompb-io-prometheus-write-v2", "go-prompb-rwcommon", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-chunkenc", "go-tsdb-chunks", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-tsdbutil", "go-tsdb-wlog", "go-util-almost", "go-util-convertnhcb", "go-util-fmtutil", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
-
-[[rule]]
+[boundary.pkg-model-value]
 paths = ["model/value/*"]
-owner = "go-model-value"
 
-[group.go-plugins]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool"]
+[boundary.pkg-notifier]
+paths = ["notifier/*", "notifier/testdata/**"]
+uses = ["pkg-config"]
 
-[[rule]]
+[boundary.pkg-plugins]
 paths = ["plugins/*"]
-owner = "go-plugins"
 
-[group.go-prompb]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-prompb-io-prometheus-write-v2", "go-prompb-rwcommon", "go-promql", "go-rules", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-util-fmtutil", "go-web", "go-web-api-v1"]
-
-[[rule]]
+[boundary.pkg-prompb]
 paths = ["prompb/*"]
-owner = "go-prompb"
 
-[group.go-promql-parser-posrange]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-wlog", "go-util-annotations", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
+[boundary.pkg-prompb-io-prometheus-client]
+paths = ["prompb/io/prometheus/client/*", "prompb/io/prometheus/client/testdata/**"]
+uses = ["pkg-model-labels", "pkg-util-pool"]
 
-[[rule]]
+[boundary.pkg-prompb-io-prometheus-write-v2]
+paths = ["prompb/io/prometheus/write/v2/*", "prompb/io/prometheus/write/v2/testdata/**"]
+uses = ["pkg-model-exemplar", "pkg-model-histogram", "pkg-model-metadata", "pkg-prompb"]
+
+[boundary.pkg-prompb-rwcommon]
+paths = ["prompb/rwcommon/*", "prompb/rwcommon/testdata/**"]
+uses = ["pkg-prompb-io-prometheus-write-v2"]
+
+[boundary.pkg-promql-parser-posrange]
 paths = ["promql/parser/posrange/*"]
-owner = "go-promql-parser-posrange"
 
-[group.go-promql-promqltest-cmd-migrate]
-reaches = ["@default"]
-
-[[rule]]
+[boundary.pkg-promql-promqltest-cmd-migrate]
 paths = ["promql/promqltest/cmd/migrate/*"]
-owner = "go-promql-promqltest-cmd-migrate"
 
-[group.go-storage-remote-googleiam]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-model-textparse", "go-notifier", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tracing", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
+[boundary.pkg-rules]
+paths = ["rules/*", "rules/testdata/**"]
+uses = ["pkg-model-rulefmt", "pkg-notifier", "pkg-tsdb-agent"]
 
-[[rule]]
+[boundary.pkg-schema]
+paths = ["schema/*", "schema/testdata/**"]
+uses = ["pkg-model-labels", "pkg-util-testutil"]
+
+[boundary.pkg-storage-remote-azuread]
+paths = ["storage/remote/azuread/*", "storage/remote/azuread/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-storage-remote-googleiam]
 paths = ["storage/remote/googleiam/*"]
-owner = "go-storage-remote-googleiam"
 
-[group.go-tsdb-compression]
-reaches = ["go-tsdb-record"]
+[boundary.pkg-template]
+paths = ["template/*", "template/testdata/**"]
+uses = ["storage-and-query"]
 
-[[rule]]
+[boundary.pkg-tracing]
+paths = ["tracing/*", "tracing/testdata/**"]
+uses = ["pkg-config"]
+
+[boundary.pkg-tsdb-agent]
+paths = ["tsdb/agent/*", "tsdb/agent/testdata/**"]
+uses = ["storage-and-query"]
+
+[boundary.pkg-tsdb-chunkenc]
+paths = ["tsdb/chunkenc/*", "tsdb/chunkenc/testdata/**"]
+uses = ["pkg-model-timestamp", "pkg-tsdb-tsdbutil"]
+
+[boundary.pkg-tsdb-chunks]
+paths = ["tsdb/chunks/*", "tsdb/chunks/testdata/**"]
+uses = ["pkg-tsdb-chunkenc"]
+
+[boundary.pkg-tsdb-compression]
 paths = ["tsdb/compression/*"]
-owner = "go-tsdb-compression"
 
-[group.go-tsdb-encoding]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-wlog", "go-util-fuzzing", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
-
-[[rule]]
+[boundary.pkg-tsdb-encoding]
 paths = ["tsdb/encoding/*"]
-owner = "go-tsdb-encoding"
 
-[group.go-util-documentcli]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool"]
+[boundary.pkg-tsdb-fileutil]
+paths = ["tsdb/fileutil/*", "tsdb/fileutil/testdata/**"]
+uses = ["pkg-model-labels", "pkg-util-testutil"]
 
-[[rule]]
+[boundary.pkg-tsdb-goversion]
+paths = ["tsdb/goversion/*", "tsdb/goversion/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-tsdb-tsdbutil]
+paths = ["tsdb/tsdbutil/*", "tsdb/tsdbutil/testdata/**"]
+uses = ["pkg-model-histogram", "pkg-tsdb-fileutil"]
+
+[boundary.pkg-util-almost]
+paths = ["util/almost/*", "util/almost/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-model-value",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-util-annotations]
+paths = ["util/annotations/*", "util/annotations/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-parser-posrange",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-util-compression]
+paths = ["util/compression/*", "util/compression/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-util-convertnhcb]
+paths = ["util/convertnhcb/*", "util/convertnhcb/testdata/**"]
+uses = ["pkg-model-histogram"]
+
+[boundary.pkg-util-documentcli]
 paths = ["util/documentcli/*"]
-owner = "go-util-documentcli"
 
-[group.go-util-features]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-discovery", "go-discovery-aws", "go-discovery-azure", "go-discovery-consul", "go-discovery-digitalocean", "go-discovery-dns", "go-discovery-eureka", "go-discovery-file", "go-discovery-hetzner", "go-discovery-http", "go-discovery-ionos", "go-discovery-kubernetes", "go-discovery-linode", "go-discovery-marathon", "go-discovery-moby", "go-discovery-nomad", "go-discovery-oci", "go-discovery-openstack", "go-discovery-outscale", "go-discovery-ovhcloud", "go-discovery-puppetdb", "go-discovery-refresh", "go-discovery-scaleway", "go-discovery-stackit", "go-discovery-triton", "go-discovery-uyuni", "go-discovery-vultr", "go-discovery-xds", "go-discovery-zookeeper", "go-documentation-examples-custom-sd-adapter", "go-model-rulefmt", "go-model-textparse", "go-notifier", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tracing", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-httputil", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
-
-[[rule]]
+[boundary.pkg-util-features]
 paths = ["util/features/*"]
-owner = "go-util-features"
 
-[group.go-util-gate]
-reaches = ["go-cmd-prometheus", "go-promql", "go-rules", "go-storage-remote", "go-tsdb", "go-tsdb-agent", "go-web", "go-web-api-v1"]
+[boundary.pkg-util-fmtutil]
+paths = ["util/fmtutil/*", "util/fmtutil/testdata/**"]
+uses = ["pkg-model-exemplar", "pkg-model-histogram", "pkg-prompb"]
 
-[[rule]]
+[boundary.pkg-util-fuzzing]
+paths = ["util/fuzzing/*", "util/fuzzing/testdata/**"]
+uses = ["storage-and-query"]
+
+[boundary.pkg-util-gate]
 paths = ["util/gate/*"]
-owner = "go-util-gate"
 
-[group.go-util-jsonutil]
-reaches = ["go-cmd-prometheus", "go-web", "go-web-api-v1"]
+[boundary.pkg-util-httputil]
+paths = ["util/httputil/*", "util/httputil/testdata/**"]
+uses = ["storage-and-query"]
 
-[[rule]]
+[boundary.pkg-util-jsonutil]
 paths = ["util/jsonutil/*"]
-owner = "go-util-jsonutil"
 
-[group.go-util-osutil]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-discovery-xds", "go-promql", "go-rules", "go-scrape", "go-storage-remote", "go-tsdb", "go-tsdb-agent", "go-web", "go-web-api-v1"]
+[boundary.pkg-util-junitxml]
+paths = ["util/junitxml/*", "util/junitxml/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
 
-[[rule]]
+[boundary.pkg-util-kahansum]
+paths = ["util/kahansum/*", "util/kahansum/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-util-logging]
+paths = ["util/logging/*", "util/logging/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-util-namevalidationutil]
+paths = ["util/namevalidationutil/*", "util/namevalidationutil/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-util-netconnlimit]
+paths = ["util/netconnlimit/*", "util/netconnlimit/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-util-notifications]
+paths = ["util/notifications/*", "util/notifications/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-util-osutil]
 paths = ["util/osutil/*"]
-owner = "go-util-osutil"
 
-[group.go-util-runutil]
-reaches = ["go-scrape", "go-storage-remote"]
+[boundary.pkg-util-pool]
+paths = ["util/pool/*", "util/pool/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
 
-[[rule]]
+[boundary.pkg-util-runtime]
+paths = ["util/runtime/*", "util/runtime/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-util-runutil]
 paths = ["util/runutil/*"]
-owner = "go-util-runutil"
 
-[group.go-util-testrecord]
-reaches = ["go-tsdb-record"]
+[boundary.pkg-util-searchexpr]
+paths = ["util/searchexpr/*", "util/searchexpr/testdata/**"]
+uses = ["storage-and-query"]
 
-[[rule]]
+[boundary.pkg-util-stats]
+paths = ["util/stats/*", "util/stats/testdata/**"]
+uses = ["pkg-model-labels", "pkg-util-testutil"]
+
+[boundary.pkg-util-strutil]
+paths = ["util/strutil/*", "util/strutil/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[boundary.pkg-util-testrecord]
 paths = ["util/testrecord/*"]
-owner = "go-util-testrecord"
 
-[group.go-util-testutil]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-discovery", "go-discovery-kubernetes", "go-model-relabel", "go-model-textparse", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-schema", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-tsdb-chunkenc", "go-tsdb-chunks", "go-tsdb-fileutil", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tsdbutil", "go-tsdb-wlog", "go-util-fuzzing", "go-util-stats", "go-util-teststorage", "go-web", "go-web-api-v1"]
-
-[[rule]]
+[boundary.pkg-util-testutil]
 paths = ["util/testutil/*"]
-owner = "go-util-testutil"
 
-[group.go-util-treecache]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-discovery-zookeeper"]
-
-[[rule]]
+[boundary.pkg-util-treecache]
 paths = ["util/treecache/*"]
-owner = "go-util-treecache"
 
-[group.go-web-api-testhelpers]
-reaches = ["go-web-api-v1"]
+[boundary.pkg-util-zeropool]
+paths = ["util/zeropool/*", "util/zeropool/testdata/**"]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
 
-[[rule]]
+[boundary.pkg-web]
+paths = ["web/*", "web/testdata/**"]
+uses = ["pkg-util-netconnlimit", "pkg-web-api-v1", "pkg-web-ui"]
+
+[boundary.pkg-web-api-testhelpers]
 paths = ["web/api/testhelpers/*"]
-owner = "go-web-api-testhelpers"
 
-[group.go-web-ui]
-reaches = ["go-cmd-prometheus", "go-web"]
+[boundary.pkg-web-api-v1]
+paths = ["web/api/v1/*", "web/api/v1/testdata/**"]
+uses = [
+  "pkg-rules",
+  "pkg-util-httputil",
+  "pkg-util-jsonutil",
+  "pkg-util-notifications",
+  "pkg-util-searchexpr",
+  "pkg-web-api-testhelpers",
+]
 
-[[rule]]
-paths = ["web/ui/*"]
-owner = "go-web-ui"
+[boundary.pkg-web-ui]
+paths = ["web/ui/**"]
 
-# Its TestMain runs every test twice, which fastgate 0.1.198's go runner reports as duplicate cases
-# (FG6033), so this package runs as one whole go test command.
+[boundary.storage-and-query]
+paths = [
+  "promql/*",
+  "promql/testdata/**",
+  "promql/parser/*",
+  "promql/parser/testdata/**",
+  "promql/promqltest/*",
+  "promql/promqltest/testdata/**",
+  "scrape/*",
+  "scrape/testdata/**",
+  "storage/*",
+  "storage/testdata/**",
+  "storage/remote/*",
+  "storage/remote/testdata/**",
+  "storage/remote/otlptranslator/prometheusremotewrite/*",
+  "storage/remote/otlptranslator/prometheusremotewrite/testdata/**",
+  "tsdb/*",
+  "tsdb/testdata/**",
+  "tsdb/index/*",
+  "tsdb/index/testdata/**",
+  "tsdb/record/*",
+  "tsdb/record/testdata/**",
+  "tsdb/tombstones/*",
+  "tsdb/tombstones/testdata/**",
+  "tsdb/wlog/*",
+  "tsdb/wlog/testdata/**",
+  "util/teststorage/*",
+  "util/teststorage/testdata/**",
+  "util/testwal/*",
+  "util/testwal/testdata/**",
+]
+uses = [
+  "pkg-model-textparse",
+  "pkg-prompb-io-prometheus-write-v2",
+  "pkg-tsdb-chunks",
+  "pkg-tsdb-compression",
+  "pkg-tsdb-encoding",
+  "pkg-tsdb-goversion",
+  "pkg-util-almost",
+  "pkg-util-annotations",
+  "pkg-util-compression",
+  "pkg-util-gate",
+  "pkg-util-logging",
+  "pkg-util-runtime",
+  "pkg-util-runutil",
+  "pkg-util-stats",
+  "pkg-util-testrecord",
+  "pkg-util-zeropool",
+]
+
+[boundary.workspace]
+paths = ["go.mod", "go.sum", "Makefile", "Makefile.common"]
+
 [target.go-cmd-prometheus]
+boundary = "pkg-cmd-prometheus"
 runner = "command"
 command = ["go", "test", "./cmd/prometheus"]
 threads = 4
-owns = ["cmd/prometheus/*", "cmd/prometheus/testdata/**"]
 
 [target.go-cmd-promtool]
+boundary = "pkg-cmd-promtool"
 runner = "go"
 packages = ["./cmd/promtool"]
-owns = ["cmd/promtool/*", "cmd/promtool/testdata/**"]
 
 [target.go-config]
+boundary = "pkg-config"
 runner = "go"
 packages = ["./config"]
-owns = ["config/*", "config/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-textparse", "go-notifier", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tracing", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-discovery]
+boundary = "pkg-discovery"
 runner = "go"
 packages = ["./discovery"]
-owns = ["discovery/*", "discovery/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-discovery-aws", "go-discovery-azure", "go-discovery-consul", "go-discovery-digitalocean", "go-discovery-dns", "go-discovery-eureka", "go-discovery-file", "go-discovery-hetzner", "go-discovery-http", "go-discovery-ionos", "go-discovery-kubernetes", "go-discovery-linode", "go-discovery-marathon", "go-discovery-moby", "go-discovery-nomad", "go-discovery-oci", "go-discovery-openstack", "go-discovery-outscale", "go-discovery-ovhcloud", "go-discovery-puppetdb", "go-discovery-refresh", "go-discovery-scaleway", "go-discovery-stackit", "go-discovery-triton", "go-discovery-uyuni", "go-discovery-vultr", "go-discovery-xds", "go-discovery-zookeeper", "go-documentation-examples-custom-sd-adapter", "go-model-textparse", "go-notifier", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tracing", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-discovery-aws]
+boundary = "pkg-discovery-aws"
 runner = "go"
 packages = ["./discovery/aws"]
-owns = ["discovery/aws/*", "discovery/aws/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-azure]
+boundary = "pkg-discovery-azure"
 runner = "go"
 packages = ["./discovery/azure"]
-owns = ["discovery/azure/*", "discovery/azure/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-consul]
+boundary = "pkg-discovery-consul"
 runner = "go"
 packages = ["./discovery/consul"]
-owns = ["discovery/consul/*", "discovery/consul/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-digitalocean]
+boundary = "pkg-discovery-digitalocean"
 runner = "go"
 packages = ["./discovery/digitalocean"]
-owns = ["discovery/digitalocean/*", "discovery/digitalocean/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-dns]
+boundary = "pkg-discovery-dns"
 runner = "go"
 packages = ["./discovery/dns"]
-owns = ["discovery/dns/*", "discovery/dns/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-eureka]
+boundary = "pkg-discovery-eureka"
 runner = "go"
 packages = ["./discovery/eureka"]
-owns = ["discovery/eureka/*", "discovery/eureka/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-file]
+boundary = "pkg-discovery-file"
 runner = "go"
 packages = ["./discovery/file"]
-owns = ["discovery/file/*", "discovery/file/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-notifier", "go-scrape"]
 
 [target.go-discovery-hetzner]
+boundary = "pkg-discovery-hetzner"
 runner = "go"
 packages = ["./discovery/hetzner"]
-owns = ["discovery/hetzner/*", "discovery/hetzner/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-http]
+boundary = "pkg-discovery-http"
 runner = "go"
 packages = ["./discovery/http"]
-owns = ["discovery/http/*", "discovery/http/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-ionos]
+boundary = "pkg-discovery-ionos"
 runner = "go"
 packages = ["./discovery/ionos"]
-owns = ["discovery/ionos/*", "discovery/ionos/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-kubernetes]
+boundary = "pkg-discovery-kubernetes"
 runner = "go"
 packages = ["./discovery/kubernetes"]
-owns = ["discovery/kubernetes/*", "discovery/kubernetes/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-linode]
+boundary = "pkg-discovery-linode"
 runner = "go"
 packages = ["./discovery/linode"]
-owns = ["discovery/linode/*", "discovery/linode/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-marathon]
+boundary = "pkg-discovery-marathon"
 runner = "go"
 packages = ["./discovery/marathon"]
-owns = ["discovery/marathon/*", "discovery/marathon/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-moby]
+boundary = "pkg-discovery-moby"
 runner = "go"
 packages = ["./discovery/moby"]
-owns = ["discovery/moby/*", "discovery/moby/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-nomad]
+boundary = "pkg-discovery-nomad"
 runner = "go"
 packages = ["./discovery/nomad"]
-owns = ["discovery/nomad/*", "discovery/nomad/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-oci]
+boundary = "pkg-discovery-oci"
 runner = "go"
 packages = ["./discovery/oci"]
-owns = ["discovery/oci/*", "discovery/oci/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-openstack]
+boundary = "pkg-discovery-openstack"
 runner = "go"
 packages = ["./discovery/openstack"]
-owns = ["discovery/openstack/*", "discovery/openstack/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-outscale]
+boundary = "pkg-discovery-outscale"
 runner = "go"
 packages = ["./discovery/outscale"]
-owns = ["discovery/outscale/*", "discovery/outscale/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-ovhcloud]
+boundary = "pkg-discovery-ovhcloud"
 runner = "go"
 packages = ["./discovery/ovhcloud"]
-owns = ["discovery/ovhcloud/*", "discovery/ovhcloud/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-puppetdb]
+boundary = "pkg-discovery-puppetdb"
 runner = "go"
 packages = ["./discovery/puppetdb"]
-owns = ["discovery/puppetdb/*", "discovery/puppetdb/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-refresh]
+boundary = "pkg-discovery-refresh"
 runner = "go"
 packages = ["./discovery/refresh"]
-owns = ["discovery/refresh/*", "discovery/refresh/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-discovery-aws", "go-discovery-azure", "go-discovery-digitalocean", "go-discovery-dns", "go-discovery-eureka", "go-discovery-hetzner", "go-discovery-http", "go-discovery-ionos", "go-discovery-linode", "go-discovery-marathon", "go-discovery-moby", "go-discovery-nomad", "go-discovery-oci", "go-discovery-openstack", "go-discovery-outscale", "go-discovery-ovhcloud", "go-discovery-puppetdb", "go-discovery-scaleway", "go-discovery-stackit", "go-discovery-triton", "go-discovery-uyuni", "go-discovery-vultr"]
 
 [target.go-discovery-scaleway]
+boundary = "pkg-discovery-scaleway"
 runner = "go"
 packages = ["./discovery/scaleway"]
-owns = ["discovery/scaleway/*", "discovery/scaleway/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-stackit]
+boundary = "pkg-discovery-stackit"
 runner = "go"
 packages = ["./discovery/stackit"]
-owns = ["discovery/stackit/*", "discovery/stackit/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-targetgroup]
+boundary = "pkg-discovery-targetgroup"
 runner = "go"
 packages = ["./discovery/targetgroup"]
-owns = ["discovery/targetgroup/*", "discovery/targetgroup/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-discovery", "go-discovery-aws", "go-discovery-azure", "go-discovery-consul", "go-discovery-digitalocean", "go-discovery-dns", "go-discovery-eureka", "go-discovery-file", "go-discovery-hetzner", "go-discovery-http", "go-discovery-ionos", "go-discovery-kubernetes", "go-discovery-linode", "go-discovery-marathon", "go-discovery-moby", "go-discovery-nomad", "go-discovery-oci", "go-discovery-openstack", "go-discovery-outscale", "go-discovery-ovhcloud", "go-discovery-puppetdb", "go-discovery-refresh", "go-discovery-scaleway", "go-discovery-stackit", "go-discovery-triton", "go-discovery-uyuni", "go-discovery-vultr", "go-discovery-xds", "go-discovery-zookeeper", "go-documentation-examples-custom-sd-adapter", "go-model-textparse", "go-notifier", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tracing", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-discovery-triton]
+boundary = "pkg-discovery-triton"
 runner = "go"
 packages = ["./discovery/triton"]
-owns = ["discovery/triton/*", "discovery/triton/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-uyuni]
+boundary = "pkg-discovery-uyuni"
 runner = "go"
 packages = ["./discovery/uyuni"]
-owns = ["discovery/uyuni/*", "discovery/uyuni/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-vultr]
+boundary = "pkg-discovery-vultr"
 runner = "go"
 packages = ["./discovery/vultr"]
-owns = ["discovery/vultr/*", "discovery/vultr/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-xds]
+boundary = "pkg-discovery-xds"
 runner = "go"
 packages = ["./discovery/xds"]
-owns = ["discovery/xds/*", "discovery/xds/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-discovery-zookeeper]
+boundary = "pkg-discovery-zookeeper"
 runner = "go"
 packages = ["./discovery/zookeeper"]
-owns = ["discovery/zookeeper/*", "discovery/zookeeper/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config"]
 
 [target.go-documentation-examples-custom-sd-adapter]
+boundary = "pkg-documentation-examples-custom-sd-adapter"
 runner = "go"
 packages = ["./documentation/examples/custom-sd/adapter"]
-owns = ["documentation/examples/custom-sd/adapter/*", "documentation/examples/custom-sd/adapter/testdata/**"]
 
 [target.go-model-histogram]
+boundary = "pkg-model-histogram"
 runner = "go"
 packages = ["./model/histogram"]
-owns = ["model/histogram/*", "model/histogram/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-model-textparse", "go-prompb-io-prometheus-write-v2", "go-prompb-rwcommon", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-chunkenc", "go-tsdb-chunks", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-tsdbutil", "go-tsdb-wlog", "go-util-convertnhcb", "go-util-fmtutil", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-model-labels]
+boundary = "pkg-model-labels"
 runner = "go"
 packages = ["./model/labels"]
-owns = ["model/labels/*", "model/labels/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-discovery", "go-discovery-kubernetes", "go-model-histogram", "go-model-relabel", "go-model-rulefmt", "go-model-textparse", "go-notifier", "go-prompb-io-prometheus-client", "go-prompb-io-prometheus-write-v2", "go-prompb-rwcommon", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-schema", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tracing", "go-tsdb", "go-tsdb-agent", "go-tsdb-chunkenc", "go-tsdb-chunks", "go-tsdb-fileutil", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-tsdbutil", "go-tsdb-wlog", "go-util-convertnhcb", "go-util-fmtutil", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-stats", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-model-metadata]
+boundary = "pkg-model-metadata"
 runner = "go"
 packages = ["./model/metadata"]
-owns = ["model/metadata/*", "model/metadata/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-model-relabel", "go-model-rulefmt", "go-model-textparse", "go-notifier", "go-prompb-io-prometheus-write-v2", "go-prompb-rwcommon", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tracing", "go-tsdb", "go-tsdb-agent", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-wlog", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-model-relabel]
+boundary = "pkg-model-relabel"
 runner = "go"
 packages = ["./model/relabel"]
-owns = ["model/relabel/*", "model/relabel/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-model-textparse", "go-notifier", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tracing", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-model-rulefmt]
+boundary = "pkg-model-rulefmt"
 runner = "go"
 packages = ["./model/rulefmt"]
-owns = ["model/rulefmt/*", "model/rulefmt/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-rules", "go-web", "go-web-api-v1"]
 
 [target.go-model-textparse]
+boundary = "pkg-model-textparse"
 runner = "go"
 packages = ["./model/textparse"]
-owns = ["model/textparse/*", "model/textparse/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-rules", "go-scrape", "go-storage-remote", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-web", "go-web-api-v1"]
 
 [target.go-notifier]
+boundary = "pkg-notifier"
 runner = "go"
 packages = ["./notifier"]
-owns = ["notifier/*", "notifier/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-rules", "go-web", "go-web-api-v1"]
 
 [target.go-prompb-io-prometheus-client]
+boundary = "pkg-prompb-io-prometheus-client"
 runner = "go"
 packages = ["./prompb/io/prometheus/client"]
-owns = ["prompb/io/prometheus/client/*", "prompb/io/prometheus/client/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-textparse", "go-promql", "go-rules", "go-scrape", "go-storage-remote", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-web", "go-web-api-v1"]
 
 [target.go-prompb-io-prometheus-write-v2]
+boundary = "pkg-prompb-io-prometheus-write-v2"
 runner = "go"
 packages = ["./prompb/io/prometheus/write/v2"]
-owns = ["prompb/io/prometheus/write/v2/*", "prompb/io/prometheus/write/v2/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-prompb-rwcommon", "go-promql", "go-rules", "go-storage-remote", "go-tsdb", "go-tsdb-agent", "go-web", "go-web-api-v1"]
 
 [target.go-prompb-rwcommon]
+boundary = "pkg-prompb-rwcommon"
 runner = "go"
 packages = ["./prompb/rwcommon"]
-owns = ["prompb/rwcommon/*", "prompb/rwcommon/testdata/**"]
 
 [target.go-promql]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./promql"]
-owns = ["promql/*", "promql/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql-promqltest", "go-rules", "go-storage-remote", "go-template", "go-util-fuzzing", "go-util-httputil", "go-web", "go-web-api-v1"]
 
 [target.go-promql-parser]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./promql/parser"]
-owns = ["promql/parser/*", "promql/parser/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-promqltest", "go-rules", "go-storage-remote", "go-template", "go-util-fuzzing", "go-util-httputil", "go-web", "go-web-api-v1"]
 
 [target.go-promql-promqltest]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./promql/promqltest"]
-owns = ["promql/promqltest/*", "promql/promqltest/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-rules", "go-storage-remote", "go-util-fuzzing", "go-web", "go-web-api-v1"]
 
 [target.go-rules]
+boundary = "pkg-rules"
 runner = "go"
 packages = ["./rules"]
-owns = ["rules/*", "rules/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-web", "go-web-api-v1"]
 
 [target.go-schema]
+boundary = "pkg-schema"
 runner = "go"
 packages = ["./schema"]
-owns = ["schema/*", "schema/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-model-relabel", "go-model-rulefmt", "go-model-textparse", "go-notifier", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tracing", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-httputil", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-scrape]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./scrape"]
-owns = ["scrape/*", "scrape/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-rules", "go-storage-remote", "go-tsdb", "go-tsdb-agent", "go-web", "go-web-api-v1"]
 
 [target.go-storage]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./storage"]
-owns = ["storage/*", "storage/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-wlog", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-storage-remote]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./storage/remote"]
-owns = ["storage/remote/*", "storage/remote/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-promql", "go-rules", "go-tsdb", "go-tsdb-agent", "go-web", "go-web-api-v1"]
 
 [target.go-storage-remote-azuread]
+boundary = "pkg-storage-remote-azuread"
 runner = "go"
 packages = ["./storage/remote/azuread"]
-owns = ["storage/remote/azuread/*", "storage/remote/azuread/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-model-textparse", "go-notifier", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tracing", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-storage-remote-otlptranslator-prometheusremotewrite]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./storage/remote/otlptranslator/prometheusremotewrite"]
-owns = ["storage/remote/otlptranslator/prometheusremotewrite/*", "storage/remote/otlptranslator/prometheusremotewrite/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-promql", "go-rules", "go-storage-remote", "go-tsdb", "go-tsdb-agent", "go-web", "go-web-api-v1"]
 
 [target.go-template]
+boundary = "pkg-template"
 runner = "go"
 packages = ["./template"]
-owns = ["template/*", "template/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-rules", "go-web", "go-web-api-v1"]
 
 [target.go-tracing]
+boundary = "pkg-tracing"
 runner = "go"
 packages = ["./tracing"]
-owns = ["tracing/*", "tracing/testdata/**"]
-reaches = ["go-cmd-prometheus"]
 
-# Three of its top-level tests call t.Skip(); fastgate 0.1.198's go runner records a skipped
-# top-level test as "no result" (FG6020) and fails the target, so it runs as one go test command.
 [target.go-tsdb]
+boundary = "storage-and-query"
 runner = "command"
 command = ["go", "test", "./tsdb"]
 threads = 4
-owns = ["tsdb/*", "tsdb/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-web", "go-web-api-v1"]
 
 [target.go-tsdb-agent]
+boundary = "pkg-tsdb-agent"
 runner = "go"
 packages = ["./tsdb/agent"]
-owns = ["tsdb/agent/*", "tsdb/agent/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-rules"]
 
 [target.go-tsdb-chunkenc]
+boundary = "pkg-tsdb-chunkenc"
 runner = "go"
 packages = ["./tsdb/chunkenc"]
-owns = ["tsdb/chunkenc/*", "tsdb/chunkenc/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-chunks", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-wlog", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
-# Its TestMain runs every test twice, which fastgate 0.1.198's go runner reports as duplicate cases
-# (FG6033), so this package runs as one whole go test command.
 [target.go-tsdb-chunks]
+boundary = "pkg-tsdb-chunks"
 runner = "command"
 command = ["go", "test", "./tsdb/chunks"]
 threads = 4
-owns = ["tsdb/chunks/*", "tsdb/chunks/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-wlog", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-tsdb-fileutil]
+boundary = "pkg-tsdb-fileutil"
 runner = "go"
 packages = ["./tsdb/fileutil"]
-owns = ["tsdb/fileutil/*", "tsdb/fileutil/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-chunkenc", "go-tsdb-chunks", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-tsdbutil", "go-tsdb-wlog", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-tsdb-goversion]
+boundary = "pkg-tsdb-goversion"
 runner = "go"
 packages = ["./tsdb/goversion"]
-owns = ["tsdb/goversion/*", "tsdb/goversion/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-web", "go-web-api-v1"]
 
 [target.go-tsdb-index]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./tsdb/index"]
-owns = ["tsdb/index/*", "tsdb/index/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-web", "go-web-api-v1"]
 
 [target.go-tsdb-record]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./tsdb/record"]
-owns = ["tsdb/record/*", "tsdb/record/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-tsdb-wlog", "go-util-fuzzing", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-tsdb-tombstones]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./tsdb/tombstones"]
-owns = ["tsdb/tombstones/*", "tsdb/tombstones/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-tsdb-record", "go-tsdb-wlog", "go-util-fuzzing", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-tsdb-tsdbutil]
+boundary = "pkg-tsdb-tsdbutil"
 runner = "go"
 packages = ["./tsdb/tsdbutil"]
-owns = ["tsdb/tsdbutil/*", "tsdb/tsdbutil/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-tsdb-chunkenc", "go-tsdb-chunks", "go-tsdb-wlog", "go-util-fuzzing", "go-util-teststorage", "go-web", "go-web-api-v1"]
 
 [target.go-tsdb-wlog]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./tsdb/wlog"]
-owns = ["tsdb/wlog/*", "tsdb/wlog/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-web", "go-web-api-v1"]
 
 [target.go-util-almost]
+boundary = "pkg-util-almost"
 runner = "go"
 packages = ["./util/almost"]
-owns = ["util/almost/*", "util/almost/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-promqltest", "go-rules", "go-storage-remote", "go-template", "go-util-fuzzing", "go-util-httputil", "go-web", "go-web-api-v1"]
 
 [target.go-util-annotations]
+boundary = "pkg-util-annotations"
 runner = "go"
 packages = ["./util/annotations"]
-owns = ["util/annotations/*", "util/annotations/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-wlog", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-util-compression]
+boundary = "pkg-util-compression"
 runner = "go"
 packages = ["./util/compression"]
-owns = ["util/compression/*", "util/compression/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-tsdb-wlog", "go-util-fuzzing", "go-util-teststorage", "go-web", "go-web-api-v1"]
 
 [target.go-util-convertnhcb]
+boundary = "pkg-util-convertnhcb"
 runner = "go"
 packages = ["./util/convertnhcb"]
-owns = ["util/convertnhcb/*", "util/convertnhcb/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-textparse", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage-remote", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-web", "go-web-api-v1"]
 
 [target.go-util-fmtutil]
+boundary = "pkg-util-fmtutil"
 runner = "go"
 packages = ["./util/fmtutil"]
-owns = ["util/fmtutil/*", "util/fmtutil/testdata/**"]
-reaches = ["go-cmd-promtool"]
 
 [target.go-util-fuzzing]
+boundary = "pkg-util-fuzzing"
 runner = "go"
 packages = ["./util/fuzzing"]
-owns = ["util/fuzzing/*", "util/fuzzing/testdata/**"]
 
 [target.go-util-httputil]
+boundary = "pkg-util-httputil"
 runner = "go"
 packages = ["./util/httputil"]
-owns = ["util/httputil/*", "util/httputil/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-web", "go-web-api-v1"]
 
 [target.go-util-junitxml]
+boundary = "pkg-util-junitxml"
 runner = "go"
 packages = ["./util/junitxml"]
-owns = ["util/junitxml/*", "util/junitxml/testdata/**"]
-reaches = ["go-cmd-promtool"]
 
 [target.go-util-kahansum]
+boundary = "pkg-util-kahansum"
 runner = "go"
 packages = ["./util/kahansum"]
-owns = ["util/kahansum/*", "util/kahansum/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-histogram", "go-model-rulefmt", "go-model-textparse", "go-prompb-io-prometheus-write-v2", "go-prompb-rwcommon", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-chunkenc", "go-tsdb-chunks", "go-tsdb-index", "go-tsdb-record", "go-tsdb-tombstones", "go-tsdb-tsdbutil", "go-tsdb-wlog", "go-util-convertnhcb", "go-util-fmtutil", "go-util-fuzzing", "go-util-httputil", "go-util-searchexpr", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-util-logging]
+boundary = "pkg-util-logging"
 runner = "go"
 packages = ["./util/logging"]
-owns = ["util/logging/*", "util/logging/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage-remote", "go-template", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-httputil", "go-web", "go-web-api-v1"]
 
 [target.go-util-namevalidationutil]
+boundary = "pkg-util-namevalidationutil"
 runner = "go"
 packages = ["./util/namevalidationutil"]
-owns = ["util/namevalidationutil/*", "util/namevalidationutil/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-rules", "go-web", "go-web-api-v1"]
 
 [target.go-util-netconnlimit]
+boundary = "pkg-util-netconnlimit"
 runner = "go"
 packages = ["./util/netconnlimit"]
-owns = ["util/netconnlimit/*", "util/netconnlimit/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-web"]
 
 [target.go-util-notifications]
+boundary = "pkg-util-notifications"
 runner = "go"
 packages = ["./util/notifications"]
-owns = ["util/notifications/*", "util/notifications/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-web", "go-web-api-v1"]
 
 [target.go-util-pool]
+boundary = "pkg-util-pool"
 runner = "go"
 packages = ["./util/pool"]
-owns = ["util/pool/*", "util/pool/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-textparse", "go-prompb-io-prometheus-client", "go-promql", "go-rules", "go-scrape", "go-storage-remote", "go-tsdb", "go-tsdb-agent", "go-web", "go-web-api-v1"]
 
 [target.go-util-runtime]
+boundary = "pkg-util-runtime"
 runner = "go"
 packages = ["./util/runtime"]
-owns = ["util/runtime/*", "util/runtime/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-tsdb", "go-tsdb-agent", "go-util-fuzzing", "go-util-teststorage", "go-web", "go-web-api-v1"]
 
 [target.go-util-searchexpr]
+boundary = "pkg-util-searchexpr"
 runner = "go"
 packages = ["./util/searchexpr"]
-owns = ["util/searchexpr/*", "util/searchexpr/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-web", "go-web-api-v1"]
 
 [target.go-util-stats]
+boundary = "pkg-util-stats"
 runner = "go"
 packages = ["./util/stats"]
-owns = ["util/stats/*", "util/stats/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-promqltest", "go-rules", "go-storage-remote", "go-template", "go-util-fuzzing", "go-util-httputil", "go-web", "go-web-api-v1"]
 
 [target.go-util-strutil]
+boundary = "pkg-util-strutil"
 runner = "go"
 packages = ["./util/strutil"]
-owns = ["util/strutil/*", "util/strutil/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-config", "go-discovery-aws", "go-discovery-azure", "go-discovery-consul", "go-discovery-eureka", "go-discovery-hetzner", "go-discovery-ionos", "go-discovery-kubernetes", "go-discovery-marathon", "go-discovery-moby", "go-discovery-oci", "go-discovery-openstack", "go-discovery-outscale", "go-discovery-puppetdb", "go-discovery-stackit", "go-discovery-xds", "go-discovery-zookeeper", "go-model-rulefmt", "go-promql", "go-promql-parser", "go-promql-promqltest", "go-rules", "go-storage-remote", "go-template", "go-util-fuzzing", "go-util-httputil", "go-web", "go-web-api-v1"]
 
 [target.go-util-teststorage]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./util/teststorage"]
-owns = ["util/teststorage/*", "util/teststorage/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-util-fuzzing", "go-web", "go-web-api-v1"]
 
 [target.go-util-testwal]
+boundary = "storage-and-query"
 runner = "go"
 packages = ["./util/testwal"]
-owns = ["util/testwal/*", "util/testwal/testdata/**"]
-reaches = ["go-storage-remote", "go-tsdb-wlog"]
 
 [target.go-util-zeropool]
+boundary = "pkg-util-zeropool"
 runner = "go"
 packages = ["./util/zeropool"]
-owns = ["util/zeropool/*", "util/zeropool/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-cmd-promtool", "go-model-rulefmt", "go-promql", "go-promql-promqltest", "go-rules", "go-scrape", "go-storage", "go-storage-remote", "go-storage-remote-otlptranslator-prometheusremotewrite", "go-template", "go-tsdb", "go-tsdb-agent", "go-tsdb-record", "go-tsdb-wlog", "go-util-fuzzing", "go-util-httputil", "go-util-teststorage", "go-util-testwal", "go-web", "go-web-api-v1"]
 
 [target.go-web]
+boundary = "pkg-web"
 runner = "go"
 packages = ["./web"]
-owns = ["web/*", "web/testdata/**"]
-reaches = ["go-cmd-prometheus"]
 
 [target.go-web-api-v1]
+boundary = "pkg-web-api-v1"
 runner = "go"
 packages = ["./web/api/v1"]
-owns = ["web/api/v1/*", "web/api/v1/testdata/**"]
-reaches = ["go-cmd-prometheus", "go-web"]
-

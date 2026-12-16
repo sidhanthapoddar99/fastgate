@@ -33,16 +33,18 @@ impl Fixture {
     pub(super) fn new() -> Self {
         let sample = Sample::new();
         let root = sample.dir.path();
+        // Cargo reads every member manifest when resolving this shared workspace.
         let mut config = String::new();
         for name in NAMES {
             config.push_str(&format!(
-                "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
+                "[boundary.lane-{name}]\npaths = ['{name}/**', '*/Cargo.toml', 'Cargo.toml', 'Cargo.lock']\n\
+                 [target.{name}]\nboundary = 'lane-{name}'\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
                  budget = '30s'\ncache-inputs = 'declared'\n"
             ));
             let source = format!("#[test]\nfn ok_{name}() {{ assert_eq!(2 + 2, 4); }}\n");
             write_crate(root, name, "", &source);
         }
-        fs::write(root.join("fastgate.toml"), config).unwrap();
+        crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
         fs::write(
             root.join("Cargo.toml"),
             "[workspace]\nresolver = '3'\nmembers = ['alpha', 'beta', 'gamma']\n",
@@ -216,7 +218,9 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
         Some(list_calls + 3),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(42), "{counts:?}");
+    // Includes the boundary warning inventory, HEAD declaration checks
+    // and ignored directory listings for this multi-worker cold run.
+    assert_eq!(counts["git_processes"].as_u64(), Some(40), "{counts:?}");
     assert!(
         counts["child_processes"].as_u64().unwrap_or(0) >= 10,
         "{counts:?}"
@@ -257,7 +261,7 @@ fn assert_reused_run(reused: &Value) {
         Some(1 + workers),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(12), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(11), "{counts:?}");
     assert_eq!(counts["list_calls"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(counts["case_temp_dirs"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(
@@ -272,6 +276,26 @@ fn assert_reused_run(reused: &Value) {
     );
     assert_eq!(counts["input_snapshots"].as_u64(), Some(6), "{counts:?}");
     assert!(counts["files_hashed"].as_u64().is_some(), "{counts:?}");
+}
+
+fn assert_changed_lane(fixture: &Fixture) {
+    fs::write(
+        fixture.sample.dir.path().join("alpha/src/lib.rs"),
+        "#[test]\nfn ok_alpha() { assert_eq!(2 + 2, 4); }\n// touched\n",
+    )
+    .unwrap();
+    let changed = fixture.run_json_args(&["run", "--json", "--changed", "HEAD"], &[]);
+    assert_valid_spans(&changed);
+    assert!(has_stage(&changed, "change_detection"));
+    assert!(has_stage(&changed, "selection"));
+    assert_no_nested_stage(&changed, "selection");
+    // The changed lane alone reaches a worker. Each process that picks opens the checkout
+    // once and takes the tracked names from the same comparison.
+    assert_eq!(changed["targets"].as_array().unwrap().len(), 1, "{changed}");
+    assert_eq!(changed["targets"][0]["name"], "alpha", "{changed}");
+    let counts = &changed["counts"];
+    assert_eq!(counts["input_snapshots"].as_u64(), Some(3), "{counts}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(31), "{counts}");
 }
 
 #[test]
@@ -307,20 +331,7 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
         Some(4)
     );
 
-    fs::write(
-        fixture.sample.dir.path().join("alpha/src/lib.rs"),
-        "#[test]\nfn ok_alpha() { assert_eq!(2 + 2, 4); }\n// touched\n",
-    )
-    .unwrap();
-    let changed = fixture.run_json_args(&["run", "--json", "--changed", "HEAD"], &[]);
-    assert_valid_spans(&changed);
-    assert!(has_stage(&changed, "change_detection"));
-    assert!(has_stage(&changed, "selection"));
-    assert_no_nested_stage(&changed, "selection");
-    // Each process that picks opens its checkout once and reads the tracked names from the
-    // comparison's own copy of the index, and its first look takes the comparison's list.
-    let counts = &changed["counts"];
-    assert_eq!(counts["git_processes"].as_u64(), Some(40), "{counts}");
+    assert_changed_lane(&fixture);
 
     // A run its stored passes answer in part sizes one queue request, for what they left.
     fs::write(
@@ -344,7 +355,7 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
 fn command_target_emits_command_run_span() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.echo]\nrunner = 'command'\ncommand = ['true']\n",
     )

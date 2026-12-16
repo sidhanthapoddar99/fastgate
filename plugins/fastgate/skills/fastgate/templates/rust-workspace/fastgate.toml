@@ -9,15 +9,25 @@
 #   crates/cli/           the binary; tests/e2e.rs is slow and its tests carry #[ignore]
 #   tools/bench/          a workspace of its own, with its own Cargo.lock
 #   docs/, README.md      read by no test
-# The slow suite is in `.fastgate/targets/slow.toml`, so it runs only by name.
+# The slow suite is in `.fastgate/targets/slow.toml`, so it is opt-in.
 # Set each `version` to what `cargo clippy --version` and `rustfmt --version` print for the
 # release in rust-toolchain.toml.
 
-# The whole workspace in one target, doctests included. It names no `packages`, so a run over a
-# change runs only the crates the edit reaches, from Cargo's own graph. Keep `packages`,
-# `features`, `env`, `cwd`, `needs`, `wrap` and test kinds off this target, because each of them
-# makes a run over a change run every crate.
+[boundary.toolchain]
+paths = ["rust-toolchain.toml", "fastgate.toml", ".fastgate/**"]
+
+[boundary.crates]
+paths = ["Cargo.toml", "Cargo.lock", "crates/**"]
+# Keep any crate README used by include_str! in a doctest.
+include = ["crates/*/README.md"]
+uses = ["toolchain"]
+
+[boundary.benchmark]
+paths = ["tools/bench/**"]
+uses = ["toolchain"]
+
 [target.rust]
+boundary = "crates"
 description = "Every crate of the workspace"
 runner = "rust"
 
@@ -27,30 +37,31 @@ runner = "rust"
 [target.rust.data-readers]
 "crates/parser/fixtures/**" = ["formatter --test corpus"]
 
-# A crate that needs other settings gets a target of its own with `packages`. `fastgate plan`
-# adds it whenever a change reaches the crate, from Cargo's graph, so no rule names it.
+# A separate target enables the feature for this crate in the same boundary.
 [target.model-simd]
+boundary = "crates"
 description = "model's tests again, with its simd feature on"
 runner = "rust"
 packages = ["model"]
 features = ["simd"]
 
-# A nested workspace is a target of its own, named by its manifest. It owns its folder, so an
-# edit there runs this target and not the main one.
+# The nested workspace has its own boundary and manifest.
 [target.bench]
+boundary = "benchmark"
 runner = "rust"
 manifest = "tools/bench/Cargo.toml"
-owns = ["tools/bench/**"]
 
 # Clippy at the project root checks every crate of the top workspace. The nested workspace needs a
 # unit of its own, with `root`.
 [target.rust-clippy]
+boundary = "crates"
 runner = "clippy"
 rung = "lint"
 version = "0.1.100"
 follows = ["rust"]
 
 [target.bench-clippy]
+boundary = "benchmark"
 runner = "clippy"
 rung = "lint"
 root = "tools/bench"
@@ -58,26 +69,8 @@ version = "0.1.100"
 follows = ["bench"]
 
 [target.rust-rustfmt]
+boundary = "crates"
 runner = "rustfmt"
 rung = "format"
 version = "1.11.0-stable"
 follows = ["rust", "bench"]
-
-# The toolchain file decides both workspaces, and fastgate's own files decide every target.
-[group.everything]
-reaches = ["@default"]
-
-[[rule]]
-paths = ["rust-toolchain.toml", "fastgate.toml", ".fastgate/**", ".gitignore"]
-owner = "everything"
-
-# This rule comes before the ignore rule, so a crate's own README stays with its crate: a doctest
-# can include it with `#[doc = include_str!("../README.md")]`.
-[[rule]]
-paths = ["Cargo.toml", "Cargo.lock", "crates/**"]
-owner = "rust"
-
-# Files no test reads. A change to only these runs nothing and passes.
-[[rule]]
-paths = ["**/*.md", "docs/**", ".github/**"]
-ignore = true

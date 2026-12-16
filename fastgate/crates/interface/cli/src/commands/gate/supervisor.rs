@@ -221,6 +221,11 @@ fn supervise(
     let binding = limits::bind(&inputs.binding(tests)?, mode, coordinator.admission.cap);
     let empty = runview::named(&inputs.loaded, &[])?;
     let targets = tests.map_or(&[][..], |picked| &picked.targets);
+    warnings.extend(crate::selection::boundaries::warnings(
+        &inputs.loaded,
+        targets,
+        Some(inputs.tracked()),
+    )?);
     AfterAnswer::leave(ctx, &inputs.loaded, targets, (&home, &project));
     coordinator.run(
         tests.unwrap_or(&empty),

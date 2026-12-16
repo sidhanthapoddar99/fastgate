@@ -3,11 +3,13 @@
 use super::{Wanted, excluded};
 use crate::Unkeyable;
 use crate::globs::{GlobScope, literal};
+use fastgate_workspace::boundary::Scope;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub(super) struct Globs {
     project: PathBuf,
+    scope: Option<Scope>,
     also: GlobScope,
     reads: GlobScope,
     made: GlobScope,
@@ -17,12 +19,13 @@ pub(super) struct Globs {
 }
 
 impl Globs {
-    pub(super) fn of(wanted: &Wanted) -> Result<Self, Unkeyable> {
+    pub(super) fn of(wanted: &Wanted, scope: Option<Scope>) -> Result<Self, Unkeyable> {
         let globs = wanted.also.iter().chain(&wanted.reads);
         let starts = globs.map(|pattern| wanted.project.join(literal(&pattern.glob)));
         let starts = starts.filter(|start| *start != wanted.project);
         Ok(Self {
             project: wanted.project.clone(),
+            scope,
             also: GlobScope::new(&wanted.also)?,
             reads: GlobScope::new(&wanted.reads)?,
             made: GlobScope::new(&wanted.made)?,
@@ -35,16 +38,51 @@ impl Globs {
         Path::new(path).strip_prefix(&self.project).ok()
     }
 
+    pub(super) fn scoped(&self) -> bool {
+        self.scope.is_some()
+    }
+
+    pub(super) fn file(&self, path: &str) -> bool {
+        let own = self.inside(path).and_then(Path::to_str);
+        self.scope
+            .as_ref()
+            .is_none_or(|scope| self.named(path) || own.is_some_and(|name| scope.matches(name)))
+    }
+
+    pub(super) fn folder(&self, path: &str) -> bool {
+        let own = self.inside(path).and_then(Path::to_str);
+        self.scope.as_ref().is_none_or(|scope| {
+            self.named(path)
+                || self.below(path)
+                || self.project.starts_with(path)
+                || own.is_some_and(|name| scope.may_contain(name))
+        })
+    }
+
     /// The config names the path or a folder above it, or a link leads there.
     pub(super) fn named(&self, path: &str) -> bool {
-        let globs = |path| self.also.includes(path) || self.reads.includes(path);
+        let globs = |path: &Path| {
+            self.also.includes(path)
+                || self.reads.includes(path)
+                || self.scope.as_ref().is_some_and(|scope| {
+                    path.to_str()
+                        .is_some_and(|name| scope.explicitly_includes(name))
+                })
+        };
         let in_whole = |folder: &PathBuf| Path::new(path).starts_with(folder);
         self.inside(path).is_some_and(globs) || self.whole.iter().any(in_whole)
     }
 
     /// Something below the folder may be named.
     pub(super) fn below(&self, folder: &str) -> bool {
-        let globs = |path| self.also.can_contain(path) || self.reads.can_contain(path);
+        let globs = |path: &Path| {
+            self.also.can_contain(path)
+                || self.reads.can_contain(path)
+                || self
+                    .scope
+                    .as_ref()
+                    .is_some_and(|scope| path.to_str().is_some_and(|name| scope.may_include(name)))
+        };
         let holds = |whole: &PathBuf| whole.starts_with(folder);
         self.inside(folder).is_some_and(globs) || self.whole.iter().any(holds)
     }
@@ -54,6 +92,14 @@ impl Globs {
     /// thousand files that nobody thought of.
     pub(super) fn spells(&self, folder: &str) -> bool {
         self.starts.iter().any(|start| start.starts_with(folder))
+            || self
+                .inside(folder)
+                .and_then(Path::to_str)
+                .is_some_and(|path| {
+                    self.scope
+                        .as_ref()
+                        .is_some_and(|scope| scope.may_include(path))
+                })
     }
 
     /// The path counts although `exclude` takes one of its names out, because the config names it

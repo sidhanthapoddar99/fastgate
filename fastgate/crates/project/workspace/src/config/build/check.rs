@@ -5,7 +5,7 @@
 
 use super::amount;
 use super::duration;
-use super::values::{command_fault, file_command_fault, file_matcher, owns_fault};
+use super::values::{command_fault, file_command_fault, file_matcher};
 use crate::config::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::config::keys::beta::BetaSection;
 use crate::config::keys::global::{
@@ -13,10 +13,11 @@ use crate::config::keys::global::{
     GlobalRustSection, RamSection, Reserve, RetentionSection,
 };
 use crate::config::keys::project::{
-    CacheSection, CategoryThreadsSection, ExternalDef, GeneralSection, GoSection, GroupDef,
-    LanguageTestSection, PROJECT_KEYS, PythonMypySection, PythonSection, PythonTypecheckSection,
-    RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection, SelectionSection,
-    ShareSection, StepDef, TargetDef, TestSection, TypeScriptSection,
+    BoundaryDef, CacheSection, CategoryThreadsSection, ExternalDef, GeneralSection, GoSection,
+    GroupDef, LanguageTestSection, PROJECT_KEYS, PythonMypySection, PythonSection,
+    PythonTypecheckSection, RuleDef, RustClippySection, RustFormatSection, RustSection,
+    RustTestSection, SelectionSection, ShareSection, StepDef, TargetDef, TestSection,
+    TypeScriptSection, Warnings,
 };
 use crate::config::keys::skip::SkipDef;
 use crate::config::keys::test_profile::{PackageProfile, ProfileSection};
@@ -59,6 +60,14 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "rule" => each_element::<RuleDef>(node, name, &sink),
             "skip" => each_element::<SkipDef>(node, name, &sink),
             "group" => each_entry::<GroupDef>(node, name, &sink),
+            "warnings" => check_fields::<Warnings>(node, name, &sink),
+            "ignore" | "include" => {
+                let _ = read::<Vec<String>>(node, name, &sink);
+            }
+            "boundary" => {
+                each_entry::<BoundaryDef>(node, name, &sink);
+                target_values(node, name, &mut faults);
+            }
             "target" => {
                 each_entry::<TargetDef>(node, name, &sink);
                 target_values(node, name, &mut faults);
@@ -364,11 +373,6 @@ fn target_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
         }
         check_duration(&entry.node, &at, "budget", faults);
         check_duration(&entry.node, &at, "timeout", faults);
-        if let Some(n) = entry.node.at(&["owns"])
-            && let Some(owns) = read::<Sourced<Vec<String>>>(n, &join_key(&at, "owns"), &quiet)
-        {
-            faults.extend(owns_fault(&owns));
-        }
     }
 }
 

@@ -15,8 +15,7 @@ pub const DEFAULT_SET: &str = "@default";
 /// Everything selection needs from a project's config.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Model {
-    /// Ownership rules in the order they are tried: every explicit `[[rule]]` in file order, then
-    /// one rule per target `owns`, in target-name order. The first rule that matches a path wins.
+    /// Ordered explicit rules followed by the independently matched boundaries.
     pub rules: Vec<Rule>,
     /// Owners that are not targets, by name.
     pub groups: BTreeMap<String, Group>,
@@ -41,14 +40,15 @@ pub struct Name {
     pub source: Location,
 }
 
-/// Where a rule came from, because two `owns` rules matching one path is an error, while
-/// explicit rules resolve overlaps by order.
+/// Every matching boundary contributes, even if another one also matched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleOrigin {
-    /// A `[[rule]]` entry.
     Explicit,
-    /// A target's `owns` list, sugar for a rule placed after every explicit one.
-    Owns { target: String },
+    Boundary {
+        name: String,
+        ignore: Vec<String>,
+        include: Vec<String>,
+    },
 }
 
 /// What a matched path does.

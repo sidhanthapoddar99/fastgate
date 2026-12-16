@@ -15,6 +15,7 @@ use std::path::Path;
 pub(crate) const SPEC: Spec = Spec {
     name: "check",
     group: Group::Lint,
+    project: crate::frame::spec::Project::Required,
     command,
     run,
     docs: &[Doc {
@@ -67,6 +68,12 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
     };
     let (tree, tracked) = selection::tree(&loaded, &loaded.compiled);
+    diagnostics.extend(selection::boundaries::warnings(
+        &loaded,
+        &[],
+        Some(&tracked),
+    )?);
+    diagnostics.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
     Ok(check_loaded(&loaded, diagnostics, tree, &tracked))
 }
 
@@ -113,10 +120,6 @@ pub(super) fn findings(
     reads_table(loaded, git_ok, tracked, &mut diagnostics);
     let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);
     hints.extend(retry_hints(&loaded.config.runs));
-    hints.extend(fastgate_workspace::select::without_rules(
-        &loaded.compiled,
-        tracked,
-    ));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
     hints.extend(unnamed::hint(loaded));
     (diagnostics, hints)

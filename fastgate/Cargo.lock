@@ -909,6 +909,7 @@ dependencies = [
  "fastgate-diag",
  "globset",
  "pulldown-cmark",
+ "rustix",
  "sha2",
  "tempfile",
  "toml",

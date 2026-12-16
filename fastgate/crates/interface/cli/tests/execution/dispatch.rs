@@ -25,7 +25,7 @@ fn checkouts(n: usize) -> Vec<Sample> {
     (0..n)
         .map(|_| {
             let s = Sample::new();
-            std::fs::write(s.dir.path().join("fastgate.toml"), CONFIG).unwrap();
+            crate::common::write_project(s.dir.path().join("fastgate.toml"), CONFIG).unwrap();
             s
         })
         .collect()
@@ -140,7 +140,7 @@ fn independent_targets_and_parts_share_one_ready_graph_over_the_portable_link() 
 fn targets_and_parts_share_one_ready_graph(link: Option<(&str, &str)>) {
     let sample = Sample::new();
     let root = sample.dir.path();
-    std::fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [share]
@@ -200,7 +200,7 @@ fn a_started_sibling_is_reported_separately_over_the_portable_link() {
 fn started_sibling_is_reported_separately(link: Option<(&str, &str)>) {
     let sample = Sample::new();
     let root = sample.dir.path();
-    std::fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [share]
@@ -256,7 +256,7 @@ command = ["sh", "-c", "sleep 10"]"#;
         "[share]\ncpu = '2'\n[target.a-peer]\n{peer}\n[target.web]\nrunner = 'vitest'\n\
          [target.z-peer]\n{peer}\n"
     );
-    std::fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let light = [crate::common::LIGHT_JOBS];
     let (doc, out) = sample.json_env(&["run"], &light);
     assert_eq!(code(&out), 3, "{doc:#}");
@@ -281,7 +281,7 @@ command = ["sh", "-c", "sleep 10"]"#;
 fn an_interrupt_preserves_the_passed_target_and_the_started_cancellation() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    std::fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [share]
@@ -323,7 +323,7 @@ command = ["sh", "-c", 'touch held; sleep 12']
 fn an_unretired_leaf_stops_the_run_before_the_next_leaf_starts() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    std::fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [share]

@@ -30,7 +30,7 @@ fn run(s: &Sample, script: &str, guard: &str, settings: &[(&str, &str)]) -> (Val
     let text = format!(
         "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"1m\"\n"
     );
-    std::fs::write(&path, text).expect("write");
+    crate::common::write_project(&path, text).expect("write");
     let mut env = vec![("FASTGATE_GUARD", guard)];
     env.extend_from_slice(settings);
     let (out, took) = s.timed_run(
@@ -126,7 +126,7 @@ fn a_signal_stops_every_process_of_the_run_and_exits_130() {
         let text = format!(
             "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"10m\"\n"
         );
-        std::fs::write(&path, text).expect("write");
+        crate::common::write_project(&path, text).expect("write");
         let mut child = s
             .command()
             .args(["run", "--config", path.to_str().expect("UTF-8")])
@@ -211,7 +211,7 @@ fn a_leftover_in_fastgates_own_group_is_never_clean_for_a_target() {
 #[test]
 fn a_prepare_fails_when_retirement_kills_a_descendant() {
     let s = Sample::new();
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
 [step.s]
@@ -246,7 +246,7 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
         let text = format!(
             "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"10m\"\n"
         );
-        std::fs::write(&path, text).expect("write");
+        crate::common::write_project(&path, text).expect("write");
         let mut child = s
             .command()
             .args(["run", "--json", "--config", path.to_str().expect("UTF-8")])
@@ -324,7 +324,7 @@ fn a_child_that_prints_without_a_pause_is_still_stopped_at_its_cap() {
     let s = Sample::new();
     let path = s.dir.path().join("busy.toml");
     // The cap is three times the budget; the loop would print for 20s.
-    std::fs::write(
+    crate::common::write_project(
         &path,
         "[target.e]\nrunner = \"command\"\ncommand = [\"timeout\", \"20\", \"sh\", \"-c\", \"while :; do echo x; done\"]\nbudget = \"200ms\"\n",
     )
@@ -339,7 +339,7 @@ fn a_child_that_prints_without_a_pause_is_still_stopped_at_its_cap() {
 fn a_whole_command_with_no_budget_is_stopped_at_the_targets_timeout() {
     let s = Sample::new();
     let path = s.dir.path().join("unbudgeted.toml");
-    std::fs::write(
+    crate::common::write_project(
         &path,
         "[target.e]\nrunner = \"command\"\ncommand = [\"sleep\", \"30\"]\ntimeout = \"2s\"\n",
     )
@@ -397,7 +397,7 @@ echo leader-ended-with-live-thread"#,
 fn a_time_limit_too_long_for_the_clock_could_not_run_and_never_panics() {
     let s = Sample::new();
     let path = s.dir.path().join("long.toml");
-    std::fs::write(
+    crate::common::write_project(
         &path,
         "[target.e]\nrunner = \"command\"\ncommand = [\"true\"]\ntimeout = \"18446744073709551615s\"\n",
     )
@@ -435,7 +435,7 @@ fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
     let overlap = bin.join("commit-probe-overlap");
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
     let config = s.dir.path().join("quick.toml");
-    std::fs::write(
+    crate::common::write_project(
         &config,
         r#"
 [target.e]
