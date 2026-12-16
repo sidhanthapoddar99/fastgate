@@ -49,7 +49,7 @@ pub(crate) const SPEC: Spec = Spec {
             run: "fastgate update 0.3",
             does: "Exit 2: a version has three numbers, such as 0.3.2",
         }],
-        related: &["setup", "uninstall", "config show"],
+        related: &["setup", "config show"],
         schema: Some(include_str!(
             "../../../../../../schemas/commands/update.json"
         )),
