@@ -210,10 +210,10 @@ fn the_selection_topic_applies_reads_and_rules_to_one_path() {
     let topic = crate::commands::help::topics::find("selection").expect("selection topic");
     let body = topic.body();
     for expected in [
-        "both apply to every path",
-        "Example: `docs/api.md` changed.",
-        "selected by its reads",
-        "by the rule",
+        "A target's reads can select it",
+        "the first [[rule]] that matches the path",
+        "Each boundary that counts the edited path",
+        "fastgate plan --explain docs/api.md",
     ] {
         assert!(body.contains(expected), "{body}");
     }

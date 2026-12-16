@@ -11,11 +11,13 @@ Repeated names run once. Adding --changed REF limits that selection to what chan
 the merge base with REF, including staged, unstaged and untracked paths.
 
   1. A target's reads can select it even for an ignored path.
-  2. Each boundary that counts the edited path selects its tests. A shared file selects all
+  2. Before boundary paths, the first [[rule]] that matches the path, like a shell `case`, names
+     its owner. An `ignore` rule says no check reads the path; a target's reads still apply.
+  3. Each boundary that counts the edited path selects its tests. A shared file selects all
      matching boundaries, plus users of those boundaries through direct and indirect uses.
-  3. Adding a README or changing a file outside every boundary ordinarily selects nothing.
+  4. Adding a README or changing a file outside every boundary ordinarily selects nothing.
      A boundary's include can bring a default-ignored file back into scope.
-  4. A selected covering target can do the work of a target that names it in covered-by.
+  5. A selected covering target can do the work of a target that names it in covered-by.
 
 If every change is ignored, the run does no work and exits 0. If nothing changed, the run
 exits 3. Ask for a plan to see the reasons before running tests.
