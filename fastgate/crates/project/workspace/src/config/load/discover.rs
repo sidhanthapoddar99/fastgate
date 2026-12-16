@@ -41,14 +41,27 @@ pub(super) fn find_with(
                 )
                 .into());
             }
-            let root = file.parent().map(Path::to_path_buf).unwrap_or_default();
+            let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+                let not_a_file = std::io::Error::from(std::io::ErrorKind::InvalidInput);
+                return Err(unreadable(&file, &not_a_file).into());
+            };
+            let root = resolved(folder)?;
+            let file = root.join(name);
             Ok((root, file))
         }
         Find::Upward(start) => {
             let start = std::path::absolute(start).map_err(|e| unreadable(start, &e))?;
-            upward(&start, missing)
+            upward(&resolved(&start)?, missing)
         }
     }
+}
+
+/// `folder` with every link resolved. Git, the store and the build tools name a checkout by its
+/// resolved folder, so the project's root takes that one spelling whatever path the user typed. A
+/// folder that cannot be resolved is an error that names it, never the path as typed.
+fn resolved(folder: &Path) -> fastgate_diag::Result<PathBuf> {
+    fastgate_base::path::canonical(folder)
+        .map_err(|e| Diagnostic::io(&codes::config::UNREADABLE, folder, "resolved", &e).into())
 }
 
 /// The first project file in `start` or a folder above it, stopping at the nearest checkout

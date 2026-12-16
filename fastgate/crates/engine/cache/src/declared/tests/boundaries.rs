@@ -22,7 +22,7 @@ reads = ["data/*.md"]
 "#;
 
 fn fixture() -> tempfile::TempDir {
-    let repo = tempfile::tempdir().unwrap();
+    let repo = crate::test_temp::tempdir();
     git(repo.path(), &["init", "-q"]);
     fs::write(repo.path().join("fastgate.toml"), CONFIG).unwrap();
     for path in [

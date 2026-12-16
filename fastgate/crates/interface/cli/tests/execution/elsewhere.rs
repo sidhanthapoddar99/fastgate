@@ -1,6 +1,9 @@
 //! `--dir` and `--worktree`: a run started in another folder is the one after `cd`, and what it
 //! prints works where it was started.
 
+#[cfg(unix)]
+mod linked;
+
 use crate::common::{Sample, conforms, document, git, stdout};
 use serde_json::Value;
 use std::fs;
