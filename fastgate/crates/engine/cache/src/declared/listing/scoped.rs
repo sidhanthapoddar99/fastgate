@@ -115,13 +115,15 @@ impl Scopes {
         self.whole && self.covers(target)
     }
 
-    pub(crate) fn contains_folder(&self, path: &Path) -> bool {
+    /// Whether a target's tests may read `path`, relative to the checkout's top: a read names it,
+    /// or a boundary in scope could own it, whatever its filters leave out.
+    pub(crate) fn reaches(&self, path: &Path) -> bool {
         let Ok(own) = path.strip_prefix(&self.prefix) else {
             return false;
         };
-        self.reads.can_contain(own)
-            || fastgate_base::path::slashes(own)
-                .is_some_and(|name| self.targets.values().any(|scope| scope.may_contain(&name)))
+        let reached = |name: &str| self.targets.values().any(|scope| scope.reaches(name));
+        self.reads.includes(own)
+            || fastgate_base::path::slashes(own).is_none_or(|name| reached(&name))
     }
 
     pub(crate) fn needs(&self, path: &Path) -> bool {

@@ -275,16 +275,24 @@ fn changed_lane_keeps_its_pass_after_a_workspace_build() {
     );
 }
 
+/// A listed link in the lane to a folder of another lane: the files Git lists behind it count for
+/// the target, and so does where it leads, so an edit behind it or a new destination reruns.
+#[cfg(unix)]
 #[test]
-fn a_listed_folder_link_outside_the_boundary_cannot_keep_a_pass() {
+fn a_listed_folder_link_outside_the_boundary_counts_what_it_leads_to() {
     let sample = project("web/linked/input");
-    std::os::unix::fs::symlink("../api", sample.dir.path().join("web/linked")).unwrap();
+    let link = |to: &str| std::os::unix::fs::symlink(to, sample.dir.path().join("web/linked"));
+    link("../api").unwrap();
     commit(sample.dir.path(), "link to a different lane");
-    for _ in 0..2 {
-        let report = run(&sample, "fresh");
-        let why = report["targets"][0]["cache"]["why"].as_str().unwrap();
-        assert!(why.contains("web/linked"), "{report}");
-    }
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    sample.write("api/input", "second");
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    std::fs::remove_file(sample.dir.path().join("web/linked")).unwrap();
+    link("../lib").unwrap();
+    run(&sample, "fresh");
+    run(&sample, "reused");
 }
 
 /// The project with the file at `path` read by `ui`, ignored where the `.gitignore` says.

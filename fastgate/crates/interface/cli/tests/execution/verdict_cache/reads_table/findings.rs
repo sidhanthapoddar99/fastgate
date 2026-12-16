@@ -1,5 +1,6 @@
 //! Each way an edit could keep a Rust pass that a fresh run would not give, under a reads table
-//! that names the test inputs. A link across a boundary prevents reuse.
+//! that names the test inputs. A link counts by its text, and the files Git lists behind it count
+//! for the target that reaches it.
 
 use super::{READS_DATA, TABLE, fails_with, kept, package, project_with, ran, run};
 use crate::common::Sample;
@@ -141,9 +142,36 @@ fn a_tracked_link_counts_the_contents_of_its_in_scope_destination() {
     kept(&sample);
 }
 
+/// The target's boundary holds its packages, and another one holds `seeds`. Package `a` reads
+/// `seeds/value.txt` through a link to its folder, one Git tracks or one in a folder Git ignores.
 #[cfg(unix)]
 #[test]
-fn a_git_ignored_link_to_a_folder_inside_a_package_prevents_reuse() {
+fn a_link_to_a_folder_of_another_boundary_counts_what_it_leads_to() {
+    let config = "include = ['docs/version.txt']\n[boundary.code]\n\
+                  paths = ['crates/**', 'data/**', 'Cargo.toml', 'Cargo.lock']\n\
+                  [boundary.seeds]\npaths = ['seeds/**']\n\
+                  [target.rust]\nboundary = 'code'\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
+    for at in ["crates/a/shared", "crates/a/gen/shared"] {
+        let sample = project_with(Some(TABLE), |dir| {
+            crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
+            ignore(dir, "/crates/a/gen/");
+            write(dir, "seeds/value.txt", "ok\n");
+            fs::create_dir_all(dir.join(at).parent().unwrap()).unwrap();
+            let up = "../".repeat(at.matches('/').count());
+            link(dir, at, &format!("{up}seeds"));
+            let body = format!("{READS_DATA}\n    {}", reads_ok(&format!("{at}/value.txt")));
+            package(dir, "a", "", &body);
+        });
+        ran(&sample);
+        kept(&sample);
+        sample.write("seeds/value.txt", "bad\n");
+        breaks_a(&sample);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_ignored_link_to_a_folder_inside_a_package_counts_what_it_leads_to() {
     let sample = project_with(Some(TABLE), |dir| {
         ignore(dir, "/crates/a/linked_docs");
         write(dir, "docs/notes.md", "ok\n");
@@ -155,7 +183,7 @@ fn a_git_ignored_link_to_a_folder_inside_a_package_prevents_reuse() {
         package(dir, "a", "", &body);
     });
     ran(&sample);
-    ran(&sample);
+    kept(&sample);
     sample.write("docs/notes.md", "bad\n");
     breaks_a(&sample);
 }
@@ -176,7 +204,7 @@ fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
         package(dir, "a", "", &body);
     });
     ran(&sample);
-    ran(&sample);
+    kept(&sample);
     sample.write("seeds/value.txt", "bad\n");
     fails_with(&sample, "left: \"bad\"");
 }
@@ -209,7 +237,7 @@ fn a_link_to_a_folder_named_like_a_cache_counts_what_it_leads_to() {
     ] {
         let sample = reads_through_a_link(ignored, link);
         ran(&sample);
-        ran(&sample);
+        kept(&sample);
         sample.write("seeds/value.txt", "bad\n");
         fails_with(&sample, "left: \"bad\"");
     }
@@ -225,7 +253,7 @@ fn a_link_to_a_folder_named_like_a_cache_that_leads_elsewhere_runs_the_target() 
     ] {
         let sample = reads_through_a_link(ignored, (at, &format!("{to}seeds")));
         ran(&sample);
-        ran(&sample);
+        kept(&sample);
         let dir = sample.dir.path();
         fs::remove_file(dir.join(at)).unwrap();
         link(dir, at, &format!("{to}other"));

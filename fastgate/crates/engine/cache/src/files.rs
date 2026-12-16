@@ -291,19 +291,20 @@ impl Files {
 
     /// Whether a listed file lies in the folder at `path`.
     pub fn holds_folder(&self, path: &Path) -> bool {
+        !self.listed_under(path).is_empty()
+    }
+
+    /// The listed paths below the folder at `path`, relative to the checkout's top, read from the
+    /// sorted list without a walk.
+    pub(crate) fn listed_under(&self, path: &Path) -> &[String] {
         let Some(path) = fastgate_base::path::slashes(path) else {
-            return false;
+            return &[];
         };
         let start = path + "/";
         let paths = &self.table.paths;
-        let at = paths.partition_point(|known| known.as_str() < start.as_str());
-        paths.get(at).is_some_and(|known| known.starts_with(&start))
-    }
-
-    /// The folders of this checkout that its listed links lead to, relative to its top.
-    pub(crate) fn linked_folders(&self) -> Vec<PathBuf> {
-        let real = self.folder_links().into_iter().map(|(_, real)| real);
-        real.collect::<BTreeSet<_>>().into_iter().collect()
+        let from = paths.partition_point(|known| known.as_str() < start.as_str());
+        let count = paths[from..].partition_point(|known| known.starts_with(&start));
+        &paths[from..from + count]
     }
 
     /// Each listed link that leads to a folder of this checkout: where the link is, and the

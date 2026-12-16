@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 impl RunInputs {
     /// Count the target's paths and transitive dependencies plus its reads and
     /// tool inputs. A file that Git would add and that `outputs` proves an output is not counted.
+    /// The files Git lists behind a link that the target reaches count too.
     pub fn scope_to_boundary(
         &mut self,
         request: &Request<'_>,
@@ -38,11 +39,15 @@ impl RunInputs {
         let kept = lane.partition(files, &made)?;
         whole.apply(kept);
         whole.reach_all = request.around.reach_all;
+        let behind = whole.linked(&|path| lane.scope.reaches(path), &lane.prefix)?;
+        self.include(behind);
         Ok(())
     }
 }
 
 struct Lane {
+    /// The project's folder, relative to the checkout's top.
+    prefix: PathBuf,
     scope: Scopes,
     stamped: BTreeSet<PathBuf>,
 }
@@ -67,6 +72,7 @@ impl Lane {
             file.strip_prefix(top).ok().map(Path::to_owned)
         });
         Ok(Self {
+            prefix: prefix.to_owned(),
             scope: Scopes::new(
                 prefix,
                 ([target], request.around.reach_all),
@@ -100,19 +106,9 @@ impl Lane {
             }
             match kind {
                 Some(Kind::Absent) => {}
-                // A file link already counts both its text and the file behind
-                // it. For a folder, the destination needs its own inventory.
+                // A file link already counts both its text and the file behind it. What lies
+                // behind a link to a folder counts by the files Git lists there.
                 Some(Kind::Link) if !self.scope.needs(path) => {}
-                Some(Kind::Link) => {
-                    if let Some(folder) = files.linked_folder(path)
-                        && !self.scope.contains_folder(&folder)
-                    {
-                        return Err(Unkeyable(format!(
-                            "folder link `{name}` leaves its boundary"
-                        )));
-                    }
-                    kept.push(path.to_owned());
-                }
                 // A tool's exact stamp already counts this file. Do not also
                 // count it in the lane just because a peer needed its bytes.
                 None if fastgate_base::forbidden(path) => {}
