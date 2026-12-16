@@ -4,6 +4,7 @@
 use super::log::LogState;
 use crate::model::runs::{Silent, silent};
 use crate::pages::{Copied, Page};
+use fastgate_status::outcome;
 use fastgate_status::{CommandFailure, CommandRun, FailureCause, TargetCost};
 use std::path::PathBuf;
 
@@ -88,7 +89,7 @@ impl Opened {
         let targets = opened.targets();
         let named = |t: &OpenTarget<'_>| Some(t.name) == target;
         let failed = |t: &OpenTarget<'_>| {
-            t.cost.is_none_or(|c| c.status != "passed")
+            t.cost.is_none_or(|c| c.status != outcome::PASSED)
                 && opened.failures.iter().any(|f| f.target == t.name)
         };
         opened.target = targets
@@ -136,7 +137,7 @@ impl Opened {
         let Some(target) = targets.get(self.target) else {
             return Vec::new();
         };
-        if target.cost.is_some_and(|c| c.status == "passed") {
+        if target.cost.is_some_and(|c| c.status == outcome::PASSED) {
             return Vec::new();
         }
         let of = |f: &&CommandFailure| f.target == target.name;
@@ -292,7 +293,7 @@ fn as_failure(cause: &FailureCause) -> CommandFailure {
     CommandFailure {
         target: cause.target.clone(),
         case_id: cause.cases.first().cloned(),
-        status: "failed".into(),
+        status: outcome::FAILED.into(),
         why: None,
         location: cause.location.clone(),
         cause: cause.cause.clone(),

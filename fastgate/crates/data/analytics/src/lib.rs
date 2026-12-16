@@ -5,6 +5,7 @@ pub mod commands;
 pub mod home_status;
 pub mod insights;
 pub mod local_time;
+pub mod outcome;
 pub mod store;
 pub mod timings;
 

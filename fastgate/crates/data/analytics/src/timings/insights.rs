@@ -6,6 +6,7 @@ use super::cases::{Known, passed_first_attempts};
 use super::read::query;
 use super::{CaseRow, Completion, TargetRow};
 use crate::Reader;
+use crate::outcome;
 use crate::store::{COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA};
 use fastgate_store::Area;
 use std::collections::{BTreeMap, BTreeSet};
@@ -207,7 +208,7 @@ fn current_observations(current: &[CurrentRun<'_>]) -> fastgate_diag::Result<Vec
             }
             if target.completion != Completion::Complete
                 || target.wall.is_zero()
-                || !matches!(target.status.as_str(), "passed" | "failed")
+                || !matches!(target.status.as_str(), outcome::PASSED | outcome::FAILED)
             {
                 continue;
             }
@@ -220,7 +221,7 @@ fn current_observations(current: &[CurrentRun<'_>]) -> fastgate_diag::Result<Vec
                     log: target.log.clone(),
                     tool: target.tool.clone(),
                 },
-                full_pass: target.status == "passed" && !run.filtered && !run.over_full,
+                full_pass: target.status == outcome::PASSED && !run.filtered && !run.over_full,
             });
         }
     }
