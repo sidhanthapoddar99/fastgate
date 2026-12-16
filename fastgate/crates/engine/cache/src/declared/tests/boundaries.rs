@@ -312,14 +312,33 @@ fn a_package_manager_record_still_counts_without_watching_installed_files() {
     assert_ne!(parts(), whole.parts());
 }
 
+/// A folder link cannot hide reads across boundaries: the files Git lists behind it count for the
+/// target that reaches the link, and so does where it leads.
 #[cfg(unix)]
 #[test]
-fn a_folder_link_cannot_hide_reads_across_boundaries() {
+fn a_folder_link_across_boundaries_counts_what_it_leads_to() {
     let repo = fixture();
     let root = repo.path();
-    std::os::unix::fs::symlink("../server", root.join("front/alias")).unwrap();
-    let fault = scoped(root).err().expect("ambiguous alias");
-    assert!(fault.0.contains("front/alias"), "{}", fault.0);
+    let link = |to: &str| std::os::unix::fs::symlink(to, root.join("front/alias")).unwrap();
+    link("../server");
+    let stamps = || scoped(root).unwrap().stamps().to_vec();
+    let first = stamps();
+    let inputs = scoped(root).unwrap();
+    assert_eq!(
+        inputs.whole().unwrap().linked_folders(),
+        [Path::new("server")]
+    );
+    assert_eq!(stamps(), first, "an unchanged checkout keeps its key");
+    fs::write(root.join("server/api.go"), "edited").unwrap();
+    let edited = stamps();
+    assert_ne!(edited, first, "an edit behind the link changes the key");
+    fs::remove_file(root.join("front/alias")).unwrap();
+    link("../base");
+    assert_ne!(
+        stamps(),
+        edited,
+        "a link that leads elsewhere changes the key"
+    );
 }
 
 #[cfg(unix)]

@@ -152,13 +152,19 @@ fn listed(
     };
     let stamp = listing.files().stamp(inside, kind, late)?;
     let prefix = Path::new(&listing.place.repo.prefix);
-    Ok(stamp.map(|stamp| match inside.strip_prefix(prefix) {
+    Ok(stamp.map(|stamp| from_project(stamp, inside, prefix)))
+}
+
+/// `stamp` of the file at `inside`, relative to the checkout's top, placed at its path from the
+/// project's folder `prefix`, which is the same in every worktree.
+pub(super) fn from_project(stamp: InputStamp, inside: &Path, prefix: &Path) -> InputStamp {
+    match inside.strip_prefix(prefix) {
         Ok(own) => stamp.at(own.to_owned()),
         Err(_) => {
             let up = prefix.components().map(|_| "..").collect::<PathBuf>();
             stamp.at(up.join(inside))
         }
-    }))
+    }
 }
 
 fn stamp_cell(

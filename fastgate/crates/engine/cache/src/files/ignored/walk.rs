@@ -12,7 +12,7 @@ use crate::files::stamp::{refused, unreadable};
 use crate::outputs::{Outputs, Proof};
 use fastgate_workspace::git::Repo;
 use kind::{Child, Kind, known, runs};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -62,6 +62,8 @@ pub(super) struct Walk<'a> {
     /// The links to folders that lie where the key looks, whatever the walk makes of them. What
     /// lies behind one counts where it lies, which a key over some folders may not hold.
     pub(super) folder_links: Vec<String>,
+    /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
+    resolved: BTreeMap<String, Option<PathBuf>>,
     /// How many entries the walk met in all.
     entries: usize,
 }
@@ -85,6 +87,7 @@ impl<'a> Walk<'a> {
             uncovered: Vec::new(),
             counted: Vec::new(),
             folder_links: Vec::new(),
+            resolved: BTreeMap::new(),
             entries: 0,
         }
     }
@@ -403,8 +406,9 @@ impl<'a> Walk<'a> {
             let meta = entry.metadata().ok();
             let to_folder = || fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir());
             let folder_link = kind.is_symlink() && to_folder();
+            let away = folder_link && self.leads_away(&format!("{path}/{name}"), &name);
             children.push(Child {
-                folder: kind.is_dir() || folder_link && self.leads_away(&entry.path(), &name),
+                folder: kind.is_dir() || away,
                 link: kind.is_symlink(),
                 folder_link,
                 size: meta.as_ref().map_or(0, fs::Metadata::len),
@@ -415,9 +419,36 @@ impl<'a> Walk<'a> {
         Ok(children)
     }
 
-    fn leads_away(&self, link: &Path, name: &str) -> bool {
-        let real = fastgate_base::path::canonical(link).ok();
+    fn leads_away(&mut self, link: &str, name: &str) -> bool {
+        let real = self.resolve(link);
         real.is_some_and(|real| known(name).is_some() || !real.starts_with(&self.look.root))
+    }
+
+    /// The real path that the link at `link`, relative to the checkout's top, leads to, asked once.
+    fn resolve(&mut self, link: &str) -> Option<PathBuf> {
+        let root = &self.look.root;
+        let ask = || fastgate_base::path::canonical(root.join(link)).ok();
+        self.resolved
+            .entry(link.to_owned())
+            .or_insert_with(ask)
+            .clone()
+    }
+
+    /// Each link to a folder that lies where the key looks, with the folder of the checkout that it
+    /// leads to, both relative to the checkout's top. A link that leads out of the checkout or
+    /// nowhere is not among them.
+    pub(super) fn linked_folders(&mut self) -> Vec<(PathBuf, PathBuf)> {
+        let mut linked = Vec::new();
+        for link in self.folder_links.clone() {
+            let real = self.resolve(&link);
+            let inside = real
+                .as_deref()
+                .and_then(|real| real.strip_prefix(&self.look.root).ok());
+            if let Some(folder) = inside {
+                linked.push((PathBuf::from(&link), folder.to_owned()));
+            }
+        }
+        linked
     }
 
     /// Counts one entry against the bound of the whole walk.

@@ -292,12 +292,7 @@ fn an_ignored_file_a_test_reads_through_a_link_to_its_folder_counts_by_content()
             write(dir, "a/a_test.go", &a_test(&["../data/input.txt", read]));
         });
         ran(&sample);
-        if link.starts_with("a/gen/") {
-            // Git does not list the link itself. Its destination is uncertain.
-            ran(&sample);
-        } else {
-            kept(&sample);
-        }
+        kept(&sample);
         sample.write("seeds/value.txt", "broken\n");
         broke(&sample, "value.txt broken");
     }
@@ -318,7 +313,7 @@ fn a_link_to_a_folder_named_like_a_cache_that_leads_elsewhere_runs_the_target() 
         write(dir, "a/a_test.go", &reads);
     });
     ran(&sample);
-    ran(&sample);
+    kept(&sample);
     let link = sample.dir.path().join("a/gen/.cache");
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink("../../other", &link).unwrap();
@@ -343,7 +338,7 @@ fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
         );
     });
     ran(&sample);
-    ran(&sample);
+    kept(&sample);
     sample.write("seeds/value.txt", "broken\n");
     broke(&sample, "value.txt broken");
 }
@@ -364,7 +359,7 @@ fn a_link_to_a_folder_named_like_a_cache_counts_what_it_leads_to() {
         );
     });
     ran(&sample);
-    ran(&sample);
+    kept(&sample);
     sample.write("seeds/value.txt", "broken\n");
     broke(&sample, "value.txt broken");
 }

@@ -90,6 +90,9 @@ pub struct Ignored {
     pub(crate) uncovered: Vec<PathBuf>,
     /// Credential files that count by size and time, because fastgate never opens one.
     pub unopened: Vec<PathBuf>,
+    /// Each link to a folder of the checkout that the walk met where the key looks, with the folder
+    /// it leads to, both relative to the checkout's top.
+    pub(crate) links: Vec<(PathBuf, PathBuf)>,
 }
 
 type Digests = BTreeMap<String, [u8; 32]>;
@@ -295,6 +298,7 @@ fn collect(
     if wanted.node && !look.exclude.contains("node_modules") {
         node::above(look, &mut walk)?;
     }
+    let links = walk.linked_folders();
     let Walk {
         folders,
         packages,
@@ -330,6 +334,7 @@ fn collect(
         unwatched,
         uncovered,
         unopened: read.unopened,
+        links,
     })
 }
 
