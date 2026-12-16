@@ -220,8 +220,14 @@ impl Body {
         let used: u16 = spanning.iter().map(|b| b.area.height).sum();
         let lower = down(rest, used);
         let list_w = list_width(page.width, app.page.split());
-        // The box below goes under the list, so the detail has the whole height beside them.
-        let below = shown.model.below_rows(&cx).min(lower.height / 2);
+        // The box below goes under the list, so the detail has the whole height beside them. A
+        // short list takes only the lines its rows need, and the box below takes the rest.
+        let least = shown.model.below_rows(&cx).min(lower.height / 2);
+        let needs: u16 = narrow.iter().map(|g| need(shown, g)).sum();
+        let below = match least {
+            0 => 0,
+            least => lower.height.saturating_sub(needs).max(least),
+        };
         let list = Rect {
             width: list_w,
             height: lower.height - below,
@@ -313,6 +319,12 @@ fn stack(
     boxes
 }
 
+/// The lines a box needs for all its rows: its edges, its head and the rows.
+fn need(shown: &Shown, (g, rows): &(usize, Vec<usize>)) -> u16 {
+    let head = u16::from(shown.sections.get(*g).is_some_and(|s| s.head));
+    EDGES + head + u16::try_from(rows.len()).unwrap_or(u16::MAX)
+}
+
 fn stack_all(
     shown: &Shown,
     groups: &[(usize, Vec<usize>)],
@@ -321,9 +333,7 @@ fn stack_all(
     top: usize,
 ) -> Vec<Boxed> {
     let head = |g: usize| u16::from(shown.sections.get(g).is_some_and(|s| s.head));
-    let need = |(g, rows): &(usize, Vec<usize>)| {
-        EDGES + head(*g) + u16::try_from(rows.len()).unwrap_or(u16::MAX)
-    };
+    let need = |group: &(usize, Vec<usize>)| need(shown, group);
     let least = |(g, _): &(usize, Vec<usize>)| EDGES + head(*g) + 1;
     // A later box of a few rows, such as a total, keeps them all, so the boxes before it give way.
     let kept = |group: &(usize, Vec<usize>)| match group.1.len() <= FEW {
