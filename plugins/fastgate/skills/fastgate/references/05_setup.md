@@ -100,7 +100,7 @@ Let each test set up the data it reads, because a step's containers stay up betw
 | generated files that Git tracks | give them to the target of the code that uses them, and to the target of their source too when it checks them | `02_config.md` § Selection: from changed paths to targets |
 | files that a build or a test writes into the checkout | write them outside it. Else, when no test reads one, git-ignore it and name it in `[cache] exclude` | `04_reuse.md` § A target runs every time? |
 | untracked files that a tool leaves and that are no change | `[selection] ignore-untracked` | `02_config.md` § Other sections |
-| a Go or Rust program that reads files outside its package | the reads table, `.fastgate/reads.toml`. Leave out a `[rust]` section while the workspace's targets run doctests, because it narrows none of them and `fastgate check` warns (FG4016) | `04_reuse.md` § The reads table |
+| a Go or Rust program that reads files outside its package | target `reads` for paths that must select the target. Use `.fastgate/reads.toml` for additional program inputs | `04_reuse.md` § The reads table |
 
 ### Slow suites and limits
 
