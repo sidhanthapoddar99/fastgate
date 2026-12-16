@@ -127,8 +127,13 @@ fn next_on_the_review_saves_and_the_last_page_closes() {
     }]);
     assert_eq!(form.page(), Page::Done);
     assert_eq!(form.step(Move::Back), Step::Stay);
-    assert_eq!(form.step(Move::Next), Step::Close);
-    assert_eq!(form.step(Move::Leave), Step::Close);
+    assert_eq!(
+        form.step(Move::Next),
+        Step::Open,
+        "Enter opens the live view"
+    );
+    assert_eq!(form.step(Move::Right), Step::Open);
+    assert_eq!(form.step(Move::Leave), Step::Close, "Esc only finishes");
 }
 
 #[test]

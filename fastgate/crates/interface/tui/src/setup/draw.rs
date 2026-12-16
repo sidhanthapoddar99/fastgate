@@ -164,7 +164,7 @@ fn keys(form: &Form, theme: &Theme) -> Line<'static> {
             ("r", "all recommended"),
             ("Esc", "leave without saving"),
         ],
-        Page::Done => &[("Enter", "close")],
+        Page::Done => &[("Enter", "open the live view"), ("Esc", "finish")],
     };
     let mut spans = vec![Span::raw(" ")];
     for (key, does) in keys {

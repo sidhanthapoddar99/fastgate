@@ -242,6 +242,8 @@ pub enum Step {
     Leave,
     /// Closed after saving.
     Close,
+    /// Closed after saving, to open the live view.
+    Open,
 }
 
 impl Form {
@@ -312,7 +314,8 @@ impl Form {
     /// The one move function: every change of the form goes through it.
     pub fn step(&mut self, asked: Move) -> Step {
         match (self.page, asked) {
-            (Page::Done, Move::Next | Move::Right | Move::Leave) => return Step::Close,
+            (Page::Done, Move::Next | Move::Right) => return Step::Open,
+            (Page::Done, Move::Leave) => return Step::Close,
             (_, Move::Leave) => return Step::Leave,
             (Page::Review, Move::Next) => return Step::Save,
             (Page::Choice(at), Move::Up | Move::Down) => {

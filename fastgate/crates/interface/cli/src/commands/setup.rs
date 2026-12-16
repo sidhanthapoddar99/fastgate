@@ -18,7 +18,7 @@ use choices::{Def, Machine, defs, label};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::starter::Starter;
 use fastgate_diag::{Diagnostic, codes::cli as code};
-use fastgate_tui::setup::Form;
+use fastgate_tui::setup::{Ended, Form};
 use serde::Serialize;
 use write::{Change, Held, Now, changes, plan};
 
@@ -133,17 +133,17 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Starter::Agent { name, .. } => Some(name.as_str()),
         _ => None,
     };
-    let (asked, form, saved) = if !yes && agent.is_none() && super::tui::here(ctx.json) {
+    let (asked, form, saved, opens) = if !yes && agent.is_none() && super::tui::here(ctx.json) {
         let welcome = made
             .as_ref()
             .map(|(made, _)| say::welcome(made, form.choices.len()));
         ask_person(&ground, form, welcome)?
     } else if yes {
-        (How::Yes, form, None)
+        (How::Yes, form, None, false)
     } else if agent.is_some() {
-        (How::Agent, form, None)
+        (How::Agent, form, None, false)
     } else {
-        (How::NotAsked, form, None)
+        (How::NotAsked, form, None, false)
     };
     let (changes, files) = match (asked, saved) {
         (How::Saved, Some(saved)) => saved?,
@@ -160,10 +160,25 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .unwrap_or_default();
     let said = Said { lead, agent, asked };
     let out = outcome(&said, &ground, &form, &changes, &files);
-    Ok(match made {
+    let out = match made {
         Some((made, warnings)) => out.diagnostics(warnings).field("home", &made),
         None => out,
-    })
+    };
+    Ok(if opens { with_view(out) } else { out })
+}
+
+/// Opens the live view, as the last page offered, before the outcome is printed. Setup has saved
+/// already, so a view that cannot open is a warning, not a failure.
+fn with_view(out: Outcome) -> Outcome {
+    match super::tui::view(false) {
+        Ok(warnings) => out.diagnostics(warnings),
+        Err(Failure(faults)) => out.diagnostics(faults.into_iter().map(|fault| {
+            Diagnostic::warning(
+                &code::TERMINAL,
+                format!("the live view did not open: {}", fault.cause),
+            )
+        })),
+    }
 }
 
 /// What the picks are read against and written to.
@@ -183,7 +198,7 @@ fn ask_person(
     ground: &Ground,
     form: Form,
     welcome: Option<fastgate_tui::setup::Welcome>,
-) -> Result<(How, Form, Option<Saved>), Failure> {
+) -> Result<(How, Form, Option<Saved>, bool), Failure> {
     let form = match welcome {
         Some(welcome) => form.welcoming(welcome),
         None => form,
@@ -199,8 +214,9 @@ fn ask_person(
     };
     let asked = fastgate_tui::setup::ask(form.clone(), &make_plan, &mut save).map_err(ended)?;
     Ok(match asked {
-        Some(picked) => (How::Saved, picked, saved),
-        None => (How::Left, form, None),
+        Ended::Closed(picked) => (How::Saved, picked, saved, false),
+        Ended::Opens(picked) => (How::Saved, picked, saved, true),
+        Ended::Left => (How::Left, form, None, false),
     })
 }
 

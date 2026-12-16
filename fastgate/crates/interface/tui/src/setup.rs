@@ -28,10 +28,20 @@ pub type Plan<'a> = &'a dyn Fn(&Form) -> Vec<String>;
 /// Saves the picks and says what was saved and what to do next, for the last page.
 pub type Save<'a> = &'a mut dyn FnMut(&Form) -> Vec<Section>;
 
-/// Asks each choice on this terminal. `Some` with the picks once the person saved them and closed
-/// the last page, `None` when they left before saving. The terminal is given back on every way
-/// out, a panic included.
-pub fn ask(form: Form, plan: Plan<'_>, save: Save<'_>) -> std::io::Result<Option<Form>> {
+/// How the screen ended.
+#[derive(Debug)]
+pub enum Ended {
+    /// Left before saving: nothing was written.
+    Left,
+    /// Saved, then closed.
+    Closed(Form),
+    /// Saved, then closed to open the live view.
+    Opens(Form),
+}
+
+/// Asks each choice on this terminal until the person saves and closes the last page, or leaves
+/// before saving. The terminal is given back on every way out, a panic included.
+pub fn ask(form: Form, plan: Plan<'_>, save: Save<'_>) -> std::io::Result<Ended> {
     let mut form = form;
     let mut screen = Owned::enter_with_mouse()?;
     let mut hits = Vec::new();
@@ -60,8 +70,9 @@ pub fn ask(form: Form, plan: Plan<'_>, save: Save<'_>) -> std::io::Result<Option
                 let done = save(&form);
                 form.saved(done);
             }
-            Step::Close => return Ok(Some(form)),
-            Step::Leave => return Ok(None),
+            Step::Close => return Ok(Ended::Closed(form)),
+            Step::Open => return Ok(Ended::Opens(form)),
+            Step::Leave => return Ok(Ended::Left),
         }
     }
 }

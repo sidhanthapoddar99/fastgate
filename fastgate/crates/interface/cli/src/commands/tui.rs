@@ -166,6 +166,11 @@ pub(crate) fn opted_out(value: Option<&std::ffi::OsStr>) -> bool {
 
 /// Opens the view until the person quits.
 pub(crate) fn open(json: bool) -> Result<Outcome, Failure> {
+    Ok(Outcome::new().diagnostics(view(json)?))
+}
+
+/// Shows the view until the person quits, and returns the warnings about its settings.
+pub(crate) fn view(json: bool) -> Result<Vec<Diagnostic>, Failure> {
     if !here(json) {
         return Err(Diagnostic::error(
             &code::NO_TERMINAL,
@@ -202,7 +207,7 @@ pub(crate) fn open(json: bool) -> Result<Outcome, Failure> {
         |e: std::io::Error| Diagnostic::error(&code::TERMINAL, format!("the live view ended: {e}"));
     let actions = Arc::new(Local::new(located).map_err(failed)?);
     fastgate_tui::run(source, actions, scheme, note).map_err(failed)?;
-    Ok(Outcome::new().diagnostics(warnings))
+    Ok(warnings)
 }
 
 fn theme(name: Option<&str>) -> Result<Outcome, Failure> {
