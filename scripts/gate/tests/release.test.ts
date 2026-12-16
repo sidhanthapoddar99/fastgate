@@ -263,7 +263,7 @@ test("a file the six systems do not name stops the sorting", async () => {
 // The release workflow's gate: every rung on every tag, in jobs that hold no write token, before publish.
 type Shard = { shard: string; tests: string };
 const workflow = Bun.YAML.parse(await Bun.file(join(root, ".github/workflows/release-fastgate.yml")).text()) as {
-  jobs: Record<string, { needs?: string | string[]; if?: string; permissions?: Record<string, string>; steps: { run?: string; env?: Record<string, string>; with?: Record<string, string> }[]; strategy?: { matrix: { include: Shard[] } } }>;
+  jobs: Record<string, { needs?: string | string[]; if?: string; permissions?: Record<string, string>; steps: { "working-directory"?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }[]; strategy?: { matrix: { include: Shard[] } } }>;
 };
 const GATE_JOBS = ["gate-static", "gate-tests", "gate"];
 const needs = (job: string) => [workflow.jobs[job].needs ?? []].flat();
@@ -329,6 +329,13 @@ test("rest skips exactly the filters the named shards run, and every shard has f
   const rest = pairs(SHARDS.find((s) => s.shard === "rest")!);
   for (const [flag] of rest) expect(flag).toBe("--skip");
   expect(rest.map(([, skip]) => skip).sort()).toEqual([...filters].sort());
+});
+
+test("the static gate lets the toolchain file select its cross targets despite mise's override", () => {
+  const steps = workflow.jobs["gate-static"].steps;
+  const pin = steps.find((s) => s.run?.includes("rustup toolchain install"));
+  expect(pin?.["working-directory"]).toBe("fastgate");
+  expect(pin?.run?.trim()).toBe("env -u RUSTUP_TOOLCHAIN rustup toolchain install");
 });
 
 test("the test shards install the pinned toolchain, and tee keeps a failing gate red", () => {

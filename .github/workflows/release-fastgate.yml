@@ -211,7 +211,8 @@ jobs:
       # The typecheck rung checks the other systems' targets that fastgate/rust-toolchain.toml lists.
       - name: The pinned toolchain with its targets
         working-directory: fastgate
-        run: rustup toolchain install
+        # mise exports a channel override, which hides the file's targets from rustup.
+        run: env -u RUSTUP_TOOLCHAIN rustup toolchain install
       - env:
           RELEASE_SHA: ${{ needs.plan.outputs.sha }}
         run: |
@@ -260,8 +261,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
       - run: *linger
-      # The toolchain fastgate/rust-toolchain.toml pins, as the static job has it.
-      - name: The pinned toolchain with its targets
+      # Test shards only need the host toolchain selected by mise.
+      - name: The pinned host toolchain
         working-directory: fastgate
         run: rustup toolchain install
       - env:
