@@ -395,3 +395,25 @@ fn committed_converted_declarations_reuse_until_the_loaded_bytes_change() {
         }
     }
 }
+
+#[test]
+fn ignored_output_written_before_the_first_read_is_stamped() {
+    let sample = project("web/input");
+    let file = sample.dir.path().join("fastgate.toml");
+    let config = std::fs::read_to_string(file).unwrap().replace(
+        r#"["cat", "web/input"]"#,
+        r#"["sh", "-ec", "cat web/input > web/types/vendor/test.d.ts && cat web/types/vendor/test.d.ts"]"#,
+    );
+    sample.write("fastgate.toml", &config);
+    sample.write(".gitignore", "/web/types/\n");
+    sample.write("web/types/vendor/test.d.ts", "initial");
+    commit(
+        sample.dir.path(),
+        "write generated declarations before reading them",
+    );
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    sample.write("web/types/vendor/test.d.ts", "changed outside the test");
+    run(&sample, "fresh");
+    run(&sample, "reused");
+}

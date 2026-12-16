@@ -233,13 +233,14 @@ impl Run<'_> {
             self.warn_shallow(active.unwatched());
         }
         let result = watch.and_then(|watch| {
+            let ended = super::unix_now();
             let mut opened = watch.reads()?;
-            if opened.is_empty() {
+            if opened.paths.is_empty() {
                 return Ok(());
             }
             let covered = self.accounted(target, pending)?;
-            opened.retain(|path| !covered.contains(path));
-            self.stamp_ignored(target, pending, opened)
+            opened.paths.retain(|path| !covered.contains(path));
+            self.stamp_ignored(target, pending, opened, ended)
         });
         let why = result.err()?;
         let dropped = self.store.forget_verdicts(&target.name);

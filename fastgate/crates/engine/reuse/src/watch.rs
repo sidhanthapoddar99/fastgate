@@ -2,6 +2,15 @@
 //! Silence proves nothing: file metadata, failed operations and other state can still
 //! affect a test, and the project must only name files it never depends on.
 
+use std::{collections::BTreeSet, path::PathBuf};
+
+#[derive(Debug, Default)]
+pub struct Reads {
+    pub paths: BTreeSet<PathBuf>,
+    /// Files written and closed before their first read, without any later writes.
+    pub generated: BTreeSet<PathBuf>,
+}
+
 pub const AVAILABLE: bool = cfg!(target_os = "linux");
 
 #[cfg(target_os = "linux")]
@@ -35,7 +44,7 @@ impl Watch {
         Ok(Self)
     }
 
-    pub fn reads(self) -> Result<std::collections::BTreeSet<std::path::PathBuf>, String> {
+    pub fn reads(self) -> Result<Reads, String> {
         Ok(Default::default())
     }
 }
@@ -47,7 +56,7 @@ impl Watch {
         covered: impl FnOnce() -> Result<std::collections::BTreeSet<std::path::PathBuf>, String>,
     ) -> Result<(), String> {
         let covered = covered()?;
-        if let Some(path) = self.reads()?.difference(&covered).next() {
+        if let Some(path) = self.reads()?.paths.difference(&covered).next() {
             return Err(format!("read `{}`", path.display()));
         }
         Ok(())

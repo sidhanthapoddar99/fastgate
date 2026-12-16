@@ -1,4 +1,6 @@
+mod order;
 mod tree;
+use super::Reads;
 use fastgate_base::path::checkout_label;
 pub use tree::shallow;
 
@@ -20,6 +22,7 @@ pub struct Watch {
     shallow: Vec<String>,
     before_build: Opens,
     build: Opens,
+    order: std::sync::Mutex<order::Order>,
     names: BTreeMap<i32, (PathBuf, Stamp)>,
 }
 
@@ -50,7 +53,7 @@ impl Stamp {
                 WatchFlags::ONLYDIR | WatchFlags::MOVE_SELF | WatchFlags::DELETE_SELF
             }
             Self::File(_) => WatchFlags::ALL_EVENTS,
-            Self::Output => WatchFlags::ACCESS | WatchFlags::CLOSE_NOWRITE,
+            Self::Output => order::flags(),
         };
         // MASK_CREATE refuses two different names for one watch descriptor.
         events | WatchFlags::DONT_FOLLOW | WatchFlags::MASK_CREATE
@@ -77,6 +80,7 @@ impl Watch {
             shallow: Vec::new(),
             before_build: Opens::new(),
             build: Opens::new(),
+            order: Default::default(),
         };
         let mut folders = BTreeSet::new();
         for name in paths {
@@ -156,7 +160,7 @@ impl Watch {
     }
 
     /// Check the paths before draining the queue so a change during verification counts too.
-    pub fn reads(self) -> Result<BTreeSet<PathBuf>, String> {
+    pub fn reads(self) -> Result<Reads, String> {
         for (path, stamp) in self.names.values() {
             if matches!(stamp, Stamp::Output) {
                 continue;
@@ -172,10 +176,21 @@ impl Watch {
                 opened.extend(earlier?);
             }
         }
-        Ok(opened)
+        let order = self
+            .order
+            .into_inner()
+            .map_err(|_| "could not verify file order")?;
+        Ok(Reads {
+            paths: opened,
+            generated: order.generated(),
+        })
     }
 
     fn drain(&self, opened: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+        let mut order = self
+            .order
+            .lock()
+            .map_err(|_| "could not verify file order")?;
         let mut buffer = [MaybeUninit::uninit(); 512];
         let mut events = inotify::Reader::new(&self.fd, &mut buffer);
         let reads = ReadFlags::OPEN | ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE;
@@ -197,21 +212,19 @@ impl Watch {
             let Some((path, stamp)) = self.names.get(&event.wd()) else {
                 return Err(self.reason(event.wd(), event.events()));
             };
-            if matches!(stamp, Stamp::Output) && event.events() == ReadFlags::IGNORED {
-                continue;
-            }
             let leaf = event.file_name().map(|name| {
                 use std::os::unix::ffi::OsStrExt;
                 path.join(std::ffi::OsStr::from_bytes(name.to_bytes()))
             });
-            if reads.contains(event.events()) {
-                opened.insert(leaf.unwrap_or_else(|| path.clone()));
-                continue;
+            let path = leaf.as_ref().unwrap_or(path);
+            if matches!(stamp, Stamp::Output) {
+                if !order.record(path, event.events())? {
+                    continue;
+                }
+            } else if !reads.contains(event.events()) {
+                return Err(self.reason(event.wd(), event.events()));
             }
-            if let Some(leaf) = leaf {
-                return Err(format!("ignored entry `{}` was read", leaf.display()));
-            }
-            return Err(self.reason(event.wd(), event.events()));
+            opened.insert(path.clone());
         }
         Err("too many events to verify the boundary".into())
     }
@@ -255,4 +268,24 @@ fn a_lost_file_watch_cannot_pass_for_no_event() {
         .find(|(_, (_, stamp))| matches!(stamp, Stamp::File(_)));
     inotify::remove_watch(&watch.fd, *file.unwrap().0).unwrap();
     assert!(watch.finish().unwrap_err().contains("data"));
+}
+
+#[cfg(test)]
+#[test]
+fn losing_an_output_watch_is_never_proof_of_write_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("generated");
+    std::fs::create_dir(&output).unwrap();
+    let watch = Watch::start(dir.path(), &["generated".into()]).unwrap();
+    let file = output.join("types");
+    std::fs::write(&file, "header").unwrap();
+    let id = watch
+        .names
+        .iter()
+        .find(|(_, (_, stamp))| matches!(stamp, Stamp::Output))
+        .unwrap()
+        .0;
+    inotify::remove_watch(&watch.fd, *id).unwrap();
+    std::fs::read(file).unwrap();
+    assert!(watch.reads().unwrap_err().contains("generated"));
 }

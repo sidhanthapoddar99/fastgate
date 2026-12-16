@@ -276,3 +276,38 @@ fn only_peer_opens_during_a_build_are_exempt() {
         }
     }
 }
+
+#[test]
+fn output_order_survives_a_checkpoint_but_rejects_a_second_write() {
+    let dir = fixture();
+    let root = dir.path();
+    let path = root.join(GUIDE);
+    for rewrite in [false, true] {
+        let watch = Watch::start(root, &["docs".into()]).unwrap();
+        fs::write(&path, "generated").unwrap();
+        watch.begin_build();
+        fs::read(&path).unwrap();
+        if rewrite {
+            fs::write(&path, "again").unwrap();
+            assert!(watch.reads().unwrap_err().contains(GUIDE));
+        } else {
+            let reads = watch.reads().unwrap();
+            assert!(reads.generated.contains(&path));
+            assert!(reads.paths.contains(&path));
+        }
+    }
+}
+
+#[test]
+fn a_read_while_the_writer_is_still_open_cannot_prove_a_generated_file() {
+    use std::io::Write;
+    let dir = fixture();
+    let root = dir.path();
+    let path = root.join(GUIDE);
+    let watch = Watch::start(root, &["docs".into()]).unwrap();
+    let mut writer = fs::File::create(&path).unwrap();
+    writer.write_all(b"generated").unwrap();
+    fs::read(&path).unwrap();
+    drop(writer);
+    assert!(watch.reads().unwrap_err().contains(GUIDE));
+}

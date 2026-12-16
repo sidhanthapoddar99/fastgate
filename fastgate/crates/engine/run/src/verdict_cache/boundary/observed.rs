@@ -2,17 +2,18 @@
 //! stores these reads beside the build inputs for the same two content checks.
 use super::{BOUNDARY_READ, Diagnostic, Pending, Run, TargetReport};
 use fastgate_cache::input::InputStamp;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use fastgate_reuse::watch::Reads;
+use std::path::Path;
 
 impl Run<'_> {
     pub(super) fn stamp_ignored(
         &mut self,
         target: &TargetReport,
         pending: &mut Pending,
-        opened: BTreeSet<PathBuf>,
+        opened: Reads,
+        ended: Option<(i64, i64)>,
     ) -> Result<(), String> {
-        let Some(first) = opened.first() else {
+        let Some(first) = opened.paths.first() else {
             return Ok(());
         };
         let root = pending.before.files.root();
@@ -23,7 +24,7 @@ impl Run<'_> {
             .map_or(&[][..], |whole| whole.uncovered());
         let began =
             super::super::unix_time(pending.looked).ok_or("could not establish the run start")?;
-        for path in &opened {
+        for path in &opened.paths {
             let relative = path
                 .strip_prefix(root)
                 .map_err(|_| "unresolved read outside the checkout")?;
@@ -38,11 +39,16 @@ impl Run<'_> {
             if !ignored {
                 return Err(format!("boundary contradicted at `{name}`"));
             }
-            pending.observed.push(stamp(root, relative, began)?);
+            let cutoff = if opened.generated.contains(path) {
+                ended.ok_or("could not establish the end of observation")?
+            } else {
+                began
+            };
+            pending.observed.push(stamp(root, relative, cutoff)?);
         }
         if self.loaded.project.warnings.ignored_read {
             let name = first.strip_prefix(root).unwrap_or(first).display();
-            let more = match opened.len() {
+            let more = match opened.paths.len() {
                 1 => String::new(),
                 n => format!(" and {} more", n - 1),
             };
@@ -61,7 +67,7 @@ impl Run<'_> {
 
 /// A directory watch can name an unexpected child without a prior file digest.
 /// Verify its identity and change time around the one read that supplies the stamp.
-fn stamp(root: &Path, relative: &Path, began: (i64, i64)) -> Result<InputStamp, String> {
+fn stamp(root: &Path, relative: &Path, cutoff: (i64, i64)) -> Result<InputStamp, String> {
     use fastgate_base::fs::inspect::{self, Identity};
     if fastgate_base::forbidden(relative) {
         return Err("a private ignored input cannot be recorded".into());
@@ -79,7 +85,7 @@ fn stamp(root: &Path, relative: &Path, began: (i64, i64)) -> Result<InputStamp, 
         .filter(|meta| meta.is_file())
         .ok_or_else(failed)?;
     let before = Identity::from_path(&path, &meta).map_err(|_| failed())?;
-    if before.changed().is_none_or(|time| time >= began) {
+    if before.changed().is_none_or(|time| time >= cutoff) {
         return Err(failed());
     }
     let (stamp, digest) = InputStamp::compiled_file(path.clone()).map_err(|_| failed())?;
