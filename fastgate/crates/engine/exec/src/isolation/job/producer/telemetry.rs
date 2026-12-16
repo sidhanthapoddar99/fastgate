@@ -2,7 +2,7 @@
 //! linker seen under a live Job leader so even its *exited* PID cannot be reused.
 //! A missed observation gives no exemption. Never kill by PID or forgive a Job kill.
 
-use super::census::telemetry_only;
+use super::census::{Pending, may_wait, telemetry_only};
 use crate::isolation::job::os::{ENDED, Job};
 use fastgate_base::process::windows_processes;
 use fastgate_base::sync::lock;
@@ -86,22 +86,39 @@ impl Watch {
         }
     }
 
-    /// End only the handle we checked. The ordinary census still has to prove
-    /// zero and a different member still goes through the strict path.
-    pub(crate) fn finish(&self) -> Option<()> {
+    /// Keep the observed linker handles for this retirement only. Other
+    /// helpers can exit after Cargo does, leaving the uploader alone.
+    pub(crate) fn retirement(&self) -> impl FnMut() -> Option<Pending> + '_ {
         let links = std::mem::take(&mut *lock(&self.links));
+        move || self.finish(&links)
+    }
+
+    /// End only a fully proved linker child. A missing linker handle can
+    /// authorize a wait for natural exit, never a termination or a pass.
+    fn finish(&self, links: &[Linker]) -> Option<Pending> {
         let job = self.job.upgrade()?;
-        if links.is_empty() || job.active().ok()? != 1 {
+        if job.active().ok()? != 1 {
             return None;
         }
         let ids = job.members().ok()?;
         let [pid] = ids.as_slice() else { return None };
         let child = open(*pid, true)?;
         let path = image(&child)?;
+        let name = path.file_name()?.to_str()?;
         let rows = windows_processes().ok()?;
         let (_, parent, _) = rows.iter().find(|r| r.0 == *pid)?;
-        let link = links.iter().find(|link| link.pid == *parent)?;
-        let name = path.file_name()?.to_str()?;
+        let link = links.iter().find(|link| link.pid == *parent);
+        if may_wait(name, installed(&path), link.is_some()) {
+            if !path.with_file_name("link.exe").is_file()
+                || rows
+                    .iter()
+                    .any(|(id, _, exe)| id == parent && !exe.eq_ignore_ascii_case("link.exe"))
+            {
+                return None;
+            }
+            return pending(&job, child, *pid);
+        }
+        let link = link?;
         let source = link.path.file_name()?.to_str()?;
         if link.handle.WaitForSingleObject(Some(0)).ok()? != co::WAIT::OBJECT_0 {
             return None;
@@ -121,7 +138,7 @@ impl Watch {
         *lock(&self.note) = Some(format!(
             "fastgate: ended MSVC telemetry vctip.exe (PID {pid}, parent link.exe PID {parent})"
         ));
-        Some(())
+        None
     }
 
     /// Diagnostic only. Never treat a missing name or parent as evidence.
@@ -137,6 +154,24 @@ impl Watch {
             .collect();
         (!names.is_empty()).then(|| format!("the Job still held {}", names.join(", ")))
     }
+}
+
+/// The pinned handle rules out PID reuse. A new member, even one that
+/// exited between polls, or an unreadable observation ends extra time.
+fn pending(job: &Arc<Job>, child: Handle, pid: u32) -> Option<Pending> {
+    let original = job.accounting().ok()?;
+    if original.active_processes != 1 || job.members().ok()?.as_slice() != [pid] {
+        return None;
+    }
+    let job = Arc::downgrade(job);
+    Some(Box::new(move || {
+        job.upgrade()
+            .and_then(|job| job.accounting().ok())
+            .is_some_and(|now| {
+                now.active_processes == 1 && now.total_processes == original.total_processes
+            })
+            && child.WaitForSingleObject(Some(0)).ok() == Some(co::WAIT::TIMEOUT)
+    }))
 }
 
 fn open(pid: u32, terminate: bool) -> Option<Handle> {

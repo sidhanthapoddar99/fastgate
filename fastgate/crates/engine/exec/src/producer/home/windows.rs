@@ -230,11 +230,11 @@ impl JobHome {
             .into_iter()
             .filter_map(|leader| crate::producer::reap(leader).err())
             .collect();
-        if faults.is_empty()
-            && let Some(watch) = &self.watch
-        {
-            let _ = watch.finish();
-        }
+        let mut check = self
+            .watch
+            .as_ref()
+            .filter(|_| faults.is_empty())
+            .map(|watch| watch.retirement());
         let mut leftover = None;
         let mut retired = match self.unit() {
             Ok(unit) => census::retire(
@@ -248,6 +248,7 @@ impl JobHome {
                 },
                 self.grace,
                 census::AFTER_KILL,
+                &mut || check.as_mut().and_then(|lone| lone()),
             ),
             // No Job was made, so nothing ever started here.
             Err(_) => Retired {
