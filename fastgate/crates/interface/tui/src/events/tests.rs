@@ -98,6 +98,30 @@ fn a_theme_chosen_just_before_the_end_is_saved() {
 }
 
 #[test]
+fn an_install_under_way_ends_before_the_view_closes() {
+    let mut done = false;
+    let installs = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+        Box::new(move |frame| {
+            if frame.contains("0.1.231 is out") && !done {
+                done = true;
+                let enter = || pressed(KeyCode::Enter);
+                let into = [key('9'), enter()];
+                let to_install = "/install update".chars().map(key);
+                let presses = into.into_iter().chain(to_install);
+                for press in presses.chain([enter(), enter(), key('q')]) {
+                    hands.mail.send(press).expect("the loop listens");
+                }
+            }
+        })
+    };
+    let played = play(NEVER, installs, real);
+    assert!(played.ended.is_ok());
+    assert_eq!(played.actions.installed.load(Ordering::Relaxed), 1);
+    let last = played.frames.last().expect("it drew");
+    assert!(last.contains("The view closes when it is done"), "{last}");
+}
+
+#[test]
 fn at_rest_it_reads_and_draws_about_once_a_second() {
     let begin = Instant::now();
     let quits = move |hands: Hands| -> Box<dyn FnMut(&str)> {

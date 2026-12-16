@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 #[cfg_attr(feature = "schema", schemars(title = "fastgate global config"))]
 pub struct GlobalFile {
-    /// This machine's general defaults (`tier`, `show-insights`). A project's own `[general]` wins over them.
+    /// This machine's general defaults (`tier`, `show-insights`), which a project's own `[general]`
+    /// wins over, and `check-updates`, which no project sets.
     #[serde(default)]
     pub general: GlobalGeneralSection,
     /// This machine's cross-language test defaults. Also accepted as `[testing]`.
@@ -98,16 +99,33 @@ pub struct GlobalRustCheckSection {
 }
 
 /// `[general]` keys allowed in the global config.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct GlobalGeneralSection {
+    /// Look once a day for a newer fastgate, and say so after a run and in the live view.
+    #[serde(default = "default_check_updates")]
+    pub check_updates: Sourced<bool>,
     /// Show new or worsening performance insights after a text run. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_insights: Option<Sourced<bool>>,
     /// The tier a target runs in when it sets none.
     #[serde(default)]
     pub tier: Sourced<Tier>,
+}
+
+impl Default for GlobalGeneralSection {
+    fn default() -> Self {
+        Self {
+            check_updates: default_check_updates(),
+            show_insights: None,
+            tier: Sourced::default(),
+        }
+    }
+}
+
+fn default_check_updates() -> Sourced<bool> {
+    Sourced::default_value(true)
 }
 
 /// `[cache]` keys allowed in the global config (inherited environment filtering).
@@ -301,6 +319,11 @@ pub const SHARED_SECTIONS: &[&str] = &[
     "cache",
     "log",
 ];
+
+/// The keys of [`SHARED_SECTIONS`] that only the global config sets, because they hold for the
+/// whole machine. A project or local file that sets one is refused, and no project's merged config
+/// holds one, so none can change what a project resolves to.
+pub const MACHINE_KEYS: &[&str] = &["general.check-updates"];
 
 /// The file's name inside fastgate's home.
 pub const GLOBAL_FILE: &str = "fastgate.toml";

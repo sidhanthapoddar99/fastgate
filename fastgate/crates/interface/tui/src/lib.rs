@@ -23,6 +23,7 @@ pub mod settings;
 pub mod setup;
 mod shell;
 mod theme;
+pub mod updates;
 mod widgets;
 
 #[cfg(test)]
@@ -87,6 +88,13 @@ pub trait Actions: Send + Sync + 'static {
     fn config_file(&self, path: &str) -> Result<String, String>;
     /// The coding agents fastgate's skill can be added to, and the commands that add it.
     fn integrations(&self) -> Vec<catalogue::Integration>;
+    /// The version in use and the newest one known, after a look of its own when a day has passed
+    /// and the person allows it.
+    fn updates(&self) -> updates::Updates;
+    /// Looks for a newer version now.
+    fn check_updates(&self) -> Result<updates::Updates, String>;
+    /// Puts the newest version in the place of the one in use, and gives back its number.
+    fn install_update(&self) -> Result<String, String>;
     /// Someone asked the program to end from outside.
     fn stop_asked(&self) -> bool;
 }

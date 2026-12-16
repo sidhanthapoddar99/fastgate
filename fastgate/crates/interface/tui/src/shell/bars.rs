@@ -9,8 +9,8 @@ use crate::model::totals::Range;
 use crate::pages::{Page, Tile};
 use crate::shell::{lines_at, put};
 use crate::theme::Role;
-use crate::widgets::ends;
 use crate::widgets::panel::{self, Head, SIDES};
+use crate::widgets::{APART, ends};
 
 pub(crate) mod filter;
 use ratatui::buffer::Buffer;
@@ -18,7 +18,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// `◆ fastgate 0.4.2` at the left; how old the numbers are, the machine and the clock at the right.
+/// `◆ fastgate 0.4.2` at the left, and `0.4.3 is out` when a newer one is known; how old the numbers are, the machine and the clock at the right.
 pub(super) fn head(app: &App, buf: &mut Buffer, row: Rect) {
     let t = &app.theme;
     let mut left = Line::from(vec![
@@ -28,20 +28,33 @@ pub(super) fn head(app: &App, buf: &mut Buffer, row: Rect) {
     if let Some(cx) = app.cx() {
         left.push_span(t.span(Role::Dim, format!("  {}", cx.doc.fastgate)));
     }
-    let right = app.cx().map(|cx| clock(app, &cx)).unwrap_or_default();
     let inner = Rect::new(row.x + 2, row.y, row.width.saturating_sub(4), 1);
+    let right = |host| app.cx().map(|cx| clock(app, &cx, host)).unwrap_or_default();
+    let mut whole = right(true);
+    if let Some(newer) = app.upgrade.newer() {
+        let news = t.span(Role::Text, format!(" · {newer} is out"));
+        // Where the row is too short for all, the machine's name gives way to the news.
+        let fits = |right: &Line<'_>| {
+            left.width() + news.width() + APART + right.width() <= usize::from(inner.width)
+        };
+        let found = [whole.clone(), right(false)].into_iter().find(fits);
+        if let Some(beside) = found {
+            left.push_span(news);
+            whole = beside;
+        }
+    }
     put(
         buf,
         inner.x,
         inner.y,
         inner.width,
-        ends(left, right, inner.width),
+        ends(left, whole, inner.width),
     );
 }
 
 /// `read just now · dev-desktop · Sat 12 Dec  14:32:07`. Without its local time there is no
 /// clock, because another zone's time would mislead.
-fn clock(app: &App, cx: &Cx<'_>) -> Line<'static> {
+fn clock(app: &App, cx: &Cx<'_>, host: bool) -> Line<'static> {
     let t = &app.theme;
     let mut spans = Vec::new();
     let old = cx.now_ms.saturating_sub(cx.doc.at_ms) / 1000 * 1000;
@@ -57,7 +70,7 @@ fn clock(app: &App, cx: &Cx<'_>) -> Line<'static> {
         },
         read,
     ));
-    if let Some(host) = &cx.doc.host {
+    if let Some(host) = cx.doc.host.as_ref().filter(|_| host) {
         spans.push(t.span(Role::Dim, format!("  ·  {}", fmt::fit(host, 24))));
     }
     let ms = i64::try_from(cx.now_ms).ok();

@@ -34,4 +34,5 @@ folder need their own general.id.
 Related:
   fastgate home init              create what is missing of it
   fastgate home status            where the home is and what it holds
+  fastgate update --check         whether a newer fastgate is out
   fastgate uninstall --dry-run    what removing fastgate would take from this account

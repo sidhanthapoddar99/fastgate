@@ -36,6 +36,11 @@ pub(super) const WORDS: &[(&str, &str)] = &[
         "The setting is also set in that many other places, which the one in force wins over.",
     ),
     (
+        "Updates",
+        "Once a day, while a person uses fastgate, it looks for a newer release and says so here \
+         and beside its version at the top. It installs one only when you ask.",
+    ),
+    (
         "Theme",
         "On its row, Enter steps through nine themes and keeps your choice. With NO_COLOR set \
          the view has no colour.",

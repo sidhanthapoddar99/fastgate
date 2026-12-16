@@ -1,7 +1,8 @@
 //! What the live view may ask of this program: the end of a log, what a setting does, a saved
-//! theme, and whether someone asked it to stop.
+//! theme, a newer fastgate, and whether someone asked it to stop.
 
 use fastgate_queue::launch::Interrupt;
+use fastgate_tui::updates::Updates;
 use fastgate_tui::{LogText, Scheme};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -122,6 +123,27 @@ impl fastgate_tui::Actions for Local {
         };
         let installs = crate::commands::help::nudge::installs();
         installs.into_iter().map(integration).collect()
+    }
+
+    fn updates(&self) -> Updates {
+        match &self.located {
+            Ok(located) => crate::commands::update::known(&located.path),
+            Err(why) => Updates {
+                have: crate::version::shown().to_owned(),
+                newer: None,
+                cannot: Some(why.clone()),
+            },
+        }
+    }
+
+    fn check_updates(&self) -> Result<Updates, String> {
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        crate::commands::update::check_now(&located.path)
+    }
+
+    fn install_update(&self) -> Result<String, String> {
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        crate::commands::update::install_newest(&located.path)
     }
 
     fn stop_asked(&self) -> bool {

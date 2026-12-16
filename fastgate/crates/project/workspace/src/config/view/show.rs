@@ -1,6 +1,6 @@
 //! `config show`: every value in force, with its source and the values it overrides.
 
-use crate::config::keys::global::{PASS_LIMIT, SHARED_SECTIONS};
+use crate::config::keys::global::{MACHINE_KEYS, PASS_LIMIT, SHARED_SECTIONS};
 use crate::config::load::{LayerKind, Loaded, LoadedGlobal};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, Value, join_index, join_key};
@@ -121,12 +121,12 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
     rows
 }
 
-/// The sections that hold for the whole machine, which no project can set: every key with a value,
-/// set or not. The sections that projects share are in [`effective`] already.
+/// The keys that hold for the whole machine, which no project can set: every one with a value, set
+/// or not. The keys that projects share are in [`effective`] already.
 pub fn global(loaded: &LoadedGlobal) -> Result<Vec<Row>, String> {
     let mut typed = serde_json::to_value(&loaded.global).map_err(|e| e.to_string())?;
     if let Json::Object(sections) = &mut typed {
-        sections.retain(|name, _| !SHARED_SECTIONS.contains(&name.as_str()));
+        sections.retain(|name, section| machine_part(name, section));
         if let Some(Json::Object(retention)) = sections.get_mut(PASS_LIMIT[0]) {
             retention.remove(PASS_LIMIT[1]);
         }
@@ -145,6 +145,19 @@ pub fn global(loaded: &LoadedGlobal) -> Result<Vec<Row>, String> {
     });
     mask(&mut rows);
     Ok(rows)
+}
+
+/// Takes the keys that projects share out of a section of the global config, and says whether any
+/// key is left.
+fn machine_part(name: &str, section: &mut Json) -> bool {
+    if !SHARED_SECTIONS.contains(&name) {
+        return true;
+    }
+    let Json::Object(keys) = section else {
+        return false;
+    };
+    keys.retain(|key, _| MACHINE_KEYS.contains(&join_key(name, key).as_str()));
+    !keys.is_empty()
 }
 
 /// The same key in lower layers. Rules and skipped cases are entries, not settings: one layer's rule `[2]` is not

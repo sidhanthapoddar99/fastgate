@@ -48,6 +48,7 @@ fastgate-schedule.workspace = true
 fastgate-slop.workspace = true
 fastgate-status.workspace = true
 fastgate-tui.workspace = true
+fastgate-update.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

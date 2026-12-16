@@ -2,6 +2,7 @@
 
 use super::log::Log;
 use crate::theme::Scheme;
+use crate::updates::{Errand, UpgradeMove};
 use fastgate_status::Status;
 use ratatui::crossterm::event::{KeyEvent, MouseEvent, MouseEventKind};
 use std::path::PathBuf;
@@ -40,6 +41,8 @@ pub(crate) enum Msg {
     Integrations(Vec<crate::catalogue::Integration>),
     /// Every setting, with its value in each layer.
     Catalogue(Result<crate::catalogue::Catalogue, String>),
+    /// What the program answered about a newer fastgate.
+    Updates(UpgradeMove),
     /// The text of one config file.
     ConfigFile {
         path: String,
@@ -80,6 +83,8 @@ pub(crate) enum Effect {
     ReadSettings,
     /// The agents fastgate's skill can be added to.
     ReadIntegrations,
+    /// About a newer fastgate, maybe over the network.
+    Updates(Errand),
     /// The text of one config file.
     ReadConfigFile(String),
     /// One setting in one layer's file.

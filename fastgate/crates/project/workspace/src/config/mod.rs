@@ -49,8 +49,8 @@ pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
     ConfigFile, EXTRA_FILE, Find, IncludeGlobs, LOCAL_FILE, LOCAL_FOLDER, Layer, LayerKind,
-    LoadOptions, Loaded, LoadedGlobal, MachineFolder, PROJECT_FILE, PROJECT_FOLDER, find,
-    folder_is_home, in_project_folder, load, load_global,
+    LoadOptions, Loaded, LoadedGlobal, MachineFolder, PROJECT_FILE, PROJECT_FOLDER, check_updates,
+    find, folder_is_home, in_project_folder, load, load_global,
 };
 pub use tree::source::Source;
 pub use view::show;

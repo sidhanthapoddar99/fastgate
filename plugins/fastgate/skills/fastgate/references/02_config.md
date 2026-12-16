@@ -555,7 +555,7 @@ reads = ["api/input"]
 
 | Section | What it does |
 |---|---|
-| `[general]` | `min-version`, `id`, `include`, `show-insights`, `tier` |
+| `[general]` | `min-version`, `id`, `include`, `show-insights`, `tier`. Only the global config can set `check-updates` (default `true`): look once a day for a newer fastgate, and say so after a run and in the live view |
 | `[test]` | `budget`, `fail-fast`, `threads` |
 | `[step.<name>]` | a preparation command that several targets `needs`, run once per run |
 | `[share]` | the most of the machine this project may hold at once (`06_queue-and-status.md`) |

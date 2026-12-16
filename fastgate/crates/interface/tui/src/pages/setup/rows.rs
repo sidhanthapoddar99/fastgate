@@ -1,7 +1,7 @@
 //! The table: its columns at each width, and the cells of a row.
 
 use super::ability::Ability;
-use super::parts::{self, Look, files, storage};
+use super::parts::{self, Look, files, storage, updates};
 use super::{Place, Setup, Shelf, detail, look, setting};
 use crate::catalogue::Entry;
 use crate::cx::{Cx, Width};
@@ -60,8 +60,12 @@ impl Widths {
             .then(|| fmt::cells(&look::value(cx)));
         let picks = setup.choices.iter().map(|c| fmt::cells(c.picked_label()));
         let picks = picks.chain(stand_in);
-        let names = setup.entries.iter().map(|e| fmt::cells(parts::name(e)));
+        let names = setup.entries.iter().map(|e| fmt::cells(name(setup, e)));
         let heres = setup.entries.iter().map(|e| here_cells(setup, cx, e));
+        let updates = (setup.shelf == Shelf::Machine).then(|| updates::wants(cx));
+        let updates = updates.into_iter().flatten();
+        let names = names.chain(updates.clone().map(|(name, _)| name));
+        let heres = heres.chain(updates.map(|(_, words)| words));
         let marks = setup
             .choices
             .iter()
@@ -117,6 +121,14 @@ impl Widths {
         columns.extend(mark.map(|mark| Column::left("Recommended", mark)));
         columns.push(Column::rest("In force, from"));
         columns
+    }
+}
+
+/// A setting's name on this page.
+fn name<'a>(setup: &Setup, entry: &'a Entry) -> &'a str {
+    match updates::is_daily(setup.shelf, entry) {
+        true => updates::DAILY,
+        false => parts::name(entry),
     }
 }
 
@@ -210,6 +222,7 @@ pub(super) fn cells(
         Place::Remote => vec![Line::from(t.span(Role::Dim, super::REMOTE))],
         Place::Quiet => vec![Line::from(t.span(Role::Dim, super::QUIET))],
         Place::Source(at) => files::cells(setup, cx, at, widths),
+        Place::Look | Place::Install => updates::cells(cx, place, widths),
     }
 }
 
@@ -274,8 +287,13 @@ fn entry_cells(setup: &Setup, cx: &Cx<'_>, entry: &Entry, widths: &[u16]) -> Vec
     let (value, set) = here(setup, cx, entry);
     // What nobody changed steps back, so the changes stand out.
     let role = if set { Role::Text } else { Role::Dim };
-    let name = Line::from(t.span(role, parts::name(entry).to_owned()));
-    let value = Line::from(t.span(role, value));
+    let (name, value) = match updates::is_daily(setup.shelf, entry) {
+        true => (Line::raw(updates::DAILY), updates::switch(cx, entry)),
+        false => (
+            Line::from(t.span(role, parts::name(entry).to_owned())),
+            Line::from(t.span(role, value)),
+        ),
+    };
     if widths.len() < 3 {
         return vec![name, value];
     }

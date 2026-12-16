@@ -260,6 +260,62 @@ is fixed.",
     next: Some("fastgate uninstall --dry-run"),
 };
 
+pub const UPDATE_NO_RELEASE: Code = Code {
+    id: "FG1027",
+    exit: ExitClass::CouldNotRun,
+    title: "there is no such release for this system",
+    explain: "`fastgate update` found no release of the version asked for, or none with a file for \
+this system. Releases are built for Linux with glibc, macOS and Windows, each on x86_64 and arm64. \
+A release can lack a system whose build failed. Without a version, the newest release that has a \
+file is taken; `fastgate update 0.3.2` asks for one release. The installed program is as it was.",
+    next: Some("fastgate update --check"),
+};
+
+pub const UPDATE_UNREADABLE: Code = Code {
+    id: "FG1028",
+    exit: ExitClass::CouldNotRun,
+    title: "the releases could not be read",
+    explain: "`curl`, which fetches fastgate's releases from GitHub, or from the place \
+`FASTGATE_RELEASES` names, could not start or gave an error; the cause has its words. Check the \
+network and any proxy, then try again. GitHub limits how often an address may ask for its list of \
+releases; with `GITHUB_TOKEN` set it allows more. The installed program is as it was.",
+    next: Some("fastgate update --check"),
+};
+
+pub const UPDATE_MISMATCH: Code = Code {
+    id: "FG1029",
+    exit: ExitClass::CouldNotRun,
+    title: "the download is not the program the release names",
+    explain: "The file's SHA-256 is not the one in the release's SHA256SUMS, it did not unpack, or \
+the program in it does not start here or says another version. It was deleted, and the installed \
+program is as it was. A broken download passes when it is tried again; one that keeps failing may \
+be a file somebody changed, so do not install it by hand.",
+    next: Some("fastgate update"),
+};
+
+pub const UPDATE_RUN_ACTIVE: Code = Code {
+    id: "FG1030",
+    exit: ExitClass::CouldNotRun,
+    title: "a fastgate run is active, so it was not updated",
+    explain: "A run holds or waits for a share of this machine, or the queue holds an entry whose \
+state cannot be read, which may be a run. A run starts fastgate again for its parts, and two \
+versions in one run could disagree, so nothing was replaced. Wait for the runs that `fastgate \
+queue` shows to end, then update again.",
+    next: Some("fastgate queue"),
+};
+
+pub const UPDATE_NOT_PLACED: Code = Code {
+    id: "FG1031",
+    exit: ExitClass::CouldNotRun,
+    title: "the installed program could not be replaced",
+    explain: "fastgate updates the program where it is installed. Its folder could not be written \
+to, another update is at work there, or this is a development build, which belongs to its \
+checkout. The cause says which. A program that a package manager or an administrator installed is \
+updated the same way it was installed. To use a release in place of a development build, install \
+one with `install.sh`. The installed program is as it was.",
+    next: Some("fastgate update --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &USAGE,
     &UNKNOWN_COMMAND,
@@ -284,6 +340,11 @@ pub const ALL: &[&Code] = &[
     &UNINSTALL_NOT_CONFIRMED,
     &UNINSTALL_RUN_ACTIVE,
     &UNINSTALL_INCOMPLETE,
+    &UPDATE_NO_RELEASE,
+    &UPDATE_UNREADABLE,
+    &UPDATE_MISMATCH,
+    &UPDATE_RUN_ACTIVE,
+    &UPDATE_NOT_PLACED,
     &PANIC,
     &INTERNAL,
 ];

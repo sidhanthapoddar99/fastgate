@@ -14,4 +14,5 @@ mod scratch;
 mod setup;
 mod suggested;
 mod templates;
+mod update;
 mod worktree_history;

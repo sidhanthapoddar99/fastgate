@@ -13,6 +13,7 @@ members = [
   "crates/engine/exec",
   "crates/engine/link",
   "crates/services/db",
+  "crates/services/update",
   "crates/checks/lint",
   "crates/engine/run",
   "crates/lang/rust",
@@ -63,6 +64,7 @@ fastgate-diag = { path = "crates/shared/diag" }
 fastgate-exec = { path = "crates/engine/exec" }
 fastgate-link = { path = "crates/engine/link" }
 fastgate-store = { path = "crates/data/store" }
+fastgate-update = { path = "crates/services/update" }
 fastgate-workspace = { path = "crates/project/workspace", default-features = false }
 fastgate-lint = { path = "crates/checks/lint" }
 fastgate-lang-rust = { path = "crates/lang/rust" }

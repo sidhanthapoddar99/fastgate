@@ -1,10 +1,12 @@
 //! The threads beside the screen's own: keys, documents, and small jobs.
 
 use super::{Ask, Links, Mail, Msg, Slot, Work, to_second};
+use crate::updates::{Errand, UpgradeMove};
 use crate::{Actions, Source};
 use fastgate_base::sync::lock;
 use fastgate_status::Status;
 use ratatui::crossterm::event::{Event, KeyEventKind, MouseButton, MouseEventKind, read};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
@@ -104,6 +106,23 @@ pub(super) fn documents(mut source: impl Source, out: &Outbox, asks: &Receiver<A
         if refresh {
             source.refresh();
         }
+    }
+}
+
+impl Links {
+    /// A look and an install may go over a slow network, so each has a thread of its own, and
+    /// settings are saved meanwhile.
+    pub(super) fn run_errand(&mut self, errand: Errand) -> std::io::Result<()> {
+        self.installing |= errand == Errand::Install;
+        let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
+        thread("fastgate-tui-updates", move || {
+            let answer = match errand {
+                Errand::Read => UpgradeMove::Told(actions.updates()),
+                Errand::Look => UpgradeMove::Looked(actions.check_updates()),
+                Errand::Install => UpgradeMove::Installed(actions.install_update()),
+            };
+            drop(mail.send(Mail::Said(Msg::Updates(answer))));
+        })
     }
 }
 

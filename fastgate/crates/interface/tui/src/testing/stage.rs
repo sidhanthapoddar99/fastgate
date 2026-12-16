@@ -29,6 +29,8 @@ pub(crate) struct Stage {
     setup: Vec<crate::setup::Choice>,
     /// Every setting as the program would read it, with every change saved so far.
     pub(crate) settings: crate::catalogue::Catalogue,
+    /// What the program answers about a newer fastgate.
+    pub(crate) updates: super::Answers,
 }
 
 impl Stage {
@@ -60,6 +62,7 @@ impl Stage {
             kept: Vec::new(),
             setup: super::choices::all(),
             settings: super::catalogue::story(),
+            updates: super::Answers::default(),
         };
         stage.wait(0);
         // The view starts in the menu. Most tests are about a page, so the stage goes into it; a
@@ -173,6 +176,11 @@ impl Stage {
                         key: key.clone(),
                         saved,
                     });
+                }
+                Effect::Updates(errand) => {
+                    if let Some(answer) = self.updates.to(*errand) {
+                        self.send(Msg::Updates(answer));
+                    }
                 }
                 Effect::ReadConfigFile(path) => {
                     let read = super::catalogue::text(path);

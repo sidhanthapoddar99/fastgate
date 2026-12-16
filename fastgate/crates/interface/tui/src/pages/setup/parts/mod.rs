@@ -5,6 +5,7 @@ pub(super) mod files;
 mod items;
 pub(super) mod languages;
 pub(super) mod storage;
+pub(super) mod updates;
 
 use super::{Place, Setup, Shelf, setting};
 use crate::catalogue::Entry;
@@ -284,13 +285,26 @@ impl Setup {
         for (at, entry) in self.entries.iter().enumerate() {
             put(&entry.key, &entry.group, Place::Entry(at));
         }
-        for (.., places) in boxes.iter_mut().filter(|b| b.0 == Part::Languages) {
-            places.sort_by_key(|place| match place {
-                Place::Entry(at) => languages::rank(&self.entries[*at].key),
-                _ => (0, 0),
-            });
+        if self.shelf == Shelf::Machine {
+            put("general", "", Place::Look);
+            put("general", "", Place::Install);
         }
+        self.under_headings(&mut boxes);
         boxes
+    }
+
+    /// Brings the rows of each heading together, in the headings' order.
+    fn under_headings(&self, boxes: &mut [Settings]) {
+        for (part, _, places) in boxes {
+            match part {
+                Part::General => places.sort_by_key(|place| updates::rank(self, *place)),
+                Part::Languages => places.sort_by_key(|place| match place {
+                    Place::Entry(at) => languages::rank(&self.entries[*at].key),
+                    _ => (0, 0),
+                }),
+                _ => {}
+            }
+        }
     }
 
     /// The abilities, with those that are on folded into one row where a small screen would

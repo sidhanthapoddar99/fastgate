@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate update --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "update": {
+          "type": "object",
+          "required": [
+            "result",
+            "have",
+            "newest",
+            "installed",
+            "program",
+            "passed_over"
+          ],
+          "properties": {
+            "result": {
+              "enum": [
+                "current",
+                "available",
+                "installed"
+              ],
+              "description": "current: nothing to install. available: --check found a release to install. installed: the release is in the program's place."
+            },
+            "have": {
+              "type": "string",
+              "description": "The version that ran this command."
+            },
+            "newest": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The newest release with a file for this system; null when the command named a version."
+            },
+            "installed": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The version put in place; null when nothing changed."
+            },
+            "program": {
+              "type": "string",
+              "description": "The program an update replaces."
+            },
+            "passed_over": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "A newer release that has no file for this system."
+            }
+          }
+        }
+      }
+    }
+  ]
+}

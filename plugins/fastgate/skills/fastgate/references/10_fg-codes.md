@@ -13,6 +13,11 @@ A code that is not here has its whole fix in `fastgate explain`.
 
 | Code | Exit | When you see it | Do this |
 |---|---|---|---|
+| FG1027 | 3 | `fastgate update` found no such release for this system | Without a version it takes the newest release that has a file for this system. To ask for one release, name it: `fastgate update 0.3.2` |
+| FG1028 | 3 | the releases could not be read | The cause has `curl`'s words. Check the network and the proxy. When GitHub answers 403 or 429, wait, or ask the user for a `GITHUB_TOKEN` |
+| FG1029 | 3 | the download is not the program the release names | Run `fastgate update` once more. If it fails again, tell the user, and do not install the file by hand |
+| FG1030 | 3 | a run is active, so fastgate was not updated | Wait until `fastgate queue` shows no run, then update again. Never end another session's run for it |
+| FG1031 | 3 | the installed program could not be replaced | The cause says which: its folder cannot be written to, so ask the user; another update is running, so wait for it; or it is a development build, which `install.sh` replaces with a release. `fastgate update --help` has the command's forms |
 | FG2043 | 2 | no project file | Use `--dir` to start in the right project or run `fastgate init` at its root. Machine commands work outside a project |
 | FG2047 | 2 | invalid boundaries | Check each target’s `boundary`, the boundary names and `uses` links. See `02_config.md` § Boundaries, filters and warnings |
 | FG2053 | 2 | a boundary's settings file and fastgate.toml disagree | Keep each list or setting in one place. A list in the file needs `paths = "fastgate.file"` (or `ignore`, `include`) in `[boundary.<name>]`; a setting needs `<key> = "fastgate.settings"`. Remove a folder or file under `.fastgate/boundaries/` that names no boundary. See `02_config.md` § Long lists in a settings file |

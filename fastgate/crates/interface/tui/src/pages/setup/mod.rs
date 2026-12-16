@@ -16,7 +16,7 @@ use crate::pages::{Copied, Detail, Enter, Fixed, PageModel, Room, Section, Tile}
 use crate::setup::Choice;
 use ability::Ability;
 use fastgate_status::Switch;
-use parts::{Boxed, files, languages, storage};
+use parts::{Boxed, files, languages, storage, updates};
 use ratatui::text::Line;
 
 /// Says everything about the settings, also why they do not load.
@@ -84,6 +84,10 @@ enum Place {
     Quiet,
     /// One of the page's other config files, by its place among them.
     Source(usize),
+    /// A look for a newer fastgate. Enter starts it.
+    Look,
+    /// The install of a newer fastgate. Enter starts it.
+    Install,
 }
 
 /// Why the page has no settings to list.
@@ -237,7 +241,11 @@ impl PageModel for Setup {
 
     fn heading(&self, at: usize) -> Option<&'static str> {
         match self.place(at)? {
+            Place::Entry(at) if updates::is_daily(self.shelf, &self.entries[at]) => {
+                Some(updates::HEADING)
+            }
             Place::Entry(at) => languages::heading(&self.entries[at].key),
+            Place::Look | Place::Install => Some(updates::HEADING),
             _ => None,
         }
     }
@@ -268,18 +276,24 @@ impl PageModel for Setup {
             Some(Place::Command(at)) => note(storage::COMMANDS[at].0, storage::COMMANDS[at].1),
             Some(Place::Remote) => note("Remote", REMOTE),
             Some(Place::Quiet) => note("Experimental", QUIET),
-            // A setting's and a file's own pop-up draw them, so the words live in one place.
-            Some(Place::Entry(_) | Place::Source(_)) | None => Detail::default(),
+            // A setting's and a file's own pop-up draw them, so the words live in one place. The
+            // rows of an update open nothing.
+            Some(Place::Entry(_) | Place::Source(_) | Place::Look | Place::Install) | None => {
+                Detail::default()
+            }
         }
     }
 
-    /// The theme's own row changes it, a choice opens its options and a command is copied.
+    /// The theme's own row changes it, a choice opens its options, a command is copied, and the
+    /// rows of an update look and install.
     /// Every other row opens its own pop-up, because the list has no detail beside it.
     fn enter(&self, _: &Cx<'_>, at: Option<usize>) -> Enter {
         match at.and_then(|at| self.place(at)) {
             Some(Place::Theme) => Enter::NextTheme,
             Some(Place::Choice(at)) => Enter::Choose(self.choices[at].key.clone()),
             Some(Place::Command(_)) => Enter::Copy,
+            Some(Place::Look) => Enter::CheckUpdates,
+            Some(Place::Install) => Enter::InstallUpdate,
             Some(_) => Enter::Setting,
             None => Enter::Nothing,
         }
@@ -301,6 +315,8 @@ impl PageModel for Setup {
             Some(Place::Entry(at)) => explain(&self.entries[at].key),
             Some(Place::Fact(_)) => storage::COMMANDS[0].0.into(),
             Some(Place::Command(at)) => storage::COMMANDS[at].0.into(),
+            Some(Place::Look) => updates::LOOKS.0.into(),
+            Some(Place::Install) => updates::INSTALLS.0.into(),
             Some(Place::Source(at)) => self.sources[at].file.clone(),
             Some(Place::Remote | Place::Quiet) => return nothing("There is nothing to copy."),
             Some(Place::Said | Place::Problem(_)) | None => SHOW.into(),
@@ -324,6 +340,7 @@ impl PageModel for Setup {
                     ("What it does".into(), does.into()),
                 ]
             }
+            Some(place @ (Place::Look | Place::Install)) => updates::explain(cx, place),
             _ => Vec::new(),
         }
     }

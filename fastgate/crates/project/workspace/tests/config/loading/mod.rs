@@ -6,6 +6,7 @@ mod join_rule;
 mod layout;
 mod layout_round2;
 mod load;
+mod machine_keys;
 mod one_pass;
 mod other_languages;
 mod path_independence;
