@@ -6,6 +6,11 @@ use std::time::SystemTime;
 
 const TAG_TEXT: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
 const HOUR: u64 = 60 * 60;
+/// fastgate's default: two days, the eight newest of a crate stay.
+const RULE: Rule = Rule {
+    after_days: 2,
+    keep: 8,
+};
 
 /// A checkout whose build folder holds versions of any age.
 struct Fixture {
@@ -65,7 +70,7 @@ impl Fixture {
     }
 
     fn clean(&self) -> Cleaned {
-        self.folder().clean(None)
+        self.folder().clean(None, RULE)
     }
 
     /// The numbers of the versions of `krate` that are there.
@@ -97,7 +102,7 @@ fn only_versions_that_no_build_wrote_for_two_days_go_and_the_newest_of_each_crat
     fixture.versions("debug", "few", 8, 24 * 30);
     // Another system counts for itself.
     fixture.versions(other, "many", 9, 24);
-    let size = fixture.folder().size();
+    let size = fixture.folder().size(RULE);
     assert_eq!((size.versions, size.old_versions), (49, 5), "{size:?}");
     assert_eq!((size.bytes, size.old_bytes), (49_000, 5_000));
     let cleaned = fixture.clean();
@@ -107,8 +112,27 @@ fn only_versions_that_no_build_wrote_for_two_days_go_and_the_newest_of_each_crat
     assert_eq!(fixture.there("debug", "fresh").len(), 20);
     assert_eq!(fixture.there("debug", "few").len(), 8);
     assert_eq!(fixture.there(other, "many"), (0..8).collect());
-    let size = fixture.folder().size();
+    let size = fixture.folder().size(RULE);
     assert_eq!((size.versions, size.old_versions), (44, 0), "{size:?}");
+}
+
+#[test]
+fn the_rule_sets_the_age_and_how_many_of_a_crate_stay() {
+    let fixture = Fixture::new();
+    // A day apart, so twelve days.
+    fixture.versions("debug", "many", 12, 24);
+    let old = |after_days, keep| {
+        fixture
+            .folder()
+            .size(Rule { after_days, keep })
+            .old_versions
+    };
+    assert_eq!(old(2, 8), 4);
+    assert_eq!(old(2, 2), 10, "only the age keeps today's and yesterday's");
+    assert_eq!(old(5, 2), 7, "five days keeps the five newest");
+    assert_eq!(old(1, 1), 11);
+    assert_eq!(old(30, 1), 0);
+    assert_eq!(old(1, 32), 0);
 }
 
 #[test]
@@ -175,7 +199,7 @@ fn a_folder_that_does_not_look_like_cargos_is_left_alone() {
         fixture.versions("debug", "app", 12, 24);
         change(&fixture);
         assert_eq!(fixture.clean().versions, 0, "{number}");
-        assert_eq!(fixture.folder().size().old_versions, 0, "{number}");
+        assert_eq!(fixture.folder().size(RULE).old_versions, 0, "{number}");
         assert_eq!(fixture.there("debug", "app").len(), 12, "{number}");
     }
 }
@@ -245,9 +269,9 @@ fn a_cleanup_that_runs_out_of_time_leaves_whole_versions_only_and_the_next_one_e
         "target/.fastgate-old-builds/1-0/gone-0000000000001/s-a/x",
         "12",
     );
-    let size = fixture.folder().size();
+    let size = fixture.folder().size(RULE);
     assert_eq!((size.old_versions, size.old_bytes), (5, 4_002));
-    let late = fixture.folder().clean(Some(Instant::now()));
+    let late = fixture.folder().clean(Some(Instant::now()), RULE);
     assert!(late.unfinished && late.versions == 0, "{late:?}");
     assert!(fixture.folder().due());
     assert_eq!(fixture.there("debug", "app").len(), 12);
@@ -307,7 +331,7 @@ fn assert_first_version(fixture: &Fixture) {
         "{folders:?}, {first:?}, {:?}",
         listing()
     );
-    let made = folders[0].size();
+    let made = folders[0].size(RULE);
     assert_eq!(
         (made.versions, made.old_versions),
         (1, 0),

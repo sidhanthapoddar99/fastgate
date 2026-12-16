@@ -145,6 +145,9 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
         reserve(node, &sink, &mut faults);
     }
     check_table::<RetentionSection>(tree, "retention", &sink);
+    if let Some(node) = tree.at(&["retention"]) {
+        retention(node, &mut faults);
+    }
     if let Some(node) = tree.at(&["db"]) {
         check_fields::<crate::config::keys::database::DbSection>(node, "db", &sink);
         faults.extend(super::database::db_section_faults(node));
@@ -175,6 +178,30 @@ fn amounts(node: &Node, section: &str, forms: &[(&str, Unit)], faults: &mut Vec<
         {
             let key = join_key(section, name);
             faults.extend(amount::fault(text, *unit, &value.source, &key));
+        }
+    }
+}
+
+/// `[retention]`: the old Rust builds cleanup's numbers are in their ranges. A value of the wrong
+/// type was reported already.
+fn retention(node: &Node, faults: &mut Vec<Diagnostic>) {
+    use crate::config::keys::global::{OLD_BUILDS_AFTER_DAYS, OLD_BUILDS_KEEP};
+    for (name, range) in [
+        ("old-builds-after-days", OLD_BUILDS_AFTER_DAYS),
+        ("old-builds-keep", OLD_BUILDS_KEEP),
+    ] {
+        if let Some(value) = node.at(&[name])
+            && let Value::Integer(n) = value.value
+            && !u32::try_from(n).is_ok_and(|n| range.contains(&n))
+        {
+            let (low, high) = (range.start(), range.end());
+            faults.push(value.source.place(
+                Diagnostic::error(
+                    &codes::config::BAD_VALUE,
+                    format!("{n} is out of range; use {low} to {high}"),
+                ),
+                &join_key("retention", name),
+            ));
         }
     }
 }

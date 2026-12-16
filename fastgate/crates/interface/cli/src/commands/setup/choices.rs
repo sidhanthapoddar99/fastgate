@@ -89,7 +89,8 @@ pub(super) fn defs(machine: Machine) -> Vec<Def> {
         each::passes(),
     ];
     if machine.cleans_builds {
-        defs.push(each::old_builds());
+        defs.push(each::old_builds_after());
+        defs.push(each::old_builds_keep());
     }
     if let Some(gib) = machine.ram_gib {
         defs.push(each::ram(gib, &machine));

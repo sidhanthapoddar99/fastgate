@@ -114,7 +114,8 @@
       "default": {
         "max-pass-bytes": 536870912,
         "max-trace-bytes": 67108864,
-        "clean-old-builds": true
+        "old-builds-after-days": 2,
+        "old-builds-keep": 8
       }
     },
     "db": {
@@ -792,10 +793,21 @@
           "description": "Bytes of old history and check memos to keep per project. Zero drops all history.",
           "default": 67108864
         },
-        "clean-old-builds": {
-          "type": "boolean",
-          "description": "After a run that built Rust, at most once a day, remove the old versions that the compiler\nkeeps for incremental builds in the checkout's target folder and in the project's build\nlanes: those that no build wrote for two days, never the newest eight of a crate. Linux\nonly.",
-          "default": true
+        "old-builds-after-days": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "After a run that built Rust, at most once a day, remove the old versions that the compiler\nkeeps for incremental builds in the checkout's target folder and in the project's build\nlanes: those that no build wrote for this many days. Zero turns the cleanup off. Linux\nonly.",
+          "maximum": 30,
+          "default": 2
+        },
+        "old-builds-keep": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "How many versions of each crate the cleanup always keeps, whatever their age.",
+          "maximum": 32,
+          "default": 8
         }
       },
       "description": "`[retention]`: retention in the fastgate home. Sizes are in bytes."

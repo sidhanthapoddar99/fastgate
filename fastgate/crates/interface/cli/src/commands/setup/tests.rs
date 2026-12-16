@@ -50,7 +50,8 @@ fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme()
             "reserve.cpu",
             "general.show-insights",
             "retention.max-pass-bytes",
-            "retention.clean-old-builds",
+            "retention.old-builds-after-days",
+            "retention.old-builds-keep",
             "ram.budget"
         ]
     );
@@ -71,8 +72,14 @@ fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme()
         ))
     );
     assert_eq!(
-        recommended("retention.clean-old-builds"),
-        Some(Setting::Flag(defaults.retention.clean_old_builds))
+        recommended("retention.old-builds-after-days"),
+        Some(Setting::Number(
+            defaults.retention.old_builds_after_days.into()
+        ))
+    );
+    assert_eq!(
+        recommended("retention.old-builds-keep"),
+        Some(Setting::Number(defaults.retention.old_builds_keep.into()))
     );
     assert_eq!(recommended("ram.budget"), None, "off: builds stay on disk");
     assert!(defs.iter().all(|d| !d.helps.is_empty()));
@@ -94,7 +101,7 @@ fn a_system_without_the_feature_is_not_offered_it() {
     assert!(
         !keys
             .iter()
-            .any(|k| k == "ram.budget" || k == "retention.clean-old-builds")
+            .any(|k| k == "ram.budget" || k.starts_with("retention.old-builds"))
     );
     assert_eq!(
         ram_gib(7 << 30),
@@ -345,4 +352,29 @@ fn passes_off_writes_reuse_false_turning_them_on_removes_it_and_a_reuse_set_by_h
     assert_eq!(form.choices[passes].picked_label(), "512 MiB");
     let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
     assert!(changes(&defs, &picked, &set).is_empty(), "\"whole\" stays");
+}
+
+#[test]
+fn an_old_cleanup_switch_reads_as_off_and_a_new_pick_replaces_it() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    std::fs::create_dir_all(&located.path).expect("home");
+    let global = located.path.join("fastgate.toml");
+    std::fs::write(&global, "[retention]\nclean-old-builds = false\n").expect("seed");
+    let (defs, now, form, set) = read(&located, EVERYTHING);
+    let after = at(&form, "retention.old-builds-after-days");
+    assert_eq!(form.choices[after].picked_label(), "off");
+    let mut picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+    assert!(changes(&defs, &picked, &set).is_empty(), "off stays off");
+    picked[after] = form.choices[after].recommended;
+    let made = changes(&defs, &picked, &set);
+    assert_eq!(
+        plan(&made),
+        ["fastgate.toml: retention.old-builds-after-days = 2"]
+    );
+    write(&located, &now, &made).expect("write");
+    assert_eq!(
+        std::fs::read_to_string(&global).expect("read"),
+        "[retention]\nold-builds-after-days = 2\n"
+    );
 }

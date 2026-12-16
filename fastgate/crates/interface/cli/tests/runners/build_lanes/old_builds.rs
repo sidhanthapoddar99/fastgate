@@ -98,7 +98,7 @@ fn switched_off_old_builds_go_only_with_a_prune() {
     let root = lab.first();
     let config = lab.home().join("fastgate.toml");
     let before = fs::read_to_string(&config).unwrap_or_default();
-    let off = "\n[retention]\nclean-old-builds = false\n";
+    let off = "\n[retention]\nold-builds-after-days = 0\n";
     fs::write(&config, before + off).expect("the global config");
     assert_eq!(lab.run(root).exit, 0);
     let row = |doc: &Value| doc["incremental_builds"][0].clone();

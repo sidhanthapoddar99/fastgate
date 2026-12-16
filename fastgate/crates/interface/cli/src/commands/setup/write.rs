@@ -10,7 +10,7 @@ use fastgate_base::fs::atomic;
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::config as code};
 use fastgate_store::{Home, Located};
-use fastgate_workspace::config::edit::{self, Edit, Setting};
+use fastgate_workspace::config::edit::{self, Edit, Key, Setting};
 use fastgate_workspace::config::global::GLOBAL_FILE;
 use fastgate_workspace::config::load_global;
 use std::path::{Path, PathBuf};
@@ -46,13 +46,47 @@ impl Now {
         Ok(Self { theme, global })
     }
 
-    /// The value the files give `spot`, or `None` when they set none.
+    /// The value the files give `spot`, or `None` when they set none. An older key that the
+    /// file still holds in its place speaks for it, as fastgate reads it.
     pub(super) fn value(&self, spot: Spot) -> Result<Option<Setting>, String> {
-        match spot {
-            Spot::View => Ok(self.theme.clone().map(Setting::Text)),
-            Spot::Global(key) => edit::value(&self.global, key),
+        let key = match spot {
+            Spot::View => return Ok(self.theme.clone().map(Setting::Text)),
+            Spot::Global(key) => key,
+        };
+        if let Some(value) = edit::value(&self.global, key)? {
+            return Ok(Some(value));
         }
+        let Some(older) = OLDER.iter().find(|o| o.new == key) else {
+            return Ok(None);
+        };
+        Ok(edit::value(&self.global, older.old)?.and_then(older.reads))
     }
+}
+
+/// A key setup offers that an older key said another way. Setup reads the older key while the
+/// new one is unset, and removes it when it writes the new one, so a file never says it twice.
+struct Older {
+    new: Key<'static>,
+    old: Key<'static>,
+    /// The older key's value as the new key says it, or `None` when it says the default.
+    reads: fn(Setting) -> Option<Setting>,
+}
+
+const OLDER: &[Older] = &[Older {
+    new: Key {
+        table: "retention",
+        name: "old-builds-after-days",
+    },
+    old: Key {
+        table: "retention",
+        name: "clean-old-builds",
+    },
+    reads: cleanup_switch,
+}];
+
+/// `clean-old-builds = false` is `old-builds-after-days = 0`; `true` is the default.
+fn cleanup_switch(old: Setting) -> Option<Setting> {
+    (old == Setting::Flag(false)).then_some(Setting::Number(0))
 }
 
 /// One setting to write: `to` is `None` to remove it, so fastgate's default holds again.
@@ -146,16 +180,21 @@ pub(super) fn write(
     }
     let home = Home::open(located)?;
     let mut files = Vec::new();
-    let edits: Vec<Edit<'_>> = changes
-        .iter()
-        .filter_map(|c| match c.spot {
-            Spot::Global(key) => Some(Edit {
-                key,
-                to: c.to.clone(),
-            }),
-            Spot::View => None,
-        })
-        .collect();
+    let mut edits: Vec<Edit<'_>> = Vec::new();
+    for change in changes {
+        let Spot::Global(key) = change.spot else {
+            continue;
+        };
+        edits.push(Edit {
+            key,
+            to: change.to.clone(),
+        });
+        let older = OLDER.iter().filter(|o| o.new == key);
+        edits.extend(older.map(|o| Edit {
+            key: o.old,
+            to: None,
+        }));
+    }
     if !edits.is_empty() {
         let path = home.root().join(GLOBAL_FILE);
         let text = edit::edited(&now.global, &edits).map_err(|why| unusable(&path, &why))?;
