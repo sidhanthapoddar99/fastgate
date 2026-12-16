@@ -7,7 +7,7 @@ use crate::changes::walk;
 use crate::sharing::link::elf;
 use crate::sharing::store::{clock, index::Index};
 use fastgate_reuse::program::{self, Facts, Hash};
-use fastgate_reuse::table::{Language, Section, Table};
+use fastgate_reuse::table::{Language, Table};
 use fastgate_run::CaseId;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +25,8 @@ const CMAKE_FILES: [&str; 9] = [
     "compile_commands.json",
     "install_manifest.txt",
 ];
+/// How much of a program is read for its headers first.
+const HEAD: u64 = 16 << 10;
 /// The folders whose files are CMake's own or Git's: objects, CTest's logs and the history.
 const CMAKE_FOLDERS: [&str; 3] = ["CMakeFiles", "Testing", ".git"];
 
@@ -50,8 +52,7 @@ pub(super) fn gather(place: &Place<'_>, dir: &Path, ids: &[CaseId]) -> Option<Ga
     let gathered = Gathering {
         place,
         places,
-        section,
-        checkout: &checkout,
+        reads: program::Reads::new(section, root, (&checkout.files, &checkout.links), &hash),
         hash: &hash,
         folders: RefCell::new(BTreeMap::new()),
         listed: RefCell::new(BTreeMap::new()),
@@ -154,8 +155,8 @@ impl Checkout {
 struct Gathering<'a> {
     place: &'a Place<'a>,
     places: Places,
-    section: &'a Section,
-    checkout: &'a Checkout,
+    /// What each program reads in the checkout, as the reads table promises it.
+    reads: program::Reads<'a>,
     hash: program::Hasher<'a>,
     /// The digest of each working folder, which every test in it shares.
     folders: RefCell<BTreeMap<PathBuf, Result<Hash, String>>>,
@@ -185,16 +186,13 @@ impl Gathering<'_> {
                     .all(|word| word.contains('=') && !word.starts_with('-'))
             })
             .ok_or("CTest changes its variables in a way no `NAME=value` word says")?;
-        let bytes =
-            std::fs::read(program).map_err(|why| format!("its program cannot be read: {why}"))?;
         let interpreter =
-            elf::interpreter(&bytes)?.ok_or("its program is not one the system's loader starts")?;
+            interpreter(program)?.ok_or("its program is not one the system's loader starts")?;
         let name = program
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or("its program's name is no text")?;
-        let files = (&self.checkout.files[..], &self.checkout.links[..]);
-        let reads = program::checkout(self.section, name, self.place.ctx.root, files, self.hash);
+        let reads = self.reads.of(name);
         let reads = reads.ok_or("no entry of the reads table vouches for it")??;
         let folder = tests.folder(id).ok_or("CTest names no folder it runs in")?;
         let required = tests.required(id);
@@ -277,6 +275,21 @@ impl Gathering<'_> {
         }
         Ok(libraries)
     }
+}
+
+/// The loader the program at `path` names, as [`elf::interpreter`] reads it. An ELF file's headers
+/// and its loader's name lie near its start, so its first bytes are read; the whole file only when
+/// they lie past them, where any reading of the first bytes fails.
+pub(super) fn interpreter(path: &Path) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let cannot = |why: std::io::Error| format!("its program cannot be read: {why}");
+    let mut head = Vec::new();
+    let file = std::fs::File::open(path).map_err(cannot)?;
+    file.take(HEAD).read_to_end(&mut head).map_err(cannot)?;
+    if let Ok(found) = elf::interpreter(&head) {
+        return Ok(found);
+    }
+    elf::interpreter(&std::fs::read(path).map_err(cannot)?)
 }
 
 /// Whether a path, relative with `/`, is CMake's or Git's own.

@@ -210,3 +210,31 @@ fn a_changed_key_names_its_parts_and_the_files_of_its_folder() {
         ]
     );
 }
+
+#[test]
+fn a_program_s_loader_is_read_from_its_first_bytes_and_else_from_the_whole_file() {
+    use super::facts::interpreter;
+    use crate::sharing::link::elf;
+    let own = std::env::current_exe().expect("this test's program");
+    let whole = elf::interpreter(&std::fs::read(&own).expect("its bytes"));
+    assert_eq!(interpreter(&own), whole);
+    assert!(matches!(whole, Ok(Some(_))), "{whole:?}");
+    // An ELF file whose one header, and the loader it names, lie a mebibyte in.
+    let far: usize = 1 << 20;
+    let mut bytes = vec![0u8; far + 120];
+    bytes[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    bytes[32..40].copy_from_slice(&(far as u64).to_le_bytes());
+    bytes[54..56].copy_from_slice(&56u16.to_le_bytes());
+    bytes[56..58].copy_from_slice(&1u16.to_le_bytes());
+    bytes[far..far + 4].copy_from_slice(&3u32.to_le_bytes());
+    bytes[far + 8..far + 16].copy_from_slice(&(far as u64 + 64).to_le_bytes());
+    bytes[far + 64..far + 80].copy_from_slice(b"/lib/ld-far.so\0\0");
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("far");
+    std::fs::write(&path, &bytes).expect("a program");
+    assert_eq!(interpreter(&path), Ok(Some("/lib/ld-far.so".to_owned())));
+    std::fs::write(&path, "#!/bin/sh\n").expect("a script");
+    assert_eq!(interpreter(&path), Ok(None));
+    let gone = interpreter(&dir.path().join("gone")).expect_err("no program");
+    assert!(gone.starts_with("its program cannot be read"), "{gone}");
+}
