@@ -69,7 +69,7 @@ fn selected(sample: &Sample, args: &[&str], want: &[&str]) -> Value {
 }
 
 #[test]
-fn missing_project_precedes_machine_or_project_work_and_names_init() {
+fn missing_project_stops_project_work_before_opening_the_home_and_names_init() {
     let sample = Sample::without_home();
     fs::remove_file(sample.dir.path().join("fastgate.toml")).unwrap();
     for args in [
