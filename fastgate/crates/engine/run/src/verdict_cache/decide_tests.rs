@@ -22,19 +22,8 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-
-fn git(root: &Path, args: &[&str]) {
-    let mut command = Command::new("git");
-    command
-        .args(args)
-        .current_dir(root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default());
-    assert!(command.status().unwrap().success());
-}
 
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
@@ -137,16 +126,27 @@ struct Checkout {
 }
 
 impl Checkout {
-    /// Each target of `names` also reads the file that `reads` gives its name.
+    /// These targets all count the same sources plus their own declared reads.
     fn new(names: Vec<String>, reads: impl Fn(&str) -> &'static str) -> Self {
+        Self::with_sources(names, reads, |_| "**/*.rs".to_owned())
+    }
+
+    /// The read and the source glob may vary independently for each target.
+    fn with_sources(
+        names: Vec<String>,
+        reads: impl Fn(&str) -> &'static str,
+        sources: impl Fn(&str) -> String,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
         fs::create_dir(&root).unwrap();
         let mut config = String::new();
         for name in &names {
             let read = reads(name);
+            let source = sources(name);
             config.push_str(&format!(
-                "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\n\
+                "[boundary.{name}-src]\npaths = ['{source}', 'Cargo.toml']\n\
+                 [target.{name}]\nboundary = '{name}-src'\nrunner = \"rust\"\npackages = [\"{name}\"]\n\
                  cache-inputs = \"declared\"\nreads = [\"{read}\"]\n\n"
             ));
             fs::write(root.join(read), "before\n").unwrap();
@@ -155,8 +155,7 @@ impl Checkout {
         }
         fs::write(root.join("fastgate.toml"), config).unwrap();
         fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
-        git(&root, &["init", "-q"]);
-        git(&root, &["add", "--", "."]);
+        super::tests::committed_checkout(&root);
         let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         Self {
             names,
@@ -363,7 +362,7 @@ fn keys_and_each_build(
     run: &mut Run<'_>,
     asked: &[(String, BTreeMap<String, String>)],
 ) -> ([Option<Bytes>; 4], EachBuild) {
-    let listing = run.moment().expect("a look at the checkout");
+    let listing = run.moment(asked).expect("a look at the checkout");
     let jobs = run.prepare_jobs(asked);
     let before = run.take(&jobs, &listing).remove(0).expect("a snapshot");
     let (job, loaded) = (&jobs[0], run.loaded);
@@ -582,7 +581,11 @@ fn a_config_change_during_the_run_stores_no_target() {
 
 #[test]
 fn parallel_decision_matches_single_thread_results_and_notes() {
-    let checkout = Checkout::new(names("t", 12), |_| "shared.txt");
+    let checkout = Checkout::with_sources(
+        names("t", 12),
+        |_| "shared.txt",
+        |name| format!("{name}/**"),
+    );
     // Prime targets 0..8; leave 8..12 unprimed (misses).
     checkout.prime(&checkout.names[..8]);
     // Edit 6 and 7 so they produce miss notes with change diffs, while 0..6 hit.

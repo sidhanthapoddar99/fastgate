@@ -315,7 +315,7 @@ fn build_script_without_rerun_lines_tracks_files_inside_nested_git_submodule() {
         "[dependencies]\nmathlib = { path = '../mathlib' }\n",
         "#[test] fn witness() { assert_eq!(mathlib::value(), 3); }\n",
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\n",
     )

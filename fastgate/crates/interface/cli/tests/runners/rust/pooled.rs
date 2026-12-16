@@ -10,7 +10,7 @@ use std::fs;
 /// Runs every case of the target on one worker, so the cases share one supervisor.
 fn one_worker(sample: &Sample) {
     let config = sample.dir.path().join("fastgate.toml");
-    fs::write(&config, format!("{TARGET}threads = 1\n")).unwrap();
+    crate::common::write_project(&config, format!("{TARGET}threads = 1\n")).unwrap();
 }
 
 /// The run's reason, for a run that could not supply a verdict.

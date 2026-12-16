@@ -13,6 +13,7 @@ pub(crate) mod folder;
 mod outcome;
 mod panic;
 mod path;
+mod project;
 pub(crate) mod render;
 mod shorthand;
 pub(crate) mod skill;
@@ -355,6 +356,15 @@ fn dispatch(
         );
         return emit::failed(json, name, &[d], 3);
     };
+    // Workers replay an admitted command and publish a private report format.
+    if run_worker.is_none()
+        && let Err(failure) = project::require(spec, sub)
+    {
+        if name == "run" && sub.get_flag("events") {
+            stream.get_or_init(|| start(sub, json));
+        }
+        return emit::result(json, &leaf_path(name, sub).join(" "), Err(failure));
+    }
     // Configuration can re-exec to remove session variables. That must happen before the
     // foreground registers a signal callback or its writer publishes the first event.
     let run_config = (name == "run").then(|| crate::commands::run::prepare(sub));

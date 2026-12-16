@@ -7,7 +7,8 @@ use fastgate_workspace::config::{Find, LayerKind, LoadOptions, Loaded, load};
 use fastgate_workspace::select::SelectionKind;
 use std::path::Path;
 
-const SUITE: &str = "[target.suite]\nrunner = \"command\"\ncommand = [\"suite\"]\n";
+const SUITE: &str =
+    "[target.suite]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"suite\"]\n";
 
 fn selection(loaded: &Loaded, target: &str) -> SelectionKind {
     loaded.config.model.targets[target].selection
@@ -93,7 +94,7 @@ fn a_selection_that_is_written_stands_and_a_target_of_the_main_file_keeps_its_ow
             ),
             (
                 ".fastgate/targets/b.toml",
-                "[target.whole]\nrunner = \"command\"\ncommand = [\"w\"]\nselection = \"default\"\n",
+                "[target.whole]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"w\"]\nselection = \"default\"\n",
             ),
         ],
         &[],
@@ -146,7 +147,7 @@ fn a_file_that_include_names_too_is_read_once() {
         &[],
     );
     let l = s.load(&[], &[]).expect("loads");
-    assert_eq!(l.config.model.rules.len(), 2, "the rule joined once");
+    assert_eq!(l.config.model.rules.len(), 3, "two rules and one boundary");
     assert_eq!(selection(&l, "suite"), SelectionKind::OptIn);
     assert_eq!(l.includes.len(), 1);
 }
@@ -162,7 +163,7 @@ fn a_local_file_is_one_persons_layer_over_the_project() {
             (".fastgate/targets/suite.toml", SUITE),
             (
                 ".fastgate/local/me.toml",
-                "[test]\nbudget = \"7s\"\n[target.suite]\nselection = \"default\"\n[target.mine]\nrunner = \"command\"\ncommand = [\"m\"]\n",
+                "[test]\nbudget = \"7s\"\n[target.suite]\nselection = \"default\"\n[target.mine]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"m\"]\n",
             ),
             (".fastgate/local/more.toml", "[test]\nfail-fast = true\n"),
             ("fastgate.local.toml", "[test]\nthreads = 3\n"),
@@ -204,7 +205,10 @@ fn the_skip_file_holds_only_the_skip_list() {
     let s = Setup::new(
         &[
             ("fastgate.toml", TARGET),
-            (".fastgate/skip.toml", "[target.x]\nrunner = \"rust\"\n"),
+            (
+                ".fastgate/skip.toml",
+                "[target.x]\nboundary='lane'\nrunner = \"rust\"\n",
+            ),
         ],
         &[],
     );
@@ -225,7 +229,10 @@ fn skips_of_every_file_join() {
         &[
             (
                 "fastgate.toml",
-                &format!("{}[target.py]\nrunner = \"pytest\"\n", skip("a a")),
+                &format!(
+                    "{}[boundary.lane]\npaths=['**']\n[target.py]\nboundary='lane'\nrunner = \"pytest\"\n",
+                    skip("a a")
+                ),
             ),
             (".fastgate/skip.toml", &skip("b b")),
             (".fastgate/targets/x.toml", &skip("c c")),

@@ -243,12 +243,35 @@ impl Driver<'_, '_> {
             .map(|(id, _)| id.clone())
             .collect();
         let runs = &self.work.loaded.config.runs;
-        let leaves = ids.iter().map(|id| {
+        // Each worker keyed its actual share. The coordinator's budget for
+        // all targets together would make a stable sibling look changed.
+        let mut by_width = BTreeMap::<u64, Vec<again::Leaf>>::new();
+        for id in &ids {
+            let Settled::Judged(packet) = &batch.results[id] else {
+                continue;
+            };
+            let width = packet.worker.document["width"].as_u64().unwrap_or_default();
             let above = id.names().1.and(runs.get(id.names().0));
             let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
-            (id.run_name().to_owned(), above)
-        });
-        let moved = self.work.moved(self.home, dir, leaves.collect());
+            by_width
+                .entry(width)
+                .or_default()
+                .push((id.run_name().to_owned(), above));
+        }
+        let mut moved = BTreeMap::new();
+        for (width, leaves) in by_width {
+            let mut env = self.lease.env();
+            if width != 0 {
+                for (name, value) in &mut env {
+                    if name == fastgate_base::env::THREADS_ENV
+                        || fastgate_base::env::TOOL_WIDTH_ENV_NAMES.contains(&name.as_str())
+                    {
+                        *value = width.to_string();
+                    }
+                }
+            }
+            moved.extend(self.work.moved(self.home, dir, leaves, &env));
+        }
         for id in ids {
             if let Some(moved) = moved.get(id.run_name()) {
                 let why = Failure(vec![again::refusal(id.run_name(), moved)]);

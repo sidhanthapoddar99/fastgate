@@ -2,13 +2,39 @@ use super::{CONFIG, fixture, gate, git, guard_off, statuses};
 use std::fs;
 
 #[test]
-fn changed_source_requires_native_coverage() {
+fn changed_source_outside_all_boundaries_triggers_no_rung() {
     if guard_off() {
         return;
     }
     let sample = fixture();
     let root = sample.dir.path();
     fs::write(root.join("outside.ts"), "export const outside = 1;\n").unwrap();
+    fs::create_dir_all(root.join("app/docs")).unwrap();
+    fs::write(
+        root.join("app/docs/example.ts"),
+        "export const example = 1;\n",
+    )
+    .unwrap();
+    git(root, &["add", "outside.ts", "app/docs/example.ts"]);
+    let report = gate(&sample, &["--changed"], 0);
+    assert_eq!(
+        statuses(&report),
+        ["no-work", "no-work", "no-work", "passed"]
+    );
+    assert!(
+        report["diagnostics"].to_string().contains("FG2046"),
+        "{report}"
+    );
+}
+
+#[test]
+fn changed_source_requires_native_coverage() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("app/uncovered.ts"), "export const outside = 1;\n").unwrap();
     let uncovered = gate(&sample, &["--changed"], 3);
     assert_eq!(
         statuses(&uncovered)[..2],
@@ -23,7 +49,7 @@ fn changed_source_requires_native_coverage() {
                         .as_array()
                         .unwrap()
                         .iter()
-                        .any(|note| note == "outside.ts")
+                        .any(|note| note == "app/uncovered.ts")
             }),
             "{rung}"
         );
@@ -37,7 +63,7 @@ fn ignored_documentation_stays_no_work() {
     }
     let sample = fixture();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!("{CONFIG}\n[[rule]]\npaths = [\"**/*.md\"]\nignore = true\n"),
     )
@@ -95,7 +121,7 @@ fn a_format_pass_cannot_supply_lint_coverage() {
     let fmt = include_str!("../../../../../checks/lint/tests/fakes/oxfmt.sh")
         .replace(">> calls.log", ">> .git/oxfmt.calls");
     fs::write(root.join("oxfmt"), fmt).unwrap();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             "{CONFIG}{}",
@@ -174,7 +200,8 @@ fn javascript_coverage_normalizes_the_checker_root() {
         ("./app", "./tsconfig.scripts.json"),
         ("app/", "./tsconfig.scripts.json"),
     ] {
-        fs::write(root.join("fastgate.toml"), javascript_config(r, file)).unwrap();
+        crate::common::write_project(root.join("fastgate.toml"), javascript_config(r, file))
+            .unwrap();
         git(root, &["add", "fastgate.toml", "app/tsconfig.scripts.json"]);
         git(root, &["commit", "-qm", "scope a JavaScript project"]);
         fs::write(
@@ -238,7 +265,7 @@ project-file = "tsconfig.opt-in.json"
             git(root, &["add", "-u", "apps/web"]);
         }
         let config = format!("{}{extra}", javascript_config("", project));
-        fs::write(root.join("fastgate.toml"), config).unwrap();
+        crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
         git(
             root,
             &[
@@ -255,7 +282,7 @@ project-file = "tsconfig.opt-in.json"
             &["commit", "-qm", "configure unrelated JavaScript projects"],
         );
         fs::write(root.join("apps/web/vite.config.js"), "export default {};\n").unwrap();
-        let doc = gate(&sample, &["--changed"], 3);
+        let doc = gate(&sample, &["--changed"], 0);
         assert_eq!(statuses(&doc)[1], "no-work");
     }
 }

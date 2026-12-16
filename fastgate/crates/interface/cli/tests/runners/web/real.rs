@@ -9,7 +9,7 @@ pub(super) fn project(runner: &str, modules: &str, files: &[(&str, &str)]) -> Sa
     let sample = Sample::new();
     sample.write(
         "fastgate.toml",
-        &format!("[target.web]\nrunner = '{runner}'\nthreads = 2\n"),
+        &crate::common::bounded(format!("[target.web]\nrunner = '{runner}'\nthreads = 2\n")),
     );
     sample.write(".gitignore", "node_modules\n.git-fixture-home/\n/logs/\n");
     sample.write("package.json", "{\"private\":true}");

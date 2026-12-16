@@ -8,7 +8,7 @@ fn fixture(source: &str, paths: &str) -> Sample {
     let root = sample.dir.path();
     write(root, "app/pkg/a.py", source);
     fs::write(root.join("app/ty"), TY).unwrap();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             r#"[target.python-types]

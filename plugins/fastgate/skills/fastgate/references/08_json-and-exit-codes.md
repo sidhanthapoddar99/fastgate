@@ -18,7 +18,7 @@ Branch on the exit code, or on `exit_code` in the document. They are always the 
 - Keep 3 apart from 0 and 1. If you map 3 to 0, you report a pass that nobody proved. If you map it to 1, you send people to fix a test that never ran.
 - Do not branch on `verdict.state`, because it is `could_not_run` for exit 2 and for exit 3.
 - Do not count `failures` to find out whether a run failed. A build that fails has exit 1 and an empty `failures` list, and its cause is in `verdict.reason`.
-- Warnings never change the exit code.
+- Warnings never change the exit code. A change outside the selected boundaries can yield `no_work` and exit 0. Check the selected count before reporting test coverage.
 
 ```sh
 fastgate run --changed main --json > "$out"; code=$?      # $out: a file outside the project
@@ -38,7 +38,7 @@ A run that ends before any test starts leaves out fields such as `failures` and 
 | `run` | `verdict`, `next_action`, `failures`, `targets`, `log` |
 | `gate` | `rungs`, each with `name`, `status`, `exit_code`, `elapsed_ms` and `details`; `rungs_without_unit`; `lease` |
 | `lint`, `typecheck` | `units`, each with `name`, `tool`, `status`, `version` and `findings` |
-| `plan` | `run_exit`: 3 when nothing changed, 0 when every changed path is ignored, null when targets would run |
+| `plan` | `run_exit`: 3 when nothing changed, 0 when paths changed but none selects a test, null when targets would run |
 | `why` | `explanation.selection`, and `explanation.cache` with `state` and `why` |
 | `--version` | `program` and `version` |
 

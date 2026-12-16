@@ -41,7 +41,7 @@ fn fixture(config: &str, script: &str) -> Sample {
     }
     fs::write(root.join("shared.txt"), "pass\n").unwrap();
     fs::write(root.join("run.sh"), script).unwrap();
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     git(
         root,
         &["add", "fastgate.toml", "run.sh", "shared.txt", "specs"],

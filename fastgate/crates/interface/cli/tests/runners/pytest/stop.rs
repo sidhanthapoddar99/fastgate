@@ -84,7 +84,7 @@ fn a_target_that_never_stops_early_runs_every_case() {
     let config = fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("a config");
     suite.write(
         "fastgate.toml",
-        &format!("[test]\nfail-fast = false\n{config}"),
+        &crate::common::bounded(format!("[test]\nfail-fast = false\n{config}")),
     );
     suite.write("tests/test_a.py", RED);
     let ran = suite.quick(&[]);
@@ -157,7 +157,7 @@ fn hidden(option: &str) -> Suite {
     let config = fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("a config");
     suite.write(
         "fastgate.toml",
-        &config.replace("threads = 3", "threads = 2"),
+        &crate::common::bounded(config.replace("threads = 3", "threads = 2")),
     );
     suite
 }

@@ -12,7 +12,7 @@ fn run(s: &Sample, script: &str) -> (Value, i32) {
         "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\nbudget = \"{JOB_BUDGET}\"\ntimeout = \"{JOB_BUDGET}\"\n",
         script.replace('\\', "\\\\").replace('"', "\\\"")
     );
-    std::fs::write(&path, text).expect("write");
+    crate::common::write_project(&path, text).expect("write");
     let out = s.run(&["run", "--config", path.to_str().expect("UTF-8"), "--json"]);
     let doc: Value = serde_json::from_slice(&out.stdout).expect("run document");
     (doc, code(&out))
@@ -152,7 +152,7 @@ fn a_command_killed_after_writing_a_passing_report_is_never_green() {
 fn a_whole_command_and_a_reported_case_of_its_name_keep_separate_histories() {
     let s = Sample::new();
     let whole = s.dir.path().join("whole.toml");
-    std::fs::write(
+    crate::common::write_project(
         &whole,
         "[target.j]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )
@@ -208,7 +208,7 @@ fn the_failures_shown_keep_to_the_line_limit_with_their_notice() {
         .collect();
     let path = s.dir.path().join("many.toml");
     let script = format!("{}; exit 1", report(&cases));
-    std::fs::write(
+    crate::common::write_project(
         &path,
         format!(
             "[target.j]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{}\"]\njunit = true\n",

@@ -78,7 +78,7 @@ fn rustc_wrapper_changing_compiler_behind_same_script_is_caught_and_converges() 
         ),
     ];
     write_workspace(root, &crates);
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\nenv = {{ RUSTC = '{}' }}\n",
@@ -183,7 +183,7 @@ fn rustc_wrapper_swapping_during_build_and_back_leaves_no_stale_pass() {
             mode_file.to_str().unwrap()
         ),
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\nenv = {{ RUSTC = '{}' }}\n",

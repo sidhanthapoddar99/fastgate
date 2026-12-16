@@ -47,7 +47,7 @@ fn a_file_that_the_tool_read_where_nothing_counts_leaves_no_pass() {
     project.write(".git/info/exclude", "target/\n.cache/\n");
     let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
     let config = format!("[cache]\nexclude = ['gen']\n{config}");
-    project.write("fastgate.toml", &config);
+    project.write("fastgate.toml", &crate::common::bounded(config));
     project.write("out/app.d.ts", "export {}\n");
     project.write("node_modules/.package-lock.json", "{}\n");
     project.write("target/.rustc_info.json", "{}\n");
@@ -225,7 +225,10 @@ fn outside_mypy() -> (Project, tempfile::TempDir) {
     environment(home.path(), "1.0");
     let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
     let tool = home.path().join("bin/mypy").display().to_string();
-    project.write("fastgate.toml", &config.replace("./mypy", &tool));
+    project.write(
+        "fastgate.toml",
+        &crate::common::bounded(config.replace("./mypy", &tool)),
+    );
     (project, home)
 }
 

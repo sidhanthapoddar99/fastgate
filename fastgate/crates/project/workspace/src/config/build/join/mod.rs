@@ -2,7 +2,7 @@
 //!
 //! Resolves settings from each file's own normalized tree (`Loaded.layers`), never from the
 //! merged tree:
-//! 1. Named tables (`[target.<name>]`) beat every wide table, in every file; highest naming file wins.
+//! 1. A target beats its boundary and both beat every wide table. The highest naming file wins.
 //! 2. Inside each file, the narrowest wide table wins (`<lang>.<category>` > `<lang>` > `<category>`).
 //! 3. Across files, the highest file that sets anything wins (`BuiltIn < Global < Project < Extra < Local < Env < Flags`).
 //! 4. `"project"` wins like any other value and yields no override (`None`).
@@ -14,9 +14,9 @@ pub use settings::{wide_budget_paths, wide_clippy_all_targets_paths, wide_clippy
 pub use threads::{is_wide_threads_key, names, wide_threads_paths};
 
 use crate::config::load::{Layer, LayerKind, shared};
-use crate::config::tree::Node;
 use crate::config::tree::merge::{Policy, merge};
 use crate::config::tree::source::Source;
+use crate::config::tree::{Node, Value};
 use serde::Serialize;
 
 /// One value and where it was set, for `config explain <target> <key>`.
@@ -101,49 +101,89 @@ impl Resolver {
     /// Resolves one setting by the join rule, returning the winning tree node (if any file/env/flag
     /// spoke) and the complete explanation trail.
     pub fn resolve<'a>(&'a self, spec: &Spec<'_>) -> (Option<&'a Node>, Trail) {
-        if let Some(named_path) = spec.named_path {
-            let named = self.collect_named(named_path);
-            if !named.is_empty() {
-                return self.finish_named(named, spec);
-            }
-        }
-        self.finish_wide(spec)
-    }
-
-    fn collect_named<'a>(&'a self, path: &[&str]) -> Vec<(usize, &'a Node)> {
-        self.layers
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, (_, tree))| Some((idx, tree.at(path)?)))
-            .collect()
-    }
-
-    fn finish_named<'a>(
-        &'a self,
-        named: Vec<(usize, &'a Node)>,
-        spec: &Spec<'_>,
-    ) -> (Option<&'a Node>, Trail) {
-        let named_path = spec.named_path.unwrap_or(&[]);
-        let (_, win_node) = *named.last().expect("non-empty named");
-        let winner = node_place(win_node, named_path);
+        let Some(named_path) = spec.named_path else {
+            return self.finish_wide(spec);
+        };
+        let mut winner = None;
         let mut losers = Vec::new();
-        for &(_, node) in named[..named.len() - 1].iter().rev() {
-            losers.push(Loser {
-                place: node_place(node, named_path),
-                reason: "a higher file names this target".into(),
-            });
+        self.named(
+            named_path,
+            &mut winner,
+            &mut losers,
+            "a higher file names this target",
+        );
+        let wide_reason = if winner.is_some() {
+            "a named target beats every wide table"
+        } else {
+            "a boundary beats every wide table"
+        };
+        if let ["target", target, field] = named_path
+            && let Some(boundary) = self.boundary(target)
+        {
+            let reason = if winner.is_some() {
+                "a target overrides its boundary"
+            } else {
+                "a higher file names this boundary"
+            };
+            self.named(
+                &["boundary", boundary, field],
+                &mut winner,
+                &mut losers,
+                reason,
+            );
         }
+        let Some((node, place)) = winner else {
+            return self.finish_wide(spec);
+        };
+        self.wide_losers(spec, &mut losers, wide_reason);
+        (Some(node), make_trail(place, losers, spec))
+    }
+
+    fn wide_losers(&self, spec: &Spec<'_>, losers: &mut Vec<Loser>, reason: &str) {
         for (_, tree) in self.layers.iter().rev() {
-            for &wide_path in spec.wide_paths {
-                if let Some(node) = tree.at(wide_path) {
+            for &path in spec.wide_paths {
+                if let Some(node) = tree.at(path) {
                     losers.push(Loser {
-                        place: node_place(node, wide_path),
-                        reason: "a named target beats every wide table".into(),
+                        place: node_place(node, path),
+                        reason: reason.into(),
                     });
                 }
             }
         }
-        (Some(win_node), make_trail(winner, losers, spec))
+    }
+
+    fn boundary(&self, target: &str) -> Option<&str> {
+        let mut layers = self.layers.iter().rev();
+        let declaration = layers.find_map(|(_, tree)| tree.at(&["target", target, "boundary"]))?;
+        match &declaration.value {
+            Value::String(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    fn named<'a>(
+        &'a self,
+        path: &[&str],
+        winner: &mut Option<(&'a Node, Place)>,
+        losers: &mut Vec<Loser>,
+        reason: &str,
+    ) {
+        for node in self
+            .layers
+            .iter()
+            .rev()
+            .filter_map(|(_, tree)| tree.at(path))
+        {
+            let place = node_place(node, path);
+            if winner.is_some() {
+                losers.push(Loser {
+                    place,
+                    reason: reason.into(),
+                });
+            } else {
+                *winner = Some((node, place));
+            }
+        }
     }
 
     fn finish_wide<'a, 's>(&'a self, spec: &Spec<'s>) -> (Option<&'a Node>, Trail) {

@@ -103,7 +103,8 @@ mod tests {
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
             [
-                "FG1014", "FG6028", "FG6040", "FG8009", "FG8025", "FG8028", "FG8031", "FG8033"
+                "FG1014", "FG4005", "FG6028", "FG6040", "FG8009", "FG8025", "FG8028", "FG8031",
+                "FG8033"
             ]
         );
     }

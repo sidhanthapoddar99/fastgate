@@ -42,6 +42,7 @@ pub(super) fn installed(
     path: &str,
     nearer: &BTreeSet<String>,
     found: &mut Packages,
+    declared: bool,
 ) -> Result<Vec<String>, Stop> {
     let own = packages(look, path)?;
     let own: Vec<_> = own
@@ -62,7 +63,13 @@ pub(super) fn installed(
         for (name, _) in &own {
             found.name(format!("{path}/{name}"));
             let manifest = format!("{path}/{name}/package.json");
-            found.file(look, manifest, |bytes| Ok((version(bytes), ())))?;
+            let recorded = found.file(look, manifest, |bytes| Ok((version(bytes), ())))?;
+            if declared && recorded.is_none() {
+                return Err(refused(
+                    &format!("{path}/{name}"),
+                    "has no package or dependency store record for this declared read",
+                ));
+            }
         }
         // Bun names the packages that other packages need only here.
         for package in names(look, &format!("{path}/.bun"))? {
@@ -96,7 +103,7 @@ pub(super) fn above(look: &Look, walk: &mut Walk<'_>) -> Result<(), Stop> {
             continue;
         }
         let modules = format!("{path}node_modules");
-        for generated in installed(look, &modules, &nearer, &mut walk.packages)? {
+        for generated in installed(look, &modules, &nearer, &mut walk.packages, false)? {
             walk.whole_folder(generated)?;
         }
         nearer.extend(packages(look, &modules)?.into_iter().map(|own| own.0));

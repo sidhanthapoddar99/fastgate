@@ -315,6 +315,132 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "boundary.fixture.args",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.cache-inputs",
+          "value": "auto",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.configure",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.container-images",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.covered-by",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.features",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.follows",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.ignore",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.include",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.include-ignored",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.launcher",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.needs",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.packages",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.paths[0]",
+          "value": "**",
+          "source": "fastgate.toml:3:10",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.reaches",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.reads",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.rung",
+          "value": "test",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.selection",
+          "value": "default",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.test",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.test-paths",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "boundary.fixture.uses",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "cache.default-excludes",
           "value": "true",
           "source": "built-in default",
@@ -395,6 +521,18 @@ exit: Some(0)
         {
           "key": "general.tier",
           "value": "fast",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "ignore",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "include",
+          "value": "[]",
           "source": "built-in default",
           "overrides": 0
         },
@@ -501,6 +639,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "target.fail.boundary",
+          "value": "fixture",
+          "source": "fastgate.toml:10:12",
+          "overrides": 0
+        },
+        {
           "key": "target.fail.cache-inputs",
           "value": "auto",
           "source": "built-in default",
@@ -509,19 +653,19 @@ exit: Some(0)
         {
           "key": "target.fail.command[0]",
           "value": "/bin/sh",
-          "source": "fastgate.toml:7:12",
+          "source": "fastgate.toml:12:12",
           "overrides": 0
         },
         {
           "key": "target.fail.command[1]",
           "value": "-c",
-          "source": "fastgate.toml:7:23",
+          "source": "fastgate.toml:12:23",
           "overrides": 0
         },
         {
           "key": "target.fail.command[2]",
           "value": "echo out; echo err >&2; exit 1",
-          "source": "fastgate.toml:7:29",
+          "source": "fastgate.toml:12:29",
           "overrides": 0
         },
         {
@@ -605,7 +749,7 @@ exit: Some(0)
         {
           "key": "target.fail.runner",
           "value": "command",
-          "source": "fastgate.toml:6:10",
+          "source": "fastgate.toml:11:10",
           "overrides": 0
         },
         {
@@ -633,6 +777,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "target.pass.boundary",
+          "value": "fixture",
+          "source": "fastgate.toml:5:12",
+          "overrides": 0
+        },
+        {
           "key": "target.pass.cache-inputs",
           "value": "auto",
           "source": "built-in default",
@@ -641,7 +791,7 @@ exit: Some(0)
         {
           "key": "target.pass.command[0]",
           "value": "true",
-          "source": "fastgate.toml:3:12",
+          "source": "fastgate.toml:7:12",
           "overrides": 0
         },
         {
@@ -725,7 +875,7 @@ exit: Some(0)
         {
           "key": "target.pass.runner",
           "value": "command",
-          "source": "fastgate.toml:2:10",
+          "source": "fastgate.toml:6:10",
           "overrides": 0
         },
         {
@@ -754,6 +904,60 @@ exit: Some(0)
         },
         {
           "key": "test.fail-fast",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "warnings.force-include",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "warnings.ignored-read",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "warnings.other-boundary",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "warnings.outside-boundaries",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "warnings.project-dir-check",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "warnings.runtime-watch",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "warnings.tracked-ignored",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "warnings.unowned-code",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "warnings.unwatched-folder",
           "value": "true",
           "source": "built-in default",
           "overrides": 0

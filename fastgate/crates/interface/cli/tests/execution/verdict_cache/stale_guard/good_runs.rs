@@ -123,7 +123,7 @@ fn nested_external_path_dependencies_are_guarded_and_do_not_thrash() {
 
     let project = Sample::new();
     let root = project.dir.path();
-    fs::write(root.join("fastgate.toml"), TARGETS).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), TARGETS).unwrap();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
     let uses_mathlib = format!(
         "[dependencies]\nmathlib = {{ path = '{}' }}\n",

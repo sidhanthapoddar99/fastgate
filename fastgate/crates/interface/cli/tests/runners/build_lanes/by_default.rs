@@ -17,7 +17,11 @@ impl Lab {
         let config = fs::read_to_string(lab.first().join("fastgate.toml")).expect("config");
         let config = config.replace("rust.test.share-builds = true\n", "");
         assert!(!config.contains("share-builds"));
-        write(lab.first(), "fastgate.toml", &config);
+        write(
+            lab.first(),
+            "fastgate.toml",
+            &crate::common::bounded(config),
+        );
         commit(lab.first());
         Some(lab)
     }

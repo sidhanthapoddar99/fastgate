@@ -240,7 +240,7 @@ fn a_case_that_fails_in_the_projects_own_order_is_never_a_pass() {
     let config = std::fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("config");
     suite.write(
         "fastgate.toml",
-        &config.replace("threads = 3", "threads = 4"),
+        &crate::common::bounded(config.replace("threads = 3", "threads = 4")),
     );
     let first = suite.run(&[]);
     assert_eq!(first.exit, 3, "{:#}\n{}", first.doc, first.log);

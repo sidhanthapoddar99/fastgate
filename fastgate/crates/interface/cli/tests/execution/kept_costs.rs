@@ -19,7 +19,7 @@ fn rows(sample: &Sample, sql: &str) -> Vec<String> {
 }
 
 fn config(sample: &Sample, text: &str) {
-    fs::write(sample.dir.path().join("fastgate.toml"), text).expect("config");
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), text).expect("config");
 }
 
 /// One target fails, two are cancelled for it, and one could never run.
@@ -200,7 +200,7 @@ fn a_run_with_a_broken_config_is_kept_under_the_project_it_had() {
     assert!(
         causes.len() == 1
             && causes[0].starts_with("not_run|")
-            && causes[0].contains("fastgate.toml:6")
+            && causes[0].contains("fastgate.toml:10")
             && causes[0].contains("colour"),
         "{causes:?}"
     );

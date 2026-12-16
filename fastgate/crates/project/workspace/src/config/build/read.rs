@@ -36,6 +36,10 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         typescript: section(top, "typescript", sink),
         python: section(top, "python", sink),
         go: section(top, "go", sink),
+        ignore: section(top, "ignore", sink),
+        include: section(top, "include", sink),
+        boundary: each_in_table(top, "boundary", sink),
+        warnings: section(top, "warnings", sink),
         rule: each_in_array(top, "rule", sink),
         group: each_in_table(top, "group", sink),
         target: each_in_table(top, "target", sink),
@@ -92,6 +96,8 @@ mod tests {
     use std::path::Path;
 
     const SAMPLE: &str = r#"
+[boundary.lane]
+paths = ["a/**"]
 [general]
 id = "s"
 tier = "heavy"
@@ -104,6 +110,7 @@ ignore = true
 [group.g]
 reaches = ["t"]
 [target.t]
+boundary = "lane"
 runner = "command"
 command = ["true"]
 "#;

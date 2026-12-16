@@ -111,8 +111,8 @@ fn a_name_keeps_the_file_that_wrote_it() {
     // The target is in the project file; the extra JSON sets its `reaches` and `covered-by`.
     let json = r#"{"target": {"t": {"reaches": ["u"], "covered-by": ["v"]}}}"#;
     // `u` and `v` exist, because the loader refuses a name that refers to nothing.
-    let others = "[target.u]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
-                  [target.v]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+    let others = "[target.u]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
+                  [target.v]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"true\"]\n";
     let project = format!("{TARGET}\n{others}");
     let s = Setup::new(
         &[("fastgate.toml", &project), ("fastgate.extra.json", json)],

@@ -16,6 +16,16 @@ or wait for its writers to retire, then run the command again.",
     next: Some("fastgate doctor"),
 };
 
+const OWNS_OVERLAP: Code = Code {
+    id: "FG4005",
+    exit: ExitClass::Usage,
+    title: "two targets' `owns` match one path",
+    explain: "Retired. fastgate no longer reports this code, and its id is never given to another \
+problem. Before it retired it meant this:\n\nTwo targets claimed the same path through `owns`. \
+Project boundaries now allow overlap. An edit selects every applicable boundary.",
+    next: Some("fastgate help selection"),
+};
+
 const NO_QUEUE: Code = Code {
     id: "FG6028",
     exit: ExitClass::CouldNotRun,
@@ -96,6 +106,7 @@ The observed peak cannot size the next run.",
 
 pub(crate) const ALL: &[&Code] = &[
     &BUILDS_SWEEP,
+    &OWNS_OVERLAP,
     &NO_QUEUE,
     &SHARED_COMPILES,
     &HOLD_RUNNING,

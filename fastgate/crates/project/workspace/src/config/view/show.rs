@@ -84,7 +84,11 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
             key: dotted(path),
             value: value.clone(),
             source: set.map_or(Source::Default, |n| n.source.clone()),
-            from_key: None,
+            from_key: set.and_then(|n| {
+                n.original_key
+                    .clone()
+                    .filter(|k| k.starts_with("boundary."))
+            }),
             overrides: set.map_or_else(Vec::new, |n| shadows(loaded, path, &n.source)),
             secret: secret_path(path),
         });

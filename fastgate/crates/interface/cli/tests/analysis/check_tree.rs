@@ -6,7 +6,7 @@ use std::fs;
 
 fn with_config(config: &str) -> Sample {
     let s = Sample::new();
-    fs::write(s.dir.path().join("fastgate.toml"), config).expect("config");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
     s
 }
 

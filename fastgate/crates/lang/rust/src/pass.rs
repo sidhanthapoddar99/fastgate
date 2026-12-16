@@ -73,6 +73,11 @@ pub fn inputs(
     for name in ["Cargo.toml", "Cargo.lock"] {
         found.file(&workspace.join(name), true)?;
     }
+    // Even for a single selected package, Cargo resolves the workspace
+    // through each member manifest. An open there is a known build input.
+    found
+        .files
+        .extend(metadata.packages.iter().map(|p| p.manifest_path.clone()));
     let group = match &test.build.group {
         Some(group) => Some(group_inputs(
             &metadata, &members, &manifest, group, &mut found,

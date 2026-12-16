@@ -195,6 +195,20 @@ impl Results {
         &self.folder
     }
 
+    /// One marker for all workers and all later runs in this checkout.
+    pub fn first_watch_notice(&self, root: &Path) -> bool {
+        let file = self
+            .folder
+            .join(format!("watch-notice-{}", checkout_id(root)));
+        if file.exists() {
+            return false;
+        }
+        match std::fs::File::create_new(file) {
+            Ok(_) => true,
+            Err(e) => e.kind() != io::ErrorKind::AlreadyExists,
+        }
+    }
+
     fn receipt(&self, selector: &str) -> Option<Receipt> {
         read::<Receipt>(&self.entry(selector)).filter(|receipt| receipt.fresh_for(selector))
     }

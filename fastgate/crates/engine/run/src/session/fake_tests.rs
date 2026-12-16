@@ -94,7 +94,8 @@ fn run_in(
     targets: &[&str],
     file_cases: Option<&BTreeMap<String, crate::command::per_file::Plan>>,
 ) -> Report {
-    std::fs::write(root.join("fastgate.toml"), config).expect("the config");
+    let text = format!("[boundary.suite]\npaths = ['**']\n{config}");
+    std::fs::write(root.join("fastgate.toml"), text).expect("the config");
     let config =
         fastgate_workspace::config::load(&LoadOptions::files_only(Find::Upward(root.into())))
             .expect("the fixture config is valid")
@@ -141,7 +142,9 @@ fn run_in(
 }
 
 fn one_target(script: &str) -> String {
-    format!("[target.one]\nrunner = 'command'\ncommand = ['/bin/sh', '-c', '{script}']\n")
+    format!(
+        "[target.one]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', '{script}']\n"
+    )
 }
 
 fn says(target: &TargetReport, words: &str) -> bool {
@@ -219,7 +222,7 @@ fn an_unknown_retirement_blocks_every_later_launch() {
         );
     };
     let config = format!(
-        "{}[target.two]\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'echo ok']\n",
+        "{}[target.two]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'echo ok']\n",
         one_target("echo ok")
     );
     let report = run_project(&driver, &config, &["one", "two"]);
@@ -267,7 +270,7 @@ fn each_file_of_a_per_file_target_runs_in_a_case_unit_nested_in_one_target_unit(
         std::fs::write(root.path().join(file), "pass\n").expect("a spec");
     }
     let config = format!(
-        "[target.files]\nrunner = 'command'\nper-file = {{ files = ['specs/*.spec'], command = \
+        "[target.files]\nboundary = 'suite'\nrunner = 'command'\nper-file = {{ files = ['specs/*.spec'], command = \
          ['/bin/sh', '-c', 'printf \"%s\\n\" \"${}\" >> {}', 'case', '{{file}}'] }}\n",
         fastgate_exec::isolation::fake::scan::TAG,
         tags.display()

@@ -22,6 +22,7 @@ use std::sync::Arc;
 pub(crate) const SPEC: Spec = Spec {
     name: "tui",
     group: Group::Results,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: &[

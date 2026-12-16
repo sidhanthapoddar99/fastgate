@@ -1,5 +1,9 @@
 //! Discover the checkout's paths in one Git call when they fit on separate lines.
 
+mod committed;
+#[cfg(test)]
+mod committed_tests;
+
 use crate::git::run::{fail, git, line, value};
 use fastgate_diag::codes;
 use std::path::{Path, PathBuf};

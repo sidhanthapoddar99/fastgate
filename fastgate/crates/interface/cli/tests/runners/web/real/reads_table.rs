@@ -192,7 +192,7 @@ fn custom_ts_project_and_working_directory_keep_the_web_key_broad() {
         let sample = bun(TEST, "[web]\nweb=[]");
         sample.write(
             "fastgate.toml",
-            &format!("[target.web]\nrunner='bun'\n{option}\n"),
+            &crate::common::bounded(format!("[target.web]\nrunner='bun'\n{option}\n")),
         );
         sample.write(
             "app/test.test.ts",
@@ -218,7 +218,10 @@ fn ancestor_settings_veto_web_narrowing() {
         let sample = Sample::on_disk_at(parent.path());
         let contents = if name.ends_with("json") { "{}" } else { "" };
         std::fs::write(parent.path().join(name), contents).unwrap();
-        sample.write("fastgate.toml", "[target.web]\nrunner='bun'\n");
+        sample.write(
+            "fastgate.toml",
+            &crate::common::bounded("[target.web]\nrunner='bun'\n"),
+        );
         sample.write(
             "x.test.ts",
             "import { test } from 'bun:test';\ntest('ok', () => {});",

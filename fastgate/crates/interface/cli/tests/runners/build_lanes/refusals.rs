@@ -111,10 +111,14 @@ version = "0.1.0"
 "#;
     unpack(root, extra);
     let target = "target.extra = { runner = 'rust', manifest = 'extra/Cargo.toml' }\n";
-    write(root, "fastgate.toml", &(config.clone() + target));
+    write(
+        root,
+        "fastgate.toml",
+        &crate::common::bounded(config.clone() + target),
+    );
     let two = lab.report(root, &["run", "app", "extra", "--no-cache"]);
     two.built_outside("the run builds two Cargo workspaces");
-    write(root, "fastgate.toml", &config);
+    write(root, "fastgate.toml", &crate::common::bounded(config));
 
     let target = root.join("target");
     fs::rename(&target, root.join("elsewhere")).expect("move the target folder");

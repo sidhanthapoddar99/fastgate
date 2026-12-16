@@ -119,7 +119,8 @@ fn database_sample() -> (Sample, Fixture) {
     )
     .unwrap();
     let config = std::fs::read_to_string(s.dir.path().join("fastgate.toml")).expect("read");
-    std::fs::write(s.dir.path().join("fastgate.toml"), config + DATABASE).expect("write");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config + DATABASE)
+        .expect("write");
     std::fs::write(s.dir.path().join("m.sql"), "-- the template's input").expect("write");
     (s, fixture)
 }

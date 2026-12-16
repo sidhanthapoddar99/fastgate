@@ -62,7 +62,12 @@ run() { # <expected exit code> <text the output holds> <arguments…>
   [[ $said == *"$text"* ]] || die "fastgate $* did not say: $text"
 }
 run 0 '' init
+# Exercise Git's Windows checkout conversion on every host in the binary matrix.
+printf 'fastgate.toml text eol=crlf\n' > .gitattributes
 git add -A; git -c user.name=sample -c user.email=sample@localhost commit -qm config
+rm fastgate.toml
+git checkout-index -- fastgate.toml
+git ls-files --eol -- fastgate.toml | grep -q "w/crlf" || die "Git did not check out the declaration with CRLF"
 run 0 'green' run
 # About one run in a hundred starts a target to check its stored pass, so one run alone proves nothing.
 for try in 1 2 3; do

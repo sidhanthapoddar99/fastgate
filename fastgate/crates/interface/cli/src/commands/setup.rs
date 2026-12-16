@@ -25,6 +25,7 @@ use write::{Change, Held, Now, changes, plan};
 pub(crate) const SPEC: Spec = Spec {
     name: "setup",
     group: Group::Setup,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: &[Doc {

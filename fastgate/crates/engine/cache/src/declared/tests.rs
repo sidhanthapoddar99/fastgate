@@ -7,6 +7,7 @@ use std::{cell::RefCell, fs, process::Command, sync::Arc, time::Duration};
 #[cfg(unix)]
 mod absent;
 mod around;
+mod boundaries;
 mod derived;
 mod exclusions;
 mod listing;
@@ -28,27 +29,32 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(folder: &str, selection: &str, owns: Option<&str>) -> Self {
-        Self::in_repo(tempfile::tempdir().unwrap(), folder, selection, owns)
+    fn new(folder: &str, selection: &str, path: Option<&str>) -> Self {
+        Self::in_repo(tempfile::tempdir().unwrap(), folder, selection, path)
     }
 
-    fn in_repo(repo: tempfile::TempDir, folder: &str, selection: &str, owns: Option<&str>) -> Self {
+    fn in_repo(repo: tempfile::TempDir, folder: &str, selection: &str, path: Option<&str>) -> Self {
         let root = repo.path().join(folder);
         fs::create_dir_all(&root).unwrap();
-        let owns = owns.map_or_else(String::new, |path| format!("owns = [\"{path}\"]"));
+        let path = path.unwrap_or("test.sh");
         let config = format!(
             r#"
+[boundary.single]
+paths = ["unit.sh"]
+[boundary.suite]
+paths = ["{path}"]
+
 [target.unit]
+boundary = "single"
 runner = "command"
 command = ["/bin/true"]
-owns = ["unit.sh"]
 
 [target.t]
+boundary = "suite"
 runner = "command"
 selection = "{selection}"
 cache-inputs = "declared"
 command = ["/bin/sh", "test.sh"]
-{owns}
 "#
         );
         fs::write(root.join("fastgate.toml"), config).unwrap();

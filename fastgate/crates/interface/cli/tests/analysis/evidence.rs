@@ -13,7 +13,7 @@ fn project(source: &str, config: &str) -> Sample {
     fs::create_dir(root.join("src")).unwrap();
     fs::write(root.join("Cargo.toml"), PACKAGE).unwrap();
     fs::write(root.join("src/lib.rs"), source).unwrap();
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     fixture::lock(root, "evidence-fixture");
     sample
 }

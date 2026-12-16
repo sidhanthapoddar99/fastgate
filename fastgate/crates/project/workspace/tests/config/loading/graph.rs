@@ -17,20 +17,26 @@ fn the_graph_gives_parts_both_sets_of_prepare_steps_once() {
 command = ['true']
 [step.local]
 command = ['true']
+[boundary.lane]
+paths=['**']
 [target.parent]
+boundary = 'lane'
 runner = 'parts'
 parts = ['first', 'second']
 needs = ['shared']
 [target.first]
+boundary = 'lane'
 runner = 'command'
 selection = 'opt-in'
 command = ['true']
 needs = ['shared', 'local']
 [target.second]
+boundary = 'lane'
 runner = 'command'
 selection = 'opt-in'
 command = ['true']
 [target.peer]
+boundary = 'lane'
 runner = 'command'
 command = ['true']
 needs = ['shared']
@@ -57,11 +63,15 @@ needs = ['shared']
 fn unknown_preparation_and_cyclic_parts_keep_their_config_locations() {
     let diags = load(
         r#"
+[boundary.lane]
+paths=['**']
 [target.a]
+boundary = 'lane'
 runner = 'parts'
 parts = ['b']
 needs = ['missing']
 [target.b]
+boundary = 'lane'
 runner = 'parts'
 parts = ['a']
 "#,

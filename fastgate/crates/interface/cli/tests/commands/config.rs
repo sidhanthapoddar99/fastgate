@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};
 
-const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const TARGET: &str = "[boundary.fixture]\npaths = ['fastgate.toml']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
 /// A project folder and a home folder, so no real global config or variable leaks in.
 struct Project {
@@ -85,20 +85,20 @@ fn check_exits_0_on_a_clean_config_and_2_on_errors() {
 
     let bad = Project::new(&[(
         "fastgate.toml",
-        "[target.t]\nrunner = \"command\"\nownz = []\n",
+        "[target.t]\nrunner = \"command\"\nboundry = []\n",
     )]);
     let out = bad.run(&["check"], &[]);
     assert_eq!(out.status.code(), Some(2));
     let err = stderr(&out);
     assert!(
-        err.contains("error[FG2010]: unknown key `target.t.ownz`"),
+        err.contains("error[FG2010]: unknown key `target.t.boundry`"),
         "{err}"
     );
     assert!(
-        err.contains("  --> fastgate.toml:3:1 (target.t.ownz)"),
+        err.contains("  --> fastgate.toml:3:1 (target.t.boundry)"),
         "{err}"
     );
-    assert!(err.contains("did you mean `owns`?"), "{err}");
+    assert!(err.contains("did you mean `boundary`?"), "{err}");
 
     let (doc, out) = bad.json(&["check", "--json"], &[]);
     assert_eq!(out.status.code(), Some(2));
@@ -137,7 +137,7 @@ fn check_with_no_project_file_exits_2() {
     let p = Project::new(&[]);
     let out = p.run(&["check"], &[]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("FG2001"));
+    assert!(stderr(&out).contains("FG2043"));
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn config_explain_prints_the_key_and_fails_on_an_unknown_one() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(doc["default"], "30s");
     assert_eq!(doc["env"], "FASTGATE_BUDGET");
-    let out = p.run(&["config", "explain", "target.x.ownz"], &[]);
+    let out = p.run(&["config", "explain", "target.x.boundry"], &[]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("FG2030"));
 }
@@ -298,7 +298,7 @@ fn the_config_flag_wins_over_its_variable() {
         ("fastgate.toml", TARGET),
         (
             "other/fastgate.toml",
-            "[defaults]\ntier = \"heavy\"\n[target.o]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+            "[defaults]\ntier = \"heavy\"\n[boundary.fixture]\npaths = ['**']\n[target.o]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
         ),
     ]);
     let env = [("FASTGATE_CONFIG", "other/fastgate.toml")];
@@ -350,7 +350,7 @@ fn config_show_hides_secret_env_values_and_url_passwords_but_keeps_their_keys() 
     let s = common::Sample::new();
     let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
                 env = { API_TOKEN = \"tok-very-secret\", \"API_TOKEN.prod\" = \"low-secret-1\", DB = \"postgres://app:pw-hidden-1@db/x connect to 'https://other:pw'hidden-2@other.invalid/x'\", JOBS = \"4\" }\n";
-    std::fs::write(s.dir.path().join("fastgate.toml"), text).expect("write");
+    common::write_project(s.dir.path().join("fastgate.toml"), text).expect("write");
     // A later layer overrides one secret, so both its values must stay hidden.
     std::fs::write(
         s.dir.path().join("fastgate.extra.json"),
@@ -460,7 +460,7 @@ fn the_status_document_masks_the_config_as_config_show_does() {
     let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
                 env = { API_TOKEN = \"tok-very-secret\", DB = \"postgres://app:pw-hidden-1@db/x\", \
                 AUTHORIZATION = \"Bearer hdr-hidden-2\" }\n";
-    std::fs::write(s.dir.path().join("fastgate.toml"), text).expect("write");
+    common::write_project(s.dir.path().join("fastgate.toml"), text).expect("write");
     let out = s.run(&["status", "--machine", "--json"]);
     let all = format!("{}{}", common::stdout(&out), common::stderr(&out));
     assert_eq!(common::code(&out), 0, "{all}");
@@ -544,7 +544,7 @@ fn config_explain_for_target_reports_winner_and_losers() {
     let project = Project::new(&[
         (
             "fastgate.toml",
-            "[rust.test]\nthreads = 8\n[target.api]\nrunner = \"rust\"\npackages = [\"api\"]\n",
+            "[rust.test]\nthreads = 8\n[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
         ),
         ("fastgate.local.toml", "[test]\nthreads = 4\n"),
     ]);
@@ -581,7 +581,7 @@ fn config_explain_for_target_reports_winner_and_losers() {
 fn config_explain_for_target_reports_not_applicable_and_unknown_target() {
     let project = Project::new(&[(
         "fastgate.toml",
-        "[target.web]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        "[boundary.fixture]\npaths = ['**']\n[target.web]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )]);
     let (na_doc, na_out) = project.json(
         &["config", "explain", "web", "rust.test.threads", "--json"],
@@ -646,8 +646,8 @@ fn global_deprecation_warning_appears_once_in_a_run() {
 fn fast_and_slow_target() -> Project {
     Project::new(&[(
         "fastgate.toml",
-        "[target.a]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = false\n\
-         [target.b]\nrunner = \"command\"\ncommand = [\"sleep\", \"0.5\"]\n",
+        "[boundary.fixture]\npaths = ['**']\n[target.a]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = false\n\
+         [target.b]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"sleep\", \"0.5\"]\n",
     )])
 }
 
@@ -744,7 +744,7 @@ fn a_set_override_reaches_a_runs_workers_and_its_report() {
     assert_eq!(run_doc["failures"][0]["why"], "timed_out", "{run_doc}");
 }
 
-const OLD_KEYS: &str = "# keep me\n[project]\nid = \"demo\"\n[defaults]\nbudget = \"15s\"\nfail_fast = false\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const OLD_KEYS: &str = "# keep me\n[project]\nid = \"demo\"\n[defaults]\nbudget = \"15s\"\nfail_fast = false\n[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
 /// Runs `config migrate` with `flags` and returns its document, its exit code and the file after it.
 fn migrate(project: &Project, flags: &[&str]) -> (serde_json::Value, Option<i32>, String) {
@@ -811,7 +811,7 @@ fn config_migrate_warns_when_a_power_cut_may_undo_a_write_that_landed() {
 fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
     let project = Project::new(&[(
         "fastgate.toml",
-        "[target.api]\nrunner = \"rust\"\npackages = [\"api\"]\n",
+        "[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
     )]);
     let (key_doc, key_out) = project.json(
         &["config", "explain", "rust.test.profile.debug", "--json"],
@@ -857,7 +857,7 @@ fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
 
     let opted_out = Project::new(&[(
         "fastgate.toml",
-        "[rust.test.profile]\ndebug = \"project\"\n[target.api]\nrunner = \"rust\"\npackages = [\"api\"]\n",
+        "[rust.test.profile]\ndebug = \"project\"\n[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
     )]);
     let text2 = opted_out.run(
         &["config", "explain", "api", "rust.test.profile.debug"],

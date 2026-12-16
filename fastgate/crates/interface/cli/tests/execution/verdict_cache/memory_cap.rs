@@ -19,10 +19,7 @@ fn a_run_whose_file_cache_filled_its_memory_cap_passes_and_stores_its_pass() {
         return;
     }
     let f = Fixture::new();
-    f.write(
-        "fastgate.toml",
-        &CONFIG.replace("memory = \"512MiB\"", "memory = \"128MiB\""),
-    );
+    f.configure(&CONFIG.replace("memory = \"512MiB\"", "memory = \"128MiB\""));
     let junit = "printf '%s\\n' '<testsuite";
     f.write(
         "reporter",

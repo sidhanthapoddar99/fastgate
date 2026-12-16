@@ -23,6 +23,11 @@ pub(super) struct Tree {
     /// Where it lies in the project's checkout, with a slash at its end, or empty.
     pub(super) prefix: String,
     pub(super) repo: Repo,
+    /// Git collapses a folder with no tracked children into one entry. Keep those
+    /// names even if the folder is empty and the expanded file list omits it.
+    pub(super) folders: Vec<String>,
+    /// Only names missing from the top-level index need separate storage.
+    pub(super) untracked: BTreeSet<String>,
 }
 
 /// When HEAD last moved. A branch that was checked out and left again leaves every file as it was,
@@ -88,38 +93,56 @@ impl Tree {
     /// with a slash at its end. Paths are relative to this tree.
     /// Each line of the index is fed into `index`, so its digest says what is staged.
     pub(super) fn files(
-        &self,
+        &mut self,
         index: &mut Sha256,
         until: Instant,
     ) -> Result<(Vec<Tracked>, Vec<String>), Stop> {
-        let others = self.ask(&["--others", "--exclude-standard"]);
-        let tracked = self.ask(&["-v", "-s"]).wait(until)?;
-        for line in &tracked {
-            feed(index, self.prefix.as_bytes(), line.as_bytes());
+        let rows = self
+            .ask(&[
+                "-v",
+                "--stage",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--directory",
+            ])
+            .wait(until)?;
+        let mut tracked = Vec::with_capacity(rows.len());
+        let mut loose = Vec::new();
+        for row in rows {
+            if let Some(path) = row.strip_prefix("? ") {
+                if path.ends_with('/') {
+                    self.folders.push(path.to_owned());
+                } else {
+                    loose.push(path.to_owned());
+                }
+                continue;
+            }
+            feed(index, self.prefix.as_bytes(), row.as_bytes());
+            let unknown = || Stop::Refused("Git's index has an entry of an unknown form".into());
+            tracked.push(parse(&row).ok_or_else(unknown)?);
         }
-        let tracked = tracked
-            .iter()
-            .map(|line| parse(line))
-            .collect::<Option<_>>();
-        let why = "Git's index has an entry of an unknown form";
-        let tracked = tracked.ok_or_else(|| Stop::Refused(why.into()))?;
-        Ok((tracked, others.wait(until)?))
+        if !self.folders.is_empty() {
+            // Expand only when Git collapsed at least one folder. Git decides
+            // nested repository boundaries and per-directory ignore rules.
+            loose = self.ask(&["--others", "--exclude-standard"]).wait(until)?;
+        }
+        if self.prefix.is_empty() {
+            self.untracked
+                .extend(loose.iter().map(|p| p.trim_end_matches('/').to_owned()));
+        }
+        Ok((tracked, loose))
     }
 
-    /// What Git ignores: files, and folders with a slash at their end. A folder that holds only
-    /// ignored files is one folder, and nothing inside a folder is named again.
-    /// The second list holds each folder in which Git tracks nothing and that it does not ignore.
-    pub(super) fn ignored(&self, until: Instant) -> Result<(Vec<String>, Vec<String>), Stop> {
-        let flags = ["--others", "--exclude-standard", "--directory"];
-        let folders = self.ask(&flags);
+    /// Ignored files and directory roots. This query is independent of the
+    /// visible listing because --ignored reverses the exclusion rules.
+    pub(super) fn ignored(&self, until: Instant) -> Result<Vec<String>, Stop> {
         let mut paths = self
-            .ask(&[&flags[..], &["--ignored"]].concat())
+            .ask(&["--others", "--exclude-standard", "--directory", "--ignored"])
             .wait(until)?;
         paths.sort_unstable();
         paths.dedup_by(|path, above| above.ends_with('/') && path.starts_with(above.as_str()));
-        let mut folders = folders.wait(until)?;
-        folders.retain(|path| path.ends_with('/'));
-        Ok((paths, folders))
+        Ok(paths)
     }
 
     /// Those of `paths` whose files Git says are not the blobs of its index.

@@ -3,7 +3,6 @@
 use super::reuse::{PROBE, Project, RUST_TARGET};
 use crate::common::{code, stdout, write};
 use serde_json::Value;
-use std::fs;
 
 #[test]
 fn display_term_never_reaches_tests_and_different_terminals_share_one_key() {
@@ -62,7 +61,7 @@ fn target_lang_drops_fixed_lc_all_in_process_and_key() {
 
     // Changing the target's own LANG misses and names LANG (not LC_ALL).
     let updated = format!("{RUST_TARGET}env = {{ LANG = 'de_DE.UTF-8' }}\n");
-    fs::write(project.sample.dir.path().join("fastgate.toml"), updated).unwrap();
+    crate::common::write_project(project.sample.dir.path().join("fastgate.toml"), updated).unwrap();
     let before = project.count();
     let (exit, second) = project.run_target("rust", &[], &[("LANG", "C"), ("LC_ALL", "C")]);
     assert_eq!(exit, 0, "{second}");
@@ -77,7 +76,11 @@ fn target_lang_drops_fixed_lc_all_in_process_and_key() {
     // Strict mode also drops fixed LC_ALL when the target sets LANG.
     let strict_config =
         format!("[cache]\nenv-mode = 'strict'\n\n{RUST_TARGET}env = {{ LANG = 'es_ES.UTF-8' }}\n");
-    write(project.sample.dir.path(), "fastgate.toml", &strict_config);
+    write(
+        project.sample.dir.path(),
+        "fastgate.toml",
+        &crate::common::bounded(strict_config),
+    );
     let (exit, strict_run) = project.run_target("rust", &["--no-cache"], &[("LC_ALL", "C")]);
     assert_eq!(exit, 0, "{strict_run}");
     project.assert_seen(&[("LANG", Some("es_ES.UTF-8")), ("LC_ALL", None)]);

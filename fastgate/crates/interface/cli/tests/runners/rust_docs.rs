@@ -40,7 +40,7 @@ fn doctest_only_uses_stable_rustdoc_and_applies_the_cli_filter() {
         "version = 4\n\n[[package]]\nname = 'rustdoc-fixture'\nversion = '0.1.0'\n",
     )
     .unwrap();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.docs]\nrunner = 'rust'\ndoc = true\nfilter = 'ordinary'\nbudget = '2s'\n",
     )
@@ -133,7 +133,7 @@ fn workspace() -> Sample {
     );
     write(
         "fastgate.toml",
-        "[target.all]\nrunner = 'rust'\nbudget = '20s'\n",
+        &crate::common::bounded("[target.all]\nrunner = 'rust'\nbudget = '20s'\n"),
     );
     // One path on every package's own lines, so only the package tells the cases apart.
     write("README.md", "```\nassert!(true);\n```\n");

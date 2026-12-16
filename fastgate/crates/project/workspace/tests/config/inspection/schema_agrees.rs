@@ -4,7 +4,7 @@
 use fastgate_workspace::config::{Find, LoadOptions, load, schema};
 use std::path::Path;
 
-const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const TARGET: &str = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
 #[test]
 fn the_rust_test_profile_schema_and_loader_accept_the_same_values() {
@@ -69,7 +69,7 @@ fn the_share_builds_schema_and_loader_accept_the_same_values() {
 fn skip(until: &str) -> String {
     let files = "per-file = { files = [\"t/*\"], command = [\"sh\", \"{file}\"] }";
     format!(
-        "[target.t]\nrunner = \"command\"\n{files}\n\
+        "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\n{files}\n\
          [[skip]]\ncase = \"t/a\"\nreason = \"r\"\n{until}\n"
     )
 }
@@ -100,7 +100,9 @@ fn the_schema_and_loader_agree_on_the_per_file_command_form() {
     let per_file =
         "per-file = { files = ['spec/**/*.test.ts'], command = ['bun', 'test', '{file}'] }";
     let fragment_header = "[target.t]\n";
-    let command_settings = format!("{fragment_header}runner = 'command'\n");
+    let command_settings = format!(
+        "[boundary.lane]\npaths=['**']\n{fragment_header}boundary='lane'\nrunner = 'command'\n"
+    );
     for (body, expected) in [
         (per_file.to_owned(), true),
         (format!("{per_file}\ncommand = ['true']"), false),
@@ -125,9 +127,11 @@ fn the_schema_and_loader_agree_on_the_per_file_command_form() {
             "loader on {text}"
         );
     }
-    let text = format!("{fragment_header}runner = 'go'\n{per_file}");
+    let text = format!(
+        "[boundary.lane]\npaths=['**']\n{fragment_header}boundary='lane'\nrunner = 'go'\n{per_file}"
+    );
     assert!(!valid(&project, &text), "project permits a foreign key");
-    let complete = "[project]\ninclude = ['part.toml']\n[target.t]\nrunner = 'command'";
+    let complete = "[project]\ninclude = ['part.toml']\n[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'command'";
     let part = format!("{fragment_header}{per_file}");
     assert!(valid(&fragment, &part));
     assert!(loads(&[("fastgate.toml", complete), ("part.toml", &part)]));
@@ -156,6 +160,11 @@ fn the_project_schema_and_the_loader_agree() {
     let rule = |body: &str| format!("[[rule]]\npaths = [\"a/**\"]\n{body}{TARGET}");
     let cases = [
         (TARGET.to_owned(), true),
+        ("[target.t]\nrunner='go'\n".to_owned(), false),
+        ("[boundary.lane]\npaths=['src/**']\n[target.t]\nrunner='go'".to_owned(), false),
+        ("[boundary.lane]\npaths=[]\n".to_owned(), false),
+        ("[boundary.lane]\npaths=['src/**']\nrunner='go'\n[target.t]\nboundary='lane'".to_owned(), true),
+        ("[boundary.lane]\npaths=['src/**']\ncommand=['echo']\n[target.t]\nboundary='lane'\nrunner='command'".to_owned(), true),
         (format!("{TARGET}path-independent = true\n"), true),
         (format!("{TARGET}path-independent = 'true'\n"), false),
         (every, true),
@@ -170,20 +179,20 @@ fn the_project_schema_and_the_loader_agree() {
             false,
         ),
         (
-            "[target.t]\nrunner = \"command\"\ncommand = []\n".to_owned(),
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\ncommand = []\n".to_owned(),
             false,
         ),
         (
-            "[target.t]\nrunner = \"command\"\ncommand = [\"\"]\n".to_owned(),
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"\"]\n".to_owned(),
             false,
         ),
         (
-            "[target.t]\nrunner = \"command\"\ncommand = [\"x\", \"\"]\n".to_owned(),
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"x\", \"\"]\n".to_owned(),
             true,
         ),
-        ("[target.t]\nrunner = \"command\"\n".to_owned(), false),
+        ("[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\n".to_owned(), false),
         (
-            "[target.-t]\nrunner = \"command\"\ncommand = [\"x\"]\n".to_owned(),
+            "[boundary.lane]\npaths=['**']\n[target.-t]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"x\"]\n".to_owned(),
             false,
         ),
         (
@@ -318,11 +327,11 @@ fn the_fragment_schema_and_the_loader_agree_on_a_part() {
         ("[group.g]\nreaches = []\n", true),
         ("[group.g]\nreaches = []\nselects = []\n", false),
         (
-            "[target.u]\nrunner = \"command\"\ncommand = [\"\"]\n",
+            "[target.u]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"\"]\n",
             false,
         ),
         (
-            "[target.u]\nrunner = \"command\"\ncommand = [\"u\"]\n",
+            "[target.u]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"u\"]\n",
             true,
         ),
     ];

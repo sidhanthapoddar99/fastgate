@@ -181,7 +181,7 @@ impl Project {
         fs::write(dir.join("src/lib.rs"), source).unwrap();
         fs::write(dir.join(".gitignore"), "/target\n").unwrap();
         fixture::lock(dir, "session-env-fixture");
-        fs::write(dir.join("fastgate.toml"), config).unwrap();
+        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
         commit(dir, "session env fixture");
         Self { sample }
     }

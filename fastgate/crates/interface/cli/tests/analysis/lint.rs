@@ -38,7 +38,7 @@ fn fixture() -> Sample {
 
 fn configure(sample: Sample) -> Sample {
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"[target.app-tests]
 runner = "command"
@@ -242,7 +242,7 @@ fn an_unreadable_native_report_is_exit_three_with_its_base() {
 }
 
 #[test]
-fn a_fallback_checks_full_units_for_unowned_paths_inside_or_outside_the_project() {
+fn unowned_paths_neither_select_nor_widen_a_lint_unit() {
     let sample = fixture();
     let root = sample.dir.path();
     let package = root.join("package");
@@ -268,9 +268,12 @@ fn a_fallback_checks_full_units_for_unowned_paths_inside_or_outside_the_project(
         fs::write(package.join("app/a.py"), source).unwrap();
         let output = sample.run_in(&package, args, &[]);
         let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(code(&output), 1, "{file:?}: {doc}");
-        assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
-        assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
+        assert_eq!(code(&output), 0, "{file:?}: {doc}");
+        if source == "original\n" {
+            assert_eq!(doc["outcome"], "no-work", "{doc}");
+        } else {
+            assert_eq!(doc["units"][0]["checked"], 1, "{doc}");
+        }
         fs::write(file, "before\n").unwrap();
     }
 }
@@ -282,9 +285,13 @@ fn coverage_only_suppresses_a_fallback_with_an_equivalent_full_check() {
     let project = root.join("fastgate.toml");
     let config = fs::read_to_string(&project).unwrap();
     let (_, operands) = config.split_once("[target.python]\n").unwrap();
-    let project_config = format!("{config}covered-by = [\"cover\"]\n");
+    let required = config.replace(
+        "reads = [\"app/*.py\"]",
+        "reads = [\"app/*.py\", \"trigger.txt\"]",
+    );
+    let project_config = format!("{required}covered-by = [\"cover\"]\n");
     let configure = |cover: &str| {
-        fs::write(
+        crate::common::write_project(
             &project,
             format!("{project_config}\n[target.cover]\nselection = \"affected\"\n{cover}"),
         )
@@ -299,14 +306,14 @@ exit 0 ;; esac"#,
     );
     assert_ne!(native, RUFF);
     fs::write(root.join("app/ruff"), native).unwrap();
-    let readme = root.join("README.md");
-    fs::write(&readme, "old\n").unwrap();
-    git(root, &["add", "fastgate.toml", "app/ruff", "README.md"]);
+    let trigger = root.join("trigger.txt");
+    fs::write(&trigger, "old\n").unwrap();
+    git(root, &["add", "fastgate.toml", "app/ruff", "trigger.txt"]);
     git(
         root,
         &["commit", "-qm", "declare an affected covering lint unit"],
     );
-    fs::write(readme, "unowned change\n").unwrap();
+    fs::write(trigger, "additional declared input\n").unwrap();
     fs::write(root.join("app/a.py"), "clean owned change\n").unwrap();
 
     assert_covered_fallback(&sample, &[("cover", 1), ("python", 2)]);
@@ -350,7 +357,7 @@ fn an_ignored_tracked_symlink_change_checks_an_affected_unit_in_full() {
         "rung = \"lint\"",
         "rung = \"lint\"\nselection = \"affected\"",
     );
-    fs::write(
+    crate::common::write_project(
         &project,
         format!("{config}\n[[rule]]\npaths = [\"pivot\"]\nignore = true\n"),
     )
@@ -429,7 +436,7 @@ fn clearing_or_deleting_either_kind_of_fragment_checks_the_new_scope() {
             let body = fs::read_to_string(&project)
                 .unwrap()
                 .replace("paths = [\"a.py\", \"b.py\"]\n", "");
-            fs::write(
+            crate::common::write_project(
                 &project,
                 format!(
                     "[project]\ninclude = [\"parts/*.toml\"]\n{body}\n[[rule]]\npaths = [{fragment:?}]\nignore = true\n"
@@ -459,7 +466,7 @@ fn clearing_or_deleting_either_kind_of_fragment_checks_the_new_scope() {
 fn oxlint_fixture() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"[target.javascript]
 runner = "oxlint"
@@ -541,7 +548,7 @@ fn removing_an_oxlint_custom_ignore_in_a_child_directory_checks_unchanged_source
         "reads = [\"app/src/**\"]",
         "reads = [\"app/src/**\"]\nargs = [\"--ignore-path=.customignore\"]",
     );
-    fs::write(&project, config).unwrap();
+    crate::common::write_project(&project, config).unwrap();
     let ignore = "app/src/.customignore";
     fs::write(root.join(ignore), "b.ts\n").unwrap();
     git(root, &["add", "fastgate.toml", ignore]);
@@ -590,7 +597,7 @@ exec /usr/bin/busctl "$@"
         // A project configuration edit exercises the separately scoped capture path.
         let config = root.join("fastgate.toml");
         let source_config = fs::read_to_string(&config).unwrap();
-        fs::write(config, format!("{source_config}\n")).unwrap();
+        crate::common::write_project(config, format!("{source_config}\n")).unwrap();
         let path = format!("{}:{}", helpers.display(), std::env::var("PATH").unwrap());
         let source = root.join("app").join(raced);
         let output = sample.run_env(
@@ -626,7 +633,7 @@ fn a_later_unit_cannot_invalidate_an_earlier_native_only_input() {
     let units = fs::read_to_string(&config)
         .unwrap()
         .replace("paths = [\"a.py\", \"b.py\"]", "paths = [\"*.py\"]");
-    fs::write(
+    crate::common::write_project(
         &config,
         format!(
             r#"
@@ -721,7 +728,7 @@ int main(int argc, char **argv) {
     let text = fs::read_to_string(&config)
         .unwrap()
         .replace("launcher = [\"sh\"]\n", "");
-    fs::write(config, text).unwrap();
+    crate::common::write_project(config, text).unwrap();
     git(root, &["add", "app/ruff", "fastgate.toml"]);
     git(root, &["commit", "-qm", "configure a native proxy"]);
     let payload = support.join("payload");
@@ -768,7 +775,7 @@ exec sh "$@"
         "launcher = [\"sh\"]",
         &format!("launcher = [{:?}]", launcher.to_str().unwrap()),
     );
-    fs::write(config, text).unwrap();
+    crate::common::write_project(config, text).unwrap();
     git(root, &["add", "fastgate.toml"]);
     git(root, &["commit", "-qm", "configure an external launcher"]);
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
@@ -810,7 +817,7 @@ fn a_linked_package_payload_is_bound_even_when_realpath_leaves_node_modules() {
     let text = fs::read_to_string(&config)
         .unwrap()
         .replace("./ruff", "./node_modules/.bin/ruff");
-    fs::write(config, text).unwrap();
+    crate::common::write_project(config, text).unwrap();
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
 
     let (doc, out) = sample.json(&["lint"]);
@@ -855,7 +862,7 @@ exec sh "$@"
         "launcher = [\"sh\"]",
         &format!("launcher = [{:?}]", launcher.to_str().unwrap()),
     );
-    fs::write(config, text).unwrap();
+    crate::common::write_project(config, text).unwrap();
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
     fs::write(root.join("app/b.py"), "clean\n").unwrap();
 

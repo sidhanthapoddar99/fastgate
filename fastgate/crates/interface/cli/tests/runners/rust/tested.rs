@@ -23,8 +23,10 @@ fn the_wait_for_a_shared_build_is_no_test_time() {
     );
     sample.write(
         "fastgate.toml",
-        "[target.first]\nrunner = 'rust'\npackages = ['quick']\nlib = true\n\
+        &crate::common::bounded(
+            "[target.first]\nrunner = 'rust'\npackages = ['quick']\nlib = true\n\
          [target.second]\nrunner = 'rust'\npackages = ['beside', 'slow']\nlib = true\n",
+        ),
     );
     sample.write(".gitignore", "/target\n");
     generate_lockfile(root);

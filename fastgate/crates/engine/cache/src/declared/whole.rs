@@ -4,6 +4,7 @@
 
 mod kept;
 mod made;
+mod scope;
 
 use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
@@ -20,6 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 type IgnoredCell = Arc<OnceLock<Result<Arc<Ignored>, Unkeyable>>>;
+type IgnoredKey = (Wanted, Option<String>);
 
 /// What the targets of one moment share, so that a hundred of them cost little more than one.
 #[derive(Default)]
@@ -28,7 +30,15 @@ pub(super) struct Shared {
     entries: OnceLock<Result<Entries, Unkeyable>>,
     /// The folders that listed links lead to.
     linked: OnceLock<Vec<PathBuf>>,
-    ignored: Mutex<Vec<(Wanted, IgnoredCell)>>,
+    ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
+}
+
+/// One comparison supplies the store decision, rewrite history and warning.
+#[derive(Default)]
+pub struct Outputs {
+    pub known: BTreeSet<PathBuf>,
+    pub written: BTreeSet<PathBuf>,
+    pub warning: Option<(PathBuf, String)>,
 }
 
 /// The whole checkout as one target's key holds it.
@@ -37,52 +47,26 @@ pub struct Whole {
     made: Made,
     ignored: Arc<Ignored>,
     moved: Arc<Vec<PathBuf>>,
-    /// What the tool opens, and the digest of the checkout as it sees it.
+    /// A tool's file kinds or a test boundary's exact inventory, and its digest.
     opens: Option<(Opens, [u8; 32])>,
 }
 
 impl Whole {
-    /// `opened`, when given, names the only files that count by content, for a target that no
-    /// check tool's own list describes. Where a link to a folder lies among the ignored files the
-    /// target sees, it leads to files that `opened` may count by name alone, so every file counts.
-    /// Without `opened`, the ignored files that count are those of the folders a key with no table
-    /// watches, which can be wider than the narrowed ones.
     pub(super) fn of(
         request: &Request<'_>,
         (derived, sees): (&Derived<'_>, Sees),
         listing: &Listing<'_>,
         until: Instant,
-        opened: Option<Opens>,
     ) -> Result<Self, Unkeyable> {
         let kept = kept(request, listing)?;
         let mut refused = listing.files().refused();
         if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
             return Err(Unkeyable(why.into()));
         }
-        let walk = |folders: &[PathBuf]| {
-            // A folder outside the checkout is refused, because no file there is keyed.
-            let folders = super::inside(listing.files().root(), folders)?;
-            let wanted = wanted(request, listing, (folders, sees), until)?;
-            ignored(listing, wanted, until)
-        };
-        let wide = derived.wide.unwrap_or(derived.folders);
-        let (ignored, opened) = match opened {
-            Some(opened) => {
-                let narrow = walk(derived.folders)?;
-                // The suite scan sees only files Git lists. An ignored test or setup file
-                // may import any listed file, even one no listed test imports.
-                let unscanned = matches!(sees, Sees::Everything)
-                    && narrow
-                        .paths()
-                        .any(fastgate_workspace::imports::suite::unscanned);
-                match !unscanned && narrow.folder_links.is_empty() {
-                    true => (narrow, Some(opened)),
-                    false => (walk(wide)?, None),
-                }
-            }
-            None => (walk(wide)?, None),
-        };
-        let opens = request.around.opens.cloned().or(opened).map(|opens| {
+        let folders = super::inside(listing.files().root(), derived.folders)?;
+        let wanted = wanted(request, listing, (folders, sees), until)?;
+        let ignored = ignored(listing, request, wanted, until)?;
+        let opens = request.around.opens.cloned().map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
             (opens, digest)
         });
@@ -115,6 +99,14 @@ impl Whole {
         self.kept.holds(path) && opens.is_none_or(|(opens, _)| opens.holds(path))
     }
 
+    /// An installation inside the checkout may also be the environment
+    /// the runner selected. Use its existing record in this snapshot.
+    pub fn records_installation(&self, marker: &Path) -> bool {
+        marker
+            .strip_prefix(self.kept.files.root())
+            .is_ok_and(|path| self.ignored.recorded(path))
+    }
+
     /// The ignored folders that nobody watches for this target.
     pub fn unwatched(&self) -> &[PathBuf] {
         &self.ignored.unwatched
@@ -140,17 +132,23 @@ impl Whole {
                 .is_ok_and(|path| link(path) || self.ignored.answers_for(path))
     }
 
-    /// Nothing that the key holds moved until the later look `after`, also no edit that was undone.
-    /// A step before the target, or the target itself for what [`Whole::written`] gave `own` after
-    /// the run before, may write a file again with the content that it had.
+    /// During publication, a fresh output can appear. Existing inputs remain stable
+    /// except for known rewrites that put the same bytes back.
     pub(super) fn verify_unchanged(
         &self,
         after: &Self,
-        own: &BTreeSet<PathBuf>,
+        outputs: Option<&mut Outputs>,
     ) -> Result<(), Unkeyable> {
         let again = self.rewritten(after);
+        let publishing = outputs.is_some();
+        let mut strict = Outputs::default();
+        let out = outputs.unwrap_or(&mut strict);
+        if publishing {
+            out.written.clone_from(&again);
+        }
+        let ignored = self.compare_ignored(after, out, publishing);
         let counts = |path: &&PathBuf| {
-            !again.contains(*path) || !self.made.holds(path) && !own.contains(*path)
+            !again.contains(*path) || !self.made.holds(path) && !out.known.contains(*path)
         };
         let head = Path::new(HEAD_LOG);
         if let Some(path) = self.moved(after).find(counts) {
@@ -164,23 +162,13 @@ impl Whole {
                 ),
             }));
         }
-        if let Some((path, name)) = self.ignored_moved(after, |_| true) {
-            return Err(refusal(&format!(
-                "the ignored `{}` changed during the command. If no test reads it, add `{name}` to \
-                 `[cache] exclude`",
-                path.display()
-            )));
-        }
-        let mut written = self.ignored.moved(&after.ignored).into_iter();
-        if let Some(path) = written.find(|path| !own.contains(&after.ignored.place(path))) {
-            return Err(refusal(&put_back(&path)));
-        }
+        ignored?;
         if after.moved.iter().any(|path| path == head) {
             return Err(refusal(
                 "Git's HEAD moved during the command, so files may have come and gone",
             ));
         }
-        if self.parts() != after.parts() {
+        if self.files() != after.files() {
             return Err(refusal("the checkout changed during the command"));
         }
         Ok(())
@@ -193,15 +181,6 @@ impl Whole {
         moved
             .filter(|path| *path != Path::new(HEAD_LOG))
             .filter(held)
-    }
-
-    /// What something wrote until the later look `after`: the files of the key that it wrote again
-    /// with the content that they had, and each ignored folder or file that moved.
-    pub(super) fn written(&self, after: &Self) -> BTreeSet<PathBuf> {
-        let ignored = self.ignored.moved(&after.ignored).into_iter();
-        let mut written = self.rewritten(after);
-        written.extend(ignored.map(|path| after.ignored.place(&path)));
-        written
     }
 
     /// The files of the key that something wrote again with the content that they had.
@@ -225,20 +204,48 @@ impl Whole {
         });
     }
 
-    /// The first path that Git ignores and that the later look `after` finds with another content,
-    /// with the name that `[cache] exclude` takes to leave it out. `among` is asked about its
-    /// ignored folder.
-    pub fn ignored_moved(
+    /// One difference supplies the changed path, all rewrites and the first
+    /// recurring change to explain to the user. Only a producer can add outputs.
+    fn compare_ignored(
         &self,
         after: &Self,
-        among: impl Fn(&Path) -> bool,
-    ) -> Option<(PathBuf, String)> {
-        let mut moved = self.ignored.moved(&after.ignored).into_iter();
-        let path = moved.find(|path| {
-            !self.ignored.same(&after.ignored, path) && among(&after.ignored.place(path))
-        })?;
-        let name = after.ignored.line(&path);
-        Some((path, name))
+        out: &mut Outputs,
+        publishing: bool,
+    ) -> Result<(), Unkeyable> {
+        let now = &after.ignored;
+        let mut change = None;
+        let mut rewrite = None;
+        for path in self.ignored.moved(now) {
+            let place = now.place(&path);
+            let known = out.known.contains(&place);
+            if publishing {
+                out.written.insert(place);
+                if self.ignored.appeared(now, &path) {
+                    continue;
+                }
+            }
+            if self.ignored.same(now, &path) {
+                if !known {
+                    rewrite.get_or_insert(path);
+                }
+                continue;
+            }
+            if known && out.warning.is_none() {
+                out.warning = Some((path.clone(), now.line(&path)));
+            }
+            change.get_or_insert(path);
+        }
+        if let Some(path) = change {
+            let name = now.line(&path);
+            return Err(refusal(&format!(
+                "the ignored `{}` changed during the command. If no test reads it, add `{name}` to `[cache] exclude`",
+                path.display()
+            )));
+        }
+        if let Some(path) = rewrite {
+            return Err(refusal(&put_back(&path)));
+        }
+        Ok(())
     }
 
     /// A path that Git ignores and that changed at or after the time `since`, with the name that
@@ -313,8 +320,7 @@ fn wanted(
         reads: reads(request),
         whole,
         made: request.around.made.to_vec(),
-        // Only a check tool's own list narrows what ignored files count. A target narrowed by
-        // the reads table keys them as `Whole` does, because the table cannot list them all.
+        // Only a check tool's own list narrows what ignored files count.
         opens: tool.cloned(),
     })
 }
@@ -329,23 +335,35 @@ fn entries<'l>(listing: &'l Listing<'_>, until: Instant) -> Result<&'l Entries, 
 /// The ignored state as `wanted` asks for it, read once for every target that asks the same.
 fn ignored(
     listing: &Listing<'_>,
+    request: &Request<'_>,
     wanted: Wanted,
     until: Instant,
 ) -> Result<Arc<Ignored>, Unkeyable> {
     let files = listing.files();
     let entries = entries(listing, until)?;
+    let target = request.targets.first().copied().filter(|_| {
+        files.is_scoped() && request.targets.len() == 1 && request.around.opens.is_none()
+    });
+    let key = (wanted, target.map(str::to_owned));
     let cell = {
         let cells = listing.whole.ignored.lock();
         let mut cells = cells.unwrap_or_else(PoisonError::into_inner);
-        match cells.iter().find(|(known, _)| *known == wanted) {
+        match cells.iter().find(|(known, _)| *known == key) {
             Some((_, cell)) => Arc::clone(cell),
             None => {
                 let cell = IgnoredCell::default();
-                cells.push((wanted.clone(), Arc::clone(&cell)));
+                cells.push((key.clone(), Arc::clone(&cell)));
                 cell
             }
         }
     };
-    let read = || files.ignored(entries, &wanted, until).map(Arc::new);
+    let read = || {
+        let scope =
+            target.map(|name| fastgate_workspace::boundary::Scope::new(request.project, name));
+        let scope = scope.transpose().map_err(Unkeyable)?;
+        files
+            .ignored_for(entries, &key.0, until, scope)
+            .map(Arc::new)
+    };
     cell.get_or_init(read).clone()
 }

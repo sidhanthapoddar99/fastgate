@@ -27,6 +27,7 @@ pub fn fragment() -> Value {
 fn part_of(mut v: Value) -> Value {
     if let Some(top) = v.as_object_mut() {
         top.remove("required");
+        top.remove("allOf");
         top.insert("title".into(), Value::from("fastgate.toml part"));
     }
     if let Some(props) = v.get_mut("properties").and_then(Value::as_object_mut) {

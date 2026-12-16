@@ -63,7 +63,7 @@ impl Project {
             "[cache]\nreuse = true\n[target.net]\nrunner = 'dotnet'\n{target}\nenv = {{ PATH = \
              '{path}' }}\n"
         );
-        sample.write("fastgate.toml", &config);
+        sample.write("fastgate.toml", &crate::common::bounded(config));
         sample.write(".gitignore", "bin\nobj\n.git-fixture-home/\n/logs/\n");
         sample.write(
             "All.slnx",
@@ -158,8 +158,10 @@ impl Project {
         let file = self.sample.dir.path().join("fastgate.toml");
         let config = std::fs::read_to_string(file).expect("a config");
         assert!(config.contains(from), "{config}");
-        self.sample
-            .write("fastgate.toml", &config.replace(from, to));
+        self.sample.write(
+            "fastgate.toml",
+            &crate::common::bounded(config.replace(from, to)),
+        );
     }
 
     /// The variable that the tests saw.
@@ -245,7 +247,9 @@ fn a_compiler_server_that_nothing_could_stop_is_not_started() {
     let config = std::fs::read_to_string(project.sample.dir.path().join("fastgate.toml"));
     let own = "env = { DOTNET_PROCESSOR_COUNT = '7', ";
     let config = config.unwrap().replace("env = { ", own);
-    project.sample.write("fastgate.toml", &config);
+    project
+        .sample
+        .write("fastgate.toml", &crate::common::bounded(config));
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(

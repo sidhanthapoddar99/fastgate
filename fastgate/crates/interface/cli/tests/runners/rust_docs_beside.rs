@@ -94,7 +94,7 @@ impl Project {
         let root = sample.dir.path();
         let config =
             format!("[share]\ncpu = '2'\n[target.all]\nrunner = 'rust'\nbudget = '20s'\n{extra}");
-        write(root, "fastgate.toml", &config);
+        write(root, "fastgate.toml", &crate::common::bounded(config));
         write(
             root,
             "Cargo.toml",

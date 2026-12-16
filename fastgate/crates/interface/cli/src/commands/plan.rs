@@ -18,6 +18,7 @@ use std::path::Path;
 pub(crate) const SPEC: Spec = Spec {
     name: "plan",
     group: Group::Start,
+    project: crate::frame::spec::Project::Required,
     command,
     run,
     docs: &[Doc {
@@ -72,7 +73,7 @@ pub(crate) const SPEC: Spec = Spec {
 /// The command's long help.
 const ABOUT: &str = "Show the targets a run would check, each with the reasons that chose it (the changed \
     path, the rule with its place in the file, the owner and each `reaches` step), its \
-    tier and its last time. Cargo metadata can add Rust targets the rules miss. Without --changed, \
+    tier and its last time. Cargo can narrow a selected Rust target. Without --changed, \
     the full run: every default target. No test or check target runs.";
 
 fn command() -> Command {
@@ -135,7 +136,7 @@ fn plannable(compiled: &Compiled, rung: Rung, word: &str) -> Result<(), Failure>
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
     let compiled = &loaded.compiled;
-    let warnings = loaded.warnings.clone();
+    let mut warnings = loaded.warnings.clone();
     let word = m.get_one::<String>("rung").map_or("test", String::as_str);
     let declared = loaded
         .config
@@ -159,6 +160,12 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .diagnostics(warnings));
     }
     let mut made = made(&loaded, compiled, m)?;
+    let names: Vec<_> = made.plan.run_names().map(str::to_owned).collect();
+    warnings.extend(selection::boundaries::warnings(
+        &loaded,
+        &names,
+        made.tracked.as_deref(),
+    )?);
     if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
         made.header = format!("{}, {word} units only", made.header);
     }
@@ -177,6 +184,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 /// A plan and what it was made from.
 pub(crate) struct Made {
     pub(crate) plan: Plan,
+    /// Reuse the index already read for a changed plan in the starter’s warnings.
+    pub(crate) tracked: Option<Vec<String>>,
     pub(crate) header: String,
     /// The merge base, with --changed.
     pub(crate) base: Option<String>,
@@ -194,10 +203,11 @@ pub(crate) struct Made {
 fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Failure> {
     if let Some(reference) = m.get_one::<String>("changed") {
         let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
-        return changed(loaded, compiled, reference, rung(m), &repo);
+        return changed(loaded, reference, rung(m), &repo, None);
     }
     Ok(Made {
         plan: for_rung(compiled, full(compiled)?, rung(m))?,
+        tracked: None,
         header: "with no change set".to_owned(),
         base: None,
         rust_scopes: Default::default(),
@@ -255,35 +265,38 @@ fn place(root: &Path, input: &str) -> Result<Place, Failure> {
 /// cannot be read the selection goes on without them, which only widens it.
 pub(crate) fn changed(
     loaded: &Loaded,
-    compiled: &Compiled,
     reference: &str,
     rung: Rung,
     repo: &fastgate_workspace::git::Repo,
+    limit: Option<&[String]>,
 ) -> Result<Made, Failure> {
     let (changed, tracked) = {
         let _span = fastgate_base::trace::span("change_detection");
-        repo.changed_tracked(reference, |p| compiled.ignores_untracked(p))?
+        repo.changed_tracked(reference, |p| loaded.compiled.ignores_untracked(p))?
     };
-    changed_from(
+    let mut made = changed_from(
         loaded,
-        compiled,
         reference,
         rung,
         repo,
         changed,
         tracked.as_deref(),
-    )
+        limit,
+    )?;
+    made.tracked = tracked;
+    Ok(made)
 }
 
 pub(super) fn changed_from(
     loaded: &Loaded,
-    compiled: &Compiled,
     reference: &str,
     rung: Rung,
     repo: &fastgate_workspace::git::Repo,
     changed: fastgate_workspace::git::Changed,
     tracked: Option<&[String]>,
+    limit: Option<&[String]>,
 ) -> Result<Made, Failure> {
+    let compiled = &loaded.compiled;
     let _span = fastgate_base::trace::span("selection");
     crate::runview::keep_cargo_answers(loaded, || Ok(repo.common_dir()?));
     let unsure = changed.unsure();
@@ -291,39 +304,40 @@ pub(super) fn changed_from(
         paths: changed.paths,
         outside: changed.outside,
     };
-    let mut only_go_source = false;
-    let (plan, rust_scopes) = if let Some(reason) = unsure {
+    let (mut plan, can_narrow) = if let Some(reason) = unsure {
         (
             fastgate_workspace::select::every_automatic(compiled, &changes, rung, reason)?,
-            Default::default(),
+            false,
         )
     } else {
         let inputs = selection::inputs::unverified_with_tracked(loaded, tracked, &changes);
-        let plan = select(compiled, &changes)?;
-        let (plan, scopes) = if rung == Rung::Test && inputs.is_empty() {
-            only_go_source = changed.skipped_untracked == 0
-                && fastgate_lang_go::changes_only_source(&loaded.config, &changes);
-            fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, tracked, plan)
-                .map_err(Failure)?
-        } else {
-            (
-                fastgate_lang_rust::cargo::widen(
-                    loaded,
-                    &changes,
-                    Some(&repo.top),
-                    plan,
-                    rung == Rung::Test,
-                ),
-                Default::default(),
-            )
-        };
+        let mut plan = select(compiled, &changes)?;
+        if rung != Rung::Test {
+            plan = fastgate_lang_rust::cargo::widen(loaded, &changes, Some(&repo.top), plan, false);
+        }
         (
             fastgate_workspace::select::for_rung_with_inputs(compiled, plan, rung, &inputs)?,
-            scopes,
+            rung == Rung::Test && inputs.is_empty(),
         )
+    };
+    // Resolve explicit names first. Unrelated targets must not trigger Cargo metadata or
+    // affect the package scope of a test the user did request.
+    if let Some(names) = limit {
+        runview::boundaries::restrict(loaded, &mut plan, names);
+    }
+    let narrow = can_narrow && !plan.run.is_empty();
+    let only_go_source = narrow
+        && changed.skipped_untracked == 0
+        && fastgate_lang_go::changes_only_source(&loaded.config, &changes);
+    let (plan, rust_scopes) = if narrow {
+        fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, tracked, plan)
+            .map_err(Failure)?
+    } else {
+        (plan, Default::default())
     };
     Ok(Made {
         plan,
+        tracked: None,
         header: format!("for the changes since {reference}"),
         base: Some(changed.base),
         rust_scopes,
@@ -347,9 +361,15 @@ fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<O
             outside: vec![path.clone()],
         },
     };
-    let plan = fastgate_lang_rust::cargo::widen(loaded, &changes, None, plan, rung == Rung::Test);
+    let plan = if rung == Rung::Test {
+        plan
+    } else {
+        fastgate_lang_rust::cargo::widen(loaded, &changes, None, plan, false)
+    };
     let plan = for_rung(compiled, plan, rung)?;
-    let (times, warnings) = times_of(loaded, &plan);
+    let (times, mut warnings) = times_of(loaded, &plan);
+    let names: Vec<_> = plan.run_names().map(str::to_owned).collect();
+    warnings.extend(selection::boundaries::warnings(loaded, &names, None)?);
     let mut body = text::trace(&plan.paths[0]);
     body.push('\n');
     body.push_str(&text::plan(
@@ -403,6 +423,7 @@ mod tests {
         let trace = PathTrace {
             path: "apps/web/a.ts".into(),
             fate: Fate::Unowned,
+            also_owned: Vec::new(),
             readers: Vec::new(),
             shadowed: Vec::new(),
         };

@@ -23,7 +23,7 @@ fn project() -> Option<Sample> {
         config += &format!("[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\n");
         lock += &format!("\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     }
-    write(root, "fastgate.toml", &config);
+    write(root, "fastgate.toml", &crate::common::bounded(config));
     write(root, "Cargo.lock", &lock);
     let crates = [
         ("alpha", "", "#[test]\nfn alpha() {}\n"),

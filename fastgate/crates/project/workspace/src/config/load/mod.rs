@@ -6,6 +6,7 @@
 mod discover;
 pub(in crate::config) mod folder;
 pub(in crate::config) mod include;
+mod inherit;
 mod layers;
 mod lenient;
 mod machine;
@@ -161,6 +162,11 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// The original contents of a configuration file, before merging and overrides.
+    pub fn loaded_bytes(&self, path: &Path) -> Option<&[u8]> {
+        self.contents.get(path)?.as_deref().map(str::as_bytes)
+    }
+
     pub fn show_insights(&self) -> bool {
         self.config.show_insights
     }
@@ -503,7 +509,8 @@ fn check_and_resolve(
     mut faults: Vec<Diagnostic>,
 ) -> Result<Resolved, Vec<Diagnostic>> {
     add_new(&mut faults, layers.iter().flat_map(check_layer).collect());
-    let tree = stack(layers, &mut faults);
+    let mut tree = stack(layers, &mut faults);
+    inherit::apply(&mut tree);
     let sink = Sink::default();
     let project = read_project(&tree, &sink);
     let fresh = sink
@@ -512,6 +519,19 @@ fn check_and_resolve(
         .filter(|d| !follows(d, &faults))
         .collect();
     add_new(&mut faults, fresh);
+    // A failed parse can hide the boundary declarations. Report the missing section only
+    // after reading every layer successfully.
+    if project.boundary.is_empty() && faults.is_empty() {
+        let error = Diagnostic::error(
+            &fastgate_diag::codes::config::BOUNDARY_BAD,
+            "define at least one `[boundary.<name>]` with `paths` in fastgate.toml",
+        );
+        let root = layers.iter().find(|layer| layer.kind == LayerKind::Project);
+        faults.push(match root {
+            Some(layer) => layer.tree.source.place(error, "boundary"),
+            None => error,
+        });
+    }
     match resolve(&project, layers, root, user_home) {
         Ok((config, setting_sources)) if faults.is_empty() => {
             Ok((tree, project, config, setting_sources))

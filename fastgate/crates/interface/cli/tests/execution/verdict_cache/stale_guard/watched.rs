@@ -80,10 +80,7 @@ fn main() {
     )
     .unwrap();
     commit_workspace(root);
-    std::thread::sleep(std::time::Duration::from_millis(2100));
-    assert_eq!(run_leaf(&project).0, 0);
-    let (_, reused_link) = run_leaf(&project);
-    assert!(matched_pass(&reused_link), "{reused_link:#}");
+    settle_pass(&project);
 
     fs::write(root.join("sub/added"), "x\n").unwrap();
     let (cl, after_linked_add) = run_leaf(&project);
@@ -159,13 +156,9 @@ fn symlink_on_the_way_retarget_and_escape_are_handled_safely() {
     .unwrap();
     commit_workspace(root);
 
-    std::thread::sleep(std::time::Duration::from_millis(2100));
-    let (c1, r1) = run_leaf(&project);
-    assert_eq!(c1, 0, "{r1:#}");
-    let (_, warm) = run_leaf(&project);
-    assert!(matched_pass(&warm), "run1:\n{r1:#}\nwarm:\n{warm:#}");
+    settle_pass(&project);
 
-    // Retargeting `sch/cur` from `a` to `b` must invalidate the pass and fail.
+    // Retargeting `sch/cur` from `a` to `b` must rebuild and fail.
     fs::remove_file(root.join("sch/cur")).unwrap();
     symlink("b", root.join("sch/cur")).unwrap();
     commit_workspace(root);
@@ -349,7 +342,7 @@ fn proc_macro_tracked_folder_invalidates_declared_pass_on_new_file() {
     }
     let project = Sample::new();
     let root = project.dir.path();
-    fs::write(root.join("fastgate.toml"), TARGETS).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), TARGETS).unwrap();
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nresolver = '3'\nmembers = ['dirmac', 'mathlib', 'leaf']\n",

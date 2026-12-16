@@ -41,7 +41,7 @@ fn rust_discovery_and_cases_get_a_separate_memory_limit_from_cargo_jobs() {
     let root = sample.dir.path();
     let mut config = fs::read_to_string(root.join("fastgate.toml")).unwrap();
     config.push_str("\n[target.a-wide.env]\nCARGO_BUILD_JOBS = '64'\n");
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     fs::write(
         root.join("build.rs"),
         r#"fn main() {
@@ -110,7 +110,7 @@ fn case() {
     generate_lockfile(root);
     let config = "[target.first]\nrunner = 'command'\nthreads = 3\ncommand = ['true']\n\
                   [target.later]\nrunner = 'rust'\npackages = ['later']\n";
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     gate(&sample, &["--test-all"], "3500MiB");
     assert!(root.join(".git/two-at-once").exists());
 }
@@ -159,7 +159,7 @@ fn project(peer: &str, rust_case: &str) -> Sample {
         format!("{RUST_CASE_START}\n{rust_case}\n}}\n"),
     )
     .unwrap();
-    fs::write(root.join("fastgate.toml"), suite_config(peer)).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), suite_config(peer)).unwrap();
     sample
 }
 

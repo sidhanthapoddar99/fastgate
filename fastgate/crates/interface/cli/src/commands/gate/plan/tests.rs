@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
-const CONFIG: &str = "[target.t]\nrunner = 'command'\ncommand = ['true']\n";
+const CONFIG: &str = "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n";
 
 fn git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")

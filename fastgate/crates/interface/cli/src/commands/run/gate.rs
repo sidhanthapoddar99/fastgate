@@ -76,7 +76,9 @@ pub(in crate::commands) struct Tests<'a> {
 impl Tests<'_> {
     /// What the stored passes of the gate's tests answer, for a gate that would ask `queue`.
     pub(in crate::commands) fn look(&self, queue: &Queue) -> Answered {
-        self.with(self.picked, None, |work| work.look(self.home, queue))
+        self.with(self.picked, None, |work| {
+            work.look(self.home, queue, |_| {})
+        })
     }
 
     /// Reports the rung from `answered` alone, which holds every one of its targets.
@@ -210,7 +212,9 @@ mod tests {
     use fastgate_workspace::config::{Find, LoadOptions};
 
     fn fixture() -> (tempfile::TempDir, Loaded, Queue) {
-        configured("[target.t]\nrunner = 'command'\ncommand = ['true']\n")
+        configured(
+            "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
+        )
     }
 
     fn configured(settings: &str) -> (tempfile::TempDir, Loaded, Queue) {

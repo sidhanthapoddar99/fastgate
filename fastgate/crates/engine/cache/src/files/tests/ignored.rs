@@ -157,7 +157,11 @@ fn an_empty_folder_a_run_made_is_left_out_by_the_name_it_is_told_by() {
     let files = fixture.look();
     let was = of(&files, &all()).expect("read");
     fs::create_dir_all(fixture.root.join("web/.benchmarks")).expect("a folder");
-    let now = of(&files, &all()).expect("read");
+    let (after, _) = files
+        .later(until())
+        .unwrap()
+        .expect("the empty folder appeared");
+    let now = of(&after, &all()).expect("read");
     let moved = was.moved(&now);
     assert_eq!(moved, names(&["web/.benchmarks/"]));
     let line = now.line(&moved[0]);

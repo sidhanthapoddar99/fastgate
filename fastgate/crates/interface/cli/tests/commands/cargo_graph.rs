@@ -7,7 +7,7 @@ mod data_readers;
 mod scope;
 
 #[test]
-fn cargo_graph_widens_a_missed_dependent_and_explains_the_failed_run() {
+fn a_provider_change_reaches_declared_consumers_and_explains_the_failure() {
     let sample = workspace();
     let (run, exit) = json(&sample, &["run", "--changed", "HEAD", "--no-fail-fast"]);
     assert_eq!(exit, 1, "{run}");
@@ -28,13 +28,13 @@ fn cargo_graph_widens_a_missed_dependent_and_explains_the_failed_run() {
         assert_eq!(exit, 0, "{why}");
         let selection = &why["explanation"]["selection"];
         assert_eq!(selection["selected"], true, "{why}");
-        assert_eq!(selection["reasons"][0]["kind"], "cargo-graph", "{why}");
+        assert_eq!(selection["reasons"][0]["kind"], "owner", "{why}");
         assert_eq!(selection["reasons"][0]["path"], "provider/src/lib.rs");
     }
 }
 
 #[test]
-fn cargo_graph_widens_parts_without_selecting_unrelated_or_opt_in_targets() {
+fn provider_changes_reach_parts_without_unrelated_or_opt_in_targets() {
     let sample = workspace();
     let manifest = sample.dir.path().join("provider/Cargo.toml");
     let original = fs::read_to_string(&manifest).unwrap();
@@ -46,9 +46,11 @@ fn cargo_graph_widens_parts_without_selecting_unrelated_or_opt_in_targets() {
         .iter()
         .map(|v| v["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["declared", "dependent", "suite"], "{plan}");
-    assert_eq!(targets[2]["reasons"][0]["kind"], "cargo-graph");
-    assert_eq!(targets[2]["reasons"][0]["path"], "provider/Cargo.toml");
+    assert_eq!(names, ["dependent", "suite"], "{plan}");
+    assert_eq!(plan["covered"][0]["name"], "declared");
+    assert_eq!(plan["covered"][0]["covered_by"], "dependent");
+    assert_eq!(targets[1]["reasons"][0]["kind"], "owner");
+    assert_eq!(targets[1]["reasons"][0]["path"], "provider/Cargo.toml");
 }
 
 #[test]
@@ -61,7 +63,7 @@ fn root_targets_use_workspace_defaults_after_a_member_query() {
          default-members = ['independent']\nresolver = '3'\n",
     )
     .unwrap();
-    fs::write(
+    crate::common::write_project(
         dir.join("fastgate.toml"),
         format!("{CONFIG}\n[target.root-defaults]\nrunner = 'rust'\n"),
     )
@@ -95,19 +97,20 @@ fn json(sample: &Sample, args: &[&str]) -> (Value, i32) {
 }
 
 #[test]
-fn unavailable_cargo_metadata_widens_automatic_rust_targets() {
+fn unavailable_metadata_keeps_tests_within_declared_boundaries() {
     let sample = workspace();
     let path = fixture::cargo_shim(sample.home.path(), "[ \"$1\" != metadata ] || exit 1");
     let (plan, exit) = json_with(&sample, &["plan", "--changed", "HEAD"], &[("PATH", &path)]);
     assert_eq!(exit, 0, "{plan}");
     let targets = plan["targets"].as_array().unwrap();
-    assert_eq!(targets.len(), 4, "{plan}");
-    assert_eq!(targets[2]["name"], "independent");
-    assert_eq!(targets[2]["reasons"][0]["kind"], "cargo-graph-unavailable");
+    assert_eq!(targets.len(), 2, "{plan}");
+    assert_eq!(targets[0]["name"], "dependent");
+    assert_eq!(targets[1]["name"], "suite");
+    assert_eq!(plan["covered"][0]["name"], "declared");
 }
 
 #[test]
-fn one_stalled_metadata_probe_widens_other_manifests_without_retrying() {
+fn a_stalled_probe_does_not_add_unrelated_targets_or_trigger_retries() {
     let sample = workspace();
     let marker = sample.dir.path().join("metadata-probes");
     let shim = format!(
@@ -116,10 +119,17 @@ fn one_stalled_metadata_probe_widens_other_manifests_without_retrying() {
     let path = fixture::cargo_shim(sample.home.path(), &shim);
     let (plan, exit) = json_with(&sample, &["plan", "--changed", "HEAD"], &[("PATH", &path)]);
     assert_eq!(exit, 0, "{plan}");
-    for name in ["dependent", "independent", "suite"] {
+    for name in ["dependent", "suite"] {
         let target = target(&plan, name);
-        assert_eq!(target["reasons"][0]["kind"], "cargo-graph-unavailable");
+        assert_eq!(target["reasons"][0]["kind"], "owner");
     }
+    assert!(
+        plan["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["name"] != "independent")
+    );
     assert_eq!(fs::read_to_string(marker).unwrap(), "probe\n");
 }
 
@@ -132,7 +142,7 @@ fn json_with(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i3
 fn workspace() -> Sample {
     let sample = Sample::new();
     let dir = sample.dir.path();
-    write(dir, "fastgate.toml", CONFIG);
+    write(dir, "fastgate.toml", &crate::common::bounded(CONFIG));
     write(dir, "Cargo.lock", LOCK);
     write(dir, ".gitignore", "target/\n");
     let crates = [
@@ -152,25 +162,38 @@ fn workspace() -> Sample {
 
 const CONFIG: &str = r#"
 
+[boundary.lane-declared]
+paths = ["provider/**"]
 [target.declared]
 runner = "command"
 command = ["true"]
-owns = ["provider/**"]
+boundary = 'lane-declared'
 covered-by = ["dependent"]
 
+[boundary.consumer]
+paths = ["consumer/**"]
+uses = ["lane-declared"]
+
+[boundary.other]
+paths = ["independent/**"]
+
 [target.dependent]
+boundary = "consumer"
 runner = "rust"
 manifest = "consumer/Cargo.toml"
 
 [target.independent]
+boundary = "other"
 runner = "rust"
 packages = ["independent"]
 
 [target.suite]
+boundary = "consumer"
 runner = "parts"
 parts = ["leaf"]
 
 [target.leaf]
+boundary = "consumer"
 runner = "rust"
 selection = "opt-in"
 packages = ["consumer"]
@@ -197,7 +220,7 @@ version = "0.1.0"
 fn lint_and_typecheck_plans_use_the_same_cargo_dependency_reach() {
     let sample = workspace();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             "{CONFIG}\n[target.consumer-clippy]\nrunner = 'clippy'\nrung = 'lint'\n\

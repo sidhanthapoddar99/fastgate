@@ -5,7 +5,7 @@ use crate::config::keys::target::TargetDef;
 use std::fmt::Write as _;
 
 /// The keys a person reads first. Every other key follows by its name.
-const FIRST: [&str; 5] = ["runner", "cwd", "manifest", "source", "command"];
+const FIRST: [&str; 6] = ["boundary", "runner", "cwd", "manifest", "source", "command"];
 
 impl Found {
     /// The text of the config file.
@@ -13,6 +13,17 @@ impl Found {
         let mut out = String::from(
             "# Written by `fastgate init`. Paths are relative to this file. `fastgate check` measures it.\n",
         );
+        if self.lanes.is_empty() {
+            out.push_str("\n[boundary.project]\npaths = [\"**\"]\n");
+        }
+        for lane in &self.lanes {
+            let paths = toml::Value::try_from(&lane.paths).expect("path list");
+            let _ = writeln!(out, "\n[boundary.{}]\npaths = {paths}", lane.name);
+            if !lane.uses.is_empty() {
+                let uses = toml::Value::try_from(&lane.uses).expect("dependency list");
+                let _ = writeln!(out, "uses = {uses}");
+            }
+        }
         for found in &self.targets {
             let _ = write!(out, "\n[target.{}]\n{}", found.name, keys(&found.config));
         }

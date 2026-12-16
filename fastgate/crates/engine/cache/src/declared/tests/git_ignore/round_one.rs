@@ -20,16 +20,20 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 const CONSUMER: &str = r#"
+[boundary.cases]
+paths = ['app/*.js']
+[boundary.libraries]
+paths = ['packages/**']
 [target.t]
+boundary = 'cases'
 runner = 'command'
 command = ['/bin/sh', 'app/test.js']
 cache-inputs = 'declared'
-owns = ['app/*.js']
 
 [target.unit]
+boundary = 'libraries'
 runner = 'command'
 command = ['/bin/true']
-owns = ['packages/**']
 "#;
 
 fn consumer(config: &str, destination: &Path) -> Fixture {
@@ -61,8 +65,8 @@ fn round_one_narrow_owner_glob_refuses_an_external_package() {
 #[test]
 fn round_one_literal_glob_prefix_inside_an_ignored_store_refuses_external_package() {
     let config = CONSUMER.replace(
-        "owns = ['app/*.js']",
-        "reads = ['runtime/node_modules/pkg/*.json']",
+        "paths = ['app/*.js']",
+        "paths = ['app/*.js']\nreads = ['runtime/node_modules/pkg/*.json']",
     );
     let fixture = project(&config, "/runtime/\n");
     let root = &fixture.project.root;
@@ -84,8 +88,8 @@ fn round_one_ignored_working_directory_cannot_reuse_a_changed_script() {
         &CONSUMER
             .replace("'/bin/sh', 'app/test.js'", "'/bin/sh', 'test.sh'")
             .replace(
-                "owns = ['app/*.js']",
-                "owns = ['app/**']\ncwd = 'app/build/suite'",
+                "paths = ['app/*.js']",
+                "paths = ['app/**']\ncwd = 'app/build/suite'",
             ),
         "/app/build/\n",
     );
@@ -101,9 +105,12 @@ fn round_one_ignored_working_directory_cannot_reuse_a_changed_script() {
 #[test]
 fn a_legacy_suite_keeps_the_working_directory_of_its_command_owned() {
     let config = CONSUMER
-        .replace("owns = ['app/*.js']", "owns = ['app/**']")
         .replace(
-            "command = ['/bin/true']\nowns = ['packages/**']",
+            "paths = ['app/*.js']",
+            "paths = ['app/**']\ninclude = ['app/build/**']",
+        )
+        .replace(
+            "command = ['/bin/true']",
             "command = ['/bin/sh', 'test.sh']\ncwd = 'app/build/suite'\ncovered-by = ['t']",
         )
         + "\n[cache]\ngit-ignore = false\n";
@@ -128,12 +135,12 @@ fn round_one_legacy_covered_unit_cannot_cancel_the_suites_include() {
     let fixture = project(
         &CONSUMER
             .replace(
-                "owns = ['app/*.js']",
-                "owns = ['app/**']\ninclude-ignored = ['app/build']",
+                "paths = ['app/*.js']",
+                "paths = ['app/**']\ninclude = ['app/build/**']\ninclude-ignored = ['app/build']",
             )
             .replace(
-                "owns = ['packages/**']",
-                "covered-by = ['t']\ngit-ignore = false",
+                "command = ['/bin/true']",
+                "command = ['/bin/true']\ncovered-by = ['t']\ngit-ignore = false",
             ),
         "/app/build/\n",
     );
@@ -143,7 +150,7 @@ fn round_one_legacy_covered_unit_cannot_cancel_the_suites_include() {
 
 #[test]
 fn round_one_unignored_private_workspace_entry_stops_the_hints_without_opening_it() {
-    let config = CONSUMER.replace("owns = ['app/*.js']", "owns = ['app/**']");
+    let config = CONSUMER.replace("paths = ['app/*.js']", "paths = ['app/**']");
     let fixture = consumer(&config, Path::new("../../packages/ui"));
     let root = &fixture.project.root;
     write(root, "packages/ui/index.js", "stable");
@@ -164,7 +171,10 @@ fn round_one_unignored_private_workspace_entry_stops_the_hints_without_opening_i
 
 #[test]
 fn round_one_never_opens_an_initialized_submodules_ignored_directory() {
-    let config = CONSUMER.replace("owns = ['app/*.js']", "reads = ['vendor/widget/**/*.rs']");
+    let config = CONSUMER.replace(
+        "paths = ['app/*.js']",
+        "paths = ['app/*.js']\nreads = ['vendor/widget/**/*.rs']",
+    );
     let fixture = project(&config, "");
     let root = &fixture.project.root;
     let source = tempfile::tempdir().unwrap();
@@ -210,8 +220,8 @@ fn round_one_never_opens_an_initialized_submodules_ignored_directory() {
 #[test]
 fn round_one_check_reports_siblings_skipped_by_a_partial_override() {
     let config = CONSUMER.replace(
-        "owns = ['app/*.js']",
-        "reads = ['generated/*.json']\ninclude-ignored = ['generated/keep.json']",
+        "paths = ['app/*.js']",
+        "paths = ['app/*.js']\nreads = ['generated/*.json']\ninclude-ignored = ['generated/keep.json']",
     );
     let fixture = project(&config, "/generated/\n");
     write(&fixture.project.root, "generated/keep.json", "1");

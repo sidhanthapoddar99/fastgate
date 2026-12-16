@@ -48,17 +48,6 @@ because then no target in the loop could be judged covered.",
     next: Some("fastgate help selection"),
 };
 
-pub const OWNS_OVERLAP: Code = Code {
-    id: "FG4005",
-    exit: ExitClass::Usage,
-    title: "two targets' `owns` match one path",
-    explain: "A target's `owns` becomes a rule after every explicit `[[rule]]`, in target-name order. When \
-two of those rules match one path, the order between them was never written down, so fastgate cannot \
-know which owner is meant. Narrow one `owns`, or write an explicit `[[rule]]` for the path, which comes \
-first.",
-    next: Some("fastgate help selection"),
-};
-
 pub const GROUP_IN_SELECTS: Code = Code {
     id: "FG4006",
     exit: ExitClass::Usage,
@@ -186,7 +175,6 @@ pub const ALL: &[&Code] = &[
     &UNKNOWN_NAME,
     &NAME_CLASH,
     &BAD_COVER,
-    &OWNS_OVERLAP,
     &GROUP_IN_SELECTS,
     &RULE_MATCHES_NOTHING,
     &RULE_NEVER_WINS,

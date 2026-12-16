@@ -151,7 +151,7 @@ mod tests {
             make(root, &[EXAMPLE]).unwrap();
             std::fs::write(root.join(EXAMPLE.path), example).unwrap();
             let file = root.join("fastgate.toml");
-            std::fs::write(&file, "[target.py]\nrunner = 'pytest'\n").unwrap();
+            std::fs::write(&file, "[boundary.suite]\npaths = ['**']\n[target.py]\nboundary = 'suite'\nrunner = 'pytest'\n").unwrap();
             load(&LoadOptions::files_only(Find::File(file))).expect("loads")
         };
         let plain = load(EXAMPLE.text);

@@ -59,13 +59,15 @@ impl M {
         self.rule(globs, except, RuleAction::Ignore)
     }
 
-    pub(super) fn owns(mut self, target: &str, globs: &[&str]) -> Self {
+    pub(super) fn boundary(mut self, target: &str, globs: &[&str]) -> Self {
         self.0.rules.push(Rule {
             paths: globs.iter().map(|g| pat(g)).collect(),
             except: Vec::new(),
             action: RuleAction::Owner(target.into()),
-            origin: RuleOrigin::Owns {
-                target: target.into(),
+            origin: RuleOrigin::Boundary {
+                name: target.into(),
+                ignore: vec![],
+                include: vec![],
             },
             source: Location::file("fastgate.toml"),
         });

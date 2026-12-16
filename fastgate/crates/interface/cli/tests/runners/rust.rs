@@ -32,7 +32,8 @@ fn project_at(sample: Sample, source: &str) -> Sample {
     fs::write(dir.join("src/lib.rs"), source).expect("source");
     fs::write(dir.join(".gitignore"), "/target\n").expect("ignore Cargo outputs");
     fixture::lock(dir, "fork-fixture");
-    fs::write(dir.join("fastgate.toml"), TARGET).expect("default runner configuration");
+    crate::common::write_project(dir.join("fastgate.toml"), TARGET)
+        .expect("default runner configuration");
     commit(dir, "fork fixture");
     sample
 }
@@ -168,7 +169,7 @@ fn native_runner_passes_hyphenated_sibling_binary_variables() {
         }"#,
     )
     .expect("integration test");
-    fs::write(
+    crate::common::write_project(
         dir.join("fastgate.toml"),
         "[target.rust]
 runner = 'rust'
@@ -219,7 +220,7 @@ printf 'case\\n' >> case-launches
 exec \"$@\"
 ",
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!("{TARGET}case-wrap = ['./case-wrapper']\n"),
     )
@@ -264,7 +265,7 @@ done
 exec "$@"
 "#,
     );
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!("{TARGET}case-wrap = ['./without-verdict-witness']\n"),
     )
@@ -315,7 +316,7 @@ runner = "command"
 command = ["/bin/sh", "-c", "printf '%s' \"$FASTGATE_LEASE\" > nested-lease"]
 "#,
     );
-    fs::write(&config, body).unwrap();
+    crate::common::write_project(&config, body).unwrap();
     let gate = env!("CARGO_BIN_EXE_fastgate");
     let result = run_with(&sample, 0, &[("FIXTURE_GATE", gate)]);
     assert_tool(&result);
@@ -335,7 +336,8 @@ fn native_runner_reports_case_timeout_without_switching_runners() {
     let sample = project("#[test] fn blocked() { loop { std::thread::park(); } }");
     let config = sample.dir.path().join("fastgate.toml");
     let body = fs::read_to_string(&config).unwrap();
-    fs::write(config, body.replace("budget = '30s'", "budget = '100ms'")).unwrap();
+    crate::common::write_project(config, body.replace("budget = '30s'", "budget = '100ms'"))
+        .unwrap();
     let out = run_output(&sample, &[]);
     let result: Value = serde_json::from_slice(&out.stdout).expect("JSON run receipt");
     assert_tool(&result);
@@ -405,7 +407,7 @@ fn check_detached_lock(pipe_holder: &str) {
         .replace("// PIPE_HOLDER", pipe_holder),
     );
     let config = sample.dir.path().join("fastgate.toml");
-    fs::write(&config, format!("{TARGET}threads = 1\n")).unwrap();
+    crate::common::write_project(&config, format!("{TARGET}threads = 1\n")).unwrap();
 
     let result = run(&sample, 1);
     assert_tool(&result);

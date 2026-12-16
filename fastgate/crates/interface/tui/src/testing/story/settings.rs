@@ -30,7 +30,7 @@ db.memory=3g|db.tmpfs=2g|db.max-connections=400|db.idle-stop-minutes=30|\
 database.main.image=postgres:18|database.main.schemas=[]|database.main.settings=[]|\
 database.main.initdb-args=[]|database.main.shards=1|database.main.description=|\
 target.fastgate.root=fastgate|target.fastgate.paths=[]|target.fastgate.packages=[]|\
-target.fastgate.features=[]|target.fastgate.needs=[]|target.fastgate.owns=[]|\
+target.fastgate.features=[]|target.fastgate.needs=[]|target.fastgate.bins=false|\
 target.fastgate.reaches=[]|target.fastgate.reads=[]|target.fastgate.wrap=[]|\
 target.fastgate.case-wrap=[]|target.fastgate.cache-inputs=auto|target.fastgate.doc=true|\
 target.fastgate.git-ignore=true|target.fastgate.include-ignored=[]|target.fastgate.tier=fast|\

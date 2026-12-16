@@ -103,7 +103,10 @@ pub(crate) mod tests {
         fs::write(
             root.join("fastgate.toml"),
             r#"
+[boundary.suite]
+paths = ["src/**"]
 [target.python]
+boundary = "suite"
 rung = "typecheck"
 runner = "mypy"
 version = "1.15"
@@ -129,21 +132,27 @@ reads = ["app.py"]
 paths = ["*.md"]
 ignore = true
 
+[boundary.base-lane]
+paths = ["base.rs"]
 [target.base]
+boundary = "base-lane"
 runner = "command"
 command = ["true"]
-owns = ["base.rs"]
 covered-by = ["api"]
 
+[boundary.api-lane]
+paths = ["api.rs"]
 [target.api]
+boundary = "api-lane"
 runner = "command"
 command = ["true"]
-owns = ["api.rs"]
 reads = ["fixtures.md", "*.fixture"]
 
+[boundary.other-lane]
+paths = ["other.rs"]
 [target.other]
+boundary = "other-lane"
 runner = "command"
 command = ["true"]
-owns = ["other.rs"]
 "#;
 }

@@ -11,7 +11,9 @@ const SUITES: &str = include_str!("../fixtures/suite-keys.toml");
 #[test]
 fn a_suite_loads_only_when_this_version_can_run_its_tool() {
     for runner in SuiteTool::NAMES {
-        let config = format!("[target.t]\nrunner = '{runner}'\n");
+        let config = format!(
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = '{runner}'\n"
+        );
         match Setup::new(&[("fastgate.toml", &config)], &[]).load(&[], &[]) {
             Ok(loaded) => {
                 let RunKind::Suite(suite) = &loaded.config.runs["t"].kind else {
@@ -72,7 +74,7 @@ fn container_images_are_names_and_no_options_patterns_or_variables() {
         assert_eq!(faults.len(), 1, "{image}: {faults:#?}");
         assert_eq!(faults[0].code.id, "FG2013", "{image}: {faults:#?}");
     }
-    let tool = "[target.t]\nrunner = 'ruff'\nversion = '0.14.9'\nrung = 'lint'\n";
+    let tool = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'ruff'\nversion = '0.14.9'\nrung = 'lint'\n";
     let faults = load(tool, "'postgres:17'").expect_err("a tool starts no container");
     assert!(faults.iter().any(|d| d.code.id == "FG6002"), "{faults:#?}");
 }
@@ -127,7 +129,7 @@ fn reuse_opened_was_removed_and_stops_the_load() {
 #[test]
 fn a_languages_test_table_sets_no_limit_of_another_language() {
     let config = "python.test.budget = '9s'\ntypescript.test.threads = 2\n\
-                  [target.go]\nrunner = 'go'\n";
+                  [boundary.lane]\npaths=['**']\n[target.go]\nboundary='lane'\nrunner = 'go'\n";
     let loaded = Setup::new(&[("fastgate.toml", config)], &[])
         .load(&[], &[])
         .expect("loads");

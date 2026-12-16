@@ -32,7 +32,7 @@ fn record_that_another_run_wrote_during_the_call_does_not_vouch_for_it() {
         let project = Sample::new();
         let root = project.dir.path();
         write(root, ".gitignore", "/target\n");
-        write(root, "fastgate.toml", &config);
+        crate::common::write_project(root.join("fastgate.toml"), &config).unwrap();
         let crates = [
             ("mathlib", "", PASSING_LIB),
             ("docs", uses_mathlib, documented),

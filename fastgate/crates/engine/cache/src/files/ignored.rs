@@ -18,6 +18,7 @@ use super::seen::Look;
 use super::{Files, Opens, Stop};
 use crate::Unkeyable;
 use crate::key::feed;
+use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Pattern;
 use glob::Globs;
@@ -81,6 +82,8 @@ pub struct Ignored {
     packages: Vec<String>,
     /// Ignored folders and files that are not in the key, sorted.
     pub unwatched: Vec<PathBuf>,
+    /// Unrecorded files and folder roots to observe during a test.
+    pub(crate) uncovered: Vec<PathBuf>,
     /// Credential files that count by size and time, because fastgate never opens one.
     pub unopened: Vec<PathBuf>,
     /// Links to folders, which count by their text, while what they lead to counts where it lies.
@@ -108,8 +111,8 @@ impl Files {
     pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {
         let (mut entries, mut empty) = (Vec::new(), Vec::new());
         for tree in &self.trees {
-            let (ignored, folders) = tree.ignored(until)?;
-            let folders = folders.into_iter().map(|path| tree.prefix.clone() + &path);
+            let ignored = tree.ignored(until)?;
+            let folders = tree.folders.iter().map(|path| tree.prefix.clone() + path);
             empty.extend(folders.filter(|path| {
                 let path = path.trim_end_matches('/');
                 !self.nested.contains(path) && !self.holds_folder(Path::new(path))
@@ -137,8 +140,18 @@ impl Files {
         wanted: &Wanted,
         until: Instant,
     ) -> Result<Ignored, Unkeyable> {
+        self.ignored_for(entries, wanted, until, None)
+    }
+
+    pub(crate) fn ignored_for(
+        &self,
+        entries: &Entries,
+        wanted: &Wanted,
+        until: Instant,
+        scope: Option<Scope>,
+    ) -> Result<Ignored, Unkeyable> {
         let look = Arc::new(look(&self.root, &self.exclude, until));
-        let globs = Globs::of(wanted)?;
+        let globs = Globs::of(wanted, scope)?;
         let index = self.ignored_index(wanted);
         Ok(collect(
             entries,
@@ -192,9 +205,9 @@ impl Files {
 }
 
 impl Ignored {
-    /// Files of the checkout counted individually, outside any installed packages.
-    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
-        self.files.keys().map(String::as_str)
+    /// Whether the install inventory already read this package manager record.
+    pub(crate) fn recorded(&self, path: &Path) -> bool {
+        fastgate_base::path::slashes(path).is_some_and(|name| self.installed.contains_key(&name))
     }
 
     /// The digest of the installed packages.
@@ -242,16 +255,22 @@ fn collect(
             walk.ignored_folder(path)?;
             continue;
         }
+        if !globs.file(path) {
+            walk.omit(path)?;
+            continue;
+        }
         let takes = globs.named(path) || wanted.seen.takes(path);
         let lifted = !excluded(&look.exclude, path.as_ref()) || globs.lifts(path, &look.exclude);
         let link = std::fs::symlink_metadata(look.root.join(path)).is_ok_and(|it| it.is_symlink());
         if !lifted || globs.made(path) || noise(path, link) && !globs.named(path) {
+            walk.omit(path)?;
             continue;
         }
         if takes {
             loose.push(path.clone());
         } else {
             walk.unwatched.push(path.into());
+            walk.omit(path)?;
         }
     }
     for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
@@ -269,11 +288,13 @@ fn collect(
         packages,
         installed,
         mut unwatched,
+        mut uncovered,
         counted,
         folder_links,
         ..
     } = walk;
     unwatched.sort_unstable();
+    uncovered.sort_unstable();
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
     // a link that leads elsewhere changes the key though neither folder changed.
@@ -296,6 +317,7 @@ fn collect(
         folders: looked,
         packages: installed,
         unwatched,
+        uncovered,
         unopened: read.unopened,
         folder_links,
     })

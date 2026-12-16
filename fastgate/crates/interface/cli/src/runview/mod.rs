@@ -2,6 +2,7 @@
 //! out, the project's home folder and ID, the slow-first order from history, the timings a run
 //! records, and the run's output.
 
+pub(crate) mod boundaries;
 pub(crate) mod retained;
 
 pub(crate) mod cache;
@@ -41,6 +42,8 @@ use std::path::{Path, PathBuf};
 #[derive(Clone)]
 pub(crate) struct Picked {
     pub targets: Vec<String>,
+    /// The starter consumes the index names before cloning or sharing this selection.
+    pub(crate) tracked: Option<Vec<String>>,
     pub header: String,
     pub left_out: Vec<(String, String)>,
     pub selection: Option<fastgate_workspace::select::Outcome>,
@@ -109,6 +112,7 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
         changed: Vec::new(),
         only_go_source: false,
         warnings: Vec::new(),
+        tracked: None,
     })
 }
 
@@ -148,6 +152,7 @@ pub(crate) fn from_plan(
         changed: plan.paths.iter().map(|trace| trace.path.clone()).collect(),
         only_go_source: false,
         warnings: Vec::new(),
+        tracked: None,
         reasons: plan
             .run
             .iter()
@@ -358,6 +363,7 @@ pub(crate) fn log_place(
 pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -> Picked {
     let mut picked = from_plan(loaded, &made.plan, made.header, made.base);
     picked.rust_scopes = made.rust_scopes;
+    picked.tracked = made.tracked;
     picked.only_go_source = made.only_go_source;
     picked.warnings = made.warnings;
     picked.rust_scopes.retain(|leaf, _| {
@@ -385,15 +391,20 @@ pub(crate) fn pick(
         .get_many::<String>("targets")
         .map(|v| v.cloned().collect())
         .unwrap_or_default();
+    if m.get_flag("all") {
+        let mut picked = named(
+            loaded,
+            &loaded.config.runs.keys().cloned().collect::<Vec<_>>(),
+        )?;
+        picked.header = "every test target in every boundary".into();
+        return Ok(picked);
+    }
+    let changed = m.get_one::<String>("changed").map(String::as_str);
     if !names.is_empty() {
         let _span = fastgate_base::trace::span("selection");
-        return named(loaded, &names);
+        return boundaries::explicit(loaded, opened, &names, changed);
     }
-    choose(
-        loaded,
-        opened,
-        m.get_one::<String>("changed").map(String::as_str),
-    )
+    choose(loaded, opened, changed)
 }
 
 /// The targets `changed` selects in `opened`, which is opened only then, or every default target.
@@ -406,10 +417,10 @@ pub(crate) fn choose(
     if let Some(reference) = changed {
         let made = crate::commands::plan::changed(
             loaded,
-            compiled,
             reference,
             fastgate_workspace::select::Rung::Test,
             opened.repo()?,
+            None,
         )?;
         return Ok(from_changed(loaded, made));
     }
@@ -502,6 +513,7 @@ mod tests {
             changed: Vec::new(),
             only_go_source: false,
             warnings: Vec::new(),
+            tracked: None,
         };
         assert_eq!(
             nothing_to_run(&picked(Vec::new(), Some(Outcome::AllIgnored))),

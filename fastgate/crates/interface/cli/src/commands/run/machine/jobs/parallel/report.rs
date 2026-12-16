@@ -577,7 +577,7 @@ mod tests {
         let file = root.path().join("fastgate.toml");
         std::fs::write(
             &file,
-            "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
+            "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
         )
         .unwrap();
         let config = fastgate_workspace::config::load(
@@ -974,7 +974,7 @@ mod tests {
         let file = root.path().join("fastgate.toml");
         std::fs::write(
             &file,
-            "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
+            "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
         )
         .unwrap();
         let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();

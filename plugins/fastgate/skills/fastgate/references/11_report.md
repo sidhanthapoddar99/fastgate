@@ -7,7 +7,7 @@
 Report a problem in fastgate, not in the project it checks:
 
 - fastgate crashed: exit 70, `FG1900`, or a message that says fastgate hit an internal error.
-- A pass looks wrong: a target kept its pass after an edit its tests read, or the reuse line names a reason that does not fit the change.
+- A target kept a pass after a relevant input changed. Check the committed boundary, filters and `reads` first to distinguish a missing declaration from a reuse defect.
 - A refusal looks wrong: fastgate refused a config, a run or a flag that its own help says is allowed.
 - An error does not say what to do: `fastgate explain <code>` and the error's `next:` line leave you without a fix.
 

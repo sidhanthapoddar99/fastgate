@@ -14,6 +14,7 @@ use std::io;
 pub(crate) const SPEC: Spec = Spec {
     name: "cache",
     group: Group::Setup,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: &[

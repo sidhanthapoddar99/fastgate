@@ -12,7 +12,8 @@ fn the_suggested_line_loads_and_sets_its_key() {
             tempfile::tempdir().expect("temp"),
             tempfile::tempdir().expect("temp"),
         );
-        let text = fastgate_tui::suggested_config(target) + "runner = \"rust\"\n";
+        let text = fastgate_tui::suggested_config(target)
+            + "runner = \"rust\"\nboundary = 'fixture'\n[boundary.fixture]\npaths = ['**']\n";
         std::fs::write(dir.path().join("fastgate.toml"), &text).expect("write");
         let show = ["config", "show", "--json"];
         let out = common::fastgate(dir.path(), home.path(), &show, &[]);

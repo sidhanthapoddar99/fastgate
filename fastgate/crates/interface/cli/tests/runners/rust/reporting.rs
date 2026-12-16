@@ -42,7 +42,7 @@ fn a_harness_that_reports_to_its_log_file_is_judged_by_that_report() {
     let mut manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
     manifest.push_str("[[test]]\nname = 'pages'\nharness = false\n");
     fs::write(root.join("Cargo.toml"), manifest).unwrap();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.rust]\nrunner = 'rust'\ntests = true\nbudget = '30s'\n",
     )

@@ -53,7 +53,7 @@ fn retarget(path: &Path, to: &str) {
 fn a_retarget_collapsing_two_fixed_includes_selects_both_automatic_targets() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             "[project]\ninclude = [\"a.toml\", \"z.toml\"]\n{TARGETS}\n\
@@ -98,7 +98,7 @@ fn a_retarget_collapsing_two_fixed_includes_selects_both_automatic_targets() {
 fn retargeting_an_in_tree_working_directory_selects_its_consumer() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"[target.consumer]
 runner = "command"
@@ -137,7 +137,7 @@ fn adding_retyping_and_removing_a_link_outside_the_project_widen_selection() {
     let root = sample.dir.path();
     let project = root.join("project");
     fs::create_dir(&project).unwrap();
-    fs::write(
+    crate::common::write_project(
         project.join("fastgate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"affected\"\n",
     )
@@ -168,20 +168,24 @@ fn adding_retyping_and_removing_a_link_outside_the_project_widen_selection() {
     plan("HEAD~1");
 }
 
-const HIDDEN: &str = r#"[target.consumer]
+const HIDDEN: &str = r#"[boundary.input]
+paths = ["a 'hidden' file"]
+[boundary.unrelated]
+paths = ["other/**"]
+[target.consumer]
+boundary = "input"
 runner = "command"
 command = ["grep", "-qx", "good", "a 'hidden' file"]
 selection = "affected"
 [target.other]
+boundary = "unrelated"
 runner = "command"
 command = ["true"]
 [target.manual]
+boundary = "unrelated"
 runner = "command"
 command = ["false"]
 selection = "opt-in"
-[[rule]]
-paths = ["a 'hidden' file"]
-owner = "consumer"
 "#;
 
 /// Git's diff cannot see an edit behind an assume-unchanged or skip-worktree flag, as in a sparse
@@ -260,7 +264,7 @@ fn changed_plan_and_run_refuse_unmerged_paths_even_when_the_link_is_absent() {
     let sample = Sample::new();
     let root = sample.dir.path();
     let config = root.join("fastgate.toml");
-    fs::write(
+    crate::common::write_project(
         &config,
         format!("{TARGETS}\n[[rule]]\npaths = [\"pivot\", \"other.txt\"]\nignore = true\n"),
     )

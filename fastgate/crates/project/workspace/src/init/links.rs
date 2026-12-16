@@ -2,7 +2,6 @@
 
 use super::tree::{Tree, resolve, within};
 use super::{Target, text};
-use crate::config::de::Sourced;
 use std::collections::BTreeSet;
 
 /// One manifest and what it names of the same repository.
@@ -26,56 +25,93 @@ impl Project {
     }
 }
 
-/// Gives each target in a folder of its own that folder, so an edit there runs it and not every
-/// target. A target whose folder holds another target gets none, neither does one whose folder
-/// holds sources of a target above it, and neither does a target at the root: an edit to a file
-/// that nobody owns runs everything.
-pub(super) fn own(targets: &mut [Target], projects: &[Project], tree: &Tree<'_>) {
-    let shared = |i: &usize| {
-        let (target, at) = (&targets[*i], targets[*i].at());
-        let mut others = targets.iter().enumerate().filter(|(j, _)| i != j);
-        targets.len() == 1
-            || at.is_empty()
-            || at.contains(['*', '?', '[', ']', '{', '}', '!', '\\'])
-            || others.any(|(_, one)| within(one.at(), at) || reads(one, target, projects, tree))
-    };
-    let alone: Vec<_> = (0..targets.len()).filter(|i| !shared(i)).collect();
-    for i in alone {
-        let glob = text(format!("{}/**", targets[i].at()));
-        let readers = readers(&targets[i], targets, projects);
-        targets[i].config.owns = Some(Sourced::default_value(vec![glob]));
-        targets[i].config.reaches = readers.into_iter().map(text).collect();
-    }
+#[derive(Debug)]
+pub(super) struct Lane {
+    pub name: String,
+    pub paths: BTreeSet<String>,
+    pub uses: BTreeSet<String>,
 }
 
-/// Whether a target in a folder above `target` can read the sources in its folder. Go and Cargo stop
-/// at a module or a workspace of its own. The other tools look everywhere below them.
-fn reads(above: &Target, target: &Target, projects: &[Project], tree: &Tree<'_>) -> bool {
+/// Keep a dependency-only project in the paths of every consumer. A cycle
+/// between two tested projects uses overlap instead of cyclic dependencies.
+pub(super) fn lanes(targets: &mut [Target], projects: &[Project], tree: &Tree<'_>) -> Vec<Lane> {
+    let mut lanes: Vec<_> = targets
+        .iter()
+        .map(|target| Lane {
+            name: format!("scope-{}", target.name),
+            paths: owned(target, targets, tree),
+            uses: BTreeSet::new(),
+        })
+        .collect();
+    let users: Vec<_> = targets
+        .iter()
+        .map(|t| readers(t, targets, projects))
+        .collect();
+    for (i, target) in targets.iter_mut().enumerate() {
+        target.config.boundary = Some(text(&lanes[i].name));
+        for (j, used) in users.iter().enumerate() {
+            if used.contains(&target.name) {
+                if users[i].contains(&lanes[j].name["scope-".len()..]) {
+                    let shared = lanes[j].paths.clone();
+                    lanes[i].paths.extend(shared);
+                } else {
+                    let name = lanes[j].name.clone();
+                    lanes[i].uses.insert(name);
+                }
+            }
+        }
+    }
+    lanes
+}
+
+/// A root project owns root files and source folders not owned by a nested
+/// project. Nested workspaces get separate paths even with a module at root.
+fn owned(target: &Target, targets: &[Target], tree: &Tree<'_>) -> BTreeSet<String> {
     let at = target.at();
-    let sources = match above.family {
-        "rust" if target.family == "rust" => return false,
-        "go" => "go",
-        "rust" => "rs",
-        "python" => "py",
-        "js" => "js ts jsx tsx mjs cjs mts cts vue svelte",
-        "cmake" => "c cc cpp cxx h hh hpp cmake",
-        _ => "cs fs vb",
+    let children: Vec<_> = targets
+        .iter()
+        .filter(|other| other.at() != at && within(other.at(), at))
+        .collect();
+    let prefix = if at.is_empty() {
+        String::new()
+    } else {
+        format!("{at}/")
     };
-    let module = |one: &Project, file: &str| {
-        one.family == "go" && within(&one.at, at) && within(file, &one.at)
-    };
-    let inner = |file: &str| above.family == "go" && projects.iter().any(|one| module(one, file));
-    let source = |file: &str| {
-        let end = file.rsplit_once('.');
-        end.is_some_and(|(_, end)| sources.split(' ').any(|one| one == end)) && !inner(file)
-    };
-    within(at, above.at()) && tree.under(at).any(source)
+    if children.is_empty() {
+        return [format!("{prefix}**")].into();
+    }
+    let mut paths = BTreeSet::from([format!("{prefix}*")]);
+    for nested in &children {
+        if reads(target, nested, tree) {
+            paths.insert(format!("{}/**", nested.at()));
+        }
+    }
+    for file in tree.under(at) {
+        if children.iter().any(|other| within(file, other.at())) {
+            continue;
+        }
+        let Some((top, _)) = file.strip_prefix(&prefix).and_then(|f| f.split_once('/')) else {
+            continue;
+        };
+        if !top.contains(['*', '?', '[', ']', '{', '}', '!', '\\']) {
+            paths.insert(format!("{prefix}{top}/**"));
+        }
+    }
+    paths
 }
 
 /// The targets that run a project which needs something in `target`'s folder, directly or through
 /// other projects, also through those that have no target.
 fn readers(target: &Target, targets: &[Target], projects: &[Project]) -> BTreeSet<String> {
-    let inside = |one: &&Project| one.family == target.family && within(&one.at, target.at());
+    let inside = |one: &&Project| {
+        one.family == target.family
+            && within(&one.at, target.at())
+            && !targets.iter().any(|other| {
+                other.family == target.family
+                    && other.at().len() > target.at().len()
+                    && within(&one.at, other.at())
+            })
+    };
     let mut next: Vec<&Project> = projects.iter().filter(inside).collect();
     let mut seen: BTreeSet<&str> = next.iter().map(|one| one.at.as_str()).collect();
     let mut names = BTreeSet::new();
@@ -88,4 +124,31 @@ fn readers(target: &Target, targets: &[Target], projects: &[Project]) -> BTreeSe
     }
     names.remove(&target.name);
     names
+}
+
+/// Whether a target in a folder above `target` can read the sources in its folder. Go and Cargo stop
+/// at a module or a workspace of its own. The other tools look everywhere below them.
+fn reads(above: &Target, target: &Target, tree: &Tree<'_>) -> bool {
+    let at = target.at();
+    let sources = match above.family {
+        "rust" if target.family == "rust" => return false,
+        "go" => "go",
+        "rust" => "rs",
+        "python" => "py",
+        "js" => "js ts jsx tsx mjs cjs mts cts vue svelte",
+        "cmake" => "c cc cpp cxx h hh hpp cmake",
+        _ => "cs fs vb",
+    };
+    let inner = |file: &str| {
+        above.family == "go"
+            && tree
+                .named("go.mod")
+                .iter()
+                .any(|f| within(super::folder(f), at) && within(file, super::folder(f)))
+    };
+    let source = |file: &str| {
+        let end = file.rsplit_once('.');
+        end.is_some_and(|(_, end)| sources.split(' ').any(|one| one == end)) && !inner(file)
+    };
+    within(at, above.at()) && tree.under(at).any(source)
 }

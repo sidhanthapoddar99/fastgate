@@ -23,7 +23,7 @@ fn a_clean_git_change_plan_still_selects_external_consumers() {
         outside.path().to_str().unwrap()
     );
     let root = s.dir.path();
-    std::fs::write(root.join("fastgate.toml"), config).expect("config");
+    crate::common::write_project(root.join("fastgate.toml"), config).expect("config");
     git(root, &["commit", "-qam", "external dependencies"]);
     for text in ["first", "a later edit outside the checkout"] {
         std::fs::write(outside.path().join("file"), text).expect("external input");
@@ -47,7 +47,7 @@ fn unverified_include_membership_and_local_config_widen_a_changed_plan() {
     let target =
         "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"affected\"\n";
     let project = root.join("fastgate.toml");
-    std::fs::write(&project, target).expect("config");
+    crate::common::write_project(&project, target).expect("config");
     git(root, &["commit", "-qam", "tracked configuration"]);
     let (clean, out) = s.json(&["plan", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{clean}");
@@ -65,7 +65,7 @@ fn unverified_include_membership_and_local_config_widen_a_changed_plan() {
     assert_eq!(code(&out), 0, "{local}");
     assert_eq!(names(&local), ["t"]);
     std::fs::remove_file(root.join("fastgate.local.toml")).expect("remove override fixture");
-    std::fs::write(
+    crate::common::write_project(
         &project,
         format!("[project]\ninclude = [\"parts/*.toml\"]\n{target}"),
     )
@@ -84,7 +84,7 @@ fn unverified_include_membership_and_local_config_widen_a_changed_plan() {
 fn an_ignored_step_input_still_selects_its_consumer() {
     let s = Sample::new();
     let root = s.dir.path();
-    std::fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"[target.consumer]
 runner = "command"
@@ -135,7 +135,7 @@ fn clearing_an_external_include_still_selects_its_consumers() {
          [[rule]]\npaths = [\"note.md\"]\nignore = true\n",
         include.to_str().unwrap()
     );
-    std::fs::write(root.join("fastgate.toml"), config).expect("project");
+    crate::common::write_project(root.join("fastgate.toml"), config).expect("project");
     std::fs::write(root.join("note.md"), "before").expect("tracked note");
     git(root, &["add", "fastgate.toml", "note.md"]);
     git(root, &["commit", "-qm", "fixed external include"]);
@@ -153,7 +153,7 @@ fn clearing_an_external_include_still_selects_its_consumers() {
 fn tracked_inputs_select_their_consumers_even_when_a_rule_ignores_them() {
     let s = Sample::new();
     let root = s.dir.path();
-    std::fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"[target.consumer]
 runner = "command"
@@ -229,7 +229,7 @@ fn an_external_input_of_a_part_selects_the_target_that_runs_it() {
          [external.tree]\nroot = {:?}\ntargets = [\"part\"]\n",
         outside.path().to_str().unwrap()
     );
-    std::fs::write(root.join("fastgate.toml"), config).expect("project");
+    crate::common::write_project(root.join("fastgate.toml"), config).expect("project");
     git(root, &["commit", "-qam", "configured part input"]);
     let (plan, output) = s.json(&["plan", "--changed", "HEAD"]);
     assert_eq!(code(&output), 0, "{plan}");
@@ -243,7 +243,7 @@ fn a_changed_intermediate_input_link_reaches_its_consumer() {
 
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"[target.consumer]
 runner = "command"
@@ -298,7 +298,7 @@ fn replacing_a_tracked_link_with_a_directory_selects_its_consumer() {
 
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"[target.consumer]
 runner = "command"
@@ -350,11 +350,15 @@ fn the_projects_folder_widens_a_changed_plan_only_when_it_changes() {
     let root = s.dir.path();
     let target = |name: &str| {
         format!(
-            "[target.{name}]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"affected\"\n"
+            "[target.{name}]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"affected\"\n"
         )
     };
     let default = "[target.d]\nrunner = \"command\"\ncommand = [\"true\"]\n";
-    write(root, "fastgate.toml", &(target("t") + default));
+    write(
+        root,
+        "fastgate.toml",
+        &crate::common::bounded(target("t") + default),
+    );
     write(root, ".fastgate/.gitignore", "local/\n");
     write(root, ".fastgate/targets/a.toml", &target("a"));
     git(root, &["add", "-A"]);

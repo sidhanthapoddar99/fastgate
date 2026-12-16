@@ -31,7 +31,7 @@ fn two_units_and_an_unreadable_file() -> Sample {
     let units = fs::read_to_string(&config).unwrap();
     let first = units.find("[target.python]").expect("the fixture's unit");
     let second = units[first..].replace("[target.python]", "[target.python-again]");
-    fs::write(&config, format!("{units}{second}")).unwrap();
+    crate::common::write_project(&config, format!("{units}{second}")).unwrap();
     git(root, &["add", "fastgate.toml"]);
     git(
         root,
@@ -149,7 +149,7 @@ fn declare(sample: &Sample, name: &str) {
     let config = root.join("fastgate.toml");
     let text = fs::read_to_string(&config).unwrap();
     let text = format!("{text}[cache]\nexclude = [\"{name}\"]\n");
-    fs::write(&config, text).unwrap();
+    crate::common::write_project(&config, text).unwrap();
     git(root, &["add", "fastgate.toml"]);
     git(root, &["commit", "-qm", "leave a name out of the keys"]);
 }

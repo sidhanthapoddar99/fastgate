@@ -80,17 +80,14 @@ fn a_unit_follows_a_reached_target_and_a_reached_group() {
 }
 
 #[test]
-fn a_change_no_unit_follows_passes_and_a_fallback_runs_every_default_unit() {
+fn a_change_no_unit_follows_and_a_path_outside_every_boundary_select_nothing() {
     let c = model().compile();
     let none = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Format).expect("rung plan");
     assert!(none.run.is_empty());
     assert_eq!(none.outcome, Outcome::AllIgnored);
     let unowned = for_rung(&c, plan(&c, &["nowhere/x"]), Rung::Lint).expect("rung plan");
-    assert_eq!(unowned.outcome, Outcome::Unowned);
-    assert_eq!(
-        names(&unowned),
-        ["api-ruff", "service-clippy", "web-oxlint"]
-    );
+    assert_eq!(unowned.outcome, Outcome::AllIgnored);
+    assert!(names(&unowned).is_empty());
     let all = for_rung(&c, full(&c).expect("full"), Rung::Typecheck).expect("rung plan");
     assert_eq!(names(&all), ["ctl-tsc", "web-tsc"]);
 }

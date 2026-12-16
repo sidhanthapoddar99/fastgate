@@ -1,7 +1,7 @@
 //! Model validation and the tree check.
 
 use crate::selection::common::M;
-use fastgate_workspace::select::{SelectionKind, check_tree, validate, without_rules};
+use fastgate_workspace::select::{SelectionKind, check_tree, validate};
 
 fn ids(faults: &[fastgate_diag::Diagnostic]) -> Vec<&str> {
     faults.iter().map(|d| d.code.id).collect()
@@ -98,52 +98,37 @@ fn the_tree_check_finds_dead_rules_shadowed_rules_and_unowned_files() {
         &c,
         &tracked(&["src/lib.rs", "src/main.rs", "README.md", "Makefile"]),
     );
-    assert_eq!(ids(&found), ["FG4011", "FG4010", "FG4012"]);
+    assert_eq!(ids(&found), ["FG4011", "FG4010"]);
     assert!(found.iter().all(|d| d.exit_code() == 0), "only warnings");
     assert!(found[0].notes[0].contains("src/lib.rs"));
-    assert!(found[2].cause.contains("Makefile"));
+    assert!(!found.iter().any(|d| d.cause.contains("Makefile")));
 }
 
 #[test]
-fn the_tree_check_reports_an_owns_overlap_once_as_an_error() {
+fn overlap_keeps_both_boundaries_active() {
     let c = M::new()
-        .owns("a", &["src/**"])
-        .owns("b", &["src/b/**"])
+        .boundary("a", &["src/**"])
+        .boundary("b", &["src/b/**"])
         .target("a")
         .target("b")
         .compile();
     let found = check_tree(&c, &tracked(&["src/a.rs", "src/b/1.rs", "src/b/2.rs"]));
-    assert_eq!(ids(&found), ["FG4005", "FG4011"]);
-    assert!(found[0].cause.contains("2 tracked file"));
-    assert_eq!(found[0].exit_code(), 2);
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
-fn the_tree_check_reports_every_owns_pair_even_behind_an_explicit_rule() {
+fn overlap_works_even_with_an_explicit_rule() {
     let c = M::new()
         .owner(&["src/**"], "a")
-        .owns("a", &["src/**"])
-        .owns("b", &["src/**"])
-        .owns("c", &["src/**"])
+        .boundary("a", &["src/**"])
+        .boundary("b", &["src/**"])
+        .boundary("c", &["src/**"])
         .target("a")
         .target("b")
         .target("c")
         .compile();
     let found = check_tree(&c, &tracked(&["src/x.rs"]));
-    let overlaps: Vec<&str> = found
-        .iter()
-        .filter(|d| d.code.id == "FG4005")
-        .map(|d| d.cause.as_str())
-        .collect();
-    assert_eq!(overlaps.len(), 3, "{overlaps:#?}");
-    for pair in [("`a`", "`b`"), ("`a`", "`c`"), ("`b`", "`c`")] {
-        assert!(
-            overlaps
-                .iter()
-                .any(|c| c.contains(pair.0) && c.contains(pair.1)),
-            "{pair:?} in {overlaps:#?}"
-        );
-    }
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -241,54 +226,15 @@ fn the_tree_check_names_a_reads_glob_that_matches_no_tracked_file() {
 }
 
 #[test]
-fn the_tree_check_groups_unowned_files_by_top_folder() {
-    let c = M::new().owner(&["src/**"], "a").target("a").compile();
-    let files = [
-        "vendor/x/1.c",
-        "vendor/x/2.c",
-        "vendor/y/3.c",
-        "Makefile",
-        "LICENSE",
-        "tools/run.sh",
-        "src/a.rs",
-    ];
-    let found = check_tree(&c, &tracked(&files));
-    let unowned: Vec<String> = found
-        .iter()
-        .filter(|d| d.code.id == "FG4012")
-        .map(ToString::to_string)
-        .collect();
-    assert_eq!(unowned.len(), 3, "{unowned:#?}");
-    assert!(
-        unowned
-            .iter()
-            .any(|m| m.contains("2 tracked files at the project root"))
-    );
-    assert!(
-        unowned
-            .iter()
-            .any(|m| m.contains("3 tracked files under `vendor/`"))
-    );
-    assert!(
-        unowned
-            .iter()
-            .any(|m| m.contains("`tools/run.sh` matches no rule"))
-    );
+fn there_is_no_widening_advice_for_paths_in_other_areas() {
+    let files = tracked(&["src/code", "vendor/a", "vendor/b", "web/a.js", "README.md"]);
+    let model = M::new().target("a").boundary("a", &["src/**"]).compile();
+    assert!(check_tree(&model, &files).is_empty());
 }
 
 #[test]
-fn a_config_without_rules_gets_one_line_of_advice_and_no_warning() {
+fn unowned_paths_never_ask_for_a_default_run() {
     let files = tracked(&["Makefile", "docs/a.md", "src/a.rs", "tool/a.go"]);
-    let owns = M::new().target("a").owns("a", &["src/**"]).compile();
-    assert_eq!(ids(&check_tree(&owns, &files)), [""; 0]);
-    let advice = without_rules(&owns, &files).expect("advice");
-    assert!(
-        advice.starts_with("a change to 3 of the 4 tracked files"),
-        "{advice}"
-    );
-    assert_eq!(without_rules(&owns, &files[2..3]), None);
-
-    let ruled = M::new().owner(&["src/**"], "a").target("a").compile();
-    assert_eq!(check_tree(&ruled, &files).len(), 3);
-    assert_eq!(without_rules(&ruled, &files), None);
+    let lane = M::new().target("a").boundary("a", &["src/**"]).compile();
+    assert!(check_tree(&lane, &files).is_empty());
 }

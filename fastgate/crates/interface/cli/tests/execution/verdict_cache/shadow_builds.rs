@@ -27,7 +27,7 @@ fn workspace() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     let config = format!("[rust]\none-target = 'alone'\n{TARGETS}");
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
     let crates = [
         (

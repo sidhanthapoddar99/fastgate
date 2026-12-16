@@ -8,7 +8,10 @@ const NAME: &str = "INSTA_WORKSPACE_ROOT";
 /// A workspace whose one test passes only when the variable holds `expected`. `None` wants it unset.
 fn sample(dependency: &str, expected: Option<&str>) -> Sample {
     let sample = Sample::new();
-    sample.write("fastgate.toml", "[target.rust]\nrunner = \"rust\"\n");
+    sample.write(
+        "fastgate.toml",
+        &crate::common::bounded("[target.rust]\nrunner = \"rust\"\n"),
+    );
     let source = format!(
         "#[test] fn sees_it() {{ assert_eq!(std::env::var({NAME:?}).ok().as_deref(), {}); }}",
         match expected {
@@ -53,7 +56,11 @@ fn a_value_the_project_sets_stays() {
     let own = sample("insta", Some("/its/own"));
     let config =
         "[target.rust]\nrunner = \"rust\"\nenv = { INSTA_WORKSPACE_ROOT = \"/its/own\" }\n";
-    write(own.dir.path(), "fastgate.toml", config);
+    write(
+        own.dir.path(),
+        "fastgate.toml",
+        &crate::common::bounded(config),
+    );
     passes(&own, None);
 
     passes(
