@@ -1,6 +1,7 @@
 //! The project's files as Git lists them. Every question about the project is answered from this
 //! list, and a file is opened only to read it as a manifest.
 
+use crate::config::in_project_folder;
 use fastgate_base::fs::regular::{self, Refused};
 use std::path::Path;
 
@@ -9,7 +10,8 @@ const TEST_DATA: &str = "fixtures __fixtures__ testdata test-data vendor third_p
 
 pub(super) struct Tree<'a> {
     root: &'a Path,
-    /// Sorted, relative to the root, with `/` between folders, and none from a test data folder.
+    /// Sorted, relative to the root, with `/` between folders, and none from a test data folder or
+    /// the project's own folder, so no question about the project ever counts fastgate's config.
     files: Vec<&'a str>,
 }
 
@@ -21,7 +23,7 @@ impl<'a> Tree<'a> {
                 .any(|part| TEST_DATA.split(' ').any(|data| data == part))
         };
         let mut files: Vec<&str> = files.iter().map(String::as_str).collect();
-        files.retain(|file| !data(file));
+        files.retain(|file| !data(file) && !in_project_folder(file));
         files.sort_unstable();
         Self { root, files }
     }
