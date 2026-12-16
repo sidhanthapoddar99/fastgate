@@ -288,11 +288,12 @@ definitions! {
     /// Globs of paths that select this target whatever their owner, even when a rule ignores them.
     #[serde(default)]
     pub reads: Vec<Sourced<String>>,
-    /// Exact project-relative files that the target writes again during its run, from its keyed
-    /// inputs, such as a fixture that a test edits and puts back. Each one is an input, counted by
-    /// its content at the start also where Git ignores it, and an edit to it selects the target.
-    /// A fresh run whose file ends as it started keeps its pass. Only add a file when this target
-    /// is the only writer of the file during its run. Like the boundaries, it must be committed.
+    /// Project-relative files or globs of files that the target writes again during its run,
+    /// from its keyed inputs, such as a fixture that a test edits and puts back, or files a test
+    /// generates again. Each file is an input, counted by its content at the start also where Git
+    /// ignores it, and an edit to it selects the target. A fresh run whose file ends as it started
+    /// keeps its pass. Only add a file when this target is the only writer of the file during its
+    /// run. No `!` entry, absolute path, `.` or `..`. Like the boundaries, it must be committed.
     #[serde(default)]
     pub rewrites: Vec<Sourced<String>>,
     /// Targets that run this one's work too. When one of them is selected, this one is not run.

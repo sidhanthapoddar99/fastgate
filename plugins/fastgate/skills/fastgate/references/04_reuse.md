@@ -30,7 +30,7 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
    | the ignored `x` that a test opened changed while fastgate recorded it | Keep other programs away from `x` while the tests run |
    | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `[cache] exclude` |
    | the ignored `x` changed during the command | Add the name the message gives to `[cache] exclude`, if no test reads it |
-   | `x` was written during the command and holds what it held before | If this target alone writes `x` during its run, commit `rewrites = ["x"]` in its table, as the message prints it (§ Files a run writes). Otherwise keep other programs away from `x` while the tests run |
+   | `x` (and N more files) were written during the command and hold what they held before | If this target alone writes them during its run, commit the `rewrites` line the message prints in its table: it names every such file of the run, and a folder that holds several by `<folder>/*` (§ Files a run writes). Otherwise keep other programs away from them while the tests run |
    | the target always runs, because `docker` has a state that no file shows | Name the images in `container-images`, if § Containers allows it |
    | the images in `container-images` are not all known | The message ends with the command that failed. Start Docker, or pull the image. A first run that pulls it stores no pass, the next one does |
    | the target always runs, because `ssh` or `kubectl` has a state that no file shows | Leave it. fastgate cannot see that state, so it runs the target each time |
@@ -97,7 +97,8 @@ command = ["sh", "test.sh"]
 rewrites = ["data/input.txt"]
 ```
 
-- Each entry is one exact file, relative to the project root: no globs, no absolute path, no `..`. Set on a boundary, it holds for every target of that boundary; a target's own `rewrites` replaces its boundary's.
+- Each entry is a file or a glob of files, relative to the project root, such as `packages/*/types/**` for the files a test generates again: no `!` entry, no absolute path, no `.` or `..`. Set on a boundary, it holds for every target of that boundary; a target's own `rewrites` replaces its boundary's.
+- A refusal for files put back names them all in one `rewrites` line: the file itself for a folder that holds one, and `<folder>/*` for a folder that holds several. A wider glob, such as `<folder>/**`, is accepted too.
 - It promises that this target is the only writer of the file during its run, and that it writes the file from its keyed inputs. Only add it then.
 - The file is an input, counted by its content at the start, whether Git tracks it, ignores it, or the default filters skip it. An edit to it selects the target and changes the key.
 - After a fresh run, the file may have been written if its kind, mode and bytes at the end equal those at the start. Other bytes at the end store no pass, and the next run starts from them. A reuse still needs the file unchanged between its two looks.

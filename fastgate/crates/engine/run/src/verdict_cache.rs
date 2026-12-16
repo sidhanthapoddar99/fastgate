@@ -15,6 +15,7 @@ mod permit;
 mod proof;
 mod python;
 mod reach;
+mod rewrites;
 mod self_selecting;
 mod shadow;
 mod snapshot;
@@ -520,18 +521,7 @@ impl<'a> Run<'a> {
         let pass = self.proved_pass(target);
         let mut outputs = fastgate_cache::declared::Outputs::default();
         let unchanged = pending.before.verify_unchanged(&after, Some(&mut outputs));
-        let unchanged = unchanged.map_err(|why| {
-            let declaration = outputs.put_back.as_deref();
-            let declaration = declaration.and_then(|path| self.rewrites_line(path));
-            match declaration {
-                Some(lines) => Unkeyable(format!(
-                    "{}. If `{}` writes it, commit these lines in its config:\n[target.{}]\n{lines}\n\
-                     Only add this if this target is the only writer of the file during its run",
-                    why.0, target.name, target.name
-                )),
-                None => why,
-            }
-        });
+        let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
         }
@@ -622,15 +612,43 @@ impl<'a> Run<'a> {
         Ok("the report did not prove a complete zero-retry pass")
     }
 
-    /// The `rewrites` line that declares the file at `path`, relative to the checkout's top, when
-    /// it lies in the project's folder, where the line's paths begin.
-    fn rewrites_line(&self, path: &Path) -> Option<String> {
-        let own = path.strip_prefix(&self.place.repo.prefix).ok()?;
-        let own = fastgate_base::path::slashes(own)?;
-        Some(format!(
-            "rewrites = [{}]",
-            serde_json::to_string(&own).ok()?
-        ))
+    /// The `rewrites` line that declares `files`, relative to the checkout's top, with `more`
+    /// past them, for those in the project's folder, where the line's paths begin.
+    fn rewrites_line<'f>(
+        &self,
+        files: impl IntoIterator<Item = &'f Path>,
+        more: usize,
+    ) -> Option<rewrites::Rewrites> {
+        rewrites::rewrites(Path::new(&self.place.repo.prefix), files, more)
+    }
+
+    /// `why` no pass of `target` is stored, with the `rewrites` line that settles it when the
+    /// files it names were put back.
+    fn offer_rewrites(
+        &self,
+        why: Unkeyable,
+        target: &str,
+        outputs: &fastgate_cache::declared::Outputs,
+    ) -> Unkeyable {
+        let back = &outputs.put_back;
+        let files = back.files.iter().map(PathBuf::as_path);
+        let Some(offer) = self.rewrites_line(files, back.more) else {
+            return why;
+        };
+        let it = if back.files.len() + back.more == 1 {
+            "it"
+        } else {
+            "them"
+        };
+        let mut text = format!(
+            "{}. If `{target}` writes {it}, commit these lines in its config:\n[target.{target}]\n\
+             {}\nOnly add this if this target is the only writer of the file during its run",
+            why.0, offer.line
+        );
+        if let Some(note) = offer.note {
+            text.push_str(&format!(". {note}"));
+        }
+        Unkeyable(text)
     }
 
     /// Says which ignored file keeps `target` from ever reusing a pass, when the run before wrote

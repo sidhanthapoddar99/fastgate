@@ -1,5 +1,5 @@
-//! `rewrites`: the exact files a target writes again during its run, set on the target or on its
-//! boundary.
+//! `rewrites`: the files a target writes again during its run, each named exactly or by a glob,
+//! set on the target or on its boundary.
 
 use crate::config::common::*;
 use fastgate_workspace::select::{Changes, select};
@@ -50,35 +50,64 @@ fn a_target_takes_rewrites_from_its_own_table_or_from_its_boundary() {
     assert_eq!(selected(&loaded, "b/data.txt"), ["u"]);
 }
 
+/// The `rewrites` line holding `value`, written as a TOML string that keeps every character.
+fn rewrites(value: &str) -> String {
+    let quoted = serde_json::to_string(value).expect("a string");
+    format!("rewrites = [{quoted}]\n")
+}
+
 #[test]
-fn a_rewrites_value_is_one_exact_file_of_the_project() {
+fn a_rewrites_value_is_a_file_or_a_glob_of_the_project() {
+    for (glob, path) in [
+        ("b/*.txt", "b/a.txt"),
+        ("b/**", "b/c/a.txt"),
+        ("b/**/data.txt", "b/c/data.txt"),
+        ("b/data?.txt", "b/data1.txt"),
+        ("b/[ab].txt", "b/a.txt"),
+        ("b/{a,b}.txt", "b/b.txt"),
+    ] {
+        for (own, extra) in [
+            (String::new(), rewrites(glob)),
+            (rewrites(glob), String::new()),
+        ] {
+            let loaded = load_project(&project(&own, &extra)).expect(glob);
+            // An edit to a file the glob matches selects the target that writes it.
+            assert_eq!(selected(&loaded, path), ["t", "u"], "{glob}");
+        }
+    }
+}
+
+#[test]
+fn a_rewrites_value_outside_the_project_or_with_an_exception_is_refused() {
     for bad in [
-        "b/*.txt",
-        "b/**",
-        "b/data?.txt",
-        "b/[ab].txt",
-        "b/{a,b}.txt",
         "/abs/data.txt",
+        "~/data.txt",
+        "C:/data.txt",
+        "b\\data.txt",
         "../data.txt",
         "b/../data.txt",
         "./b/data.txt",
-        "b/",
         "b//data.txt",
+        "b/",
         "",
-        "~/data.txt",
-        "b\\data.txt",
+        "b/da\u{7}ta.txt",
+        "!b/data.txt",
+        "b/a**",
     ] {
-        let text = project("", &format!("rewrites = ['{bad}']\n"));
-        let faults = load_project(&text).expect_err(bad);
-        assert!(
-            faults
-                .iter()
-                .any(|fault| fault.code.id == "FG2013" && fault.cause.contains("rewrites")),
-            "{bad}: {faults:#?}"
-        );
+        for (own, extra) in [
+            (String::new(), rewrites(bad)),
+            (rewrites(bad), String::new()),
+        ] {
+            let faults = load_project(&project(&own, &extra)).expect_err(bad);
+            let says = |fault: &fastgate_diag::Diagnostic| {
+                fault.code.id == "FG2013"
+                    && fault
+                        .cause
+                        .contains("a `rewrites` entry is a file or a glob")
+            };
+            assert!(faults.iter().any(says), "{bad:?}: {faults:#?}");
+        }
     }
-    let text = project("rewrites = ['b/*.txt']\n", "");
-    assert!(load_project(&text).is_err(), "a boundary's value too");
 }
 
 #[cfg(feature = "schema")]

@@ -100,6 +100,70 @@ fn a_rewrites_line_is_part_of_the_key_and_must_be_committed() {
     }
 }
 
+/// The ignored files that the command below writes again with the bytes they hold, such as
+/// declarations a test generates: three in one folder and one in another.
+const GENERATED: [&str; 4] = [
+    "gen/types/a.d.ts",
+    "gen/types/b.d.ts",
+    "gen/types/c.d.ts",
+    "gen/one/d.d.ts",
+];
+
+/// A suite that writes every file of [`GENERATED`] again, which `include` counts, with `extra`
+/// at the end of its target's table.
+fn generates(extra: &str) -> Project {
+    let project = Project::command(&format!("include = ['gen/**']\n{COMMAND}{extra}"));
+    project.write(".gitignore", "/target\n/gen/\n");
+    for path in GENERATED {
+        project.write(path, "kept");
+    }
+    let again = format!("for f in {}; do {REWRITE_ONE} done\n", GENERATED.join(" "));
+    project.write("note", &format!("{NOTE}{again}"));
+    commit(
+        project.root(),
+        "a suite that generates its declarations again",
+    );
+    project
+}
+
+/// Writes the file `$f` again with the bytes it holds.
+const REWRITE_ONE: &str = "kept=$(cat \"$f\"); printf '%s' \"$kept\" > \"$f\";";
+
+/// One run names every file put back at once, in one line that a glob of a folder shortens, and a
+/// committed glob keeps the pass while an edit to a file it matches still counts.
+#[test]
+fn files_a_run_generates_again_are_named_in_one_line_and_a_glob_keeps_the_pass() {
+    let project = generates("");
+    for _ in 0..2 {
+        let report = project.fresh("the suite generates the files on each run");
+        let why = why(&report);
+        assert!(!why.contains("was stored"), "{report}");
+        assert!(
+            why.contains("and 3 more files were written during the command"),
+            "{report}"
+        );
+        let line = "[target.t]\nrewrites = [\"gen/one/d.d.ts\", \"gen/types/*\"]\n";
+        assert!(why.contains(line), "{report}");
+        assert!(
+            why.contains("A glob such as `gen/one/**` is accepted too"),
+            "{report}"
+        );
+    }
+    let globbed = format!("include = ['gen/**']\n{COMMAND}rewrites = ['gen/**']\n");
+    project.configure(&globbed);
+    let report = project.fresh_once("the committed glob");
+    assert!(why(&report).contains("was stored"), "{report}");
+    project.write("gen/types/b.d.ts", "edited");
+    project.fresh_once("an edit to a file that the glob matches");
+    // A file the glob does not match, changed and put back during the run, stores no pass.
+    project.write("data/input.txt", "three");
+    let report = project.run_held(|project| {
+        project.write("data/input.txt", "two");
+        project.write("data/input.txt", "three");
+    });
+    put_back_unstored(&report);
+}
+
 /// An outside writer that puts an included ignored file back looks the same on every run.
 #[test]
 fn an_included_ignored_file_put_back_on_each_run_stores_no_pass() {
