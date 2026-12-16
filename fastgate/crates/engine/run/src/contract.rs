@@ -229,6 +229,40 @@ impl Filter {
             Self::Case(_) => "--case",
         }
     }
+
+    /// The error a runner gives when this filter takes none of `target`'s cases: the ordinary miss
+    /// another target's match may excuse.
+    pub fn missed(&self, target: &str) -> fastgate_diag::Diagnostic {
+        fastgate_diag::Diagnostic::error(
+            &fastgate_diag::codes::run::FILTER_MATCHES_NOTHING,
+            format!(
+                "target `{target}`: {} `{}` matches none of its cases",
+                self.flag(),
+                self.text()
+            ),
+        )
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_filter_that_takes_no_case_names_its_flag_and_text() {
+    let code = &fastgate_diag::codes::run::FILTER_MATCHES_NOTHING;
+    for (filter, said) in [
+        (
+            Filter::Holds("parse".into()),
+            "target `api`: --filter `parse` matches none of its cases",
+        ),
+        (
+            Filter::Case(CaseId("pkg::parse".into())),
+            "target `api`: --case `pkg::parse` matches none of its cases",
+        ),
+    ] {
+        let miss = filter.missed("api");
+        assert_eq!(miss.code.id, code.id);
+        assert_eq!(miss.severity, fastgate_diag::Severity::Error);
+        assert_eq!(miss.cause, said);
+    }
 }
 
 /// Where results go as each case ends, so a killed run keeps what finished and progress is live.
