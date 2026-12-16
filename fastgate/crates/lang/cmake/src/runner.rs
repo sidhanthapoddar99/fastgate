@@ -207,7 +207,10 @@ impl CmakeRunner<'_> {
             width,
         };
         #[cfg(target_os = "linux")]
-        let (decided, kept) = programs::decide(&place, &mut chosen);
+        let (decided, kept) = {
+            let _decide = fastgate_base::trace::target_span("cmake_programs_decide", ctx.target);
+            programs::decide(&place, &mut chosen)
+        };
         #[cfg(not(target_os = "linux"))]
         let kept: Vec<CaseResult> = Vec::new();
         // CTest reads a choice of no test as a choice of every test.
@@ -217,6 +220,7 @@ impl CmakeRunner<'_> {
         };
         #[cfg(target_os = "linux")]
         if let (Some(decided), Some(rows)) = (decided, end.report.rows()) {
+            let _settle = fastgate_base::trace::target_span("cmake_programs_settle", ctx.target);
             programs::settle(&place, decided, rows, again);
         }
         #[cfg(not(target_os = "linux"))]

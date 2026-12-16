@@ -106,6 +106,7 @@ impl Builder<'_> {
             }
         }
         if let Some(sharing) = self.sharing {
+            let _prepare = self.span("cmake_share_prepare");
             let ready = sharing.prepare(&folder, self.ctx.root);
             ready.map_err(|why| self.fault(why))?;
         }
@@ -229,21 +230,25 @@ impl Builder<'_> {
         argv.extend_from_slice(self.project.words);
         let trace = folder.trace();
         argv.extend(asked::trace_to(&trace));
+        let walk = self.span("cmake_configure_walk");
         let promise = asked::promise(self.ctx.root);
         let before = asked::tree(self.ctx.root, promise.as_ref());
         let before = before.map_err(|why| self.fault(why))?;
+        drop(walk);
         let place = self.place(folder);
         let launchers = match self.sharing {
             Some(_) => Sharing::launchers(folder),
             None => Vec::new(),
         };
         let started = now();
+        let configuring = self.span("cmake_configure");
         let configured = self.work(
             &argv,
             &launchers,
             place.as_ref(),
             "CMake could not configure the project",
         );
+        drop(configuring);
         let entries = cache(&dir).map_err(|why| self.fault(why));
         let own = |entries: &Cache| entries.get("CMAKE_ROOT").map(PathBuf::from);
         let cmake = entries.as_ref().ok().and_then(own);
@@ -258,9 +263,11 @@ impl Builder<'_> {
             Some(place) => real_trace(&trace, place),
             None => Ok(()),
         };
+        let reading = self.span("cmake_trace_read");
         record.asked = read
             .and_then(|()| Asked::read(&trace, &own, started, before))
             .ok();
+        drop(reading);
         let _ = std::fs::remove_file(&trace);
         if let (Err(Stop::Unbuilt(why)), Some(_)) = (&configured, self.sharing) {
             return Err(Stop::Apart(why.cause.clone()));
@@ -317,7 +324,9 @@ impl Builder<'_> {
             self.work(&clean, &[], None, "the build folder could not be cleaned")?;
         }
         let started = now();
+        let building = self.span("cmake_build_tool");
         let built = self.work(&argv, &[], place.as_ref(), "the build failed");
+        drop(building);
         if let Some(line) = self
             .sharing
             .and_then(|_| sharing::counted(&folder.compiles()))
@@ -327,6 +336,7 @@ impl Builder<'_> {
         if let Err(Stop::Fault(why)) = built {
             return Err(Stop::Fault(why));
         }
+        let _deps = self.span("cmake_deps_read");
         let read = deps::read(entries, &dir, started, &|argv, line| {
             self.lines(argv, line).map_err(|why| why.cause)
         });
@@ -412,6 +422,11 @@ impl Builder<'_> {
                 ))
             }
         }
+    }
+
+    /// A timed part of the build, for the run's stage timings.
+    fn span(&self, name: &'static str) -> fastgate_base::trace::SpanGuard {
+        fastgate_base::trace::target_span(name, self.ctx.target)
     }
 
     fn fault(&self, why: String) -> Stop {

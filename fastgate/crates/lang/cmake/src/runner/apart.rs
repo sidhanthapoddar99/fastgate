@@ -65,7 +65,9 @@ impl CmakeRunner<'_> {
         let (apart, beside): (BTreeSet<&CaseId>, BTreeSet<&CaseId>) =
             chosen.iter().partition(|id| known.contains(*id));
         let folders = chosen.iter().filter_map(|id| tests.folder(id));
+        let look = fastgate_base::trace::target_span("cmake_folders_look", ctx.target);
         let before = Before::look(&place.built.dir, folders);
+        drop(look);
         let mut each = |row: CaseResult| match failed(&row) {
             true => held.push(row),
             false => sink.case(row),
@@ -103,7 +105,9 @@ impl CmakeRunner<'_> {
             }
             return Ok((first.end, Vec::new(), Again(false)));
         }
+        let clearing = fastgate_base::trace::target_span("cmake_clash_clear", ctx.target);
         clear(place, &before, &doubt, &alone);
+        drop(clearing);
         let second = self.call(place, &alone, 1, &mut |row| {
             if !doubt.contains(&row.id) {
                 sink.case(row);
