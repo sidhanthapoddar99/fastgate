@@ -56,14 +56,14 @@ os.execv(sys.argv[1], sys.argv[1:])
     );
 }
 
-/// The Setup label and its key have different styles, and an optional
+/// The Global page's label and its key have different styles, and an optional
 /// warning count between them. Running appears once the first status arrives.
 fn first_page(text: &str) -> bool {
     static STYLE: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap());
-    static SETUP: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"Setup +(?:![1-9]\+? +)?8 │").unwrap());
-    text.contains("Running") && SETUP.is_match(&STYLE.replace_all(text, ""))
+    static GLOBAL: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"Global +(?:![1-9]\+? +)?9 │").unwrap());
+    text.contains("Running") && GLOBAL.is_match(&STYLE.replace_all(text, ""))
 }
 
 struct View {

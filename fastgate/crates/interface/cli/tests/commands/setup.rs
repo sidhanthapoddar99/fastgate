@@ -61,9 +61,10 @@ fn with_no_terminal_it_asks_nothing_changes_nothing_and_says_how_to_run_it() {
         text.starts_with("fastgate setup: no terminal to ask on, so nothing was changed.\n"),
         "{text}"
     );
+    let cores = text.lines().find(|l| l.starts_with("  reserve.cpu: "));
     assert!(
-        text.contains("  reserve.cpu: 25% (Cores kept free for everything else)\n"),
-        "{text}"
+        cores.is_some_and(|l| l.ends_with("75%) (Cores tests may use)")),
+        "a count of this machine's cores and its share: {text}"
     );
     assert!(
         text.contains("Run `fastgate setup` in a terminal"),
