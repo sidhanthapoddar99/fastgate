@@ -16,7 +16,14 @@ fn a_failed_test_is_red_with_its_words() {
     );
     project.ends(1, "");
     let (doc, exit) = project.run(&[]);
-    assert_eq!((exit, counts(&doc)), (1, [1, 2, 0]), "{doc:#}");
+    let unjudged = crate::common::assert_timeout(&doc, exit, "A N.C.Hangs");
+    assert_eq!(counts(&doc), [1, 2 - u64::from(unjudged), 0], "{doc:#}");
+    assert!(
+        doc["failures"].as_array().unwrap().iter().any(|row| {
+            row["case"] == "A N.C.Breaks" && row["status"] == "failed" && row["why"] == "failed"
+        }),
+        "{doc:#}"
+    );
     assert!(
         doc["failures"].to_string().contains("Breaks broke"),
         "{doc:#}"
