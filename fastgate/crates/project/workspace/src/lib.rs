@@ -1,5 +1,6 @@
 //! Workspace configuration, native check policy, target selection, and Git checkout information.
 
+pub mod boundary;
 pub mod check;
 pub mod config;
 pub mod git;

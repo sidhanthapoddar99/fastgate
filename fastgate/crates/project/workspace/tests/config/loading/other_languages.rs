@@ -24,13 +24,13 @@ const UNITS: [(&str, &str, &str); 8] = [
 fn project(settings: &str) -> Setup {
     let units = UNITS.map(|(name, rung, runner)| {
         format!(
-            "[target.{name}]\nrung = \"{rung}\"\nrunner = \"{runner}\"\nversion = \"1.0.0\"\n\
+            "[target.{name}]\nboundary='lane'\nrung = \"{rung}\"\nrunner = \"{runner}\"\nversion = \"1.0.0\"\n\
              reads = [\"**/*\"]\n"
         )
     });
     let text = format!(
-        "{settings}{}[target.go-tests]\nrunner = \"go\"\n\
-         [target.cmd]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        "{settings}[boundary.lane]\npaths=['**']\n{}[target.go-tests]\nboundary='lane'\nrunner = \"go\"\n\
+         [target.cmd]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"true\"]\n",
         units.concat()
     );
     Setup::new(&[("fastgate.toml", &text)], &[])

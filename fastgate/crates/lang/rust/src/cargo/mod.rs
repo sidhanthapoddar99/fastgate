@@ -14,10 +14,8 @@ pub use scope::{Scopes, scope_changed, scoped_runs};
 
 use catalog::Catalog;
 use fastgate_workspace::config::{Loaded, RunKind, RustBuild};
-use fastgate_workspace::select::{
-    Changes, Outcome, Plan, Planned, Reason, Rung, SelectionKind, Why,
-};
-use std::collections::BTreeSet;
+use fastgate_workspace::select::{Changes, Plan, Reason, SelectionKind, Why};
+
 use std::path::{Path, PathBuf};
 
 struct ChangedPath<'a> {
@@ -48,7 +46,12 @@ pub struct Widen<'a> {
 
 impl<'a> Widen<'a> {
     pub fn new(loaded: &'a Loaded, changes: &'a Changes, outside: Option<&Path>) -> Self {
-        let paths = changed_paths(&loaded.root, changes, outside);
+        let mut paths = changed_paths(&loaded.root, changes, outside);
+        paths.retain(|change| {
+            use fastgate_workspace::select::{Fate, trace};
+            trace(&loaded.compiled, change.name)
+                .is_ok_and(|t| !t.readers.is_empty() || matches!(t.fate, Fate::Owned { .. }))
+        });
         Self {
             loaded,
             catalog: Catalog::new(&loaded.root, paths, false),
@@ -62,57 +65,11 @@ impl<'a> Widen<'a> {
         let Some(first) = self.catalog.changes().first().map(|change| change.name) else {
             return plan;
         };
-        widen_tests(self.loaded, &mut plan, &mut self.catalog, first);
+
         if !tests_only {
             widen_checks(self.loaded, &mut plan, &mut self.catalog, first);
         }
         plan
-    }
-}
-
-fn widen_tests(loaded: &Loaded, plan: &mut Plan, catalog: &mut Catalog<'_>, path: &str) {
-    let selected: BTreeSet<_> = plan
-        .run
-        .iter()
-        .chain(plan.covered.iter().map(|c| &c.target))
-        .map(|target| target.name.as_str())
-        .collect();
-    let added: Vec<_> = loaded
-        .config
-        .runs
-        .iter()
-        .filter(|(name, _)| {
-            let target = &loaded.config.model.targets[*name];
-            target.rung == Rung::Test
-                && target.selection != SelectionKind::OptIn
-                && !selected.contains(name.as_str())
-        })
-        .filter_map(|(name, run)| {
-            let reason = rust_builds(loaded, &run.kind)
-                .filter_map(|build| {
-                    impact(catalog, &build.manifest_declared, &build.packages, false)
-                })
-                .min_by_key(|reason| matches!(reason.why, Why::CargoGraphUnavailable))?;
-            Some(Planned {
-                name: name.clone(),
-                reasons: vec![reason],
-            })
-        })
-        .collect();
-    if !added.is_empty() {
-        for target in &added {
-            plan.reached.entry(target.name.clone()).or_default().extend(
-                target
-                    .reasons
-                    .iter()
-                    .map(|reason| reason.path.as_deref().unwrap_or(path).to_owned()),
-            );
-        }
-        plan.run.extend(added);
-        plan.run.sort_by(|a, b| a.name.cmp(&b.name));
-        if plan.outcome == Outcome::AllIgnored {
-            plan.outcome = Outcome::Selected;
-        }
     }
 }
 
@@ -138,18 +95,6 @@ fn widen_checks(loaded: &Loaded, plan: &mut Plan, catalog: &mut Catalog<'_>, pat
                 .push(reason);
         }
     }
-}
-
-fn rust_builds<'a>(loaded: &'a Loaded, kind: &'a RunKind) -> impl Iterator<Item = &'a RustBuild> {
-    let parts = match kind {
-        RunKind::Parts(parts) => parts.as_slice(),
-        _ => &[],
-    };
-    rust_build(kind).into_iter().chain(
-        parts
-            .iter()
-            .filter_map(|name| rust_build(&loaded.config.runs[name].kind)),
-    )
 }
 
 /// The Cargo build settings of a Rust target; `None` for any other runner.

@@ -128,18 +128,23 @@ const MULTI_RUNNER_CFG: &str = "\
 budget = \"9s\"
 threads = 3
 
+[boundary.lane]
+paths=['**']
 [target.plain]
+boundary = 'lane'
 runner = \"command\"
 command = [\"true\"]
 budget = \"100ms\"
 
 [target.plain2]
+boundary = 'lane'
 runner = \"command\"
 command = [\"true\"]
 selection = \"opt-in\"
 threads = 2
 
 [target.junit-cmd]
+boundary = 'lane'
 runner = \"command\"
 command = [\"true\"]
 junit = true
@@ -148,13 +153,16 @@ threads = 2
 timeout = \"10m\"
 
 [target.go-api]
+boundary = 'lane'
 runner = \"go\"
 
 [target.parts]
+boundary = 'lane'
 runner = \"parts\"
 parts = [\"plain2\"]
 
 [target.lintr]
+boundary = 'lane'
 runner = \"ruff\"
 version = \"0.14.0\"
 rung = \"lint\"

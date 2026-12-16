@@ -8,8 +8,41 @@ use fastgate_diag::{Diagnostic, codes};
 use std::path::{Component, Path};
 
 pub(super) fn check(tree: &Node, faults: &mut Vec<Diagnostic>) {
+    boundary_paths(tree, faults);
+    locations(tree, faults);
+    ignored(tree, faults);
+}
+
+fn boundary_paths(tree: &Node, faults: &mut Vec<Diagnostic>) {
+    for key in ["include", "ignore"] {
+        if let Some(node) = tree.at(&[key]) {
+            list(node, key, Kind::Glob, faults);
+        }
+    }
+    for (name, entry) in entries(tree, "boundary") {
+        let section = join_key("boundary", name);
+        for field in ["paths", "include", "ignore"] {
+            let Some(node) = entry.node.at(&[field]) else {
+                continue;
+            };
+            let key = join_key(&section, field);
+            if field == "paths" && matches!(&node.value, Value::Array(values) if values.is_empty())
+            {
+                let why = "a boundary requires at least one path";
+                faults.push(
+                    node.source
+                        .place(Diagnostic::error(&codes::config::BOUNDARY_BAD, why), &key),
+                );
+            }
+            list(node, &key, Kind::Glob, faults);
+        }
+    }
+}
+
+fn locations(tree: &Node, faults: &mut Vec<Diagnostic>) {
     for (group, fields) in [
         ("target", &["cwd", "manifest", "target-dir"][..]),
+        ("boundary", &["cwd", "manifest", "target-dir"][..]),
         ("external", &["root"][..]),
     ] {
         for (name, entry) in entries(tree, group) {
@@ -40,16 +73,21 @@ pub(super) fn check(tree: &Node, faults: &mut Vec<Diagnostic>) {
     if let Some(node) = tree.at(&["general", "include"]) {
         list(node, "general.include", Kind::Include, faults);
     }
+}
+
+fn ignored(tree: &Node, faults: &mut Vec<Diagnostic>) {
     if let Some(node) = tree.at(&["cache", "exclude"]) {
         list(node, "cache.exclude", Kind::FolderName, faults);
     }
     if let Some(node) = tree.at(&["cache", "include-ignored"]) {
         include_ignored(node, "cache.include-ignored", faults);
     }
-    for (name, entry) in entries(tree, "target") {
-        if let Some(node) = entry.node.at(&["include-ignored"]) {
-            let key = join_key(&join_key("target", name), "include-ignored");
-            include_ignored(node, &key, faults);
+    for group in ["target", "boundary"] {
+        for (name, entry) in entries(tree, group) {
+            if let Some(node) = entry.node.at(&["include-ignored"]) {
+                let key = join_key(&join_key(group, name), "include-ignored");
+                include_ignored(node, &key, faults);
+            }
         }
     }
 }
@@ -87,6 +125,7 @@ fn entries<'a>(
 
 #[derive(Clone, Copy)]
 enum Kind {
+    Glob,
     Literal,
     Step,
     Include,
@@ -118,6 +157,19 @@ fn check_value(node: &Node, key: &str, kind: Kind, faults: &mut Vec<Diagnostic>)
 }
 
 fn syntax(text: &str, kind: Kind) -> Result<(), String> {
+    if matches!(kind, Kind::Glob) {
+        if text.contains(char::is_control)
+            || text.contains("//")
+            || text.ends_with('/')
+            || text.as_bytes().get(1) == Some(&b':')
+            || text.contains('\\')
+        {
+            return Err(format!(
+                "use a plain project-relative glob with / separators for `{text}`"
+            ));
+        }
+        return crate::select::matcher::project_glob(text).map(drop);
+    }
     if matches!(kind, Kind::FolderName) {
         return if CacheSection::takes_exclusion(text) {
             Ok(())

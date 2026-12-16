@@ -112,7 +112,7 @@ impl Node {
         }
     }
 
-    /// The node at a key path, such as `["target", "api", "owns"]`. An array step is its index.
+    /// The node at a key path, such as `["boundary", "api", "paths"]`. An array step is its index.
     pub fn at(&self, path: &[&str]) -> Option<&Node> {
         let Some((first, rest)) = path.split_first() else {
             return Some(self);

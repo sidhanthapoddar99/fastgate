@@ -70,6 +70,7 @@ fn toml_keys(v: &toml::Value, at: &str, named: bool, out: &mut Vec<String>) {
                 let has_named_entries = matches!(
                     key.as_str(),
                     "target"
+                        | "boundary"
                         | "group"
                         | "step"
                         | "external"
@@ -104,7 +105,21 @@ fn the_two_samples_set_every_key() {
         allowed.contains(&"target.<name>.covered-by".to_owned()),
         "{allowed:?}"
     );
-    let missing: Vec<_> = allowed.iter().filter(|k| !set.contains(k)).collect();
+    // Shared settings have the same type on both tables. The samples need only set one copy
+    // when the schema of the inherited field is identical to the target field's.
+    let shared = |key: &str| {
+        let Some(path) = key.strip_prefix("boundary.<name>.") else {
+            return false;
+        };
+        let field = path.split('.').next().expect("a boundary field");
+        let inherited = &schema["$defs"]["BoundaryDef"]["properties"][field];
+        let target = &schema["$defs"]["TargetDef"]["properties"][field];
+        !target.is_null() && inherited == target && set.contains(&format!("target.<name>.{path}"))
+    };
+    let missing: Vec<_> = allowed
+        .iter()
+        .filter(|k| !set.contains(k) && !shared(k))
+        .collect();
     assert!(missing.is_empty(), "the samples do not set {missing:?}");
 }
 

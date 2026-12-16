@@ -7,14 +7,19 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 const RUST_AND_GO_AND_CMD: &str = "\
+[boundary.lane]
+paths=['**']
 [target.api]
+boundary = 'lane'
 runner = \"rust\"
 packages = [\"api\"]
 
 [target.go-api]
+boundary = 'lane'
 runner = \"go\"
 
 [target.web]
+boundary = 'lane'
 runner = \"command\"
 command = [\"true\"]
 ";
@@ -89,7 +94,10 @@ fn row_2_higher_file_wins_even_through_wider_table() {
 #[test]
 fn row_3_named_target_in_project_beats_wide_table_in_local() {
     let project = "\
+[boundary.lane]
+paths=['**']
 [target.api]
+boundary = 'lane'
 runner = \"rust\"
 packages = [\"api\"]
 threads = 2
@@ -115,7 +123,10 @@ threads = 2
 #[test]
 fn row_4_higher_file_naming_target_beats_lower_file_naming_target() {
     let project = "\
+[boundary.lane]
+paths=['**']
 [target.api]
+boundary = 'lane'
 runner = \"rust\"
 packages = [\"api\"]
 threads = 2
@@ -210,4 +221,35 @@ fn row_8_language_table_splits_rust_go_and_never_applies_to_command() {
     );
     let not_app_wide = explain_target(&l, "web", "test.threads").expect("explains");
     assert!(!not_app_wide.applies);
+}
+
+#[test]
+fn a_named_target_explains_the_boundary_and_wide_settings_it_overrides() {
+    let project = "[boundary.lib]\npaths=['lib/**']\nrunner='go'\nthreads=3\n[target.api]\nboundary='lib'\nthreads=2\n";
+    let local = "[go.test]\nthreads=6\n[boundary.lib]\nthreads=5\n";
+    let setup = Setup::new(
+        &[("fastgate.toml", project), ("fastgate.local.toml", local)],
+        &[],
+    );
+    let loaded = setup.load(&[], &[]).expect("valid overrides");
+    assert_eq!(go_threads(&loaded, "api"), Some(2));
+    let explanation = explain_target(&loaded, "api", "threads").expect("threads");
+    let places = explanation
+        .losers
+        .iter()
+        .map(|item| {
+            (
+                item.place.table.as_deref().unwrap(),
+                item.place.value.as_u64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        places,
+        [
+            ("[boundary.lib] threads", 5),
+            ("[boundary.lib] threads", 3),
+            ("[go.test] threads", 6)
+        ]
+    );
 }

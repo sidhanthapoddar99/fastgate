@@ -39,13 +39,3 @@ pub(super) fn file_matcher(files: &[String]) -> Result<globset::GlobSet, String>
     }
     builder.build().map_err(|why| why.to_string())
 }
-
-/// An `owns` that lists no glob.
-pub(super) fn owns_fault<T>(owns: &Sourced<Vec<T>>) -> Option<Diagnostic> {
-    owns.value.is_empty().then(|| {
-        owns.diagnostic(
-            &codes::config::BAD_VALUE,
-            "is empty; leave `owns` out, or give it at least one glob",
-        )
-    })
-}

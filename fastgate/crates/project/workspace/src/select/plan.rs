@@ -9,8 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Changes {
     /// Paths relative to the project root, with `/` between folders.
     pub paths: Vec<String>,
-    /// Changed paths outside the project root, relative to the git top level. No rule can place
-    /// them, so they count as unowned and run every default target.
+    /// Changed paths outside the project root, relative to the git top level. No boundary can own them.
     pub outside: Vec<String>,
 }
 
@@ -171,6 +170,8 @@ pub enum Fate {
 pub struct PathTrace {
     pub path: String,
     pub fate: Fate,
+    /// Other boundaries that consume the same file.
+    pub also_owned: Vec<(RuleRef, String)>,
     pub readers: Vec<(String, Pattern)>,
     pub shadowed: Vec<RuleRef>,
 }

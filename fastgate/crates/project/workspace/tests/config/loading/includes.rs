@@ -24,7 +24,7 @@ fn includes_merge_in_path_order_and_their_rules_follow_the_project_files() {
             ),
             (
                 "fastgate.d/a.toml",
-                "[[rule]]\npaths = [\"a/**\"]\nowner = \"u\"\n[target.u]\nrunner = \"command\"\ncommand = [\"u\"]\n",
+                "[[rule]]\npaths = [\"a/**\"]\nowner = \"u\"\n[target.u]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"u\"]\n",
             ),
         ],
         &[],
@@ -37,7 +37,7 @@ fn includes_merge_in_path_order_and_their_rules_follow_the_project_files() {
         .iter()
         .map(|r| r.paths[0].glob.as_str())
         .collect();
-    assert_eq!(globs, ["main/**", "a/**", "b/**"]);
+    assert_eq!(globs, ["main/**", "a/**", "b/**", "**"]);
     let a = &l.config.model.rules[1];
     assert_eq!(a.source.file, Path::new("fastgate.d/a.toml"));
     // A rule's key is its place in its own file, not in the joined list.

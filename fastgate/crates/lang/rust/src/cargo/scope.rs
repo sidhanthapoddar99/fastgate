@@ -2,7 +2,7 @@
 
 use super::catalog::Catalog;
 use super::graph::{Graph, Scoped};
-use super::{ChangedPath, all_paths, cargo_input, readers, widen_tests};
+use super::{ChangedPath, all_paths, cargo_input, readers};
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{DataReaders, Loaded, Run, RunKind, RustBuild, RustScope};
 use fastgate_workspace::select::{Changes, Fate, Plan, Planned, Reason, Why};
@@ -22,15 +22,31 @@ pub fn scope_changed(
     tracked: Option<&[String]>,
     mut plan: Plan,
 ) -> Result<(Plan, Scopes), Vec<Diagnostic>> {
+    let selected: BTreeSet<_> = plan
+        .run
+        .iter()
+        .flat_map(|t| match &loaded.config.runs[&t.name].kind {
+            RunKind::Parts(names) => names.iter().collect::<Vec<_>>(),
+            _ => vec![&t.name],
+        })
+        .collect();
     let all = all_paths(&loaded.root, changes, Some(outside));
     let placed = all.len() == changes.paths.len() + changes.outside.len();
     let (paths, data): (Vec<_>, Vec<_>) = all
         .into_iter()
+        .filter(|path| {
+            selected.iter().any(|n| {
+                plan.reached
+                    .get(*n)
+                    .is_some_and(|paths| paths.contains(path.name))
+            })
+        })
         .partition(|change| cargo_input(&change.absolute));
     let candidates: Vec<_> = loaded
         .config
         .runs
         .iter()
+        .filter(|(name, _)| selected.contains(name))
         .filter_map(|(name, run)| Some((name, automatic_scope(run)?, data_readers(run))))
         .filter(|(_, _, readers)| data.is_empty() || readers.is_some())
         .collect();
@@ -38,9 +54,6 @@ pub fn scope_changed(
     // Any other input of Cargo can change the recipe or reach an unmodeled dependency.
     let narrow = placed && !candidates.is_empty() && paths.iter().all(is_rust);
     let mut catalog = Catalog::new(&loaded.root, paths, narrow);
-    if let Some(first) = first {
-        widen_tests(loaded, &mut plan, &mut catalog, first);
-    }
     let mut scopes = Scopes::new();
     if !narrow || (first.is_none() && data.is_empty()) {
         return Ok((plan, scopes));

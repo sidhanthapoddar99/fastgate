@@ -185,11 +185,12 @@ mod tests {
     use crate::config::{Find, LoadOptions, load};
     use fastgate_diag::Diagnostic;
 
-    const PYTEST: &str = "[target.py]\nrunner = \"pytest\"\n";
+    const PYTEST: &str = "[target.py]\nboundary='suite'\nrunner = \"pytest\"\n";
 
     fn loaded(text: &str) -> Result<crate::config::Loaded, Vec<Diagnostic>> {
         let dir = tempfile::tempdir().expect("project");
         let file = dir.path().join("fastgate.toml");
+        let text = format!("[boundary.suite]\npaths=['t/**']\n{text}");
         std::fs::write(&file, text).expect("config");
         load(&LoadOptions::files_only(Find::File(file)))
     }
@@ -234,7 +235,7 @@ mod tests {
         assert_eq!(code, "FG2013", "{why}");
         let blank = skip("", "2099-01-01").replace("slow", " ");
         assert_eq!(fault(&format!("{blank}{PYTEST}")).0, "FG2013");
-        let two = format!("{PYTEST}[target.other]\nrunner = \"pytest\"\n");
+        let two = format!("{PYTEST}[target.other]\nboundary='suite'\nrunner = \"pytest\"\n");
         let (code, why) = fault(&format!("{}{two}", skip("", "2099-01-01")));
         assert_eq!(code, "FG2012");
         assert!(why.contains("2 test targets"), "{why}");
@@ -256,12 +257,16 @@ mod tests {
             ("bun", ""),
             ("dotnet", ""),
         ] {
-            let (code, why) = fault(&format!("{entry}[target.t]\nrunner = \"{name}\"\n{more}"));
+            let (code, why) = fault(&format!(
+                "{entry}[target.t]\nboundary='suite'\nrunner = \"{name}\"\n{more}"
+            ));
             assert_eq!(code, "FG2041", "{name}");
             assert!(why.contains(&format!("`{name}`")), "{why}");
         }
         let doctest = entry.replace("t/a.py", "rustdoc/shop");
-        let (code, why) = fault(&format!("{doctest}[target.t]\nrunner = \"rust\"\n"));
+        let (code, why) = fault(&format!(
+            "{doctest}[target.t]\nboundary='suite'\nrunner = \"rust\"\n"
+        ));
         assert_eq!(code, "FG2041");
         assert!(why.contains("rustdoc"), "{why}");
         for (name, more) in [
@@ -272,7 +277,7 @@ mod tests {
                 "per-file = { files = [\"t/*.sh\"], command = [\"sh\", \"{file}\"] }\n",
             ),
         ] {
-            let text = format!("{entry}[target.t]\nrunner = \"{name}\"\n{more}");
+            let text = format!("{entry}[target.t]\nboundary='suite'\nrunner = \"{name}\"\n{more}");
             let config = loaded(&text).unwrap_or_else(|why| panic!("{name}: {why:#?}"));
             assert_eq!(config.config.runs["t"].left_out().count(), 1, "{name}");
         }

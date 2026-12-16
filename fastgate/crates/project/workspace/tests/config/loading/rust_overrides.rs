@@ -11,19 +11,26 @@ use fastgate_workspace::config::{
 use std::num::NonZeroU32;
 
 const RUST_TARGET: &str = "\
+[boundary.lane]
+paths=['**']
 [target.api]
+boundary = 'lane'
 runner = \"rust\"
 packages = [\"api\"]
 ";
 
 const CLIPPY_TARGETS: &str = "\
+[boundary.lintlane]
+paths=['**']
 [target.rust-lint]
+boundary = 'lintlane'
 rung = \"lint\"
 runner = \"clippy\"
 version = \"0.1.90\"
 reads = [\"**/*.rs\"]
 
 [target.rust-types]
+boundary = 'lintlane'
 rung = \"typecheck\"
 runner = \"clippy\"
 version = \"0.1.90\"
