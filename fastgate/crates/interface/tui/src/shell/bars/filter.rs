@@ -45,20 +45,61 @@ pub(crate) fn days_now(app: &App) -> Days {
     }
 }
 
-fn chip(t: &Theme, text: &str, on: bool, chip: Chip) -> Piece {
-    let style = match on {
-        // Bold and underlined as well, so it shows without colour.
-        true => t
-            .selected()
-            .patch(t.bold())
-            .add_modifier(Modifier::UNDERLINED),
-        false => t.style(Role::Dim),
+/// How a chip looks: a tab of Analytics, or a choice of the filter line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Tab,
+    Choice,
+}
+
+fn chip(t: &Theme, text: &str, on: bool, (chip, look): (Chip, Look)) -> Piece {
+    let style = match look {
+        Look::Tab => t.tab(on),
+        Look::Choice => t.chip(on),
+    };
+    // Without colour, brackets in place of the padding mark the one in use.
+    let text = match on && t.is_plain() {
+        true => format!("[{text}]"),
+        false => format!(" {text} "),
     };
     Piece {
-        text: format!(" {text} "),
+        text,
         style,
         chip: Some(chip),
     }
+}
+
+/// Chips with an empty cell between two, so each reads apart from the next.
+fn apart(chips: impl Iterator<Item = Piece>) -> Vec<Piece> {
+    let mut line = Vec::new();
+    for (at, piece) in chips.enumerate() {
+        if at > 0 {
+            line.push(gap(1));
+        }
+        line.push(piece);
+    }
+    line
+}
+
+fn gap(cells: usize) -> Piece {
+    Piece {
+        text: " ".repeat(cells),
+        style: Style::new(),
+        chip: None,
+    }
+}
+
+/// The letter that steps through the chips after it, in the accent.
+fn key(t: &Theme, letter: &str) -> [Piece; 2] {
+    let style = t.style(Role::Accent).add_modifier(Modifier::BOLD);
+    [
+        Piece {
+            text: letter.to_owned(),
+            style,
+            chip: None,
+        },
+        gap(1),
+    ]
 }
 
 fn words(t: &Theme, role: Role, text: &str) -> Piece {
@@ -80,16 +121,16 @@ fn pieces(app: &App) -> Vec<Piece> {
         page if page.is_setup() => return line,
         Page::RemoteCi | Page::SlopGuard => return line,
         _ => {
-            line.push(words(t, Role::Accent, "t "));
+            line.extend(key(t, "t"));
             let now = days_now(app);
-            line.extend(
-                days.iter()
-                    .map(|d| chip(t, d.short(), *d == now, Chip::Days(*d))),
-            );
+            let look = |d: &Days| (Chip::Days(*d), Look::Choice);
+            line.extend(apart(
+                days.iter().map(|d| chip(t, d.short(), *d == now, look(d))),
+            ));
         }
     }
-    line.push(words(t, Role::Dim, "    "));
-    line.push(words(t, Role::Accent, "p "));
+    line.push(gap(4));
+    line.extend(key(t, "p"));
     let project = match (&app.scope.project, app.cx()) {
         (Some(id), Some(cx)) => format!("only {} ▾", cx.facts.names.project(id)),
         _ => "all projects ▾".to_owned(),
@@ -98,7 +139,7 @@ fn pieces(app: &App) -> Vec<Piece> {
         t,
         &project,
         app.scope.project.is_some(),
-        Chip::Project,
+        (Chip::Project, Look::Choice),
     ));
     line
 }
@@ -107,9 +148,11 @@ fn pieces(app: &App) -> Vec<Piece> {
 pub(crate) fn tab_pieces(app: &App) -> Vec<(String, Style, Option<Chip>)> {
     let t = &app.theme;
     let open = app.scope.look.tab;
-    Tab::ALL
+    let tabs = Tab::ALL
         .iter()
-        .map(|tab| chip(t, tab.name(), *tab == open, Chip::Tab(*tab)))
+        .map(|tab| chip(t, tab.name(), *tab == open, (Chip::Tab(*tab), Look::Tab)));
+    apart(tabs)
+        .into_iter()
         .map(|p| (p.text, p.style, p.chip))
         .collect()
 }
@@ -150,24 +193,32 @@ pub(crate) fn draw(app: &App, buf: &mut Buffer, row: Rect) {
 
 /// The chip of the filter line at `at`.
 pub(crate) fn chip_at(app: &App, row: Rect, at: Position) -> Option<Chip> {
-    chips(app, row)
-        .into_iter()
-        .find(|(area, _)| area.contains(at))
-        .map(|(_, c)| c)
+    found(chips(app, row), at)
 }
 
-/// The tab chip of Analytics' title at `at`.
-pub(crate) fn tab_at(app: &App, row: Rect, at: Position) -> Option<Chip> {
+/// Each tab of Analytics' title in `row` with the cells it takes. None on another page.
+pub(crate) fn tab_chips(app: &App, row: Rect) -> Vec<(Rect, Chip)> {
     if app.page != Page::Analytics {
-        return None;
+        return Vec::new();
     }
     let pieces = tab_pieces(app)
         .into_iter()
         .map(|(text, style, chip)| Piece { text, style, chip })
         .collect();
-    let placed = place(pieces, row);
-    placed
+    place(pieces, row)
+        .into_iter()
+        .filter_map(|(area, piece)| Some((area, piece.chip?)))
+        .collect()
+}
+
+/// The tab of Analytics' title at `at`.
+pub(crate) fn tab_at(app: &App, row: Rect, at: Position) -> Option<Chip> {
+    found(tab_chips(app, row), at)
+}
+
+fn found(chips: Vec<(Rect, Chip)>, at: Position) -> Option<Chip> {
+    chips
         .into_iter()
         .find(|(area, _)| area.contains(at))
-        .and_then(|(_, p)| p.chip)
+        .map(|(_, chip)| chip)
 }

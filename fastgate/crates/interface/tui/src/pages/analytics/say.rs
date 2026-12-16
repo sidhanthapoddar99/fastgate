@@ -84,7 +84,8 @@ pub(super) fn slot(cx: &Cx<'_>, span: Slot) -> String {
             .unwrap_or_else(|| format!("{age} days ago"))
     };
     match span {
-        Slot::Hour(hour) => format!("{hour:02}:00"),
+        Slot::Hours { from, to } if from == to => format!("{from:02}:00"),
+        Slot::Hours { from, to } => format!("{from:02}:00 to {:02}:59", to),
         Slot::Day(age) => day(age),
         Slot::Week { from, to } => format!("{} to {}", day(from), day(to)),
     }

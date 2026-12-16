@@ -238,6 +238,39 @@ impl Theme {
         }
     }
 
+    /// A tab: the open one filled with the accent and its text in the ground's colour, the others
+    /// on the raised ground, so each reads as a tab. On the terminal's own colours the open one is
+    /// the accent reversed and the others dim; without colour the open one is bold, and the
+    /// caller marks it with brackets.
+    pub(crate) fn tab(&self, open: bool) -> Style {
+        let bold = Modifier::BOLD;
+        match (open, self.is_plain(), self.is_own()) {
+            (true, true, _) => Style::new().add_modifier(bold),
+            (true, _, true) => Style::new()
+                .fg(self.accent())
+                .add_modifier(bold | Modifier::REVERSED),
+            (true, ..) => Style::new()
+                .fg(self.bg())
+                .bg(self.accent())
+                .add_modifier(bold),
+            (false, false, false) => self.style(Role::Dim).patch(self.selected()),
+            (false, ..) => self.style(Role::Dim),
+        }
+    }
+
+    /// A choice of the filter line: each on the raised ground, the one in use bold in the accent.
+    /// On the terminal's own colours and without colour, the one in use is bold and underlined,
+    /// and the caller marks it with brackets too.
+    pub(crate) fn chip(&self, on: bool) -> Style {
+        let ground = self.selected();
+        match (on, self.is_plain() || self.is_own()) {
+            (true, true) => Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            (true, false) => ground.patch(self.style(Role::Accent)).add_modifier(Modifier::BOLD),
+            (false, true) => self.style(Role::Dim),
+            (false, false) => ground.patch(self.style(Role::Dim)),
+        }
+    }
+
     /// Inside a box and the side menu. Without colour, and on the terminal's own colours, the
     /// terminal's ground, because no shade of it is safe.
     pub(crate) fn panel(&self) -> Style {

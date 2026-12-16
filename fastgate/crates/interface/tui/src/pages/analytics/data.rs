@@ -2,6 +2,7 @@
 //! in view against the days before, each starter, and the week by hour.
 
 use super::sums::{self, Slot, Sums};
+use super::timeline;
 use crate::cx::Cx;
 use crate::model::look::{Days, Measure};
 use fastgate_status::{Activity, StarterSums};
@@ -53,7 +54,7 @@ impl Data {
         let time = &cx.facts.time;
         let oldest = a.oldest_ms.and_then(|ms| time.age(ms));
         let count = look.days.count();
-        let cells = cx.wide.saturating_sub(GUTTER);
+        let cells = timeline::chart_cells(cx);
         let spans = sums::spans(look.days, cells, time.hour().unwrap_or(23));
         let slots = sums::slots(&spans, (&a.hours, &a.days), project, oldest);
         let (now, by_starter) = sums::range(&a.days, (0, count - 1), project);
