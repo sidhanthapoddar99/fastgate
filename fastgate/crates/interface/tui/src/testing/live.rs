@@ -3,14 +3,16 @@
 //! `cargo test -p fastgate-tui live_story -- --ignored --nocapture`
 //!
 //! Each second shows the timeline's next document, and after its last second it begins again.
-//! Logs and the help for keys are not there, and a pick of setup is kept in memory only. `q` quits.
+//! Logs and the help for keys are not there, and a pick of setup is kept in memory only.
+//! A look finds a newer fastgate, and its install is pretended. `q` quits.
 
 use super::timeline;
+use crate::updates::Updates;
 use crate::{Actions, LogText, Scheme, Source};
 use fastgate_status::Status;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 struct Story {
     started: Instant,
@@ -37,6 +39,7 @@ impl Source for Story {
 struct Nothing {
     choices: std::sync::Mutex<Vec<crate::setup::Choice>>,
     settings: std::sync::Mutex<crate::catalogue::Catalogue>,
+    updates: super::Answers,
 }
 
 impl Actions for Nothing {
@@ -78,6 +81,20 @@ impl Actions for Nothing {
         super::catalogue::integrations()
     }
 
+    fn updates(&self) -> Updates {
+        self.updates.known.clone()
+    }
+
+    fn check_updates(&self) -> Result<Updates, String> {
+        std::thread::sleep(Duration::from_secs(1));
+        Ok(super::updates::newer())
+    }
+
+    fn install_update(&self) -> Result<String, String> {
+        std::thread::sleep(Duration::from_secs(2));
+        Ok(super::updates::NEWER.to_owned())
+    }
+
     fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String> {
         let mut choices = fastgate_base::sync::lock(&self.choices);
         let choice = choices.iter_mut().find(|c| c.key == key);
@@ -103,6 +120,7 @@ fn live_story() {
     let actions = Nothing {
         choices: std::sync::Mutex::new(super::choices::all()),
         settings: std::sync::Mutex::new(super::catalogue::story()),
+        updates: super::Answers::default(),
     };
     crate::run(story, Arc::new(actions), Scheme::Violet, None).expect("the view ran");
 }

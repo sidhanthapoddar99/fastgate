@@ -102,6 +102,7 @@ mod tests {
                 "setup",
                 "tui",
                 "uninstall",
+                "update",
                 "wrap-db"
             ]
         );

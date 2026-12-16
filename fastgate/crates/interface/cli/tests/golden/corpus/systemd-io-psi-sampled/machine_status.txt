@@ -520,6 +520,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "general.check-updates",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "general.include",
           "value": "[]",
           "source": "built-in default",

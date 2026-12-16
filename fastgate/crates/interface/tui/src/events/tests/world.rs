@@ -7,6 +7,7 @@ use crate::copy::Takes;
 use crate::shell;
 use crate::testing::{NOW, story};
 use crate::theme::Theme;
+use crate::updates::Updates;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -37,6 +38,7 @@ impl Source for Stories {
 pub(super) struct Does {
     pub(super) stop: AtomicBool,
     pub(super) saved: AtomicU32,
+    pub(super) installed: AtomicU32,
 }
 
 impl Actions for Does {
@@ -74,6 +76,18 @@ impl Actions for Does {
 
     fn integrations(&self) -> Vec<crate::catalogue::Integration> {
         Vec::new()
+    }
+    fn updates(&self) -> Updates {
+        crate::testing::newer()
+    }
+    fn check_updates(&self) -> Result<Updates, String> {
+        Ok(crate::testing::newer())
+    }
+    /// Longer than a save may hold up the end.
+    fn install_update(&self) -> Result<String, String> {
+        std::thread::sleep(SAVING + Duration::from_millis(200));
+        self.installed.fetch_add(1, Ordering::Relaxed);
+        Ok("0.1.231".into())
     }
     fn stop_asked(&self) -> bool {
         self.stop.load(Ordering::Relaxed)

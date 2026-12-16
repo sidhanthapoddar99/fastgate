@@ -1,6 +1,6 @@
 //! Each row's key, which keeps it selected as the page changes, and the words `/` looks in.
 
-use super::{files, storage};
+use super::{files, storage, updates};
 use crate::catalogue::Entry;
 use crate::cx::Cx;
 use crate::pages::setup::{Place, QUIET, REMOTE, Setup, detail};
@@ -68,6 +68,8 @@ impl Setup {
             }
             Place::Fact(at) => (RowKey(format!("fact:{at}")), storage::find(cx, place)),
             Place::Command(at) => (RowKey(format!("command:{at}")), storage::find(cx, place)),
+            Place::Look => (RowKey("update:look".into()), updates::find(cx, place)),
+            Place::Install => (RowKey("update:install".into()), updates::find(cx, place)),
             Place::Remote => (RowKey("remote".into()), format!("remote {REMOTE}")),
             Place::Quiet => (
                 RowKey("experimental".into()),
@@ -80,6 +82,9 @@ impl Setup {
     /// What `/` looks in: the key, the group, its values and where they come from.
     fn find(&self, cx: &Cx<'_>, entry: &Entry) -> String {
         let mut find = format!("{} {}", entry.key, entry.group);
+        if updates::is_daily(self.shelf, entry) {
+            find.push_str(&format!(" {} {}", updates::HEADING, updates::DAILY));
+        }
         for held in &entry.set {
             let value = crate::catalogue::readable(&entry.key, &held.value);
             let from = self.from(cx, held);

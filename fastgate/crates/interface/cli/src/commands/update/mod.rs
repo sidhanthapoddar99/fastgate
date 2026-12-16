@@ -1,0 +1,342 @@
+//! `fastgate update`: puts a newer release in the place of the program that runs, or says which
+//! one there is. The live view's Updates rows and the line after a person's run use the same look.
+
+pub(crate) mod daily;
+mod view;
+pub(crate) use view::{check_now, install_newest, known};
+
+use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
+use crate::version::{EMBEDDED, shown};
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use fastgate_diag::{Diagnostic, codes::cli as code};
+use fastgate_update::{Checked, Download, Release, SELF_INSTALLS, Source, newer};
+use serde::Serialize;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
+
+const RELEASES_VAR: EnvVar = EnvVar {
+    name: fastgate_base::env::RELEASES_ENV,
+    meaning: "a folder or an address laid out as GitHub's releases, to update from in place of \
+              GitHub",
+    default: Some("fastgate's releases on GitHub"),
+};
+
+const HOME_VAR: EnvVar = EnvVar {
+    name: fastgate_base::env::HOME_ENV,
+    meaning: "the home that keeps the last look for a newer release",
+    default: Some(fastgate_store::DEFAULT_TEXT),
+};
+
+pub(crate) const SPEC: Spec = Spec {
+    name: "update",
+    group: Group::Rare,
+    project: crate::frame::spec::Project::Anywhere,
+    command,
+    run,
+    docs: &[Doc {
+        path: "update",
+        examples: &[
+            Example {
+                run: "fastgate update --check --help",
+                does: "Show the help; --check says whether a newer release is out and changes nothing",
+            },
+            Example {
+                run: "fastgate update 0.3.2 --help",
+                does: "Show the help; a version installs that release, an older one too",
+            },
+        ],
+        failing: &[Example {
+            run: "fastgate update 0.3",
+            does: "Exit 2: a version has three numbers, such as 0.3.2",
+        }],
+        related: &["setup", "config show"],
+        schema: Some(include_str!(
+            "../../../../../../schemas/commands/update.json"
+        )),
+        ..Doc::EMPTY
+    }],
+    env: &[RELEASES_VAR, HOME_VAR],
+};
+
+fn command() -> Command {
+    Command::new("update")
+        .about("Install the newest fastgate in the place of this one")
+        .long_about(
+            "Install the newest release of fastgate in the place of this program. It downloads the \
+             file for this system, checks it against the release's SHA256SUMS, starts it once and \
+             only then puts it in place, so a failed update leaves the installed program as it \
+             was. When this version is the newest, or newer, nothing changes. A version installs \
+             that release, also an older one. --check only says what there is. It refuses while a \
+             run holds or waits for a share of this machine. On a terminal, fastgate also looks \
+             once a day beside a person's run and in the live view, and says when a newer release \
+             is out; `general.check-updates = false` in fastgate.toml in fastgate's home turns \
+             that off. On Windows it does not replace itself yet: it names the release's page \
+             and the file to download there.",
+        )
+        .arg(
+            Arg::new("release")
+                .value_name("VERSION")
+                .value_parser(release_version)
+                .help("The release to install, such as 0.3.2 [default: the newest one]"),
+        )
+        .arg(
+            Arg::new("check")
+                .long("check")
+                .action(ArgAction::SetTrue)
+                .help("Say which release there is, and change nothing"),
+        )
+}
+
+/// `0.3.2` or `v0.3.2`, without the `v`.
+fn release_version(text: &str) -> Result<String, String> {
+    let version = text.strip_prefix('v').unwrap_or(text);
+    match fastgate_base::version::parse_semver(version) {
+        Some(_) => Ok(version.to_owned()),
+        None => Err("a version has three numbers, such as 0.3.2".to_owned()),
+    }
+}
+
+/// What the command did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Done {
+    /// Nothing to install.
+    Current,
+    /// There is a release to install, and `--check` or this system left the program as it is.
+    Available,
+    Installed,
+}
+
+#[derive(Debug, Serialize)]
+struct Report<'a> {
+    result: Done,
+    /// The version that ran this command.
+    have: &'a str,
+    /// The newest release with a file for this system; `None` when a version was named.
+    newest: Option<&'a str>,
+    /// The version put in place.
+    installed: Option<&'a str>,
+    program: &'a Path,
+    /// A newer release that has no file for this system.
+    passed_over: Option<&'a str>,
+    /// Where to get the release, when fastgate does not replace itself on this system.
+    download: Option<&'a Download>,
+}
+
+fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    let source = source()?;
+    let program = program()?;
+    let home = fastgate_store::locate()?.path;
+    let named = m.get_one::<String>("release");
+    let release = match named {
+        Some(version) => source.named(version)?,
+        None => look(&source, &home)?,
+    };
+    let have = shown();
+    let wanted = match named {
+        Some(version) => version != have,
+        None => newer(&release.version, have),
+    };
+    let check = m.get_flag("check");
+    let download = match wanted && !check && !SELF_INSTALLS {
+        true => source.by_hand(&release.version),
+        false => None,
+    };
+    let done = match (wanted, check || !SELF_INSTALLS) {
+        (false, _) => Done::Current,
+        (true, true) => Done::Available,
+        (true, false) => {
+            let progress = !ctx.json && std::io::stderr().is_terminal();
+            let ready = || ready(&home);
+            fastgate_update::install(&source, &release, &program, progress, &ready)?;
+            Done::Installed
+        }
+    };
+    let version = release.version.as_str();
+    let report = Report {
+        result: done,
+        have,
+        newest: named.is_none().then_some(version),
+        installed: (done == Done::Installed).then_some(version),
+        program: &program,
+        passed_over: release.passed_over.as_deref(),
+        download: download.as_ref(),
+    };
+    Ok(Outcome::new()
+        .text(text(&report, version))
+        .field("update", &report))
+}
+
+fn text(report: &Report<'_>, version: &str) -> String {
+    let Report { have, program, .. } = report;
+    let mut out = match (report.result, report.newest) {
+        (Done::Available, newest) if let Some(download) = report.download => {
+            let there = if newest.is_some() { "out" } else { "there" };
+            format!(
+                "fastgate {version} is {there}; you have {have}. fastgate {}, and put its program in \
+                 the place of {}.\n",
+                by_hand(download),
+                program.display()
+            )
+        }
+        (Done::Current, Some(_)) if newer(have, version) => {
+            format!(
+                "fastgate {have} is newer than the newest release, {version}. Nothing changed.\n"
+            )
+        }
+        (Done::Current, Some(_)) => format!("fastgate {have} is the newest release.\n"),
+        (Done::Current, None) => format!("fastgate {have} is installed already.\n"),
+        (Done::Available, Some(_)) => format!("{}\n", is_out(version, have)),
+        (Done::Available, None) => format!(
+            "fastgate {version} can be installed; you have {have}. Run `fastgate update {version}`.\n"
+        ),
+        (Done::Installed, _) => format!(
+            "fastgate {version} is installed in {}; it was {have}.\n",
+            program.display()
+        ),
+    };
+    if let Some(passed) = report.passed_over {
+        out.push_str(&format!(
+            "fastgate {passed} is newer and has no file for this system.\n"
+        ));
+    }
+    out
+}
+
+/// The one line that says a newer release is out, here and after a run.
+fn is_out(version: &str, have: &str) -> String {
+    format!("fastgate {version} is out; you have {have}. Run `fastgate update`.")
+}
+
+/// What a person does on a system whose program fastgate does not replace itself.
+fn by_hand(download: &Download) -> String {
+    let Download { page, file } = download;
+    format!("does not replace itself on Windows yet: from {page} download {file}")
+}
+
+/// Where the releases are, or why this copy has none to update from.
+fn source() -> fastgate_diag::Result<Source> {
+    Source::of_this_process(EMBEDDED)
+        .ok_or_else(|| Diagnostic::error(&code::UPDATE_NOT_PLACED, DEVELOPMENT.to_owned()).boxed())
+}
+
+const DEVELOPMENT: &str = "this is a development build, which no release replaces; install a \
+                           release with fastgate's install.sh";
+
+fn program() -> fastgate_diag::Result<PathBuf> {
+    std::env::current_exe().map_err(|e| {
+        Diagnostic::error(
+            &code::UPDATE_NOT_PLACED,
+            format!("the running program could not be found: {e}"),
+        )
+        .boxed()
+    })
+}
+
+/// No run may change its program halfway, so none may be active.
+fn ready(home: &Path) -> Result<(), Box<Diagnostic>> {
+    match super::uninstall::active_runs(home)? {
+        0 => Ok(()),
+        active => Err(Diagnostic::error(
+            &code::UPDATE_RUN_ACTIVE,
+            format!(
+                "{active} queue entries are live or cannot be read, so fastgate was not changed; \
+                 wait for the runs `fastgate queue` shows to end"
+            ),
+        )
+        .boxed()),
+    }
+}
+
+/// The newest release, kept as the last look.
+fn look(source: &Source, home: &Path) -> fastgate_diag::Result<Release> {
+    let release = source.newest()?;
+    keep(home, Some(release.version.clone()));
+    Ok(release)
+}
+
+/// Keeps what a look found, in a home that is set up. A record that cannot be written costs only
+/// another look, so it stops nothing.
+fn keep(home: &Path, newest: Option<String>) {
+    let checked = Checked {
+        at_ms: fastgate_base::time::now_ms(),
+        newest,
+    };
+    drop(checked.write(home));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(result: Done, newest: Option<&str>, version: &str) -> String {
+        let report = Report {
+            result,
+            have: "0.3.1",
+            newest,
+            installed: None,
+            program: Path::new("/bin/fastgate"),
+            passed_over: None,
+            download: None,
+        };
+        text(&report, version)
+    }
+
+    #[test]
+    fn a_system_whose_program_stays_gets_the_page_and_the_file() {
+        let download = Download {
+            page: "https://h/releases/tag/v0.3.2".into(),
+            file: "fastgate-x.zip".into(),
+        };
+        let mut report = Report {
+            result: Done::Available,
+            have: "0.3.1",
+            newest: Some("0.3.2"),
+            installed: None,
+            program: Path::new("C:/bin/fastgate.exe"),
+            passed_over: None,
+            download: Some(&download),
+        };
+        let rest = "you have 0.3.1. fastgate does not replace itself on Windows yet: from \
+                    https://h/releases/tag/v0.3.2 download fastgate-x.zip, and put its program in \
+                    the place of C:/bin/fastgate.exe.\n";
+        assert_eq!(
+            text(&report, "0.3.2"),
+            format!("fastgate 0.3.2 is out; {rest}")
+        );
+        report.newest = None;
+        assert_eq!(
+            text(&report, "0.3.2"),
+            format!("fastgate 0.3.2 is there; {rest}")
+        );
+    }
+
+    #[test]
+    fn a_version_has_three_numbers_and_may_start_with_v() {
+        assert_eq!(release_version("v0.3.2").as_deref(), Ok("0.3.2"));
+        assert_eq!(release_version("0.3.2").as_deref(), Ok("0.3.2"));
+        for wrong in ["0.3", "", "v", "0.3.2-rc1", "newest"] {
+            assert!(release_version(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn each_result_says_what_there_is_and_what_changed() {
+        assert_eq!(
+            said(Done::Current, Some("0.3.1"), "0.3.1"),
+            "fastgate 0.3.1 is the newest release.\n"
+        );
+        assert_eq!(
+            said(Done::Current, Some("0.3.0"), "0.3.0"),
+            "fastgate 0.3.1 is newer than the newest release, 0.3.0. Nothing changed.\n"
+        );
+        assert_eq!(
+            said(Done::Available, Some("0.3.2"), "0.3.2"),
+            "fastgate 0.3.2 is out; you have 0.3.1. Run `fastgate update`.\n"
+        );
+        assert_eq!(
+            said(Done::Installed, None, "0.3.0"),
+            "fastgate 0.3.0 is installed in /bin/fastgate; it was 0.3.1.\n"
+        );
+    }
+}

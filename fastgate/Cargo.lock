@@ -621,6 +621,7 @@ dependencies = [
  "fastgate-status",
  "fastgate-store",
  "fastgate-tui",
+ "fastgate-update",
  "fastgate-workspace",
  "jsonschema",
  "regex",
@@ -1000,6 +1001,19 @@ dependencies = [
  "ratatui",
  "serde_json",
  "toml_edit",
+]
+
+[[package]]
+name = "fastgate-update"
+version = "0.0.0"
+dependencies = [
+ "fastgate-base",
+ "fastgate-diag",
+ "fastgate-store",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

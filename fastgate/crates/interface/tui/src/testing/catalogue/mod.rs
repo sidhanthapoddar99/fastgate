@@ -95,7 +95,15 @@ fn general() -> Vec<Entry> {
     insights.layers = vec![Layer::Global, Layer::Project, Layer::Local];
     insights.set = vec![held("false", Layer::Global, 3)];
     insights.setup = Some("general.show-insights".into());
-    vec![tier, insights]
+    let mut updates = entry(
+        "general.check-updates",
+        "general",
+        "Whether fastgate looks for a newer release once a day, while a person uses it.",
+        Kind::Flag,
+        Some("true"),
+    );
+    updates.layers = vec![Layer::Global];
+    vec![tier, insights, updates]
 }
 
 fn test() -> Vec<Entry> {

@@ -5,11 +5,12 @@
 //! roles, enforced before lenient filtering and before merging.
 
 use super::{Found, LOCAL_FILE, LayerKind, PROJECT_FILE};
-use crate::config::keys::global::GLOBAL_KEYS;
+use crate::config::keys::global::{GLOBAL_KEYS, MACHINE_KEYS};
 use crate::config::keys::project::PROJECT_KEYS;
 use crate::config::tree::Node;
 use fastgate_diag::{Diagnostic, codes};
 
+/// Keys of the sections that project files do not share, beside [`MACHINE_KEYS`] of those they do.
 const GLOBAL_ONLY_KEYS: &[&str] = &[
     "ram",
     "reserve",
@@ -43,7 +44,7 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
             }
         }
         _ => {
-            for key in GLOBAL_ONLY_KEYS {
+            for key in GLOBAL_ONLY_KEYS.iter().chain(MACHINE_KEYS) {
                 refuse(key, "the global fastgate.toml");
             }
         }

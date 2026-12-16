@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate update --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "update": {
+          "type": "object",
+          "required": [
+            "result",
+            "have",
+            "newest",
+            "installed",
+            "program",
+            "passed_over",
+            "download"
+          ],
+          "properties": {
+            "result": {
+              "enum": [
+                "current",
+                "available",
+                "installed"
+              ],
+              "description": "current: nothing to install. available: there is a release to install, and --check, or a system where fastgate does not replace itself, left the program as it is. installed: the release is in the program's place."
+            },
+            "have": {
+              "type": "string",
+              "description": "The version that ran this command."
+            },
+            "newest": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The newest release with a file for this system; null when the command named a version."
+            },
+            "installed": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The version put in place; null when nothing changed."
+            },
+            "program": {
+              "type": "string",
+              "description": "The program an update replaces."
+            },
+            "passed_over": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "A newer release that has no file for this system."
+            },
+            "download": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "page",
+                "file"
+              ],
+              "properties": {
+                "page": {
+                  "type": "string",
+                  "description": "The release's page."
+                },
+                "file": {
+                  "type": "string",
+                  "description": "The name of this system's file on that page."
+                }
+              },
+              "description": "Where to get the release by hand, on Windows, where fastgate does not replace itself yet; null with --check and on every other system."
+            }
+          }
+        }
+      }
+    }
+  ]
+}

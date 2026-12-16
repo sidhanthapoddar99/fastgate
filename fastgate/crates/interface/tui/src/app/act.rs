@@ -7,6 +7,7 @@ mod file;
 mod mouse;
 mod moves;
 mod setting;
+mod updates;
 
 use super::mode::{Mode, Step};
 use super::trail::{Choice, Picker};

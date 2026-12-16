@@ -4,8 +4,9 @@
   "properties": {
     "general": {
       "$ref": "#/$defs/GlobalGeneralSection",
-      "description": "This machine's general defaults (`tier`, `show-insights`). A project's own `[general]` wins over them.",
+      "description": "This machine's general defaults (`tier`, `show-insights`), which a project's own `[general]`\nwins over, and `check-updates`, which no project sets.",
       "default": {
+        "check-updates": true,
         "tier": "fast"
       }
     },
@@ -137,6 +138,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "check-updates": {
+          "type": "boolean",
+          "description": "Look once a day for a newer fastgate, and say so after a run and in the live view.",
+          "default": true
+        },
         "show-insights": {
           "type": "boolean",
           "description": "Show new or worsening performance insights after a text run. Defaults to true."

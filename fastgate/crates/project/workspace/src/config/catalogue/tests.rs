@@ -128,6 +128,27 @@ fn each_key_lists_the_files_that_may_hold_it() {
 }
 
 #[test]
+fn a_machine_key_of_a_shared_section_is_listed_and_saved_for_the_machine_alone() {
+    const KEY: &str = "general.check-updates";
+    let place = Place::new(PROJECT);
+    let read = place.read();
+    let listed = entry(&read, KEY);
+    assert_eq!(listed.layers, [Layer::Global]);
+    assert_eq!(listed.kind, Kind::Flag);
+    assert_eq!(listed.default.as_deref(), Some("true"));
+    let off = || Change::Set(Value::Flag(false));
+    let project = place.save(Layer::Project, KEY, off());
+    assert!(project.expect_err("global only").contains("global"));
+    let saved = place.save(Layer::Global, KEY, off()).expect("saved");
+    assert_eq!(saved.in_force.map(|h| h.value), Some("false".into()));
+    assert_eq!(
+        place.text(Layer::Global),
+        "[general]\ncheck-updates = false\n"
+    );
+    assert_eq!(place.read().problems, Vec::<String>::new());
+}
+
+#[test]
 fn the_value_in_force_comes_first_then_each_one_below_it() {
     let place = Place::new(PROJECT);
     place

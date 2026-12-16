@@ -130,6 +130,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) catalogue: &'a Catalogued,
     /// The agents the skill can be added to, for Integrations.
     pub(crate) agents: &'a Agents,
+    /// How far the view is with a newer fastgate.
+    pub(crate) upgrade: &'a crate::updates::Upgrade,
     /// The class of the list's boxes.
     pub(crate) width: Width,
     /// The cells inside a box of the list.

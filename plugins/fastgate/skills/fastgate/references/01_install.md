@@ -15,6 +15,20 @@ The script checks the file against the release's `SHA256SUMS`, starts it once an
 
 On a terminal without `--yes`, the script offers `fastgate setup`. Setup is a set of pages, one per machine-wide choice: the cores tests may use, the memory Rust builds may take against the whole machine, the space for stored passes (which can be turned off), the cleanup of old Rust builds by days and copies kept, and the theme. Each page shows the recommended option, fastgate's default, already picked, and has a row for an amount set by hand. Its last page opens the live view. With `--yes`, or with no terminal, the script asks nothing and changes nothing. An agent that installs fastgate for the user passes `--yes` and leaves the choices to the user, because they are the account's to make. The user can run `fastgate setup` at any time. `fastgate setup --json` lists the choices and what is set.
 
+## Update an installed fastgate
+
+Update only when the user asks, because the program is shared by every project and agent on the account.
+
+```sh
+fastgate update --check     # says whether a newer release is out; changes nothing
+fastgate update             # installs the newest release in the place of this one
+fastgate update 0.3.2       # installs that release, also an older one
+```
+
+On Windows it installs nothing yet: it exits 0 and names the release's page and the file to download (`update.download` with `--json`). Elsewhere it makes the same checks as the install script, and a failed update leaves the program as it was. When the installed version is the newest, or newer, it exits 0 and changes nothing. It refuses while a run holds or waits for a share of the machine (exit 3). `FASTGATE_RELEASES` names a folder or an address laid out as GitHub's releases, such as a mirror. A version older than 0.3.2 has no `fastgate update`: run the install script again.
+
+fastgate looks for a newer release by itself at most once a day, only beside a run that a person started on a terminal and in the live view. An agent's run never looks and never prints the line. `check-updates = false` under `[general]` in the home's `fastgate.toml` turns it off. A project's file cannot set it.
+
 ## After an update from 0.2 to 0.3
 
 0.3 changes the config, so a project set up under 0.2 needs these steps once:

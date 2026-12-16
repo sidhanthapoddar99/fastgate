@@ -113,6 +113,10 @@ Both exit 0 when no change needed a check.
 - It exits 3 when a newer run still runs or was killed. The first line says so, and the report below it is the older one.
 - Bare `fastgate`, or `fastgate tui`, opens the live view in a terminal. Without a terminal it prints the help and exits 2 (FG1006). The live view shows runs as they happen, a Details section for the selected run, analytics, the machine, and the Settings section (`02_config.md` § Where the config lives). It takes the mouse: a click selects a page or a row, and the wheel scrolls. Hold Shift to select text in it.
 
+## Updating fastgate
+
+`fastgate update` installs the newest release in the place of the installed one. `--check` only says what there is, and a version, as in `fastgate update 0.3.2`, installs that one. On Windows it installs nothing yet and names the file to download. Run it only when the user asks. `01_install.md` § Update an installed fastgate has the rest.
+
 ## Removing fastgate
 
 `fastgate uninstall` removes fastgate from the account after the user's yes, and leaves each project's own files. `01_install.md` § Uninstall has its flags and exit codes.

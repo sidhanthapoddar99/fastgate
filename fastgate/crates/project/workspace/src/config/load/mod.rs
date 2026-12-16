@@ -31,7 +31,9 @@ use crate::config::build::read::read_project;
 use crate::config::build::resolve::{Config, resolve};
 use crate::config::build::settings::TargetSettingsReport;
 use crate::config::de::{Sink, Sourced};
-use crate::config::keys::global::{GLOBAL_FILE, GlobalFile, PASS_LIMIT, SHARED_SECTIONS};
+use crate::config::keys::global::{
+    GLOBAL_FILE, GlobalFile, MACHINE_KEYS, PASS_LIMIT, SHARED_SECTIONS,
+};
 use crate::config::keys::options::{FlagValue, env_layer, flag_layer};
 use crate::config::keys::project::ProjectFile;
 use crate::config::tree::Node;
@@ -402,6 +404,12 @@ pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     load_global_found(home, Found::default())
 }
 
+/// Whether this machine looks for a newer fastgate, as `general.check-updates` says. A file that
+/// does not load is a no, because it may hold the key that turns the look off.
+pub fn check_updates(home: &Path) -> bool {
+    load_global(home).is_ok_and(|loaded| loaded.global.general.check_updates.value)
+}
+
 /// The global config in the home at `home`, with `text` read as its file whatever the disk
 /// holds.
 pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<Diagnostic>> {
@@ -689,7 +697,7 @@ fn stack(layers: &[Layer], faults: &mut Vec<Diagnostic>) -> Node {
     tree
 }
 
-/// The sections of the global config that project files share.
+/// The sections of the global config that project files share, without the machine's own keys.
 pub(in crate::config) fn shared(global: &Node) -> Node {
     let mut out = Node::empty_table();
     if let (Some(src), Some(dst)) = (global.table(), out.table_mut()) {
@@ -697,6 +705,9 @@ pub(in crate::config) fn shared(global: &Node) -> Node {
         let kept = src.entries.iter().filter(shared);
         dst.entries
             .extend(kept.map(|(k, e)| (k.clone(), e.clone())));
+    }
+    for key in MACHINE_KEYS {
+        out.take(&key.split('.').collect::<Vec<_>>());
     }
     if let Some(entry) = global.entry(&PASS_LIMIT) {
         out.put(&PASS_LIMIT, entry.clone());

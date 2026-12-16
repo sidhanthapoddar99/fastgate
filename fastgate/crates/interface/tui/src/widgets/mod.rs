@@ -17,7 +17,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 /// At least this many columns between two texts on one line.
-const APART: usize = 2;
+pub(crate) const APART: usize = 2;
 
 /// A dim name in a column of `width`, and its value.
 pub(crate) fn label(t: &Theme, name: &str, width: u16, value: Vec<Span<'static>>) -> Line<'static> {

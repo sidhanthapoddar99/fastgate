@@ -11,6 +11,7 @@ mod lists;
 mod look;
 mod scroll;
 mod sections;
+mod updates;
 
 /// The pages' digits and moves: In force is `8`, Global `9`, and the menu goes on from Global.
 const IN_FORCE: &str = "8";

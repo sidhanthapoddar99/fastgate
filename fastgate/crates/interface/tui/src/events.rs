@@ -8,10 +8,12 @@ use crate::app::log::{Log, MOST};
 use crate::app::{App, Clock, Effect, Msg};
 use crate::copy::osc52;
 use crate::screen::Screen;
+use crate::updates::UpgradeMove;
 use crate::{Actions, Scheme, Source};
 use fastgate_base::sync::lock;
 use fastgate_status::Status;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 pub(crate) use threads::read_keys;
@@ -22,6 +24,8 @@ use threads::{Outbox, do_work, documents, thread};
 const AFTER_MS: u64 = 50;
 /// How long a theme that is being saved may hold up the end.
 const SAVING: Duration = Duration::from_secs(1);
+/// How long an install that is under way may hold it up. Ctrl-C ends the wait before.
+const INSTALLING: Duration = Duration::from_secs(120);
 
 pub(crate) enum Mail {
     Said(Msg),
@@ -67,6 +71,8 @@ pub(crate) struct Links {
     work: Sender<Work>,
     actions: Arc<dyn Actions>,
     saving: u32,
+    /// A newer fastgate is being put in place.
+    installing: bool,
 }
 
 impl Links {
@@ -95,6 +101,7 @@ impl Links {
             work,
             actions,
             saving: 0,
+            installing: false,
         };
         Ok((links, inbox))
     }
@@ -126,6 +133,7 @@ impl Links {
                 self.saving += 1;
                 drop(self.work.send(Work::Save(scheme)));
             }
+            Effect::Updates(errand) => self.run_errand(errand)?,
             Effect::ReadLog { ticket, path } => {
                 let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
                 thread("fastgate-tui-log", move || {
@@ -152,22 +160,55 @@ impl Links {
                 ) {
                     self.saving = self.saving.saturating_sub(1);
                 }
+                if matches!(msg, Msg::Updates(UpgradeMove::Installed(_))) {
+                    self.installing = false;
+                }
                 Some(msg)
             }
         })
     }
 
-    /// A theme chosen just before the end is still saved.
-    fn finish(&mut self, inbox: &Receiver<Mail>) {
-        let end = Instant::now() + SAVING;
-        while self.saving > 0 {
-            let left = end.saturating_duration_since(Instant::now());
-            match inbox.recv_timeout(left) {
+    /// A theme chosen just before the end is still saved, and an install that is under way ends
+    /// first, unless the person or a request to stop ends the wait.
+    fn finish(
+        &mut self,
+        app: &mut App,
+        screen: &mut impl Screen,
+        inbox: &Receiver<Mail>,
+    ) -> std::io::Result<()> {
+        if self.installing {
+            app.say_install_first();
+            screen.draw(app)?;
+        }
+        let begin = Instant::now();
+        while let Some(most) = self.holds_up() {
+            let left = most.saturating_sub(begin.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            // It wakes each second to see a request to stop.
+            match inbox.recv_timeout(left.min(SAVING)) {
+                Ok(Mail::Said(Msg::Key(key))) if interrupts(key) => break,
                 Ok(mail) => drop(self.message(mail)),
-                Err(_) => return,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
+        Ok(())
     }
+
+    /// How long what is under way may still hold up the end.
+    fn holds_up(&self) -> Option<Duration> {
+        if self.installing && !self.actions.stop_asked() {
+            return Some(INSTALLING);
+        }
+        (self.saving > 0).then_some(SAVING)
+    }
+}
+
+/// Ctrl-C, which a terminal in this mode gives as a key.
+fn interrupts(key: KeyEvent) -> bool {
+    key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)
 }
 
 /// How long until the clock's next second.
@@ -216,13 +257,18 @@ fn act(
     // A person pressed the key while the old numbers were on the screen, so it acts on them.
     let (keys, rest): (Vec<Mail>, Vec<Mail>) =
         mail.partition(|m| matches!(m, Mail::Said(Msg::Key(_) | Msg::Mouse(_))));
-    for mail in keys.into_iter().chain(rest) {
+    let mut mails = keys.into_iter().chain(rest);
+    while let Some(mail) = mails.next() {
         let Some(msg) = links.message(mail)? else {
             continue;
         };
         for effect in app.take(msg) {
             if links.perform(effect, screen)? {
-                links.finish(inbox);
+                // An answer that is here already is not waited for.
+                for mail in mails {
+                    drop(links.message(mail));
+                }
+                links.finish(app, screen, inbox)?;
                 return Ok(true);
             }
         }

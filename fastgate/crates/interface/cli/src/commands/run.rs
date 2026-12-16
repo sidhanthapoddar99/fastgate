@@ -750,6 +750,9 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
     if let Some(live) = ctx.live {
         live.run_id(s.run_id);
         live.show_insights(s.loaded.show_insights());
+        if ctx.run_worker.is_none() {
+            live.daily(super::update::daily::start(live.draws(), s.home.root()));
+        }
         live.remember(runview::explain::Retention::new(
             &s.loaded.root,
             s.project.clone(),

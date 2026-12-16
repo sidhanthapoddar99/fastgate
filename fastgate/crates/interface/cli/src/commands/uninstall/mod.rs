@@ -183,7 +183,7 @@ fn canonical(path: &Path) -> PathBuf {
 
 /// How many runs hold or wait for a share of this machine. An entry whose state cannot be read
 /// counts, because it may be a run.
-fn active_runs(home: &Path) -> fastgate_diag::Result<usize> {
+pub(crate) fn active_runs(home: &Path) -> fastgate_diag::Result<usize> {
     let Some(store) = Store::existing(&Area::Queue.path(home))? else {
         return Ok(0);
     };

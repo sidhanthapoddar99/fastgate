@@ -81,6 +81,7 @@ pub(crate) struct App {
     pub(crate) offered: crate::cx::Offered,
     pub(crate) catalogue: crate::cx::Catalogued,
     pub(crate) agents: crate::cx::Agents,
+    pub(crate) upgrade: crate::updates::Upgrade,
     need: Need,
     dirty: bool,
 }
@@ -110,6 +111,7 @@ impl App {
             offered: crate::cx::Offered::NotAsked,
             catalogue: crate::cx::Catalogued::NotAsked,
             agents: crate::cx::Agents::NotAsked,
+            upgrade: crate::updates::Upgrade::NotAsked,
             need: Need::Nothing,
             dirty: true,
         }
@@ -141,6 +143,7 @@ impl App {
             Msg::Offered(read) => self.offered_read(read),
             Msg::Catalogue(read) => self.catalogue_read(read),
             Msg::ConfigFile { path, read } => self.config_file_read(&path, read),
+            Msg::Updates(step) => self.updates_came(step),
             Msg::Integrations(read) => {
                 self.agents = crate::cx::Agents::Read(read);
                 self.need = Need::Document;
@@ -261,6 +264,7 @@ impl App {
             offered: &self.offered,
             catalogue: &self.catalogue,
             agents: &self.agents,
+            upgrade: &self.upgrade,
             width,
             list,
             page,

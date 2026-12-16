@@ -90,6 +90,8 @@ struct State {
     timings: Option<crate::runview::record::History>,
     origin: Option<costs::Origin>,
     show_insights: bool,
+    /// The look for a newer fastgate beside a person's run.
+    daily: Option<crate::commands::update::daily::Daily>,
     progress: observe::Progress,
 }
 
@@ -159,6 +161,10 @@ impl Stream {
         };
         let costs = self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
         printed.stdout.push_str(&advice);
+        let daily = self.live.lock().daily.take();
+        if let Some(daily) = daily {
+            printed.stdout.push_str(&daily.finish(printed.exit));
+        }
         let kept = (timings, costs);
         finish_report(printed, doc, written.log, elapsed_ms, kept, deliver)
     }
@@ -289,6 +295,10 @@ impl Live {
 
     pub(crate) fn show_insights(&self, enabled: bool) {
         self.lock().show_insights = enabled;
+    }
+
+    pub(crate) fn daily(&self, daily: Option<crate::commands::update::daily::Daily>) {
+        self.lock().daily = daily;
     }
 
     pub(crate) fn run_id(&self, run_id: &str) {

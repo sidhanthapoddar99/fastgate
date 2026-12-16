@@ -80,9 +80,11 @@ Anything else runs as a plain command, such as a shell script or another test to
 curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh
 ```
 
-It picks the file for your system, shows the download as it comes, checks its SHA-256 and puts one program in `~/.local/bin`. On a terminal it then opens `fastgate setup`: a page for each machine-wide choice, such as the colour theme and the cores tests may use, where every option says what it means for you and shows what it does on this machine, with the recommended one already picked. `--yes` skips it. Run it again to update. On Windows, run it in Git Bash. [More ways to install](#other-ways-to-install).
+It picks the file for your system, shows the download as it comes, checks its SHA-256 and puts one program in `~/.local/bin`. On a terminal it then opens `fastgate setup`: a page for each machine-wide choice, such as the colour theme and the cores tests may use, where every option says what it means for you and shows what it does on this machine, with the recommended one already picked. `--yes` skips it. On Windows, run it in Git Bash. [More ways to install](#other-ways-to-install).
 
 A coding agent can install it too. Ask yours: *"Install fastgate with `curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh`, then set it up in this project."* The installer sees that an agent runs it, asks nothing, keeps the recommended settings, and tells the agent its next steps: the fastgate skill and `fastgate init`.
+
+To update it, run `fastgate update`. On Windows it installs nothing yet and names the file to download instead. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `general.check-updates = false` in `~/.fastgate/fastgate.toml` turns that off.
 
 To remove it, run `fastgate uninstall`: it lists what goes, with sizes, and asks first. Each project's own `fastgate.toml` and `.fastgate/` stay.
 
@@ -293,7 +295,7 @@ The commands you and your agents use most:
 
 `fastgate report send` is the only command that sends a report anywhere, and it sends only through your own logged-in `gh`, so fastgate stores no token. Without `gh` it prints a new-issue link and the file to paste. A draft sends nothing about you or your project: with `gh` logged in, only the run's FG codes go out, to find open issues that may be the same. [The report guide](plugins/fastgate/skills/fastgate/references/11_report.md) says when an agent should report.
 
-Every project needs a `fastgate.toml`. Run `fastgate init` to generate a starting point, then review and commit the paths and inputs. Commands that check a project require this file. Machine commands such as `fastgate setup`, `fastgate queue`, `fastgate status --machine` and `fastgate uninstall` work anywhere.
+Every project needs a `fastgate.toml`. Run `fastgate init` to generate a starting point, then review and commit the paths and inputs. Commands that check a project require this file. Machine commands such as `fastgate setup`, `fastgate queue`, `fastgate status --machine`, `fastgate update` and `fastgate uninstall` work anywhere.
 
 ### Project boundaries
 

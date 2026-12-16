@@ -34,10 +34,11 @@ pub enum Area {
     Db,
     Tui,
     Reports,
+    Update,
 }
 
 impl Area {
-    pub const ALL: [Area; 10] = [
+    pub const ALL: [Area; 11] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -48,6 +49,7 @@ impl Area {
         Self::Db,
         Self::Tui,
         Self::Reports,
+        Self::Update,
     ];
 
     /// The entry's name inside the home.
@@ -63,12 +65,13 @@ impl Area {
             Self::Db => "db",
             Self::Tui => "tui.toml",
             Self::Reports => "reports",
+            Self::Update => "update.json",
         }
     }
 
     pub const fn kind(self) -> Kind {
         match self {
-            Self::Config | Self::Store | Self::Tui => Kind::File,
+            Self::Config | Self::Store | Self::Tui | Self::Update => Kind::File,
             Self::Cache | Self::Runs | Self::Logs => Kind::PerProject,
             Self::Queue | Self::Tools | Self::Db | Self::Reports => Kind::Dir,
         }
@@ -86,6 +89,7 @@ impl Area {
             Self::Tools => "fastgate-run",
             Self::Db => "fastgate-db",
             Self::Tui | Self::Reports => "fastgate-store",
+            Self::Update => "fastgate-update",
         }
     }
 
@@ -112,6 +116,7 @@ impl Area {
                 "drafted reports about fastgate, each a redacted Markdown file that is sent to \
                  its maintainers only when the person says yes"
             }
+            Self::Update => "when fastgate last looked for a newer release, and what it found",
         }
     }
 

@@ -101,7 +101,8 @@ fn command() -> Command {
         .long_about(format!(
             "Open the live view, a full-screen view of `fastgate status --machine` that reads it \
              again about once a second. The settings pages save the \
-             settings you change there, the theme too, in the file each page names. Every other \
+             settings you change there, the theme too, in the file each page names. Global also \
+             looks for a newer fastgate and installs it when you ask. Every other \
              change is a fastgate command, which the view shows and copies. A value that could not be read \
              shows as unknown, never 0. It needs stdin and stdout to be a terminal; an agent or a \
              script reads `fastgate status --machine --json` instead. Bare `fastgate` opens it \

@@ -79,6 +79,7 @@ impl App {
     pub(super) fn follow(&mut self, before: Page, effects: &mut Vec<Effect>) {
         self.ask_setup(effects);
         self.ask_settings(before, effects);
+        self.ask_updates(effects);
         if self.page == Page::Integrations && self.agents == crate::cx::Agents::NotAsked {
             self.agents = crate::cx::Agents::Reading;
             effects.push(Effect::ReadIntegrations);

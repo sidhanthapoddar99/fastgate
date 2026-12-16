@@ -154,6 +154,9 @@ fn deeper(app: &App) -> String {
         Enter::Setting => "open",
         Enter::Choose(_) => "change",
         Enter::Copy => "copy",
+        Enter::CheckUpdates => "look now",
+        Enter::InstallUpdate if app.upgrade.offer().is_some() => "install",
+        Enter::InstallUpdate => "why not",
     }
     .into()
 }

@@ -1,0 +1,142 @@
+//! Every move between the states of an update, and the moves each state refuses.
+
+use super::{Updates, Upgrade, UpgradeMove, found};
+
+fn updates(newer: Option<&str>, cannot: Option<&str>) -> Updates {
+    Updates {
+        have: "0.3.1".into(),
+        newer: newer.map(str::to_owned),
+        cannot: cannot.map(str::to_owned),
+    }
+}
+
+fn installing() -> Upgrade {
+    Upgrade::Installing {
+        known: updates(Some("0.3.2"), None),
+        version: "0.3.2".into(),
+    }
+}
+
+fn installed() -> Upgrade {
+    Upgrade::Installed {
+        have: "0.3.1".into(),
+        version: "0.3.2".into(),
+    }
+}
+
+/// The state after the move, which it must take.
+fn after(mut state: Upgrade, step: UpgradeMove) -> Upgrade {
+    assert!(state.advance(step.clone()), "{state:?} refused {step:?}");
+    state
+}
+
+#[test]
+fn what_is_known_is_asked_for_once_and_told() {
+    let asked = after(Upgrade::NotAsked, UpgradeMove::Ask);
+    assert_eq!(asked, Upgrade::Asked);
+    let told = updates(None, None);
+    let known = after(asked, UpgradeMove::Told(told.clone()));
+    assert_eq!(known, Upgrade::Known(told));
+}
+
+#[test]
+fn a_look_gives_what_it_found() {
+    let (before, newer) = (updates(None, None), updates(Some("0.3.2"), None));
+    let looking = after(Upgrade::Known(before.clone()), UpgradeMove::Look);
+    assert_eq!(looking, Upgrade::Looking(before));
+    let known = after(looking, UpgradeMove::Looked(Ok(newer.clone())));
+    assert_eq!(known, Upgrade::Known(newer));
+}
+
+#[test]
+fn a_look_that_failed_keeps_what_was_known() {
+    let before = updates(Some("0.3.2"), None);
+    let looking = Upgrade::Looking(before.clone());
+    let known = after(looking, UpgradeMove::Looked(Err("no network".into())));
+    assert_eq!(known, Upgrade::Known(before));
+}
+
+#[test]
+fn a_newer_version_is_installed() {
+    let known = Upgrade::Known(updates(Some("0.3.2"), None));
+    let state = after(known, UpgradeMove::Install);
+    assert_eq!(state, installing());
+    let state = after(state, UpgradeMove::Installed(Ok("0.3.2".into())));
+    assert_eq!(state, installed());
+    assert_eq!(state.newer(), None, "it is in place, so it is not news");
+}
+
+#[test]
+fn an_install_that_failed_can_be_tried_again() {
+    let step = UpgradeMove::Installed(Err("the disk is full".into()));
+    let state = after(installing(), step);
+    assert_eq!(state.offer(), Some("0.3.2"));
+    assert_eq!(after(state, UpgradeMove::Install), installing());
+}
+
+#[test]
+fn nothing_is_installed_without_a_newer_version_or_where_it_cannot_be() {
+    for known in [
+        updates(None, None),
+        updates(Some("0.3.2"), Some("this is a development build")),
+    ] {
+        let mut state = Upgrade::Known(known);
+        assert!(!state.advance(UpgradeMove::Install), "{state:?}");
+        assert!(matches!(state, Upgrade::Known(_)));
+    }
+}
+
+#[test]
+fn nothing_more_starts_while_one_is_under_way() {
+    let known = updates(Some("0.3.2"), None);
+    for busy in [
+        Upgrade::Asked,
+        Upgrade::Looking(known),
+        installing(),
+        installed(),
+    ] {
+        for step in [UpgradeMove::Ask, UpgradeMove::Look, UpgradeMove::Install] {
+            let mut state = busy.clone();
+            assert!(!state.advance(step.clone()), "{busy:?} took {step:?}");
+            assert_eq!(state, busy);
+        }
+    }
+}
+
+#[test]
+fn an_answer_nobody_waits_for_changes_nothing() {
+    let known = Upgrade::Known(updates(None, None));
+    for step in [
+        UpgradeMove::Told(updates(Some("0.3.2"), None)),
+        UpgradeMove::Looked(Ok(updates(Some("0.3.2"), None))),
+        UpgradeMove::Installed(Ok("0.3.2".into())),
+    ] {
+        let mut state = known.clone();
+        assert!(!state.advance(step));
+        assert_eq!(state, known);
+    }
+}
+
+#[test]
+fn each_refusal_says_why() {
+    let says = |state: Upgrade, words: &str| {
+        let said = state.refusal();
+        assert!(said.contains(words), "{said}");
+    };
+    says(Upgrade::Asked, "already looking");
+    says(installing(), "0.3.2 is already being installed");
+    says(installed(), "open the view again");
+    says(Upgrade::Known(updates(None, None)), "You have 0.3.1");
+    let cannot = updates(None, Some("this is a development build"));
+    says(Upgrade::Known(cannot), "this is a development build.");
+}
+
+#[test]
+fn a_look_says_what_it_found_and_what_to_do() {
+    assert_eq!(
+        found(&updates(None, None)),
+        "No newer fastgate was found. You have 0.3.1."
+    );
+    let out = found(&updates(Some("0.3.2"), None));
+    assert!(out.starts_with("fastgate 0.3.2 is out."), "{out}");
+}

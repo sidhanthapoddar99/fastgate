@@ -41,6 +41,10 @@ pub(crate) enum Enter {
     Choose(String),
     /// "copy": the row's command, as `c` copies it.
     Copy,
+    /// "look now": for a newer fastgate.
+    CheckUpdates,
+    /// "install" the newer fastgate, or "why not" where there is none to install.
+    InstallUpdate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
