@@ -358,7 +358,7 @@ fn doctests_ask_for_the_full_graph_only_for_a_package_outside_the_workspace() {
         &format!("{LOCK}\n[[package]]\nname = 'leaf'\nversion = '0.1.0'\n"),
     );
     assert_eq!(full(&[("leaf", "vendor/leaf")]), 1);
-    // One outside the checkout leaves the key nothing to hold, so Cargo is not asked about it.
+    // An optional graph that omits a package still leaves the local inputs and a warning.
     let far = tempfile::tempdir().unwrap();
     fs::write(far.path().join("Cargo.toml"), "[package]\nname = 'far'\n").unwrap();
     workspace.write(
@@ -366,11 +366,18 @@ fn doctests_ask_for_the_full_graph_only_for_a_package_outside_the_workspace() {
         &format!("{LOCK}\n[[package]]\nname = 'far'\nversion = '0.1.0'\n"),
     );
     let far = far.path().display().to_string();
-    let refused = workspace.inputs(&["a"], &[("far", &far)], &[]).unwrap_err();
+    let (inputs, asked) = workspace.inputs(&["a"], &[("far", &far)], &[]).unwrap();
     assert!(
-        refused.contains("is a package outside the checkout"),
-        "{refused}"
+        asked
+            .iter()
+            .any(|q| q.args.iter().any(|arg| arg == "--all-features"))
     );
+    let notice = inputs.warning.expect("unlisted doctest package");
+    assert!(
+        notice.contains(&far) && notice.contains("Cargo.toml:1"),
+        "{notice}"
+    );
+    assert!(inputs.files.iter().any(|file| file.ends_with("Cargo.lock")));
 }
 
 #[test]
