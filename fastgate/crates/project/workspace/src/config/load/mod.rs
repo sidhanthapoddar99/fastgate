@@ -17,6 +17,7 @@ pub(in crate::config) mod roles;
 pub use discover::find;
 pub use folder::{LOCAL_FOLDER, PROJECT_FOLDER, is_home as folder_is_home};
 pub use include::IncludeGlobs;
+pub(in crate::config) use layers::config_text;
 use layers::{Found, MachineRole, global_layer, project_layers};
 pub use machine::MachineFolder;
 

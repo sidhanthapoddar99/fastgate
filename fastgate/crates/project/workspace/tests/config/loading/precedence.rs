@@ -264,3 +264,18 @@ fn a_local_config_fifo_is_refused_without_waiting_for_a_writer() {
             && fault.cause.contains("regular configuration file")
     }));
 }
+
+/// A config is read whole or not at all, so a file past the size cap is an error that names it,
+/// never a config cut short.
+#[test]
+fn a_config_past_the_size_cap_is_an_error_that_names_it() {
+    let project = format!("{TARGET}# {}\n", "x".repeat(8 << 20));
+    let s = Setup::new(&[("fastgate.toml", &project)], &[]);
+    let faults = s.load(&[], &[]).expect_err("too long to read whole");
+    assert!(
+        faults.iter().any(|fault| {
+            fault.cause.contains("fastgate.toml") && fault.cause.contains("larger than 8 MiB")
+        }),
+        "{faults:?}"
+    );
+}

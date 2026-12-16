@@ -204,6 +204,21 @@ fn collision_stops_with_fg2034_and_writes_nothing() {
     );
 }
 
+/// A config past the size cap is not read, so nothing is rewritten from part of it.
+#[test]
+fn a_config_past_the_size_cap_stops_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join(".git")).unwrap();
+    let orig = format!("[testing]\nthreads = 4\n# {}\n", "x".repeat(8 << 20));
+    fs::write(dir.path().join("fastgate.toml"), &orig).unwrap();
+    let options = MigrateOptions::default();
+    let which = Find::Upward(dir.path().into());
+    let err = migrate_project(&which, None, None, options).expect_err("too long to read");
+    assert!(err[0].cause.contains("larger than 8 MiB"), "{err:?}");
+    let now = fs::read_to_string(dir.path().join("fastgate.toml")).unwrap();
+    assert!(now == orig, "the file is left as it was");
+}
+
 #[test]
 fn file_changed_on_disk_between_read_and_write_refuses_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
