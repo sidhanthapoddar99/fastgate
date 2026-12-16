@@ -178,7 +178,7 @@ pub const TEST_INPUTS_UNKNOWN: Code = Code {
     explain: "The language's input scan could not identify every file the tests may read. \
 The warning names the part of the scan to check. It appears once per checkout and does not \
 change the test result or the rules for reusing a pass.",
-    next: None,
+    next: Some("fastgate check"),
 };
 
 pub const ALL: &[&Code] = &[
