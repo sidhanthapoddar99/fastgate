@@ -99,9 +99,8 @@ pub struct Listing<'a> {
     unusual: Mutex<BTreeMap<PathBuf, UnusualCell>>,
     /// This moment's look extended to the whole reach of each target that may read any file there.
     wide: Mutex<BTreeMap<String, WideCell<'a>>>,
-    /// The files of each such extended look of the moment before, which this moment looks again
-    /// from.
-    prior_wide: BTreeMap<String, Arc<Files>>,
+    /// The look of the moment before, whose extended looks this moment's extend from.
+    earlier: Option<Arc<Files>>,
     pub(super) stamps: Stamps,
     /// What targets keyed by the whole checkout share.
     pub(super) whole: Shared,
@@ -125,26 +124,21 @@ impl<'a> Listing<'a> {
         until: Instant,
     ) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
-        Ok(match files.later(until)? {
+        let listing = match files.later(until)? {
             None => Self::of(place, Arc::clone(files), Vec::new()),
             Some((later, moved)) => Self::of(place, Arc::new(later), moved),
+        };
+        Ok(Self {
+            earlier: Some(Arc::clone(files)),
+            ..listing
         })
     }
 
     /// The moment after this one.
     pub fn next(self, until: Instant) -> Result<Self, Unkeyable> {
         let prior_reached = self.reached.into_inner().and_then(Result::ok);
-        let wide = self
-            .wide
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let wide = wide.into_iter().filter_map(|(target, cell)| {
-            let listing = cell.get()?.as_ref().ok()?;
-            Some((target, Arc::clone(listing.files())))
-        });
         Ok(Self {
             prior_reached,
-            prior_wide: wide.collect(),
             ..Self::after(self.place, &self.files, until)?
         })
     }
@@ -162,7 +156,7 @@ impl<'a> Listing<'a> {
             refs: OnceLock::new(),
             unusual: Mutex::default(),
             wide: Mutex::default(),
-            prior_wide: BTreeMap::new(),
+            earlier: None,
             stamps: Stamps::default(),
             whole: Shared::default(),
             #[cfg(test)]

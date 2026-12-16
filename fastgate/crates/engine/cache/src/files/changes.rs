@@ -2,15 +2,16 @@
 
 use super::git::HEAD_LOG;
 use super::list::list;
-use super::scan::{Scan, Table, look, scan};
+use super::scan::{self, Scan, Table, look, scan};
 use super::seen::{Kind, Seen};
 use super::stamp::{self, Stamp};
 use super::{Files, STALE, store};
 use crate::Unkeyable;
+use crate::declared::Scopes;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime};
 
 /// What a later look found.
@@ -74,7 +75,12 @@ impl Files {
         }
         let mut unwritten = self.unwritten + stale;
         if unwritten > STALE {
-            self.write(&table);
+            self.write(&Scan {
+                paths: Arc::clone(&table.paths),
+                rows: table.seen.iter().map(|seen| Ok(*seen)).collect(),
+                read: 0,
+                stale: 0,
+            });
             unwritten = 0;
         }
         fastgate_base::trace::record_files_hashed(read as u64);
@@ -90,6 +96,7 @@ impl Files {
             nested: list.nested,
             table,
             whole: OnceLock::new(),
+            widened: Mutex::default(),
             kept: self.kept.clone(),
             hashed: read,
             unwritten,
@@ -97,16 +104,62 @@ impl Files {
         Ok(Some((files, moved)))
     }
 
-    /// Writes `table` as this checkout's index. A lost index costs time and never an answer.
-    fn write(&self, table: &Table) {
+    /// This look as one with `scopes` takes it: each path that `scopes` needs and this look left
+    /// out is looked at now, and every other row is this look's. The rows of `hints`, or else of
+    /// the index this look began with, save reading a file whose stamps still vouch. Git is not
+    /// asked again, so the list, HEAD and what Git staged are this look's.
+    pub(crate) fn widen(
+        &self,
+        scopes: Arc<Scopes>,
+        hints: Option<&Files>,
+        until: Instant,
+    ) -> Result<Files, Unkeyable> {
+        let empty = Table::default();
+        let index = self.kept.as_ref().map(|kept| &kept.table);
+        let was = hints.map(|hints| &hints.table).or(index).unwrap_or(&empty);
+        let look = look(&self.root, &self.exclude, until);
+        let scan = scan::widen(look, &self.table, was, &scopes);
+        let (read, mut unwritten) = (scan.read, self.unwritten + scan.stale);
+        if unwritten > STALE {
+            self.write(&scan);
+            unwritten = 0;
+        }
+        fastgate_base::trace::record_files_hashed(read as u64);
+        Ok(Files {
+            repo: self.repo.clone(),
+            scopes: Some(scopes),
+            root: self.root.clone(),
+            folder: self.folder.clone(),
+            exclude: self.exclude.clone(),
+            heads: self.heads.clone(),
+            index: self.index,
+            trees: self.trees.clone(),
+            nested: self.nested.clone(),
+            table: scan.finish()?,
+            whole: OnceLock::new(),
+            widened: Mutex::default(),
+            kept: self.kept.clone(),
+            hashed: self.hashed + read,
+            unwritten,
+        })
+    }
+
+    /// The paths that moved from `earlier`, a look with the same scopes at an earlier moment, to
+    /// this one, and [`HEAD_LOG`] when HEAD moved.
+    pub(crate) fn moved_since(&self, earlier: &Files) -> Vec<PathBuf> {
+        let mut paths = moved(&earlier.table, &self.table);
+        if self.heads != earlier.heads {
+            paths.push(HEAD_LOG.into());
+        }
+        paths
+    }
+
+    /// Writes what `scan` found as this checkout's index. A path it did not look at keeps the row
+    /// of the index this look began with. A lost index costs time and never an answer.
+    fn write(&self, scan: &Scan) {
         let index = store::path(&self.folder, &self.root, &self.exclude);
-        let scan = Scan {
-            paths: Arc::clone(&table.paths),
-            rows: table.seen.iter().map(|seen| Ok(*seen)).collect(),
-            read: 0,
-            stale: 0,
-        };
-        let _ = store::write(&index, &self.root, &scan);
+        let kept = self.kept.as_ref().map(|kept| &kept.table);
+        let _ = store::write_keeping(&index, &self.root, scan, kept);
     }
 
     /// The files that changed at or after `when` in this checkout, for a message that says why a
