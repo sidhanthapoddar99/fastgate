@@ -505,8 +505,10 @@ fn a_wrapped_case_that_prints_its_copy_shows_no_password() {
     let (head, _) = SOURCE.split_once("#[test]").unwrap();
     project.write("src/lib.rs", &format!("{head}{PRINTS_ITS_COPY}"));
     let me = env!("CARGO_BIN_EXE_fastgate");
+    // The session asks without waiting. Give its nested Rust build a quarter of 2 GiB
+    // (the fixture's usual 512 MiB) without reserving the default 8 GiB for one case.
     let wrapped = format!(
-        "[target.wrapped]\nrunner = \"rust\"\nlib = true\nrun-ignored = \"only\"\n\
+        "[share]\nmemory = '2GiB'\n\n[target.wrapped]\nrunner = \"rust\"\nlib = true\nrun-ignored = \"only\"\n\
          budget = \"30s\"\ncase-wrap = [{me:?}, \"wrap-db\"]\n\n[cache]"
     );
     project.configure("[cache]", &wrapped);
@@ -520,13 +522,21 @@ fn a_wrapped_case_that_prints_its_copy_shows_no_password() {
 /// printed.
 #[track_caller]
 fn assert_no_password(project: &Project, out: &std::process::Output) {
-    let password = std::fs::read_to_string(project.seen.join("password")).unwrap();
-    assert!(password.len() >= 16, "{password}");
     let printed =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    let password = std::fs::read_to_string(project.seen.join("password")).unwrap_or_else(|error| {
+        // Never dump a potentially unredacted case while diagnosing a missing marker.
+        let pattern = regex::Regex::new(r"\bFG[0-9]{4}\b").unwrap();
+        let codes: Vec<_> = pattern.find_iter(&printed).map(|m| m.as_str()).collect();
+        panic!(
+            "missing case password marker ({error}), {}, diagnostics {codes:?}",
+            out.status
+        );
+    });
+    assert!(password.len() >= 16, "{password}");
     let report = assert_json_exit(out, 1);
     let log = report["log"]["path"].as_str().expect("a log");
-    let log = std::fs::read_to_string(log).unwrap();
+    let log = std::fs::read_to_string(log).expect("the run log must still exist");
     assert!(log.contains("password [redacted]"), "{log}");
     assert!(log.contains("split [redacted] end"), "{log}");
     assert!(
