@@ -12,10 +12,10 @@
  │ ·     │ │▌ 1  Find what made it 4…  ● fastgate         ~5m 16s           — │
  │ ·     │ │  2  Find what made it 2…  ● harbor · api     ~2m 16s           — │
  │ 8 !1  │ │  3  Delete builds unuse…  harbor, slot-4           —  31 GB once │
- │ ?     │ │  4  Split the longest t…  ● fastgate               —           — │
- │       │ │                                                                  │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ 1  Find what made it 41s slower ───────── ● fastgate · fastgate ─╮
+ │ 9     │ │  4  Split the longest t…  ● fastgate               —           — │
+ │ ·     │ │                                                                  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ 1  Find what made it 41s slower ───────── ● fastgate · fastgate ─╮
  │       │ │ ~ marks an estimate. Savings overlap, so they do not add up. 3   │
  │       │ │ projects were not analysed yet.                                  │
  │       │ │ Time      25m 24s a day in this target, up to ~5m 16s less       │
@@ -40,10 +40,10 @@
  │ Slop guard       · │ │  4 Split the longest test of program…          — │ │ Saves     ~5m 16s a day                │
  │                    │ │                                                  │ │ Evidence  strong                       │
  │ Setup         !1 8 │ │                                                  │ │                                        │
- │ Help             ? │ │                                                  │ │ Time      25m 24s a day in this        │
- │                    │ │                                                  │ │           target, up to ~5m 16s less   │
- │                    │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ Why       Usually 2m 52s in full, and  │
+ │ Setup project    9 │ │                                                  │ │ Time      25m 24s a day in this        │
+ │ Setup local      · │ │                                                  │ │           target, up to ~5m 16s less   │
+ │ Settings in use  · │ │                                                  │ │                                        │
+ │ Help             ? │ │                                                  │ │ Why       Usually 2m 52s in full, and  │
  │                    │ │                                                  │ │           2m 11s the week before: 31%  │
  │                    │ │                                                  │ │           more. On average a run       │
  │                    │ │                                                  │ │           builds for 1m 18s, and built │
@@ -81,10 +81,10 @@
  │ Slop guard       · │ │  4  Split the longest test of…  ● fastgate               —           — │ │ Time      25m 24s a day in this target, up to ~5m 16s    │
  │                    │ │                                                                        │ │           less                                           │
  │ Setup         !1 8 │ │                                                                        │ │                                                          │
- │ Help             ? │ │                                                                        │ │ Why       Usually 2m 52s in full, and 2m 11s the week    │
- │                    │ │                                                                        │ │           before: 31% more. On average a run builds for  │
- │                    │ │                                                                        │ │           1m 18s, and built for 1m 05s before.           │
- │                    │ │                                                                        │ │                                                          │
+ │ Setup project    9 │ │                                                                        │ │ Why       Usually 2m 52s in full, and 2m 11s the week    │
+ │ Setup local      · │ │                                                                        │ │           before: 31% more. On average a run builds for  │
+ │ Settings in use  · │ │                                                                        │ │           1m 18s, and built for 1m 05s before.           │
+ │ Help             ? │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │ Try       fastgate times --slowest 20 -- fastgate        │
  │                    │ │                                                                        │ │           c copies it                                    │
  │                    │ │                                                                        │ │                                                          │
@@ -127,10 +127,10 @@
  │ ·     │ │▌ 1  Reuse a pass by dec…  ● fastgate         ~8m 36s      ~18 GB │
  │ ·     │ │  2  Find what made it 4…  ● fastgate         ~5m 16s           — │
  │ 8 !1  │ │  3  Find what made it 2…  ● harbor · api     ~2m 16s           — │
- │ ?     │ │  4  Delete builds unuse…  harbor, slot-4           —  31 GB once │
- │       │ │  5  Split the longest t…  ● fastgate               —           — │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ 1  Reuse a pass by declared inputs ────── ● fastgate · fastgate ─╮
+ │ 9     │ │  4  Delete builds unuse…  harbor, slot-4           —  31 GB once │
+ │ ·     │ │  5  Split the longest t…  ● fastgate               —           — │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ 1  Reuse a pass by declared inputs ────── ● fastgate · fastgate ─╮
  │       │ │ ~ marks an estimate. Savings overlap, so they do not add up. 3   │
  │       │ │ projects were not analysed yet.                                  │
  │       │ │ ! Careful Use --no-cache until it has agreed over some days of   │
@@ -155,10 +155,10 @@
  │ Slop guard       · │ │  4 Delete builds unused for 9 days    31 GB once │ │ Saves     ~8m 36s a day, ~18 GB a day  │
  │                    │ │  5 Split the longest test of program…          — │ │ Evidence  fair                         │
  │ Setup         !1 8 │ │                                                  │ │ Time      25m 24s a day in this        │
- │ Help             ? │ │                                                  │ │           target, up to ~8m 36s less   │
- │                    │ │                                                  │ │ Why       It reused no pass this week, │
- │                    │ │                                                  │ │           because any edit runs it     │
- │                    │ │                                                  │ │           again. Reuse skips 38% of    │
+ │ Setup project    9 │ │                                                  │ │           target, up to ~8m 36s less   │
+ │ Setup local      · │ │                                                  │ │ Why       It reused no pass this week, │
+ │ Settings in use  · │ │                                                  │ │           because any edit runs it     │
+ │ Help             ? │ │                                                  │ │           again. Reuse skips 38% of    │
  │                    │ │                                                  │ │           the full runs of this        │
  │                    │ │                                                  │ │           project's other targets.     │
  │                    │ │                                                  │ │ Add       cache-inputs = "declared"    │
@@ -193,10 +193,10 @@
  │ ·     │ │  1  Find what made it 4…  ● fastgate         ~5m 16s           — │
  │ ·     │ │  2  Find what made it 2…  ● harbor · api     ~2m 16s           — │
  │ 8 !1  │ │▌ 3  Delete builds unuse…  harbor, slot-4           —  31 GB once │
- │ ?     │ │  4  Split the longest t…  ● fastgate               —           — │
- │       │ │                                                                  │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ 3  Delete builds unused for 9 days ───────────── harbor, slot-4 ─╮
+ │ 9     │ │  4  Split the longest t…  ● fastgate               —           — │
+ │ ·     │ │                                                                  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ 3  Delete builds unused for 9 days ───────────── harbor, slot-4 ─╮
  │       │ │ ~ marks an estimate. Savings overlap, so they do not add up. 3   │
  │       │ │ projects were not analysed yet.                                  │
  │       │ │ ! Careful Delete only the folders named target in it, not the    │
@@ -218,10 +218,10 @@
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -243,10 +243,10 @@
  │ ·     │ │ fastgate run.                                                    │
  │ ·     │ │                                                                  │
  │ 8 !1  │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -268,10 +268,10 @@
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8 !1  │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

@@ -205,7 +205,7 @@ impl App {
                 Page::Improve => {
                     "Improve always looks at 7 days, because one day holds too few runs."
                 }
-                Page::Setup => "Setup has no time range.",
+                page if page.is_setup() => "Settings have no time range.",
                 _ => "This page is coming soon and has no time range.",
             };
             self.say(why);

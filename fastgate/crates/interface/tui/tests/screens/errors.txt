@@ -12,10 +12,10 @@
  │ ·     │ │▌✗ failing     new 14:24  timed out after 3…  ● harbor      14:24 │
  │ ·     │ │ ✗ failing     new 13:12  create returns 20…  ● harbor      14:02 │
  │ 8 !1  │ │ ! not run     new 13:48  uv was not found …  ● lumen       13:48 │
- │ ?     │ │ ~ sometimes   2 Dec      deadline passed w…  ● fastgate    11:08 │
- │       │ │ ~ sometimes   9 Dec      could not bind 12…  ● lumen         Thu │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ timed out after 30s waiting for .sidebar ───────────── met once ─╮
+ │ 9     │ │ ~ sometimes   2 Dec      deadline passed w…  ● fastgate    11:08 │
+ │ ·     │ │ ~ sometimes   9 Dec      could not bind 12…  ● lumen         Thu │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ timed out after 30s waiting for .sidebar ───────────── met once ─╮
  │       │ │ In        tests/sidebar.spec.ts:31:5 · web                       │
  │       │ │ slot-3    failed 14:24, and no pass is kept                      │
  │       │ │ Run it    fastgate run --no-fail-fast web --case 'sidebar: keeps │
@@ -40,10 +40,10 @@
  │ Slop guard       · │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │ In        tests/sidebar.spec.ts:31:5 · │
  │                    │ │ ~ 9 Dec     could not bind 1… ● lumen        Thu │ │           web                          │
  │ Setup         !1 8 │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │ slot-3    failed 14:24, and no pass is │
- │ Help             ? │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           kept                         │
- │                    │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      timed out after 30s waiting  │
- │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           for .sidebar                 │
- │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │ Tests     sidebar: keeps its width     │
+ │ Setup project    9 │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           kept                         │
+ │ Setup local      · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      timed out after 30s waiting  │
+ │ Settings in use  · │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           for .sidebar                 │
+ │ Help             ? │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │ Tests     sidebar: keeps its width     │
  │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │ Log       …b/1a24177b0c5-42d1e/web.log │
  │                    │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Run it    fastgate run --no-fail-fast  │
  │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           web --case 'sidebar: keeps   │
@@ -81,10 +81,10 @@
  │ Slop guard       · │ │ ~ sometimes   2 Dec      deadline passed while t…  ● fastgate    11:08 │ │ Run it    fastgate run --no-fail-fast web --case         │
  │                    │ │ ~ sometimes   9 Dec      could not bind 127.0.0.…  ● lumen         Thu │ │           'sidebar: keeps its width'  c copies           │
  │ Setup         !1 8 │ │ ✓ passes now  11 Dec     rename returns 200 (lef…  ● harbor        Fri │ │                                                          │
- │ Help             ? │ │ ✓ passes now  11 Dec     unused variable: `grant`  ● fastgate      Fri │ │                                                          │
- │                    │ │ ✓ passes now  7 Dec      connection refused (os …  ● harbor        Fri │ │                                                          │
- │                    │ │ ✓ passes now  11 Dec     left 3, right 4           ● fastgate      Fri │ │                                                          │
- │                    │ │ ✓ passes now  10 Dec     expected `u64`, found `…  ● harbor        Thu │ │                                                          │
+ │ Setup project    9 │ │ ✓ passes now  11 Dec     unused variable: `grant`  ● fastgate      Fri │ │                                                          │
+ │ Setup local      · │ │ ✓ passes now  7 Dec      connection refused (os …  ● harbor        Fri │ │                                                          │
+ │ Settings in use  · │ │ ✓ passes now  11 Dec     left 3, right 4           ● fastgate      Fri │ │                                                          │
+ │ Help             ? │ │ ✓ passes now  10 Dec     expected `u64`, found `…  ● harbor        Thu │ │                                                          │
  │                    │ │ ✓ passes now  10 Dec     no space left on device   ● docs-site     Thu │ │                                                          │
  │                    │ │ ✓ passes now  9 Dec      snapshot differs: setti…  ● harbor        Wed │ │                                                          │
  │                    │ │ ✓ passes now  8 Dec      unresolved import `crat…  ● fastgate      Tue │ │                                                          │
@@ -130,10 +130,10 @@
  │ Slop guard       · │ │ ! new 13:48 uv was not found… ● lumen      13:48 │ │ In        crates/core/src/lib.rs:12:5  │
  │                    │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │           · api, web, worker and cli   │
  │ Setup         !1 8 │ │ ~ 9 Dec     could not bind 1… ● lumen        Thu │ │ slot-2    passed 12:40 at commit       │
- │ Help             ? │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │           4be19c2, failed 14:27, and   │
- │                    │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           not passed since             │
- │                    │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      error[E0425]: cannot find    │
- │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           value `limit` in this scope  │
+ │ Setup project    9 │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │           4be19c2, failed 14:27, and   │
+ │ Setup local      · │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           not passed since             │
+ │ Settings in use  · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      error[E0425]: cannot find    │
+ │ Help             ? │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           value `limit` in this scope  │
  │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │              |                         │
  │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           12 |     total.min(limit)    │
  │                    │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │           | ^^^^^ not found in this    │
@@ -171,10 +171,10 @@
  │ Slop guard       · │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │ In        crates/api/tests/projects.rs │
  │                    │ │ ~ 9 Dec     could not bind 1… ● lumen        Thu │ │           :118:9 · api                 │
  │ Setup         !1 8 │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │ slot-2    passed 12:40 at commit       │
- │ Help             ? │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           4be19c2, failed 14:02, and   │
- │                    │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │           not passed since             │
- │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           Some tests passed since      │
- │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │           (14:07), but no full run     │
+ │ Setup project    9 │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           4be19c2, failed 14:02, and   │
+ │ Setup local      · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │           not passed since             │
+ │ Settings in use  · │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           Some tests passed since      │
+ │ Help             ? │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │           (14:07), but no full run     │
  │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           has.                         │
  │                    │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Says      assertion `left == right`    │
  │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           failed: create returns 201   │
@@ -209,10 +209,10 @@
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -234,10 +234,10 @@
  │ ·     │ │ project.                                                         │
  │ ·     │ │                                                                  │
  │ 8 !1  │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

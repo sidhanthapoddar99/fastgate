@@ -18,6 +18,12 @@ const SMALL: [u16; 4] = [21, 24, 17, 18];
 /// The tiles at the widest widths the row holds, else each as wide as its fewest words, else
 /// an even share of the row; the words of each are those that fit its width.
 pub(super) fn all(setup: &Setup, cx: &Cx<'_>) -> Vec<Tile> {
+    // The pages of settings count only their own; the machine's numbers are on Setup.
+    if setup.shelf != super::Shelf::Machine {
+        let width = WIDE[2];
+        let (head, value, context) = settings(setup, cx, usize::from(width - 2));
+        return Tile::row(&[(head, width)], [(value.into(), context.into())]);
+    }
     let tell = |widths: [u16; 4]| {
         let room = |at: usize| usize::from(widths[at].saturating_sub(2));
         [

@@ -1,6 +1,6 @@
 //! A list is one setting, and the tile that counts the settings.
 
-use super::{line, stage};
+use super::{line, settings as stage};
 use crate::testing::story;
 use fastgate_status::{Part, Status};
 

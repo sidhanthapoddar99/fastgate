@@ -77,7 +77,8 @@ fn pieces(app: &App) -> Vec<Piece> {
     match app.page {
         Page::Now => line.push(words(t, Role::Dim, "Right now")),
         Page::Improve => line.push(words(t, Role::Dim, "The last 7 days, always")),
-        Page::Setup | Page::RemoteCi | Page::SlopGuard => return line,
+        page if page.is_setup() => return line,
+        Page::RemoteCi | Page::SlopGuard => return line,
         _ => {
             line.push(words(t, Role::Accent, "t "));
             let now = days_now(app);

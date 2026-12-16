@@ -1,36 +1,36 @@
 === One ability is off, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮  Setup   What is fastgate u…  ~/projects/fastgate/.worktrees/slot-3
+ ╭───────╮  Setup   What may fastgate …  ~/projects/fastgate/.worktrees/slot-3
  │ 1 ●3  │
  │ 2     │ ╭ Version ──╮ ╭ Abilities ─────╮ ╭ Settings ──╮ ╭ Machines ────────╮
- │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 63         │ │ none             │
- │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ 7 changed  │ │ runs stay here   │
+ │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 3          │ │ none             │
+ │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ 3 changed  │ │ runs stay here   │
  │ 5     │ ╰───────────╯ ╰────────────────╯ ╰────────────╯ ╰──────────────────╯
- │ 6     │ ╭ Abilities ────────────────────────────────────────────── 1 of 2 ─╮
+ │ 6     │ ╭ Abilities ───────────────────────────────────────────────────────╮
  │ 7     │ │▌! off      Bytes a run is writing right now                      │
+ │ ·     │ │ ✓ on       4 more are on                                         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │▌8 !1  │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Config ──────────────────────────────────────────────── 1 of 63 ─╮
- │       │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
- │       │ │ database.main.build-env.API_TOKEN  hidden           …ate.toml:31 │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Bytes a run is writing right now: off ───────────────────────────╮
- │       │ │ Why           systemd does not share the disk counter with your  │
+ │▌8 !1  │ ╭ Theme ───────────────────────────────────────────────────────────╮
+ │ 9     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Bytes a run is writing right now: off ───────────────────────────╮
+ │ ?     │ │ Why           systemd does not share the disk counter with your  │
  │       │ │               user                                               │
+ │       │ │ Without it    Now cannot show how fast fastgate writes. The      │
+ │       │ │               total of each run still works.                     │
+ │       │ │ Turn it on    fastgate doctor --fix io-accounting    c copies it │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy                                    ? explain  q quit
 === One ability is off, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Setup   What is fastgate using here?                    ~/projects/fastgate/.worktrees/slot-3
+ ╭────────────────────╮  Setup   What may fastgate use on this machine?          ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Version ──────────────╮ ╭ Abilities ───────────────╮ ╭ Settings ─────╮ ╭ Machines ──────────╮
- │ Errors        ✗2 3 │ │ 0.1.230               │ │ 4 of 5 on                │ │ 63            │ │ none               │
- │                    │ │ 1 older this week     │ │ ! 1 can be turned on     │ │ 7 changed     │ │ runs stay here     │
+ │ Errors        ✗2 3 │ │ 0.1.230               │ │ 4 of 5 on                │ │ 3             │ │ none               │
+ │                    │ │ 1 older this week     │ │ ! 1 can be turned on     │ │ 3 changed     │ │ runs stay here     │
  │ Speed            4 │ ╰───────────────────────╯ ╰──────────────────────────╯ ╰───────────────╯ ╰────────────────────╯
  │ Disk             5 │ ╭ Abilities ───────────────────────────────────────╮ ╭ Bytes a run is writing right now: off ─╮
  │ Analytics        6 │ │▌! off     Bytes a run is writing right now       │ │ Why           systemd does not share   │
@@ -40,38 +40,38 @@
  │ Slop guard       · │ │ ✓ on      How worn the disk is                   │ │               fastgate writes. The     │
  │                    │ ╰──────────────────────────────────────────────────╯ │               total of each run still  │
  │▌Setup         !1 8 │ ╭ Theme ───────────────────────────────────────────╮ │               works.                   │
- │ Help             ? │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆         │ │ Turn it on    fastgate doctor --fix    │
- │                    │ ╰──────────────────────────────────────────────────╯ │               io-accounting            │
- │                    │ ╭ Config ─────────────────────────────── 17 of 63 ─╮ │               c copies it              │
- │                    │ │ SETTING, CHANGED ONES FIRST       VALUE          │ │               It asks before it        │
- │                    │ │ database.main.build-env.API_TOKEN hidden         │ │               changes anything, and    │
- │                    │ │ general.id                        fastgate       │ │               works after a restart.   │
- │                    │ │ reserve.cpu                       8 threads      │ │                                        │
- │                    │ │ reserve.memory                    16 GiB         │ │                                        │
- │ MACHINE            │ │ retention.max-trace-bytes         256.0 MiB      │ │                                        │
- │ Processor      72% │ │ target.fastgate.runner            rust           │ │                                        │
- │ ━━━━━━━━━━╸━━╸──── │ │ test.budget                       1s             │ │                                        │
- │ 18.8/23.1/32       │ │ beta.intelligence.enabled         no             │ │                                        │
- │                    │ │ cache.default-excludes            yes            │ │                                        │
- │ Memory         65% │ │ cache.env-mode                    inherit        │ │                                        │
- │ ━━━━━━━━━━━╸────── │ │ cache.exclude                     none           │ │                                        │
- │ 18.6/41.3/64.0 GiB │ │ cache.git-ignore                  yes            │ │                                        │
- │                    │ │ cache.include-ignored             none           │ │                                        │
- │ Writes    212 MB/s │ │ cache.pass-env                    none           │ │                                        │
- │                    │ │ cache.strip-session-env           none           │ │                                        │
- │ fastgate slot-3    │ │ database.main.description         empty          │ │                                        │
- │ ○ this project     │ │ database.main.image               postgres:18    │ │                                        │
+ │ Setup project    9 │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆         │ │ Turn it on    fastgate doctor --fix    │
+ │ Setup local      · │ ╰──────────────────────────────────────────────────╯ │               io-accounting            │
+ │ Settings in use  · │ ╭ Config ──────────────────────────────────────────╮ │               c copies it              │
+ │ Help             ? │ │ SETTING, CHANGED ONES FIRST            VALUE     │ │               It asks before it        │
+ │                    │ │ reserve.cpu                            8 threads │ │               changes anything, and    │
+ │                    │ │ reserve.memory                         16 GiB    │ │               works after a restart.   │
+ │                    │ │ retention.max-trace-bytes              256.0 MiB │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ MACHINE            │ │                                                  │ │                                        │
+ │ Processor      72% │ │                                                  │ │                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
+ │ 18.8/23.1/32       │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Memory         65% │ │                                                  │ │                                        │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy                                                                            ? explain  q quit
 === One ability is off, 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭────────────────────╮  Setup   What is fastgate using here?                                                            ~/projects/fastgate/.worktrees/slot-3
+ ╭────────────────────╮  Setup   What may fastgate use on this machine?                                                  ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Version ─────────────────────────╮ ╭ Abilities ──────────────────╮ ╭ Settings ─────────────────────╮ ╭ Other machines ──────────────╮
- │ Errors        ✗2 3 │ │ 0.1.230                          │ │ 4 of 5 on                   │ │ 63                            │ │ none                         │
- │                    │ │ 1 older one ran this week        │ │ ! 1 can be turned on        │ │ 7 changed from default        │ │ runs stay on this one        │
+ │ Errors        ✗2 3 │ │ 0.1.230                          │ │ 4 of 5 on                   │ │ 3                             │ │ none                         │
+ │                    │ │ 1 older one ran this week        │ │ ! 1 can be turned on        │ │ 3 changed from default        │ │ runs stay on this one        │
  │ Speed            4 │ ╰──────────────────────────────────╯ ╰─────────────────────────────╯ ╰───────────────────────────────╯ ╰──────────────────────────────╯
  │ Disk             5 │ ╭ Abilities ─────────────────────────────────────────────────────────────╮ ╭ Bytes a run is writing right now: off ───────────────────╮
  │ Analytics        6 │ │▌! off      Bytes a run is writing right now                            │ │ Why           systemd does not share the disk counter    │
@@ -81,106 +81,81 @@
  │ Slop guard       · │ │ ✓ on       How worn the disk is                                        │ │ Turn it on    fastgate doctor --fix io-accounting        │
  │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │               c copies it                                │
  │▌Setup         !1 8 │ ╭ Theme ─────────────────────────────────────────────────────────────────╮ │               It asks before it changes anything, and    │
- │ Help             ? │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆   Enter takes the next one    │ │               works after a restart.                     │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
- │                    │ ╭ Config ───────────────────────────────────────────────────── 25 of 63 ─╮ │                                                          │
- │                    │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN             │ │                                                          │
- │                    │ │ database.main.build-env.API_TOKEN  hidden           fastgate.toml:31   │ │                                                          │
- │                    │ │ general.id                         fastgate         fastgate.toml:2    │ │                                                          │
- │                    │ │ reserve.cpu                        8 threads        …e/fastgate.toml:3 │ │                                                          │
- │                    │ │ reserve.memory                     16 GiB           …e/fastgate.toml:4 │ │                                                          │
- │                    │ │ retention.max-trace-bytes          256.0 MiB        …e/fastgate.toml:9 │ │                                                          │
- │                    │ │ target.fastgate.runner             rust             fastgate.toml:11   │ │                                                          │
- │                    │ │ test.budget                        1s               fastgate.toml:6    │ │                                                          │
- │                    │ │ beta.intelligence.enabled          no               default            │ │                                                          │
- │                    │ │ cache.default-excludes             yes              default            │ │                                                          │
- │                    │ │ cache.env-mode                     inherit          default            │ │                                                          │
- │                    │ │ cache.exclude                      none             default            │ │                                                          │
- │                    │ │ cache.git-ignore                   yes              default            │ │                                                          │
- │ MACHINE            │ │ cache.include-ignored              none             default            │ │                                                          │
- │ Processor      72% │ │ cache.pass-env                     none             default            │ │                                                          │
- │ ━━━━━━━━━━╸━━╸──── │ │ cache.strip-session-env            none             default            │ │                                                          │
- │ 18.8/23.1/32       │ │ database.main.description          empty            default            │ │                                                          │
- │                    │ │ database.main.image                postgres:18      default            │ │                                                          │
- │ Memory         65% │ │ database.main.initdb-args          none             default            │ │                                                          │
- │ ━━━━━━━━━━━╸────── │ │ database.main.schemas              none             default            │ │                                                          │
- │ 18.6/41.3/64.0 GiB │ │ database.main.settings             none             default            │ │                                                          │
- │                    │ │ database.main.shards               1                default            │ │                                                          │
- │ Writes    212 MB/s │ │ db.idle-stop-minutes               30               default            │ │                                                          │
- │                    │ │ db.max-connections                 400              default            │ │                                                          │
- │ fastgate slot-3    │ │ db.memory                          3g               default            │ │                                                          │
- │ ○ this project     │ │ db.tmpfs                           2g               default            │ │                                                          │
+ │ Setup project    9 │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆   Enter takes the next one    │ │               works after a restart.                     │
+ │ Setup local      · │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
+ │ Settings in use  · │ ╭ Config ────────────────────────────────────────────────────────────────╮ │                                                          │
+ │ Help             ? │ │ SETTING, CHANGED ONES FIRST  VALUE      SET IN                         │ │                                                          │
+ │                    │ │ reserve.cpu                  8 threads  ~/.fastgate/fastgate.toml:3    │ │                                                          │
+ │                    │ │ reserve.memory               16 GiB     ~/.fastgate/fastgate.toml:4    │ │                                                          │
+ │                    │ │ retention.max-trace-bytes    256.0 MiB  ~/.fastgate/fastgate.toml:9    │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ MACHINE            │ │                                                                        │ │                                                          │
+ │ Processor      72% │ │                                                                        │ │                                                          │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
+ │ 18.8/23.1/32       │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ Memory         65% │ │                                                                        │ │                                                          │
+ │ ━━━━━━━━━━━╸────── │ │                                                                        │ │                                                          │
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ Writes    212 MB/s │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ fastgate slot-3    │ │                                                                        │ │                                                          │
+ │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy                                                                                                                    ? explain  q quit
-=== A setting is selected, 80 by 24 ===
-  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
-
- ╭───────╮  Setup   What is fastgate u…  ~/projects/fastgate/.worktrees/slot-3
- │ 1 ●3  │
- │ 2     │ ╭ Version ──╮ ╭ Abilities ─────╮ ╭ Settings ──╮ ╭ Machines ────────╮
- │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 63         │ │ none             │
- │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ 7 changed  │ │ runs stay here   │
- │ 5     │ ╰───────────╯ ╰────────────────╯ ╰────────────╯ ╰──────────────────╯
- │ 6     │ ╭ Config ──────────────────────────────────────────────────────────╮
- │ 7     │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
- │ ·     │ │▌test.budget                        1s               …gate.toml:6 │
- │ ·     │ │                                                                  │
- │▌8 !1  │ │                                                                  │
- │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ test.budget: 1s ──────────────────────── set in fastgate.toml:6 ─╮
- │       │ │ What it does  What test.budget does.                             │
- │       │ │                                                                  │
- ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
- find: budget   1 of 66 match
- / find  c copy  Esc clear find                               ? explain  q quit
 === The theme is selected, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- ╭───────╮  Setup   What is fastgate u…  ~/projects/fastgate/.worktrees/slot-3
+ ╭───────╮  Setup   What may fastgate …  ~/projects/fastgate/.worktrees/slot-3
  │ 1 ●3  │
  │ 2     │ ╭ Version ──╮ ╭ Abilities ─────╮ ╭ Settings ──╮ ╭ Machines ────────╮
- │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 63         │ │ none             │
- │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ 7 changed  │ │ runs stay here   │
+ │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 3          │ │ none             │
+ │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ 3 changed  │ │ runs stay here   │
  │ 5     │ ╰───────────╯ ╰────────────────╯ ╰────────────╯ ╰──────────────────╯
- │ 6     │ ╭ Abilities ────────────────────────────────────────────── 1 of 2 ─╮
+ │ 6     │ ╭ Abilities ───────────────────────────────────────────────────────╮
  │ 7     │ │ ! off      Bytes a run is writing right now                      │
+ │ ·     │ │ ✓ on       4 more are on                                         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │▌8 !1  │ │▌violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Config ──────────────────────────────────────────────── 1 of 63 ─╮
- │       │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
- │       │ │ database.main.build-env.API_TOKEN  hidden           …ate.toml:31 │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Theme: violet, 1 of 9 ──────────────────── violet on blue-black ─╮
- │       │ │ Enter         takes the next one, blue                           │
+ │▌8 !1  │ ╭ Theme ───────────────────────────────────────────────────────────╮
+ │ 9     │ │▌violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Theme: violet, 1 of 9 ──────────────────── violet on blue-black ─╮
+ │ ?     │ │ Enter         takes the next one, blue                           │
  │       │ │ Saved in      tui.toml in fastgate's home, for every project     │
+ │       │ │ By command    fastgate tui theme <name>                          │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter change theme  / find  c copy                ? explain  q quit
 === Nothing could be read, 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
 
- ╭───────╮  Setup   What is fastgate u…  ~/projects/fastgate/.worktrees/slot-3
+ ╭───────╮  Setup   What may fastgate …  ~/projects/fastgate/.worktrees/slot-3
  │ 1 ?   │
  │ 2     │ ╭ Version ╮ ╭ Abilities ────────────╮ ╭ Settin… ╮ ╭ Machines ──────╮
  │ 3 ?   │ │ 0.1.230 │ │ unknown               │ │ unknown │ │ none           │
  │ 4     │ │ unknown │ │ none could be checked │ │         │ │ runs stay here │
  │ 5     │ ╰─────────╯ ╰───────────────────────╯ ╰─────────╯ ╰────────────────╯
- │ 6     │ ╭ Abilities ────────────────────────────────────────────── 2 of 5 ─╮
+ │ 6     │ ╭ Abilities ───────────────────────────────────────────────────────╮
  │ 7     │ │▌? unknown  Stop and measure each run as a whole                  │
  │ ·     │ │ ? unknown  Bytes a run is writing right now                      │
+ │ ·     │ │ ? unknown  Hold new runs when memory is short                    │
+ │▌8     │ │ ? unknown  Hold a run to its write limit                         │
+ │ 9     │ │ ? unknown  How worn the disk is                                  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │▌8     │ ╭ Theme ───────────────────────────────────────────────────────────╮
+ │ ·     │ ╭ Theme ───────────────────────────────────────────────────────────╮
  │ ?     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ The settings could not be read ──────────────────────────────────╮
- │       │ │ ! the store is locked                                            │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Stop and measure each run as a whole: unknown ───────────────────╮
  │       │ │ Why           the store is locked                                │
@@ -188,3 +163,151 @@
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find                                            ? explain  q quit
+=== Every setting, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+
+ ╭────────────────────╮  Current settings   What is in force here, and who set…  ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Settings ───────────────────────────────────────────────────────────────────────────────────╮
+ │ Errors        ✗2 3 │ │ 63                                                                                          │
+ │                    │ │ 7 changed from default                                                                      │
+ │ Speed            4 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Disk             5 │ ╭ Config ─────────────────────────────── 27 of 63 ─╮ ╭ database.main.build-env.API_TOKEN ─────╮
+ │ Analytics        6 │ │ SETTING, CHANGED ONES FIRST       VALUE          │ │ …t in fastgate.toml:31                 │
+ │ Improve          7 │ │▌database.main.build-env.API_TOKEN hidden         │ │ Value         hidden, maybe secret     │
+ │                    │ │ general.id                        fastgate       │ │ What it does  What                     │
+ │ Remote CI        · │ │ reserve.cpu                       8 threads      │ │               database.main.build-env. │
+ │ Slop guard       · │ │ reserve.memory                    16 GiB         │ │               API_TOKEN does.          │
+ │                    │ │ retention.max-trace-bytes         256.0 MiB      │ │ Read more     fastgate config explain  │
+ │ Setup         !1 8 │ │ target.fastgate.runner            rust           │ │               database.main.build-env. │
+ │ Setup project    9 │ │ test.budget                       1s             │ │               API_TOKEN  c copies it   │
+ │ Setup local      · │ │ beta.intelligence.enabled         no             │ │                                        │
+ │▌Settings in use  · │ │ cache.default-excludes            yes            │ │                                        │
+ │ Help             ? │ │ cache.env-mode                    inherit        │ │                                        │
+ │                    │ │ cache.exclude                     none           │ │                                        │
+ │                    │ │ cache.git-ignore                  yes            │ │                                        │
+ │                    │ │ cache.include-ignored             none           │ │                                        │
+ │                    │ │ cache.pass-env                    none           │ │                                        │
+ │ MACHINE            │ │ cache.strip-session-env           none           │ │                                        │
+ │ Processor      72% │ │ database.main.description         empty          │ │                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │ database.main.image               postgres:18    │ │                                        │
+ │ 18.8/23.1/32       │ │ database.main.initdb-args         none           │ │                                        │
+ │                    │ │ database.main.schemas             none           │ │                                        │
+ │ Memory         65% │ │ database.main.settings            none           │ │                                        │
+ │ ━━━━━━━━━━━╸────── │ │ database.main.shards              1              │ │                                        │
+ │ 18.6/41.3/64.0 GiB │ │ db.idle-stop-minutes              30             │ │                                        │
+ │                    │ │ db.max-connections                400            │ │                                        │
+ │ Writes    212 MB/s │ │ db.memory                         3g             │ │                                        │
+ │                    │ │ db.tmpfs                          2g             │ │                                        │
+ │ fastgate slot-3    │ │ general.include                   none           │ │                                        │
+ │ ○ this project     │ │ general.show-insights             yes            │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+
+ ↑↓ select  / find  c copy                                                                            ? explain  q quit
+=== A setting is selected, 80 by 24 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+
+ ╭───────╮  Current settings   What is…  ~/projects/fastgate/.worktrees/slot-3
+ │ 1 ●3  │
+ │ 2     │ ╭ Settings ────────────────────────────────────────────────────────╮
+ │ 3 ✗2  │ │ 63                                                               │
+ │ 4     │ │ 7 changed from default                                           │
+ │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 6     │ ╭ Config ──────────────────────────────────────────────────────────╮
+ │ 7     │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
+ │ ·     │ │▌test.budget                        1s               …gate.toml:6 │
+ │ ·     │ │                                                                  │
+ │ 8 !1  │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │▌·     │ │                                                                  │
+ │ ?     │ │                                                                  │
+ │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │       │ ╭ test.budget: 1s ──────────────────────── set in fastgate.toml:6 ─╮
+ │       │ │ What it does  What test.budget does.                             │
+ │       │ │                                                                  │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+ find: budget   1 of 63 match
+ / find  c copy  Esc clear find                               ? explain  q quit
+=== The project's own, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+
+ ╭────────────────────╮  Setup project   What does this project set…  fastgate · ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Settings ───────────────────────────────────────────────────────────────────────────────────╮
+ │ Errors        ✗2 3 │ │ 4                                                                                           │
+ │                    │ │ 4 changed from default                                                                      │
+ │ Speed            4 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Disk             5 │ ╭ Config ──────────────────────────────────────────╮ ╭ database.main.build-env.API_TOKEN ─────╮
+ │ Analytics        6 │ │ SETTING, CHANGED ONES FIRST       VALUE          │ │ …t in fastgate.toml:31                 │
+ │ Improve          7 │ │▌database.main.build-env.API_TOKEN hidden         │ │ Value         hidden, maybe secret     │
+ │                    │ │ general.id                        fastgate       │ │ What it does  What                     │
+ │ Remote CI        · │ │ target.fastgate.runner            rust           │ │               database.main.build-env. │
+ │ Slop guard       · │ │ test.budget                       1s             │ │               API_TOKEN does.          │
+ │                    │ │                                                  │ │ Read more     fastgate config explain  │
+ │ Setup         !1 8 │ │                                                  │ │               database.main.build-env. │
+ │▌Setup project    9 │ │                                                  │ │               API_TOKEN  c copies it   │
+ │ Setup local      · │ │                                                  │ │                                        │
+ │ Settings in use  · │ │                                                  │ │                                        │
+ │ Help             ? │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ MACHINE            │ │                                                  │ │                                        │
+ │ Processor      72% │ │                                                  │ │                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
+ │ 18.8/23.1/32       │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Memory         65% │ │                                                  │ │                                        │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ │ ○ this project     │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+
+ ↑↓ select  / find  c copy                                                                            ? explain  q quit
+=== Your own, none here, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+
+ ╭────────────────────╮  Setup local   What do you set for yourself…  fastgate · ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Settings ───────────────────────────────────────────────────────────────────────────────────╮
+ │ Errors        ✗2 3 │ │ 0                                                                                           │
+ │                    │ │ 0 changed from default                                                                      │
+ │ Speed            4 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Disk             5 │ ╭ Config ─────────────────────────────────────────────────────────────────────────────────────╮
+ │ Analytics        6 │ │ You keep no settings of your own in this checkout.                                          │
+ │ Improve          7 │ │ Put them in fastgate.local.toml beside fastgate.toml. Keep it out of git.                   │
+ │                    │ │                                                                                             │
+ │ Remote CI        · │ │                                                                                             │
+ │ Slop guard       · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Setup         !1 8 │ │                                                                                             │
+ │ Setup project    9 │ │                                                                                             │
+ │▌Setup local      · │ │                                                                                             │
+ │ Settings in use  · │ │                                                                                             │
+ │ Help             ? │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ MACHINE            │ │                                                                                             │
+ │ Processor      72% │ │                                                                                             │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             │
+ │ 18.8/23.1/32       │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Memory         65% │ │                                                                                             │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                             │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+                                                                                                      ? explain  q quit

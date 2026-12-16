@@ -12,10 +12,10 @@
  │ ·     │ │                 0s            3m 26s      Took  Result           │
  │ ·     │ │ ▌ api              ▓▓▓▓▓▓▓▓▓▓███████    2m 56s  ✗ 3 of 1,212     │
  │ 8 !1  │ │   and 2 more    web, lint                       ✓ all passed     │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Log of api ────────────────────── lines 4,096 to 4,100 of 4,188 ─╮
- │       │ │                                                                  │
- │       │ │    ---- projects::rename_returns_200 ----                        │
+ │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Log of api ────────────────────── lines 4,096 to 4,100 of 4,188 ─╮
+ │ ·     │ │                                                                  │
+ │ ?     │ │    ---- projects::rename_returns_200 ----                        │
  │       │ │  ✗ thread 'projects::rename_returns_200' panicked at crates/api/ │
  │       │ │    tests/projects.rs:161:9:                                      │
  │       │ │  ✗ assertion `left == right` failed: rename returns 200          │
@@ -40,10 +40,10 @@
  │ Slop guard       · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────╮
  │ Setup         !1 8 │ │                 0s                         2m 00s        3m 26s      Took  Result           │
- │ Help             ? │ │   waited        ····                                                  18s  for memory       │
- │                    │ │   got ready         ░░                                                 8s                   │
- │                    │ │ ▌ api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████     2m 56s  ✗ 3 of 1,212     │
- │                    │ │   web                 ▓▓▓▓▓███████                                    52s  ✓ 183 passed     │
+ │ Setup project    9 │ │   waited        ····                                                  18s  for memory       │
+ │ Setup local      · │ │   got ready         ░░                                                 8s                   │
+ │ Settings in use  · │ │ ▌ api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████     2m 56s  ✗ 3 of 1,212     │
+ │ Help             ? │ │   web                 ▓▓▓▓▓███████                                    52s  ✓ 183 passed     │
  │                    │ │   lint                ██                                               9s  ✓ passed         │
  │                    │ │   finished up                                                 ▒        4s                   │
  │                    │ │   reused        vector, db-migrations, types                            —  ✓ saved 2m 33s+  │
@@ -81,10 +81,10 @@
  │ Slop guard       · │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │                    │ │                   0s                   1m 00s               2m 00s          usual ▾ 3m 26s      Took    Written  Result             │
  │ Setup         !1 8 │ │   waited          ······                                                                         18s             for memory         │
- │ Help             ? │ │   got ready             ░░░                                                                       8s                                │
- │                    │ │ ▌ api                      ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████     2m 56s     9.6 GB  ✗ 3 of 1,212       │
- │                    │ │   web                      ▓▓▓▓▓▓▓███████████                                                    52s     1.7 GB  ✓ 183 passed       │
- │                    │ │   lint                     ███                                                                    9s     100 MB  ✓ passed           │
+ │ Setup project    9 │ │   got ready             ░░░                                                                       8s                                │
+ │ Setup local      · │ │ ▌ api                      ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████     2m 56s     9.6 GB  ✗ 3 of 1,212       │
+ │ Settings in use  · │ │   web                      ▓▓▓▓▓▓▓███████████                                                    52s     1.7 GB  ✓ 183 passed       │
+ │ Help             ? │ │   lint                     ███                                                                    9s     100 MB  ✓ passed           │
  │                    │ │   finished up                                                                            ▒        4s                                │
  │                    │ │   reused          vector, db-migrations, types                                                     —             ✓ saved 2m 33s+    │
  │                    │ │ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   13.1 GiB of memory   built on disk                                    │
@@ -127,10 +127,10 @@
  │ ·     │ ╭ Time line ───────────────────────────────────────────────────────╮
  │ ·     │ │                 0s            3m 12s      Took  Result           │
  │ 8 !1  │ │   waited, rea…  ····░                      44s  37s for memory   │
- │ ?     │ │ ▌ fastgate           ▓▓▓▓▓▓▓▓██████     2m 21s  ✓ 2,310 passed   │
- │       │ │   and 2 more    typecheck, lint                 ✓ all passed     │
- │       │ │   reused        cli, docs, tui, sta…         —  ✓ saved 2m 19s   │
- │       │ │ ▌ fastgate   ▓ built 1m 20s   █ tested 1m 01s   wrote 4.9 GB     │
+ │ 9     │ │ ▌ fastgate           ▓▓▓▓▓▓▓▓██████     2m 21s  ✓ 2,310 passed   │
+ │ ·     │ │   and 2 more    typecheck, lint                 ✓ all passed     │
+ │ ·     │ │   reused        cli, docs, tui, sta…         —  ✓ saved 2m 19s   │
+ │ ?     │ │ ▌ fastgate   ▓ built 1m 20s   █ tested 1m 01s   wrote 4.9 GB     │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Log of fastgate ─────────────────────────────────────────────────╮
  │       │ │   This log is no longer on disk.                                 │
@@ -152,10 +152,10 @@
  │ ·     │ │ Run it again  fastgate gate                          c copies it │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ Time line ───────────────────────────────────────────────────────╮
- │ ?     │ │                 0s                6s      Took  Result           │
- │       │ │   got ready     ░░░░░░░░░░░░░░░░░░░░        6s                   │
- │       │ │ ▌ gate                                       —  ! not run        │
- │       │ │ ▌ gate   it never started                                        │
+ │ 9     │ │                 0s                6s      Took  Result           │
+ │ ·     │ │   got ready     ░░░░░░░░░░░░░░░░░░░░        6s                   │
+ │ ·     │ │ ▌ gate                                       —  ! not run        │
+ │ ?     │ │ ▌ gate   it never started                                        │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Log of gate ─────────────────────────────────────────────────────╮
  │       │ │   This log is no longer on disk.                                 │
@@ -177,10 +177,10 @@
  │ ·     │ ╭ Time line ───────────────────────────────────────────────────────╮
  │ ·     │ │                 0s               14s      Took  Result           │
  │ 8 !1  │ │   got ready     ░░░░░░░░░░░░░░░░           11s                   │
- │ ?     │ │   finished up                   ▒▒▒▒        3s                   │
- │       │ │   reused        web, vector, db-mig…         —  ✓ saved 6m 00s+  │
- │       │ │                                                                  │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9     │ │   finished up                   ▒▒▒▒        3s                   │
+ │ ·     │ │   reused        web, vector, db-mig…         —  ✓ saved 6m 00s+  │
+ │ ·     │ │                                                                  │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ No log ──────────────────────────────────────────────────────────╮
  │       │ │   Every target was reused, so there is no new log.               │
  │       │ │                                                                  │
@@ -205,10 +205,10 @@
  │ Slop guard       · │ │    test billing::case_4104 ... ok                                                           │
  │                    │ │    test billing::case_4105 ... ok                                                           │
  │ Setup         !1 8 │ │    test billing::case_4106 ... ok                                                           │
- │ Help             ? │ │    test billing::case_4107 ... ok                                                           │
- │                    │ │    test billing::case_4108 ... ok                                                           │
- │                    │ │    test billing::case_4109 ... ok                                                           │
- │                    │ │    test billing::case_4110 ... ok                                                           │
+ │ Setup project    9 │ │    test billing::case_4107 ... ok                                                           │
+ │ Setup local      · │ │    test billing::case_4108 ... ok                                                           │
+ │ Settings in use  · │ │    test billing::case_4109 ... ok                                                           │
+ │ Help             ? │ │    test billing::case_4110 ... ok                                                           │
  │                    │ │    test billing::case_4111 ... ok                                                           │
  │                    │ │    test billing::case_4112 ... ok                                                           │
  │                    │ │    test billing::case_4113 ... ok                                                           │
@@ -246,10 +246,10 @@
  │ Slop guard       · │ │   This log is no longer on disk.                                                            │
  │                    │ │                                                                                             │
  │ Setup         !1 8 │ │                                                                                             │
+ │ Setup project    9 │ │                                                                                             │
+ │ Setup local      · │ │                                                                                             │
+ │ Settings in use  · │ │                                                                                             │
  │ Help             ? │ │                                                                                             │
- │                    │ │                                                                                             │
- │                    │ │                                                                                             │
- │                    │ │                                                                                             │
  │                    │ │                                                                                             │
  │                    │ │                                                                                             │
  │                    │ │                                                                                             │

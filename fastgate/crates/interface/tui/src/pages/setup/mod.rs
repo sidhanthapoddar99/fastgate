@@ -14,12 +14,38 @@ use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, RowKey, 
 use ability::Ability;
 use fastgate_status::{ConfigRow, ConfigView, Switch};
 use ratatui::text::Line;
+use setting::Layer;
 
 /// Says everything about the settings, also why they do not load.
 const SHOW: &str = "fastgate config show";
 
 fn explain(key: &str) -> String {
     format!("fastgate config explain {key}")
+}
+
+/// Which of the settings a setup page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shelf {
+    /// What the machine lets fastgate do, the view's theme and the home's settings.
+    Machine,
+    /// The settings the project's shared files set.
+    Project,
+    /// The settings of the person's own files in this checkout.
+    Local,
+    /// Every setting in force, defaults included.
+    All,
+}
+
+impl Shelf {
+    /// Whether this page lists a setting of that layer.
+    fn holds(self, layer: Layer) -> bool {
+        match self {
+            Self::Machine => layer == Layer::Machine,
+            Self::Project => layer == Layer::Project,
+            Self::Local => layer == Layer::Local,
+            Self::All => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +76,7 @@ impl Place {
 }
 
 struct Setup {
+    shelf: Shelf,
     abilities: Vec<Ability>,
     /// The rows of the config, each list as one.
     settings: Vec<ConfigRow>,
@@ -57,33 +84,33 @@ struct Setup {
     gap: Option<Gap>,
 }
 
-pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
+pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
     let abilities = ability::all(cx);
-    let on = abilities.iter().filter(|a| a.state == Switch::On).count();
-    // A small screen folds what is on into one row. A narrow list beside the detail has rows.
-    let fold = cx.page == Width::Compact && on > 1;
-    let shown = if fold {
-        abilities.len() - on
-    } else {
-        abilities.len()
+    let mut places = match shelf {
+        Shelf::Machine => machine_places(cx, &abilities),
+        _ => Vec::new(),
     };
-    let mut places: Vec<Place> = (0..shown).map(Place::Ability).collect();
-    places.extend(fold.then_some(Place::Folded));
-    places.push(Place::Theme);
     let mut settings = Vec::new();
+    // The machine's page is about the machine, so the project's settings failing to load is
+    // said on the other pages.
     let gap = match cx.config() {
+        Err(gap) if shelf == Shelf::Machine => Some(gap),
         Err(gap) => {
             places.push(Place::Missing);
             Some(gap)
         }
         Ok(config) => {
-            places.extend((0..config.warnings.len()).map(Place::Warning));
+            if shelf != Shelf::Machine {
+                places.extend((0..config.warnings.len()).map(Place::Warning));
+            }
             settings = setting::all(config);
+            settings.retain(|row| shelf.holds(Layer::of(config, row)));
             places.extend((0..settings.len()).map(Place::Setting));
             None
         }
     };
     let setup = Setup {
+        shelf,
         abilities,
         settings,
         places,
@@ -96,6 +123,22 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         about: explain::ABOUT,
     };
     (fixed, Box::new(setup))
+}
+
+/// The abilities, folded where they would not fit, and the theme.
+fn machine_places(cx: &Cx<'_>, abilities: &[Ability]) -> Vec<Place> {
+    let on = abilities.iter().filter(|a| a.state == Switch::On).count();
+    // A small screen folds what is on into one row. A narrow list beside the detail has rows.
+    let fold = cx.page == Width::Compact && on > 1;
+    let shown = if fold {
+        abilities.len() - on
+    } else {
+        abilities.len()
+    };
+    let mut places: Vec<Place> = (0..shown).map(Place::Ability).collect();
+    places.extend(fold.then_some(Place::Folded));
+    places.push(Place::Theme);
+    places
 }
 
 impl Setup {
@@ -169,9 +212,9 @@ impl PageModel for Setup {
         place.map_or_else(Vec::new, |place| rows::cells(self, cx, place, widths))
     }
 
-    /// Never asked for: the theme always has its row.
-    fn empty(&self, _: &Cx<'_>) -> Vec<Line<'static>> {
-        Vec::new()
+    /// The machine's page always has the theme. The others say where their settings would go.
+    fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
+        detail::no_settings(cx, self.shelf)
     }
 
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {

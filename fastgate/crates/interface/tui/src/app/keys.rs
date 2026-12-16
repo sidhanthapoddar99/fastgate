@@ -61,7 +61,7 @@ const ROWS: &[(KeyCode, Act)] = &[
 pub(crate) const TABLE: &[Key] = &[
     key(
         &[Where::Menu, Where::Page, Where::Opened, Where::Help],
-        "1 to 8",
+        "1 to 9",
         "go to a page",
         &[
             (Char('1'), Act::Page(Page::Now)),
@@ -72,6 +72,7 @@ pub(crate) const TABLE: &[Key] = &[
             (Char('6'), Act::Page(Page::Analytics)),
             (Char('7'), Act::Page(Page::Improve)),
             (Char('8'), Act::Page(Page::Setup)),
+            (Char('9'), Act::Page(Page::SetupProject)),
         ],
     ),
     key(

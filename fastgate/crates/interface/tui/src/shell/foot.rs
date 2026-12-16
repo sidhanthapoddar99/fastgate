@@ -151,7 +151,7 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         hints.push(at(Act::Copy, "copy", 4));
     }
     if let Some(cx) = app.cx() {
-        if !cx.facts.names.projects().is_empty() && app.page != Page::Setup {
+        if !cx.facts.names.projects().is_empty() && !app.page.is_setup() {
             hints.push(at(Act::Project, "project", 7));
         }
         if app.page.has_range() {

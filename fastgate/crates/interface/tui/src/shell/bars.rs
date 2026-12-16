@@ -128,9 +128,16 @@ fn tabs(app: &App) -> Vec<Span<'static>> {
 /// the project themselves are on the filter line under it.
 fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     let t = &app.theme;
-    if app.page == Page::Setup {
+    if app.page.is_setup() {
         let folder = cx.facts.names.path(&cx.doc.folder.to_string_lossy());
-        return Line::from(t.span(Role::Dim, fmt::fit(&folder, 60)));
+        // The project's pages name the project they set up.
+        let project = match (app.page, &cx.facts.here) {
+            (Page::SetupProject | Page::SetupLocal, Some(id)) => {
+                format!("{} · ", cx.facts.names.full(id))
+            }
+            _ => String::new(),
+        };
+        return Line::from(t.span(Role::Dim, fmt::fit(&format!("{project}{folder}"), 60)));
     }
     let mut line = Line::default();
     // A sort by a column the list has no room for is said here, with the same sign as a head.

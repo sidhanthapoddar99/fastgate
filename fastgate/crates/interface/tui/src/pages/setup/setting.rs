@@ -105,6 +105,53 @@ pub(super) fn place(cx: &Cx<'_>, config: &ConfigView, row: &ConfigRow) -> String
     line.map_or(file.clone(), |line| format!("{file}:{line}"))
 }
 
+/// The layer a setting comes from, by where its source is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Layer {
+    /// fastgate's own default.
+    Default,
+    /// A variable or a flag of the command that read it.
+    Given,
+    /// The home's own `fastgate.toml`, for every project on the machine.
+    Machine,
+    /// A file of the project that it shares with everyone who works on it.
+    Project,
+    /// `fastgate.local.toml` or a file in `.fastgate/local/`, which a person keeps for
+    /// themselves.
+    Local,
+}
+
+impl Layer {
+    pub(super) fn of(config: &ConfigView, row: &ConfigRow) -> Self {
+        let (file, _) = split(&row.source);
+        if file == BUILT_IN {
+            return Self::Default;
+        }
+        if file.starts_with("env ") || file.starts_with("flag ") {
+            return Self::Given;
+        }
+        // The loader names the project's own files from its root, and others in full.
+        let root = config.root.to_string_lossy();
+        let inside = match std::path::Path::new(file).is_relative() {
+            true => Some(file),
+            false => file
+                .strip_prefix(root.as_ref())
+                .and_then(|rest| rest.strip_prefix(['/', '\\'])),
+        };
+        match inside {
+            None => Self::Machine,
+            Some(rest) if is_local(rest) => Self::Local,
+            Some(_) => Self::Project,
+        }
+    }
+}
+
+/// The personal files, which the loader reads after the project's own.
+fn is_local(inside: &str) -> bool {
+    let inside = inside.replace('\\', "/");
+    inside == "fastgate.local.toml" || inside.starts_with(".fastgate/local/")
+}
+
 /// A file of the project by its name, another one from the home folder.
 fn near(cx: &Cx<'_>, config: &ConfigView, file: &str) -> String {
     let root = config.root.to_string_lossy();

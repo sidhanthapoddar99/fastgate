@@ -29,14 +29,21 @@ pub enum Page {
     Disk,
     Analytics,
     Improve,
+    /// What this machine lets fastgate do, and the settings kept for every project on it.
     Setup,
+    /// The settings the project in view keeps, for everyone who works on it.
+    SetupProject,
+    /// The settings a person keeps for this checkout alone.
+    SetupLocal,
+    /// Every setting in force here, with where it comes from.
+    Settings,
     RemoteCi,
     SlopGuard,
 }
 
 impl Page {
     /// In the order of the side menu, which the menu's arrows follow.
-    pub const ALL: [Page; 10] = [
+    pub const ALL: [Page; 13] = [
         Page::Now,
         Page::Runs,
         Page::Errors,
@@ -47,6 +54,9 @@ impl Page {
         Page::RemoteCi,
         Page::SlopGuard,
         Page::Setup,
+        Page::SetupProject,
+        Page::SetupLocal,
+        Page::Settings,
     ];
 
     pub fn title(self) -> &'static str {
@@ -59,8 +69,19 @@ impl Page {
             Self::Analytics => "Analytics",
             Self::Improve => "Improve",
             Self::Setup => "Setup",
+            Self::SetupProject => "Setup project",
+            Self::SetupLocal => "Setup local",
+            Self::Settings => "Current settings",
             Self::RemoteCi => "Remote CI",
             Self::SlopGuard => "Slop guard",
+        }
+    }
+
+    /// Its name in the side menu, which has 15 cells for it.
+    pub(crate) fn menu_name(self) -> &'static str {
+        match self {
+            Self::Settings => "Settings in use",
+            page => page.title(),
         }
     }
 
@@ -74,7 +95,10 @@ impl Page {
             Self::Disk => "What writes to my disk, and how much?",
             Self::Analytics => "How much is tested, at what cost, and by whom?",
             Self::Improve => "What should I change first?",
-            Self::Setup => "What is fastgate using here?",
+            Self::Setup => "What may fastgate use on this machine?",
+            Self::SetupProject => "What does this project set for everyone?",
+            Self::SetupLocal => "What do you set for yourself here?",
+            Self::Settings => "What is in force here, and who set it?",
             Self::RemoteCi => "Where else will these checks run?",
             Self::SlopGuard => "Is agent-written code getting worse?",
         }
@@ -86,6 +110,14 @@ impl Page {
             Self::Now => 52,
             _ => 55,
         }
+    }
+
+    /// The setup pages, which show settings, not what happened, so they have no days.
+    pub(crate) fn is_setup(self) -> bool {
+        matches!(
+            self,
+            Self::Setup | Self::SetupProject | Self::SetupLocal | Self::Settings
+        )
     }
 
     /// Whether `t` means something: Runs, Errors, Speed, Disk and Analytics.
@@ -101,8 +133,8 @@ impl Page {
         Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
     }
 
-    /// The digit that opens it, in the order of the side menu. A page that is coming soon has
-    /// none, because `0` beside a name reads as a count; Tab reaches it.
+    /// The digit that opens it, in the order of the side menu. A page past the ninth or coming
+    /// soon has none, because `0` beside a name reads as a count; Tab and a click reach it.
     pub(crate) fn key(self) -> Option<char> {
         Some(match self {
             Page::Now => '1',
@@ -113,7 +145,8 @@ impl Page {
             Page::Analytics => '6',
             Page::Improve => '7',
             Page::Setup => '8',
-            Page::RemoteCi | Page::SlopGuard => return None,
+            Page::SetupProject => '9',
+            Page::SetupLocal | Page::Settings | Page::RemoteCi | Page::SlopGuard => return None,
         })
     }
 
@@ -405,7 +438,10 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Speed => speed::model(cx),
         Page::Disk => disk::model(cx),
         Page::Improve => improve::model(cx),
-        Page::Setup => setup::model(cx),
+        Page::Setup => setup::model(cx, setup::Shelf::Machine),
+        Page::SetupProject => setup::model(cx, setup::Shelf::Project),
+        Page::SetupLocal => setup::model(cx, setup::Shelf::Local),
+        Page::Settings => setup::model(cx, setup::Shelf::All),
         Page::Analytics => analytics::model(cx),
         Page::RemoteCi | Page::SlopGuard => soon::model(page),
     }

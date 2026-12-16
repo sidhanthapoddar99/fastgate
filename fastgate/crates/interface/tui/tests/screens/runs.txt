@@ -12,10 +12,10 @@
  │ ·     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
  │ ·     │ │ 14:24      ✗   ● harbor    web                              58s  │
  │ 8 !1  │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
- │ ?     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
- │       │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
- │       │ │ 13:55      ✓   ● notebook  gate                             24s  │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
+ │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
+ │ ·     │ │ 13:55      ✓   ● notebook  gate                             24s  │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Details ─────────────────────────────────────────────────────────╮
  │       │ │ Time         2m 41s, no usual time yet                           │
  │       │ │ Project      harbor                                              │
@@ -40,10 +40,10 @@
  │ Slop guard       · │ │ 14:11     ✓  ● fastgate fastgate         2m 52s  │ │ Ran on       this machine, dev-desktop │
  │                    │ │ 14:02     ✗  ● harbor   api              2m 20s  │ │ System       Ubuntu 24.04.1 LTS ·      │
  │ Setup         !1 8 │ │ 13:55     ✓  ● notebook gate                24s  │ │              x86_64                    │
- │ Help             ? │ │ 13:48     !  ● lumen    gate                 6s  │ │ Time         3m 26s, 24s more than the │
- │                    │ │ 13:40     ✓  ● docs-si… gate                11s  │ │              usual 2m 44s + 18s wait   │
- │                    │ │ 13:31     ✓  ● harbor   gate                14s  │ │ Why          rename returns 200 (left  │
- │                    │ │ 13:12     ✗  ● harbor   api              2m 31s  │ │              404, right 200)           │
+ │ Setup project    9 │ │ 13:48     !  ● lumen    gate                 6s  │ │ Time         3m 26s, 24s more than the │
+ │ Setup local      · │ │ 13:40     ✓  ● docs-si… gate                11s  │ │              usual 2m 44s + 18s wait   │
+ │ Settings in use  · │ │ 13:31     ✓  ● harbor   gate                14s  │ │ Why          rename returns 200 (left  │
+ │ Help             ? │ │ 13:12     ✗  ● harbor   api              2m 31s  │ │              404, right 200)           │
  │                    │ │ Fri 18:20 ✓  ● harbor   vector           1m 44s  │ │              …pi/tests/projects.rs:161 │
  │                    │ │▌Fri 16:48 ✗! ● harbor   gate             3m 26s  │ │ Result       ✗ failed !                │
  │                    │ │ Fri 15:21 ✗  ● fastgate lint                21s  │ │ Time went    3 of 1,395: rename retur… │
@@ -81,10 +81,10 @@
  │ Slop guard       · │ │ 14:11      ✓   ● fastgate  fastgate                            2m 52s  │ │ System       Ubuntu 24.04.1 LTS · x86_64                 │
  │                    │ │ 14:02      ✗   ● harbor    api                                 2m 20s  │ │ Time         3m 26s, 24s more than the usual 2m 44s +    │
  │ Setup         !1 8 │ │ 13:55      ✓   ● notebook  gate                                   24s  │ │              18s wait                                    │
- │ Help             ? │ │ 13:48      !   ● lumen     gate                                    6s  │ │ Why          rename returns 200 (left 404, right 200)    │
- │                    │ │ 13:40      ✓   ● docs-si…  gate                                   11s  │ │              crates/api/tests/projects.rs:161            │
- │                    │ │ 13:31      ✓   ● harbor    gate                                   14s  │ │ Result       ✗ failed !                                  │
- │                    │ │ 13:12      ✗   ● harbor    api                                 2m 31s  │ │ Time went    3 of 1,395: rename returns 200 (left 404, … │
+ │ Setup project    9 │ │ 13:48      !   ● lumen     gate                                    6s  │ │ Why          rename returns 200 (left 404, right 200)    │
+ │ Setup local      · │ │ 13:40      ✓   ● docs-si…  gate                                   11s  │ │              crates/api/tests/projects.rs:161            │
+ │ Settings in use  · │ │ 13:31      ✓   ● harbor    gate                                   14s  │ │ Result       ✗ failed !                                  │
+ │ Help             ? │ │ 13:12      ✗   ● harbor    api                                 2m 31s  │ │ Time went    3 of 1,395: rename returns 200 (left 404, … │
  │                    │ │ Fri 18:20  ✓   ● harbor    vector                              1m 44s  │ │              · waited in line  ░ got ready  ▓ built      │
  │                    │ │▌Fri 16:48  ✗!  ● harbor    gate                                3m 26s  │ │              █ tested  ▒ finished up                     │
  │                    │ │ Fri 15:21  ✗   ● fastgate  lint                                   21s  │ │ Wrote        11.4 GB                                     │
@@ -130,10 +130,10 @@
  │ Slop guard       · │ │ 14:11      ✓ passed    fastgate   fastgate    2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒    5.9 GB │ │ System       Ubuntu 24.04.1 LTS · x86_64                                   │
  │                    │ │ 14:02      ✗ failed    harbor     api         2m 20s   3 of 1,212: create returns…    6.9 GB │ │ Time         3m 26s, 24s more than the usual 2m 44s + 18s wait             │
  │ Setup         !1 8 │ │ 13:55      ✓ passed    notebook   gate           24s   ░░░███████████████████████▒    300 MB │ │ Why          rename returns 200 (left 404, right 200)                      │
- │ Help             ? │ │ 13:48      ! not run   lumen      gate            6s   uv was not found on PATH            — │ │              crates/api/tests/projects.rs:161                              │
- │                    │ │ 13:40      ✓ passed    docs-site  gate           11s   ░░░░░████████████████████▒▒    1.0 GB │ │ Reused       3 of 5                                                        │
- │                    │ │ 13:31      ✓ passed    harbor     gate           14s   ░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒         — │ │ Run it again fastgate gate                                     c copies it │
- │                    │ │ 13:12      ✗ failed    harbor     api         2m 31s   3 of 1,212: create returns…    7.3 GB │ │ Bars         · waited in line  ░ got ready  ▓ built  █ tested              │
+ │ Setup project    9 │ │ 13:48      ! not run   lumen      gate            6s   uv was not found on PATH            — │ │              crates/api/tests/projects.rs:161                              │
+ │ Setup local      · │ │ 13:40      ✓ passed    docs-site  gate           11s   ░░░░░████████████████████▒▒    1.0 GB │ │ Reused       3 of 5                                                        │
+ │ Settings in use  · │ │ 13:31      ✓ passed    harbor     gate           14s   ░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒         — │ │ Run it again fastgate gate                                     c copies it │
+ │ Help             ? │ │ 13:12      ✗ failed    harbor     api         2m 31s   3 of 1,212: create returns…    7.3 GB │ │ Bars         · waited in line  ░ got ready  ▓ built  █ tested              │
  │                    │ │ Fri 18:20  ✓ passed    harbor     vector      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒    6.2 GB │ │              ▒ finished up                                                 │
  │                    │ │▌Fri 16:48  ✗ failed !  harbor     gate        3m 26s   3 of 1,395: rename returns…   11.4 GB │ │                                                                            │
  │                    │ │ Fri 15:21  ✗ failed    fastgate   lint           21s   unused variable: `grant`         0 GB │ │                                                                            │
@@ -174,10 +174,10 @@
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -199,10 +199,10 @@
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8 !1  │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

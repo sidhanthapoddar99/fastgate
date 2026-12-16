@@ -37,13 +37,19 @@ const GROUPS: [&[Entry]; 4] = [
         Entry::Page(Page::Improve),
     ],
     &[Entry::Page(Page::RemoteCi), Entry::Page(Page::SlopGuard)],
-    &[Entry::Page(Page::Setup), Entry::Help],
+    &[
+        Entry::Page(Page::Setup),
+        Entry::Page(Page::SetupProject),
+        Entry::Page(Page::SetupLocal),
+        Entry::Page(Page::Settings),
+        Entry::Help,
+    ],
 ];
 
 impl Entry {
     fn name(self) -> &'static str {
         match self {
-            Self::Page(page) => page.title(),
+            Self::Page(page) => page.menu_name(),
             Self::Help => "Help",
         }
     }

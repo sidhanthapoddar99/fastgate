@@ -7,11 +7,20 @@ use fastgate_status::{Capability, NOT_READ, Part, Status, Switch};
 mod lists;
 mod look;
 
-/// The page in colour, after these keys.
+/// The machine's page in colour, after these keys.
 fn stage(doc: Status, keys: &str, width: u16, height: u16) -> Stage {
+    on(doc, "8", keys, (width, height))
+}
+
+/// Current settings in colour, after these keys: the menu goes on from Setup project.
+fn settings(doc: Status, keys: &str, width: u16, height: u16) -> Stage {
+    on(doc, "9 esc down down enter", keys, (width, height))
+}
+
+fn on(doc: Status, page: &str, keys: &str, (width, height): (u16, u16)) -> Stage {
     let mut stage = Stage::new(doc).theme(Theme::exact(Scheme::Violet));
     stage.styled(width, height);
-    stage.press(&format!("8 {keys}"));
+    stage.press(&format!("{page} {keys}"));
     stage
 }
 
@@ -45,15 +54,22 @@ fn every_screen_is_as_committed() {
         let text = stage(doc, keys, w, h).screen(w, h);
         (format!("{name}, {w} by {h}"), text)
     };
+    let at_settings = |name: &str, doc, keys: &str, w, h| {
+        let text = settings(doc, keys, w, h).screen(w, h);
+        (format!("{name}, {w} by {h}"), text)
+    };
     committed(
         "setup",
         &[
             at("One ability is off", story(), "", 80, 24),
             at("One ability is off", story(), "", 120, 40),
             at("One ability is off", story(), "", 160, 48),
-            at("A setting is selected", story(), "/ budget enter", 80, 24),
             at("The theme is selected", story(), "down down", 80, 24),
             at("Nothing could be read", blank(), "", 80, 24),
+            at_settings("Every setting", story(), "", 120, 40),
+            at_settings("A setting is selected", story(), "/ budget enter", 80, 24),
+            at_settings("The project's own", story(), "esc up up enter", 120, 40),
+            at_settings("Your own, none here", story(), "esc up enter", 120, 40),
         ],
     );
 }
@@ -164,14 +180,17 @@ fn a_config_that_does_not_load_leaves_the_abilities() {
         for (width, height) in [(80, 24), (120, 30)] {
             let mut doc = story();
             doc.config = part.clone();
-            let mut stage = stage(doc, "end", width, height);
+            // The machine's page keeps its abilities and says nothing of the project's settings.
+            let machine = stage(doc.clone(), "end", width, height).screen(width, height);
+            assert!(!machine.contains(said), "{machine}");
+            assert!(
+                machine.contains("Bytes a run is writing right now"),
+                "{machine}"
+            );
+            assert!(machine.contains("4 of 5 on"), "{machine}");
+            let mut stage = settings(doc, "", width, height);
             let screen = stage.screen(width, height);
             assert!(screen.contains(said), "{screen}");
-            assert!(
-                screen.contains("Bytes a run is writing right now"),
-                "{screen}"
-            );
-            assert!(screen.contains("4 of 5 on"), "{screen}");
             stage.press("c");
             assert!(format!("{:?}", stage.did).contains("fastgate config show"));
         }
@@ -180,7 +199,7 @@ fn a_config_that_does_not_load_leaves_the_abilities() {
 
 #[test]
 fn what_someone_set_stands_before_the_defaults_without_the_column() {
-    let screen = stage(story(), "", 200, 60).screen(200, 60);
+    let screen = settings(story(), "", 200, 60).screen(200, 60);
     let at = |text: &str| {
         let found = screen.lines().position(|l| l.contains(text));
         found.unwrap_or_else(|| panic!("no {text:?} in\n{screen}"))
@@ -207,7 +226,7 @@ fn what_someone_set_stands_before_the_defaults_without_the_column() {
 #[test]
 fn a_secret_never_shows() {
     for (width, height) in [(80, 24), (120, 40), (200, 60)] {
-        let mut stage = stage(story(), "/ api_token enter", width, height);
+        let mut stage = settings(story(), "/ api_token enter", width, height);
         let screen = stage.screen(width, height);
         assert!(screen.contains("hidden"), "{screen}");
         assert!(!screen.contains("[redacted]"), "{screen}");
@@ -223,7 +242,7 @@ fn a_warning_about_the_settings_stands_above_them() {
         config.warnings = vec!["`cache.size` is not known, and it is ignored".into()];
     }
     for width in [80, 120] {
-        let screen = stage(doc.clone(), "", width, 40).screen(width, 40);
+        let screen = settings(doc.clone(), "", width, 40).screen(width, 40);
         let at = |text: &str| screen.lines().position(|l| l.contains(text));
         assert!(
             at("! `cache.size` is not known") < at("reserve.cpu"),
@@ -235,7 +254,7 @@ fn a_warning_about_the_settings_stands_above_them() {
 
 #[test]
 fn the_selected_setting_says_what_it_does_and_what_it_wins_over() {
-    let screen = screen(story(), "/ test.budget enter");
+    let screen = settings(story(), "/ test.budget enter", 120, 40).screen(120, 40);
     // The value has its own line where the title and the place do not both fit.
     assert!(line(&screen, "Value         ").contains("1s"), "{screen}");
     assert!(screen.contains("set in fastgate.toml:6"), "{screen}");
@@ -275,4 +294,33 @@ fn help_keeps_the_exact_words() {
     );
     let blank = screen(blank(), "?");
     assert!(blank.contains("the store is locked"), "{blank}");
+}
+
+#[test]
+fn each_settings_page_lists_its_own_layer_and_current_settings_lists_all() {
+    let mut doc = story();
+    if let Part::Read(config) = &mut doc.config {
+        let mine = config.rows.iter_mut().find(|r| r.key == "test.budget");
+        mine.expect("the story sets it").source = "fastgate.local.toml:2:1".into();
+    }
+    let page = |keys: &str| settings(doc.clone(), keys, 200, 60).screen(200, 60);
+    let (project, local, all) = (page("esc up up enter"), page("esc up enter"), page(""));
+    let machine = stage(doc.clone(), "", 200, 60).screen(200, 60);
+    // Set in the home, for every project on the machine.
+    assert!(machine.contains("reserve.cpu"), "{machine}");
+    assert!(!project.contains("reserve.cpu") && !local.contains("reserve.cpu"));
+    // Set in the project's shared file.
+    assert!(project.contains("target.fastgate.runner"), "{project}");
+    assert!(!local.contains("target.fastgate.runner") && !machine.contains("target.fastgate"));
+    // Set in the person's own file.
+    assert!(local.contains("test.budget"), "{local}");
+    assert!(!project.contains("test.budget"), "{project}");
+    for key in [
+        "reserve.cpu",
+        "target.fastgate.runner",
+        "test.budget",
+        "beta.intelligence",
+    ] {
+        assert!(all.contains(key), "{key}\n{all}");
+    }
 }

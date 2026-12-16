@@ -199,3 +199,23 @@ pub(super) fn missing(gap: &Gap) -> (&'static str, String) {
         Gap::Unknown(why) => ("The settings could not be read", why.clone()),
     }
 }
+
+/// Where a setup page's settings would be set, when it has none.
+pub(super) fn no_settings(cx: &Cx<'_>, shelf: super::Shelf) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let (said, how) = match shelf {
+        super::Shelf::Project => (
+            "This project sets nothing of its own; it runs on fastgate's defaults.",
+            "Put a setting in fastgate.toml, which the project shares through git.",
+        ),
+        super::Shelf::Local => (
+            "You keep no settings of your own in this checkout.",
+            "Put them in fastgate.local.toml beside fastgate.toml. Keep it out of git.",
+        ),
+        super::Shelf::Machine | super::Shelf::All => ("No settings are in force here.", ""),
+    };
+    vec![
+        Line::from(t.span(Role::Text, said)),
+        Line::from(t.span(Role::Dim, how)),
+    ]
+}

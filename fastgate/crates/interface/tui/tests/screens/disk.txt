@@ -12,10 +12,10 @@
  │ ·     │ │▌● harbor                             902 GB+   6.3 GB+    148 GB │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
- │ ?     │ │   everything else                  ~3,468 GB         —         — │
- │       │ │   the whole disk                    4,870 GB         —         — │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ harbor wrote at least 902 GB in 7 days, at least 128 GB a day ───╮
+ │ 9     │ │   everything else                  ~3,468 GB         —         — │
+ │ ·     │ │   the whole disk                    4,870 GB         —         — │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ harbor wrote at least 902 GB in 7 days, at least 128 GB a day ───╮
  │       │ │ Other days   Today 121 GB, 14 days 1,669 GB+                     │
  │       │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more, 117 GB    │
  │       │ │              together                                            │
@@ -40,10 +40,10 @@
  │ Slop guard       · │ │ ● lumen                  22 GB   956 MB   4.0 GB │ │ Folders      ! slot-4 31 GB unused for │
  │                    │ │ ● docs-site             6.0 GB   500 MB   1.0 GB │ │              9 days, 3 more, 117 GB    │
  │ Setup         !1 8 │ ╰──────────────────────────────────────────────────╯ │              together                  │
- │ Help             ? │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
- │                    │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
- │                    │ │   the whole disk      4,870 GB        —        — │ │                                        │
- │                    │ │                                                  │ │ Day     harbor  fastgate  Whole disk   │
+ │ Setup project    9 │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
+ │ Setup local      · │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
+ │ Settings in use  · │ │   the whole disk      4,870 GB        —        — │ │                                        │
+ │ Help             ? │ │                                                  │ │ Day     harbor  fastgate  Whole disk   │
  │                    │ │                                                  │ │ Sun     136 GB    214 GB      702 GB   │
  │                    │ │                                                  │ │ Mon    154 GB+   241 GB+      811 GB   │
  │                    │ │                                                  │ │ Tue     143 GB    223 GB      764 GB   │
@@ -81,10 +81,10 @@
  │ Slop guard       · │ │ ● lumen               3.0 GB      22 GB      42 GB    956 MB    4.0 GB │ │ By target    api 498 GB+, 4 more, 404 GB together        │
  │                    │ │ ● docs-site           1.0 GB     6.0 GB    11.2 GB    500 MB    1.0 GB │ │ By worktree  slot-2 421 GB, 2 more, 481 GB+ together     │
  │ Setup         !1 8 │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
- │ Help             ? │ ╭ This disk ─────────────────────────────────────────────────────────────╮ │ Day     harbor  fastgate  █ fastgate  ━ eve…  Whole disk │
- │                    │ │   everything else    ~429 GB  ~3,468 GB    unknown         —         — │ │ Sun     136 GB    214 GB  █████━━━━━━━━━━━        702 GB │
- │                    │ │   the whole disk      611 GB   4,870 GB  4,870 GB+         —         — │ │ Mon    154 GB+   241 GB+  █████━━━━━━━━━━━━━      811 GB │
- │                    │ │                                                                        │ │ Tue     143 GB    223 GB  █████━━━━━━━━━━━━       764 GB │
+ │ Setup project    9 │ ╭ This disk ─────────────────────────────────────────────────────────────╮ │ Day     harbor  fastgate  █ fastgate  ━ eve…  Whole disk │
+ │ Setup local      · │ │   everything else    ~429 GB  ~3,468 GB    unknown         —         — │ │ Sun     136 GB    214 GB  █████━━━━━━━━━━━        702 GB │
+ │ Settings in use  · │ │   the whole disk      611 GB   4,870 GB  4,870 GB+         —         — │ │ Mon    154 GB+   241 GB+  █████━━━━━━━━━━━━━      811 GB │
+ │ Help             ? │ │                                                                        │ │ Tue     143 GB    223 GB  █████━━━━━━━━━━━━       764 GB │
  │                    │ │                                                                        │ │ Wed    125 GB+   196 GB+  ████━━━━━━━━━━━         690 GB │
  │                    │ │                                                                        │ │ Thu    112 GB+   176 GB+  ████━━━━━━━━━━━         655 GB │
  │                    │ │                                                                        │ │ Fri     108 GB    170 GB  ████━━━━━━━━━━          637 GB │
@@ -130,10 +130,10 @@
  │ Slop guard       · │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  slot-2 18.2 GB+           │
  │                    │ │   everything else      unknown        —        — │ │ Folders      2 more, 123 GB together   │
  │ Setup         !1 8 │ │   the whole of nvme… 1,313 GB+        —        — │ │                                        │
- │ Help             ? │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
- │                    │ │                                                  │ │ Tue          —         —               │
- │                    │ │                                                  │ │ Wed          —         —               │
- │                    │ │                                                  │ │ Thu          —         —               │
+ │ Setup project    9 │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
+ │ Setup local      · │ │                                                  │ │ Tue          —         —               │
+ │ Settings in use  · │ │                                                  │ │ Wed          —         —               │
+ │ Help             ? │ │                                                  │ │ Thu          —         —               │
  │                    │ │                                                  │ │ Fri          —         —               │
  │                    │ │                                                  │ │ Sat          —         —               │
  │                    │ │                                                  │ │ Sun    8.6 GB+   8.6 GB+  ███████████  │
@@ -168,10 +168,10 @@
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -193,10 +193,10 @@
  │ ·     │ │ Start one in a project with  fastgate run                        │
  │ ·     │ │                                                                  │
  │ 8 !1  │ │                                                                  │
+ │ 9     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -218,10 +218,10 @@
  │ ·     │ │ ● harbor                             902 GB+   6.3 GB+    148 GB │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
- │ ?     │ │   everything else                  ~3,468 GB         —         — │
- │       │ │▌  the whole disk                    4,870 GB         —         — │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ The whole disk took 4,870 GB in 7 days, 695 GB a day ────────────╮
+ │ 9     │ │   everything else                  ~3,468 GB         —         — │
+ │ ·     │ │▌  the whole disk                    4,870 GB         —         — │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ The whole disk took 4,870 GB in 7 days, 695 GB a day ────────────╮
  │       │ │ Other days   Today 611 GB, 14 days 4,870 GB+                     │
  │       │ │ Everything that any program wrote to it, fastgate's runs         │
  │       │ │ included.                                                        │
@@ -243,10 +243,10 @@
  │ ·     │ │▌● harbor                              90 MB+   639 kB+    148 GB │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
- │ ?     │ │   everything else                  ~4,869 GB         —         — │
- │       │ │   the whole disk                    4,870 GB         —         — │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ harbor wrote at least 90 MB in 7 days, at least 12 MB a day ─────╮
+ │ 9     │ │   everything else                  ~4,869 GB         —         — │
+ │ ·     │ │   the whole disk                    4,870 GB         —         — │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ harbor wrote at least 90 MB in 7 days, at least 12 MB a day ─────╮
  │       │ │ Other days   Today 12 MB, 14 days 166 MB+                        │
  │       │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more, 117 GB    │
  │       │ │              together                                            │
@@ -271,10 +271,10 @@
  │ Slop guard       · │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              together                  │
  │                    │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │ By target    4 more, 121 GB together   │
  │ Setup         !1 8 │ ╰──────────────────────────────────────────────────╯ │ By worktree  3 more, 121 GB together   │
- │ Help             ? │ ╭ This disk ───────────────────────────────────────╮ │                                        │
- │                    │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
- │                    │ │   the whole disk        611 GB        —        — │ │ Sun         136 GB    214 GB  702 GB   │
- │                    │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
+ │ Setup project    9 │ ╭ This disk ───────────────────────────────────────╮ │                                        │
+ │ Setup local      · │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
+ │ Settings in use  · │ │   the whole disk        611 GB        —        — │ │ Sun         136 GB    214 GB  702 GB   │
+ │ Help             ? │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
  │                    │ │                                                  │ │ Tue         143 GB    223 GB  764 GB   │
  │                    │ │                                                  │ │ Wed        125 GB+   196 GB+  690 GB   │
  │                    │ │                                                  │ │ Thu           0 GB      0 GB       —   │

@@ -135,7 +135,7 @@ fn t_says_why_where_it_changes_nothing() {
     for (page, why) in [
         ("1", "Now shows"),
         ("7", "Improve always"),
-        ("8", "Setup has no"),
+        ("8", "Settings have no"),
     ] {
         let mut s = Stage::new(story());
         s.press(page);
