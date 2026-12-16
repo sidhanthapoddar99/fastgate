@@ -36,7 +36,7 @@ pub(in crate::commands::setup) fn old_builds_after() -> Def {
                 wrote for this many days. Stored passes and your finished builds are never \
                 touched; a crate whose copy went builds a little longer once."
             .to_owned(),
-        shows: "One crate's old copies, day by day".to_owned(),
+        shows: "How long an old copy stays, out of the 30 days you can set".to_owned(),
         options: [
             off,
             option(
@@ -123,21 +123,25 @@ fn days_label(days: u32) -> String {
     }
 }
 
-/// A crate built on day 0 and not since, and what happens to its old copies; 0 is off.
+/// The days an old copy stays, out of the most that can be set; 0 is off, and it stays for good.
 fn timeline(days: u32) -> Sketch {
-    let end = if days == 0 { MOST_DAYS } else { days };
-    let then = if days == 0 {
-        "old copies still on disk"
-    } else {
-        "old copies removed, the newest kept"
+    let (stays, filled_is, rest_is) = match days {
+        0 => (MOST_DAYS, "stays until you remove it".to_owned(), ""),
+        MOST_DAYS => (days, format!("stays {}", days_label(days)), ""),
+        _ => (
+            days,
+            format!("stays {}", days_label(days)),
+            "removed, but for the newest copies",
+        ),
     };
-    let line = format!("day 0 {} day {end}", "─".repeat(12));
-    let under = format!(
-        "built {:width$}{then}",
-        "",
-        width = line.chars().count() - 5
-    );
-    Sketch::Lines(vec![line, under])
+    Sketch::Meter(Meter {
+        filled: u64::from(stays),
+        taken: 0,
+        whole: u64::from(MOST_DAYS),
+        filled_is,
+        taken_is: String::new(),
+        rest_is: rest_is.to_owned(),
+    })
 }
 
 /// The copies of one crate: those that always stay, out of the most that can, and the older

@@ -249,25 +249,25 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
  ╭───────╮  In force   What is in forc…  ~/projects/fastgate/.worktrees/slot-3
- │ 1 ●3  │
- │ 2     │ ╭ Writes to ─────────────────────────╮ ╭ Settings ─────────────────╮
- │ 3 ✗2  │ │ view ╭ test · budget  in force ───────────────────────────╮      │
- │ 4     │ │ chang│ How long one run of the tests may take before      │      │
- │ 5     │ ╰──────│ fastgate stops it.                                 │──────╯
- │ 6     │ ╭ Test │                                                    │──────╮
- │ 7     │ │▌budge│ Where it is set                                    │      │
- │ ·     │ │ typec│   ● 4m                        fastgate.local.toml… │      │
- │ ·     │ ╰──────│     6m                        fastgate.toml:9      │──────╯
- │▌8     │ ╭ Resou│     10m                       the default          │──────╮
- │ 9 !1  │ │ ram.b│                                                    │      │
- │ ·     │ ╰──────│ Change it on the Global, Project or Project local  │──────╯
- │ ·     │        │ page.                                              │
- │ ?     │        │                                                    │
- │ ·     │        │ Esc close                                          │
- │       │        ╰────────────────────────────────────────────────────╯
- │       │
- │       │
- ╰───────╯
+ │ 1 ●3  │ ╭ test · budget  in force ─────────────────────────────────────────╮
+ │ 2     │ │ How long one run of the tests may take before fastgate stops it. │
+ │ 3 ✗2  │ │                                                                  │
+ │ 4     │ │ Where it is set                                                  │
+ │ 5     │ │   ● 4m                        fastgate.local.toml:2              │
+ │ 6     │ │     6m                        fastgate.toml:9                    │
+ │ 7     │ │     10m                       the default                        │
+ │ ·     │ │                                                                  │
+ │ ·     │ │ Change it on the Global, Project or Project local page.          │
+ │▌8     │ │                                                                  │
+ │ 9 !1  │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ?     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │ Esc close                                                        │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  Esc close                                                       ? help  q quit
 === The room for passes set by hand, 120 by 40 ===
@@ -278,39 +278,100 @@
  │ Runs             2 │ ╭ Version ─────────────╮ ╭ Abilities ──────────────╮ ╭ Settings ─────╮ ╭ Machines ────────────╮
  │ Errors        ✗2 3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 2 set here    │ │ none                 │
  │                    │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 16         │ │ runs stay here       │
- │ Speed            4 │ ╰────────╭ Setup · Stored passes, and their room per project ───────────────────────╮─────────╯
- │ Disk             5 │ ╭ Storage│   When nothing a test reads has changed, fastgate answers with the       │─────────╮
- │ Analytics        6 │ │▌Stored │   pass it stored, in every worktree, instead of running the test         │efault   │
- │ Improve          7 │ ╰────────│   again. Each project on this machine gets this much disk for its        │─────────╯
- │                    │          │   passes, and fastgate cache prune --apply removes the oldest ones       │
- │ Remote CI        · │          │   above it.                                                              │
- │ Slop guard       · │          │                                                                          │
- │                    │          │     ○ off                   ⚠ Every run builds and tests again, as with  │
- │ Settings           │          │                             --no-cache, so fastgate saves no time. A     │
- │ In force         8 │          │                             project that sets its own reuse keeps it.    │
- │▌Global        !1 9 │          │     ○ 256 MiB               Keeps yesterday's branches.                  │
- │ Project          · │          │     ○ 512 MiB  recommended  Keeps a week of branches and worktrees.      │
- │ Project local    · │          │     ○ 2 GiB                 Keeps a month of them; for a large project.  │
- │                    │          │   › ● manual                ‹ 1.5 GiB › In steps of 128 MiB.             │
- │ Help             ? │          │                             128 MiB  ━━●───────────────────────  16 GiB  │
- │ Integrations     · │          │                                                                          │
- │                    │          │   How long a run takes, in an example project                            │
- │ Machine            │          │     First run            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s                       │
- │ Processor      72% │          │     Nothing changed      ▆                    0.3 s                      │
- │ ━━━━━━━━━━╸━━╸──── │          │     Small edit           ▆▆                   5 s: what it reaches       │
- │ 18.8/23.1/32       │          │     Yesterday's branch   ▆                    0.3 s: still stored        │
- │                    │          │     Last week's branch   ▆                    0.3 s: still stored        │
- │ Memory         65% │          │     Last month's branch  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s: removed for room     │
- │ ━━━━━━━━━━━╸────── │          │                          ▆ build   ▆ tests                               │
- │ 18.6/41.3/64.0 GiB │          │                                                                          │
- │                    │          │ ↑↓ select   ←→ change   PgUp/PgDn faster   Enter save   Esc close        │
- │ Writes    212 MB/s │          ╰──────────────────────────────────────────────────────────────────────────╯
+ │ Speed            4 │ ╰───╭ Setup · Stored passes, and their room per project ──────────────────────────────────╮───╯
+ │ Disk             5 │ ╭ St│   When nothing a test reads has changed, fastgate answers with the pass it          │───╮
+ │ Analytics        6 │ │▌St│   stored, in every worktree, instead of running the test again. Each project on     │   │
+ │ Improve          7 │ ╰───│   this machine gets this much disk for its passes, and fastgate cache prune         │───╯
+ │                    │     │   --apply removes the oldest ones above it.                                         │
+ │ Remote CI        · │     │                                                                                     │
+ │ Slop guard       · │     │     ○ off                   ⚠ Every run builds and tests again, as with             │
+ │                    │     │                             --no-cache, so fastgate saves no time. A project        │
+ │ Settings           │     │                             that sets its own reuse keeps it.                       │
+ │ In force         8 │     │     ○ 256 MiB               Keeps yesterday's branches.                             │
+ │▌Global        !1 9 │     │     ○ 512 MiB  recommended  Keeps a week of branches and worktrees.                 │
+ │ Project          · │     │     ○ 2 GiB                 Keeps a month of them; for a large project.             │
+ │ Project local    · │     │   › ● manual                ‹ 1.5 GiB › In steps of 128 MiB.                        │
+ │                    │     │                             128 MiB  ━━━●─────────────────────────────────  16 GiB  │
+ │ Help             ? │     │                                                                                     │
+ │ Integrations     · │     │   How long a run takes, in an example project                                       │
+ │                    │     │     First run            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s                       │
+ │ Machine            │     │     Nothing changed      ▆                               0.3 s                      │
+ │ Processor      72% │     │     Small edit           ▆▆▆                             5 s: what it reaches       │
+ │ ━━━━━━━━━━╸━━╸──── │     │     Yesterday's branch   ▆                               0.3 s: still stored        │
+ │ 18.8/23.1/32       │     │     Last week's branch   ▆                               0.3 s: still stored        │
+ │                    │     │     Last month's branch  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s: removed for room     │
+ │ Memory         65% │     │                          ▆ build   ▆ tests                                          │
+ │ ━━━━━━━━━━━╸────── │     │                                                                                     │
+ │ 18.6/41.3/64.0 GiB │     │ ↑↓ select   ←→ change   PgUp/PgDn faster   Enter save   Esc close                   │
+ │                    │     ╰─────────────────────────────────────────────────────────────────────────────────────╯
+ │ Writes    212 MB/s │
  │                    │
  │ fastgate slot-3    │
  │ ○ this project     │
  ╰────────────────────╯
 
  ↑↓ pick  Enter save  Esc close                                                                          ? help  q quit
+=== Clean-up days on a large window, 160 by 60 ===
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+
+ ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ────────────────╮ ╭ Other machines ─────────────────╮
+ │ Errors        ✗2 3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 2 set here               │ │ none                            │
+ │                    │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 16 it can set         │ │ runs stay on this one           │
+ │ Speed            4 │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────╯ ╰─────────────────────────────────╯
+ │ Disk             5 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Analytics        6 │ │▌Clean old Rust builds: after how many days               2 days          ✓ recommended                                              │
+ │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │
+ │ Remote CI        · │
+ │ Slop guard       · │
+ │                    │
+ │ Settings           │      ╭ Setup · Clean old Rust builds: after how many days ──────────────────────────────────────────────────────────────────────╮
+ │ In force         8 │      │                                                                                                                          │
+ │▌Global        !1 9 │      │   For incremental builds, the Rust compiler keeps old copies of each crate, and target/ grows by gigabytes. Once a       │
+ │ Project          · │      │   day, fastgate removes the copies no build wrote for this many days. Stored passes and your finished builds are never   │
+ │ Project local    · │      │   touched; a crate whose copy went builds a little longer once.                                                          │
+ │                    │      │                                                                                                                          │
+ │ Help             ? │      │     ○ off                  ⚠ Old copies stay until you remove them, for example with cargo clean, and target/ keeps      │
+ │ Integrations     · │      │                            growing.                                                                                      │
+ │                    │      │                                                                                                                          │
+ │                    │      │     ○ 1 day                Frees the most disk. A crate you come back to after a day builds longer once.                 │
+ │                    │      │                                                                                                                          │
+ │                    │      │   › ● 2 days  recommended  Saves many gigabytes; a weekend away removes nothing.                                         │
+ │                    │      │                                                                                                                          │
+ │                    │      │     ○ 4 days               Keeps copies longer, so going back rebuilds less; target/ stays bigger.                       │
+ │                    │      │                                                                                                                          │
+ │                    │      │     ○ manual               ‹ 2 days › Set by hand, 1 to 30 days.                                                         │
+ │                    │      │                                                                                                                          │
+ │                    │      │                                                                                                                          │
+ │                    │      │   How long an old copy stays, out of the 30 days you can set                                                             │
+ │                    │      │                                                                                                                          │
+ │                    │      │     ██████████████████████████████████████████████████████████████████████████████████████████████████████████████████   │
+ │                    │      │     ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆   │
+ │                    │      │                                                                                                                          │
+ │                    │      │     ▆ stays 2 days    ▆ removed, but for the newest copies                                                               │
+ │                    │      │                                                                                                                          │
+ │                    │      │                                                                                                                          │
+ │                    │      │                                                                                                                          │
+ │                    │      │                                                                                                                          │
+ │                    │      │                                                                                                                          │
+ │ Machine            │      │ ↑↓ select   Enter save   Esc close                                                                                       │
+ │ Processor      72% │      ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ ━━━━━━━━━━╸━━╸──── │
+ │ 18.8/23.1/32       │
+ │                    │
+ │ Memory         65% │
+ │ ━━━━━━━━━━━╸────── │
+ │ 18.6/41.3/64.0 GiB │
+ │                    │
+ │ Writes    212 MB/s │
+ │                    │
+ │ fastgate slot-3    │
+ │ ○ this project     │
+ ╰────────────────────╯
+
+ ↑↓ pick  Enter save  Esc close                                                                                                                  ? help  q quit
 === The project's own, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 

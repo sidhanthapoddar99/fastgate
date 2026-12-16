@@ -171,7 +171,8 @@ fn a_choice_page_shows_one_row_for_each_option_with_its_meaning_and_the_sketch()
     let mut form = form();
     form.step(Move::Next);
     form.step(Move::Next);
-    let shown = shown(&form, 100, 30);
+    // Too short for air between the options, so everything stands close.
+    let shown = shown(&form, 100, 18);
     assert!(shown.contains(" fastgate setup"), "{shown}");
     assert!(shown.contains("Step 3 of 3"), "{shown}");
     assert!(
@@ -188,16 +189,36 @@ fn a_choice_page_shows_one_row_for_each_option_with_its_meaning_and_the_sketch()
     );
     assert!(
         shown.contains(
-            "  On this machine\n    ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆\n    ▆ 12 cores for tests    ▆ 4 kept free"
+            "  On this machine\n    ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆\n    ▆ 12 cores for tests    ▆ 4 kept free"
         ),
         "one lower block, told apart by colour: {shown}"
     );
     assert!(shown.contains("Enter next"), "{shown}");
-    let plain = text(&form, &[], &Theme::plain(Scheme::Violet), 100, 30);
+    let plain = text(&form, &[], &Theme::plain(Scheme::Violet), 100, 18);
     assert!(
-        plain.contains("████████████████████████████████████░░░░░░░░░░░░\n    █ 12 cores for tests    ░ 4 kept free"),
+        plain.contains("███████████████████████████████████████████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░\n    █ 12 cores for tests    ░ 4 kept free"),
         "without colour each part has its own sign: {plain}"
     );
+}
+
+#[test]
+fn a_page_with_room_gives_its_options_air_and_its_bar_two_lines() {
+    let mut form = form();
+    form.step(Move::Go(Page::Choice(2)));
+    let tall = shown(&form, 100, 40);
+    assert!(
+        tall.contains("means this.\n\n    ○ 50%               Picking 50% means this.\n\n"),
+        "{tall}"
+    );
+    let bar = |sign: &str| format!("    {}\n", sign.repeat(94));
+    assert!(
+        tall.contains(&format!("{}{}\n    ▆ 12 cores", bar("█"), bar("▆"))),
+        "{tall}"
+    );
+    // A bar takes what the window leaves, up to its most.
+    let cells = |width: u16| shown(&form, width, 40).matches('█').count();
+    assert!(cells(80) < cells(110) && cells(110) < cells(130));
+    assert_eq!(cells(130), cells(200));
 }
 
 #[test]
@@ -341,15 +362,13 @@ fn a_shared_row_shows_where_its_option_stands_and_leaps_stop_at_its_ends() {
     form.step(Move::More);
     assert_eq!(form.choices[0].picked, 0, "no amount to leap in");
     form.step(Move::Down);
-    let first = format!("1 GiB  ●{}  20 GiB", "─".repeat(31));
-    assert!(shown(&form, 100, 30).contains(&first));
+    assert!(shown(&form, 100, 30).contains("1 GiB  ●───"));
     form.step(Move::More);
     assert_eq!(form.choices[0].picked_label(), "9 GiB");
     for _ in 0..3 {
         form.step(Move::More);
     }
-    let last = format!("1 GiB  {}●  20 GiB", "━".repeat(31));
-    assert!(shown(&form, 100, 30).contains(&last));
+    assert!(shown(&form, 100, 30).contains("━━━●  20 GiB"));
     form.step(Move::Less);
     assert_eq!(form.choices[0].picked_label(), "12 GiB");
 }

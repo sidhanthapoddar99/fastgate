@@ -9,6 +9,7 @@ The live view and setup, rebuilt. No config change: a 0.3.0 config loads as it i
 - Old Rust builds are cleaned by two settings: `retention.old-builds-after-days` (0 turns it off, up to 30, default 2) and `retention.old-builds-keep`, the copies of a crate kept (1 to 32, default 8). The old `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key.
 - The live view (`fastgate tui`) starts in its menu: the arrows go through the pages, Enter goes into a page, whose arrows move its rows, and Esc comes back out. A click opens a page or selects a row, a second click opens it, and the wheel scrolls. Because the view takes the mouse, hold Shift to select text in it.
 - The live view has a Settings section where every setting can be read and changed: what is in force, Global (General, Test, Resources, Storage, Remote, Experimental and one page per language), Project and Project local (boundaries, targets, rules, and the project's config files, each opened read-only), and Integrations. A setting opens in a centred box over a dimmed page.
+- A setting opens in a large box that scales with the window, and its options, bars and sliders scale with it. `fastgate setup` takes the same roomier pages where the window has room.
 - A Details section shows the selected run, with its time even when it failed. Analytics' tabs are chips, and the machine panel reads fastgate, in use and total.
 - A boundary's settings file (`.fastgate/boundaries/<name>/settings`) is written and read as the project's own.
 
