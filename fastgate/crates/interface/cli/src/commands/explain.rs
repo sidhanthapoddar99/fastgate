@@ -75,6 +75,15 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         return Ok(list());
     };
     let found = codes::find(id).ok_or_else(|| unknown(id))?;
+    Ok(Outcome::new()
+        .text(page(found))
+        .field("code", Entry::of(found))
+        .field("skill", codes::SKILL_PAGE))
+}
+
+/// The long form of one code as `explain` prints it. Every page ends by naming the skill's page
+/// for codes, where a fix that needs more than this page is written.
+fn page(found: &Code) -> String {
     let mut text = format!(
         "{}: {}\nexit {} ({})\n\n{}\n",
         found.id,
@@ -86,7 +95,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     if let Some(next) = found.next {
         let _ = write!(text, "\nNext: {next}\n");
     }
-    Ok(Outcome::new().text(text).field("code", Entry::of(found)))
+    let _ = write!(text, "\nMore help: {}.\n", codes::SKILL_PAGE);
+    text
 }
 
 fn class_word(c: &Code) -> String {
@@ -118,4 +128,22 @@ fn unknown(id: &str) -> Diagnostic {
         |c| format!("fastgate explain {c}"),
         "fastgate explain",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page;
+    use fastgate_diag::codes::{self, SKILL_PAGE};
+
+    /// Every page ends by naming where the fix is written at length, so an agent that reads one
+    /// page knows what to load next.
+    #[test]
+    fn every_page_ends_with_the_skill_page() {
+        let last = format!("More help: {SKILL_PAGE}.");
+        for code in codes::all() {
+            let text = page(code);
+            let end = text.trim_end().lines().last().unwrap_or_default();
+            assert_eq!(end, last, "{}", code.id);
+        }
+    }
 }
