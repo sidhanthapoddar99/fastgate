@@ -182,7 +182,7 @@ fn open_root(create: bool) -> io::Result<(PathBuf, OwnedFd)> {
     if !is_tmpfs(&parent)? || !(private || info.st_mode & 0o1000 != 0) {
         return Err(invalid());
     }
-    let name = format!(".fastgate-{}", uid());
+    let name = root_name();
     if create {
         match fs::mkdirat(&parent, name.as_str(), Mode::RWXU) {
             Ok(()) | Err(rustix::io::Errno::EXIST) => {}
@@ -192,6 +192,20 @@ fn open_root(create: bool) -> io::Result<(PathBuf, OwnedFd)> {
     let root = tree::subdir(&parent, OsStr::new(&name))?;
     check_private(&root)?;
     Ok((base.join(name), root))
+}
+
+/// The folder that holds this account's run folders, there or not. A test build names one only
+/// when `FASTGATE_TMPFS_DIR` sets its base, so it never reaches the account's own.
+pub fn tmpfs_folder() -> Option<PathBuf> {
+    let named = std::env::var_os(TMPFS_DIR_ENV);
+    if cfg!(feature = "test-queue") && named.is_none() {
+        return None;
+    }
+    Some(base(named, &USUAL).join(root_name()))
+}
+
+fn root_name() -> String {
+    format!(".fastgate-{}", uid())
 }
 
 fn uid() -> u32 {

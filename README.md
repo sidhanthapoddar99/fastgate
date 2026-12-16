@@ -82,6 +82,8 @@ curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/ins
 
 It picks the file for your system, checks its SHA-256 and puts one program in `~/.local/bin`. On a terminal it then opens `fastgate setup`, where you pick the colour theme and a few settings, each saying how it helps, with the recommended ones already picked; `--yes` skips it. Run it again to update. On Windows, run it in Git Bash. [More ways to install](#other-ways-to-install).
 
+To remove it, run `fastgate uninstall`: it lists what goes, with sizes, and asks first. Each project's own `fastgate.toml` and `.fastgate/` stay.
+
 Then, in your project:
 
 ```sh

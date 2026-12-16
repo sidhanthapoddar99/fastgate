@@ -117,6 +117,11 @@ impl Store {
         Self::existing_at(&queue, kept)
     }
 
+    /// Where this user's live queue is, there or not. Nothing is read in it or created.
+    pub fn location() -> fastgate_diag::Result<PathBuf> {
+        queue_path()
+    }
+
     fn existing_at(queue: &Path, kept: &Path) -> fastgate_diag::Result<Option<Self>> {
         let root = queue.join(GENERATION);
         for dir in [queue, root.as_path()] {

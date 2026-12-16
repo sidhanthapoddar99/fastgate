@@ -227,6 +227,39 @@ fastgate's open issues on GitHub before sending it again.",
     next: Some("fastgate report send --help"),
 };
 
+pub const UNINSTALL_NOT_CONFIRMED: Code = Code {
+    id: "FG1024",
+    exit: ExitClass::Usage,
+    title: "fastgate is uninstalled only after a yes",
+    explain: "`fastgate uninstall` deletes fastgate's home, its queue and its scratch folders, and \
+the program itself, which cannot be taken back, so it asks first on a terminal. With no terminal \
+to ask on, or with `--json`, it removes nothing without `--yes`, which an agent passes after the \
+person has read the list and said yes.",
+    next: Some("fastgate uninstall --dry-run"),
+};
+
+pub const UNINSTALL_RUN_ACTIVE: Code = Code {
+    id: "FG1025",
+    exit: ExitClass::CouldNotRun,
+    title: "a fastgate run is active on this machine",
+    explain: "A run holds or waits for a share of this machine, or the queue holds an entry whose \
+state cannot be read, which may be a run. Removing fastgate now would pull its files from under \
+it, so nothing was removed. Wait for the runs that `fastgate queue` shows to end, or cancel them, \
+then uninstall again.",
+    next: Some("fastgate queue"),
+};
+
+pub const UNINSTALL_INCOMPLETE: Code = Code {
+    id: "FG1026",
+    exit: ExitClass::CouldNotRun,
+    title: "uninstall could not list or remove everything",
+    explain: "A folder fastgate keeps could not be found, read or removed, often for lack of \
+permission or because a folder is a mount. The cause names the path and the system's error. What \
+could be removed is gone; the program stays, so `fastgate uninstall` can run again once the cause \
+is fixed.",
+    next: Some("fastgate uninstall --dry-run"),
+};
+
 pub const ALL: &[&Code] = &[
     &USAGE,
     &UNKNOWN_COMMAND,
@@ -248,6 +281,9 @@ pub const ALL: &[&Code] = &[
     &REPORT_TOO_LONG,
     &REPORT_NOT_CONFIRMED,
     &REPORT_NOT_SENT,
+    &UNINSTALL_NOT_CONFIRMED,
+    &UNINSTALL_RUN_ACTIVE,
+    &UNINSTALL_INCOMPLETE,
     &PANIC,
     &INTERNAL,
 ];

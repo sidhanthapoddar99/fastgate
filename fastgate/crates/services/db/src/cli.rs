@@ -56,6 +56,18 @@ pub fn wrap(
     }
 }
 
+/// The containers the broker started for the home whose database folder is `db_dir`, for a
+/// caller that removes the home. Where the broker cannot run, it started none.
+pub fn home_containers(db_dir: &Path) -> fastgate_diag::Result<Vec<String>> {
+    #[cfg(target_os = "linux")]
+    return crate::status::home_containers(db_dir);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = db_dir;
+        Ok(Vec::new())
+    }
+}
+
 /// Why the broker cannot run on this platform, or `None` where it can.
 pub fn refusal() -> Option<Diagnostic> {
     #[cfg(target_os = "linux")]

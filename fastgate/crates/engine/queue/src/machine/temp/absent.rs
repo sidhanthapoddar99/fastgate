@@ -22,6 +22,11 @@ fn absent() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, ABSENT)
 }
 
+/// No folder holds a run's RAM folders here.
+pub fn tmpfs_folder() -> Option<PathBuf> {
+    None
+}
+
 /// A value no code can make.
 #[derive(Debug)]
 enum Never {}

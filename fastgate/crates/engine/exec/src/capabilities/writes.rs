@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 use std::io;
+use std::path::PathBuf;
 
 /// A system manager drop-in that would turn exact write accounting on, with how it takes effect.
 /// `fastgate doctor --json` prints these fields, so their names are public keys.
@@ -35,6 +36,14 @@ pub fn accounting() -> Accounting {
     return crate::isolation::systemd::scope::io_accounting::accounting();
     #[cfg(not(target_os = "linux"))]
     Accounting::Unavailable(NO_MANAGER)
+}
+
+/// Where this user's drop-in is when a person installed it, or `None` where no manager takes one.
+pub fn installed_drop_in() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    return Some(crate::isolation::systemd::scope::io_accounting::own_path());
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 /// Installs `fix` with the system manager and reloads it, after the caller's yes.

@@ -10,6 +10,9 @@ use std::{
 };
 use tempfile::{Builder, TempDir};
 
+/// The start of every run's scratch folder name.
+const PREFIX: &str = "fastgate-run-";
+
 #[derive(Debug)]
 pub struct Scratch {
     folder: Option<TempDir>,
@@ -25,7 +28,7 @@ impl Scratch {
     ) -> fastgate_diag::Result<Self> {
         let parent = scratch_parent().map_err(cannot)?;
         let folder = Builder::new()
-            .prefix("fastgate-run-")
+            .prefix(PREFIX)
             .tempdir_in(parent)
             .map_err(cannot)?;
         let scratch = Self {
@@ -110,6 +113,35 @@ impl Drop for SharedOutputLock {
 
 fn cannot(why: io::Error) -> Box<Diagnostic> {
     Diagnostic::error(&code::CANNOT_START, format!("private scratch: {why}")).into()
+}
+
+/// This account's run folders in the temporary folder, which a run that did not end cleanly left.
+/// A run's folder goes when the run ends.
+pub fn account_folders() -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(scratch_parent()?)? {
+        let entry = entry?;
+        let named = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with(PREFIX));
+        if named && entry.file_type()?.is_dir() && own(&entry.metadata()?) {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(unix)]
+fn own(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.uid() == rustix::process::geteuid().as_raw()
+}
+
+/// The temporary folder on Windows is the account's own.
+#[cfg(windows)]
+fn own(_: &fs::Metadata) -> bool {
+    true
 }
 
 /// The folder run scratch is made in: the system's temporary folder.

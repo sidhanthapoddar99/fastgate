@@ -93,6 +93,17 @@ pub fn report(db_dir: &Path, queue: Option<&Store>) -> fastgate_diag::Result<Rep
     })
 }
 
+/// The name of every container that carries the label of the home whose database folder is
+/// `db_dir`. A home that never started a server names none, and Docker is not asked.
+pub fn home_containers(db_dir: &Path) -> fastgate_diag::Result<Vec<String>> {
+    if server_folders(db_dir)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    docker::available()?;
+    let found = docker::list(&server::home_tag(db_dir))?;
+    Ok(found.into_iter().map(|c| c.name).collect())
+}
+
 /// The name of each server folder in `db_dir`, in order.
 pub fn server_folders(db_dir: &Path) -> fastgate_diag::Result<Vec<String>> {
     let entries = match std::fs::read_dir(db_dir) {

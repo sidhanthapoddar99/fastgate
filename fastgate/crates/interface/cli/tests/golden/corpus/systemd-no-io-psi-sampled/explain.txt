@@ -88,6 +88,9 @@ Every error code, its exit code and its title:
   FG1021  2  the report is longer than an issue may be
   FG1022  2  a report is sent only after a yes
   FG1023  3  gh could not create the issue
+  FG1024  2  fastgate is uninstalled only after a yes
+  FG1025  3  a fastgate run is active on this machine
+  FG1026  3  uninstall could not list or remove everything
   FG1900  70  fastgate crashed
   FG1999  3  fastgate hit an internal error
   FG2001  2  no fastgate.toml was found

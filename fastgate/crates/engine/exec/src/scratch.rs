@@ -172,6 +172,15 @@ impl Drop for Scratch {
     }
 }
 
+/// This account's scratch folders, there or not: the `fastgate` folder in the runtime folder, and
+/// the capture fallback in the temporary folder. A test build names its fixture's instead.
+pub fn account_folders() -> io::Result<Vec<PathBuf>> {
+    Ok(vec![
+        scratch_runtime()?.join("fastgate"),
+        capture_temp()?.join(tools_folder()),
+    ])
+}
+
 pub(crate) fn record(path: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     let temp = path.join(format!(".{name}.tmp"));
     let boot = BootId::current()?;

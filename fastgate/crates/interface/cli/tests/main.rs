@@ -13,6 +13,7 @@ mod golden;
 mod queue;
 #[cfg(target_os = "linux")]
 mod runners;
+mod uninstall;
 
 #[cfg(not(target_os = "linux"))]
 #[test]

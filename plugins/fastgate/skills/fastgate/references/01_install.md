@@ -51,3 +51,14 @@ have=$(fastgate --version --json | jq -r .version)
 ## The home
 
 fastgate keeps its state in one folder per machine, `~/.fastgate`, readable by its owner only. The installer creates it with `fastgate home init`, which also writes `fastgate.toml` there for this machine's settings, every one of them a comment, and replaces nothing that exists. Without the installer, the first run creates the folder. `FASTGATE_HOME` moves it and must be an absolute path. Use one home on a local disk for all runs, because it holds the stored passes, the timings and the memory peaks that the queue plans with. The queue itself is one per account, so runs with two homes still share it. `fastgate help home-folder` lists what it holds, and `fastgate home status` shows its state.
+
+## Uninstall
+
+Ask the user first, because it removes the program and all that fastgate kept for the account.
+
+```sh
+fastgate uninstall --dry-run     # what goes, with sizes; removes nothing
+fastgate uninstall --yes         # after the user said yes
+```
+
+It removes the home, and `~/.fastgate` too when `FASTGATE_HOME` names another, then the machine queue, the scratch and RAM folders runs use, and last the program. `--keep-cache` keeps each home's `cache` folder, whose passes a later install there reuses. It refuses while a run holds or waits for a share of the machine (FG1025, exit 3). With no terminal it removes nothing without `--yes` (FG1024, exit 2). A project's own `fastgate.toml` and `.fastgate/` stay: delete them in each project that no longer uses fastgate. The list names what else stays, such as another fastgate on `PATH` or a test database container, with how to remove it. Windows cannot remove a running program, so there the list names it to delete afterwards.

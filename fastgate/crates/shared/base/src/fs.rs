@@ -2,13 +2,15 @@
 //! bounded reads; atomic replacement; advisory locks released when their owner is done; a lock on
 //! a record others read; a pinned folder whose entries are named relative to it; the identity of a
 //! file or folder, read without following a link; a folder whose entries are looked at only
-//! beneath it; the clearing of a private folder tree; a folder this process made for itself; a link made the same way on every platform;
+//! beneath it; the clearing of a private folder tree; the removal of a whole tree on every
+//! platform; a folder this process made for itself; a link made the same way on every platform;
 //! and the rules the Windows layer follows.
 
 pub mod atomic;
 pub mod beneath;
 pub mod claimed;
 pub mod dir;
+pub mod erase;
 pub mod file;
 pub mod flock;
 pub mod inspect;

@@ -108,3 +108,7 @@ Both exit 0 when no change needed a check, so name the change set.
 - `fastgate last` exits 0 also when the run it shows had failed, so read its verdict line.
 - It exits 3 when a newer run still runs or was killed. The first line says so, and the report below it is the older one.
 - Bare `fastgate` opens the live view in a terminal. Without a terminal it prints the help and exits 2 (FG1006).
+
+## Removing fastgate
+
+`fastgate uninstall` removes fastgate from the account after the user's yes, and leaves each project's own files. `01_install.md` § Uninstall has its flags and exit codes.

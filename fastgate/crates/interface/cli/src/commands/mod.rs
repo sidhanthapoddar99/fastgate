@@ -35,6 +35,7 @@ pub(crate) mod status;
 pub(crate) mod times;
 pub(crate) mod tui;
 pub(crate) mod typecheck;
+pub(crate) mod uninstall;
 pub(crate) mod why;
 pub(crate) mod wrap_db;
 
@@ -60,6 +61,7 @@ pub(crate) const ALL: &[&Spec] = &[
     &doctor::SPEC,
     &home::SPEC,
     &setup::SPEC,
+    &uninstall::SPEC,
     &cache::SPEC,
     &db::SPEC,
     &wrap_db::SPEC,

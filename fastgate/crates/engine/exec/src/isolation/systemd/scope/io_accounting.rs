@@ -27,8 +27,7 @@ pub fn install(path: &str, content: &str) -> io::Result<ExitStatus> {
 
 /// How the live user manager counts a scope's writes, with the drop-in that would make them exact.
 pub(crate) fn accounting() -> Accounting {
-    let uid = rustix::process::getuid().as_raw();
-    let unit = format!("user@{uid}.service");
+    let unit = own_unit();
     if super::io_available() {
         return Accounting::Exact;
     }
@@ -39,6 +38,22 @@ pub(crate) fn accounting() -> Accounting {
         },
         Err(reason) => Accounting::Fallback { reason, fix: None },
     }
+}
+
+/// This user's systemd manager.
+fn own_unit() -> String {
+    let uid = rustix::process::getuid().as_raw();
+    format!("user@{uid}.service")
+}
+
+/// Where the drop-in for `unit` goes.
+fn path_for(unit: &str) -> String {
+    format!("/etc/systemd/system/{unit}.d/{DROP_IN}")
+}
+
+/// Where the drop-in for this user's manager goes.
+pub(crate) fn own_path() -> std::path::PathBuf {
+    path_for(&own_unit()).into()
 }
 
 pub(crate) fn install_drop_in(fix: &DropIn) -> io::Result<()> {
@@ -105,7 +120,7 @@ fn from_controllers(unit: &str, mut names: BTreeSet<String>) -> Option<DropIn> {
     }
     let names = names.into_iter().collect::<Vec<_>>().join(" ");
     Some(DropIn {
-        path: format!("/etc/systemd/system/{unit}.d/{DROP_IN}"),
+        path: path_for(unit),
         content: format!("[Service]\nDelegate={names}\n"),
         reload: "sudo systemctl daemon-reload",
         takes_effect: "After the next clean start of the user manager.",

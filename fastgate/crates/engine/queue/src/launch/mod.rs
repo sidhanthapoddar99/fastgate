@@ -22,7 +22,7 @@ pub(crate) use crate::machine::temp;
 mod worker;
 mod write_cap;
 pub use ack::HandoffWait;
-pub use temp::{TempUsage, staging_logs};
+pub use temp::{TempUsage, staging_logs, tmpfs_folder};
 
 /// Whether every run that takes a lease of its own gets a `TMPDIR` of its own with it.
 pub const OWN_TMPDIR: bool = temp::AVAILABLE;

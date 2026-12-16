@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate uninstall --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "uninstall": {
+          "type": "object",
+          "required": [
+            "result",
+            "active_runs",
+            "items",
+            "left"
+          ],
+          "properties": {
+            "result": {
+              "enum": [
+                "listed",
+                "declined",
+                "removed",
+                "incomplete"
+              ],
+              "description": "listed: --dry-run, nothing removed. declined: the person said no. removed: every item is gone. incomplete: some items could not be removed; the diagnostics name them."
+            },
+            "active_runs": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Queue entries that are live or cannot be read. Uninstall removes nothing while any is there."
+            },
+            "items": {
+              "type": "array",
+              "description": "What uninstall removes, in order; the program comes last.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "path",
+                  "bytes",
+                  "removed"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "home",
+                      "home-entry",
+                      "queue",
+                      "scratch",
+                      "tmpfs",
+                      "program"
+                    ],
+                    "description": "home-entry: one entry of a home whose cache folder --keep-cache keeps."
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "bytes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "description": "What it takes on disk; null when it could not be counted."
+                  },
+                  "removed": {
+                    "type": "boolean",
+                    "description": "Whether it is gone; false before a removal."
+                  }
+                }
+              }
+            },
+            "left": {
+              "type": "array",
+              "description": "What uninstall does not remove, such as the cache folder --keep-cache keeps, another fastgate on PATH, a test database container or a system file, each with how to remove it.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "what",
+                  "why"
+                ],
+                "properties": {
+                  "what": {
+                    "type": "string",
+                    "description": "A path, or a container's name."
+                  },
+                  "why": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

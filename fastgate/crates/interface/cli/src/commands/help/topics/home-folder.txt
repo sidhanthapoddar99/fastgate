@@ -23,13 +23,15 @@ folder for each checkout and each set of options. The compiled C and C++ files t
 share lie beside them in cmake/compiled. The store starts empty again once it grows past 5 GB, and
 goes after 30 days without a build.
 
-Repairs. fastgate never deletes state and never advises it. `fastgate home status` lists what is
-wrong as warnings and still describes the rest. To keep working while you look into a problem, point
-FASTGATE_HOME at a fresh folder. A lost or broken VERSION is repaired by restoring the two numbers
-the home was written in. An entry of the wrong kind, or a link below the home, is moved aside. A
-home other users can reach is closed with chmod -R go-rwx. A project folder records its project in
-.project-id; two projects that claim one folder need their own general.id.
+Repairs. No repair deletes state, and fastgate never advises it; only an uninstall the person asked
+for removes the home. `fastgate home status` lists what is wrong as warnings and still describes the
+rest. To keep working while you look into a problem, point FASTGATE_HOME at a fresh folder. A lost
+or broken VERSION is repaired by restoring the two numbers the home was written in. An entry of the
+wrong kind, or a link below the home, is moved aside. A home other users can reach is closed with
+chmod -R go-rwx. A project folder records its project in .project-id; two projects that claim one
+folder need their own general.id.
 
 Related:
-  fastgate home init      create what is missing of it
-  fastgate home status    where the home is and what it holds
+  fastgate home init              create what is missing of it
+  fastgate home status            where the home is and what it holds
+  fastgate uninstall --dry-run    what removing fastgate would take from this account
