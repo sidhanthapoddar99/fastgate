@@ -23,7 +23,7 @@ fn load_project(
 fn selected(loaded: &fastgate_workspace::config::Loaded, path: &str) -> Vec<String> {
     let changes = Changes {
         paths: vec![path.to_owned()],
-        outside: Vec::new(),
+        ..Changes::default()
     };
     let plan = select(&loaded.compiled, &changes).expect("selection succeeds");
     plan.run_names().map(str::to_owned).collect()

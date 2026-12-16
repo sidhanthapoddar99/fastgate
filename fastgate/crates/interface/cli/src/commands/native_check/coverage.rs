@@ -3,6 +3,7 @@ use crate::frame::spec::Failure;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_diag::{Diagnostic, codes::lint};
 use fastgate_lint::tools::js;
+use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::{Fate, Rung, trace};
@@ -20,8 +21,11 @@ pub(super) fn required(
 ) -> Result<Vec<String>, Failure> {
     let mut required = Vec::new();
     for path in present.iter().filter(|path| changed.contains(*path)) {
-        // A declared reader still counts when the owner ignores the file.
-        let source = trace(&loaded.compiled, path)?;
+        // A declared reader still counts when the owner ignores the file. A checker owes a report
+        // only for source it is meant to check, and checkers leave vendored, built and generated
+        // trees out by their own defaults, so the whole built-in list applies here even to a file
+        // Git tracks.
+        let source = trace(&loaded.compiled, path, Tracking::Untracked)?;
         if (matches!(source.fate, Fate::Owned { .. }) || !source.readers.is_empty())
             && needs_check(kind, loaded, path)?
         {

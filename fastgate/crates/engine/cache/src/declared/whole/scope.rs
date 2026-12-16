@@ -98,11 +98,12 @@ impl Lane {
             if made(name, path) {
                 continue;
             }
+            let needs = || self.scope.needs(path, files.tracking(name));
             match kind {
                 Some(Kind::Absent) => {}
                 // A file link already counts both its text and the file behind
                 // it. For a folder, the destination needs its own inventory.
-                Some(Kind::Link) if !self.scope.needs(path) => {}
+                Some(Kind::Link) if !needs() => {}
                 Some(Kind::Link) => {
                     if let Some(folder) = files.linked_folder(path)
                         && !self.scope.contains_folder(&folder)
@@ -116,7 +117,7 @@ impl Lane {
                 // A tool's exact stamp already counts this file. Do not also
                 // count it in the lane just because a peer needed its bytes.
                 None if fastgate_base::forbidden(path) => {}
-                None | Some(Kind::File) if !self.scope.needs(path) => {}
+                None | Some(Kind::File) if !needs() => {}
                 None if self.stamped.contains(path) => {}
                 None => return Err(Unkeyable(format!("missing boundary input `{name}`"))),
                 _ => kept.push(path.to_owned()),

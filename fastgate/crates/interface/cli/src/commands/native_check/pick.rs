@@ -105,6 +105,7 @@ fn picks<const N: usize>(
     let changes = Changes {
         paths: changed.paths.clone(),
         outside: changed.outside.clone(),
+        untracked: changed.untracked.clone(),
     };
     let unverified = crate::selection::inputs::unverified_with_tracked(
         loaded,

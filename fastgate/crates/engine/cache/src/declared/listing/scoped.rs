@@ -6,7 +6,7 @@ use crate::Unkeyable;
 use crate::declared::{covered_units, settings};
 use crate::files::Files;
 use crate::globs::GlobScope;
-use fastgate_workspace::boundary::Scope;
+use fastgate_workspace::boundary::{Scope, Tracking};
 use fastgate_workspace::config::project::ProjectFile;
 use fastgate_workspace::select::Pattern;
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,7 +124,8 @@ impl Scopes {
                 .is_some_and(|name| self.targets.values().any(|scope| scope.may_contain(&name)))
     }
 
-    pub(crate) fn needs(&self, path: &Path) -> bool {
+    /// Whether a target's key counts the listed file at `path`, which Git treats as `tracking`.
+    pub(crate) fn needs(&self, path: &Path, tracking: Tracking) -> bool {
         // A lock or toolchain file above the project may configure every target.
         // A sibling's lock only counts for one that uses it.
         let above = path
@@ -147,7 +148,10 @@ impl Scopes {
             name,
             "fastgate.toml" | ".fastgate/reads.toml" | ".cargo/config" | ".cargo/config.toml"
         ) || self.reads.includes(own)
-            || self.targets.values().any(|scope| scope.matches(name))
+            || self
+                .targets
+                .values()
+                .any(|scope| scope.matches(name, tracking))
     }
 }
 

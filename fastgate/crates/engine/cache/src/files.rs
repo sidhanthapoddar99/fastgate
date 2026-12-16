@@ -25,6 +25,7 @@ use crate::declared::Scopes;
 use crate::input::{InputKind, InputStamp};
 use crate::key::feed;
 use fastgate_base::path::canonical;
+use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::git::Repo;
 use git::Tree;
 use list::list;
@@ -348,6 +349,17 @@ impl Files {
     /// Whether Git listed this path only as a candidate to add.
     pub(crate) fn is_untracked(&self, name: &str) -> bool {
         self.trees[0].untracked.contains(name)
+    }
+
+    /// The paths Git listed only as candidates to add, relative to the checkout.
+    pub(crate) fn untracked(&self) -> &BTreeSet<String> {
+        &self.trees[0].untracked
+    }
+
+    /// What Git says of a listed path. Only the checkout's own candidates to add are kept, so a
+    /// file that a submodule's Git would add counts as tracked.
+    pub(crate) fn tracking(&self, name: &str) -> Tracking {
+        Tracking::of(self.is_untracked(name))
     }
 
     /// A shared scoped look leaves unneeded regular files without a digest.

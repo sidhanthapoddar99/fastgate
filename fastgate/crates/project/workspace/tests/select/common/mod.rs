@@ -170,7 +170,7 @@ impl M {
 pub(super) fn changes(paths: &[&str]) -> Changes {
     Changes {
         paths: paths.iter().map(|s| s.to_string()).collect(),
-        outside: Vec::new(),
+        ..Changes::default()
     }
 }
 

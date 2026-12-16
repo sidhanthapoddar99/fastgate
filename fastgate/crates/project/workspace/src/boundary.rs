@@ -6,13 +6,14 @@
 //!
 //! Use [Owners] for raw membership and [Scope] for the files that affect a target. Each boundary
 //! in a target's dependency graph applies its own [Filter]. Project and boundary ignores add
-//! to the built-in list. An include from either level wins inside that boundary's paths.
+//! to the built-in list, which leaves a file Git tracks out only when it is a doc. An include
+//! from either level wins inside that boundary's paths.
 //! A file in overlapping boundaries counts if any applicable boundary keeps it.
 
 mod filter;
 mod ignored;
 pub use filter::{Filter, Scope};
-pub use ignored::{default_ignored, is_code, is_doc};
+pub use ignored::{Tracking, default_ignored, default_ignored_as, is_code, is_doc};
 
 use crate::config::project::{BoundaryDef, ProjectFile};
 use crate::select::matcher::project_glob;

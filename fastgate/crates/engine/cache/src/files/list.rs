@@ -49,7 +49,7 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
         prefix: String::new(),
         repo: repo.clone(),
         folders: Vec::new(),
-        untracked: BTreeSet::new(),
+        untracked: Default::default(),
     }];
     while let Some(mut tree) = next.pop() {
         list.heads.push(tree.head());
@@ -71,7 +71,7 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
                             prefix: prefix + "/",
                             repo,
                             folders: Vec::new(),
-                            untracked: BTreeSet::new(),
+                            untracked: Default::default(),
                         }),
                         Err(Stop::Refused(why)) => list.refuse(prefix, why),
                         Err(Stop::Late) => return Err(Stop::Late),

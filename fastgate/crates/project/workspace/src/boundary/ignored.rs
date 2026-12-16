@@ -1,7 +1,38 @@
 //! The common ignore list for boundary selection, cache walks and warnings.
 
-/// A declaration can force any of these paths back into its boundary. Keep source folders
-/// that share a name with a build tool's output, such as Rust's `src/bin`.
+/// What Git says of a path, which decides how much of the built-in list applies to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tracking {
+    /// Git tracks the path. A caller that cannot tell says this too, so the file counts: a rerun
+    /// it did not need costs time, and a file left out could keep a wrong pass.
+    Tracked,
+    /// Git would add the path, or ignores it.
+    Untracked,
+}
+
+impl Tracking {
+    /// What a listing that keeps Git's untracked names says of a path: whether it is one of them.
+    pub fn of(untracked: bool) -> Self {
+        match untracked {
+            true => Self::Untracked,
+            false => Self::Tracked,
+        }
+    }
+}
+
+/// Whether the built-in list leaves `path` out of a boundary. Git tracking is the project's own
+/// statement that a file is source, so a tracked file is left out only when it is a doc; a file
+/// Git does not track is left out by every name of the list.
+pub fn default_ignored_as(path: &str, tracking: Tracking) -> bool {
+    match tracking {
+        Tracking::Tracked => is_doc(path),
+        Tracking::Untracked => default_ignored(path),
+    }
+}
+
+/// The whole list, as it applies to a file Git does not track. A declaration can force any of
+/// these paths back into its boundary. Keep source folders that share a name with a build tool's
+/// output, such as Rust's `src/bin`.
 pub fn default_ignored(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default();
     ignored_tree(path)
