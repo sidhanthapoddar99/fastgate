@@ -96,6 +96,25 @@ fn a_table_adds_its_own_and_shared_reads_to_the_lane() {
     sample.write("unused.ts", "export const unused = false;");
     reruns_for(&sample, "files");
     state(&sample, "reused");
+    // A file that Git does not track yet counts as one of the lane's files, because the look lists
+    // untracked files beside the tracked ones. A new test file also adds what it imports, but the
+    // lane's files alone already run the target again, and its failure fails the run.
+    sample.write("new.ts", "export const fresh = 1;");
+    reruns_for(&sample, "files");
+    state(&sample, "reused");
+    let failing =
+        "import { expect, test } from 'bun:test';\ntest('new', () => expect(1).toBe(2));\n";
+    sample.write("new.test.ts", failing);
+    let (exit, .., doc) = run(&sample, &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["cases"]["failed"], 1, "{doc}");
+    let changed = doc["targets"][0]["cache"]["changed"].as_array();
+    assert!(
+        changed.is_some_and(|all| all.iter().any(|kind| kind == "files")),
+        "{doc}"
+    );
+    std::fs::remove_file(sample.dir.path().join("new.test.ts")).expect("remove the new test");
+    state(&sample, "reused");
     for (path, what) in [
         ("data/extra.txt", "tools"),
         ("shared.txt", "tools"),
