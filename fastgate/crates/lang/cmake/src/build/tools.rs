@@ -166,8 +166,13 @@ impl Builder<'_> {
         sharing::compiler_identity(store, compiler, &parts, search).ok()
     }
 
-    /// What `argv` printed. It must succeed.
+    /// What `argv` printed on stdout, one line each. It must succeed. A question that a plain child
+    /// cannot answer is asked under the target's guard, whose error keeps what the program said.
     pub(super) fn ask(&self, argv: &[String]) -> Result<String, Stop> {
+        let launcher = self.ctx.launcher;
+        if let Some(printed) = launcher.ask_plainly(argv, self.ctx.run.timeout) {
+            return Ok(printed.lines().map(|line| format!("{line}\n")).collect());
+        }
         let mut said = String::new();
         self.lines(argv, &mut |line| {
             said.push_str(line);

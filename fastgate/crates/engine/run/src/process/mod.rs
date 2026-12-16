@@ -3,6 +3,7 @@
 //! A child that runs past its cap has its whole process tree killed, and a tree that outlives its
 //! child is killed after a grace and reported, never taken as finished.
 
+mod ask;
 pub mod busy;
 mod charges;
 mod file_launch;
