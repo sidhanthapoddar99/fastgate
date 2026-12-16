@@ -38,7 +38,7 @@ fn a_guide_named_from_the_package_s_folder_counts_by_content() {
 }
 
 #[test]
-fn a_computed_guide_path_warns_and_stores_a_pass() {
+fn a_computed_guide_path_warns_and_observation_vetoes_the_pass() {
     let tops = [
         "#![cfg_attr(doctest, doc = include_str!(concat!(\"../../../docs/\", env!(\"CARGO_PKG_NAME\"), \".md\")))]",
         "#[cfg(doctest)]\nmacro_rules! guided { ($name:literal) => {\n    \
@@ -56,7 +56,7 @@ fn a_computed_guide_path_warns_and_stores_a_pass() {
 }
 
 #[test]
-fn a_file_macro_passed_as_an_argument_warns_and_stores_a_pass() {
+fn a_file_macro_passed_as_an_argument_warns_and_the_real_read_vetoes() {
     // The call shows the tracked decoy, and rustdoc reads the ignored guide the body names.
     let sample = doctested(|dir| {
         std::fs::remove_file(dir.join(".fastgate/reads.toml")).unwrap();
@@ -127,9 +127,8 @@ pub(super) fn scan_warnings(report: &Value) -> Vec<&Value> {
 
 /// The first run warns exactly once. A cache hit in the same checkout warns no more.
 #[track_caller]
-pub(super) fn warned(sample: &Sample, file: &str) -> String {
-    let first = ran(sample);
-    let warnings = scan_warnings(&first);
+fn warning(first: &Value, file: &str) -> String {
+    let warnings = scan_warnings(first);
     assert_eq!(warnings.len(), 1, "{first}");
     assert_eq!(warnings[0]["severity"], "warning", "{first}");
     let cause = warnings[0]["cause"].as_str().expect("warning cause");
@@ -140,28 +139,45 @@ pub(super) fn warned(sample: &Sample, file: &str) -> String {
         path.ends_with(file) && line.parse::<usize>().is_ok_and(|n| n > 0)
     });
     assert!(located, "{cause}");
+    cause.to_owned()
+}
+
+fn warned(sample: &Sample, file: &str) -> String {
+    let cause = warning(&ran(sample), file);
     let (exit, report, counts) = run(sample);
     assert_eq!((exit, counts), (0, [0, 0]), "{report}");
     assert_reused(&report, &["rust"]);
     assert!(scan_warnings(&report).is_empty(), "{report}");
-    cause.to_owned()
+    cause
 }
 
-/// A computed path can hide a Git-ignored file from the key. The fresh run must expose
-/// the failure. An ordinary edit must also cause a fresh run, even with a reads table.
+/// The scanner is advisory. An actual observed open of an omitted file vetoes
+/// both attempts, even after the once-per-checkout scan warning has been shown.
+#[track_caller]
+pub(super) fn observed(sample: &Sample, path: &str, expect_warning: bool) {
+    for attempt in 0..2 {
+        let report = ran(sample);
+        if attempt == 0 && expect_warning {
+            warning(&report, "crates/a/src/lib.rs");
+        } else if attempt == 1 {
+            assert!(scan_warnings(&report).is_empty(), "{report}");
+        }
+        assert!(
+            report["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["code"] == "FG2048"
+                    && item["cause"].as_str().unwrap().contains(path)),
+            "{report}"
+        );
+    }
+}
+
 #[track_caller]
 pub(super) fn uncertain_guide(sample: &Sample, path: &str, expect_warning: bool) {
-    if expect_warning {
-        warned(sample, "crates/a/src/lib.rs");
-    } else {
-        ran(sample);
-        kept(sample);
-    }
+    observed(sample, path, expect_warning);
     sample.write(path, BROKEN_GUIDE.1);
-    let (exit, report) = super::super::run_targets(sample, &["--no-cache"], &["rust"], &[]);
-    assert_eq!(exit, 1, "{report}");
-    assert!(super::super::said(&report).contains(FALSE), "{report}");
-    sample.write("docs/notes.md", "ordinary tracked edit\n");
     super::fails_with(sample, FALSE);
 }
 
@@ -174,7 +190,9 @@ fn explicitly_including_a_computed_ignored_guide_invalidates_the_saved_pass() {
         let top = r#"#![cfg_attr(doctest, doc = include_str!(concat!("../../../docs/", env!("CARGO_PKG_NAME"), ".md")))]"#;
         package(dir, "a", top, "");
     });
-    fails_once_changed(&sample, ("docs/a.md", BROKEN_GUIDE.1), FALSE);
+    warned(&sample, "crates/a/src/lib.rs");
+    sample.write("docs/a.md", BROKEN_GUIDE.1);
+    super::fails_with(&sample, FALSE);
 }
 
 #[test]
@@ -193,6 +211,8 @@ fn indented_python_in_included_text_warns_once_and_reuses() {
     let cause = warned(&sample, "docs/sample.py");
     assert!(cause.contains("docs/sample.py:3`"), "{cause}");
     sample.write("docs/notes.md", "another tracked edit\n");
+    kept(&sample);
+    sample.write("data/input.txt", "ok\n\n");
     let next = ran(&sample);
     assert!(scan_warnings(&next).is_empty(), "{next}");
     kept(&sample);

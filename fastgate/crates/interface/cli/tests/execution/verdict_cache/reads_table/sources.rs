@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 mod paths;
-use paths::{scan_warnings, uncertain_guide, warned};
+use paths::{observed, scan_warnings, uncertain_guide};
 
 fn write(dir: &Path, path: &str, text: &str) {
     let path = dir.join(path);
@@ -191,7 +191,7 @@ fn a_renamed_file_macro_in_a_doctest_warns_and_still_counts_tracked_edits() {
         "/// ```\n/// use std::include_str as fixture;\n/// assert_eq!(fixture!({read}).trim(), \"ok\");\n/// ```\npub fn shared() {{}}"
     );
     let sample = doctested(|dir| package(dir, "a", &block, ""));
-    warned(&sample, "crates/a/src/lib.rs");
+    observed(&sample, EXAMPLE.0, true);
     sample.write(EXAMPLE.0, EXAMPLE.1);
     fails_with(&sample, "left: \"bad\"");
 }
@@ -230,7 +230,7 @@ const BROKEN_GUIDE: (&str, &str) = ("docs/guide.md", "```\nassert!(false);\n```\
 const FALSE: &str = "assertion failed: false";
 
 #[test]
-fn a_source_included_under_another_name_reuses_until_the_input_changes() {
+fn a_source_included_under_another_name_is_observed() {
     // Only rustdoc builds the crate with `doctest` set, and it records no file it reads.
     let sample = doctested(|dir| {
         write(dir, "docs/items.rs", "pub fn from_docs() {}\n");
@@ -239,7 +239,7 @@ fn a_source_included_under_another_name_reuses_until_the_input_changes() {
         package(dir, "a", top, "");
     });
     let broken = ("docs/items.rs", "compile_error!(\"changed\");\n");
-    warned(&sample, "crates/a/src/lib.rs");
+    observed(&sample, broken.0, true);
     sample.write(broken.0, broken.1);
     fails_with(&sample, "error: changed");
 }
@@ -278,7 +278,7 @@ fn a_guide_that_git_ignores_counts_by_content_where_the_table_narrows_nothing() 
 }
 
 #[test]
-fn a_doctested_module_in_a_folder_marked_as_a_build_can_reuse_its_pass() {
+fn a_doctested_module_in_a_folder_marked_as_a_build_has_its_read_observed() {
     // The module names an ignored guide from a folder Cargo marks as a build.
     let sample = doctested(|dir| {
         append(dir, ".gitignore", "/docs/guide.md\n");
@@ -293,7 +293,7 @@ fn a_doctested_module_in_a_folder_marked_as_a_build_can_reuse_its_pass() {
 }
 
 #[test]
-fn a_doctested_module_outside_the_source_folder_can_reuse_its_pass() {
+fn a_doctested_module_outside_the_source_folder_has_its_read_observed() {
     let sample = doctested(|dir| {
         append(dir, ".gitignore", "/docs/guide.md\n");
         write(dir, "docs/guide.md", GUIDE);
@@ -405,9 +405,15 @@ fn a_doctest_outside_its_package_reuses_until_the_input_changes() {
     fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
 }
 
+fn observed_example(sample: &Sample) {
+    observed(sample, EXAMPLE.0, false);
+    sample.write(EXAMPLE.0, EXAMPLE.1);
+    fails_with(sample, "left: \"bad\"");
+}
+
 #[cfg(unix)]
 #[test]
-fn a_linked_source_file_reuses_until_the_input_changes() {
+fn a_linked_source_file_has_its_read_observed() {
     let sample = doctested(|dir| {
         package(dir, "a", "pub mod extra;", "");
         // rustdoc names the file by the link, so the path climbs from the link's folder.
@@ -418,11 +424,11 @@ fn a_linked_source_file_reuses_until_the_input_changes() {
         );
         link(dir, "crates/a/src/extra.rs", "../../../shared/extra.rs");
     });
-    fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
+    observed_example(&sample);
 }
 
 #[test]
-fn a_module_whose_path_is_not_a_rust_file_reuses_until_the_input_changes() {
+fn a_module_whose_path_is_not_a_rust_file_has_its_read_observed() {
     let sample = doctested(|dir| {
         package(dir, "a", "#[path = \"extra.inc\"]\npub mod extra;", "");
         write(
@@ -431,16 +437,16 @@ fn a_module_whose_path_is_not_a_rust_file_reuses_until_the_input_changes() {
             &doctest("../../../docs/example.txt"),
         );
     });
-    fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
+    observed_example(&sample);
 }
 
 #[test]
-fn an_included_source_outside_the_sources_reuses_until_the_input_changes() {
+fn an_included_source_outside_the_sources_has_its_read_observed() {
     let sample = doctested(|dir| {
         package(dir, "a", "include!(\"../../../shared/generated.rs\");", "");
         write(dir, "shared/generated.rs", &doctest("../docs/example.txt"));
     });
-    fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
+    observed_example(&sample);
 }
 
 #[test]
