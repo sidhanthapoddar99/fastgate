@@ -1,8 +1,8 @@
 //! What one look at one path finds.
 
 use super::Stop;
-use super::list::excluded;
 use super::stamp::{Stamp, Time, refused, sealed, unreadable};
+use crate::outputs::excluded;
 use fastgate_base::forbidden;
 use fastgate_base::fs::{file, regular};
 use sha2::{Digest, Sha256};

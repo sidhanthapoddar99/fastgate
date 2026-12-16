@@ -23,9 +23,10 @@ pub fn files() -> &'static [FileId] {
     FILES.get().map_or(&[], Vec::as_slice)
 }
 
-/// Whether the entry at `path` is one of them. One whose identity cannot be read is not.
-pub fn is_at(path: &Path) -> bool {
-    !files().is_empty() && id_at(path).is_ok_and(|id| files().contains(&id))
+/// Whether the entry at `path`, below `root`, is one of the [`files`]. One whose identity cannot be
+/// read is not.
+pub fn is_at(root: &Path, path: &str) -> bool {
+    !files().is_empty() && id_at(&root.join(path)).is_ok_and(|id| files().contains(&id))
 }
 
 /// The regular files that this process's own standard output and standard error lead to and that

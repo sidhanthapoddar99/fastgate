@@ -19,6 +19,7 @@ pub struct Rust<'a> {
     /// of the targets that wait for them.
     funding: Option<jobs::Funding>,
     databases: Option<&'a dyn Databases>,
+    builds: crate::builds::notes::Builds<'a>,
 }
 
 impl<'a> Rust<'a> {
@@ -31,12 +32,20 @@ impl<'a> Rust<'a> {
         Self {
             funding,
             databases: None,
+            builds: crate::builds::notes::Builds::none(),
         }
     }
 
     /// The same language with the project's test databases, which `databases` serves.
     pub const fn with_databases(mut self, databases: &'a dyn Databases) -> Self {
         self.databases = Some(databases);
+        self
+    }
+
+    /// The same language with its notes of each build folder kept in the home folder that `share`
+    /// gives.
+    pub fn with_notes(mut self, share: crate::builds::notes::Share<'a>) -> Self {
+        self.builds = crate::builds::notes::Builds::new(share);
         self
     }
 }
@@ -54,7 +63,8 @@ impl Language for Rust<'_> {
             runner::RustRunner::new(settings)
                 .scheduled(schedule)
                 .funded(self.funding.clone())
-                .served(self.databases),
+                .served(self.databases)
+                .noted(&self.builds),
         ))
     }
 

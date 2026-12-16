@@ -1,0 +1,85 @@
+//! A target that may read any file Git lists in its reach counts each one, through a look
+//! extended to that reach in the same moment.
+
+use super::*;
+
+/// The key's parts of target `t` that reaches all it owns, taken through the extended look.
+fn reaching(root: &Path) -> Result<[(&'static str, [u8; 32]); 3], Unkeyable> {
+    let project = project(root);
+    let mut request = request_for_project(&project, &project.root, &[]);
+    request.over = Over::Whole(Sees::Everything);
+    request.around.reach_all = true;
+    let at = boundary_look(&request)?;
+    let wide = at.reaching_all(request.project, "t", deadline())?;
+    let wide = wide.expect("the boundary's look leaves docs out");
+    // The look of a moment is extended once, whoever asks.
+    let again = at.reaching_all(request.project, "t", deadline())?;
+    assert!(Arc::ptr_eq(&wide, &again.expect("the same look")));
+    assert!(
+        wide.reaching_all(request.project, "t", deadline())?
+            .is_none()
+    );
+    let mut inputs = collect_shared_verdict(&request, &Derived::default(), &wide, deadline())?;
+    inputs.scope_to_boundary(&request, "t", &wide.outputs(&request)?)?;
+    assert!(inputs.whole().unwrap().counts_whole_reach());
+    Ok(inputs.whole().unwrap().parts())
+}
+
+#[test]
+fn every_listed_file_in_the_reach_counts_and_none_outside_it() {
+    let repo = fixture();
+    let root = repo.path();
+    let first = reaching(root).unwrap();
+    for path in ["README.md", "server/api.go"] {
+        fs::write(root.join(path), "other").unwrap();
+        assert_eq!(reaching(root).unwrap(), first, "{path}");
+    }
+    // The boundary's default filter leaves these out of a target that names what it reads.
+    for path in ["front/README.md", "front/docs/guide.txt", "front/main.rs"] {
+        fs::write(root.join(path), "other").unwrap();
+        assert_ne!(reaching(root).unwrap(), first, "{path}");
+        fs::write(root.join(path), path).unwrap();
+    }
+}
+
+#[test]
+fn a_look_that_was_not_extended_keeps_no_key() {
+    let repo = fixture();
+    let project = project(repo.path());
+    let mut request = request_for_project(&project, &project.root, &[]);
+    request.over = Over::Whole(Sees::Everything);
+    request.around.reach_all = true;
+    let at = boundary_look(&request).unwrap();
+    let mut inputs =
+        collect_shared_verdict(&request, &Derived::default(), &at, deadline()).unwrap();
+    let why = inputs
+        .scope_to_boundary(&request, "t", &at.outputs(&request).unwrap())
+        .expect_err("the look lacks the docs' bytes");
+    assert!(why.0.contains("missing boundary input"), "{}", why.0);
+}
+
+/// The extended look starts from the look its moment already has, so it asks Git nothing and reads
+/// no index, in its first moment and in the moment after. The moment after names a doc that moved,
+/// which the boundary's own look does not see.
+#[test]
+fn the_extended_look_asks_git_nothing_and_names_what_moved() {
+    let repo = fixture();
+    let root = repo.path();
+    let project = project(root);
+    let mut request = request_for_project(&project, &project.root, &[]);
+    request.over = Over::Whole(Sees::Everything);
+    request.around.reach_all = true;
+    let at = boundary_look(&request).unwrap();
+    let asked = crate::files::tests::asked();
+    let wide = at.reaching_all(request.project, "t", deadline()).unwrap();
+    assert!(wide.expect("an extended look").moved().is_empty());
+    assert_eq!(crate::files::tests::asked(), asked, "the first moment");
+    fs::write(root.join("front/README.md"), "edited").unwrap();
+    let next = at.next(deadline()).unwrap();
+    let asked = crate::files::tests::asked();
+    let wide = next.reaching_all(request.project, "t", deadline()).unwrap();
+    assert_eq!(crate::files::tests::asked(), asked, "the moment after");
+    let doc = PathBuf::from("front/README.md");
+    assert!(!next.moved().contains(&doc));
+    assert_eq!(*wide.expect("an extended look").moved().as_slice(), [doc]);
+}

@@ -268,7 +268,7 @@ fn a_failed_build_leaves_the_doctests_of_another_target_alone() {
     add(
         &sample,
         "fastgate.toml",
-        "packages = ['a']\n[target.good]\nrunner = 'rust'\nbudget = '20s'\npackages = ['b']\n",
+        "packages = ['a']\n[target.good]\nboundary = 'fixture'\nrunner = 'rust'\nbudget = '20s'\npackages = ['b']\n",
     );
     let args = ["run", "--json", "--no-fail-fast"];
     let (exit, json, log) = run_with(&sample, &args, &[]);

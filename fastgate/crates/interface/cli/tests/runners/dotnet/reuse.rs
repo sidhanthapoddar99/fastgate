@@ -49,6 +49,8 @@ fn a_build_folder_that_holds_a_tracked_file_keeps_the_pass_too() {
     let project = passing();
     let dir = project.sample.dir.path();
     project.sample.write("A/bin/tool.txt", "one");
+    project.configure("[cache]", "include = ['A/bin/tool.txt']\n[cache]");
+    git(dir, &["add", "fastgate.toml"]);
     git(dir, &["add", "-f", "A/bin/tool.txt"]);
     git(dir, &["commit", "-qm", "a tool"]);
     assert!(!reused(&project, dir));
@@ -57,6 +59,71 @@ fn a_build_folder_that_holds_a_tracked_file_keeps_the_pass_too() {
     assert!(reused(&project, dir), "what the build made does not count");
     project.sample.write("A/bin/tool.txt", "two");
     assert!(!reused(&project, dir), "the tracked file does");
+}
+
+/// A .NET build's folders are outputs only where Git ignores them: a file Git tracks or would add
+/// in a folder so named is an input like any other. The folders lie where a boundary keeps them,
+/// because a boundary leaves out `bin` outside `src` and every `obj` by itself.
+#[test]
+fn a_build_folders_name_takes_out_only_what_git_ignores() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    project.sample.write("src/bin/run.sh", "one");
+    project.sample.write(
+        ".gitignore",
+        "bin\nobj\n!/src/App/Obj/\n.git-fixture-home/\n/logs/\n",
+    );
+    git(dir, &["add", ".gitignore"]);
+    git(dir, &["add", "-f", "src/bin/run.sh"]);
+    git(
+        dir,
+        &["commit", "-qm", "a tracked tool in a folder named bin"],
+    );
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+    project.sample.write("src/App/bin/Debug/x.dll", "built");
+    assert!(
+        reused(&project, dir),
+        "an ignored file in bin counts for nothing"
+    );
+    project.sample.write("src/bin/run.sh", "two");
+    assert!(!reused(&project, dir), "a tracked file in bin is an input");
+    assert!(reused(&project, dir));
+    project
+        .sample
+        .write("src/App/Obj/new.txt", "a file Git would add");
+    assert!(
+        !reused(&project, dir),
+        "an untracked file in Obj that Git does not ignore"
+    );
+}
+
+/// Git tracking says a file is source, so a tracked file in a folder named `bin` outside `src`, or
+/// named `obj`, is an input like any other, while what Git ignores there still counts for nothing.
+#[test]
+fn a_tracked_file_in_a_build_folders_name_is_an_input() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    for file in ["tools/bin/run.sh", "A/obj/keep.props"] {
+        project.sample.write(file, "one");
+        git(dir, &["add", "-f", file]);
+    }
+    git(
+        dir,
+        &["commit", "-qm", "tracked files in build folders' names"],
+    );
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+    project.sample.write("tools/bin/Debug/x.dll", "built");
+    assert!(
+        reused(&project, dir),
+        "an ignored file in bin counts for nothing"
+    );
+    for file in ["tools/bin/run.sh", "A/obj/keep.props"] {
+        project.sample.write(file, "two");
+        assert!(!reused(&project, dir), "{file} is an input");
+        assert!(reused(&project, dir));
+    }
 }
 
 #[test]
@@ -110,6 +177,7 @@ fn the_files_a_target_adds_after_the_sdk_hold_its_pass() {
     let theirs = beside.path().join("their.targets");
     let named = format!("env = {{ {AFTER_SDK} = '{}', ", theirs.display());
     project.configure("env = { ", &named);
+    commit(dir, "the target names its additional SDK input");
     assert!(!reused(&project, dir));
     assert!(reused(&project, dir));
     std::fs::write(&theirs, "<Project/>").expect("a file");

@@ -139,6 +139,9 @@ pub struct Target {
     pub reaches: Vec<Name>,
     /// Paths that select this target directly, whatever their owner, even when a rule ignores them.
     pub reads: Vec<Pattern>,
+    /// Exact files the target writes again during its run. Each is an input that selects it, as
+    /// one of its `reads` does.
+    pub rewrites: Vec<Pattern>,
     /// Targets that run this one's work too. When one of them is selected, this one is not run,
     /// and the plan keeps it as covered, with its own reasons.
     pub covered_by: Vec<Name>,
@@ -149,4 +152,11 @@ pub struct Target {
     pub description: Option<String>,
     /// Where the target's table was written.
     pub source: Location,
+}
+
+impl Target {
+    /// What the target reads beside its boundary: its `reads` globs, then its `rewrites` files.
+    pub fn inputs(&self) -> impl Iterator<Item = &Pattern> {
+        self.reads.iter().chain(&self.rewrites)
+    }
 }

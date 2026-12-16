@@ -69,6 +69,8 @@ impl Language for Cmake<'_> {
     ) -> Option<Result<PassInputs, String>> {
         let project = project::Project::of(run.kind.suite()?)?;
         let cwd = project::start(run, root);
-        Some(inputs::of(&project, root, cwd, env, ask))
+        // A folder that could not be made names no output, so nothing more is left out.
+        let builds = (self.builds)().ok();
+        Some(inputs::of(&project, (root, cwd), env, ask, builds))
     }
 }

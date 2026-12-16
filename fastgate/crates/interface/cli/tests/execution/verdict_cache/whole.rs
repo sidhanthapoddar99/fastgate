@@ -283,15 +283,25 @@ fn installed_packages_count_for_commands_and_unread_build_outputs_are_ignored() 
 
 /// fastgate learns nothing about outputs: a test that writes an ignored file on each run stores no
 /// pass, because another program could have changed the file in the same moment. The report names
-/// the file and the line that leaves it out. One that each run writes the same counts from the
-/// second run on.
+/// the file and the line that leaves it out. One that each run writes the same looks like one that
+/// another program changed and put back, so no run of it stores a pass either.
 #[test]
 fn a_run_that_writes_an_ignored_report_stores_no_pass_until_the_config_leaves_it_out() {
     let project = Project::command(COMMAND);
     project.write(".gitignore", "/target\n/report.xml\n");
     project.write("note", &format!("{NOTE}echo same > report.xml\n"));
     project.fresh("the report is new");
-    project.fresh_once("the second run wrote the same");
+    for text in ["the second run wrote the same", "and the third"] {
+        let report = project.fresh(text);
+        assert!(
+            why(&report).contains("holds what it held before"),
+            "{report}"
+        );
+        assert!(
+            why(&report).contains("add `report.xml` to `[cache] exclude`"),
+            "{report}"
+        );
+    }
     project.write("note", &format!("{NOTE}wc -l < 'GIT/ran' > report.xml\n"));
     for text in ["another script", "another report"] {
         let report = project.fresh(text);

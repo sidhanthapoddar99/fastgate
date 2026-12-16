@@ -48,6 +48,9 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 check_fields::<CacheSection>(node, name, &sink);
                 session_environment(node, &mut faults);
             }
+            "retention" => {
+                check_fields::<crate::config::keys::project::ProjectRetention>(node, name, &sink)
+            }
             "log" => check_fields::<crate::config::keys::project::LogSection>(node, name, &sink),
             "beta" => check_fields::<BetaSection>(node, name, &sink),
             "external" => each_entry::<ExternalDef>(node, name, &sink),

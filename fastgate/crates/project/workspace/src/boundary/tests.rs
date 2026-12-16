@@ -1,3 +1,4 @@
+use super::Tracking::{Tracked, Untracked};
 use crate::config::{Find, LoadOptions, Loaded, load};
 use std::time::Duration;
 
@@ -144,15 +145,15 @@ fn overlapping_paths_keep_every_boundary_and_each_uses_its_own_filters() {
     assert_eq!(owners.owners("ui/lib/x.ts"), ["second", "ui"]);
     let front = super::Scope::new(file, "web").unwrap();
     let other = super::Scope::new(file, "second-tests").unwrap();
-    assert!(front.matches("ui/tmp/file.ts"));
-    assert!(!other.matches("ui/tmp/file.ts"));
+    assert!(front.matches("ui/tmp/file.ts", Tracked));
+    assert!(!other.matches("ui/tmp/file.ts", Tracked));
     assert!(!other.may_contain("ui/tmp"));
     assert!(!other.may_contain("ui/tmp/sub"));
-    assert!(!front.matches("ui/special.tmp"));
-    assert!(other.matches("ui/special.tmp"));
-    assert!(front.matches("ui/docs/required.md"));
-    assert!(other.matches("ui/docs/required.md"));
-    assert!(!other.matches("ui/docs/other.md"));
+    assert!(!front.matches("ui/special.tmp", Tracked));
+    assert!(other.matches("ui/special.tmp", Tracked));
+    assert!(front.matches("ui/docs/required.md", Tracked));
+    assert!(other.matches("ui/docs/required.md", Tracked));
+    assert!(!other.matches("ui/docs/other.md", Tracked));
 }
 
 #[test]
@@ -167,8 +168,63 @@ fn overlapping_boundaries_visit_only_folders_that_can_supply_inputs() {
     assert!(!front.may_include("ui/dist"));
     assert!(other.may_contain("ui/dist"));
     assert!(!front.may_contain("ui/dist"));
-    assert!(!other.matches("lib/x.ts"));
-    assert!(front.matches("lib/x.ts"));
+    assert!(!other.matches("lib/x.ts", Tracked));
+    assert!(front.matches("lib/x.ts", Tracked));
+}
+
+/// The reach is what a boundary in scope could own, its own and those it uses, whatever their
+/// filters leave out. A glob with no wildcard reaches only itself.
+#[test]
+fn a_targets_reach_is_its_boundaries_paths_and_what_they_use() {
+    let file = &overlapping().project;
+    let front = super::Scope::new(file, "web").unwrap();
+    let other = super::Scope::new(file, "second-tests").unwrap();
+    for path in [
+        "apps/web/dist",
+        "apps/admin/x.log",
+        "ui/node_modules",
+        "lib/.cache/x",
+    ] {
+        assert!(front.reaches(path), "{path}");
+    }
+    for path in ["ui", "ui/tmp", "ui/dist/data"] {
+        assert!(other.reaches(path), "{path}");
+    }
+    for path in ["apps/other/dist", "api/x.log", "dist", "uix/a"] {
+        assert!(!front.reaches(path), "{path}");
+    }
+    for path in ["apps/web/dist", "lib/x", "app"] {
+        assert!(!other.reaches(path), "{path}");
+    }
+    let one = project(
+        "[boundary.one]\npaths=['note','data/f.json','*.c','a/*/b/**']\n[target.t]\nboundary='one'\nrunner='go'",
+    )
+    .unwrap();
+    let one = super::Scope::new(&one.project, "t").unwrap();
+    for path in [
+        "note",
+        "data",
+        "data/f.json",
+        "x.c",
+        "a/any",
+        "a/any/b",
+        "a/any/b/c/d",
+    ] {
+        assert!(one.reaches(path), "{path}");
+    }
+    // A `*` stays in one name: `*.c` reaches no folder, and `a/*/b/**` none beside `b`.
+    for path in [
+        "notes.md",
+        "note/x",
+        "data/g.json",
+        "data/f.json.bak",
+        ".fastgate-settings/fastgate.toml",
+        "src",
+        "src/x.c",
+        "a/any/c",
+    ] {
+        assert!(!one.reaches(path), "{path}");
+    }
 }
 
 #[test]
@@ -243,4 +299,74 @@ fn boundary_filters_must_use_valid_project_globs() {
             assert!(project(&text).is_err(), "{text}");
         }
     }
+}
+
+/// Reaching every path counts each file a boundary in scope owns, as an include of everything
+/// would, and still nothing outside the boundaries' paths.
+#[test]
+fn reaching_all_counts_every_owned_file_whatever_the_ignores_say() {
+    let file = &overlapping().project;
+    let front = super::Scope::new(file, "web").unwrap();
+    let all = super::Scope::reaching_all(file, "web").unwrap();
+    for path in ["ui/docs/other.md", "apps/web/dist/x.js", "lib/notes.log"] {
+        assert!(!front.matches(path, Untracked), "{path}");
+        assert!(all.matches(path, Untracked), "{path}");
+    }
+    assert!(all.may_contain("apps/web/dist"));
+    assert!(!all.matches("api/x.ts", Tracked));
+    assert!(!all.may_contain("api"));
+}
+
+/// Git tracking says a file is source, so the built-in names leave a tracked file out only when it
+/// is a doc. A file Git does not track keeps the whole list.
+#[test]
+fn the_built_in_list_leaves_a_tracked_file_out_only_as_a_doc() {
+    for path in [
+        "web/vendor/a.js",
+        "tools/bin/run.sh",
+        "src/App/obj/x.cs",
+        "dist/app.js",
+        "x/build",
+        "api/data.log",
+        "ui/node_modules/pkg/x.js",
+        "coverage.xml",
+    ] {
+        assert!(!super::default_ignored_as(path, Tracked), "{path}");
+        assert!(super::default_ignored_as(path, Untracked), "{path}");
+    }
+    for path in [
+        "README.md",
+        "web/vendor/CHANGELOG.md",
+        "docs/notes.txt",
+        "LICENSE",
+    ] {
+        assert!(super::default_ignored_as(path, Tracked), "{path}");
+        assert!(super::default_ignored_as(path, Untracked), "{path}");
+    }
+    for path in ["src/bin/command.rs", "web/targeted.ts"] {
+        assert!(!super::default_ignored_as(path, Tracked), "{path}");
+        assert!(!super::default_ignored_as(path, Untracked), "{path}");
+    }
+}
+
+/// The config's own `ignore` and `include` are the project's statements, so they apply to a
+/// tracked file as to any other.
+#[test]
+fn a_tracked_file_under_a_built_in_name_still_meets_the_configs_own_lists() {
+    let file = &overlapping().project;
+    let front = super::Scope::new(file, "web").unwrap();
+    let other = super::Scope::new(file, "second-tests").unwrap();
+    assert!(front.matches("ui/vendor/x.ts", Tracked));
+    assert!(!front.matches("ui/vendor/x.ts", Untracked));
+    assert!(other.matches("ui/dist/x.ts", Tracked));
+    assert!(!other.matches("ui/dist/x.ts", Untracked));
+    assert!(!front.matches("ui/vendor/x.tmp", Tracked));
+    assert!(!other.matches("ui/tmp/vendor/x.ts", Tracked));
+    assert!(!front.matches("ui/README.md", Tracked));
+    assert!(other.matches("ui/dist/data/x", Untracked));
+    let filter = super::Filter::new(file, "second").unwrap();
+    assert!(!filter.ignored("ui/bin/run.sh", Tracked));
+    assert!(filter.ignored("ui/bin/run.sh", Untracked));
+    assert!(filter.ignored("ui/tmp/run.sh", Tracked));
+    assert!(!filter.ignored("ui/special.tmp", Tracked));
 }

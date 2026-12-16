@@ -8,6 +8,7 @@ fn a_reused_pass_is_the_latest_result_of_its_target() {
     let root = sample.dir.path();
     let config = "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"t.sh\"]\n";
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    crate::common::commit(root, "the test declaration");
     let latest = |text: &str, exit: i32| {
         fs::write(root.join("t.sh"), text).unwrap();
         let (run, output) = sample.json(&["run", "t"]);

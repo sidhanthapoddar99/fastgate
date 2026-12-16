@@ -6,8 +6,9 @@ use crate::common::Sample;
 use std::fs;
 use std::path::Path;
 
+mod followed;
 mod paths;
-use paths::{observed, scan_warnings, uncertain_guide};
+use paths::{scan_warnings, uncertain_guide};
 
 fn write(dir: &Path, path: &str, text: &str) {
     let path = dir.join(path);
@@ -53,18 +54,41 @@ fn doctest(path: &str) -> String {
     )
 }
 
+/// Package `a` asks only whether `notes.md` is there, through a link in a folder of the package
+/// that Git ignores, named `name`. The files Git lists behind the link count, a doc included, and
+/// so does where the link leads.
 #[cfg(unix)]
 #[test]
-fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_prevents_reuse() {
-    let sample = project_with(Some(TABLE), |dir| {
-        append(dir, ".gitignore", "/crates/a/gen/\n");
-        fs::create_dir_all(dir.join("crates/a/gen")).unwrap();
-        link(dir, "crates/a/gen/linked_docs", "../../../docs");
-        let read = "assert!(std::path::Path::new(&format!(\"{root}/crates/a/gen/linked_docs/notes.md\")).exists());";
-        package(dir, "a", "", &format!("{READS_DATA}\n    {read}"));
-    });
-    ran(&sample);
-    ran(&sample);
+fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_counts_what_it_leads_to() {
+    for name in ["linked_docs", ".cache"] {
+        let at = format!("crates/a/gen/{name}");
+        let sample = project_with(Some(TABLE), |dir| {
+            append(dir, ".gitignore", "/crates/a/gen/\n");
+            write(dir, "seeds/notes.md", "seed\n");
+            fs::create_dir_all(dir.join("crates/a/gen")).unwrap();
+            link(dir, &at, "../../../docs");
+            let read = format!(
+                "assert!(std::path::Path::new(&format!(\"{{root}}/{at}/notes.md\")).exists());"
+            );
+            package(dir, "a", "", &format!("{READS_DATA}\n    {read}"));
+        });
+        let dir = sample.dir.path();
+        ran(&sample);
+        kept(&sample);
+        sample.write("docs/notes.md", "other notes\n");
+        ran(&sample);
+        kept(&sample);
+        fs::remove_file(dir.join(&at)).unwrap();
+        link(dir, &at, "../../../seeds");
+        ran(&sample);
+        kept(&sample);
+        sample.write("seeds/notes.md", "another seed\n");
+        ran(&sample);
+        fs::remove_file(dir.join("seeds/notes.md")).unwrap();
+        let (exit, report, counts) = run(&sample);
+        assert_eq!(counts[0], 1, "the doc is gone: {report}");
+        assert_ne!(exit, 0, "{report}");
+    }
 }
 
 /// Package `a`'s docs are made of `docs/guide.md`, with no example, past `form`, the attribute's
@@ -185,18 +209,6 @@ fn a_doctest_reads_the_examples(block: &str) {
 }
 
 #[test]
-fn a_renamed_file_macro_in_a_doctest_warns_and_still_counts_tracked_edits() {
-    let read = "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/example.txt\")";
-    let block = format!(
-        "/// ```\n/// use std::include_str as fixture;\n/// assert_eq!(fixture!({read}).trim(), \"ok\");\n/// ```\npub fn shared() {{}}"
-    );
-    let sample = doctested(|dir| package(dir, "a", &block, ""));
-    observed(&sample, EXAMPLE.0, true);
-    sample.write(EXAMPLE.0, EXAMPLE.1);
-    fails_with(&sample, "left: \"bad\"");
-}
-
-#[test]
 fn a_file_macro_split_over_two_lines_of_a_doc_comment_reuses_until_the_input_changes() {
     a_doctest_reads_the_examples(
         "/// ```\n/// let v: &str = include\n/// !(\"../../../docs/example.rs\");\n/// assert_eq!(v.trim(), \"ok\");\n/// ```\npub fn shared() {}",
@@ -228,21 +240,6 @@ fn fails_once_changed(sample: &Sample, (path, text): (&str, &str), because: &str
 const GUIDE: &str = "```\nassert!(true);\n```\n";
 const BROKEN_GUIDE: (&str, &str) = ("docs/guide.md", "```\nassert!(false);\n```\n");
 const FALSE: &str = "assertion failed: false";
-
-#[test]
-fn a_source_included_under_another_name_is_observed() {
-    // Only rustdoc builds the crate with `doctest` set, and it records no file it reads.
-    let sample = doctested(|dir| {
-        write(dir, "docs/items.rs", "pub fn from_docs() {}\n");
-        let top = "#[cfg(doctest)]\nuse std::include as load_items;\n\
-                   #[cfg(doctest)]\nload_items!(\"../../../docs/items.rs\");";
-        package(dir, "a", top, "");
-    });
-    let broken = ("docs/items.rs", "compile_error!(\"changed\");\n");
-    observed(&sample, broken.0, true);
-    sample.write(broken.0, broken.1);
-    fails_with(&sample, "error: changed");
-}
 
 #[test]
 fn a_doc_attribute_whose_name_a_macro_gives_counts_by_content() {
@@ -288,19 +285,6 @@ fn a_doctested_module_in_a_folder_marked_as_a_build_has_its_read_observed() {
         write(dir, "crates/a/src/extra/mod.rs", guided);
         let tag = "Signature: 8a477f597d28d172789f06886806bc55\n";
         write(dir, "crates/a/src/extra/CACHEDIR.TAG", tag);
-    });
-    uncertain_guide(&sample, BROKEN_GUIDE.0, false);
-}
-
-#[test]
-fn a_doctested_module_outside_the_source_folder_has_its_read_observed() {
-    let sample = doctested(|dir| {
-        append(dir, ".gitignore", "/docs/guide.md\n");
-        write(dir, "docs/guide.md", GUIDE);
-        let top = "#[cfg(doctest)]\n#[path = \"../../../shared/extra.rs\"]\npub mod extra;";
-        package(dir, "a", top, "");
-        let guided = "#[doc = include_str!(\"../docs/guide.md\")]\npub fn guided() {}\n";
-        write(dir, "shared/extra.rs", guided);
     });
     uncertain_guide(&sample, BROKEN_GUIDE.0, false);
 }
@@ -403,50 +387,6 @@ fn a_doctest_outside_its_package_reuses_until_the_input_changes() {
         );
     });
     fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
-}
-
-fn observed_example(sample: &Sample) {
-    observed(sample, EXAMPLE.0, false);
-    sample.write(EXAMPLE.0, EXAMPLE.1);
-    fails_with(sample, "left: \"bad\"");
-}
-
-#[cfg(unix)]
-#[test]
-fn a_linked_source_file_has_its_read_observed() {
-    let sample = doctested(|dir| {
-        package(dir, "a", "pub mod extra;", "");
-        // rustdoc names the file by the link, so the path climbs from the link's folder.
-        write(
-            dir,
-            "shared/extra.rs",
-            &doctest("../../../docs/example.txt"),
-        );
-        link(dir, "crates/a/src/extra.rs", "../../../shared/extra.rs");
-    });
-    observed_example(&sample);
-}
-
-#[test]
-fn a_module_whose_path_is_not_a_rust_file_has_its_read_observed() {
-    let sample = doctested(|dir| {
-        package(dir, "a", "#[path = \"extra.inc\"]\npub mod extra;", "");
-        write(
-            dir,
-            "crates/a/src/extra.inc",
-            &doctest("../../../docs/example.txt"),
-        );
-    });
-    observed_example(&sample);
-}
-
-#[test]
-fn an_included_source_outside_the_sources_has_its_read_observed() {
-    let sample = doctested(|dir| {
-        package(dir, "a", "include!(\"../../../shared/generated.rs\");", "");
-        write(dir, "shared/generated.rs", &doctest("../docs/example.txt"));
-    });
-    observed_example(&sample);
 }
 
 #[test]

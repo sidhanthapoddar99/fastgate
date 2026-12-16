@@ -77,11 +77,16 @@ pub struct Around<'a> {
     /// Globs the steps write before the target starts. A file of theirs that Git ignores is no
     /// input, because what the steps read decides it.
     pub made: &'a [Pattern],
+    /// The absolute folders that the target's tools write, named before the first build.
+    pub outputs: &'a [PathBuf],
     /// Asks a version manager which file it starts.
     pub which: Option<&'a Which<'a>>,
     /// What a check tool opens. `None` for a target that may open any file. No `ignore` rule takes
     /// a file from such a tool, because the tool does not read the config.
     pub opens: Option<&'a Opens>,
+    /// Whether the target may read any file that Git lists in its reach, because its language
+    /// cannot name which: its boundaries then count each one, whatever their ignore lists say.
+    pub reach_all: bool,
 }
 
 pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
@@ -140,8 +145,8 @@ impl RunInputs {
         self.stamps.dedup();
     }
 
-    /// A hit needs two equal inventories. Publication also records rewrites and
-    /// tolerates newly produced ignored files under the original input key.
+    /// A hit needs two equal inventories. Publication tolerates newly produced ignored files under
+    /// the original input key, and a declared file that the run wrote with what it held.
     pub fn verify_verdict_unchanged(
         &self,
         after: &Self,

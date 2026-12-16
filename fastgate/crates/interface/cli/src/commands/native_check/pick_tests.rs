@@ -72,11 +72,12 @@ fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
         assert_scope(&Changes {
             paths: paths.clone(),
             outside: vec!["shared.txt".into()],
+            ..Changes::default()
         });
         paths.push("README.md".into());
         assert_scope(&Changes {
             paths,
-            outside: vec![],
+            ..Changes::default()
         });
     }
 }

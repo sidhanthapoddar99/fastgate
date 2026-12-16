@@ -40,10 +40,10 @@ impl Selection {
             Some(Filter::Holds(text)) if text.is_empty() => all(None),
             // The text is part of a Go name, so no character of it means anything in a pattern.
             Some(Filter::Holds(text)) if in_a_name(text) => all(Some(text.clone())),
-            Some(filter @ Filter::Holds(_)) => Chosen::None(missed(ctx.target, filter)),
+            Some(filter @ Filter::Holds(_)) => Chosen::None(filter.missed(ctx.target)),
             Some(filter @ Filter::Case(id)) => match exact(go, ctx, options, id) {
                 Ok(Some(selection)) => Chosen::Some(selection),
-                Ok(None) => Chosen::None(missed(ctx.target, filter)),
+                Ok(None) => Chosen::None(filter.missed(ctx.target)),
                 Err(why) => Chosen::Unknown(*why),
             },
         }
@@ -60,17 +60,6 @@ impl Selection {
             pattern: self.pattern.clone(),
         }
     }
-}
-
-pub(super) fn missed(target: &str, filter: &Filter) -> Diagnostic {
-    Diagnostic::error(
-        &code::FILTER_MATCHES_NOTHING,
-        format!(
-            "target `{target}`: {} `{}` matches none of its cases",
-            filter.flag(),
-            filter.text()
-        ),
-    )
 }
 
 fn in_a_name(text: &str) -> bool {

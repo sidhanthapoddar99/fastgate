@@ -228,10 +228,22 @@ fn peak_jobs(log: &str) -> u32 {
         .unwrap_or(0)
 }
 
-fn workspace_with_zeta(config: &str) -> Sample {
+fn workspace_with_zeta() -> Sample {
     let sample = workspace("");
     let root = sample.dir.path();
-    write(root, "fastgate.toml", &crate::common::bounded(config));
+    let mut config = String::from("[share]\ncpu = '3'\n");
+    for name in ["alpha", "beta", "gamma", "zeta"] {
+        let extra = if name == "zeta" {
+            "features = ['x']\ntarget-dir = 'target-zeta'"
+        } else {
+            "cache-inputs = 'declared'"
+        };
+        config.push_str(&format!(
+            "[boundary.lane-{name}]\npaths = ['{name}/**', 'dep/**', 'Cargo.toml', 'Cargo.lock']\n\
+             [target.{name}]\nboundary = 'lane-{name}'\nrunner = 'rust'\npackages = ['{name}']\n{extra}\n"
+        ));
+    }
+    write(root, "fastgate.toml", &config);
     write(root, "alpha/src/lib.rs", "#[test]\nfn alpha() {}\n");
     write_crate(
         root,
@@ -258,13 +270,7 @@ fn workspace_with_zeta(config: &str) -> Sample {
 /// which builds on its own, waits for them rather than compiling beside it on top of the lease.
 #[test]
 fn members_that_end_before_the_group_build_keep_funding_it() {
-    let config = "[share]\ncpu = \"3\"\n\
-[target.alpha]\nrunner = 'rust'\npackages = ['alpha']\ncache-inputs = 'declared'\n\
-[target.beta]\nrunner = 'rust'\npackages = ['beta']\ncache-inputs = 'declared'\n\
-[target.gamma]\nrunner = 'rust'\npackages = ['gamma']\ncache-inputs = 'declared'\n\
-[target.zeta]\nrunner = 'rust'\npackages = ['zeta']\nfeatures = ['x']\n\
-target-dir = 'target-zeta'\n";
-    let sample = workspace_with_zeta(config);
+    let sample = workspace_with_zeta();
     let root = sample.dir.path();
     let alpha_build_rs = r#"fn main() {
     println!("cargo::rerun-if-changed=src/lib.rs");
@@ -368,13 +374,7 @@ fi
 /// whole lease side by side and never exceed it.
 #[test]
 fn reused_members_settled_before_workers_leave_their_threads_for_other_builds() {
-    let config = "[share]\ncpu = \"3\"\n\
-[target.alpha]\nrunner = 'rust'\npackages = ['alpha']\ncache-inputs = 'declared'\n\
-[target.beta]\nrunner = 'rust'\npackages = ['beta']\ncache-inputs = 'declared'\n\
-[target.gamma]\nrunner = 'rust'\npackages = ['gamma']\ncache-inputs = 'declared'\n\
-[target.zeta]\nrunner = 'rust'\npackages = ['zeta']\nfeatures = ['x']\n\
-target-dir = 'target-zeta'\n";
-    let sample = workspace_with_zeta(config);
+    let sample = workspace_with_zeta();
     let root = sample.dir.path();
     let tools = tempfile::tempdir().expect("tools");
     let path = timed(tools.path());

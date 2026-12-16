@@ -9,12 +9,14 @@ use std::path::{Path, PathBuf};
 
 /// The whole checkout is an input, its ignored files too, because a test can read any file and
 /// CMake names none of them. `cwd` is the folder CMake starts in, from which it finds its programs.
+/// `builds` is the folder that holds every build folder fastgate gives CMake, which the build
+/// writes and no test reads.
 pub(crate) fn of(
     project: &Project<'_>,
-    root: &Path,
-    cwd: &Path,
+    (root, cwd): (&Path, &Path),
     env: &BTreeMap<String, String>,
     ask: &Ask<'_>,
+    builds: Option<PathBuf>,
 ) -> Result<PassInputs, String> {
     let get = |name: &str| env.get(name).cloned();
     let mut files = project.settings_files(root, &get)?;
@@ -59,6 +61,7 @@ pub(crate) fn of(
     facts.extend(read.map(|(name, value)| fact(&format!("env {name}"), value)));
     Ok(PassInputs {
         folders: vec![root.to_owned()],
+        build_outputs: builds.into_iter().collect(),
         files,
         facts,
         ..PassInputs::default()

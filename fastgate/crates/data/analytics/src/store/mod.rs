@@ -12,12 +12,14 @@
 
 mod migrate;
 pub(crate) mod peek;
+mod stamp;
 
 pub(crate) use migrate::{
     ASKED_SCHEMA, CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA,
     KEYED_CASE_ROWS, NATIVE_TIMINGS_SCHEMA, SAVED_SCHEMA, STARTER_SCHEMA, TIMINGS_SCHEMA,
 };
 pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
+pub use stamp::StoreStamp;
 
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
@@ -183,6 +185,8 @@ impl Store {
 pub struct Reader {
     conn: Connection,
     path: PathBuf,
+    /// The schema read once at open, which every query picks its form by.
+    schema: Schema,
 }
 
 impl Reader {
@@ -242,11 +246,8 @@ impl Reader {
                 ),
             ));
         }
-        let reader = Self {
-            conn: connect(path)?,
-            path: path.to_owned(),
-        };
-        let found = reader.schema()?;
+        let conn = connect(path)?;
+        let found = migrate::schema(&conn, path)?;
         if found.written == 0 {
             return Err(Diagnostic::error(
                 &code::STORE_NOT_SET_UP,
@@ -256,11 +257,19 @@ impl Reader {
             .boxed());
         }
         migrate::check_usable(path, found, known)?;
-        Ok(reader)
+        Ok(Self {
+            conn,
+            path: path.to_owned(),
+            schema: found,
+        })
     }
 
-    pub fn schema(&self) -> fastgate_diag::Result<Schema> {
-        migrate::schema(&self.conn, &self.path)
+    /// The store's two numbers as they stood when this reader opened. Every query picks its form
+    /// by them, so a store that a writer migrates while the reader is open is still read in its
+    /// older form: its history comes out as an older build reads it, and a query of what a step
+    /// removed fails with an error.
+    pub fn schema(&self) -> Schema {
+        self.schema
     }
 
     /// The read-only connection, for queries.

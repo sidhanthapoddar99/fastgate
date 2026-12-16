@@ -151,10 +151,12 @@ pub enum CacheShare {
     /// What Cargo said of each checkout's workspace, with the proof each later use checks. Apart
     /// from the lanes, because a lanes folder says that the project shares its builds.
     Cargo,
+    /// What fastgate notes of each Cargo build folder, under the build folder's own token.
+    Builds,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 9] = [
+    pub const ALL: [CacheShare; 10] = [
         Self::Lint,
         Self::Results,
         Self::Go,
@@ -164,6 +166,7 @@ impl CacheShare {
         Self::Cmake,
         Self::Pytest,
         Self::Cargo,
+        Self::Builds,
     ];
 
     /// The subfolder's name inside the project's cache folder.
@@ -178,6 +181,7 @@ impl CacheShare {
             Self::Cmake => "cmake",
             Self::Pytest => "pytest",
             Self::Cargo => "cargo",
+            Self::Builds => "builds",
         }
     }
 
@@ -193,6 +197,7 @@ impl CacheShare {
             Self::Cmake => "fastgate-lang-cmake",
             Self::Pytest => "fastgate-lang-python",
             Self::Cargo => "fastgate-lang-rust",
+            Self::Builds => "fastgate-lang-rust",
         }
     }
 }

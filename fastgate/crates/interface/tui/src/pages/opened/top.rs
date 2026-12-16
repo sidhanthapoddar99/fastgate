@@ -58,7 +58,7 @@ fn of_run(cx: &Cx<'_>, run: &CommandRun) -> (String, Span<'static>) {
         more.push_str(&format!(", only tests with {filter}"));
     }
     let (sign, word, role) = outcome(&run.result);
-    let after = if run.result == "interrupted" {
+    let after = if run.result == fastgate_status::outcome::INTERRUPTED {
         "after"
     } else {
         "in"
@@ -134,7 +134,7 @@ pub(super) fn failed(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Vec<Line<'sta
             let (sign, _, role) = outcome(&run.result);
             let role = t.style(role).patch(strong());
             let why = match run.result.as_str() {
-                "not_run" => "  Why it could not run was not kept.",
+                fastgate_status::outcome::NOT_RUN => "  Why it could not run was not kept.",
                 _ => "  No cause and no file was kept for it.",
             };
             vec![
@@ -159,7 +159,7 @@ pub(super) fn of_failure(
 ) -> Vec<Line<'static>> {
     let t = cx.theme;
     let (sign, role) = match first.status.as_str() {
-        "not_run" => ("!", Role::Warn),
+        fastgate_status::outcome::NOT_RUN => ("!", Role::Warn),
         _ => ("✗", Role::Bad),
     };
     let mut head = Line::from(Span::styled(
@@ -183,7 +183,7 @@ pub(super) fn of_failure(
             }
         }
         // What never ran has no line of code that failed.
-        None if first.status == "not_run" => {}
+        None if first.status == fastgate_status::outcome::NOT_RUN => {}
         None if first.log.is_some() => {
             head.push_span(t.span(Role::Dim, ", its place may be in the log below"));
         }

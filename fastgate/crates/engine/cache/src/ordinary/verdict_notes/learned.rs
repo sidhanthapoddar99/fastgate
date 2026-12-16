@@ -1,0 +1,142 @@
+//! What each target's last stored pass in a checkout counts that Git never lists, so that a
+//! selection by Git's changes can still find an edit to it. A record only adds protection: a
+//! missing, unreadable or stale one leaves the pass to the committed contract, and never supplies
+//! or refuses a pass.
+
+use crate::ordinary::{Results, read, write_ordinary};
+use fastgate_base::fs::flock;
+use fastgate_base::fs::inspect::Identity;
+use fastgate_store::{Home, ProjectId};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The record's name in the checkout's store. A new shape takes a new name, so a record of an old
+/// shape is a missing one.
+const NAME: &str = "ignored inputs of the passes v1";
+
+/// What one target's last stored pass counts that Git never lists. Paths are relative to the
+/// checkout's top.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Learned {
+    /// Ignored files a test opened, which the pass checks by content, with their revisions when
+    /// the pass was stored. A later fresh run counts them as inputs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub opened: BTreeMap<String, Identity>,
+    /// Ignored files the config names, which the key counts, with their revisions then.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub named: BTreeMap<String, Identity>,
+    /// Folders in the checkout behind a link, whose listed files the pass counts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub destinations: Vec<String>,
+    /// Whether the pass counts every listed file in the target's reach, whatever its boundary's
+    /// filters leave out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reach: bool,
+}
+
+impl Learned {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// The recorded files whose revision is not the one the pass recorded, each looked at once,
+    /// below `top`. A file that is gone or cannot be looked at has moved.
+    pub fn moved<'a>(&'a self, top: &'a Path) -> impl Iterator<Item = &'a str> + 'a {
+        let files = self.opened.iter().chain(&self.named);
+        files
+            .filter(move |(path, was)| revision(top, path).as_ref() != Some(*was))
+            .map(|(path, _)| path.as_str())
+    }
+
+    /// The first changed path, relative to the checkout's top, that lies in a folder the pass
+    /// counts through a link.
+    pub fn behind_link<'a>(&self, changed: &'a [String]) -> Option<&'a str> {
+        let under = |path: &&String| {
+            let path = Path::new(path.as_str());
+            self.destinations
+                .iter()
+                .any(|folder| path.starts_with(folder))
+        };
+        changed.iter().find(under).map(String::as_str)
+    }
+}
+
+/// The revision of the regular file at `path` below `top`, or `None` when it is gone or is no
+/// regular file.
+pub fn revision(top: &Path, path: &str) -> Option<Identity> {
+    fastgate_base::fs::inspect::identity(top, Path::new(path))
+        .ok()
+        .flatten()
+}
+
+/// Every target's record in one checkout.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Records {
+    targets: BTreeMap<String, Learned>,
+}
+
+impl Records {
+    pub fn get(&self, target: &str) -> Option<&Learned> {
+        self.targets.get(target)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Learned)> {
+        self.targets
+            .iter()
+            .map(|(name, learned)| (name.as_str(), learned))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.targets.is_empty()
+    }
+}
+
+impl Results {
+    /// The records of the checkout at `root`: one file read, or none when there is no record.
+    pub fn learned(&self, root: &Path) -> Records {
+        read(&self.learned_path(root)).unwrap_or_default()
+    }
+
+    /// The records of the checkout at `root`, without making a home or a store.
+    pub fn read_learned(home: &Home, project: &ProjectId, root: &Path) -> Records {
+        Self::open_read_only(home, project).map_or_else(|_| Records::default(), |r| r.learned(root))
+    }
+
+    /// Replaces the record of `target` with `learned`, as a stored pass leaves it. An empty one
+    /// removes the record. Runs of the checkout that store at once take turns, so none loses
+    /// another's record; one that cannot take its turn keeps no record.
+    pub fn keep_learned(&self, root: &Path, target: &str, learned: Learned) {
+        let path = self.learned_path(root);
+        let Ok(file) = flock::open_lock_file(&path.with_extension("lock")) else {
+            return;
+        };
+        let Ok(_turn) = flock::FileLock::exclusive(file) else {
+            return;
+        };
+        let mut records: Records = read(&path).unwrap_or_default();
+        let before = match learned.is_empty() {
+            true => records.targets.remove(target),
+            false => records.targets.insert(target.to_owned(), learned.clone()),
+        };
+        if before.unwrap_or_default() == learned {
+            return;
+        }
+        // Without the record a later selection rests on the committed contract.
+        let _ = match records.targets.is_empty() {
+            true => std::fs::remove_file(&path),
+            false => serde_json::to_vec(&records)
+                .map_err(std::io::Error::other)
+                .and_then(|bytes| write_ordinary(&path, &bytes)),
+        };
+    }
+
+    fn learned_path(&self, root: &Path) -> PathBuf {
+        self.memo_path(root, NAME)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -8,6 +8,7 @@ use fastgate_cache::{
     Unkeyable,
     declared::{self, Around, Derived, Listing, Over, RunInputs, Sees},
     files::Files,
+    outputs::Outputs,
 };
 use fastgate_diag::Location;
 use fastgate_reuse::table::{Language, Table};
@@ -53,11 +54,15 @@ fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<Stri
 /// The inputs of a target at one moment, and the facts its language named that no file holds.
 pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
-    pub(super) omitted: Vec<String>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     pub(super) inputs: RunInputs,
     pub(super) facts: Vec<(String, String)>,
+    /// What the target's run may write, which counts for nothing. A walk below the checkout asks
+    /// [`Outputs::prune`] of each folder before it enters it, with no file read, and
+    /// [`fastgate_cache::outputs::tagged`] of a folder whose listing shows a cache tag. Shared
+    /// with the watch, which asks it while the target runs.
+    pub(super) outputs: Arc<Outputs>,
 }
 
 impl Snapshot {
@@ -190,6 +195,7 @@ impl Reader<'_> {
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
             folders,
+            build_outputs,
             packages: _,
             mut files,
             mut facts,
@@ -198,12 +204,22 @@ impl Reader<'_> {
             promised,
             unlisted: _,
             warning,
+            whole_reach,
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
                 .derived(target, (environment, launched), listing.files())?
                 .unwrap_or_default(),
         };
+        // The key of a target that may read any listed file in its reach needs the bytes of each.
+        // The look after the run starts from this moment's own look, which the extended look of
+        // the moment after extends from, so Git is asked once for every target of the moment.
+        let moment = Arc::clone(listing.files());
+        let wide = match whole_reach {
+            true => listing.reaching_all(&loaded.project, target, until())?,
+            false => None,
+        };
+        let listing = wide.as_deref().unwrap_or(listing);
         let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
         let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
         beside_it.extend(hooks(loaded, run));
@@ -241,8 +257,10 @@ impl Reader<'_> {
                 programs: beside.programs,
                 reads: &beside.reads,
                 made: &beside.made,
+                outputs: &build_outputs,
                 which: Some(&*which),
                 opens: check.map(|check| &check.opens),
+                reach_all: whole_reach,
             },
             over: match ignored {
                 Ignored::Everything => Over::Whole(Sees::Everything),
@@ -286,17 +304,16 @@ impl Reader<'_> {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
         })?);
-        let omitted = if check.is_some() {
-            Vec::new()
-        } else {
-            inputs.scope_to_boundary(&request, target)?
-        };
+        let outputs = listing.outputs(&request)?;
+        if check.is_none() {
+            inputs.scope_to_boundary(&request, target, &outputs)?;
+        }
         Ok(Snapshot {
             warning,
-            omitted,
-            files: Arc::clone(listing.files()),
+            files: moment,
             inputs,
             facts,
+            outputs: Arc::new(outputs),
         })
     }
 

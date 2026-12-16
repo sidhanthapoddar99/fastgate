@@ -105,7 +105,7 @@ enum Kept {
 
 /// The parts in the scope, newest run first.
 fn parts(reader: &Reader, scope: Scope<'_>) -> fastgate_diag::Result<Vec<Part>> {
-    let written = reader.schema()?.written;
+    let written = reader.schema().written;
     let args = [
         scope.project.unwrap_or(""),
         scope.target.unwrap_or(""),
@@ -309,7 +309,7 @@ pub(in crate::timings) fn failures(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let written = reader.schema()?.written;
+    let written = reader.schema().written;
     let list = (1..=ids.len())
         .map(|i| format!("?{i}"))
         .collect::<Vec<_>>()

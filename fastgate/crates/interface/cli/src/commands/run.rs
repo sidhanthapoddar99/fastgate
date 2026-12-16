@@ -417,6 +417,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         let home = Home::open(&fastgate_store::locate()?)?;
         if ctx.run_worker.is_none() {
             let worktree = runview::canonical_worktree(&loaded.root)?;
+            picked
+                .warnings
+                .extend(super::cache::record_limit(&home, &project, loaded));
+            AfterAnswer::leave(ctx, loaded, &picked.targets, (&home, &project));
             runview::started::Started::now("run").keep(&home, &project, &worktree);
         }
         let logs = runview::managed_logs(loaded, &home, log_flag(m))?;
@@ -585,7 +589,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     let _setup = fastgate_base::trace::span("run_setup");
                     checkout::hold(opened)?
                 };
-                AfterAnswer::leave(ctx, loaded, &picked.targets, (home, &project));
                 return machine::launch(ctx, home, &queue, warnings, &work(&run_id), tracked);
             }
         }
@@ -983,7 +986,10 @@ fn targets(
         .and_then(|job| job.funding(&run.loaded.config, run.machine.gate_memory()));
     let lease = Some(run.machine.lease());
     let databases = super::db::Databases::new(run.loaded, run.home, lease);
-    let rust = fastgate_lang_rust::language::Rust::with_funding(funding).with_databases(&databases);
+    let notes = || folder(fastgate_store::CacheShare::Builds);
+    let rust = fastgate_lang_rust::language::Rust::with_funding(funding)
+        .with_databases(&databases)
+        .with_notes(&notes);
     let pytest = || folder(fastgate_store::CacheShare::Pytest);
     let python = fastgate_lang_python::Python::new(&pytest);
     let languages = crate::languages::run(&go, &python, &web, &cmake, &rust);
@@ -1043,18 +1049,10 @@ fn targets(
     let mut verdicts = decisions(run.verdicts.is_some());
     if let Some(verdicts) = verdicts.as_mut().filter(|_| run.drawn) {
         verdicts.sample(&run.answered.sampled);
-        // A single remaining worker also rechecks the lanes the starter
-        // answered. Their own file opens are part of this invocation.
-        if run.job.is_none()
-            && let [target] = picked.targets.as_slice()
-        {
-            verdicts.parallel_lanes(selection, target);
-        }
     }
     if let Some(verdicts) = verdicts.as_mut()
         && let Some(job) = run.job
     {
-        verdicts.parallel_lanes(&job.selection, &job.target);
         if job.sample {
             verdicts.sample_every_match();
         }

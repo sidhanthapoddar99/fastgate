@@ -6,6 +6,7 @@
 
 mod boundaries;
 pub(crate) use boundaries::{bounded, write_project};
+pub(crate) mod build_notes;
 pub(crate) mod cargo;
 pub(crate) mod fixture;
 pub(crate) mod interrupt;

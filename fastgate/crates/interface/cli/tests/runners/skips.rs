@@ -162,6 +162,7 @@ fn a_part_names_its_skipped_case_as_the_whole_target_does() {
         "{CONFIG}selection = 'opt-in'\n[target.all]\nrunner = 'parts'\nparts = ['files']\n"
     );
     sample.write("fastgate.toml", &crate::common::bounded(all));
+    commit(sample.dir.path(), "the parts target");
     for reused in [false, true] {
         let (doc, exit, _) = run(&sample, &["--cache", "all"]);
         assert_eq!(exit, 0, "{doc:#}");

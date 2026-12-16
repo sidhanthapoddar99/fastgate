@@ -38,8 +38,13 @@ fn package(root: &Path, source: &str) -> Package {
 }
 
 fn reach_of(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    reach_within(root, root)
+}
+
+/// What the scan of `root` finds, in a checkout whose top is `checkout`.
+fn reach_within(root: &Path, checkout: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let package = package(root, "crates/a/src/lib.rs");
-    let result = scan(&[(&package, root.join("crates/a"))]);
+    let result = scan(&[(&package, root.join("crates/a"))], checkout);
     match result.warning {
         Some(why) => Err(why),
         None => Ok(result.files),
@@ -128,16 +133,8 @@ fn a_folder_the_scan_skips_makes_it_unsure() {
     }
 }
 
-#[cfg(unix)]
 #[test]
-fn a_link_among_the_sources_makes_it_unsure() {
-    let (_dir, root) = checkout("pub fn f() {}\n");
-    std::os::unix::fs::symlink("../../../docs", root.join("crates/a/src/linked")).expect("link");
-    unsure_of(&root, "crates/a/src/linked");
-}
-
-#[test]
-fn a_module_or_code_outside_the_sources_makes_it_unsure() {
+fn code_the_scan_cannot_read_makes_it_unsure() {
     for lib in [
         "#[path = \"../../../shared/extra.rs\"]\nmod extra;\n",
         "#[cfg_attr(doctest, path = \"extra.txt\")]\nmod extra;\n",
@@ -148,7 +145,10 @@ fn a_module_or_code_outside_the_sources_makes_it_unsure() {
         unsure_of(&root, "crates/a/src/lib.rs");
     }
     let (_dir, root) = checkout("#[path = \"inner/x.rs\"]\nmod x;\n");
-    assert_eq!(reach_of(&root), Ok(BTreeSet::new()));
+    fs::create_dir_all(root.join("crates/a/src/inner")).expect("inner");
+    fs::write(root.join("crates/a/src/inner/x.rs"), "pub fn f() {}\n").expect("x");
+    let module = root.join("crates/a/src/inner/x.rs");
+    assert_eq!(reach_of(&root), Ok(BTreeSet::from([module])));
 }
 
 #[test]
@@ -200,13 +200,13 @@ fn every_library_is_read_while_any_runs_doctests() {
     d.targets[0].doctest = false;
     let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
     assert_eq!(
-        scan(&local).files,
+        scan(&local, &root).files,
         BTreeSet::from([root.join("docs/x.txt")])
     );
     let mut a = a;
     a.targets[0].doctest = false;
     let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
-    assert!(scan(&local).files.is_empty());
+    assert!(scan(&local, &root).files.is_empty());
 }
 
 #[cfg(unix)]
@@ -256,3 +256,5 @@ fn an_example_file_macro_adds_its_input_to_the_verdict() {
         Ok(BTreeSet::from([root.join("docs/x.txt")]))
     );
 }
+
+mod follow;

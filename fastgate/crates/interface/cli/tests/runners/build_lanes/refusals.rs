@@ -110,7 +110,8 @@ name = "extra"
 version = "0.1.0"
 "#;
     unpack(root, extra);
-    let target = "target.extra = { runner = 'rust', manifest = 'extra/Cargo.toml' }\n";
+    let target =
+        "target.extra = { boundary = 'fixture', runner = 'rust', manifest = 'extra/Cargo.toml' }\n";
     write(
         root,
         "fastgate.toml",

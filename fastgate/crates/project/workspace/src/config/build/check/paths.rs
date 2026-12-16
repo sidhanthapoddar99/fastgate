@@ -11,6 +11,19 @@ pub(super) fn check(tree: &Node, faults: &mut Vec<Diagnostic>) {
     boundary_paths(tree, faults);
     locations(tree, faults);
     ignored(tree, faults);
+    rewrites(tree, faults);
+}
+
+/// A target or its boundary names each file it writes again by its exact path.
+fn rewrites(tree: &Node, faults: &mut Vec<Diagnostic>) {
+    for group in ["target", "boundary"] {
+        for (name, entry) in entries(tree, group) {
+            if let Some(node) = entry.node.at(&["rewrites"]) {
+                let key = join_key(&join_key(group, name), "rewrites");
+                list(node, &key, Kind::Exact, faults);
+            }
+        }
+    }
 }
 
 fn boundary_paths(tree: &Node, faults: &mut Vec<Diagnostic>) {
@@ -130,6 +143,8 @@ enum Kind {
     Step,
     Include,
     FolderName,
+    /// One file, relative to the project root.
+    Exact,
 }
 
 fn list(node: &Node, key: &str, kind: Kind, faults: &mut Vec<Diagnostic>) {
@@ -169,6 +184,9 @@ fn syntax(text: &str, kind: Kind) -> Result<(), String> {
             ));
         }
         return crate::select::matcher::project_glob(text).map(drop);
+    }
+    if matches!(kind, Kind::Exact) {
+        return exact(text);
     }
     if matches!(kind, Kind::FolderName) {
         return if CacheSection::takes_exclusion(text) {
@@ -213,4 +231,22 @@ fn syntax(text: &str, kind: Kind) -> Result<(), String> {
     fastgate_base::glob::path(&pattern)
         .map(|_| ())
         .map_err(|error| format!("`{text}` is not a valid path glob: {}", error.kind()))
+}
+
+/// One file below the project root, spelled the one way a project-relative path from Git is.
+fn exact(text: &str) -> Result<(), String> {
+    let plain = path::validate(text).is_ok()
+        && !text.contains(char::is_control)
+        && !text.contains('\\')
+        && !text.starts_with(['/', '~'])
+        && text.as_bytes().get(1) != Some(&b':')
+        && !path::is_glob(text);
+    let parts = text.split('/').all(|part| !matches!(part, "" | "." | ".."));
+    if plain && parts {
+        return Ok(());
+    }
+    Err(format!(
+        "a `rewrites` entry is one file relative to the project root, with / between its \
+         folders and no glob, `.` or `..`: `{text}`"
+    ))
 }

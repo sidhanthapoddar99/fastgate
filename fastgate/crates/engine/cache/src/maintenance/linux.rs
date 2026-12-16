@@ -9,7 +9,7 @@ mod passes;
 
 pub(crate) use disabled::record_disable_locked;
 
-use super::{LockMode, ORDINARY, Policy, Pruned, Status};
+use super::{LockMode, ORDINARY, Policy, Pruned, Status, digest};
 use fastgate_base::fs::{atomic, regular};
 use fastgate_store::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId};
 use fs::Folder;
@@ -100,6 +100,13 @@ pub fn prune(
         .into_iter()
         .map(|(id, dirs)| {
             let mut pruned = Pruned::default();
+            let mut policy = policy;
+            if let Some(dir) = &dirs.cache
+                && let Some(limit) = super::saved_limit(&dir.path())
+                    .map_err(|e| io::Error::other(format!("max-pass-bytes for {id}: {e}")))?
+            {
+                policy.max_pass_bytes = limit;
+            }
             passes::prune(dirs.cache.as_ref(), policy, mode, &mut pruned)?;
             Ok((id, pruned))
         })
@@ -167,11 +174,4 @@ fn claimed_id(folder: &Path) -> io::Result<Option<ProjectId>> {
         .strip_suffix('\n')
         .ok_or_else(|| io::Error::other("invalid project claim"))?;
     ProjectId::explicit(id).map(Some).map_err(io::Error::other)
-}
-
-fn digest(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }

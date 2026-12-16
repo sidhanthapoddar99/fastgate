@@ -38,7 +38,11 @@ fn anchor_names(model: &Model) -> BTreeMap<String, BTreeSet<()>> {
     let mut mark = |name: String| {
         names.insert(name, BTreeSet::from([()]));
     };
-    for (name, _) in model.targets.iter().filter(|(_, t)| !t.reads.is_empty()) {
+    for (name, _) in model
+        .targets
+        .iter()
+        .filter(|(_, t)| t.inputs().next().is_some())
+    {
         mark(name.clone());
     }
     let owners = model
@@ -115,7 +119,7 @@ fn target_shape(model: &Model, name: &str, t: &Target, faults: &mut Vec<Diagnost
     let unselectable = t.rung != Rung::Test
         && t.selection == SelectionKind::Default
         && t.follows.is_empty()
-        && t.reads.is_empty();
+        && t.inputs().next().is_none();
     if unselectable {
         faults.push(fault(format!("`{name}` is a default check unit with no `follows` and no `reads`, so no change can select it"), &t.source));
     }

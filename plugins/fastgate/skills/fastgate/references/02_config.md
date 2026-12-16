@@ -165,8 +165,10 @@ The boundary's `paths` determine ownership. Its `test-paths` supplies the target
 
 ### What counts inside a boundary
 
-- By default fastgate skips dependency folders such as `node_modules`, `vendor`, `.venv` and `Pods`, build outputs such as `target`, `build`, `dist`, `.next`, `cmake-build-*` and .NET `bin` and `obj`, and tool caches, reports, logs and editor files. Rust's `src/bin` stays in scope. Installed dependencies and built programs can still count through package records and build inputs.
-- Markdown, `docs/`, README, LICENSE and CHANGELOG are also skipped. If a test reads one, name it in `include` or the target's `reads` so an edit can select that test.
+- A file Git tracks counts wherever it lies, because tracking says it is source: an edit to a tracked `vendor/lib.js` or `tools/bin/run.sh` selects the boundary's targets and starts them again.
+- For a file Git does not track, fastgate skips dependency folders such as `node_modules`, `vendor`, `.venv` and `Pods`, build outputs such as `target`, `build`, `dist`, `.next`, `cmake-build-*` and .NET `bin` and `obj`, and tool caches, reports, logs and editor files. Rust's `src/bin` stays in scope. Installed dependencies and built programs can still count through package records and build inputs.
+- Markdown, `docs/`, README, LICENSE and CHANGELOG are skipped even when Git tracks them. If a test reads one, name it in `include` or the target's `reads` so an edit can select that test.
+- The project's own `ignore` applies to tracked files too.
 - A boundary adds its filters to the root `ignore` and `include`. An include from either level wins over all ignores for paths the boundary covers. It does not extend ownership. To count another folder, add it to `paths` or use a dependency. Use `reads` for a single target's extra input.
 - Check overlapping boundaries independently. A file ignored by one can still count for the other. Keep include globs narrow so fastgate can skip the rest of an ignored tree.
 - `[general] include` loads other configuration files. It has no effect on input filtering. Review and commit the project declarations before expecting reuse (`04_reuse.md` § What counts as a change).
@@ -181,10 +183,10 @@ All seven switches default to `true`. Set an individual switch to `false` only a
 | `outside-boundaries` | FG2044 means the starting folder lies outside all boundary paths |
 | `other-boundary` | FG2045 means the run selects only other boundaries |
 | `unowned-code` | FG2046 names tracked source files outside all boundaries. Check for missing paths |
-| `tracked-ignored` | FG2049 flags tracked paths on the built-in ignore list. Check for committed output or a real input |
-| `force-include` | FG2050 identifies tracked, default-ignored inputs restored by an include |
-| `ignored-read` | FG2048 reports ignored inputs added to a pass, an undeclared read or a failed watch. Silencing it leaves the checks in place |
-| `unwatched-folder` | FG2051 names a large ignored tree where only direct reads are watched. Include any deeper test inputs |
+| `tracked-ignored` | FG2049 flags tracked docs that the built-in list skips. Check whether a test reads one |
+| `force-include` | FG2050 identifies inputs that an include restores from the built-in list |
+| `ignored-read` | FG2048 names ignored files a test opened whose content joined the pass. Silencing it leaves the checks in place |
+| `unwatched-folder` | FG2051 says once per run what ignored files could not be watched. Include the files tests read |
 | `runtime-watch` | FG2052 explains the reliance on committed declarations on macOS and Windows. It appears on the first reuse in a checkout, in `check` and in `why` for a cached target |
 
 ## Targets
@@ -211,6 +213,7 @@ Keys every test target can take:
 | `boundary` | name of this target’s one boundary, required even for an opt-in suite |
 | `reaches` | targets or groups this target's own changes reach too |
 | `reads` | globs that select this target whatever their owner, even an ignored path |
+| `rewrites` | exact project-relative files that this target alone writes again during its run, such as `["data/input.txt"]`. Set on a boundary, it holds for every target of that boundary. No globs, absolute paths or `..`. It must be committed (`04_reuse.md` § Files a run writes) |
 | `covered-by` | targets that run this one's work too; when one is selected, this one is skipped |
 | `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes), `opt-in` (skipped by automatic selection). Explicit names and `run --all` can run all three. A target in `.fastgate/` starts as `opt-in`, any other as `default` |
 | `tier`, `budget`, `timeout` | § Time limits |
@@ -307,7 +310,7 @@ version = "1.11.0-stable"    # `rustfmt --version` prints `rustfmt 1.11.0-stable
 follows = ["core"]
 ```
 
-Both need a `rust-toolchain.toml` that names one exact, installed release. With `channel = "stable"`, with `"1.100"` or without the file, the unit stops with FG9004 and exit 3:
+Both need a `rust-toolchain.toml` or `rust-toolchain` that names one exact, installed release. With `channel = "stable"`, with `"1.100"` or without the file, the unit stops with FG9004 and exit 3:
 
 ```toml
 [toolchain]
@@ -484,7 +487,21 @@ Its hints are advice and no fault, such as a project with tests that no target c
 | `[cache]` | `reuse` (`true`, `"whole"` or `false`; the removed `"opened"` stops the config from loading), `exclude`, `include-ignored` (`04_reuse.md`), and the variable keys below |
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
-| `[ram]`, `[retention]`, `[reserve]` (global config only) | memory for Rust builds, how much to keep, and the part of the machine fastgate never takes |
+| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes` and `clean-old-builds` |
+| `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes |
+
+## Room for stored passes
+
+To keep up to 1 GiB of passes for one project after pruning, put this in its `fastgate.toml`.
+
+```toml
+[retention]
+max-pass-bytes = 1073741824
+```
+
+Use a whole number of bytes. The global config sets the default (512 MiB per project). The project overrides it and `fastgate.local.toml` wins over both. Check the value and its source with `fastgate config show --effective`.
+
+All worktrees share one store. After reporting its result, a run that leaves the project over its limit removes the oldest passes until at most 90% of the limit is in use. Zero clears the project's passes after each run. A busy store waits for a later run. For manual cleanup, `fastgate cache prune` previews what would go and `fastgate cache prune --apply` applies the limit last recorded by a run or the current machine default.
 
 ## The variables a test sees
 

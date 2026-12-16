@@ -25,6 +25,7 @@ use crate::declared::Scopes;
 use crate::input::{InputKind, InputStamp};
 use crate::key::feed;
 use fastgate_base::path::canonical;
+use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::git::Repo;
 use git::Tree;
 use list::list;
@@ -32,9 +33,9 @@ use scan::{Table, look, scan};
 use seen::Seen;
 use sha2::{Digest, Sha256};
 use stamp::unreadable;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Instant, SystemTime};
 
@@ -83,6 +84,9 @@ pub struct Files {
     nested: BTreeSet<String>,
     table: Table,
     whole: OnceLock<[u8; 32]>,
+    /// The look extended to each target's whole reach last made from this one, which the look
+    /// of the moment after extends from.
+    widened: Mutex<BTreeMap<String, Arc<Files>>>,
     /// The index this look began with, or for a look that found a move, the one its earlier look
     /// began with.
     kept: Option<Kept>,
@@ -128,6 +132,8 @@ impl Files {
             let list = list(repo, &look);
             (kept.join().expect("an index of any form can be read"), list)
         });
+        #[cfg(test)]
+        tests::after_index_read();
         let mut list = list?;
         let empty = Table::default();
         let was = kept.as_ref().map_or(&empty, |kept| &kept.table);
@@ -135,7 +141,8 @@ impl Files {
         let wrote = kept.is_none() || scan.stale > STALE;
         if wrote {
             // A lost index costs time and never an answer.
-            let _ = store::write(&index, &root, &scan);
+            let was = kept.as_ref().map(|kept| &kept.table);
+            let _ = store::write_keeping(&index, &root, &scan, was);
         }
         let (hashed, unwritten) = (scan.read, if wrote { 0 } else { scan.stale });
         fastgate_base::trace::record_files_hashed(hashed as u64);
@@ -151,6 +158,7 @@ impl Files {
             nested: list.nested,
             table: scan.finish()?,
             whole: OnceLock::new(),
+            widened: Mutex::default(),
             kept,
             hashed,
             unwritten,
@@ -261,6 +269,7 @@ impl Files {
         &self,
         path: &Path,
         kind: InputKind,
+        late: Option<Instant>,
     ) -> Result<Option<InputStamp>, Unkeyable> {
         let Some(text) = fastgate_base::path::slashes(path) else {
             return Ok(None);
@@ -268,10 +277,19 @@ impl Files {
         if let Some(why) = self.table.refused.get(&text) {
             return Err(Unkeyable(why.clone()));
         }
-        let seen = self
-            .table
-            .at(&text)
-            .filter(|seen| seen.kind != Kind::Absent);
+        let Some(index) = self.table.position(&text) else {
+            return Ok(None);
+        };
+        // A tool can name a file after the scoped scan omitted its bytes.
+        // Read it with the same fingerprint and revision as a wider scan.
+        let seen = match (self.table.seen[index], late) {
+            (None, Some(until)) if self.is_scoped() && !fastgate_base::forbidden(path) => {
+                let hint = self.kept.as_ref().and_then(|kept| kept.table.at(&text));
+                Some(look(&self.root, &self.exclude, until).at(&text, hint.as_ref())?)
+            }
+            (seen, _) => seen,
+        };
+        let seen = seen.filter(|seen| seen.kind != Kind::Absent);
         Ok(seen.map(|seen| {
             let state = [seen.kind as u8, u8::from(seen.executable)];
             let digest = stamp::sealed(&[&state, &seen.digest]);
@@ -281,19 +299,20 @@ impl Files {
 
     /// Whether a listed file lies in the folder at `path`.
     pub fn holds_folder(&self, path: &Path) -> bool {
+        !self.listed_under(path).is_empty()
+    }
+
+    /// The listed paths below the folder at `path`, relative to the checkout's top, read from the
+    /// sorted list without a walk.
+    pub(crate) fn listed_under(&self, path: &Path) -> &[String] {
         let Some(path) = fastgate_base::path::slashes(path) else {
-            return false;
+            return &[];
         };
         let start = path + "/";
         let paths = &self.table.paths;
-        let at = paths.partition_point(|known| known.as_str() < start.as_str());
-        paths.get(at).is_some_and(|known| known.starts_with(&start))
-    }
-
-    /// The folders of this checkout that its listed links lead to, relative to its top.
-    pub(crate) fn linked_folders(&self) -> Vec<PathBuf> {
-        let real = self.folder_links().into_iter().map(|(_, real)| real);
-        real.collect::<BTreeSet<_>>().into_iter().collect()
+        let from = paths.partition_point(|known| known.as_str() < start.as_str());
+        let count = paths[from..].partition_point(|known| known.starts_with(&start));
+        &paths[from..from + count]
     }
 
     /// Each listed link that leads to a folder of this checkout: where the link is, and the
@@ -325,6 +344,42 @@ impl Files {
         self.scopes
             .as_ref()
             .is_some_and(|scopes| scopes.covers(target))
+    }
+
+    /// Whether this look holds the bytes of every listed file in `target`'s whole reach: a look of
+    /// the whole checkout does.
+    pub(crate) fn covers_whole(&self, target: &str) -> bool {
+        self.scopes
+            .as_ref()
+            .is_none_or(|scopes| scopes.covers_whole(target))
+    }
+
+    /// The look extended to `target`'s whole reach that was last made from this one.
+    pub(crate) fn widened(&self, target: &str) -> Option<Arc<Files>> {
+        let widened = self.widened.lock().unwrap_or_else(PoisonError::into_inner);
+        widened.get(target).cloned()
+    }
+
+    /// Keeps `wide`, made from this look for `target`, for the moment after to extend from.
+    pub(crate) fn keep_widened(&self, target: &str, wide: &Arc<Files>) {
+        let mut widened = self.widened.lock().unwrap_or_else(PoisonError::into_inner);
+        widened.insert(target.to_owned(), Arc::clone(wide));
+    }
+
+    /// Whether Git listed this path only as a candidate to add.
+    pub(crate) fn is_untracked(&self, name: &str) -> bool {
+        self.trees[0].untracked.contains(name)
+    }
+
+    /// The paths Git listed only as candidates to add, relative to the checkout.
+    pub(crate) fn untracked(&self) -> &BTreeSet<String> {
+        &self.trees[0].untracked
+    }
+
+    /// What Git says of a listed path. Only the checkout's own candidates to add are kept, so a
+    /// file that a submodule's Git would add counts as tracked.
+    pub(crate) fn tracking(&self, name: &str) -> Tracking {
+        Tracking::of(self.is_untracked(name))
     }
 
     /// A shared scoped look leaves unneeded regular files without a digest.

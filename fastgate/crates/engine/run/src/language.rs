@@ -50,6 +50,9 @@ pub struct PassInputs {
     /// Absolute folders inside the checkout. Every file in them that Git tracks or would add is an
     /// input.
     pub folders: Vec<PathBuf>,
+    /// Output roots named by the build tool. Generated files there are not
+    /// observed as undeclared inputs. Explicit and tracked inputs still count.
+    pub build_outputs: Vec<PathBuf>,
     /// The folders of the target's own packages, where `folders` holds wider ones, such as Go's
     /// modules, whose tests can read any file of the module. A key that a reads table narrows
     /// counts these in place of `folders`, because the table names what the tests read beyond
@@ -74,6 +77,10 @@ pub struct PassInputs {
     pub unlisted: Option<String>,
     /// Advisory for the first fresh invocation in a checkout. It never enters the pass key.
     pub warning: Option<String>,
+    /// Whether the target may read any file that Git lists in its reach, because the language
+    /// cannot name which, such as a Rust doc macro under another name. The key then counts every
+    /// one, as an `include` of every path in its boundaries would.
+    pub whole_reach: bool,
 }
 
 /// Which Git-ignored files a key has to watch, such as an installed dependency or a built folder.

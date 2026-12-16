@@ -16,7 +16,7 @@ paths = [
   ".python-version",
   "Makefile",
 ]
-include = ["docs/**", "tests/**/*.md"]
+include = ["docs/**", "tests/**/*.md", "pydantic-core/README.md"]
 
 [target.pytest]
 boundary = "suite"

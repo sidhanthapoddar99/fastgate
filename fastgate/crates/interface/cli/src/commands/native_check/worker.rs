@@ -38,6 +38,12 @@ pub(super) fn run(
     let (mut queue, mut warnings) = queue::open_for(&home)?;
     warnings.retain(|w| !loaded.warnings.contains(w));
     warnings.extend(home.warnings().iter().cloned());
+    if ctx.run_worker.is_none() {
+        crate::commands::cache::old_builds::AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
+        warnings.extend(crate::commands::cache::record_limit(
+            &home, &project, loaded,
+        ));
+    }
     let (cap, checkout_cap) = queue::project::caps(&queue, loaded, &mut warnings)?;
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {

@@ -396,3 +396,19 @@ fn the_code_of_a_run_that_ended_early_is_its_first_errors_not_a_warnings() {
         Some("FG2222")
     );
 }
+
+/// A test target's report carries its verdict's word, which the store keeps and every view reads.
+#[test]
+fn a_targets_verdict_word_is_the_stores_word() {
+    use fastgate_analytics::outcome;
+    use fastgate_run::TargetStatus;
+    for (status, word) in [
+        (TargetStatus::Passed, outcome::PASSED),
+        (TargetStatus::Failed, outcome::FAILED),
+        (TargetStatus::NotRun, outcome::NOT_RUN),
+        (TargetStatus::NoTests, outcome::NO_TESTS),
+    ] {
+        assert_eq!(status.name(), word);
+        assert_eq!(serde_json::to_value(status).expect("a word"), json!(word));
+    }
+}

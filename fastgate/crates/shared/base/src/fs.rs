@@ -18,6 +18,7 @@ pub mod link;
 pub mod own_output;
 pub mod record_lock;
 pub mod regular;
+pub mod size;
 #[cfg(target_os = "linux")]
 pub mod tree;
 pub mod windows_rules;

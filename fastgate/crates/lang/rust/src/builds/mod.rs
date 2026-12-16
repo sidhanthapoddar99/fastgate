@@ -5,6 +5,7 @@ mod cargo_config;
 pub mod funded;
 pub mod group;
 pub mod lane;
+pub mod notes;
 pub mod old;
 mod workspace;
 

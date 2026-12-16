@@ -94,7 +94,7 @@ fn broke(cx: &Cx<'_>, r: &CommandRun, width: u16, most: usize) -> Vec<Line<'stat
 /// in it, wrapped in the detail's width.
 fn took(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
     let t = cx.theme;
-    let usual = run_usual(r, cx.runs()).filter(|_| r.result == "passed");
+    let usual = run_usual(r, cx.runs()).filter(|_| r.result == fastgate_status::outcome::PASSED);
     let whole = fmt::took(r.whole_ms);
     let usually = usual.map(fmt::took).unwrap_or_default();
     let waited = run_waited(r).filter(|ms| *ms >= 1000);

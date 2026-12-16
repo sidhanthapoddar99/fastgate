@@ -171,7 +171,7 @@ impl<'a> Walk<'a> {
 
     fn declared(&mut self, compiled: &Compiled, unit: &str) -> Result<(Paths, Paths), Unkeyable> {
         let model = compiled.model();
-        let reads = self.paths(model.targets[unit].reads.iter(), &[], false)?;
+        let reads = self.paths(model.targets[unit].inputs(), &[], false)?;
         let mut owned = BTreeSet::new();
         let mut applicable = BTreeSet::new();
         for (index, rule) in owner_rules(model, unit) {

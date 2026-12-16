@@ -3,11 +3,10 @@
 //! two say that something decides the result that no key holds.
 
 use super::verdict::purge;
-use super::{Attempt, Results, VerdictKey, read, unavailable, write_ordinary};
+use super::{Attempt, Results, VerdictKey, read, unavailable};
 use crate::Unkeyable;
 use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
 use fastgate_base::fs::atomic;
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
@@ -43,7 +42,10 @@ impl Results {
     /// the passes of these too, and stores no other either.
     pub fn remember_failure(&self, key: &VerdictKey, id: &str) {
         if let Ok(id) = serde_json::to_vec(id) {
-            let _ = write_ordinary(&self.failure(key), &id);
+            let bytes = super::sealed::seal(&id);
+            let _ = with_ordinary(&self.failure(key), LockMode::Shared, |path| {
+                crate::maintenance::automatic::write(path, &bytes)
+            });
         }
     }
 
@@ -66,22 +68,6 @@ impl Results {
     /// Whether the files of `target` moved during a run of the last month.
     pub fn files_move(&self, target: &str) -> bool {
         beside(&self.disabled(target), "moved-").is_ok_and(|mark| remembered(&mark))
-    }
-
-    /// What the last run of `target` wrote. A file that holds what it held can be one that a person
-    /// changed and put back while the tests ran. Twice in a row is the suite itself.
-    pub fn rewrites(&self, target: &str) -> BTreeSet<PathBuf> {
-        let kept = beside(&self.disabled(target), "rewrites-").ok();
-        kept.and_then(|path| read(&path)).unwrap_or_default()
-    }
-
-    /// Keeps `files` in the place of what the run before wrote. Without them the next run stores no
-    /// pass, so a failure to write them costs that alone.
-    pub fn keep_rewrites(&self, target: &str, files: &BTreeSet<PathBuf>) {
-        let path = beside(&self.disabled(target), "rewrites-").ok();
-        if let Some((path, bytes)) = path.zip(serde_json::to_vec(files).ok()) {
-            let _ = write_ordinary(&path, &bytes);
-        }
     }
 
     /// Deletes every stored pass of the attempt's target, because a fresh run of one of them, over

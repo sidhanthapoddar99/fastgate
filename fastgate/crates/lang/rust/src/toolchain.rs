@@ -4,7 +4,7 @@
 use fastgate_lint::language::Toolchain;
 use fastgate_lint::run::invoke;
 use fastgate_workspace::check::{Tool, Unit};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -65,13 +65,13 @@ impl Toolchain for Launch {
     }
 }
 
-/// The exact toolchain `rust-toolchain.toml` pins for the unit's folder, installed with every
-/// program the unit's tool runs.
+/// The exact toolchain the unit's folder pins in its toolchain file, installed with every program
+/// the unit's tool runs.
 pub fn launch(unit: &Unit, root: &Path) -> invoke::Result<Launch> {
     let bad_pin = || {
         invoke::unreadable(
             unit,
-            "requires an exact installed rust-toolchain.toml release",
+            "requires an exact installed release in rust-toolchain.toml or rust-toolchain",
         )
     };
     let channel = pin(&unit.cwd(root)).ok_or_else(bad_pin)?;
@@ -121,18 +121,23 @@ pub fn launch(unit: &Unit, root: &Path) -> invoke::Result<Launch> {
     }
 }
 
+/// The channel the toolchain file that counts for `cwd` names, read as rustup reads it: the file is
+/// the first of [`crate::pass::TOOLCHAIN_FILES`] in the nearest folder that holds one, and the one
+/// without `.toml` holds either a single line, which is the channel alone, or TOML.
 fn pin(cwd: &Path) -> Option<String> {
     let path = cwd
         .ancestors()
-        .map(|directory| directory.join("rust-toolchain.toml"))
+        .flat_map(|folder| crate::pass::TOOLCHAIN_FILES.map(|name| folder.join(name)))
         .find(|path| path.exists())?;
-    let doc = crate::inputs::document(&path).ok()??;
-    let channel = doc.get("toolchain")?.get("channel")?.as_str()?;
-    (!channel.is_empty()
-        && channel
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)))
-    .then(|| channel.to_owned())
+    let text = crate::inputs::text(&path).ok()??;
+    let channel = if path.extension().is_none() && text.lines().count() == 1 {
+        text.trim().to_owned()
+    } else {
+        let doc = toml::from_str::<toml::Value>(&text).ok()?;
+        doc.get("toolchain")?.get("channel")?.as_str()?.to_owned()
+    };
+    let named = |b: u8| b.is_ascii_alphanumeric() || b".-_".contains(&b);
+    (!channel.is_empty() && channel.bytes().all(named)).then_some(channel)
 }
 
 fn user_home() -> Option<PathBuf> {
@@ -217,7 +222,7 @@ pub(crate) fn resolve_cargo_compiler(
     {
         Some(known.to_owned())
     } else {
-        query_rustc_version(cwd, &rustc_prog, extra_env)
+        query_rustc_version(cwd, rustc_prog.as_ref(), extra_env)
     };
 
     CompilerStamp { version, wrappers }
@@ -334,17 +339,15 @@ fn stamp_copy(tag: &str, prog: &str, place: Option<PathBuf>) -> String {
     )
 }
 
-fn query_rustc_version(
+/// What `program -vV` prints in `cwd` with `extra_env` added: its whole output, or `None` when the
+/// call failed or printed nothing.
+pub(crate) fn query_rustc_version(
     cwd: &Path,
-    program: &str,
+    program: &OsStr,
     extra_env: &[(String, String)],
 ) -> Option<String> {
     let mut cmd = Command::new(program);
-    cmd.arg("-vV")
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+    cmd.arg("-vV").current_dir(cwd);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -409,6 +412,46 @@ mod tests {
         let named = Path::new(".").join("bin").join("wrap");
         assert!(stamp(named.to_str().unwrap(), &[relative, absolute]).is_some());
         assert_eq!(stamp("", &[relative]), Some(String::new()));
+    }
+
+    /// Lint takes its toolchain from the file rustup takes: in the nearest folder that holds one,
+    /// `rust-toolchain` before `rust-toolchain.toml`, and in `rust-toolchain` one line is the
+    /// channel alone.
+    #[test]
+    fn the_pin_is_the_toolchain_file_rustup_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outer, inner) = (dir.path(), dir.path().join("crate"));
+        std::fs::create_dir(&inner).unwrap();
+        let write = |folder: &Path, name: &str, text: &str| {
+            std::fs::write(folder.join(name), text).unwrap();
+            pin(&inner)
+        };
+        let toml = |channel: &str| format!("[toolchain]\nchannel = \"{channel}\"\n");
+        let pinned = write(outer, "rust-toolchain.toml", &toml("1.90.0"));
+        assert_eq!(pinned.as_deref(), Some("1.90.0"));
+        let pinned = write(&inner, "rust-toolchain", "1.91.0\n");
+        assert_eq!(
+            pinned.as_deref(),
+            Some("1.91.0"),
+            "the nearer folder counts"
+        );
+        let pinned = write(&inner, "rust-toolchain.toml", &toml("1.92.0"));
+        assert_eq!(pinned.as_deref(), Some("1.91.0"), "rustup reads it first");
+        let pinned = write(&inner, "rust-toolchain", &toml("1.93.0"));
+        assert_eq!(pinned.as_deref(), Some("1.93.0"), "its TOML form");
+        let pinned = write(&inner, "rust-toolchain", "toolchain.channel = \"1.93.0\"\n");
+        assert_eq!(pinned, None, "one line is a channel name, and this is none");
+    }
+
+    /// A version is what a `-vV` call that succeeded printed, and nothing else answers.
+    #[cfg(unix)]
+    #[test]
+    fn a_version_is_what_a_successful_call_printed() {
+        let dir = tempfile::tempdir().unwrap();
+        let ask = |program: &str| query_rustc_version(dir.path(), OsStr::new(program), &[]);
+        assert_eq!(ask("echo").as_deref(), Some("-vV\n"));
+        assert_eq!(ask("false"), None, "a call that failed");
+        assert_eq!(ask("true"), None, "a call that said nothing");
     }
 
     #[test]

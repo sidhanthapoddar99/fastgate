@@ -181,6 +181,17 @@ impl Settings {
         }
     }
 
+    /// The folders Go writes as it builds the tests, as Go itself reports them: its build cache
+    /// and the folder it links the test programs in, each relative to `cwd` where Go gives a
+    /// relative one. Go keeps nothing there that a test reads.
+    pub(crate) fn outputs(&self, cwd: &Path) -> Vec<PathBuf> {
+        let named = ["GOCACHE", "GOTMPDIR"].map(|name| self.get(name));
+        let named = named
+            .into_iter()
+            .filter(|path| !matches!(*path, "" | "off"));
+        named.map(|path| cwd.join(path)).collect()
+    }
+
     /// The workspace file, when Go reads one.
     fn workspace(&self) -> Option<&Path> {
         let work = Some(self.get("GOWORK")).filter(|work| !matches!(*work, "" | "off"));

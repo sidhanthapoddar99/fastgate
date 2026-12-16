@@ -65,6 +65,9 @@ pub struct ProjectFile {
     /// variables tests get.
     #[serde(default)]
     pub cache: CacheSection,
+    /// How much space this project's stored passes may use.
+    #[serde(default)]
+    pub retention: ProjectRetention,
     /// Where each run writes its log, `run.log`, and its report, `report.json`.
     #[serde(default)]
     pub log: LogSection,
@@ -147,9 +150,9 @@ pub struct Warnings {
     pub tracked_ignored: bool,
     /// Warn when an include restores a file ignored by default.
     pub force_include: bool,
-    /// Warn when a test opens a file its boundary ignores.
+    /// Warn when a test opens an ignored file that no input names, which joins the pass.
     pub ignored_read: bool,
-    /// Warn when only immediate child opens can be watched.
+    /// Warn when some ignored files could not be watched while a test runs.
     pub unwatched_folder: bool,
     /// Explain when the platform cannot observe opens outside a boundary.
     pub runtime_watch: bool,
@@ -185,6 +188,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "typecheck",
     "selection",
     "cache",
+    "retention",
     "log",
     "beta",
     "external",
@@ -204,6 +208,24 @@ pub const PROJECT_KEYS: &[&str] = &[
     "step",
     "skip",
 ];
+
+/// The part of the home's retention policy a project may override.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ProjectRetention {
+    /// Bytes of stored passes to keep across this project's worktrees at prune time.
+    /// Defaults to the machine setting (512 MiB unless changed). Zero removes every pass.
+    pub max_pass_bytes: u64,
+}
+
+impl Default for ProjectRetention {
+    fn default() -> Self {
+        Self {
+            max_pass_bytes: super::global::RetentionSection::default().max_pass_bytes,
+        }
+    }
+}
 
 /// `[cache]`: settings for reuse, input walks and the inherited run environment.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

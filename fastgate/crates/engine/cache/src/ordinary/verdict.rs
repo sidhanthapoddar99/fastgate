@@ -22,7 +22,7 @@ use std::{
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
-const FORMAT: &str = "declared-verdict-v8";
+const FORMAT: &str = "declared-verdict-v9";
 /// Where a system and its package managers keep headers and libraries, under one path for every
 /// checkout of the machine.
 const SYSTEM: [&str; 10] = [
@@ -424,19 +424,15 @@ fn toolchain_part(keys: &CaseKeys, facts: &[(String, String)], root: &Path) -> S
 pub(super) fn purge(folder: &Path, target: &str) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
-        let name = entry.file_name();
-        let Some(hash) = name
+        if entry
+            .file_name()
             .to_str()
-            .and_then(|name| name.strip_prefix("pass-"))
-            .and_then(|name| name.strip_suffix(".json"))
-        else {
-            continue;
-        };
-        if hash.len() == 64
-            && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            .is_some_and(crate::maintenance::automatic::pass)
             && super::read::<Receipt>(&entry.path()).is_some_and(|row| row.verdict.target == target)
         {
+            let len = entry.metadata()?.len();
             fs::remove_file(entry.path())?;
+            crate::maintenance::automatic::removed(folder, len);
         }
     }
     Ok(())

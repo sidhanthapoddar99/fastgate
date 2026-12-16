@@ -1,6 +1,6 @@
 //! `config show`: every value in force, with its source and the values it overrides.
 
-use crate::config::keys::global::SHARED_SECTIONS;
+use crate::config::keys::global::{PASS_LIMIT, SHARED_SECTIONS};
 use crate::config::load::{LayerKind, Loaded, LoadedGlobal};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, Value, join_index, join_key};
@@ -127,6 +127,9 @@ pub fn global(loaded: &LoadedGlobal) -> Result<Vec<Row>, String> {
     let mut typed = serde_json::to_value(&loaded.global).map_err(|e| e.to_string())?;
     if let Json::Object(sections) = &mut typed {
         sections.retain(|name, _| !SHARED_SECTIONS.contains(&name.as_str()));
+        if let Some(Json::Object(retention)) = sections.get_mut(PASS_LIMIT[0]) {
+            retention.remove(PASS_LIMIT[1]);
+        }
     }
     let mut rows = Vec::new();
     json_leaves(&typed, &mut Vec::new(), &mut |path, value| {
@@ -153,7 +156,7 @@ fn shadows(loaded: &Loaded, path: &[Step], winner: &Source) -> Vec<Shadow> {
     if section == "rule" || section == "skip" {
         return Vec::new();
     }
-    let shared = SHARED_SECTIONS.contains(&section.as_str());
+    let shared = SHARED_SECTIONS.contains(&section.as_str()) || section == PASS_LIMIT[0];
     loaded
         .layers
         .iter()

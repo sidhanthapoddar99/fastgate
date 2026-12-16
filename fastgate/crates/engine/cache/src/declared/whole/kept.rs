@@ -77,8 +77,16 @@ pub(super) fn kept(request: &Request<'_>, listing: &Listing<'_>) -> Result<Arc<K
 pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {
     let model = request.compiled.model();
     let units = covered_units(request.compiled, &request.targets);
-    let reads = units.iter().flat_map(|unit| &model.targets[*unit].reads);
+    let reads = units.iter().flat_map(|unit| model.targets[*unit].inputs());
     reads.chain(request.around.reads).cloned().collect()
+}
+
+/// The files the target says it alone writes again during its run.
+pub(super) fn rewrites(request: &Request<'_>) -> Vec<Pattern> {
+    let model = request.compiled.model();
+    let units = covered_units(request.compiled, &request.targets);
+    let rewrites = units.iter().flat_map(|unit| &model.targets[*unit].rewrites);
+    rewrites.cloned().collect()
 }
 
 /// The files whose first rule is an `ignore` rule.

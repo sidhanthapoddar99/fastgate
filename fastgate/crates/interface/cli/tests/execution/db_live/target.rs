@@ -230,12 +230,19 @@ fn edits<'a>(project: &'a Project, image: &'a Image) -> Vec<Edit<'a>> {
             "the build script",
             Box::new(|| project.write("build.sh", "true # 2\n")),
         ),
-        ("a variable", Box::new(move || project.configure(env, more))),
+        (
+            "a variable",
+            Box::new(move || {
+                project.configure(env, more);
+                commit(dir_of(project), "the database environment");
+            }),
+        ),
         (
             "a hook",
             Box::new(move || {
                 project.write("hook.sh", "test -n \"$FASTGATE_DB_URL\"\n");
                 project.configure(more, &format!("{more}\n{hook}"));
+                commit(dir_of(project), "the database hook");
             }),
         ),
         (
@@ -251,6 +258,7 @@ fn a_pass_rests_on_everything_the_database_gives() {
     let project = Project::new();
     let image = Image::tagged();
     project.configure("postgres:19.0-alpine", &image.0);
+    commit(dir_of(&project), "the database image");
     project.run(0);
     assert_eq!(project.ran(), ["a", "b"]);
     let report = project.run(0);
@@ -505,7 +513,7 @@ fn a_wrapped_case_that_prints_its_copy_shows_no_password() {
     // The session asks without waiting. Give its nested Rust build a quarter of 2 GiB
     // (the fixture's usual 512 MiB) without reserving the default 8 GiB for one case.
     let wrapped = format!(
-        "[share]\nmemory = '2GiB'\n\n[target.wrapped]\nrunner = \"rust\"\nlib = true\nrun-ignored = \"only\"\n\
+        "[share]\nmemory = '2GiB'\n\n[target.wrapped]\nboundary = 'fixture'\nrunner = \"rust\"\nlib = true\nrun-ignored = \"only\"\n\
          budget = \"30s\"\ncase-wrap = [{me:?}, \"wrap-db\"]\n\n[cache]"
     );
     project.configure("[cache]", &wrapped);

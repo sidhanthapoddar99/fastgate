@@ -193,6 +193,11 @@ fn supervise(
         saved: runview::costs::LastSave::look(Some(&inputs.repo)),
     });
     let worktree = runview::canonical_worktree(&inputs.loaded.root)?;
+    warnings.extend(crate::commands::cache::record_limit(
+        &home,
+        &project,
+        &inputs.loaded,
+    ));
     runview::started::Started::now("gate").keep(&home, &project, &worktree);
     let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {

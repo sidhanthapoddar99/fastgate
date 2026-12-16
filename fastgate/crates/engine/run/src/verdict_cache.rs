@@ -53,7 +53,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
@@ -113,7 +113,6 @@ pub struct Run<'a> {
     /// What to tell a person about the passes that did not hold or cannot be stored.
     wrong: Vec<Diagnostic>,
     contracts: boundary::Contracts,
-    peers: BTreeMap<String, fastgate_workspace::boundary::Scope>,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
     /// Starting snapshot digests captured before the run started any target, keyed by target name.
@@ -131,6 +130,8 @@ pub struct Run<'a> {
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
+    /// What the checkout's passes count that Git never lists, read when a fresh run first needs it.
+    records: Option<fastgate_cache::ordinary::learned::Records>,
     #[cfg(test)]
     snapshot_threads: Option<usize>,
 }
@@ -176,10 +177,12 @@ pub struct Finished {
 }
 
 struct Pending {
-    watch: Option<Result<fastgate_reuse::watch::Watch, String>>,
-    /// Stable ignored reads checked beside the compiler's own extra inputs.
+    /// The watch on the ignored files the key leaves out, while the target runs.
+    watch: boundary::Watch,
+    /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
     observed: Vec<InputStamp>,
-    outputs: boundary::StartingOutputs,
+    /// The files that a test opened in this run or for an earlier pass.
+    learned: boundary::Recorded,
     attempt: Attempt,
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
@@ -235,13 +238,13 @@ impl<'a> Run<'a> {
             checks: Checks::One(decide::first_rate()),
             wrong: Vec::new(),
             contracts: boundary::Contracts::default(),
-            peers: BTreeMap::new(),
             drawn: BTreeSet::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
+            records: None,
             #[cfg(test)]
             snapshot_threads: None,
         })
@@ -384,7 +387,9 @@ impl<'a> Run<'a> {
             if target.ran_red() && self.can_have_a_pass(&target.name, &pending) {
                 self.store.remember_failure(&pending.failed, self.run_id);
             }
-            if let Some(reason) = self.contradiction(target, &mut pending) {
+            if let Some(reason) = self.conclude_watch(target, &mut pending) {
+                skipped.insert(index, Cow::Owned(reason));
+            } else if let Some(reason) = self.recheck_learned(target, &mut pending) {
                 skipped.insert(index, Cow::Owned(reason));
             } else if !retired {
                 skipped.insert(index, Cow::Borrowed("the run did not retire cleanly"));
@@ -513,19 +518,20 @@ impl<'a> Run<'a> {
         // A tool can supply its own verified results alongside fresh ones.
         // A target that omitted work altogether is checked separately below.
         let pass = self.proved_pass(target);
-        let mut outputs = fastgate_cache::declared::Outputs {
-            known: pending
-                .outputs
-                .known
-                .take()
-                .unwrap_or_else(|| self.store.rewrites(&target.name)),
-            ..Default::default()
-        };
+        let mut outputs = fastgate_cache::declared::Outputs::default();
         let unchanged = pending.before.verify_unchanged(&after, Some(&mut outputs));
-        outputs.written.append(&mut pending.outputs.rewritten);
-        if outputs.written != outputs.known {
-            self.store.keep_rewrites(&target.name, &outputs.written);
-        }
+        let unchanged = unchanged.map_err(|why| {
+            let declaration = outputs.put_back.as_deref();
+            let declaration = declaration.and_then(|path| self.rewrites_line(path));
+            match declaration {
+                Some(lines) => Unkeyable(format!(
+                    "{}. If `{}` writes it, commit these lines in its config:\n[target.{}]\n{lines}\n\
+                     Only add this if this target is the only writer of the file during its run",
+                    why.0, target.name, target.name
+                )),
+                None => why,
+            }
+        });
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
         }
@@ -593,6 +599,7 @@ impl<'a> Run<'a> {
         };
         if let Some((pass, report)) = pass {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
+            let learned = std::mem::take(&mut pending.learned);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extra_stamps);
             artifacts.extend(pending.observed);
@@ -604,6 +611,7 @@ impl<'a> Run<'a> {
                 artifacts,
             );
             if saved.is_ok() {
+                self.keep_learned(&target.name, learned, &after);
                 return Ok(match self.scoped.contains_key(&target.name) {
                     true => "a verified pass of that part alone was stored",
                     false => "a verified pass was stored",
@@ -612,6 +620,17 @@ impl<'a> Run<'a> {
             return Ok("the pass could not be stored");
         }
         Ok("the report did not prove a complete zero-retry pass")
+    }
+
+    /// The `rewrites` line that declares the file at `path`, relative to the checkout's top, when
+    /// it lies in the project's folder, where the line's paths begin.
+    fn rewrites_line(&self, path: &Path) -> Option<String> {
+        let own = path.strip_prefix(&self.place.repo.prefix).ok()?;
+        let own = fastgate_base::path::slashes(own)?;
+        Some(format!(
+            "rewrites = [{}]",
+            serde_json::to_string(&own).ok()?
+        ))
     }
 
     /// Says which ignored file keeps `target` from ever reusing a pass, when the run before wrote
@@ -696,10 +715,12 @@ impl Run<'_> {
     /// for one it did not, because then no key holds its settings.
     pub(crate) fn programs(&self, target: &str) -> Option<crate::contract::Programs> {
         use fastgate_reuse::program::Mode;
+        // A program that does not run is not watched, so the ignored files it reads would be
+        // missing from the new pass while a watch is planned or running.
         if self
             .pending
             .get(target)
-            .is_some_and(|p| !p.before.omitted.is_empty())
+            .is_some_and(|pending| pending.watch.watching())
         {
             return None;
         }

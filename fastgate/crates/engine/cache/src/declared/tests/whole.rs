@@ -55,8 +55,17 @@ impl Checkout {
         inputs.whole().unwrap().parts()
     }
 
-    /// Why a run that makes `change` stores no pass, when it stores none.
+    /// Why a hit whose two looks see `change` is no hit, when it is none.
     fn during(&self, change: impl FnOnce(&Self)) -> Option<String> {
+        self.checked(change, None)
+    }
+
+    /// Why a fresh run that makes `change` stores no pass, when it stores none.
+    fn published(&self, change: impl FnOnce(&Self)) -> Option<String> {
+        self.checked(change, Some(&mut Outputs::default()))
+    }
+
+    fn checked(&self, change: impl FnOnce(&Self), outputs: Option<&mut Outputs>) -> Option<String> {
         let root = self.dir.path().join("app");
         let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         let mut request = request_for_project(&project, &project.root, &[]);
@@ -69,7 +78,7 @@ impl Checkout {
         let before = collect(&listing);
         change(self);
         let after = collect(&listing.next(deadline()).unwrap());
-        let checked = before.verify_verdict_unchanged(&after, None);
+        let checked = before.verify_verdict_unchanged(&after, outputs);
         checked.err().map(|why| why.0)
     }
 }
@@ -295,4 +304,37 @@ fn a_new_ignored_output_during_lookup_cannot_confirm_a_hit() {
     let checkout = Checkout::new("");
     let changed = checkout.during(|now| now.write("app/dist/generated.txt", "other process"));
     assert!(changed.is_some(), "no command ran to produce this file");
+}
+
+/// Equal ends prove nothing of their own: an outside edit and its undo look the same. Only the
+/// target's committed word that it writes the file lets the bytes at the end answer for it, and
+/// only after a fresh run, never for a hit.
+#[test]
+fn a_file_written_again_with_its_bytes_counts_unless_the_target_says_it_writes_it() {
+    let undeclared = Checkout::new("");
+    let declared = Checkout::new("rewrites = [\"src.txt\", \"dist/app.js\"]\n");
+    for (path, said) in [
+        ("app/src.txt", "holds what it held before"),
+        ("app/dist/app.js", "holds what it held before"),
+    ] {
+        for checkout in [&undeclared, &declared] {
+            checkout.write(path, "one");
+        }
+        let same = |now: &Checkout| now.write(path, "one");
+        for why in [
+            undeclared.during(same),
+            undeclared.published(same),
+            declared.during(same),
+        ] {
+            let why = why.unwrap_or_default();
+            assert!(why.contains(path) && why.contains(said), "{path}: {why}");
+        }
+        assert_eq!(declared.published(same), None, "{path}");
+        let why = declared.published(|now| now.write(path, "two"));
+        assert!(
+            why.unwrap_or_default()
+                .contains(&format!("`{path}` changed")),
+            "{path}"
+        );
+    }
 }

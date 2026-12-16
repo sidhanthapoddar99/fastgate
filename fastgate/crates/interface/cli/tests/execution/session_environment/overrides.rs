@@ -62,6 +62,7 @@ fn target_lang_drops_fixed_lc_all_in_process_and_key() {
     // Changing the target's own LANG misses and names LANG (not LC_ALL).
     let updated = format!("{RUST_TARGET}env = {{ LANG = 'de_DE.UTF-8' }}\n");
     crate::common::write_project(project.sample.dir.path().join("fastgate.toml"), updated).unwrap();
+    crate::common::commit(project.sample.dir.path(), "change target LANG");
     let before = project.count();
     let (exit, second) = project.run_target("rust", &[], &[("LANG", "C"), ("LC_ALL", "C")]);
     assert_eq!(exit, 0, "{second}");

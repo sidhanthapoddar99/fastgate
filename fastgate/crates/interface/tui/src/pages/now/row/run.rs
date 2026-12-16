@@ -12,6 +12,7 @@ use crate::say::{fitting, list};
 use crate::theme::Role;
 use crate::widgets::bar::bar;
 use crate::widgets::{label, told, wrapped};
+use fastgate_status::outcome;
 use fastgate_status::{CommandRun, Commands, QueueView, Running, TargetCost};
 use ratatui::text::{Line, Span};
 
@@ -191,10 +192,10 @@ fn before(c: &Commands, r: &Running) -> Vec<(i64, u64)> {
     let same = |run: &&CommandRun| run.project == r.project && run.filter.is_none();
     let time = |run: &CommandRun| {
         if run.command == r.target {
-            let took = run_worked(run).filter(|_| run.result == "passed")?;
+            let took = run_worked(run).filter(|_| run.result == outcome::PASSED)?;
             return Some((run.started_ms, took));
         }
-        let passed = |t: &&TargetCost| t.target == r.target && t.status == "passed";
+        let passed = |t: &&TargetCost| t.target == r.target && t.status == outcome::PASSED;
         Some((run.started_ms, run.targets.iter().find(passed)?.wall_ms))
     };
     c.runs

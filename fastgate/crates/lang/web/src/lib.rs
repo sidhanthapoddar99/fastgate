@@ -53,7 +53,7 @@ impl Language for Web<'_> {
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         let cwd = run.cwd.as_deref().unwrap_or(root);
-        Some(pass::inputs(root, cwd, suite(run)?, ask))
+        Some(pass::inputs((root, cwd), suite(run)?, ask, self.jest_cache))
     }
 }
 

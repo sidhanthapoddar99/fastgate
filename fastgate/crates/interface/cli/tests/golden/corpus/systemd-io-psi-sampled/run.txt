@@ -1,0 +1,1125 @@
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache
+exit: Some(0)
+--- stdout
+fastgate run: 1 target · cases unknown · time unknown
+fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · waiting <share>% · in .<project-name> (main)
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": true,
+  "exit_code": 0,
+  "run_id": "<run>",
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>",
+  "started_by": "<starter>",
+  "base": null,
+  "no_work": null,
+  "stopped": null,
+  "queue": "machine",
+  "width": 12,
+  "machine": {
+    "load_max": <live>,
+    "over_full": <live>
+  },
+  "targets": [
+    {
+      "name": "pass",
+      "status": "passed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": <live>,
+      "peak_scope": "cgroup slice",
+      "write_bytes": 0,
+      "write_source": "io.stat",
+      "write_reason": null,
+      "build_placement": "disk",
+      "build_placement_reason": "this runner has no managed native Cargo entry",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "cases": {
+        "selected": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "settings": {
+        "build": {},
+        "run": {
+          "timeout_ms": 3600000
+        },
+        "schema": 2,
+        "sources": {
+          "timeout": {
+            "value": "60m",
+            "file": null,
+            "line": null,
+            "column": null,
+            "table": null,
+            "source": "built-in"
+          }
+        }
+      },
+      "cpu_ms": <live>,
+      "waiting_ms": <live>,
+      "effective_width": <live>,
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
+    }
+  ],
+  "steps": [],
+  "left_out": [
+    {
+      "target": "fail",
+      "why": "not named"
+    }
+  ],
+  "cases": {
+    "selected": 1,
+    "passed": 1,
+    "failed": 0,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "truncated": false,
+  "root": "<project>",
+  "diagnostics": [],
+  "next": [
+    "fastgate times --slowest 10"
+  ],
+  "tmpfs": {
+    "tmpdir_peak_bytes": <live>,
+    "scratch_peak_bytes": <live>,
+    "shmem_peak_bytes": <live>,
+    "tmpdir_limit_bytes": 134217728,
+    "scratch_limit_bytes": 53687091
+  },
+  "verdict": {
+    "state": "green",
+    "reason": "",
+    "targets": {
+      "selected": 1,
+      "passed": 1,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "estimate": {
+    "targets": 1,
+    "cases": 1,
+    "time_ms": <live>,
+    "finish_ms": <live>,
+    "queue": null
+  },
+  "effective_width": <live>,
+  "waiting_share": <live>,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
+  },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
+  "stages": <live>,
+  "counts": {
+    "git_processes": 8,
+    "config_loads": 3,
+    "cargo_metadata_calls": 0,
+    "rustc_version_calls": 0,
+    "list_calls": 0,
+    "worker_processes": 1,
+    "case_temp_dirs": 0,
+    "poll_wakeups": <live>,
+    "input_snapshots": 0,
+    "files_hashed": <live>,
+    "child_processes": <live>,
+    "re_execs": 1
+  }
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail --no-cache
+exit: Some(1)
+--- stdout
+fastgate run: 1 target · cases unknown · time unknown
+fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · <dur> · width <share> of 12 · waiting <share>% · in .<project-name> (main)
+✗ fail fail the command exited 1
+  out
+  err
+  rerun: fastgate run fail
+next: rerun fastgate run fail
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail --no-cache --json
+exit: Some(1)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": false,
+  "exit_code": 1,
+  "run_id": "<run>",
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>",
+  "started_by": "<starter>",
+  "base": null,
+  "no_work": null,
+  "stopped": {
+    "target": "fail",
+    "first_case": "fail",
+    "neighbourhood": [],
+    "not_run": [],
+    "untouched_targets": [],
+    "rerun": null
+  },
+  "queue": "machine",
+  "width": 12,
+  "machine": {
+    "load_max": <live>,
+    "over_full": <live>
+  },
+  "targets": [
+    {
+      "name": "fail",
+      "status": "failed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": <live>,
+      "peak_scope": "cgroup slice",
+      "write_bytes": 0,
+      "write_source": "io.stat",
+      "write_reason": null,
+      "build_placement": "disk",
+      "build_placement_reason": "this runner has no managed native Cargo entry",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log",
+      "cases": {
+        "selected": 1,
+        "passed": 0,
+        "failed": 1,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "settings": {
+        "build": {},
+        "run": {
+          "timeout_ms": 3600000
+        },
+        "schema": 2,
+        "sources": {
+          "timeout": {
+            "value": "60m",
+            "file": null,
+            "line": null,
+            "column": null,
+            "table": null,
+            "source": "built-in"
+          }
+        }
+      },
+      "cpu_ms": <live>,
+      "waiting_ms": <live>,
+      "effective_width": <live>,
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
+    }
+  ],
+  "steps": [],
+  "left_out": [
+    {
+      "target": "pass",
+      "why": "not named"
+    }
+  ],
+  "cases": {
+    "selected": 1,
+    "passed": 0,
+    "failed": 1,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [
+    {
+      "target": "fail",
+      "case": "fail",
+      "status": "failed",
+      "why": "failed",
+      "duration_ms": <live>,
+      "location": null,
+      "cause": [
+        "the command exited 1",
+        "out",
+        "err"
+      ],
+      "cause_cut": false,
+      "same_cause": [],
+      "same_cause_count": 0,
+      "rerun": "fastgate run fail",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log"
+    }
+  ],
+  "truncated": false,
+  "failure_output": {
+    "cases": [
+      {
+        "target": "fail",
+        "case": "fail",
+        "text": "the command exited 1\nout\nerr\n"
+      }
+    ],
+    "bytes_dropped": 0
+  },
+  "root": "<project>",
+  "diagnostics": [
+    {
+      "code": "FG6010",
+      "severity": "error",
+      "exit_class": "failed",
+      "title": "a test case failed",
+      "cause": "target `fail`: 1 case(s) failed",
+      "location": null,
+      "next": "fastgate last",
+      "notes": [],
+      "rendered": "error[FG6010]: target `fail`: 1 case(s) failed\n  hint: run fastgate last\n"
+    }
+  ],
+  "next": [
+    "fastgate run fail"
+  ],
+  "tmpfs": {
+    "tmpdir_peak_bytes": <live>,
+    "scratch_peak_bytes": <live>,
+    "shmem_peak_bytes": <live>,
+    "tmpdir_limit_bytes": 134217728,
+    "scratch_limit_bytes": 53687091
+  },
+  "verdict": {
+    "state": "red",
+    "reason": "fail / fail — the command exited 1",
+    "targets": {
+      "selected": 1,
+      "passed": 0,
+      "failed": 1,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": {
+      "target": "fail",
+      "case": "fail",
+      "status": "failed",
+      "why": "failed",
+      "duration_ms": <live>,
+      "location": null,
+      "cause": [
+        "the command exited 1",
+        "out",
+        "err"
+      ],
+      "cause_cut": false,
+      "same_cause": [],
+      "same_cause_count": 0,
+      "rerun": "fastgate run fail",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log"
+    }
+  },
+  "next_action": {
+    "kind": "rerun",
+    "command": "fastgate run fail"
+  },
+  "estimate": {
+    "targets": 1,
+    "cases": 1,
+    "time_ms": <live>,
+    "finish_ms": <live>,
+    "queue": null
+  },
+  "effective_width": <live>,
+  "waiting_share": <live>,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
+  },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
+  "stages": <live>,
+  "counts": {
+    "git_processes": 11,
+    "config_loads": 3,
+    "cargo_metadata_calls": 0,
+    "rustc_version_calls": 0,
+    "list_calls": 0,
+    "worker_processes": 1,
+    "case_temp_dirs": 0,
+    "poll_wakeups": <live>,
+    "input_snapshots": 1,
+    "files_hashed": <live>,
+    "child_processes": <live>,
+    "re_execs": 1
+  }
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache
+exit: Some(1)
+--- stdout
+fastgate run: 2 targets · about 2 cases · about <dur>
+fastgate run: red · 1 of 2 targets failed · 2 cases, 1 failed · <dur> · width <share> of 1 · waiting <share>% · in .<project-name> (main)
+✗ fail fail the command exited 1
+  out
+  err
+  rerun: fastgate run fail
+next: rerun fastgate run fail
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache --json
+exit: Some(1)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "root": "<project>",
+  "run_id": "<run>",
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>",
+  "base": null,
+  "no_work": null,
+  "queue": "machine",
+  "targets": [
+    {
+      "name": "fail",
+      "status": "failed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": <live>,
+      "peak_scope": "cgroup slice",
+      "write_bytes": 0,
+      "write_source": "io.stat",
+      "write_reason": null,
+      "build_placement": "disk",
+      "build_placement_reason": "this runner has no managed native Cargo entry",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log",
+      "cases": {
+        "selected": 1,
+        "passed": 0,
+        "failed": 1,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "settings": {
+        "build": {},
+        "run": {
+          "timeout_ms": 3600000
+        },
+        "schema": 2,
+        "sources": {
+          "timeout": {
+            "value": "60m",
+            "file": null,
+            "line": null,
+            "column": null,
+            "table": null,
+            "source": "built-in"
+          }
+        }
+      },
+      "cpu_ms": <live>,
+      "waiting_ms": <live>,
+      "effective_width": <live>,
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
+    },
+    {
+      "name": "pass",
+      "status": "passed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": <live>,
+      "peak_scope": "cgroup slice",
+      "write_bytes": 0,
+      "write_source": "io.stat",
+      "write_reason": null,
+      "build_placement": "disk",
+      "build_placement_reason": "this runner has no managed native Cargo entry",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "cases": {
+        "selected": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "settings": {
+        "build": {},
+        "run": {
+          "timeout_ms": 3600000
+        },
+        "schema": 2,
+        "sources": {
+          "timeout": {
+            "value": "60m",
+            "file": null,
+            "line": null,
+            "column": null,
+            "table": null,
+            "source": "built-in"
+          }
+        }
+      },
+      "cpu_ms": <live>,
+      "waiting_ms": <live>,
+      "effective_width": <live>,
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
+    }
+  ],
+  "failures": [
+    {
+      "target": "fail",
+      "case": "fail",
+      "status": "failed",
+      "why": "failed",
+      "duration_ms": <live>,
+      "location": null,
+      "cause": [
+        "the command exited 1",
+        "out",
+        "err"
+      ],
+      "cause_cut": false,
+      "same_cause": [],
+      "same_cause_count": 0,
+      "rerun": "fastgate run fail",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "FG6010",
+      "severity": "error",
+      "exit_class": "failed",
+      "title": "a test case failed",
+      "cause": "target `fail`: 1 case(s) failed",
+      "location": null,
+      "next": "fastgate last",
+      "notes": [],
+      "rendered": "error[FG6010]: target `fail`: 1 case(s) failed\n  hint: run fastgate last\n",
+      "target": "fail"
+    }
+  ],
+  "cases": {
+    "selected": 2,
+    "passed": 1,
+    "failed": 1,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "steps": [],
+  "left_out": [],
+  "stopped": null,
+  "next": [
+    "fastgate run fail"
+  ],
+  "width": 1,
+  "machine": {
+    "load_max": <live>,
+    "over_full": <live>
+  },
+  "ok": false,
+  "exit_code": 1,
+  "truncated": false,
+  "failure_output": {
+    "cases": [
+      {
+        "target": "fail",
+        "case": "fail",
+        "text": "the command exited 1\nout\nerr\n"
+      }
+    ],
+    "bytes_dropped": 0
+  },
+  "tmpfs": {
+    "tmpdir_peak_bytes": <live>,
+    "scratch_peak_bytes": <live>,
+    "shmem_peak_bytes": <live>,
+    "tmpdir_limit_bytes": 335544320,
+    "scratch_limit_bytes": 134217728
+  },
+  "verdict": {
+    "state": "red",
+    "reason": "fail / fail — the command exited 1",
+    "targets": {
+      "selected": 2,
+      "passed": 1,
+      "failed": 1,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": {
+      "target": "fail",
+      "case": "fail",
+      "status": "failed",
+      "why": "failed",
+      "duration_ms": <live>,
+      "location": null,
+      "cause": [
+        "the command exited 1",
+        "out",
+        "err"
+      ],
+      "cause_cut": false,
+      "same_cause": [],
+      "same_cause_count": 0,
+      "rerun": "fastgate run fail",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log"
+    }
+  },
+  "next_action": {
+    "kind": "rerun",
+    "command": "fastgate run fail"
+  },
+  "estimate": {
+    "targets": 2,
+    "cases": 2,
+    "time_ms": <live>,
+    "finish_ms": <live>,
+    "queue": null
+  },
+  "effective_width": <live>,
+  "waiting_share": <live>,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
+  },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
+  "stages": <live>,
+  "counts": {
+    "git_processes": 15,
+    "config_loads": 5,
+    "cargo_metadata_calls": 0,
+    "rustc_version_calls": 0,
+    "list_calls": 0,
+    "worker_processes": 3,
+    "case_temp_dirs": 0,
+    "poll_wakeups": <live>,
+    "input_snapshots": 1,
+    "files_hashed": <live>,
+    "child_processes": <live>,
+    "re_execs": 1
+  }
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass
+exit: Some(0)
+--- stdout
+fastgate run: 1 target · about 1 case · about <dur>
+fastgate run: green · 1 target · 1 case · reused from the last pass, nothing ran, `--no-cache` runs fresh · <dur> · in .<project-name> (main)
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": true,
+  "exit_code": 0,
+  "run_id": "<run>",
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>",
+  "started_by": "<starter>",
+  "base": null,
+  "no_work": null,
+  "stopped": null,
+  "queue": "machine",
+  "width": 0,
+  "machine": {
+    "load_max": null,
+    "over_full": <live>
+  },
+  "targets": [
+    {
+      "name": "pass",
+      "status": "passed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": null,
+      "peak_scope": "none",
+      "write_bytes": null,
+      "write_source": "unknown",
+      "write_reason": "reused verdict",
+      "build_placement": "disk",
+      "build_placement_reason": "reused verdict",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "cases": {
+        "selected": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "reused": {
+        "origin": "<run>",
+        "passed": 1
+      },
+      "cache": {
+        "state": "reused",
+        "why": "the action, tools, environment and inputs match a verified pass",
+        "origin": "<run>"
+      },
+      "settings": {
+        "build": {},
+        "run": {
+          "timeout_ms": 3600000
+        },
+        "schema": 2,
+        "sources": {
+          "timeout": {
+            "value": "60m",
+            "file": null,
+            "line": null,
+            "column": null,
+            "table": null,
+            "source": "built-in"
+          }
+        }
+      },
+      "cpu_ms": null,
+      "waiting_ms": null,
+      "effective_width": null,
+      "waiting_share": null,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
+    }
+  ],
+  "steps": [],
+  "left_out": [
+    {
+      "target": "fail",
+      "why": "not named"
+    }
+  ],
+  "cases": {
+    "selected": 1,
+    "passed": 1,
+    "failed": 0,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "truncated": false,
+  "root": "<project>",
+  "diagnostics": [],
+  "next": [
+    "fastgate times --slowest 10"
+  ],
+  "verdict": {
+    "state": "green",
+    "reason": "",
+    "targets": {
+      "selected": 1,
+      "passed": 1,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 1
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "estimate": {
+    "targets": 1,
+    "cases": 1,
+    "time_ms": <live>,
+    "finish_ms": <live>,
+    "queue": null
+  },
+  "effective_width": null,
+  "waiting_share": null,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
+  },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
+  "stages": <live>,
+  "counts": {
+    "git_processes": 11,
+    "config_loads": 2,
+    "cargo_metadata_calls": 0,
+    "rustc_version_calls": 0,
+    "list_calls": 0,
+    "worker_processes": 0,
+    "case_temp_dirs": 0,
+    "poll_wakeups": <live>,
+    "input_snapshots": 2,
+    "files_hashed": <live>,
+    "child_processes": <live>,
+    "re_execs": 1
+  }
+}
+--- stderr
+
+$ fastgate run missing
+exit: Some(2)
+--- stdout
+fastgate run: could not run · no target is named `missing` · 0 targets · 0 cases · <dur>
+next: fastgate plan
+--- stderr
+error[FG6029]: no target is named `missing`
+  = note: the targets are: fail, pass
+  hint: run fastgate plan
+
+$ fastgate run missing --json
+exit: Some(2)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": false,
+  "exit_code": 2,
+  "diagnostics": [
+    {
+      "code": "FG6029",
+      "severity": "error",
+      "exit_class": "usage",
+      "title": "a named target is not in the config",
+      "cause": "no target is named `missing`",
+      "location": null,
+      "next": "fastgate plan",
+      "notes": [
+        "the targets are: fail, pass"
+      ],
+      "rendered": "error[FG6029]: no target is named `missing`\n  = note: the targets are: fail, pass\n  hint: run fastgate plan\n"
+    }
+  ],
+  "next": [],
+  "verdict": {
+    "state": "could_not_run",
+    "reason": "no target is named `missing`",
+    "targets": {
+      "selected": 0,
+      "passed": 0,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "next_action": {
+    "kind": "setup",
+    "reason": "no target is named `missing`",
+    "command": "fastgate plan"
+  },
+  "log": null
+}
+--- stderr
+
+$ FASTGATE_GUARD=bogus fastgate run pass
+exit: Some(2)
+--- stdout
+fastgate run: could not run · FASTGATE_GUARD="bogus": it takes `required` or `off` · 0 targets · 0 cases · <dur>
+next: fastgate help run
+--- stderr
+error[FG6032]: FASTGATE_GUARD="bogus": it takes `required` or `off`
+  hint: run fastgate help run
+
+$ FASTGATE_GUARD=bogus fastgate run pass --json
+exit: Some(2)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": false,
+  "exit_code": 2,
+  "diagnostics": [
+    {
+      "code": "FG6032",
+      "severity": "error",
+      "exit_class": "usage",
+      "title": "FASTGATE_GUARD has a value fastgate does not know",
+      "cause": "FASTGATE_GUARD=\"bogus\": it takes `required` or `off`",
+      "location": null,
+      "next": "fastgate help run",
+      "notes": [],
+      "rendered": "error[FG6032]: FASTGATE_GUARD=\"bogus\": it takes `required` or `off`\n  hint: run fastgate help run\n"
+    }
+  ],
+  "next": [],
+  "verdict": {
+    "state": "could_not_run",
+    "reason": "FASTGATE_GUARD=\"bogus\": it takes `required` or `off`",
+    "targets": {
+      "selected": 0,
+      "passed": 0,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "next_action": {
+    "kind": "setup",
+    "reason": "FASTGATE_GUARD=\"bogus\": it takes `required` or `off`",
+    "command": "fastgate help run"
+  },
+  "log": null
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass --no-cache
+exit: Some(0)
+--- stdout
+fastgate run: 1 target · about 1 case · about <dur>
+fastgate run: green · 1 target · 1 case · <dur> · width unknown · in .<project-name> (main)
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass --no-cache --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": true,
+  "exit_code": 0,
+  "run_id": "<run>",
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>",
+  "started_by": "<starter>",
+  "base": null,
+  "no_work": null,
+  "stopped": null,
+  "queue": "machine",
+  "width": 12,
+  "machine": {
+    "load_max": <live>,
+    "over_full": <live>
+  },
+  "targets": [
+    {
+      "name": "pass",
+      "status": "passed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": null,
+      "peak_scope": "none",
+      "write_bytes": 0,
+      "write_source": "getrusage",
+      "write_reason": null,
+      "build_placement": "disk",
+      "build_placement_reason": "this runner has no managed native Cargo entry",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "cases": {
+        "selected": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "settings": {
+        "build": {},
+        "run": {
+          "timeout_ms": 3600000
+        },
+        "schema": 2,
+        "sources": {
+          "timeout": {
+            "value": "60m",
+            "file": null,
+            "line": null,
+            "column": null,
+            "table": null,
+            "source": "built-in"
+          }
+        }
+      },
+      "cpu_ms": null,
+      "waiting_ms": null,
+      "effective_width": null,
+      "waiting_share": null,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
+    }
+  ],
+  "steps": [],
+  "left_out": [
+    {
+      "target": "fail",
+      "why": "not named"
+    }
+  ],
+  "cases": {
+    "selected": 1,
+    "passed": 1,
+    "failed": 0,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "truncated": false,
+  "root": "<project>",
+  "diagnostics": [
+    {
+      "code": "FG6031",
+      "severity": "warning",
+      "exit_class": "could-not-run",
+      "title": "the memory guard is required but cannot start here",
+      "cause": "FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: <host swap proof>",
+      "location": null,
+      "next": "fastgate help run",
+      "notes": [],
+      "rendered": "warning[FG6031]: FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: <host swap proof>\n  hint: run fastgate help run\n"
+    }
+  ],
+  "next": [
+    "fastgate times --slowest 10"
+  ],
+  "tmpfs": {
+    "tmpdir_peak_bytes": <live>,
+    "scratch_peak_bytes": <live>,
+    "shmem_peak_bytes": <live>,
+    "tmpdir_limit_bytes": 134217728,
+    "scratch_limit_bytes": 53687091
+  },
+  "verdict": {
+    "state": "green",
+    "reason": "",
+    "targets": {
+      "selected": 1,
+      "passed": 1,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "estimate": {
+    "targets": 1,
+    "cases": 1,
+    "time_ms": <live>,
+    "finish_ms": <live>,
+    "queue": null
+  },
+  "effective_width": null,
+  "waiting_share": null,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
+  },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
+  "stages": <live>,
+  "counts": {
+    "git_processes": 8,
+    "config_loads": 3,
+    "cargo_metadata_calls": 0,
+    "rustc_version_calls": 0,
+    "list_calls": 0,
+    "worker_processes": 1,
+    "case_temp_dirs": 0,
+    "poll_wakeups": <live>,
+    "input_snapshots": 0,
+    "files_hashed": <live>,
+    "child_processes": <live>,
+    "re_execs": 1
+  }
+}
+--- stderr
+

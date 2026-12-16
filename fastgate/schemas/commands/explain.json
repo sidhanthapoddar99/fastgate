@@ -55,6 +55,11 @@
             }
           }
         },
+        "skill": {
+          "description": "Where the fix is written beyond this page: the skill and its page",
+          "type": "string",
+          "minLength": 1
+        },
         "codes": {
           "type": "array",
           "items": {
@@ -118,7 +123,8 @@
         "oneOf": [
           {
             "required": [
-              "code"
+              "code",
+              "skill"
             ]
           },
           {

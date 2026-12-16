@@ -5,6 +5,7 @@
 
 mod shape;
 
+use crate::boundary::Tracking;
 use crate::select::matcher::{PatternSet, RuleMatcher};
 use crate::select::model::{DEFAULT_SET, GroupEdges, Model, Name, RuleAction};
 use fastgate_diag::{Diagnostic, Location, codes};
@@ -57,7 +58,8 @@ impl Compiled {
         let mut reads = BTreeMap::new();
         for (name, target) in &model.targets {
             let what = format!("the `reads` of target `{name}`");
-            if let Some(set) = PatternSet::new(&target.reads, &what, &mut faults)
+            let inputs: Vec<_> = target.inputs().cloned().collect();
+            if let Some(set) = PatternSet::new(&inputs, &what, &mut faults)
                 && !set.is_empty()
             {
                 reads.insert(name.clone(), set);
@@ -86,18 +88,18 @@ impl Compiled {
         &self.data.model
     }
 
-    pub(super) fn ignores(&self, rule: usize, path: &str) -> bool {
+    pub(super) fn ignores(&self, rule: usize, path: &str, tracking: Tracking) -> bool {
         self.data
             .filters
             .get(&rule)
-            .is_some_and(|filter| filter.ignored(path))
+            .is_some_and(|filter| filter.ignored(path, tracking))
     }
 
     pub fn rules(&self) -> &RuleMatcher {
         &self.data.rules
     }
 
-    /// The targets whose `reads` match the path, each with the glob that matched.
+    /// The targets whose `reads` or `rewrites` match the path, each with the glob that matched.
     pub fn readers<'a>(
         &'a self,
         path: &'a str,
@@ -108,8 +110,8 @@ impl Compiled {
             .filter_map(move |(name, set)| set.first_match(path).map(|p| (name.as_str(), p)))
     }
 
-    /// Every target `reads` glob that matches the path: the target and the glob's index in its
-    /// `reads`.
+    /// Every target `reads` glob or `rewrites` file that matches the path: the target and the
+    /// index in its [`inputs`](crate::select::model::Target::inputs).
     pub fn read_hits<'a>(&'a self, path: &'a str) -> impl Iterator<Item = (&'a str, usize)> + 'a {
         self.data.reads.iter().flat_map(move |(name, set)| {
             set.matching(path)

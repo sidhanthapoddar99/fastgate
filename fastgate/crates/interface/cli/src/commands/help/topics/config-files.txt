@@ -30,8 +30,8 @@ fastgate.extra.json for tool settings and a Git-ignored fastgate.local.toml for 
 Each switch under [warnings] defaults to true. Set project-dir-check to false to turn off
 both starting-folder checks, or use outside-boundaries and other-boundary separately.
 The other switches are unowned-code, tracked-ignored, force-include, ignored-read,
-unwatched-folder and runtime-watch. On Linux, large ignored folders are watched only
-for direct reads. Other platforms rely on the project's committed declarations.
+unwatched-folder and runtime-watch. On Linux, the ignored files a boundary's test may
+read are watched while it runs. Other platforms rely on the project's committed declarations.
 Silencing a warning never grants a pass.
 
 The .fastgate/ folder beside fastgate.toml is optional, and needs no include:
@@ -136,3 +136,10 @@ reads, build inputs, settings and tools. Set cache-inputs = "never" to run it ev
 
 [cache] reuse = false turns reuse off for the project. --no-cache turns it off for one run.
 The default is true. To reuse only whole targets, set reuse = "whole".
+
+[retention] max-pass-bytes sets the total bytes of stored passes for this project across
+worktrees. A local setting wins over the project, which wins over the machine default
+(512 MiB unless changed). `fastgate config show --effective` names the source.
+After reporting a result, a run over the limit removes the oldest passes until at most
+90% of the limit remains in use. Zero clears the project's passes after each run.
+`fastgate cache prune` previews manual cleanup using the last recorded override.

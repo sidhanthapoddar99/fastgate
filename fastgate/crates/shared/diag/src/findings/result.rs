@@ -14,6 +14,17 @@ pub enum Status {
     NotRun,
 }
 
+impl Status {
+    /// The word a unit's report gives the status, the one serde writes.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::NotRun => "not-run",
+        }
+    }
+}
+
 /// A finished verdict and its report. Its evidence and verdict cannot be changed separately.
 ///
 /// ```compile_fail

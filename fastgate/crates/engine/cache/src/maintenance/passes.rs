@@ -102,7 +102,13 @@ fn remove(entry: Entry, dir: &Folder, apply: bool) -> io::Result<bool> {
     let Some(_lock) = dir.lock_guard(LockMode::TryExclusive)? else {
         return Ok(false);
     };
-    entry.remove(dir, apply)
+    let pass = !entry.trace();
+    let bytes = fs::bytes(&entry.stat);
+    let removed = entry.remove(dir, apply)?;
+    if pass && apply && removed {
+        super::super::automatic::removed(&dir.path(), bytes);
+    }
+    Ok(removed)
 }
 
 fn inventory(dir: &Folder) -> io::Result<Vec<Entry>> {
@@ -125,7 +131,7 @@ fn ordinary_kind(name: &str) -> Option<Lane> {
             .and_then(|rest| rest.strip_suffix(suffix))
             .is_some_and(digest)
     };
-    if tagged("pass-", ".json") {
+    if super::super::automatic::pass(name) {
         Some(Lane::Ordinary)
     } else if tagged("stat-", ".json") || tagged("files-", ".idx") {
         // Losing a note or a checkout's file index costs time and never a pass.

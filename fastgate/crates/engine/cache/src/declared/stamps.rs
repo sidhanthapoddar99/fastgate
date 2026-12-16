@@ -116,7 +116,7 @@ pub(super) fn snapshot(
     let mut stamps = BTreeSet::new();
     let mut beside = Vec::new();
     for (path, kind) in keys {
-        match listed(listing, &path, kind)? {
+        match listed(listing, &path, kind, None)? {
             Some(stamp) => drop(stamps.insert(stamp)),
             None => beside.push((path, kind)),
         }
@@ -143,21 +143,28 @@ fn listed(
     listing: &Listing<'_>,
     path: &Path,
     kind: InputKind,
+    late: Option<Instant>,
 ) -> Result<Option<InputStamp>, Unkeyable> {
     let content = matches!(kind, InputKind::Content | InputKind::NativeContent);
     let top = listing.files().root();
     let Some(inside) = path.strip_prefix(top).ok().filter(|_| content) else {
         return Ok(None);
     };
-    let stamp = listing.files().stamp(inside, kind)?;
+    let stamp = listing.files().stamp(inside, kind, late)?;
     let prefix = Path::new(&listing.place.repo.prefix);
-    Ok(stamp.map(|stamp| match inside.strip_prefix(prefix) {
+    Ok(stamp.map(|stamp| from_project(stamp, inside, prefix)))
+}
+
+/// `stamp` of the file at `inside`, relative to the checkout's top, placed at its path from the
+/// project's folder `prefix`, which is the same in every worktree.
+pub(super) fn from_project(stamp: InputStamp, inside: &Path, prefix: &Path) -> InputStamp {
+    match inside.strip_prefix(prefix) {
         Ok(own) => stamp.at(own.to_owned()),
         Err(_) => {
             let up = prefix.components().map(|_| "..").collect::<PathBuf>();
             stamp.at(up.join(inside))
         }
-    }))
+    }
 }
 
 fn stamp_cell(
@@ -170,6 +177,11 @@ fn stamp_cell(
     probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
     let root = listing.root();
     listing.stamps.fill(cell, || {
+        if listing.files().is_scoped()
+            && let Some(stamp) = listed(listing, path, kind, Some(until))?
+        {
+            return Ok(stamp);
+        }
         let key = path.strip_prefix(root).unwrap_or(path);
         let hint = listing.place.hints.get(&(key.to_owned(), kind));
         recheck_input(root, path.to_path_buf(), kind, hint)

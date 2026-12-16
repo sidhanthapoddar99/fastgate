@@ -1,29 +1,61 @@
 //! Ignore policies belong to the boundary that declares them. A target using another
 //! boundary inherits that boundary's inputs exactly as the other boundary sees them.
 
-use super::{default_ignored, dependencies, ignored::ignored_tree};
+use super::{Tracking, default_ignored_as, dependencies, ignored::ignored_tree};
 use crate::config::de::Sourced;
 use crate::config::project::{BoundaryDef, ProjectFile};
 use crate::select::matcher::project_glob;
 use globset::{GlobSet, GlobSetBuilder};
 
+/// The characters that make a glob's name match more than itself.
+const WILD: [char; 5] = ['*', '?', '[', '{', '\\'];
+
 #[derive(Debug, Clone)]
 struct Patterns {
     set: GlobSet,
+    /// Each glob up to its first wildcard.
     prefixes: Vec<String>,
+    globs: Vec<String>,
 }
 
 impl Patterns {
     fn compile<'a>(globs: impl Iterator<Item = &'a String>) -> Result<Self, String> {
         let mut builder = GlobSetBuilder::new();
-        let mut prefixes = Vec::new();
+        let (mut prefixes, mut kept) = (Vec::new(), Vec::new());
         for glob in globs {
             builder.add(project_glob(glob)?);
-            let end = glob.find(['*', '?', '[', '{', '\\']).unwrap_or(glob.len());
+            let end = glob.find(WILD).unwrap_or(glob.len());
             prefixes.push(glob[..end].to_owned());
+            kept.push(glob.clone());
         }
         let set = builder.build().map_err(|why| why.to_string())?;
-        Ok(Self { set, prefixes })
+        Ok(Self {
+            set,
+            prefixes,
+            globs: kept,
+        })
+    }
+
+    /// Whether a glob could match a path below the folder whose names are `folder`. A `*` stays
+    /// in one name, so each name of the folder must meet a name of the glob that is the same or
+    /// has a wildcard, unless the glob reaches any depth with `**` first. A brace may hold a `/`,
+    /// so a glob with one may match anywhere.
+    fn holds_below(&self, folder: &[&str]) -> bool {
+        self.globs.iter().any(|glob| {
+            if glob.contains('{') {
+                return true;
+            }
+            let mut parts = glob.split('/');
+            for name in folder {
+                match parts.next() {
+                    None => return false,
+                    Some("**") => return true,
+                    Some(part) if part.contains(WILD) || part == *name => {}
+                    Some(_) => return false,
+                }
+            }
+            parts.next().is_some()
+        })
     }
 
     /// Reject a folder only if a literal prefix proves no descendant can match.
@@ -53,7 +85,17 @@ impl Filter {
     }
 
     fn of(project: &ProjectFile, boundary: &BoundaryDef) -> Result<Self, String> {
-        let (ignore, include) = Self::globs(project, boundary);
+        Self::including(project, boundary, None)
+    }
+
+    /// The boundary's filter with `more` added to its includes, as a committed `include` would.
+    fn including(
+        project: &ProjectFile,
+        boundary: &BoundaryDef,
+        more: Option<&str>,
+    ) -> Result<Self, String> {
+        let (ignore, mut include) = Self::globs(project, boundary);
+        include.extend(more.map(str::to_owned));
         Self::from_globs(&ignore, &include)
     }
 
@@ -105,9 +147,11 @@ impl Filter {
         self.include.set.is_match(path)
     }
 
-    /// Whether to skip a path after applying the combined include and ignore patterns.
-    pub fn ignored(&self, path: &str) -> bool {
-        (default_ignored(path) || self.ignore.set.is_match(path)) && !self.includes(path)
+    /// Whether to skip a path after applying the combined include and ignore patterns. The
+    /// built-in list applies as `tracking` says; the config's own lists apply to every file.
+    pub fn ignored(&self, path: &str, tracking: Tracking) -> bool {
+        (default_ignored_as(path, tracking) || self.ignore.set.is_match(path))
+            && !self.includes(path)
     }
 }
 
@@ -118,19 +162,38 @@ pub struct Scope(Vec<(Patterns, Filter)>);
 impl Scope {
     /// Compile ownership and filters for the target and the boundaries it uses.
     pub fn new(project: &ProjectFile, target: &str) -> Result<Self, String> {
+        Self::including(project, target, None)
+    }
+
+    /// The same boundaries, each with an `include` of every path, so every file they own counts
+    /// whatever their ignore lists say: the reach of a target that may read any file there.
+    pub fn reaching_all(project: &ProjectFile, target: &str) -> Result<Self, String> {
+        Self::including(project, target, Some("**"))
+    }
+
+    fn including(project: &ProjectFile, target: &str, more: Option<&str>) -> Result<Self, String> {
         let mut groups = Vec::new();
         for boundary in dependencies(project, target)? {
             let paths = Patterns::compile(boundary.paths.iter().map(|p| &p.value))?;
-            groups.push((paths, Filter::of(project, boundary)?));
+            groups.push((paths, Filter::including(project, boundary, more)?));
         }
         Ok(Self(groups))
     }
 
-    /// Whether any boundary in scope owns and counts this file.
-    pub fn matches(&self, path: &str) -> bool {
+    /// Whether any boundary in scope owns and counts this file, which Git treats as `tracking`.
+    pub fn matches(&self, path: &str, tracking: Tracking) -> bool {
         self.0
             .iter()
-            .any(|(paths, filter)| paths.set.is_match(path) && !filter.ignored(path))
+            .any(|(paths, filter)| paths.set.is_match(path) && !filter.ignored(path, tracking))
+    }
+
+    /// Whether a boundary in scope owns `path`, or could own a path below it, whatever its
+    /// filters leave out: the target's reach, its own lane and the lanes it uses.
+    pub fn reaches(&self, path: &str) -> bool {
+        let folder: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+        self.0
+            .iter()
+            .any(|(paths, _)| paths.set.is_match(path) || paths.holds_below(&folder))
     }
 
     /// Whether a boundary in scope owns and force-includes this file.

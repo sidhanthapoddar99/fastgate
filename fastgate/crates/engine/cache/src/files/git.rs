@@ -8,7 +8,7 @@ use fastgate_workspace::git::{Inherited, Repo};
 use sha2::Sha256;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 use std::{fs, thread};
 
@@ -19,6 +19,7 @@ const WORDS: usize = 24 << 10;
 pub const HEAD_LOG: &str = ".git/logs/HEAD";
 
 /// The project's checkout, or a submodule's inside it.
+#[derive(Clone)]
 pub(super) struct Tree {
     /// Where it lies in the project's checkout, with a slash at its end, or empty.
     pub(super) prefix: String,
@@ -26,8 +27,9 @@ pub(super) struct Tree {
     /// Git collapses a folder with no tracked children into one entry. Keep those
     /// names even if the folder is empty and the expanded file list omits it.
     pub(super) folders: Vec<String>,
-    /// Only names missing from the top-level index need separate storage.
-    pub(super) untracked: BTreeSet<String>,
+    /// Only names missing from the top-level index need separate storage. Shared, so the threads
+    /// that look at the files can tell which ones Git tracks.
+    pub(super) untracked: Arc<BTreeSet<String>>,
 }
 
 /// When HEAD last moved. A branch that was checked out and left again leaves every file as it was,
@@ -128,7 +130,7 @@ impl Tree {
             loose = self.ask(&["--others", "--exclude-standard"]).wait(until)?;
         }
         if self.prefix.is_empty() {
-            self.untracked
+            Arc::make_mut(&mut self.untracked)
                 .extend(loose.iter().map(|p| p.trim_end_matches('/').to_owned()));
         }
         Ok((tracked, loose))

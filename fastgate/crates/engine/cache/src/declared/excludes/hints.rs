@@ -93,7 +93,7 @@ fn list(
     shown: &mut Hints,
 ) -> Result<(), Unkeyable> {
     let model = loaded.compiled.model();
-    let read_globs = GlobScope::new(&globs(model.targets[unit].reads.iter()))?;
+    let read_globs = GlobScope::new(&globs(model.targets[unit].inputs()))?;
     let rules = explicit::owner_rules(model, unit)
         .map(|(_, rule)| OwnerScope::new(rule))
         .collect::<Result<Vec<_>, _>>()?;

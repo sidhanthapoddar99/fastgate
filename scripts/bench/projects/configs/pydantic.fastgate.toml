@@ -4,7 +4,7 @@
 
 [boundary.suite]
 paths = ["**"]
-include = ["docs/**", "tests/**/*.md"]
+include = ["docs/**", "tests/**/*.md", "pydantic-core/README.md"]
 
 [target.python]
 boundary = "suite"

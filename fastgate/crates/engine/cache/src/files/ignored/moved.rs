@@ -43,6 +43,13 @@ impl Ignored {
         })
     }
 
+    /// Whether this look found `path`: a file, an installation record or a revision.
+    pub fn held(&self, path: &Path) -> bool {
+        let maps = [&self.files, &self.installed, &self.revisions];
+        path.to_str()
+            .is_some_and(|name| maps.iter().any(|map| map.contains_key(name)))
+    }
+
     /// Whether the file at `path` holds in the later look `now` what it held.
     pub fn same(&self, now: &Self, path: &Path) -> bool {
         path.to_str().is_some_and(|name| {

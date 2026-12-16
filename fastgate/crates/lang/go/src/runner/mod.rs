@@ -110,7 +110,8 @@ impl Runner for GoRunner<'_> {
 impl GoRunner<'_> {
     /// What Go's saved results need to answer for this run, or `None` when the run must not ask
     /// for them: it reuses nothing, it runs one case to see it run, or something Go does not key
-    /// stands between it and the tests.
+    /// stands between it and the tests. A run that may not take a tool's saved answer, because a
+    /// file Git never lists moved since the target's pass, leaves every result saved before alone.
     fn trust(
         &self,
         ctx: &RunCtx<'_>,
@@ -122,8 +123,9 @@ impl GoRunner<'_> {
         if self.fresh || one_case || !ctx.run.wrap.is_empty() || options.unkeyed_flag() {
             return None;
         }
+        let packages = &selection.packages;
         self.cache(ctx)
-            .and_then(|cache| Trust::start(&cache, ctx.root, &selection.packages))
+            .and_then(|cache| Trust::start(&cache, ctx.root, packages, !ctx.replay))
             .map_err(|why| {
                 ctx.launcher
                     .note(&format!("every package runs, because {why}"));

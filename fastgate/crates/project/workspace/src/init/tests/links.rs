@@ -102,7 +102,7 @@ fn an_edit_selects_its_boundary_even_at_the_root() {
     let run = |path: &str| -> Vec<String> {
         let changes = Changes {
             paths: vec![path.into()],
-            outside: Vec::new(),
+            ..Changes::default()
         };
         let plan = select(&loaded.compiled, &changes).expect("a plan");
         plan.run.into_iter().map(|target| target.name).collect()

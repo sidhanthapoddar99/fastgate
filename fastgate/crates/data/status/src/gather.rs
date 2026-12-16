@@ -393,7 +393,7 @@ impl Gatherer {
         } else {
             STORE_EVERY
         };
-        if !Stored::stands(self.store.as_ref(), &stamp, now, every) {
+        if !Stored::stands(self.store.as_ref(), stamp, now, every) {
             self.ended = false;
             let known = &mut self.failures;
             let read = Stored::read(home, stamp, now, |r| history::read(r, at_ms, known));
@@ -401,7 +401,7 @@ impl Gatherer {
         }
         self.commands.refresh(home, stamp, (now, at_ms), every);
         self.activity.refresh(home, stamp, (now, at_ms));
-        if self.cases_wanted && !Stored::stands(self.cases.as_ref(), &stamp, now, CASES_EVERY) {
+        if self.cases_wanted && !Stored::stands(self.cases.as_ref(), stamp, now, CASES_EVERY) {
             let read = Stored::read(home, stamp, now, |r| history::read_cases(r, at_ms));
             self.cases = Some(read);
         }

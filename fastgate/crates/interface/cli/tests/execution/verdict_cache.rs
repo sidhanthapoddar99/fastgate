@@ -3,6 +3,7 @@
 mod absent;
 #[cfg(target_os = "linux")]
 mod boundaries;
+mod cache_names;
 mod containers;
 mod coordinator;
 mod environment;
@@ -11,14 +12,17 @@ mod holes;
 mod memory_cap;
 mod moved;
 mod narrowed;
+mod observed;
 mod own_output;
 mod reads_table;
+mod rewrites;
 mod rooted;
 mod runners;
 mod rust;
 mod shadow;
 mod shadow_builds;
 mod stale_guard;
+mod unseen;
 mod whole;
 
 use crate::common::{Sample, assert_reused, code, stdout, write_script};

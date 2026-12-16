@@ -12,12 +12,13 @@ mod packages;
 mod python;
 mod walk;
 
-use super::list::excluded;
 use super::scan::look;
 use super::seen::Look;
 use super::{Files, Opens, Stop};
 use crate::Unkeyable;
 use crate::key::feed;
+use crate::outputs::Outputs;
+use crate::outputs::excluded;
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Pattern;
@@ -57,6 +58,9 @@ pub struct Wanted {
     pub whole: Vec<PathBuf>,
     /// What the steps before the target write. Their inputs stand for it, so it does not count.
     pub made: Vec<Pattern>,
+    /// The absolute folders that the target's tools write, which may not exist yet. They do not
+    /// count.
+    pub outputs: Vec<PathBuf>,
     /// The only files that count by content, for a tool that opens no others.
     pub opens: Option<Opens>,
 }
@@ -86,8 +90,11 @@ pub struct Ignored {
     pub(crate) uncovered: Vec<PathBuf>,
     /// Credential files that count by size and time, because fastgate never opens one.
     pub unopened: Vec<PathBuf>,
-    /// Links to folders, which count by their text, while what they lead to counts where it lies.
-    pub folder_links: Vec<String>,
+    /// Each link to a folder of the checkout that the walk met where the key looks, with the folder
+    /// it leads to, both relative to the checkout's top.
+    pub(crate) links: Vec<(PathBuf, PathBuf)>,
+    /// The counted files that the config names, relative to the checkout's top, sorted.
+    named: Vec<String>,
 }
 
 type Digests = BTreeMap<String, [u8; 32]>;
@@ -152,11 +159,19 @@ impl Files {
     ) -> Result<Ignored, Unkeyable> {
         let look = Arc::new(look(&self.root, &self.exclude, until));
         let globs = Globs::of(wanted, scope)?;
+        let made = &wanted.made;
+        let outputs = Outputs::new(
+            &self.root,
+            &wanted.project,
+            &wanted.outputs,
+            &self.exclude,
+            made,
+        )?;
         let index = self.ignored_index(wanted);
         Ok(collect(
             entries,
             wanted,
-            &globs,
+            (&globs, &outputs),
             (&look, &self.repo, &index),
         )?)
     }
@@ -220,6 +235,12 @@ impl Ignored {
         digest(&self.files)
     }
 
+    /// The counted files that `include-ignored`, `reads`, a boundary's `include` or `rewrites`
+    /// names, relative to the checkout's top, sorted.
+    pub fn named(&self) -> &[String] {
+        &self.named
+    }
+
     /// The digest of every revision. It never holds in another checkout.
     pub fn revisions(&self) -> [u8; 32] {
         digest(&self.revisions)
@@ -245,12 +266,15 @@ fn digest(digests: &Digests) -> [u8; 32] {
 fn collect(
     entries: &Entries,
     wanted: &Wanted,
-    globs: &Globs,
+    (globs, outputs): (&Globs, &Outputs),
     (look, repo, index): (&Arc<Look>, &Repo, &Path),
 ) -> Result<Ignored, Stop> {
-    let mut walk = Walk::new(look, (wanted, globs), repo);
+    let mut walk = Walk::new(look, (wanted, globs, outputs), repo);
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
+        if walk.output(path) {
+            continue;
+        }
         if *folder {
             walk.ignored_folder(path)?;
             continue;
@@ -260,9 +284,8 @@ fn collect(
             continue;
         }
         let takes = globs.named(path) || wanted.seen.takes(path);
-        let lifted = !excluded(&look.exclude, path.as_ref()) || globs.lifts(path, &look.exclude);
         let link = std::fs::symlink_metadata(look.root.join(path)).is_ok_and(|it| it.is_symlink());
-        if !lifted || globs.made(path) || noise(path, link) && !globs.named(path) {
+        if noise(path, link) && !globs.named(path) {
             walk.omit(path)?;
             continue;
         }
@@ -276,13 +299,14 @@ fn collect(
     for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
         // Git names a folder here too that holds only ignored ones, which were walked above.
         let mut ignored = entries.ignored.iter();
-        if !ignored.any(|entry| Path::new(&entry.path).starts_with(path)) {
+        if !walk.output(path) && !ignored.any(|entry| Path::new(&entry.path).starts_with(path)) {
             walk.empty_folder(path);
         }
     }
     if wanted.node && !look.exclude.contains("node_modules") {
         node::above(look, &mut walk)?;
     }
+    let links = walk.linked_folders();
     let Walk {
         folders,
         packages,
@@ -298,11 +322,10 @@ fn collect(
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
     // a link that leads elsewhere changes the key though neither folder changed.
-    let links = folder_links.clone();
     let output = Output {
         folders,
         loose,
-        links,
+        links: folder_links,
     };
     let mut read = output.read(look, index, wanted.opens.as_ref())?;
     // The slash keeps a folder apart from a file of the same name.
@@ -310,7 +333,17 @@ fn collect(
     read.files.extend(counted);
     let mut revisions = packages.revisions;
     revisions.extend(read.revisions);
+    // Only a config that names something can name a counted file. A folder's entry ends with a
+    // slash and names no file.
+    let names = !wanted.also.is_empty() || !wanted.reads.is_empty() || !wanted.whole.is_empty();
+    let named = (names || globs.scoped()).then(|| {
+        let named = read.files.keys();
+        let named = named.filter(|path| !path.ends_with('/') && globs.named(path));
+        named.cloned().collect()
+    });
+    let named = named.unwrap_or_default();
     Ok(Ignored {
+        named,
         installed: packages.content,
         files: read.files,
         revisions,
@@ -319,7 +352,7 @@ fn collect(
         unwatched,
         uncovered,
         unopened: read.unopened,
-        folder_links,
+        links,
     })
 }
 

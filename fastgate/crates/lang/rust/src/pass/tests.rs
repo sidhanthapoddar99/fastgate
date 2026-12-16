@@ -83,6 +83,8 @@ impl Workspace {
         let ids: Vec<_> = packages.iter().map(|p| p["id"].clone()).collect();
         serde_json::json!({
             "workspace_root": root, "workspace_members": ids,
+            "target_directory": root.join("products"),
+            "build_directory": root.join("intermediate"),
             "workspace_default_members": ids, "packages": packages, "resolve": null,
         })
         .to_string()
@@ -206,6 +208,10 @@ fn a_package_keys_its_own_folder_and_its_local_dependencies_only() {
     let (found, asked) = workspace.inputs(&["a"], &[], &[]).unwrap();
     assert_eq!(workspace.relative(&found.folders), ["a", "shared"]);
     let root = workspace.root();
+    assert_eq!(
+        found.build_outputs,
+        [root.join("products"), root.join("intermediate")]
+    );
     assert!(found.files.contains(&root.join("Cargo.toml")));
     assert!(found.files.contains(&root.join("Cargo.lock")));
     let names: Vec<_> = found.facts.iter().map(|(name, _)| name.as_str()).collect();

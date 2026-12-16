@@ -42,10 +42,10 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
     let inputs = collect_shared_verdict(&req, &Derived::default(), &listing, until).unwrap();
     super::Snapshot {
         warning: None,
-        omitted: Vec::new(),
         files: std::sync::Arc::clone(listing.files()),
         inputs,
         facts: vec![("rustc".into(), rustc.into())],
+        outputs: std::sync::Arc::new(listing.outputs(&req).unwrap()),
     }
 }
 

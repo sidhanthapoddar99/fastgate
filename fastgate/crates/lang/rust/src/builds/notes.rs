@@ -1,0 +1,179 @@
+//! What fastgate notes of one Cargo build folder, kept in fastgate's home and never in the project:
+//! which whole builds the folder holds, and what a target's doctests took there.
+//!
+//! The notes of a build folder sit in a folder of the home named by the build folder's canonical
+//! path, so a checkout that moved finds none. The build folder holds a generation token, made once
+//! in the stale-build guard's folder, and each note begins with the token it was written under. A
+//! note whose token is not the build folder's is no note, so `cargo clean`, which removes the
+//! token with the build, ends every note of that build. Each note is a hint for speed alone.
+
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// Where the home's folder for the notes of every build folder is, made when first asked for.
+pub type Share<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
+
+/// The file in a build folder's guard folder that holds the build folder's generation token.
+const TOKEN: &str = "generation";
+/// The file in a build folder's notes folder that says which build folder they are of, so the
+/// home's pruning can find the notes whose build is gone.
+const OF: &str = "build";
+
+/// The notes of the build folders one run builds in, each token read once.
+pub struct Builds<'a> {
+    share: Option<Share<'a>>,
+    /// The notes of each build folder asked about, `None` for one with no token.
+    known: Mutex<BTreeMap<PathBuf, Option<Arc<Notes>>>>,
+}
+
+impl Default for Builds<'_> {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+impl<'a> Builds<'a> {
+    /// No notes: every hint they hold is missing.
+    pub const fn none() -> Self {
+        Self {
+            share: None,
+            known: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// The notes kept in the home folder that `share` gives.
+    pub fn new(share: Share<'a>) -> Self {
+        Self {
+            share: Some(share),
+            known: Mutex::default(),
+        }
+    }
+
+    /// The notes of `build`, when it has a token: one that its last build made.
+    pub(crate) fn found(&self, build: &Path) -> Option<Arc<Notes>> {
+        self.of(build, false)
+    }
+
+    /// The notes of `build`, its token made when it has none, for a build that just finished.
+    pub(crate) fn made(&self, build: &Path) -> Option<Arc<Notes>> {
+        self.of(build, true)
+    }
+
+    /// Reads the token of `build` once in the run, and asks for the home's folder only when it
+    /// has one, so a build folder with no notes adds nothing to the home.
+    fn of(&self, build: &Path, make: bool) -> Option<Arc<Notes>> {
+        let share = self.share?;
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        match known.get(build) {
+            Some(Some(notes)) => return Some(Arc::clone(notes)),
+            Some(None) if !make => return None,
+            _ => {}
+        }
+        let notes = Notes::open(share, build, make).map(Arc::new);
+        known.insert(build.to_owned(), notes.clone());
+        notes
+    }
+}
+
+/// The notes of one build folder under one token.
+pub(crate) struct Notes {
+    folder: PathBuf,
+    build: PathBuf,
+    token: String,
+}
+
+impl Notes {
+    fn open(share: Share<'_>, build: &Path, make: bool) -> Option<Self> {
+        let build = fastgate_base::path::canonical(build).ok()?;
+        let token = match token(&build) {
+            Some(token) => token,
+            None if make => made_token(&build)?,
+            None => return None,
+        };
+        let hash = Sha256::digest(build.as_os_str().as_encoded_bytes());
+        let folder = share().ok()?.join(fastgate_base::hex::encode(&hash[..8]));
+        Some(Self {
+            folder,
+            build,
+            token,
+        })
+    }
+
+    /// The note `name` of the kind `kind`, when it was written under the build folder's token.
+    pub(crate) fn read(&self, kind: &str, name: &str) -> Option<Vec<u8>> {
+        let path = self.folder.join(kind).join(name);
+        let bytes = fastgate_base::fs::regular::read(&path, 1 << 20).ok()??;
+        let body = bytes.strip_prefix(self.token.as_bytes())?;
+        body.strip_prefix(b"\n").map(<[u8]>::to_vec)
+    }
+
+    /// Writes the note `name` of the kind `kind` under the build folder's token. A note that
+    /// cannot be written is only missing next time.
+    pub(crate) fn keep(&self, kind: &str, name: &str, body: &[u8]) {
+        let folder = self.folder.join(kind);
+        let mut private = fastgate_base::fs::atomic::private_dir_builder();
+        if private.recursive(true).create(&folder).is_err() {
+            return;
+        }
+        let of = self.folder.join(OF);
+        let says = format!("{}\n{}", self.token, self.build.display());
+        if std::fs::read_to_string(&of).ok().as_deref() != Some(says.as_str()) {
+            let _ = fastgate_base::fs::atomic::write_unflushed(&of, says.as_bytes());
+        }
+        let mut text = self.token.as_bytes().to_vec();
+        text.push(b'\n');
+        text.extend_from_slice(body);
+        let _ = fastgate_base::fs::atomic::write_unflushed(&folder.join(name), &text);
+    }
+
+    /// Removes the note `name` of the kind `kind`.
+    pub(crate) fn forget(&self, kind: &str, name: &str) {
+        let _ = std::fs::remove_file(self.folder.join(kind).join(name));
+    }
+}
+
+/// The token of the build folder `build`, when one is there.
+fn token(build: &Path) -> Option<String> {
+    let path = crate::stale_guard::store_dir(build).join(TOKEN);
+    let text = fastgate_base::fs::regular::read(&path, 128).ok()??;
+    let token = String::from_utf8(text).ok()?;
+    (!token.is_empty()).then_some(token)
+}
+
+/// A new token for `build`, or the one another worker made first.
+fn made_token(build: &Path) -> Option<String> {
+    let store = crate::stale_guard::store_dir(build);
+    let mut private = fastgate_base::fs::atomic::private_dir_builder();
+    private.recursive(true).create(&store).ok()?;
+    let fresh = fastgate_base::random::uuid().ok()?;
+    // A token lost to a power cut only voids the notes made under it.
+    let (_made, _flushed) =
+        fastgate_base::fs::atomic::create_new(&store.join(TOKEN), fresh.as_bytes()).ok()?;
+    token(build)
+}
+
+/// The notes folders in `share` whose build folder is gone or holds another token: removed when
+/// `apply`, else only named.
+pub fn prune(share: &Path, apply: bool) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(share) else {
+        return Vec::new();
+    };
+    let mut stale = Vec::new();
+    for entry in entries.flatten() {
+        let folder = entry.path();
+        let of = std::fs::read_to_string(folder.join(OF)).unwrap_or_default();
+        let (kept, build) = of.split_once('\n').unwrap_or_default();
+        if kept.is_empty() || token(Path::new(build)).as_deref() != Some(kept) {
+            if apply {
+                let _ = std::fs::remove_dir_all(&folder);
+            }
+            stale.push(folder);
+        }
+    }
+    stale
+}
+
+#[cfg(test)]
+mod tests;

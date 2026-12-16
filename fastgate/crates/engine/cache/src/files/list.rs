@@ -5,6 +5,7 @@ use super::git::{Head, Tracked, Tree, submodule};
 use super::scan::Table;
 use super::seen::{Look, Seen};
 use super::stamp::{Stamp, unreadable};
+use crate::outputs::Outputs;
 use fastgate_base::fs::own_output;
 use fastgate_workspace::git::Repo;
 use sha2::{Digest, Sha256};
@@ -40,11 +41,15 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
         private: Vec::new(),
     };
     let mut index = Sha256::new();
+    // A file that Git would add counts for no target in an output that every target shares. A
+    // tool's own roots differ by target, so each target's key leaves those out itself.
+    let outputs = Outputs::new(&look.root, Path::new(""), &[], &look.exclude, &[])
+        .map_err(|why| Stop::Refused(why.0))?;
     let mut next = vec![Tree {
         prefix: String::new(),
         repo: repo.clone(),
         folders: Vec::new(),
-        untracked: BTreeSet::new(),
+        untracked: Default::default(),
     }];
     while let Some(mut tree) = next.pop() {
         list.heads.push(tree.head());
@@ -66,7 +71,7 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
                             prefix: prefix + "/",
                             repo,
                             folders: Vec::new(),
-                            untracked: BTreeSet::new(),
+                            untracked: Default::default(),
                         }),
                         Err(Stop::Refused(why)) => list.refuse(prefix, why),
                         Err(Stop::Late) => return Err(Stop::Late),
@@ -76,7 +81,7 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
         }
         for path in others {
             let path = tree.prefix.clone() + &path;
-            if excluded(&look.exclude, path.as_ref()) || own_output::is_at(&look.root.join(&path)) {
+            if outputs.untracked(path.as_ref()).is_some() || own_output::is_at(&look.root, &path) {
                 continue;
             }
             if let Some(nested) = path.strip_suffix('/') {
@@ -132,10 +137,4 @@ impl List {
         }
         Ok(vouched)
     }
-}
-
-/// Whether the config takes out one of the path's names.
-pub(super) fn excluded(exclude: &BTreeSet<String>, path: &Path) -> bool {
-    let named = |name: &str| exclude.contains(name);
-    !exclude.is_empty() && path.iter().any(|name| name.to_str().is_some_and(named))
 }

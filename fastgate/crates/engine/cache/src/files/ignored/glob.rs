@@ -3,7 +3,7 @@
 use super::{Wanted, excluded};
 use crate::Unkeyable;
 use crate::globs::{GlobScope, literal};
-use fastgate_workspace::boundary::Scope;
+use fastgate_workspace::boundary::{Scope, Tracking};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,6 @@ pub(super) struct Globs {
     scope: Option<Scope>,
     also: GlobScope,
     reads: GlobScope,
-    made: GlobScope,
     whole: Vec<PathBuf>,
     /// The part of each glob before its first wildcard, and each whole folder.
     starts: Vec<PathBuf>,
@@ -28,7 +27,6 @@ impl Globs {
             scope,
             also: GlobScope::new(&wanted.also)?,
             reads: GlobScope::new(&wanted.reads)?,
-            made: GlobScope::new(&wanted.made)?,
             whole: wanted.whole.clone(),
             starts: starts.chain(wanted.whole.iter().cloned()).collect(),
         })
@@ -42,11 +40,13 @@ impl Globs {
         self.scope.is_some()
     }
 
+    /// Git ignores every path this walk meets, so the whole built-in list applies to it.
     pub(super) fn file(&self, path: &str) -> bool {
         let own = self.inside(path).and_then(Path::to_str);
-        self.scope
-            .as_ref()
-            .is_none_or(|scope| self.named(path) || own.is_some_and(|name| scope.matches(name)))
+        let counts = |scope: &Scope| {
+            self.named(path) || own.is_some_and(|name| scope.matches(name, Tracking::Untracked))
+        };
+        self.scope.as_ref().is_none_or(counts)
     }
 
     pub(super) fn folder(&self, path: &str) -> bool {
@@ -110,10 +110,5 @@ impl Globs {
         let near = |start: &PathBuf| at.starts_with(start) || start.starts_with(at);
         let mut starts = self.starts.iter().filter(|start| excluded(exclude, start));
         self.inside(path).is_some_and(also) || starts.any(near)
-    }
-
-    pub(super) fn made(&self, path: &str) -> bool {
-        self.inside(path)
-            .is_some_and(|path| self.made.includes(path))
     }
 }

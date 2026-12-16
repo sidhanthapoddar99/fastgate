@@ -98,8 +98,21 @@ pub fn inputs(
         let programs: Vec<_> = found.programs.into_iter().collect();
         facts.push(("programs".to_owned(), programs.join("\n")));
     }
+    // A parallel worker may see the build folder before Cargo creates
+    // its cache markers. Use the output paths Cargo already reported.
+    let target = test
+        .build
+        .target_dir
+        .as_ref()
+        .map(|path| cwd.join(path))
+        .or_else(|| metadata.target_directory.clone());
+    let build = metadata
+        .build_directory
+        .filter(|path| Some(path) != metadata.target_directory.as_ref());
     Ok(PassInputs {
+        build_outputs: target.into_iter().chain(build).collect(),
         warning: found.warning,
+        whole_reach: found.whole_reach,
         promised: listed.promised.into_keys().collect(),
         unlisted: listed.unlisted,
         folders: found.folders.into_iter().collect(),
@@ -141,8 +154,13 @@ fn graphed(
             .and_then(|g| g.as_ref().ok())
             .map(|p| local_packages(p, &found.folders))
             .unwrap_or(listed_here);
-        let scan = doctests::scan(&local);
+        // The scan reads no source outside the checkout, whose top is a few looks up at most.
+        let checkout = fastgate_workspace::git::checkout_root(root)
+            .or_else(|| fastgate_base::path::canonical(root).ok())
+            .unwrap_or_else(|| root.to_owned());
+        let scan = doctests::scan(&local, &checkout);
         found.files.extend(scan.files);
+        found.whole_reach = scan.unnamed;
         found.warning = scan.warning.or_else(|| {
             let missing = found
                 .folders
@@ -203,6 +221,8 @@ pub(crate) fn promises(local: &[(&Package, PathBuf)]) -> BTreeMap<String, &'stat
 #[derive(Default)]
 struct Found {
     warning: Option<String>,
+    /// Whether a doc macro may read a listed file that no path names.
+    whole_reach: bool,
     folders: BTreeSet<PathBuf>,
     files: BTreeSet<PathBuf>,
     programs: BTreeSet<String>,

@@ -1,0 +1,286 @@
+//! The watch on the ignored files a boundary's key leaves out. A pass rests on the two looks at
+//! the files it counts; what the kernel saw on the rest can only add a stamp, or keep the pass of
+//! one run from being stored. A file Git lists is never watched, because any program on the
+//! machine may read one during a run.
+
+use super::whole::{Project, why};
+use crate::common::{commit, target};
+use serde_json::Value;
+use std::fs;
+use std::time::{Duration, Instant};
+
+/// A lane of the note and `data`, beside the lane `other`.
+const LANE: &str = "[boundary.fixture]\npaths = ['note', 'data/**']\n\
+                    [boundary.other]\npaths = ['other/**']\n\
+                    [target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['sh', 'note']\n";
+
+/// Marks the run, then holds once at `ready` until `release` while `hold` is there.
+const HOLD: &str = "echo run >> 'GIT/ran'\n\
+                    hold() { if [ -e 'GIT/hold' ]; then : > \"GIT/$1\"; \
+                    while [ ! -e \"GIT/$2\" ]; do sleep 0.05; done; fi; }\n";
+
+/// A project of [`LANE`] whose test runs `script` after [`HOLD`]. Git ignores the folder
+/// `data/dist` and the single file `data/fixture.log`, which a lane's key leaves out by their
+/// names; a doc of the lane and a file of another lane are listed.
+fn lane(script: &str) -> Project {
+    let project = Project::command(LANE);
+    project.write(".gitignore", "/target\n/data/dist/\n/data/fixture.log\n");
+    for (path, text) in [
+        ("data/dist/fixture.json", "A"),
+        ("data/fixture.log", "A"),
+        ("data/README.md", "doc"),
+        ("other/code.txt", "code"),
+    ] {
+        project.write(path, text);
+    }
+    project.write("note", &format!("{HOLD}{script}"));
+    commit(project.root(), "a lane with ignored files");
+    project
+}
+
+/// The causes of the diagnostics with `code`.
+fn said<'a>(report: &'a Value, code: &str) -> Vec<&'a str> {
+    let all = report["diagnostics"].as_array().into_iter().flatten();
+    let found = all.filter(|item| item["code"] == code);
+    found.filter_map(|item| item["cause"].as_str()).collect()
+}
+
+/// Waits until the test made the mark `name`, a state, while the run holds.
+fn mark(project: &Project, name: &str) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !project.git.join(name).is_file() {
+        assert!(Instant::now() < until, "the test never made `{name}`");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn clear(project: &Project, marks: &[&str]) {
+    for name in marks {
+        fs::remove_file(project.git.join(name)).expect("removed");
+    }
+}
+
+/// A test reads an ignored file of its lane while another program puts other bytes there and the
+/// first ones back. The run stores no pass and says which lines settle it; the pass of before
+/// stays, and the next run starts the test again.
+#[test]
+fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
+    let twice = "cat data/dist/fixture.json\nhold ready release\n\
+                 cat data/dist/fixture.json\nhold read restored\n";
+    let once = "hold ready release\ncat data/fixture.log\nhold read restored\n";
+    for (script, file) in [
+        (twice, "data/dist/fixture.json"),
+        (once, "data/fixture.log"),
+    ] {
+        let project = lane(script);
+        project.fresh_once("the first run");
+        project.write("data/input.txt", "two");
+        let before = project.ran();
+        let report = project.run_held(|project| {
+            project.write(file, "B");
+            project.write(".git/release", "");
+            mark(project, "read");
+            project.write(file, "A");
+            project.write(".git/restored", "");
+        });
+        clear(&project, &["read", "restored"]);
+        assert_eq!(project.ran(), before + 1, "{report}");
+        assert!(why(&report).contains(file), "{file}: {report}");
+        assert!(!why(&report).contains("was stored"), "{file}: {report}");
+        let warned = said(&report, "FG6038");
+        assert_eq!(warned.len(), 1, "{file}: {report}");
+        let folder = if file.contains("dist") {
+            "dist"
+        } else {
+            "fixture.log"
+        };
+        for line in [
+            format!("[target.t]\nrewrites = [\"{file}\"]"),
+            format!("add `{folder}` to `[cache] exclude`"),
+        ] {
+            assert!(warned[0].contains(&line), "{line}: {}", warned[0]);
+        }
+        project.write("data/input.txt", "one");
+        project.reused("the pass of before stays");
+        project.write("data/input.txt", "two");
+        project.fresh_once("no pass was stored for the swapped bytes");
+    }
+}
+
+/// A file a test read once is an input from then on. A later run whose test does not read it, while
+/// another program puts other bytes there and the first ones back, stores no pass.
+#[test]
+fn a_learned_file_swapped_and_put_back_during_a_later_run_stores_no_pass() {
+    let project =
+        lane("if [ -e 'GIT/read-it' ]; then cat data/dist/fixture.json; fi\nhold ready release\n");
+    project.write(".git/read-it", "");
+    let first = project.fresh_once("the first run learns the file");
+    assert_eq!(said(&first, "FG2048").len(), 1, "{first}");
+    clear(&project, &["read-it"]);
+    project.write("data/input.txt", "two");
+    let report = project.run_held(|project| {
+        project.write("data/dist/fixture.json", "B");
+        project.write("data/dist/fixture.json", "A");
+    });
+    assert!(!why(&report).contains("was stored"), "{report}");
+    let warned = said(&report, "FG6038");
+    assert_eq!(warned.len(), 1, "{report}");
+    assert!(
+        warned[0].contains("data/dist/fixture.json"),
+        "{}",
+        warned[0]
+    );
+    project.fresh_once("no pass was stored over the swap");
+}
+
+/// A file opened for reading and writing and read through a mapping makes no read event. The
+/// open alone adds its stamp, so an edit to it starts the test again.
+#[test]
+fn an_ignored_file_read_through_a_mapping_gets_a_stamp() {
+    let script = "/usr/bin/python3 -c \"import mmap, os\n\
+                  fd = os.open('data/dist/fixture.json', os.O_RDWR)\n\
+                  view = mmap.mmap(fd, 0)\nassert view[:1] == b'A'\n\
+                  view.close(); os.close(fd)\"\n";
+    let project = lane(script);
+    let report = project.fresh_once("the first run");
+    assert!(why(&report).contains("was stored"), "{report}");
+    let noted = said(&report, "FG2048");
+    assert_eq!(noted.len(), 1, "{report}");
+    assert!(noted[0].contains("data/dist/fixture.json"), "{}", noted[0]);
+    project.write("data/dist/fixture.json", "A2");
+    project.fresh_once("the mapped file changed");
+}
+
+/// Another program reads a listed file of another lane, a doc of this lane and an ignored file of
+/// this lane while the test runs. Only the ignored file joins the pass; nothing is refused and no
+/// earlier pass goes.
+#[test]
+fn reads_by_another_program_during_the_run_keep_the_pass() {
+    let project = lane("hold ready release\n");
+    project.fresh_once("the first run");
+    project.write("data/input.txt", "two");
+    let report = project.run_held(|project| {
+        for path in ["other/code.txt", "data/README.md", "data/dist/fixture.json"] {
+            fs::read(project.root().join(path)).expect("read");
+        }
+    });
+    assert!(why(&report).contains("was stored"), "{report}");
+    let noted = said(&report, "FG2048");
+    assert_eq!(noted.len(), 1, "{report}");
+    assert!(
+        noted[0].contains("now checks ignored file `data/dist/fixture.json`"),
+        "{}",
+        noted[0]
+    );
+    assert!(
+        !noted[0].contains("README") && !noted[0].contains("other/"),
+        "{}",
+        noted[0]
+    );
+    project.write("data/input.txt", "one");
+    project.reused("the pass of before stays");
+    project.write("data/input.txt", "two");
+    project.reused("the pass of the held run");
+    project.write("data/dist/fixture.json", "changed");
+    project.fresh_once("the stamped ignored file changed");
+}
+
+/// Another program edits a file of another lane and saves a doc of this lane through a temporary
+/// file and a rename while the test runs. Neither is an input, so the pass is stored, unwarned.
+#[test]
+fn edits_beside_the_lane_during_the_run_keep_the_pass_unwarned() {
+    let project = lane("hold ready release\n");
+    let report = project.run_held(|project| {
+        project.write("other/code.txt", "edited");
+        project.write("data/README.md.tmp", "saved");
+        let root = project.root();
+        fs::rename(root.join("data/README.md.tmp"), root.join("data/README.md")).expect("saved");
+    });
+    assert!(why(&report).contains("was stored"), "{report}");
+    for code in ["FG2048", "FG2051", "FG6038"] {
+        assert!(said(&report, code).is_empty(), "{code}: {report}");
+    }
+    project.reused("the edits were outside the lane");
+}
+
+/// Scratch the test makes and removes, and a report it writes again without reading it, are
+/// what a run makes: they cost no pass.
+#[test]
+fn what_a_test_writes_without_reading_what_was_there_keeps_the_pass() {
+    let scratch = "echo x > data/dist/scratch\ncat data/dist/scratch\nrm data/dist/scratch\n";
+    lane(scratch).fresh_once("scratch made, read and removed");
+    let project = lane("date +%s%N > data/dist/report.xml\n");
+    project.fresh_once("the report is new");
+    project.write("data/input.txt", "two");
+    let report = project.fresh_once("the report of the run before is written again");
+    assert!(why(&report).contains("was stored"), "{report}");
+    assert!(said(&report, "FG6038").is_empty(), "{report}");
+}
+
+/// A hard link, a link to a folder nobody declared and a path that is not there at the start, all
+/// below an ignored folder of the lane, refuse nothing.
+#[test]
+fn links_and_missing_paths_below_an_ignored_folder_refuse_nothing() {
+    let beside = tempfile::tempdir().expect("a folder");
+    fs::write(beside.path().join("far"), "far").expect("written");
+    let script =
+        "cat data/dist/hard data/dist/linked/far\ncat data/dist/missing 2>/dev/null || true\n";
+    let project = lane(script);
+    let root = project.root();
+    fs::hard_link(root.join("data/input.txt"), root.join("data/dist/hard")).expect("a hard link");
+    std::os::unix::fs::symlink(beside.path(), root.join("data/dist/linked")).expect("a link");
+    let report = project.fresh_once("the first run");
+    assert!(why(&report).contains("was stored"), "{report}");
+}
+
+/// A hit starts no test, so it watches nothing and walks no ignored folder.
+#[test]
+fn a_hit_watches_nothing() {
+    let project = lane("cat data/dist/fixture.json\n");
+    let fresh = project.fresh("the first run");
+    let watched = |report: &Value| {
+        let stages = report["stages"].as_array().into_iter().flatten();
+        stages
+            .clone()
+            .any(|stage| stage["name"] == "cache_input_watch")
+    };
+    assert!(watched(&fresh), "a fresh run watches: {fresh}");
+    let hit = project.reused("nothing changed");
+    assert!(!watched(&hit), "{hit}");
+    assert!(target(&hit, "t")["cache"]["state"] == "reused", "{hit}");
+}
+
+/// A folder that holds a `CACHEDIR.TAG` beginning with the tag's signature is an output, whatever
+/// tool the target runs: what a test reads there while another program swaps it keeps the pass,
+/// unwarned. A tag without the signature marks nothing, so the same swap stores no pass.
+#[test]
+fn a_cache_folder_marked_by_its_tag_is_never_watched() {
+    let twice = "cat data/dist/fixture.json\nhold ready release\n\
+                 cat data/dist/fixture.json\nhold read restored\n";
+    let signed = "Signature: 8a477f597d28d172789f06886806bc55\n# a cache\n";
+    for (tag, keeps) in [(signed, true), ("Signature: another tool's\n", false)] {
+        let project = lane(twice);
+        project.write("data/dist/CACHEDIR.TAG", tag);
+        project.fresh_once("the first run");
+        project.write("data/input.txt", "two");
+        let report = project.run_held(|project| {
+            project.write("data/dist/fixture.json", "B");
+            project.write(".git/release", "");
+            mark(project, "read");
+            project.write("data/dist/fixture.json", "A");
+            project.write(".git/restored", "");
+        });
+        clear(&project, &["read", "restored"]);
+        assert_eq!(
+            why(&report).contains("was stored"),
+            keeps,
+            "{tag}: {report}"
+        );
+        assert_eq!(said(&report, "FG6038").is_empty(), keeps, "{tag}: {report}");
+        if keeps {
+            for code in ["FG2048", "FG2051"] {
+                assert!(said(&report, code).is_empty(), "{code}: {report}");
+            }
+        }
+    }
+}

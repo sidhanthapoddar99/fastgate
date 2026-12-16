@@ -681,18 +681,23 @@ fn launch(
         None
     };
     let eligible = |cache: &&mut verdict_cache::Run<'_>| reuse::eligible(req, t, cache);
-    let cache = cache.filter(eligible);
+    let mut cache = cache.filter(eligible);
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.target_starts(t.name);
+    }
     let compiler = cache
         .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
     let programs = cache.as_deref().and_then(|cache| cache.programs(t.name));
-    let t = target::In { compiler, ..*t };
-    let build_watch = cache
-        .as_deref()
-        .and_then(|cache| cache.single_watch(t.name));
-    let watch = (stage.watch, programs.as_ref(), build_watch);
-    target::run(req, &t, watch, stage.progress, stage.phase, strict)
+    let replay = cache.as_deref().is_none_or(|cache| cache.replays(t.name));
+    let watch = (stage.watch, programs.as_ref(), replay);
+    let started = target::In { compiler, ..*t };
+    let leaf = target::run(req, &started, watch, stage.progress, stage.phase, strict);
+    if let Some(cache) = cache {
+        cache.target_ends(t.name);
+    }
+    leaf
 }
 
 /// What every target of a run shares while it runs.

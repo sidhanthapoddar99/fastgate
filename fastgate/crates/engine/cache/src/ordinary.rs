@@ -3,7 +3,7 @@
 use crate::input::InputStamp;
 use crate::maintenance::{self, ORDINARY, target_marker};
 use crate::{Unkeyable, key::feed};
-use fastgate_base::fs::{atomic, regular};
+use fastgate_base::fs::regular;
 use fastgate_base::hex;
 use fastgate_store::{Area, CacheShare, Home, ProjectId, entry_dir};
 
@@ -32,6 +32,7 @@ pub use lookup::{BoundLookup, Lookup};
 pub use verdict::{
     KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
+pub use verdict_notes::learned;
 pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
 
 const MAX_ENTRY: usize = 16 << 20;
@@ -134,7 +135,7 @@ impl SampleRate {
 }
 
 impl Results {
-    fn open_read_only(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
+    pub(crate) fn existing_folder(home: &Home, project: &ProjectId) -> Result<PathBuf, Unkeyable> {
         let cache = home.path(Area::Cache);
         let project_dir = cache.join(project.folder_name());
         let share = project_dir.join(CacheShare::Results.name());
@@ -158,6 +159,11 @@ impl Results {
                 "the ordinary results project claim differs",
             )));
         }
+        Ok(folder)
+    }
+
+    fn open_read_only(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
+        let folder = Self::existing_folder(home, project)?;
         let keys = home
             .existing_case_keys()
             .map_err(unavailable)?
@@ -259,7 +265,7 @@ fn publish(path: &Path, receipt: Receipt) -> Result<(), Unkeyable> {
             "the record of the pass exceeded the entry limit".into(),
         ));
     }
-    atomic::write_unflushed(path, &sealed::seal(&data)).map_err(unavailable)
+    maintenance::automatic::write(path, &sealed::seal(&data)).map_err(unavailable)
 }
 
 /// Keeps a hint or a note beside the passes, sealed like them.

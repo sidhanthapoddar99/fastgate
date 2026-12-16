@@ -4,17 +4,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// The declared reach of the units over the Git inventory and the paths their owners add.
+/// `untracked` names those of `git` that Git does not track; an observed path Git does not list
+/// is not tracked either.
 pub(crate) fn map_paths(
     compiled: &Compiled,
     units: &BTreeSet<&str>,
     observed: impl Iterator<Item = PathBuf>,
     git: Vec<String>,
+    mut untracked: BTreeSet<String>,
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let mut paths: BTreeSet<String> = git.into_iter().collect();
     for path in observed {
-        paths.insert(text(path)?);
+        let path = text(path)?;
+        if !paths.contains(&path) {
+            untracked.insert(path.clone());
+            paths.insert(path);
+        }
     }
-    Ok(unit_paths(&reached_by(compiled, paths)?, units))
+    Ok(unit_paths(&reached_by(compiled, paths, untracked)?, units))
 }
 
 /// An observed path as the text the selection rules match.
@@ -27,17 +34,20 @@ pub(crate) fn text(path: PathBuf) -> Result<String, Unkeyable> {
 /// Every unit that `paths` reach through the model's rules, with the paths that reach it.
 pub(crate) type Reached = BTreeMap<String, BTreeSet<String>>;
 
-/// What `paths` reach through the selection model's rules. Each path is mapped on its own, so what
-/// two sets reach together is what each of them reaches, joined.
+/// What `paths` reach through the selection model's rules, where Git does not track those of
+/// them in `untracked`. Each path is mapped on its own, so what two sets reach together is what
+/// each of them reaches, joined.
 pub(crate) fn reached_by(
     compiled: &Compiled,
     paths: BTreeSet<String>,
+    untracked: BTreeSet<String>,
 ) -> Result<Reached, Unkeyable> {
     #[cfg(test)]
     tests::MAPPED.with(|mapped| mapped.set(mapped.get() + paths.len()));
     let changes = Changes {
         paths: paths.into_iter().collect(),
         outside: Vec::new(),
+        untracked,
     };
     let plan = fastgate_workspace::select::select_checks(compiled, &changes)
         .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))?;
@@ -86,6 +96,7 @@ pub(crate) mod tests {
             &units,
             [PathBuf::from("future.fixture")].into_iter(),
             git,
+            BTreeSet::new(),
         )
         .unwrap();
         assert_eq!(
@@ -121,6 +132,7 @@ reads = ["app.py"]
             &BTreeSet::from(["python"]),
             std::iter::empty(),
             vec!["app.py".into(), "otherwise-unowned".into()],
+            BTreeSet::new(),
         )
         .unwrap();
         // Nothing owns app.py, so the reach is empty; the declared walk adds the target's reads.
