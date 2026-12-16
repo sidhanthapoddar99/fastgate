@@ -9,14 +9,14 @@ use crate::declared::{Stamps, Whole};
 use crate::input::{InputKind, InputStamp};
 use crate::maintenance::{LockMode, with_ordinary};
 use fastgate_base::hex;
-use fastgate_store::{Home, ProjectId};
+use fastgate_store::{CaseKeys, Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
     fs, io,
-    path::Path,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -60,12 +60,35 @@ pub struct KeyedRun<'a> {
     /// Canonical encoding of the target's effective settings, hashed as its own `settings` part.
     pub settings: &'a [u8],
     pub environment: &'a [(OsString, OsString)],
-    pub configs: &'a [std::path::PathBuf],
+    pub configs: &'a [PathBuf],
     pub inputs: &'a [InputStamp],
     /// The whole checkout, for a target that declares no inputs.
     pub whole: Option<&'a Whole>,
     /// Named values no file holds, in a stable order.
     pub facts: &'a [(String, String)],
+}
+
+/// What every key of one target at one moment is keyed by alike: all of a [`KeyedRun`] but its
+/// action and settings, which differ between the target's builds.
+#[derive(Clone, Copy)]
+pub struct SharedParts<'a> {
+    pub environment: &'a [(OsString, OsString)],
+    pub configs: &'a [PathBuf],
+    pub inputs: &'a [InputStamp],
+    /// The whole checkout, for a target that declares no inputs.
+    pub whole: Option<&'a Whole>,
+    /// Named values no file holds, in a stable order.
+    pub facts: &'a [(String, String)],
+}
+
+/// The parts of [`SharedParts`], each hashed once, from which every build of the target gets its
+/// key by adding its own action and settings.
+pub struct KeyedInputs<'a> {
+    keys: &'a CaseKeys,
+    root: &'a Path,
+    parts: BTreeMap<String, String>,
+    /// The hash of each variable by itself, which a note compares.
+    environment: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy)]
@@ -224,76 +247,76 @@ impl Results {
             whole,
             facts,
         } = run;
-        let root = scope.root;
-        let hash = |h: Sha256| hex::encode(self.keys.for_result(&h.finalize().into()));
+        let shared = SharedParts {
+            environment,
+            configs,
+            inputs,
+            whole,
+            facts,
+        };
+        let hashed = self.keyed_inputs(scope, shared);
+        hashed.key(target, action, settings)
+    }
+
+    /// Hashes once what every key of one target at one moment holds alike, so that each of its
+    /// builds hashes only its own action and settings.
+    pub fn keyed_inputs<'a>(
+        &'a self,
+        scope: VerdictScope<'a>,
+        shared: SharedParts<'_>,
+    ) -> KeyedInputs<'a> {
+        let SharedParts {
+            environment,
+            configs,
+            inputs,
+            whole,
+            facts,
+        } = shared;
+        let (keys, root) = (&self.keys, scope.root);
+        let (environment_part, environment) = environment_parts(keys, environment, root);
         let mut parts: BTreeMap<String, String> = BTreeMap::new();
-        let mut repository = Sha256::new();
-        feed(
-            &mut repository,
-            b"Git directory",
-            scope.common_git_dir.as_os_str().as_encoded_bytes(),
-        );
-        feed(
-            &mut repository,
-            b"project prefix",
-            scope.project_prefix.as_bytes(),
-        );
-        parts.insert("repository scope".into(), hash(repository));
-        let mut arguments = Sha256::new();
-        for word in action {
-            recipe::value(&mut arguments, b"argument", word, root);
-        }
-        parts.insert("action".into(), hash(arguments));
-        if !settings.is_empty() {
-            let mut settings_hash = Sha256::new();
-            feed(&mut settings_hash, b"settings", settings);
-            parts.insert("settings".into(), hash(settings_hash));
-        }
-        let mut env = Sha256::new();
-        let mut environment_hashes = BTreeMap::new();
-        for (name, value) in environment {
-            feed(&mut env, b"name", name.as_encoded_bytes());
-            recipe::value(&mut env, b"value", value, root);
-            let mut item = Sha256::new();
-            feed(&mut item, b"name", name.as_encoded_bytes());
-            recipe::value(&mut item, b"value", value, root);
-            environment_hashes.insert(name.to_string_lossy().into_owned(), hash(item));
-        }
-        parts.insert("environment".into(), hash(env));
-        let mut stamps = BTreeMap::<_, Sha256>::new();
-        for input in inputs {
-            let (path, kind) = input.key();
-            let category = category(root, path, kind, configs);
-            let hash = stamps.entry(category).or_default();
-            feed(hash, b"path", path.as_os_str().as_encoded_bytes());
-            feed(hash, b"kind", format!("{kind:?}").as_bytes());
-            feed(hash, b"digest", input.digest());
-        }
-        parts.extend(
-            stamps
-                .into_iter()
-                .map(|(name, digest)| (name.into(), hash(digest))),
-        );
+        parts.insert("repository scope".into(), repository_part(keys, scope));
+        parts.insert("environment".into(), environment_part);
+        parts.extend(input_parts(keys, root, inputs, configs));
         // A target that declares its inputs has none of these parts, so its pass never answers for
         // one that sees the whole checkout.
         for (name, digest) in whole.iter().flat_map(|whole| whole.parts()) {
-            parts.insert(name.into(), hash(Sha256::new_with_prefix(digest)));
+            let digest = Sha256::new_with_prefix(digest);
+            parts.insert(name.into(), part_hex(keys, digest));
         }
         if !facts.is_empty() {
-            let mut toolchain = Sha256::new();
-            for (name, value) in facts {
-                feed(&mut toolchain, b"fact", name.as_bytes());
-                recipe::value(&mut toolchain, b"value", std::ffi::OsStr::new(value), root);
-            }
-            parts.insert("toolchain".into(), hash(toolchain));
+            parts.insert("toolchain".into(), toolchain_part(keys, facts, root));
         }
         let mut platform = Sha256::new();
-        feed(
-            &mut platform,
-            b"target triple",
-            env!("FASTGATE_CACHE_TARGET").as_bytes(),
-        );
-        parts.insert("platform".into(), hash(platform));
+        let triple = env!("FASTGATE_CACHE_TARGET").as_bytes();
+        feed(&mut platform, b"target triple", triple);
+        parts.insert("platform".into(), part_hex(keys, platform));
+        KeyedInputs {
+            keys,
+            root,
+            parts,
+            environment,
+        }
+    }
+}
+
+impl KeyedInputs<'_> {
+    /// The key of the build of `target` that runs `action`, with `settings`, the canonical
+    /// encoding of its effective settings, as its own `settings` part when there are any.
+    pub fn key(&self, target: &str, action: &[OsString], settings: &[u8]) -> VerdictKey {
+        // No part that every build shares is named `action` or `settings`, so these two add to
+        // them and replace none.
+        let mut parts = self.parts.clone();
+        let mut arguments = Sha256::new();
+        for word in action {
+            recipe::value(&mut arguments, b"argument", word, self.root);
+        }
+        parts.insert("action".into(), part_hex(self.keys, arguments));
+        if !settings.is_empty() {
+            let mut settings_hash = Sha256::new();
+            feed(&mut settings_hash, b"settings", settings);
+            parts.insert("settings".into(), part_hex(self.keys, settings_hash));
+        }
         let mut selector = Sha256::new();
         feed(&mut selector, b"format", FORMAT.as_bytes());
         feed(&mut selector, b"target", target.as_bytes());
@@ -301,11 +324,85 @@ impl Results {
             feed(&mut selector, name.as_bytes(), value.as_bytes());
         }
         VerdictKey {
-            selector: hash(selector),
+            selector: part_hex(self.keys, selector),
             parts,
-            environment: environment_hashes,
+            environment: self.environment.clone(),
         }
     }
+}
+
+/// `hash` under the home's case key, as a key holds each of its parts and its selector.
+fn part_hex(keys: &CaseKeys, hash: Sha256) -> String {
+    hex::encode(keys.for_result(&hash.finalize().into()))
+}
+
+/// The part that names the repository's shared Git directory and the project's place in it.
+fn repository_part(keys: &CaseKeys, scope: VerdictScope<'_>) -> String {
+    let mut repository = Sha256::new();
+    let git_dir = scope.common_git_dir.as_os_str().as_encoded_bytes();
+    feed(&mut repository, b"Git directory", git_dir);
+    feed(
+        &mut repository,
+        b"project prefix",
+        scope.project_prefix.as_bytes(),
+    );
+    part_hex(keys, repository)
+}
+
+/// The `environment` part, and the hash of each variable by itself.
+fn environment_parts(
+    keys: &CaseKeys,
+    environment: &[(OsString, OsString)],
+    root: &Path,
+) -> (String, BTreeMap<String, String>) {
+    let mut all = Sha256::new();
+    let mut each = BTreeMap::new();
+    for (name, value) in environment {
+        feed(&mut all, b"name", name.as_encoded_bytes());
+        recipe::value(&mut all, b"value", value, root);
+        let mut item = Sha256::new();
+        feed(&mut item, b"name", name.as_encoded_bytes());
+        recipe::value(&mut item, b"value", value, root);
+        each.insert(name.to_string_lossy().into_owned(), part_hex(keys, item));
+    }
+    (part_hex(keys, all), each)
+}
+
+/// One part for each [`category`] that holds any of `inputs`.
+fn input_parts(
+    keys: &CaseKeys,
+    root: &Path,
+    inputs: &[InputStamp],
+    configs: &[PathBuf],
+) -> Vec<(String, String)> {
+    // Each config's path as an input names it, worked out once for every input.
+    let configs: Vec<&Path> = configs
+        .iter()
+        .map(|config| config.strip_prefix(root).unwrap_or(config))
+        .collect();
+    let mut stamps = BTreeMap::<_, Sha256>::new();
+    for input in inputs {
+        let (path, kind) = input.key();
+        let hash = stamps.entry(category(path, kind, &configs)).or_default();
+        feed(hash, b"path", path.as_os_str().as_encoded_bytes());
+        feed(hash, b"kind", kind.name().as_bytes());
+        feed(hash, b"digest", input.digest());
+    }
+    stamps
+        .into_iter()
+        .map(|(name, hash)| (String::from(name), part_hex(keys, hash)))
+        .collect()
+}
+
+/// The `toolchain` part, of facts no file holds, with checkout paths in them written relative to
+/// the checkout, so the same toolchain keys alike in every worktree.
+fn toolchain_part(keys: &CaseKeys, facts: &[(String, String)], root: &Path) -> String {
+    let mut toolchain = Sha256::new();
+    for (name, value) in facts {
+        feed(&mut toolchain, b"fact", name.as_bytes());
+        recipe::value(&mut toolchain, b"value", std::ffi::OsStr::new(value), root);
+    }
+    part_hex(keys, toolchain)
 }
 
 /// Deletes every stored pass of `target`. The caller holds the folder's lock.
@@ -330,16 +427,10 @@ pub(super) fn purge(folder: &Path, target: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn category(
-    root: &Path,
-    path: &Path,
-    kind: InputKind,
-    configs: &[std::path::PathBuf],
-) -> &'static str {
-    if configs
-        .iter()
-        .any(|config| config.strip_prefix(root).unwrap_or(config) == path)
-    {
+/// The part an input of `kind` at `path` joins, where `configs` are the config files' paths as an
+/// input names them.
+fn category(path: &Path, kind: InputKind, configs: &[&Path]) -> &'static str {
+    if configs.contains(&path) {
         "configuration"
     } else if matches!(kind, InputKind::Executable | InputKind::NativeContent) {
         "tools"

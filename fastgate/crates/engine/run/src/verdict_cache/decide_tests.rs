@@ -1,17 +1,23 @@
 //! Parallel decision invariants: editing a file between looks refuses only its readers,
 //! multi-target parallel decisions match a single-threaded decision in every result and note,
 //! many targets sharing one language tool query run it once, a panicking snapshot worker never
-//! turns into a reused pass, and a finish checks the config once for every target it stores.
+//! turns into a reused pass, a finish checks the config once for every target it stores, and each
+//! key of a target, hashed from one look, is the key that the store makes for that build alone.
 
-use super::{Run, Scope};
+use super::key::{Built, action, settings, written_environment};
+use super::{Run, Scope, around};
 use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Ignored, Language, Languages, PassInputs, ToolQuery};
 use crate::session::{Report, TargetReport};
 use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
 use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_cache::ordinary::{SampleRate, VerdictNote, VerdictState};
+use fastgate_cache::ordinary::{
+    KeyedRun, SampleRate, VerdictKey, VerdictNote, VerdictScope, VerdictState,
+};
 use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, load};
+use fastgate_workspace::config::{
+    Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, RustGroup, RustTargets, load,
+};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -326,6 +332,118 @@ fn a_pass_of_the_whole_target_answers_a_part_and_is_not_drawn_for_a_check() {
     run.checks = super::check::Checks::One(SampleRate::ALWAYS);
     let decided = run.decide_all(&checkout.asked(&names[..1]));
     assert!(decided.reused.contains_key("t") && decided.sampled.is_empty());
+}
+
+/// A key's selector, parts and variables, which `VerdictKey` does not compare itself.
+type Bytes = (String, BTreeMap<String, String>, BTreeMap<String, String>);
+
+fn bytes(key: &VerdictKey) -> Bytes {
+    (
+        key.selector.clone(),
+        key.parts.clone(),
+        key.environment.clone(),
+    )
+}
+
+/// The key that the store makes by itself for each build of `t`, from one look at its inputs.
+struct EachBuild {
+    /// Of the part that the run narrows `t` to, built alone.
+    part: Option<Bytes>,
+    alone: Bytes,
+    group: Bytes,
+    any: Bytes,
+}
+
+/// The keys that `run` makes of the one target in `asked`, as own, grouped, whole and failed, and
+/// the key that the store makes for each of its builds by itself from the same look.
+fn keys_and_each_build(
+    run: &mut Run<'_>,
+    asked: &[(String, BTreeMap<String, String>)],
+) -> ([Option<Bytes>; 4], EachBuild) {
+    let listing = run.moment().expect("a look at the checkout");
+    let jobs = run.prepare_jobs(asked);
+    let before = run.take(&jobs, &listing).remove(0).expect("a snapshot");
+    let (job, loaded) = (&jobs[0], run.loaded);
+    let target = job.target.as_str();
+    let keys = run.keys(target, &job.effective, &before).expect("keys");
+    let made = [
+        Some(&keys.own),
+        keys.grouped.as_ref(),
+        keys.whole.as_ref(),
+        Some(&keys.failed),
+    ];
+    let whole = &loaded.config.runs[target];
+    let steps = around::steps(&loaded.config, &[], whole);
+    let scope = VerdictScope {
+        root: &loaded.root,
+        common_git_dir: &run.common_git_dir,
+        project_prefix: &run.place.repo.prefix,
+    };
+    let environment = written_environment(loaded, target, &job.effective);
+    let alone = |of: &TargetConfig, built| {
+        let action = action(loaded, (target, of), &steps, built).expect("a Rust target's action");
+        let keyed = KeyedRun {
+            action: &action,
+            settings: &settings(of),
+            environment: &environment,
+            configs: &run.configs,
+            inputs: before.inputs.stamps(),
+            whole: before.inputs.whole(),
+            facts: &before.facts,
+        };
+        bytes(&run.store.verdict_key(scope, target, keyed))
+    };
+    let each = EachBuild {
+        part: run.scoped.get(target).map(|part| alone(part, Built::Alone)),
+        alone: alone(whole, Built::Alone),
+        group: alone(whole, Built::Group),
+        any: alone(whole, Built::Any),
+    };
+    (made.map(|key| key.map(bytes)), each)
+}
+
+/// Every key of a target is hashed from one look at its inputs, and each is the key that the store
+/// makes for that build by itself: for the part of a target that a run narrows to, and for a target
+/// whose build folder decides whether it takes its group's build.
+#[test]
+fn keys_equal_one_verdict_key_per_build() {
+    let names = ["t", "u"].map(str::to_owned).to_vec();
+    let mut checkout = Checkout::new(names, |_| "read.txt");
+    let asked = checkout.asked(&checkout.names[..1]);
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+
+    let (made, each) = {
+        let (scoped, dir) = (narrowed(&checkout), checkout.claim("keys-part"));
+        let mut run = checkout.run_of(&scoped, &checkout.home, &dir, &languages);
+        keys_and_each_build(&mut run, &asked)
+    };
+    let part = each.part.expect("the run narrows `t`");
+    assert_ne!(part, each.alone, "a part and its whole target key apart");
+    assert_eq!(made, [Some(part), None, Some(each.alone), Some(each.any)]);
+
+    let held = checkout.loaded.config.runs.get_mut("t").expect("t");
+    let RunKind::Rust(rust) = &mut held.kind else {
+        panic!("a Rust target");
+    };
+    rust.build.group = Some(Box::new(RustGroup {
+        members: vec!["t".into(), "u".into()],
+        packages: vec!["t".into(), "u".into()],
+        features: Vec::new(),
+        targets: RustTargets::default(),
+        shares: Vec::new(),
+        build_settings: Default::default(),
+        only_held: true,
+    }));
+    let dir = checkout.claim("keys-held");
+    let mut run = checkout.run(&checkout.home, &dir, &languages);
+    let (made, each) = keys_and_each_build(&mut run, &asked);
+    assert!(each.part.is_none(), "the run narrows nothing");
+    assert_ne!(each.alone, each.group, "the group's build keys apart");
+    assert_eq!(
+        made,
+        [Some(each.alone), Some(each.group), None, Some(each.any)]
+    );
 }
 
 /// `count` target names that start with `prefix`.

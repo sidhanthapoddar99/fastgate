@@ -39,6 +39,19 @@ pub enum InputKind {
 }
 
 impl InputKind {
+    /// The kind's name as a pass's key holds it, the same as its `Debug` form.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Content => "Content",
+            Self::NativeContent => "NativeContent",
+            Self::Executable => "Executable",
+            Self::CompiledBytes => "CompiledBytes",
+            Self::CompiledDir => "CompiledDir",
+            Self::CompiledLink => "CompiledLink",
+            Self::Metadata => "Metadata",
+        }
+    }
+
     pub fn is_compiled(self) -> bool {
         matches!(
             self,
@@ -234,4 +247,37 @@ fn recheck_input_at(
         .filter(|input| input.kind == kind && (input.path == expected || input.path == path))
         .and_then(|input| input.memo.as_ref().map(|memo| (memo, input.digest)));
     capture_at(root, &path, kind, hint, now).map(|checked| checked.stamp(path, kind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::InputKind;
+
+    /// A pass's key holds each input's kind by its name, which was once its `Debug` form, so a
+    /// name that differs from it loses every stored pass.
+    #[test]
+    fn every_kind_is_named_as_its_debug_form() {
+        let kinds = [
+            InputKind::Content,
+            InputKind::NativeContent,
+            InputKind::Executable,
+            InputKind::CompiledBytes,
+            InputKind::CompiledDir,
+            InputKind::CompiledLink,
+            InputKind::Metadata,
+        ];
+        for kind in kinds {
+            // A kind added later has no arm here until it joins the list above.
+            match kind {
+                InputKind::Content
+                | InputKind::NativeContent
+                | InputKind::Executable
+                | InputKind::CompiledBytes
+                | InputKind::CompiledDir
+                | InputKind::CompiledLink
+                | InputKind::Metadata => {}
+            }
+            assert_eq!(kind.name(), format!("{kind:?}"));
+        }
+    }
 }

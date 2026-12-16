@@ -18,7 +18,7 @@ use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::{Listing, Whole};
 use fastgate_cache::ordinary::{
-    KeyedRun, Lookup, SampleRate, VerdictNote, VerdictPass, VerdictScope, VerdictState,
+    KeyedRun, Lookup, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -389,11 +389,6 @@ impl<'a> Run<'a> {
         let steps = around::steps(&self.loaded.config, above, run);
         let action = action(self.loaded, (target, run), &steps, Built::Alone)?;
         let effective = effective_environment(environment, &run.env);
-        let scope = VerdictScope {
-            root: &self.loaded.root,
-            common_git_dir: &self.common_git_dir,
-            project_prefix: &self.place.repo.prefix,
-        };
         let keyed = KeyedRun {
             action: &action,
             settings: &settings(run),
@@ -403,7 +398,17 @@ impl<'a> Run<'a> {
             whole: None,
             facts: &[],
         };
-        Some(self.store.verdict_key(scope, target, keyed).selector)
+        Some(self.store.verdict_key(self.scope(), target, keyed).selector)
+    }
+
+    /// Where every key of the run is made: the checkout, the repository's shared Git directory and
+    /// the project's place in it.
+    fn scope(&self) -> VerdictScope<'_> {
+        VerdictScope {
+            root: &self.loaded.root,
+            common_git_dir: &self.common_git_dir,
+            project_prefix: &self.place.repo.prefix,
+        }
     }
 
     /// The keys of `target` as `before` finds it. `None` for a target whose parts each keep their
@@ -417,23 +422,19 @@ impl<'a> Run<'a> {
         let run = &self.loaded.config.runs[target];
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&self.loaded.config, above, run);
+        let environment = written_environment(self.loaded, target, environment);
+        let shared = SharedParts {
+            environment: &environment,
+            configs: &self.configs,
+            inputs: before.inputs.stamps(),
+            whole: before.inputs.whole(),
+            facts: &before.facts,
+        };
+        // Every key below differs only in its action and settings, so the rest is hashed once.
+        let hashed = self.store.keyed_inputs(self.scope(), shared);
         let keyed = |run, built| {
             let action = action(self.loaded, (target, run), &steps, built)?;
-            let scope = VerdictScope {
-                root: &self.loaded.root,
-                common_git_dir: &self.common_git_dir,
-                project_prefix: &self.place.repo.prefix,
-            };
-            let keyed = KeyedRun {
-                action: &action,
-                settings: &settings(run),
-                environment: &written_environment(self.loaded, target, environment),
-                configs: &self.configs,
-                inputs: before.inputs.stamps(),
-                whole: before.inputs.whole(),
-                facts: &before.facts,
-            };
-            Some(self.store.verdict_key(scope, target, keyed))
+            Some(hashed.key(target, &action, &settings(run)))
         };
         let part = self.scoped.get(target);
         let either = part.is_none() && Built::either(run);
