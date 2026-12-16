@@ -124,6 +124,18 @@ impl Choice {
             .unwrap_or(first)
     }
 
+    /// Option `index` as a click picks it: on a shared row the option in view stays, else the row
+    /// starts on its entry. An index past the options picks nothing.
+    fn pick(&mut self, index: usize) {
+        if index >= self.options.len() {
+            return;
+        }
+        let (first, last) = self.row_of(index);
+        if !(first..=last).contains(&self.picked) {
+            self.picked = self.entry(index);
+        }
+    }
+
     /// The row above or below the picked one.
     fn step_row(&mut self, down: bool) {
         let (first, last) = self.row_of(self.picked);
@@ -208,6 +220,11 @@ pub enum Move {
     Right,
     /// This choice back to its recommended option; on the review page, every choice.
     Recommended,
+    /// The option at this index on the open choice's page, as a click picks it; on a shared row,
+    /// the option in view stays.
+    Pick(usize),
+    /// This page, as a click on its name goes there. The last page is reached only by saving.
+    Go(Page),
     Leave,
 }
 
@@ -308,6 +325,9 @@ impl Form {
                     choice.picked = choice.recommended;
                 }
             }
+            (Page::Choice(at), Move::Pick(index)) => self.choices[at].pick(index),
+            (Page::Done, Move::Go(_)) | (_, Move::Go(Page::Done)) => {}
+            (_, Move::Go(page)) if self.pages().contains(&page) => self.page = page,
             (_, Move::Next | Move::Right) => self.page = self.after(),
             (_, Move::Back | Move::Left) => self.page = self.before(),
             _ => {}

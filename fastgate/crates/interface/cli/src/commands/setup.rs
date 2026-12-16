@@ -221,6 +221,9 @@ fn machine() -> Machine {
             .ok()
             .and_then(|n| u64::try_from(n.get()).ok()),
         room_gib: free.map(|bytes| bytes >> 30),
+        memory_gib: fastgate_queue::machine::probe()
+            .ok()
+            .map(|seen| seen.memory_total >> 30),
     }
 }
 

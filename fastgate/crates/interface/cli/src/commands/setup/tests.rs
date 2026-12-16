@@ -11,6 +11,7 @@ const EVERYTHING: Machine = Machine {
     ram_gib: Some(4),
     threads: Some(16),
     room_gib: Some(32),
+    memory_gib: Some(64),
 };
 
 fn located(dir: &std::path::Path) -> Located {
@@ -82,6 +83,7 @@ fn a_system_without_the_feature_is_not_offered_it() {
         ram_gib: None,
         threads: None,
         room_gib: None,
+        memory_gib: None,
     })
     .iter()
     .map(|d| d.spot.name())

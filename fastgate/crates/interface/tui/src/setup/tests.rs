@@ -1,6 +1,7 @@
 use super::draw::{text, wrap};
 use super::*;
 use crate::theme::{Scheme, Theme};
+use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 fn choice(key: &str, options: &[&str], recommended: usize, picked: usize) -> Choice {
     Choice {
@@ -234,4 +235,78 @@ fn a_short_screen_scrolls_so_the_options_show_and_a_narrow_one_puts_the_meaning_
         wrap("averyveryverylongword x", 10),
         vec!["averyveryverylongword", "x"]
     );
+}
+
+#[test]
+fn pick_takes_an_option_of_the_open_choice_and_go_jumps_to_any_page_but_the_last() {
+    let mut form = form().welcoming(welcome());
+    assert_eq!(form.step(Move::Go(Page::Choice(2))), Step::Stay);
+    assert_eq!(form.page(), Page::Choice(2));
+    form.step(Move::Pick(1));
+    assert_eq!(form.choices[2].picked, 1);
+    form.step(Move::Pick(9));
+    assert_eq!(form.choices[2].picked, 1, "past the options picks nothing");
+    form.step(Move::Go(Page::Done));
+    assert_eq!(form.page(), Page::Choice(2), "the last page only by saving");
+    form.step(Move::Go(Page::Welcome));
+    assert_eq!(form.page(), Page::Welcome, "back to any page before");
+    form.step(Move::Go(Page::Review));
+    form.saved(Vec::new());
+    form.step(Move::Go(Page::Choice(0)));
+    assert_eq!(form.page(), Page::Done, "saved stays saved");
+}
+
+#[test]
+fn every_move_has_a_letter_for_a_keyboard_without_arrows() {
+    let none = KeyModifiers::NONE;
+    for (keys, asked) in [
+        ("wk", Move::Up),
+        ("sj", Move::Down),
+        ("ah", Move::Left),
+        ("dl", Move::Right),
+        ("b", Move::Back),
+        ("r", Move::Recommended),
+        ("q", Move::Leave),
+    ] {
+        for key in keys.chars() {
+            assert_eq!(mapped(KeyCode::Char(key), none), Some(asked), "{key}");
+        }
+    }
+    assert_eq!(mapped(KeyCode::Backspace, none), Some(Move::Back));
+    assert_eq!(mapped(KeyCode::Enter, none), Some(Move::Next));
+}
+
+#[test]
+fn a_click_on_a_step_goes_there_and_a_click_on_an_option_picks_it() {
+    let mut form = form();
+    form.step(Move::Next);
+    let mut buffer = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 100, 30));
+    let plan = Vec::new();
+    let hits = draw::draw(&form, &plan, &Theme::exact(Scheme::Violet), &mut buffer);
+    let at = |row: u16, column: u16| {
+        let mouse = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        clicked(mouse, &hits)
+    };
+    let row: Vec<String> = (0..100)
+        .map(|x| buffer[(x, 1)].symbol().to_owned())
+        .collect();
+    let review = (0..100)
+        .find(|&x| row[x..].concat().starts_with("Review"))
+        .expect("named") as u16;
+    assert_eq!(at(1, review + 2), Some(Move::Go(Page::Review)));
+    let off = (0..30)
+        .find(|&y| {
+            (0..100)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .contains("○ on ")
+        })
+        .expect("drawn");
+    assert_eq!(at(off, 50), Some(Move::Pick(0)));
+    assert_eq!(at(0, 0), None, "the head takes no click");
 }

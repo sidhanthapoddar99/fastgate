@@ -7,33 +7,38 @@ use crate::theme::{Role, Theme};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// The page's lines at `width` columns that fit in `room` rows. A choice's page taller than that
-/// scrolls so its options show whole.
+/// The page's lines at `width` columns that fit in `room` rows, and the option each line shows,
+/// if any. A choice's page taller than that scrolls so its options show whole.
 pub(super) fn lines(
     form: &Form,
     plan: &[String],
     theme: &Theme,
     width: usize,
     room: usize,
-) -> Vec<Line<'static>> {
-    let (lines, keep) = match form.page() {
-        Page::Welcome => (
+) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
+    let (lines, tags) = match form.page() {
+        Page::Welcome => untagged(
             form.welcome()
                 .map(|w| welcome(w, theme, width, room))
                 .unwrap_or_default(),
-            None,
         ),
-        Page::Choice(at) => {
-            let (lines, options) = choice(&form.choices[at], theme, width);
-            (lines, Some(options))
-        }
-        Page::Review => (review(form, plan, theme, width), None),
-        Page::Done => (sections(form.done(), theme, width), None),
+        Page::Choice(at) => choice(&form.choices[at], theme, width),
+        Page::Review => untagged(review(form, plan, theme, width)),
+        Page::Done => untagged(sections(form.done(), theme, width)),
     };
-    let top = keep
-        .map(|(start, end): (usize, usize)| end.saturating_sub(room).min(start))
-        .unwrap_or(0);
-    lines.into_iter().skip(top).take(room).collect()
+    let first = tags.iter().position(Option::is_some);
+    let last = tags.iter().rposition(Option::is_some);
+    let top = match (first, last) {
+        (Some(start), Some(end)) => (end + 1).saturating_sub(room).min(start),
+        _ => 0,
+    };
+    let lines = lines.into_iter().skip(top).take(room).collect();
+    (lines, tags.into_iter().skip(top).take(room).collect())
+}
+
+fn untagged(lines: Vec<Line<'static>>) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
+    let tags = vec![None; lines.len()];
+    (lines, tags)
 }
 
 /// The logo on the left where it fits beside the words, and what was installed.
@@ -95,8 +100,12 @@ fn sections(sections: &[Section], theme: &Theme, width: usize) -> Vec<Line<'stat
 }
 
 /// The title and what it is about, each option on its own row with what it means, and what the
-/// picked one does on this machine; and the first and the last row of the options.
-fn choice(choice: &Choice, theme: &Theme, width: usize) -> (Vec<Line<'static>>, (usize, usize)) {
+/// picked one does on this machine; and the option each line shows.
+fn choice(
+    choice: &Choice,
+    theme: &Theme,
+    width: usize,
+) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
     let text_width = width.saturating_sub(2 * MARGIN.len());
     let mut out = vec![Line::from(vec![
         Span::raw(MARGIN),
@@ -111,9 +120,11 @@ fn choice(choice: &Choice, theme: &Theme, width: usize) -> (Vec<Line<'static>>, 
         out.push(Line::from(spans));
     }
     out.push(Line::default());
-    let start = out.len();
-    out.extend(options(choice, theme, width));
-    let end = out.len();
+    let mut tags = vec![None; out.len()];
+    for (line, option) in options(choice, theme, width) {
+        out.push(line);
+        tags.push(Some(option));
+    }
     let drawn = if choice.theme {
         sketch::theme(theme)
     } else {
@@ -132,13 +143,14 @@ fn choice(choice: &Choice, theme: &Theme, width: usize) -> (Vec<Line<'static>>, 
         ]));
         out.extend(drawn);
     }
-    (out, (start, end))
+    tags.resize(out.len(), None);
+    (out, tags)
 }
 
 /// One row for each option: the mark, the label, `recommended`, and what it means, wrapped in its
 /// own column. Options that share a row show as one, with the one in view between arrows before
 /// its meaning. On a narrow screen the meaning goes under the label.
-fn options(choice: &Choice, theme: &Theme, width: usize) -> Vec<Line<'static>> {
+fn options(choice: &Choice, theme: &Theme, width: usize) -> Vec<(Line<'static>, usize)> {
     let rows = rows(choice);
     let label_width = rows
         .iter()
@@ -165,11 +177,11 @@ fn options(choice: &Choice, theme: &Theme, width: usize) -> Vec<Line<'static>> {
         if beside {
             head.extend(marked(&parts.next().unwrap_or_default(), says, theme));
         }
-        out.push(Line::from(head));
+        out.push((Line::from(head), row.shown));
         out.extend(parts.map(|part| {
             let mut spans = vec![Span::raw(" ".repeat(indent))];
             spans.extend(marked(&part, says, theme));
-            Line::from(spans)
+            (Line::from(spans), row.shown)
         }));
     }
     out

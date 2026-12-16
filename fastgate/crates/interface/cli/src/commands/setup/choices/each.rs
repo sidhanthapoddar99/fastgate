@@ -330,41 +330,68 @@ pub(super) fn old_builds() -> Def {
 }
 
 pub(super) fn ram(gib: u64, machine: &Machine) -> Def {
-    let meter = |used: u64| {
-        let room = machine.room_gib?;
-        Some(Sketch::Meter(Meter {
-            filled: used,
-            whole: room,
-            filled_is: format!("{used} GiB for Rust builds"),
-            rest_is: format!("{} GiB left of the memory disk", room.saturating_sub(used)),
-        }))
+    let room = machine.room_gib;
+    let option = |used: u64, says: &str| {
+        offer(
+            &format!("{used} GiB"),
+            text(&format!("{used}GiB")),
+            says,
+            room.map(|room| memory_meter(used, room)),
+        )
     };
+    let off = offer(
+        "off",
+        None,
+        "Builds stay on your drive, where cargo keeps them.",
+        room.map(|room| memory_meter(0, room)),
+    );
+    let offered = option(
+        gib,
+        &format!(
+            "Small edits build faster and the drive wears less. Uses up to {gib} GiB of memory, \
+             which the queue counts as taken."
+        ),
+    );
+    let manual = (1..=room.unwrap_or(0) / 2).map(|n| Offer {
+        row: Some(Row {
+            name: "manual".to_owned(),
+            entry: n == gib,
+        }),
+        ..option(
+            n,
+            "Set by hand, in whole GiB, up to half the memory disk's free room.",
+        )
+    });
     Def {
         spot: global("ram", "budget"),
         title: "Rust builds in memory",
         short: "Memory",
-        helps: "Rust build output can live on the memory disk instead of your drive. \
+        helps: "Rust build output can live on the memory disk instead of your drive. It is only \
+                a cache of the builds fastgate runs for tests: losing it never changes a result, \
+                and your own `cargo build --release` stays where it is. After a restart the memory \
+                disk is empty, so the first test build compiles everything once. \
                 `fastgate doctor` can size it from your runs."
             .to_owned(),
-        shows: "The memory disk on this machine".to_owned(),
-        options: vec![
-            offer(
-                "off",
-                None,
-                "Builds stay on your drive, where cargo keeps them.",
-                meter(0),
-            ),
-            offer(
-                &format!("{gib} GiB"),
-                text(&format!("{gib}GiB")),
-                &format!(
-                    "Small edits build faster and the drive wears less. Uses up to {gib} GiB of \
-                     memory, which the queue counts. The builds are gone after a restart."
-                ),
-                meter(gib),
-            ),
-        ],
+        shows: match (machine.memory_gib, room) {
+            (Some(all), Some(room)) => {
+                format!(
+                    "Memory on this machine: {all} GiB in all, {room} GiB free on its memory disk"
+                )
+            }
+            _ => "The memory disk on this machine".to_owned(),
+        },
+        options: [off, offered].into_iter().chain(manual).collect(),
         recommended: 0,
         own: no_sketch,
     }
+}
+
+/// `used` GiB of the memory disk's `room` for Rust builds, and what stays free of it.
+fn memory_meter(used: u64, room: u64) -> Sketch {
+    Sketch::Meter(Meter {
+        filled: used,
+        whole: room,
+        filled_is: format!("{used} GiB for Rust builds"),
+        rest_is: format!("{} GiB stays free", room.saturating_sub(used)),
+    })
 }

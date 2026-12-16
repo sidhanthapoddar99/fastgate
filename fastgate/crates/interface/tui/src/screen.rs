@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::shell;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::Show;
+use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 pub(crate) use ratatui::crossterm::terminal::size;
 use ratatui::crossterm::terminal::{
     BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
@@ -82,6 +83,7 @@ fn give_back() {
         std::io::stdout(),
         EndSynchronizedUpdate,
         LeaveAlternateScreen,
+        DisableMouseCapture,
         Show
     );
 }
@@ -93,6 +95,14 @@ impl Drop for Owned {
 }
 
 impl Owned {
+    /// Takes the terminal as [`Owned::enter`] does, and also its mouse, for a screen whose rows
+    /// take clicks. Every way out gives the mouse back with the rest.
+    pub(crate) fn enter_with_mouse() -> std::io::Result<Self> {
+        let mut owned = Self::enter()?;
+        execute!(owned.terminal.backend_mut(), EnableMouseCapture)?;
+        Ok(owned)
+    }
+
     /// Draws one frame that `paint` fills, for a screen other than the live view's.
     pub(crate) fn draw_with(
         &mut self,

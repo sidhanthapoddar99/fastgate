@@ -4,28 +4,56 @@
 mod body;
 mod sketch;
 
-use super::form::{Form, Page};
+use super::form::{Form, Move, Page};
 use crate::theme::{Role, Theme};
 use ratatui::buffer::Buffer;
 #[cfg(test)]
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::ops::Range;
 
 /// The left margin of everything under the head.
 const MARGIN: &str = "  ";
 
-pub(super) fn draw(form: &Form, plan: &[String], theme: &Theme, buffer: &mut Buffer) {
+/// A place on the screen that a click asks a move of.
+pub(super) struct Hit {
+    pub(super) row: u16,
+    pub(super) columns: Range<u16>,
+    pub(super) asks: Move,
+}
+
+/// Draws the form, and says where a click asks for what.
+pub(super) fn draw(form: &Form, plan: &[String], theme: &Theme, buffer: &mut Buffer) -> Vec<Hit> {
     let area = buffer.area;
     buffer.set_style(area, theme.base());
     let width = usize::from(area.width.max(20));
     let height = usize::from(area.height);
-    let mut top = vec![head(form, theme, width), steps(form, theme, width)];
+    let (steps, named) = steps(form, theme, width);
+    let mut top = vec![head(form, theme, width), steps];
     top.push(Line::default());
     let foot = [rule(theme, width), keys(form, theme)];
     let room = height.saturating_sub(top.len() + foot.len());
-    top.extend(body::lines(form, plan, theme, width, room));
+    let body_at = top.len();
+    let (body, options) = body::lines(form, plan, theme, width, room);
+    top.extend(body);
     let at = |row: usize| area.y + u16::try_from(row).unwrap_or(u16::MAX);
+    let column = |x: usize| area.x + u16::try_from(x).unwrap_or(u16::MAX);
+    let mut hits: Vec<Hit> = named
+        .into_iter()
+        .map(|(columns, page)| Hit {
+            row: at(1),
+            columns: column(columns.start)..column(columns.end),
+            asks: Move::Go(page),
+        })
+        .collect();
+    hits.extend(options.into_iter().enumerate().filter_map(|(row, option)| {
+        Some(Hit {
+            row: at(body_at + row),
+            columns: area.x..area.x + area.width,
+            asks: Move::Pick(option?),
+        })
+    }));
     for (row, line) in top.iter().enumerate().take(height) {
         buffer.set_line(area.x, at(row), line, area.width);
     }
@@ -34,6 +62,7 @@ pub(super) fn draw(form: &Form, plan: &[String], theme: &Theme, buffer: &mut Buf
             buffer.set_line(area.x, at(height - foot.len() + row), line, area.width);
         }
     }
+    hits
 }
 
 /// `fastgate setup` on the left, where the person is on the right.
@@ -57,8 +86,8 @@ fn head(form: &Form, theme: &Theme, width: usize) -> Line<'static> {
 }
 
 /// Every page by name, the done ones ticked and the open one marked, or a dot for each where
-/// the names do not fit.
-fn steps(form: &Form, theme: &Theme, width: usize) -> Line<'static> {
+/// the names do not fit; and the columns of each page's name or dot.
+fn steps(form: &Form, theme: &Theme, width: usize) -> (Line<'static>, Vec<(Range<usize>, Page)>) {
     let pages = form.pages();
     let open = pages.iter().position(|p| *p == form.page()).unwrap_or(0);
     let name = |page: &Page| match page {
@@ -82,18 +111,25 @@ fn steps(form: &Form, theme: &Theme, width: usize) -> Line<'static> {
         .collect();
     let wide: usize = named.iter().map(|n| n.chars().count() + 1).sum::<usize>() + 1;
     let mut spans = vec![Span::raw(" ")];
+    let mut places = Vec::new();
+    let mut x = 1;
     for (index, text) in named.into_iter().enumerate() {
-        if wide > width {
+        let shown = if wide > width {
             let dot = if index == open { "●" } else { "○" };
-            spans.push(Span::styled(format!("{dot} "), style(index)));
+            format!("{dot} ")
         } else {
             if index > 0 {
                 spans.push(Span::styled("›", theme.style(Role::Dim)));
+                x += 1;
             }
-            spans.push(Span::styled(text, style(index)));
-        }
+            text
+        };
+        let end = x + shown.chars().count();
+        places.push((x..end, pages[index]));
+        x = end;
+        spans.push(Span::styled(shown, style(index)));
     }
-    Line::from(spans)
+    (Line::from(spans), places)
 }
 
 fn rule(theme: &Theme, width: usize) -> Line<'static> {
@@ -134,6 +170,12 @@ fn keys(form: &Form, theme: &Theme) -> Line<'static> {
     for (key, does) in keys {
         spans.push(Span::styled(*key, theme.bold()));
         spans.push(Span::styled(format!(" {does}    "), theme.style(Role::Dim)));
+    }
+    if form.page() != Page::Done {
+        spans.push(Span::styled(
+            "WASD and the mouse work too",
+            theme.style(Role::Dim),
+        ));
     }
     Line::from(spans)
 }
@@ -180,7 +222,7 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 pub(super) fn text(form: &Form, plan: &[String], theme: &Theme, width: u16, height: u16) -> String {
     let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
-    draw(form, plan, theme, &mut buffer);
+    let _ = draw(form, plan, theme, &mut buffer);
     (0..height)
         .map(|y| {
             let row: String = (0..width)

@@ -66,6 +66,8 @@ pub(super) struct Machine {
     pub(super) threads: Option<u64>,
     /// The memory disk's free room in whole GiB, when it could be read.
     pub(super) room_gib: Option<u64>,
+    /// All the machine's memory in whole GiB, when it could be read.
+    pub(super) memory_gib: Option<u64>,
 }
 
 /// Every choice this machine offers, in the order the screen asks them.
