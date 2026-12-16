@@ -586,12 +586,6 @@ exit: Some(0)
           "overrides": 0
         },
         {
-          "key": "retention.clean-old-builds",
-          "value": "true",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
           "key": "retention.max-pass-bytes",
           "value": "536870912",
           "source": "built-in default",
@@ -600,6 +594,18 @@ exit: Some(0)
         {
           "key": "retention.max-trace-bytes",
           "value": "67108864",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "retention.old-builds-after-days",
+          "value": "2",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "retention.old-builds-keep",
+          "value": "8",
           "source": "built-in default",
           "overrides": 0
         },
