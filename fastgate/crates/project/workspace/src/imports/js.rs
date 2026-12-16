@@ -124,12 +124,7 @@ pub fn scan(sources: &Sources<'_>, told: bool) -> Reach {
         .filter(|path| path.contains("__mocks__/"))
         .cloned();
     let always = sources.always.iter().cloned().chain(mocks).collect();
-    let sources = Sources {
-        always,
-        tests: sources.tests.clone(),
-        ..Sources::default()
-    };
-    Reach::new(&sources, scan.paths, scan.graph, code)
+    Reach::new(&always, &sources.tests, scan.paths, scan.graph, code)
 }
 
 /// The configs that some test is set up by, and the files that the caller says all tests load.
