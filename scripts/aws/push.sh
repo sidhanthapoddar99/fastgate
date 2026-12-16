@@ -20,9 +20,11 @@ $NAME_HELP
   --dry-run     print every command and run none
   -h, --help    show this help
 
-It also sends scripts/bench from this checkout, and from BENCH_PRIVATE_DIR the private adapters, configs
-and plans, and the pinned source of each project in its sources.txt. It refuses while a plan or a build
-runs on the server." \
+It also sends scripts/bench from the same commit or worktree, with the reporters its links name taken from
+there too, so the plans and configs match the fastgate they measure; from BENCH_PRIVATE_DIR the private
+adapters, configs and plans; and the pinned source of each project in its sources.txt. The server's
+helper lab.sh and the source cloner come from this checkout, because they speak this command's protocol.
+It refuses while a plan or a build runs on the server." \
 "Next: ctl aws run <plan>."; }
 
 commit='' slot='' name='' program='' wanted=all
@@ -87,16 +89,24 @@ work="$SERVER_DIR/push"
 try rm -rf "$work"
 mkdir -p "$work"
 pack="zstd -q -T0 -f -o"
-if [[ -n $commit ]]; then sh_try "git archive --prefix=fastgate/ $sha | $pack '$work/fastgate.tar.zst'"
+# The bench scripts come from what is measured, so a commit never runs with another ref's plans or configs.
+if [[ -n $commit ]]; then
+  sh_try "git archive --prefix=fastgate/ $sha | $pack '$work/fastgate.tar.zst'"
+  git cat-file -e "$sha:scripts/bench" 2>/dev/null || die "$commit has no scripts/bench to measure with"
+  mkdir -p "$work/tree"
+  sh_try "git archive $sha scripts/bench fastgate/reporters | tar -x -C '$work/tree'"
+  bench="$work/tree/scripts/bench"
 else
   slot_files "$slot" "$work/files"
   say "$(tr -cd '\0' < "$work/files" | wc -c) files from $slot"
   sh_try "tar -C '$slot' --null --verbatim-files-from -T '$work/files' --transform 's,^,fastgate/,S' -c | $pack '$work/fastgate.tar.zst'"
+  [[ -d $slot/scripts/bench ]] || die "$slot has no scripts/bench to measure with"
+  bench="$slot/scripts/bench"
 fi
 mkdir -p "$work/bench/scripts"
 keep="--exclude=__pycache__ --exclude=.env --exclude=.env.*"
-# The two benchmark reporters are links into fastgate/reporters, so the archive takes the files they name.
-sh_try "tar -C '$BENCH_DIR' $keep --dereference -c . | tar -x -C '$work/bench/scripts'"
+# The benchmark reporters are links into fastgate/reporters, so the archive takes the files they name.
+sh_try "tar -C '$bench' $keep --dereference -c . | tar -x -C '$work/bench/scripts'"
 if [[ -n ${BENCH_PRIVATE_DIR:-} ]]; then
   private=$(cd "$BENCH_PRIVATE_DIR" 2>/dev/null && pwd -P) || die "BENCH_PRIVATE_DIR is not a folder: $BENCH_PRIVATE_DIR"
   mkdir -p "$work/bench/private"
