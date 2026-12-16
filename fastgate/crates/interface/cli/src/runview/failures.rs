@@ -220,7 +220,7 @@ pub(crate) fn first_reported(doc: &serde_json::Value) -> Option<Failure> {
     doc["failures"]
         .as_array()?
         .iter()
-        .filter(|row| row["status"] == "failed")
+        .filter(|row| row["status"] == CaseStatus::Failed.name())
         .find_map(|row| serde_json::from_value(row.clone()).ok())
 }
 
