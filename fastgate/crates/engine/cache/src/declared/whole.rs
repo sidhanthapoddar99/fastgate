@@ -52,6 +52,8 @@ pub struct Whole {
     moved: Arc<Vec<PathBuf>>,
     /// A tool's file kinds or a test boundary's exact inventory, and its digest.
     opens: Option<(Opens, [u8; 32])>,
+    /// Whether the boundary counts every file Git lists in the target's reach.
+    reach_all: bool,
 }
 
 impl Whole {
@@ -75,6 +77,7 @@ impl Whole {
         });
         Ok(Self {
             opens,
+            reach_all: false,
             kept,
             made: Made::of(request, listing)?,
             ignored,
@@ -108,6 +111,13 @@ impl Whole {
         marker
             .strip_prefix(self.kept.files.root())
             .is_ok_and(|path| self.ignored.recorded(path))
+    }
+
+    /// Whether the key counts every file that Git lists in the target's reach, docs included,
+    /// because its language cannot name which of them the target reads. An edit to any such file
+    /// can then change what the target proves.
+    pub fn counts_whole_reach(&self) -> bool {
+        self.reach_all
     }
 
     /// The ignored folders that nobody watches for this target.

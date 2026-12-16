@@ -204,12 +204,19 @@ impl Reader<'_> {
             promised,
             unlisted: _,
             warning,
+            whole_reach,
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
                 .derived(target, (environment, launched), listing.files())?
                 .unwrap_or_default(),
         };
+        // The key of a target that may read any listed file in its reach needs the bytes of each.
+        let wide = match whole_reach {
+            true => listing.reaching_all(&loaded.project, target, until())?,
+            false => None,
+        };
+        let listing = wide.as_deref().unwrap_or(listing);
         let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
         let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
         beside_it.extend(hooks(loaded, run));
@@ -250,6 +257,7 @@ impl Reader<'_> {
                 outputs: &build_outputs,
                 which: Some(&*which),
                 opens: check.map(|check| &check.opens),
+                reach_all: whole_reach,
             },
             over: match ignored {
                 Ignored::Everything => Over::Whole(Sees::Everything),

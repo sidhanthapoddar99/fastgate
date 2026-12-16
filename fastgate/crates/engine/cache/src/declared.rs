@@ -84,6 +84,9 @@ pub struct Around<'a> {
     /// What a check tool opens. `None` for a target that may open any file. No `ignore` rule takes
     /// a file from such a tool, because the tool does not read the config.
     pub opens: Option<&'a Opens>,
+    /// Whether the target may read any file that Git lists in its reach, because its language
+    /// cannot name which: its boundaries then count each one, whatever their ignore lists say.
+    pub reach_all: bool,
 }
 
 pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {

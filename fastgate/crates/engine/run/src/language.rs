@@ -77,6 +77,10 @@ pub struct PassInputs {
     pub unlisted: Option<String>,
     /// Advisory for the first fresh invocation in a checkout. It never enters the pass key.
     pub warning: Option<String>,
+    /// Whether the target may read any file that Git lists in its reach, because the language
+    /// cannot name which, such as a Rust doc macro under another name. The key then counts every
+    /// one, as an `include` of every path in its boundaries would.
+    pub whole_reach: bool,
 }
 
 /// Which Git-ignored files a key has to watch, such as an installed dependency or a built folder.

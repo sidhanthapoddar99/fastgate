@@ -337,6 +337,14 @@ impl Files {
             .is_some_and(|scopes| scopes.covers(target))
     }
 
+    /// Whether this look holds the bytes of every listed file in `target`'s whole reach: a look of
+    /// the whole checkout does.
+    pub(crate) fn covers_whole(&self, target: &str) -> bool {
+        self.scopes
+            .as_ref()
+            .is_none_or(|scopes| scopes.covers_whole(target))
+    }
+
     /// Whether Git listed this path only as a candidate to add.
     pub(crate) fn is_untracked(&self, name: &str) -> bool {
         self.trees[0].untracked.contains(name)

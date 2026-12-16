@@ -38,6 +38,8 @@ pub(super) enum Unusual {
 type Unusuals = Arc<Vec<(PathBuf, Unusual)>>;
 type UnusualCell = Arc<OnceLock<Result<Unusuals, Unkeyable>>>;
 type Mapped = Arc<(BTreeSet<String>, Reached)>;
+/// A moment's look extended to a target's whole reach, made once.
+type WideCell<'a> = Arc<OnceLock<Result<Arc<Listing<'a>>, Unkeyable>>>;
 
 /// The entries of `inventory`, the files Git lists with `/` between names, that are `folder` or lie
 /// below it. A workspace has a folder per package, so each entry costs one text comparison.
@@ -95,6 +97,11 @@ pub struct Listing<'a> {
     refs: OnceLock<Result<(String, Vec<u8>), Unkeyable>>,
     /// The links and nested repositories in each folder that targets derived.
     unusual: Mutex<BTreeMap<PathBuf, UnusualCell>>,
+    /// This moment's look extended to the whole reach of each target that may read any file there.
+    wide: Mutex<BTreeMap<String, WideCell<'a>>>,
+    /// The files of each such extended look of the moment before, which this moment looks again
+    /// from.
+    prior_wide: BTreeMap<String, Arc<Files>>,
     pub(super) stamps: Stamps,
     /// What targets keyed by the whole checkout share.
     pub(super) whole: Shared,
@@ -127,8 +134,17 @@ impl<'a> Listing<'a> {
     /// The moment after this one.
     pub fn next(self, until: Instant) -> Result<Self, Unkeyable> {
         let prior_reached = self.reached.into_inner().and_then(Result::ok);
+        let wide = self
+            .wide
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let wide = wide.into_iter().filter_map(|(target, cell)| {
+            let listing = cell.get()?.as_ref().ok()?;
+            Some((target, Arc::clone(listing.files())))
+        });
         Ok(Self {
             prior_reached,
+            prior_wide: wide.collect(),
             ..Self::after(self.place, &self.files, until)?
         })
     }
@@ -145,6 +161,8 @@ impl<'a> Listing<'a> {
             ignored: OnceLock::new(),
             refs: OnceLock::new(),
             unusual: Mutex::default(),
+            wide: Mutex::default(),
+            prior_wide: BTreeMap::new(),
             stamps: Stamps::default(),
             whole: Shared::default(),
             #[cfg(test)]

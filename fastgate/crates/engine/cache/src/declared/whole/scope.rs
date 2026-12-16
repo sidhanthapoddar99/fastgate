@@ -37,6 +37,7 @@ impl RunInputs {
             |name: &str, path: &Path| files.is_untracked(name) && outputs.untracked(path).is_some();
         let kept = lane.partition(files, &made)?;
         whole.apply(kept);
+        whole.reach_all = request.around.reach_all;
         Ok(())
     }
 }
@@ -68,7 +69,7 @@ impl Lane {
         Ok(Self {
             scope: Scopes::new(
                 prefix,
-                [target],
+                ([target], request.around.reach_all),
                 request.project,
                 &explicit::with_folders(&root, &reads(request)),
             )?,

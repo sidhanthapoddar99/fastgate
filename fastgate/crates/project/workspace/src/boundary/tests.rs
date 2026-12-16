@@ -299,3 +299,19 @@ fn boundary_filters_must_use_valid_project_globs() {
         }
     }
 }
+
+/// Reaching every path counts each file a boundary in scope owns, as an include of everything
+/// would, and still nothing outside the boundaries' paths.
+#[test]
+fn reaching_all_counts_every_owned_file_whatever_the_ignores_say() {
+    let file = &overlapping().project;
+    let front = super::Scope::new(file, "web").unwrap();
+    let all = super::Scope::reaching_all(file, "web").unwrap();
+    for path in ["ui/docs/other.md", "apps/web/dist/x.js", "lib/notes.log"] {
+        assert!(!front.matches(path), "{path}");
+        assert!(all.matches(path), "{path}");
+    }
+    assert!(all.may_contain("apps/web/dist"));
+    assert!(!all.matches("api/x.ts"));
+    assert!(!all.may_contain("api"));
+}

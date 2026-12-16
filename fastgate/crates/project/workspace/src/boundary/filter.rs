@@ -85,7 +85,17 @@ impl Filter {
     }
 
     fn of(project: &ProjectFile, boundary: &BoundaryDef) -> Result<Self, String> {
-        let (ignore, include) = Self::globs(project, boundary);
+        Self::including(project, boundary, None)
+    }
+
+    /// The boundary's filter with `more` added to its includes, as a committed `include` would.
+    fn including(
+        project: &ProjectFile,
+        boundary: &BoundaryDef,
+        more: Option<&str>,
+    ) -> Result<Self, String> {
+        let (ignore, mut include) = Self::globs(project, boundary);
+        include.extend(more.map(str::to_owned));
         Self::from_globs(&ignore, &include)
     }
 
@@ -150,10 +160,20 @@ pub struct Scope(Vec<(Patterns, Filter)>);
 impl Scope {
     /// Compile ownership and filters for the target and the boundaries it uses.
     pub fn new(project: &ProjectFile, target: &str) -> Result<Self, String> {
+        Self::including(project, target, None)
+    }
+
+    /// The same boundaries, each with an `include` of every path, so every file they own counts
+    /// whatever their ignore lists say: the reach of a target that may read any file there.
+    pub fn reaching_all(project: &ProjectFile, target: &str) -> Result<Self, String> {
+        Self::including(project, target, Some("**"))
+    }
+
+    fn including(project: &ProjectFile, target: &str, more: Option<&str>) -> Result<Self, String> {
         let mut groups = Vec::new();
         for boundary in dependencies(project, target)? {
             let paths = Patterns::compile(boundary.paths.iter().map(|p| &p.value))?;
-            groups.push((paths, Filter::of(project, boundary)?));
+            groups.push((paths, Filter::including(project, boundary, more)?));
         }
         Ok(Self(groups))
     }

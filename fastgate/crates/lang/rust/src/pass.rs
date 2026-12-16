@@ -112,6 +112,7 @@ pub fn inputs(
     Ok(PassInputs {
         build_outputs: target.into_iter().chain(build).collect(),
         warning: found.warning,
+        whole_reach: found.whole_reach,
         promised: listed.promised.into_keys().collect(),
         unlisted: listed.unlisted,
         folders: found.folders.into_iter().collect(),
@@ -159,6 +160,7 @@ fn graphed(
             .unwrap_or_else(|| root.to_owned());
         let scan = doctests::scan(&local, &checkout);
         found.files.extend(scan.files);
+        found.whole_reach = scan.unnamed;
         found.warning = scan.warning.or_else(|| {
             let missing = found
                 .folders
@@ -219,6 +221,8 @@ pub(crate) fn promises(local: &[(&Package, PathBuf)]) -> BTreeMap<String, &'stat
 #[derive(Default)]
 struct Found {
     warning: Option<String>,
+    /// Whether a doc macro may read a listed file that no path names.
+    whole_reach: bool,
     folders: BTreeSet<PathBuf>,
     files: BTreeSet<PathBuf>,
     programs: BTreeSet<String>,

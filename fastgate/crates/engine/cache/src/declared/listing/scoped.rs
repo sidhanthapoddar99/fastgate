@@ -11,13 +11,15 @@ use fastgate_workspace::config::project::ProjectFile;
 use fastgate_workspace::select::Pattern;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
 pub(crate) struct Scopes {
     prefix: PathBuf,
     targets: BTreeMap<String, Scope>,
     reads: GlobScope,
+    /// Whether each target's scope reaches every file its boundaries own.
+    whole: bool,
 }
 
 impl<'a> Listing<'a> {
@@ -47,13 +49,25 @@ impl<'a> Listing<'a> {
         project: &ProjectFile,
         targets: impl IntoIterator<Item = &'t str>,
     ) -> Result<Self, Unkeyable> {
+        Self::look_within(place, until, project, targets, false)
+    }
+
+    /// The same, where each of `targets` reaches every file its boundaries own when `whole`.
+    fn look_within<'t>(
+        place: Arc<Place<'a>>,
+        until: Instant,
+        project: &ProjectFile,
+        targets: impl IntoIterator<Item = &'t str>,
+        whole: bool,
+    ) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
         let targets: BTreeSet<_> = targets.into_iter().collect();
         let units = covered_units(place.compiled, &targets);
         let model = place.compiled.model();
         let reads = units.iter().filter_map(|name| model.targets.get(*name));
         let reads: Vec<_> = reads.flat_map(|unit| unit.inputs().cloned()).collect();
-        let scopes = Scopes::new(Path::new(&place.repo.prefix), targets, project, &reads)?;
+        let prefix = Path::new(&place.repo.prefix);
+        let scopes = Scopes::new(prefix, (targets, whole), project, &reads)?;
         let files = Files::look_with(
             &place.repo,
             &place.folder,
@@ -66,15 +80,20 @@ impl<'a> Listing<'a> {
 }
 
 impl Scopes {
+    /// The scopes of `targets`, each reaching every file its boundaries own when `whole`.
     pub(crate) fn new<'t>(
         prefix: &Path,
-        targets: impl IntoIterator<Item = &'t str>,
+        (targets, whole): (impl IntoIterator<Item = &'t str>, bool),
         project: &ProjectFile,
         reads: &[Pattern],
     ) -> Result<Self, Unkeyable> {
+        let scope = |name: &str| match whole {
+            true => Scope::reaching_all(project, name),
+            false => Scope::new(project, name),
+        };
         let scopes = targets
             .into_iter()
-            .map(|name| Scope::new(project, name).map(|scope| (name.to_owned(), scope)));
+            .map(|name| scope(name).map(|scope| (name.to_owned(), scope)));
         let targets: BTreeMap<_, _> = scopes.collect::<Result<_, _>>().map_err(Unkeyable)?;
         if targets.is_empty() {
             return Err(Unkeyable("no test boundary to inspect".into()));
@@ -83,11 +102,17 @@ impl Scopes {
             prefix: prefix.to_owned(),
             targets,
             reads: GlobScope::new(reads)?,
+            whole,
         })
     }
 
     pub(crate) fn covers(&self, target: &str) -> bool {
         self.targets.contains_key(target)
+    }
+
+    /// Whether the scope of `target` reaches every file its boundaries own.
+    pub(crate) fn covers_whole(&self, target: &str) -> bool {
+        self.whole && self.covers(target)
     }
 
     pub(crate) fn contains_folder(&self, path: &Path) -> bool {
@@ -123,5 +148,36 @@ impl Scopes {
             "fastgate.toml" | ".fastgate/reads.toml" | ".cargo/config" | ".cargo/config.toml"
         ) || self.reads.includes(own)
             || self.targets.values().any(|scope| scope.matches(name))
+    }
+}
+
+impl<'a> Listing<'a> {
+    /// This moment's look extended to every file Git lists in `target`'s reach, for a target that
+    /// may read any of them, or `None` when this look already holds the bytes of each. The
+    /// snapshots of a moment share one such look of each target, and the moment after looks again
+    /// from it, so what moved between the two is known. A look that cannot be extended is an error,
+    /// so no pass leaves those files out.
+    pub fn reaching_all(
+        &self,
+        project: &ProjectFile,
+        target: &str,
+        until: Instant,
+    ) -> Result<Option<Arc<Self>>, Unkeyable> {
+        if self.files().covers_whole(target) {
+            return Ok(None);
+        }
+        let cell = {
+            let mut cells = self.wide.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(cells.entry(target.to_owned()).or_default())
+        };
+        let look = || {
+            let place = Arc::clone(&self.place);
+            let listing = match self.prior_wide.get(target) {
+                Some(files) => Self::after(place, files, until),
+                None => Self::look_within(place, until, project, [target], true),
+            };
+            listing.map(Arc::new)
+        };
+        cell.get_or_init(look).clone().map(Some)
     }
 }

@@ -180,11 +180,15 @@ impl<'c> Scanner<'c> {
             .get_or_insert_with(|| message(path, line, why));
     }
 
-    /// A doc macro at `path:line` may read a file that no path names. Its warning is the one
-    /// the checkout sees, because it says the most about what the pass may miss.
+    /// A doc macro at `path:line` may read a file that no path names, so the target counts every
+    /// listed file in its boundary. Its warning is the one the checkout sees, because it says what
+    /// makes the target rerun after any edit there.
     fn unnamed(&mut self, path: &Path, line: usize, why: &str) {
         if !std::mem::replace(&mut self.scan.unnamed, true) {
-            self.scan.warning = Some(message(path, line, why));
+            self.scan.warning = Some(format!(
+                "Rust doctest input at `{}:{line}` {why}, so the scan cannot tell which file it reads. The target counts every file Git lists in its boundary, docs included, and reruns after an edit to any of them. Call the file macro by its own name with a path the scan can read to end this.",
+                lexical(path).display()
+            ));
         }
     }
 }

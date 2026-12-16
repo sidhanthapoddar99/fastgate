@@ -36,9 +36,17 @@ fn a_source_included_under_another_name_counts_every_listed_file() {
 
 /// Where the scan cannot name the file a doc macro reads, it says so at the macro's source, the
 /// target stores a pass and reuses it, and an edit to any file Git lists in its boundary, docs
-/// too, runs it again, which fails for `because` after `path` changes.
+/// too, runs it again: an unrelated doc's edit reruns and passes, and the edit of `path` fails
+/// for `because`.
 fn counts_every_listed_file(sample: &Sample, (path, text): (&str, &str), because: &str) {
-    warned(sample, "crates/a/src/lib.rs");
+    let cause = warned(sample, "crates/a/src/lib.rs");
+    assert!(
+        cause.contains("counts every file Git lists in its boundary"),
+        "{cause}"
+    );
+    sample.write("docs/notes.md", "an unrelated tracked edit\n");
+    ran(sample);
+    kept(sample);
     sample.write(path, text);
     fails_with(sample, because);
 }

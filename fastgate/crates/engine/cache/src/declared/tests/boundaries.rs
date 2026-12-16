@@ -1,6 +1,7 @@
 use super::*;
 
 mod outputs;
+mod whole_reach;
 
 const CONFIG: &str = r#"
 [boundary.ui]
