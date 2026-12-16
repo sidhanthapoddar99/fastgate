@@ -197,7 +197,7 @@ fn the_link_holds_only_the_title_and_what_happened_both_capped() {
         "fastgate.toml",
         "[target.fgfixtureconfigtarget]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     );
-    let path = super::without_gh();
+    let path = super::without_gh(&s);
     let title = "a".repeat(3_000);
     let args = ["report", "draft", "--title", &title, "--what", WHAT];
     let (doc, out) = s.json_env(&args, &[("PATH", &path)]);

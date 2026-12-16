@@ -63,16 +63,17 @@ fn gh_calls(s: &Sample) -> Vec<String> {
         .collect()
 }
 
-/// `PATH` with no `gh` in any of its folders.
-fn without_gh() -> String {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let kept: Vec<PathBuf> = std::env::split_paths(&path)
-        .filter(|dir| !dir.join("gh").exists())
-        .collect();
-    std::env::join_paths(kept)
-        .expect("a PATH")
-        .into_string()
-        .expect("UTF-8")
+/// Keep Git available even when the host installs it beside gh.
+fn without_gh(s: &Sample) -> String {
+    let bin = s.home.path().join("git-only");
+    std::fs::create_dir(&bin).expect("private tool directory");
+    let cwd = std::env::current_dir().expect("current directory");
+    let path = std::env::var_os("PATH").expect("tool search path");
+    let git = fastgate_base::executable::candidates(&cwd, &path, "git")
+        .find(|p| fastgate_base::executable::is_executable(p))
+        .expect("git on PATH");
+    std::os::unix::fs::symlink(git, bin.join("git")).expect("link Git into the fixture");
+    bin.to_str().expect("UTF-8 fixture path").to_owned()
 }
 
 const WHAT: &str = "The run answered from its pass after I edited src/lib.rs.";
@@ -274,7 +275,7 @@ fn a_run_that_is_not_there_is_an_error_and_writes_nothing() {
 #[test]
 fn without_gh_a_draft_is_still_written_and_says_nothing_was_searched() {
     let s = Sample::new();
-    let (doc, file) = draft(&s, &without_gh(), WHAT, &[]);
+    let (doc, file) = draft(&s, &without_gh(&s), WHAT, &[]);
     assert!(file.is_file());
     assert_eq!(doc["gh"], "missing");
     assert_eq!(doc["similar"], serde_json::json!([]));
@@ -314,7 +315,7 @@ fn without_a_logged_in_gh_the_person_gets_a_link_and_nothing_is_sent() {
         let path = if logged_out {
             fake_gh(&s, false)
         } else {
-            without_gh()
+            without_gh(&s)
         };
         let (_, file) = draft(&s, &path, WHAT, &[]);
         let file_arg = file.display().to_string();
