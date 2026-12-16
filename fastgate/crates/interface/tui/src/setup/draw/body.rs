@@ -167,10 +167,10 @@ fn options(choice: &Choice, theme: &Theme, width: usize) -> Vec<(Line<'static>, 
     };
     let mut out = Vec::new();
     for row in rows {
-        let says = if row.picked {
-            theme.style(Role::Text)
-        } else {
-            theme.style(Role::Dim)
+        let says = match (choice.options[row.shown].warns, row.picked) {
+            (true, _) => theme.style(Role::Warn),
+            (false, true) => theme.style(Role::Text),
+            (false, false) => theme.style(Role::Dim),
         };
         let mut head = head(&row, label_width, theme);
         let mut parts = wrap(&meaning(choice, &row), column).into_iter();

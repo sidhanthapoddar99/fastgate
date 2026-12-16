@@ -14,6 +14,8 @@ pub struct Opt {
     /// The row it shares with its neighbours, such as `manual`, where the left and right arrows
     /// move between them. `None` for an option with a row of its own.
     pub row: Option<Row>,
+    /// Whether what it means is a warning, such as an option that turns a saving off.
+    pub warns: bool,
 }
 
 /// A row of options shown as one, such as a count of cores set by hand.
@@ -67,9 +69,13 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meter {
     pub filled: u64,
+    /// A part already taken by something else, drawn after the filled part; 0 for none.
+    pub taken: u64,
     pub whole: u64,
     /// Says what the filled part is, such as `12 cores for tests`.
     pub filled_is: String,
+    /// Says what the taken part is, such as `40 GiB in use now`.
+    pub taken_is: String,
     /// Says what the rest is, such as `4 kept free`.
     pub rest_is: String,
 }

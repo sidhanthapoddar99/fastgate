@@ -4,6 +4,7 @@ use super::*;
 use fastgate_store::{Located, Source};
 use fastgate_tui::Scheme;
 use fastgate_tui::setup::Move;
+use fastgate_workspace::config::edit::Setting;
 use fastgate_workspace::config::load_global;
 
 const EVERYTHING: Machine = Machine {
@@ -12,6 +13,7 @@ const EVERYTHING: Machine = Machine {
     threads: Some(16),
     room_gib: Some(32),
     memory_gib: Some(64),
+    used_gib: Some(20),
 };
 
 fn located(dir: &std::path::Path) -> Located {
@@ -22,7 +24,7 @@ fn located(dir: &std::path::Path) -> Located {
 }
 
 /// The defs and the form over the home at `located`, as `run` makes them.
-fn read(located: &Located, machine: Machine) -> (Vec<Def>, Now, Form, Vec<Option<Setting>>) {
+fn read(located: &Located, machine: Machine) -> (Vec<Def>, Now, Form, Vec<Held>) {
     let now = Now::read(&located.path).expect("read");
     let mut defs = defs(machine);
     let (form, set) = form(&mut defs, &now, &machine).expect("form");
@@ -84,6 +86,7 @@ fn a_system_without_the_feature_is_not_offered_it() {
         threads: None,
         room_gib: None,
         memory_gib: None,
+        used_gib: None,
     })
     .iter()
     .map(|d| d.spot.name())
@@ -108,7 +111,7 @@ fn an_empty_home_picks_every_recommendation_and_taking_them_writes_nothing() {
     let located = located(dir.path());
     let (defs, now, form, set) = read(&located, EVERYTHING);
     assert!(form.choices.iter().all(|c| c.picked == c.recommended));
-    assert!(set.iter().all(Option::is_none));
+    assert!(set.iter().all(|h| *h == Held::default()));
     let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
     let none = changes(&defs, &picked, &set);
     assert!(none.is_empty());
@@ -184,7 +187,11 @@ fn a_set_value_is_kept_even_when_it_is_no_option_and_turning_ram_off_removes_its
     .expect("seed");
     let (defs, now, mut form, set) = read(&located, EVERYTHING);
     let cpu = &form.choices[at(&form, "reserve.cpu")];
-    assert_eq!(cpu.picked_label(), "40% (set now)");
+    assert_eq!(
+        cpu.picked_label(),
+        "9 cores (set now)",
+        "40% of 16 kept free"
+    );
     assert!(
         cpu.options[cpu.picked + 1].row.is_some(),
         "before the manual row, which stays last"
@@ -226,27 +233,35 @@ fn a_count_of_cores_is_picked_on_the_manual_row_and_its_arrows_change_it() {
     .expect("seed");
     let (defs, _, mut form, set) = read(&located, EVERYTHING);
     let cpu = at(&form, "reserve.cpu");
-    assert_eq!(form.choices[cpu].picked_label(), "3 kept free");
+    assert_eq!(
+        form.choices[cpu].picked_label(),
+        "13 cores",
+        "3 of 16 kept free"
+    );
     assert_eq!(
         form.choices[cpu].options.len(),
         3 + 16,
-        "0 to 15 of 16 cores"
+        "1 to 16 of 16 cores"
     );
     form.step(Move::Next);
     form.step(Move::Right);
-    assert_eq!(form.choices[cpu].picked_label(), "4 kept free");
+    assert_eq!(form.choices[cpu].picked_label(), "14 cores");
     let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
     assert_eq!(
         plan(&changes(&defs, &picked, &set)),
-        ["fastgate.toml: reserve.cpu = \"4\""]
+        ["fastgate.toml: reserve.cpu = \"2\""]
     );
     form.step(Move::Up);
-    assert_eq!(form.choices[cpu].picked_label(), "10%", "up leaves the row");
+    assert_eq!(
+        form.choices[cpu].picked_label(),
+        "14 cores (90%)",
+        "up leaves the row"
+    );
     form.step(Move::Down);
     assert_eq!(
         form.choices[cpu].picked_label(),
-        "4 kept free",
-        "and comes back on the count the recommended share keeps"
+        "12 cores",
+        "and comes back on the count the recommended share uses"
     );
 }
 
@@ -280,4 +295,54 @@ fn with_no_terminal_the_text_says_how_to_run_it_and_how_to_teach_an_agent() {
     assert!(shown.contains("nothing was changed"), "{shown}");
     assert!(shown.contains("`fastgate setup`"), "{shown}");
     assert!(shown.contains("sids-plugin-marketplace"), "{shown}");
+}
+
+#[test]
+fn passes_off_writes_reuse_false_turning_them_on_removes_it_and_a_reuse_set_by_hand_stays() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    std::fs::create_dir_all(&located.path).expect("home");
+    let global = located.path.join("fastgate.toml");
+    let (defs, now, form, set) = read(&located, EVERYTHING);
+    let passes = at(&form, "retention.max-pass-bytes");
+    let pick = |label: &str| {
+        let mut picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+        picked[passes] = form.choices[passes]
+            .options
+            .iter()
+            .position(|o| o.label == label)
+            .expect("offered");
+        picked
+    };
+    let off = changes(&defs, &pick("off"), &set);
+    assert_eq!(plan(&off), ["fastgate.toml: cache.reuse = false"]);
+    write(&located, &now, &off).expect("write");
+    assert_eq!(
+        load_global(&located.path)
+            .expect("loads")
+            .global
+            .cache
+            .reuse
+            .value,
+        fastgate_workspace::config::keys::reuse::Reuse::Nothing
+    );
+
+    let (defs, _, form, set) = read(&located, EVERYTHING);
+    assert_eq!(
+        form.choices[passes].picked_label(),
+        "off",
+        "read back as off"
+    );
+    let mut picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+    picked[passes] = form.choices[passes].recommended;
+    assert_eq!(
+        plan(&changes(&defs, &picked, &set)),
+        ["fastgate.toml: remove cache.reuse, so the default holds"]
+    );
+
+    std::fs::write(&global, "[cache]\nreuse = \"whole\"\n").expect("seed");
+    let (defs, _, form, set) = read(&located, EVERYTHING);
+    assert_eq!(form.choices[passes].picked_label(), "512 MiB");
+    let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+    assert!(changes(&defs, &picked, &set).is_empty(), "\"whole\" stays");
 }

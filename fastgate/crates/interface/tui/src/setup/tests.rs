@@ -17,6 +17,7 @@ fn choice(key: &str, options: &[&str], recommended: usize, picked: usize) -> Cho
                 says: format!("Picking {o} means this."),
                 sketch: None,
                 row: None,
+                warns: false,
             })
             .collect(),
         recommended,
@@ -31,8 +32,10 @@ fn form() -> Form {
     let mut cpu = choice("cpu", &["25%", "50%", "10%"], 0, 0);
     cpu.options[0].sketch = Some(Sketch::Meter(Meter {
         filled: 12,
+        taken: 0,
         whole: 16,
         filled_is: "12 cores for tests".to_owned(),
+        taken_is: String::new(),
         rest_is: "4 kept free".to_owned(),
     }));
     Form::new(vec![theme, choice("insights", &["on", "off"], 0, 1), cpu])

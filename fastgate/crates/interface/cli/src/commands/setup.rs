@@ -19,9 +19,8 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::starter::Starter;
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use fastgate_tui::setup::Form;
-use fastgate_workspace::config::edit::Setting;
 use serde::Serialize;
-use write::{Change, Now, changes, plan};
+use write::{Change, Held, Now, changes, plan};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "setup",
@@ -173,7 +172,7 @@ struct Ground {
     now: Now,
     defs: Vec<Def>,
     /// What the files hold now, one for each choice.
-    set: Vec<Option<Setting>>,
+    set: Vec<Held>,
 }
 
 /// What the screen saved, once it saved: the changes and the files written.
@@ -208,6 +207,7 @@ fn ask_person(
 /// What this system offers. Neither question can fail the command: a system that cannot say
 /// whether it has memory disk room is offered no Rust builds in memory.
 fn machine() -> Machine {
+    let memory = fastgate_queue::machine::probe().ok();
     let free = match fastgate_queue::builds::NOT_OFFERED {
         Some(_) => None,
         None => fastgate_queue::builds::inventory(None)
@@ -221,37 +221,40 @@ fn machine() -> Machine {
             .ok()
             .and_then(|n| u64::try_from(n.get()).ok()),
         room_gib: free.map(|bytes| bytes >> 30),
-        memory_gib: fastgate_queue::machine::probe()
-            .ok()
-            .map(|seen| seen.memory_total >> 30),
+        memory_gib: memory.as_ref().map(|seen| seen.memory_total >> 30),
+        used_gib: memory
+            .as_ref()
+            .map(|seen| seen.memory_total.saturating_sub(seen.memory_available) >> 30),
     }
 }
 
 /// The screen's form, each choice on what the files hold now, and what they hold.
-fn form(
-    defs: &mut [Def],
-    now: &Now,
-    machine: &Machine,
-) -> Result<(Form, Vec<Option<Setting>>), Failure> {
+fn form(defs: &mut [Def], now: &Now, machine: &Machine) -> Result<(Form, Vec<Held>), Failure> {
     let mut choices = Vec::new();
-    let mut set = Vec::new();
+    let mut held = Vec::new();
     for def in defs.iter_mut() {
-        let value = now.value(def.spot).map_err(|why| {
-            Diagnostic::error(
-                &fastgate_diag::codes::config::WRONG_TYPE,
-                format!("fastgate's settings cannot be read: {why}"),
-            )
-        })?;
-        let picked = def.pick(value.as_ref(), machine);
+        let value = now.value(def.spot).map_err(unreadable)?;
+        let also = match def.also {
+            Some(spot) => now.value(spot).map_err(unreadable)?,
+            None => None,
+        };
+        let picked = def.pick(value.as_ref(), also.as_ref(), machine);
         choices.push(def.choice(picked));
-        set.push(value);
+        held.push(Held { value, also });
     }
-    Ok((Form::new(choices), set))
+    Ok((Form::new(choices), held))
 }
 
-fn picks_changes(defs: &[Def], form: &Form, set: &[Option<Setting>]) -> Vec<Change> {
+fn unreadable(why: String) -> Diagnostic {
+    Diagnostic::error(
+        &fastgate_diag::codes::config::WRONG_TYPE,
+        format!("fastgate's settings cannot be read: {why}"),
+    )
+}
+
+fn picks_changes(defs: &[Def], form: &Form, held: &[Held]) -> Vec<Change> {
     let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
-    changes(defs, &picked, set)
+    changes(defs, &picked, held)
 }
 
 fn ended(e: std::io::Error) -> Failure {
@@ -301,6 +304,18 @@ fn listed(def: &Def) -> Vec<String> {
     out
 }
 
+/// What the files set for `def`, as a person reads it: the option a second key names, such as
+/// passes turned off, else the value; `None` when they set nothing.
+fn held_label(def: &Def, held: &Held) -> Option<String> {
+    let by_also = held.also.as_ref().and_then(|also| {
+        def.options
+            .iter()
+            .find(|o| o.also.as_ref() == Some(also))
+            .map(|o| o.label.clone())
+    });
+    by_also.or_else(|| held.value.as_ref().map(label))
+}
+
 /// Every choice as the JSON document lists it.
 fn shown(ground: &Ground, form: &Form) -> Vec<Shown> {
     ground
@@ -315,7 +330,7 @@ fn shown(ground: &Ground, form: &Form) -> Vec<Shown> {
             options: listed(def),
             recommended: choice.options[choice.recommended].label.clone(),
             picked: choice.picked_label().to_owned(),
-            set: set.as_ref().map(label),
+            set: held_label(def, set),
         })
         .collect()
 }

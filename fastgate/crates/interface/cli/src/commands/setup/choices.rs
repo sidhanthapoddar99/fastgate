@@ -39,6 +39,10 @@ pub(super) struct Def {
     pub(super) shows: String,
     pub(super) options: Vec<Offer>,
     pub(super) recommended: usize,
+    /// A second key that some options also set, such as `cache.reuse` for passes turned off.
+    pub(super) also: Option<Spot>,
+    /// The label of a value someone set that is none of the options.
+    names: fn(&Setting, &Machine) -> String,
     /// The sketch and meaning of a value someone set that is none of the options.
     own: fn(&Setting, &Machine) -> Option<Sketch>,
 }
@@ -53,6 +57,10 @@ pub(super) struct Offer {
     pub(super) sketch: Option<Sketch>,
     /// The row it shares with its neighbours on the screen, such as `manual`.
     pub(super) row: Option<Row>,
+    /// What it sets the definition's second key to; `None` leaves that key to its default.
+    pub(super) also: Option<Setting>,
+    /// Whether what it means is a warning, such as an option that turns a saving off.
+    pub(super) warns: bool,
 }
 
 /// What this machine can offer and what it has.
@@ -68,6 +76,8 @@ pub(super) struct Machine {
     pub(super) room_gib: Option<u64>,
     /// All the machine's memory in whole GiB, when it could be read.
     pub(super) memory_gib: Option<u64>,
+    /// The memory in use now in whole GiB, when it could be read.
+    pub(super) used_gib: Option<u64>,
 }
 
 /// Every choice this machine offers, in the order the screen asks them.
@@ -98,7 +108,20 @@ impl Def {
     /// The option that `now` names, adding it as an option of its own when it is none of them, so a
     /// value someone set is never lost by passing over its choice. A setting that is not set picks
     /// the option that means it: the recommended one.
-    pub(super) fn pick(&mut self, now: Option<&Setting>, machine: &Machine) -> usize {
+    /// The second key, when the file sets it, decides first: the option that sets it so.
+    pub(super) fn pick(
+        &mut self,
+        now: Option<&Setting>,
+        also: Option<&Setting>,
+        machine: &Machine,
+    ) -> usize {
+        if let Some(at) = also.and_then(|also| {
+            self.options
+                .iter()
+                .position(|o| o.also.as_ref() == Some(also))
+        }) {
+            return at;
+        }
         let Some(now) = now else {
             return self.recommended;
         };
@@ -118,11 +141,13 @@ impl Def {
         self.options.insert(
             at,
             Offer {
-                label: format!("{} (set now)", label(now)),
+                label: format!("{} (set now)", (self.names)(now, machine)),
                 value: Some(now.clone()),
                 says: "What your settings hold now.".to_owned(),
                 sketch: (self.own)(now, machine),
                 row: None,
+                also: None,
+                warns: false,
             },
         );
         at
@@ -144,6 +169,7 @@ impl Def {
                     says: o.says.clone(),
                     sketch: o.sketch.clone(),
                     row: o.row.clone(),
+                    warns: o.warns,
                 })
                 .collect(),
             recommended: self.recommended,
@@ -151,6 +177,11 @@ impl Def {
             theme: self.spot == Spot::View,
         }
     }
+}
+
+/// A value as a person reads it, whatever the machine.
+fn plain(value: &Setting, _: &Machine) -> String {
+    label(value)
 }
 
 /// A value as a person reads it.

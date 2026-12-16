@@ -120,9 +120,16 @@ fn yes_keeps_what_is_set_byte_for_byte_and_writes_no_default() {
         .expect("cpu")
         .clone();
     assert_eq!(cpu["set"], "3");
-    // A machine with more than 3 cores offers 3 on its manual row.
+    // A machine with more than 3 cores offers, on its manual row, the cores left to tests.
     let picked = cpu["picked"].as_str().unwrap_or_default();
-    assert!(picked == "3 kept free" || picked == "3 (set now)", "{cpu}");
+    let cores = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);
+    let used = cores.saturating_sub(3);
+    let expected = match used {
+        0 => "3 kept free (set now)".to_owned(),
+        1 => "1 core".to_owned(),
+        n => format!("{n} cores"),
+    };
+    assert_eq!(picked, expected, "{cpu}");
     assert_eq!(
         std::fs::read_to_string(root.join("fastgate.toml")).expect("read"),
         seeded

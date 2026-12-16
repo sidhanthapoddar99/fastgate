@@ -3,7 +3,7 @@
 //! written, and a setting the file leaves unset stays unset while its pick is the recommended
 //! option, so a later fastgate's better default still reaches it.
 
-use super::choices::{Def, Spot, label};
+use super::choices::{Def, Offer, Spot, label};
 use crate::commands::tui::settings;
 use crate::frame::spec::Failure;
 use fastgate_base::fs::atomic;
@@ -76,18 +76,53 @@ impl Change {
     }
 }
 
-/// What `picked`, one option for each of `defs`, changes in the files that hold `now`.
-pub(super) fn changes(defs: &[Def], picked: &[usize], now: &[Option<Setting>]) -> Vec<Change> {
-    defs.iter()
-        .zip(picked)
-        .zip(now)
-        .filter_map(|((def, &picked), now)| {
-            let to = def.options.get(picked)?.value.clone();
-            let recommended = &def.options[def.recommended].value;
-            let same = to == *now || (now.is_none() && to == *recommended);
-            (!same).then_some(Change { spot: def.spot, to })
-        })
-        .collect()
+/// What the files hold for one choice: its key, and its second key when it has one.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Held {
+    pub(super) value: Option<Setting>,
+    pub(super) also: Option<Setting>,
+}
+
+/// What `picked`, one option for each of `defs`, changes in the files that hold `held`.
+pub(super) fn changes(defs: &[Def], picked: &[usize], held: &[Held]) -> Vec<Change> {
+    let mut out = Vec::new();
+    for ((def, &picked), held) in defs.iter().zip(picked).zip(held) {
+        let Some(offer) = def.options.get(picked) else {
+            continue;
+        };
+        let recommended = &def.options[def.recommended].value;
+        // An option that sets the second key, such as passes turned off, leaves the first alone.
+        let same = offer.also.is_some()
+            || offer.value == held.value
+            || (held.value.is_none() && offer.value == *recommended);
+        if !same {
+            out.push(Change {
+                spot: def.spot,
+                to: offer.value.clone(),
+            });
+        }
+        if let Some((spot, to)) = def.also.zip(second(def, offer, &held.also)) {
+            out.push(Change { spot, to });
+        }
+    }
+    out
+}
+
+/// What a pick changes in its choice's second key: it sets the value its option names, and
+/// removes a value another option of the choice set, as when passes are turned back on. A value
+/// set some other way stays.
+fn second(def: &Def, offer: &Offer, now: &Option<Setting>) -> Option<Option<Setting>> {
+    if offer.also == *now {
+        return None;
+    }
+    if offer.also.is_some() {
+        return Some(offer.also.clone());
+    }
+    let ours = def
+        .options
+        .iter()
+        .any(|o| o.also.is_some() && o.also == *now);
+    ours.then_some(None)
 }
 
 /// The plan's lines, or one line that says nothing changes.
