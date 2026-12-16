@@ -32,7 +32,7 @@ use std::sync::Arc;
 pub(crate) use deps::{MAX_CALLS, NextAction};
 pub(crate) use messages::output_dirs;
 pub(crate) use observed::{ObservedInputs, other_members};
-pub(crate) use state::{forget_gone, has_records};
+pub(crate) use state::{forget_gone, has_records, store_dir};
 
 /// One guarded Cargo build: its first call, the retries, and the records of what it compiled.
 #[derive(Default)]

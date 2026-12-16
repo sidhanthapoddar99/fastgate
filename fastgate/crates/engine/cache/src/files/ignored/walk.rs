@@ -357,7 +357,10 @@ impl<'a> Walk<'a> {
     /// platform. The rest of its folder only speeds up the next build.
     fn programs(&mut self, path: &str, children: &[Child]) -> Result<(), Stop> {
         let mut folders = Vec::new();
-        for child in children.iter().filter(|child| child.folder) {
+        // Cargo names no profile or platform folder with a leading dot, so such a folder holds none
+        // of its programs.
+        let cargos = |child: &&Child| child.folder && !child.name.starts_with('.');
+        for child in children.iter().filter(cargos) {
             let profile = format!("{path}/{}", child.name);
             // A platform's name has two dashes at least.
             if child.name.matches('-').count() >= 2 {
@@ -393,9 +396,6 @@ impl<'a> Walk<'a> {
             self.count()?;
             let name = entry.file_name().into_string();
             let name = name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
-            if fastgate_base::fs::own_output::private_name(&name) {
-                continue;
-            }
             let kind = entry.file_type().map_err(failed)?;
             if !kind.is_dir() && !kind.is_file() && !kind.is_symlink() {
                 continue;

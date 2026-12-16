@@ -8,14 +8,14 @@
 //! target.
 
 use super::{Begun, Call, RustTest, Step, stand_in, step, whole};
+use crate::builds::notes::Notes;
 use crate::runner::Planned;
 use crate::runner::pretty;
 use fastgate_base::sync::lock;
 use fastgate_diag::Diagnostic;
 use fastgate_run::contract::{Filter, RunCtx};
 use fastgate_run::process::Beside;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The doctest call of one target that may run beside its cases.
@@ -48,7 +48,8 @@ impl<'p, 'c> Doctests<'p, 'c> {
             return None;
         }
         let packages = planned.doc_packages;
-        let cost = Cost::read(&Cost::file(ctx, settings, planned), &names(packages))?;
+        let note = Cost::notes(ctx, settings, planned, false)?.read(Cost::KIND, ctx.target)?;
+        let cost = Cost::read(&String::from_utf8(note).ok()?, &names(packages))?;
         // Half the budget, because the cases beside it slow a suite down.
         let in_budget = ctx.run.budget.is_none_or(|most| cost.longest <= most / 2);
         Some(Self {
@@ -74,7 +75,9 @@ impl<'p, 'c> Doctests<'p, 'c> {
         let begun = self.begin(&call, &step, beside);
         if begun.is_none() && !(beside.stop)() {
             // The next run would meet the same trouble, so it waits for a new record.
-            let _ = std::fs::remove_file(Cost::file(self.ctx, self.settings, self.planned));
+            if let Some(notes) = Cost::notes(self.ctx, self.settings, self.planned, false) {
+                notes.forget(Cost::KIND, self.ctx.target);
+            }
             self.ctx.launcher.note(
                 "fastgate: the doctests run again after the cases, because what ran beside them \
                  could not be used",
@@ -131,8 +134,8 @@ fn names(packages: &[super::DocPackage]) -> Vec<&str> {
         .collect()
 }
 
-/// What a target's doctest call took, kept in Cargo's build folder for the target's next run. It is
-/// a hint for speed alone: without it the doctests run after the cases.
+/// What a target's doctest call took, kept in the notes of Cargo's build folder for the target's
+/// next run. It is a hint for speed alone: without it the doctests run after the cases.
 pub(super) struct Cost {
     /// At most how long the call takes on one thread.
     alone: Duration,
@@ -141,12 +144,23 @@ pub(super) struct Cost {
 }
 
 impl Cost {
-    /// The folder in Cargo's build folder that holds one file for each target.
-    const FOLDER: &str = ".fastgate-doctests";
+    /// The kind of the build folder's notes that holds one note for each target.
+    const KIND: &str = "doctests";
 
-    fn file(ctx: &RunCtx<'_>, settings: &RustTest, planned: &Planned<'_>) -> PathBuf {
+    /// The notes of the target's build folder; `make` gives it a token when it has none.
+    fn notes(
+        ctx: &RunCtx<'_>,
+        settings: &RustTest,
+        planned: &Planned<'_>,
+        make: bool,
+    ) -> Option<Arc<Notes>> {
         let (_, build) = crate::stale_guard::output_dirs(ctx, &settings.build, planned.metadata);
-        build.join(Self::FOLDER).join(ctx.target)
+        let builds = planned.builds?;
+        if make {
+            builds.made(&build)
+        } else {
+            builds.found(&build)
+        }
     }
 
     /// What a call that ran `width` doctests at once and took `took` would take on one thread. A
@@ -161,9 +175,8 @@ impl Cost {
         Self { alone, longest }
     }
 
-    /// The record in `file`, when it is of a call that ran every one of `packages`.
-    fn read(file: &std::path::Path, packages: &[&str]) -> Option<Self> {
-        let text = std::fs::read_to_string(file).ok()?;
+    /// The record `text`, when it is of a call that ran every one of `packages`.
+    fn read(text: &str, packages: &[&str]) -> Option<Self> {
         let mut lines = text.lines();
         let mut time = || Some(Duration::from_millis(lines.next()?.parse().ok()?));
         let (alone, longest) = (time()?, time()?);
@@ -180,11 +193,16 @@ impl Cost {
         planned: &Planned<'_>,
         (stdout, took, width): (&str, Duration, u32),
     ) {
-        let file = Self::file(ctx, settings, planned);
+        let Some(notes) = Self::notes(ctx, settings, planned, true) else {
+            return;
+        };
         let names = names(planned.doc_packages);
-        let more =
-            std::fs::read_to_string(&file).is_ok_and(|text| text.lines().count() > names.len() + 2);
-        if more && Self::read(&file, &names).is_some() {
+        let known = notes.read(Self::KIND, ctx.target);
+        let known = known.and_then(|text| String::from_utf8(text).ok());
+        let more = known
+            .as_ref()
+            .is_some_and(|text| text.lines().count() > names.len() + 2);
+        if more && known.is_some_and(|text| Self::read(&text, &names).is_some()) {
             return;
         }
         let cost = Self::of(stdout, took, width);
@@ -193,12 +211,6 @@ impl Cost {
             text.push('\n');
             text.push_str(name);
         }
-        let made = file.parent().is_some_and(|folder| {
-            let mut private = fastgate_base::fs::atomic::private_dir_builder();
-            private.recursive(true).create(folder).is_ok()
-        });
-        if made {
-            let _ = fastgate_base::fs::atomic::write_unflushed(&file, text.as_bytes());
-        }
+        notes.keep(Self::KIND, ctx.target, text.as_bytes());
     }
 }

@@ -69,7 +69,7 @@ pub(super) struct UnitRecord {
     pub env: BTreeSet<String>,
 }
 
-pub(super) fn store_dir(output_dir: &Path) -> PathBuf {
+pub(crate) fn store_dir(output_dir: &Path) -> PathBuf {
     output_dir.join(STORE_DIR)
 }
 

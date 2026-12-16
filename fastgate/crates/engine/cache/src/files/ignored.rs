@@ -261,7 +261,7 @@ fn collect(
     let mut walk = Walk::new(look, (wanted, globs, outputs), repo);
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
-        if fastgate_base::fs::own_output::private_path(path) || walk.output(path) {
+        if walk.output(path) {
             continue;
         }
         if *folder {
@@ -288,10 +288,7 @@ fn collect(
     for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
         // Git names a folder here too that holds only ignored ones, which were walked above.
         let mut ignored = entries.ignored.iter();
-        if !fastgate_base::fs::own_output::private_path(path)
-            && !walk.output(path)
-            && !ignored.any(|entry| Path::new(&entry.path).starts_with(path))
-        {
+        if !walk.output(path) && !ignored.any(|entry| Path::new(&entry.path).starts_with(path)) {
             walk.empty_folder(path);
         }
     }

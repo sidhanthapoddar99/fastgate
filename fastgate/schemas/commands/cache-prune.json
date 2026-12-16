@@ -21,7 +21,8 @@
               "busy",
               "lanes",
               "cmake_builds",
-              "cmake_shared_compiles"
+              "cmake_shared_compiles",
+              "build_notes"
             ],
             "properties": {
               "passes": {
@@ -49,6 +50,11 @@
                 "type": ["object", "null"],
                 "description": "The shared compiled C and C++ files, when no build used them for 30 days, else null.",
                 "required": ["bytes", "last_used_unix_ms"]
+              },
+              "build_notes": {
+                "type": "array",
+                "description": "The home's notes of Cargo build folders that were cleaned, moved or are gone.",
+                "items": { "type": "string" }
               }
             }
           }

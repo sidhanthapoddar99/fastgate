@@ -3,7 +3,7 @@
 
 use super::rust_group::{SLOW_BUILD, calls, packages, recording, run};
 use crate::common::cargo::{generate_lockfile, write_crate, write_workspace};
-use crate::common::{Sample, assert_reused, commit, document, git, target, write};
+use crate::common::{Sample, assert_reused, build_notes, commit, document, git, target, write};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -176,13 +176,18 @@ fn a_build_of_another_profile_or_an_unusable_record_counts_as_nothing_held() {
     commit(root, "the first profile again");
     assert_eq!(narrowed(true, "the first profile"), "whole");
 
-    let records = root.join("target/.fastgate-held");
-    for record in fs::read_dir(&records).expect("the records") {
-        fs::write(record.expect("a record").path(), "/another/checkout").expect("its builder");
+    let records = build_notes::notes(sample.home.path(), "held");
+    assert_eq!(records.len(), 1, "one build folder: {records:?}");
+    let records = &records[0];
+    for record in fs::read_dir(records).expect("the records") {
+        let record = record.expect("a record").path();
+        let token = build_notes::token(&record);
+        let text = format!("{token}\n/another/checkout");
+        fs::write(record, text).expect("its builder");
     }
     assert_eq!(narrowed(false, "another checkout built last"), "alone");
-    fs::remove_dir_all(&records).expect("the records");
-    fs::write(&records, "not a folder").expect("a file in their place");
+    fs::remove_dir_all(records).expect("the records");
+    fs::write(records, "not a folder").expect("a file in their place");
     assert_eq!(narrowed(false, "no records"), "alone");
     edit(root, true, "a full run writes none");
     assert_eq!(go(&sample, &["all"], "all").exit, 0);

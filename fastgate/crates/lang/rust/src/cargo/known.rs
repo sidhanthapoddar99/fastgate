@@ -92,7 +92,14 @@ impl Question {
     /// Cargo does not say within `limit` which one it is, or a config cannot be read.
     pub(crate) fn new(cwd: &Path, words: &[String], limit: Duration) -> Option<Self> {
         let variables = shared::cargo_variables(std::env::vars_os(), |_| None);
-        let key = shared::key("", cwd, words, &[], &BTreeMap::new(), &variables);
+        let key = shared::key(
+            "",
+            (cwd, Path::new("")),
+            words,
+            &[],
+            &BTreeMap::new(),
+            &variables,
+        );
         let given = std::env::vars_os();
         let env = given.filter_map(|(name, value)| Some((name.into_string().ok()?, value)));
         Self::keyed(key, cwd, env.collect(), limit)
