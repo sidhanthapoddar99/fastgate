@@ -1,6 +1,7 @@
 //! Tests of the catalogue and its writer, on projects written to a temporary folder.
 
 mod pointed;
+mod sources;
 
 use super::*;
 use crate::config::load::Find;

@@ -122,7 +122,13 @@ pub(crate) const TABLE: &[Key] = &[
     key(OPENED, "↑↓", "move through the log, also j and k", ROWS),
     key(&[Where::Help, Where::Typing], "↑↓", "", ROWS),
     key(
-        &[Where::Page, Where::Opened, Where::Help, Where::Typing],
+        &[
+            Where::Page,
+            Where::Opened,
+            Where::Help,
+            Where::Typing,
+            Where::Setting,
+        ],
         "PgUp PgDn",
         "one screen up or down",
         &[
@@ -271,6 +277,12 @@ pub(crate) const TABLE: &[Key] = &[
         &[(Char('b'), Act::Colour)],
     ),
     key(BOTH, "c", "copy the command", &[(Char('c'), Act::Copy)]),
+    key(
+        SETTING,
+        "c",
+        "a config file's box: copy its path",
+        &[(Char('c'), Act::Copy)],
+    ),
     key(
         &[Where::Menu, Where::Page, Where::Opened],
         "r",

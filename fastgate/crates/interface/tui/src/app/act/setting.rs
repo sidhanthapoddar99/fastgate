@@ -24,17 +24,24 @@ impl App {
         }
     }
 
-    /// Opens the selected row's pop-up: the choice of setup named `key` with its options, else
-    /// the row's setting in its editor, else the row's own words.
-    pub(super) fn open_setting(&mut self, key: Option<&str>) {
+    /// Opens the selected row's box: the choice of setup named `key` with its options, else the
+    /// row's config file with its text, else the row's setting in its editor, else the row's own
+    /// words.
+    pub(super) fn open_setting(&mut self, key: Option<&str>) -> Vec<Effect> {
+        if key.is_none()
+            && let Some(path) = self.selected_file()
+        {
+            return self.open_file(path);
+        }
         let page = match key.and_then(|key| self.offered_choice(key)) {
             Some(choice) => SettingPage {
                 choice: Some(choice),
-                editor: None,
+                ..SettingPage::default()
             },
             None => self.entry_page(),
         };
         self.step(Step::Set(Box::new(page)));
+        Vec::new()
     }
 
     /// A copy of the choice of setup named `key`, once setup's choices are read.

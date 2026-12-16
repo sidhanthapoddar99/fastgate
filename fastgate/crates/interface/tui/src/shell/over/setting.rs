@@ -1,8 +1,8 @@
-//! A setting's pop-up over its list. A choice of setup shows the setup screen's own page: every
+//! A setting's box over its list. A choice of setup shows the setup screen's own page: every
 //! option with what it means and a sketch of what the picked one does here, drawn in the picked
-//! theme when the choice is the theme. A setting of the catalogue shows its editor. Any other row
-//! shows its own words. Drawing and the mouse
-//! both ask [`popup`], so a click lands on what is drawn.
+//! theme when the choice is the theme. A setting of the catalogue shows its editor, a config file
+//! its text, and any other row its own words. Drawing and the mouse both ask [`popup`], so a
+//! click lands on what is drawn.
 
 use crate::app::App;
 use crate::app::mode::{Mode, SettingPage};
@@ -14,7 +14,7 @@ use crate::shell::layout::Frame;
 use crate::theme::{Role, Scheme, Theme};
 use crate::widgets::popup::{self, Popup};
 use ratatui::layout::Rect;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 
 /// The pop-up of the open setting, what it covers, and the theme it is drawn in.
 pub(crate) fn popup(app: &App, cx: &Cx<'_>) -> Option<(Rect, Popup, Theme)> {
@@ -26,26 +26,31 @@ pub(crate) fn popup(app: &App, cx: &Cx<'_>) -> Option<(Rect, Popup, Theme)> {
         width: popup::width(over),
         rows: popup::room(over),
     };
-    Some(match (&page.choice, &page.editor) {
-        (Some(choice), _) => {
+    Some(match (&page.file, &page.choice, &page.editor) {
+        (Some(file), ..) => {
+            let popup = super::file::popup(cx.theme, file, &short(cx, &file.path), room);
+            (over, popup, app.theme)
+        }
+        (None, Some(choice), _) => {
             let theme = drawn_in(&app.theme, choice);
             (over, of_choice(&theme, choice, room), theme)
         }
-        (None, Some(editor)) => {
-            // A project's file by its name in the project, with its line; another from home.
-            let root = match cx.catalogue {
-                crate::cx::Catalogued::Read(read) => read.root.as_deref(),
-                _ => None,
-            };
-            let short = |path: &str| {
-                let inside = crate::catalogue::inside(root, path);
-                inside.map_or_else(|| cx.facts.names.path(path), str::to_owned)
-            };
-            let popup = super::edit::popup(cx.theme, editor, &short, room);
+        (None, None, Some(editor)) => {
+            let popup = super::edit::popup(cx.theme, editor, &|path| short(cx, path), room);
             (over, popup, app.theme)
         }
-        (None, None) => (over, of_row(app, cx, page, room)?, app.theme),
+        (None, None, None) => (over, of_row(app, cx, page, room)?, app.theme),
     })
+}
+
+/// A project's file by its name in the project, with its line; another from home.
+fn short(cx: &Cx<'_>, path: &str) -> String {
+    let root = match cx.catalogue {
+        crate::cx::Catalogued::Read(read) => read.root.as_deref(),
+        _ => None,
+    };
+    let inside = crate::catalogue::inside(root, path);
+    inside.map_or_else(|| cx.facts.names.path(path), str::to_owned)
 }
 
 /// The theme the choice picks, while it is the theme's choice, so each one shows as it is.
@@ -62,11 +67,15 @@ fn drawn_in(theme: &Theme, choice: &Choice) -> Theme {
 
 fn of_choice(t: &Theme, choice: &Choice, room: Room) -> Popup {
     let (lines, tags) = choice_page(choice, t, usize::from(room.width), usize::from(room.rows));
+    let title = Line::from(vec![
+        t.span(Role::Dim, "Setup · "),
+        Span::styled(choice.title.clone(), t.bold()),
+    ]);
     Popup {
-        title: Line::raw(choice.short.clone()),
+        title,
         lines,
         tags,
-        keys: keys(t, &["↑↓ pick", "←→ in a row", "Enter save", "Esc close"]),
+        keys: keys(t, &["↑↓ move", "←→ in a row", "Enter choose", "Esc cancel"]),
     }
 }
 

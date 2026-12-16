@@ -1,16 +1,16 @@
 //! Setup's choices: a row each with its pick, and a pop-up over the list that changes one.
 
-use super::{line, stage};
+use super::{at_row, line, stage};
 use crate::app::mode::Mode;
 use crate::app::{Effect, Msg};
 use crate::testing::{Stage, story};
 use crate::theme::Scheme;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
-/// To the row of the theme's choice, under the five abilities.
-const THEME: &str = "down down down down down";
-/// To the row of the cores' choice, under the theme's.
-const CORES: &str = "down down down down down down";
+/// The row of the theme's choice.
+const THEME: &str = "choice:theme";
+/// The row of the cores' choice.
+const CORES: &str = "choice:reserve.cpu";
 
 fn click(stage: &mut Stage, at: (u16, u16)) {
     stage.mouse(MouseEventKind::Down(MouseButton::Left), at);
@@ -44,7 +44,7 @@ fn picked(stage: &mut Stage) -> Option<usize> {
 
 #[test]
 fn every_choice_of_setup_is_a_row_with_its_pick_and_the_recommended_one() {
-    let shown = stage(story(), "", 160, 48).screen(160, 48);
+    let shown = stage(story(), "", 160, 120).screen(160, 120);
     for (title, pick) in [
         ("Colours of the live view", "violet"),
         ("Cores tests may use", "24 cores (75%)"),
@@ -67,7 +67,7 @@ fn every_choice_of_setup_is_a_row_with_its_pick_and_the_recommended_one() {
 
 #[test]
 fn enter_opens_a_choice_over_the_list_and_esc_or_left_closes_it_unsaved() {
-    let mut stage = stage(story(), CORES, 120, 40);
+    let mut stage = at_row(story(), CORES, "", (120, 40));
     let list = stage.screen(120, 40);
     stage.press("enter");
     assert!(matches!(stage.app().mode, Mode::Setting(_)));
@@ -87,7 +87,7 @@ fn enter_opens_a_choice_over_the_list_and_esc_or_left_closes_it_unsaved() {
 
 #[test]
 fn the_arrows_move_the_pick_and_enter_saves_its_key_and_index() {
-    let mut stage = stage(story(), CORES, 120, 40);
+    let mut stage = at_row(story(), CORES, "", (120, 40));
     stage.press("enter down j k down enter");
     assert_eq!(saves(&stage), [("reserve.cpu".to_owned(), 2)]);
     assert!(matches!(stage.app().mode, Mode::Page));
@@ -100,7 +100,7 @@ fn the_arrows_move_the_pick_and_enter_saves_its_key_and_index() {
 
 #[test]
 fn left_and_right_move_within_a_shared_row() {
-    let mut stage = stage(story(), CORES, 120, 40);
+    let mut stage = at_row(story(), CORES, "", (120, 40));
     stage.press("enter end");
     let last = picked(&mut stage).expect("open");
     stage.press("left");
@@ -115,7 +115,7 @@ fn left_and_right_move_within_a_shared_row() {
 
 #[test]
 fn a_save_that_changes_nothing_says_so_and_a_failed_one_says_why() {
-    let mut stage = stage(story(), CORES, 120, 40);
+    let mut stage = at_row(story(), CORES, "", (120, 40));
     stage.send(Msg::SetupSaved {
         key: "reserve.cpu".into(),
         picked: 0,
@@ -140,7 +140,7 @@ fn a_save_that_changes_nothing_says_so_and_a_failed_one_says_why() {
 
 #[test]
 fn the_theme_shows_as_it_is_picked_and_takes_hold_once_saved() {
-    let mut stage = stage(story(), THEME, 120, 40);
+    let mut stage = at_row(story(), THEME, "", (120, 40));
     stage.press("enter down");
     assert_eq!(stage.app().theme.scheme, Scheme::Violet, "not saved yet");
     stage.press("enter");
@@ -152,7 +152,11 @@ fn the_theme_shows_as_it_is_picked_and_takes_hold_once_saved() {
 fn a_click_opens_a_row_picks_an_option_and_outside_closes() {
     let mut stage = stage(story(), "", 120, 40);
     let shown = stage.screen(120, 40);
-    click(&mut stage, find(&shown, "Cores tests may use"));
+    // The first click selects the row; a click on the selected row opens it.
+    let row = find(&shown, "Cores tests may use");
+    click(&mut stage, row);
+    assert!(!matches!(stage.app().mode, Mode::Setting(_)));
+    click(&mut stage, row);
     let open = stage.screen(120, 40);
     assert!(matches!(stage.app().mode, Mode::Setting(_)), "{open}");
     click(&mut stage, find(&open, "28 cores (90%)"));
@@ -167,7 +171,7 @@ fn until_the_choices_are_read_the_theme_row_stands_in_and_says_why() {
     let mut stage = Stage::new(story());
     stage.app().offered = crate::cx::Offered::Failed("the home cannot be read".into());
     stage.press("9");
-    let shown = stage.screen(200, 50);
+    let shown = stage.screen(200, 120);
     assert!(shown.contains("violet, 1 of 9"), "{shown}");
     assert!(
         shown.contains("could not be read: the home cannot be read"),

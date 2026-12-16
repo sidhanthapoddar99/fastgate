@@ -25,6 +25,10 @@ impl App {
             // The menu's arrows turn the page; nothing in the page moves.
             Mode::Menu => {}
             Mode::Setting(page) => {
+                if let Some(file) = &mut page.file {
+                    let rows = crate::shell::over::file::rows(self.size);
+                    super::file::scroll_by(file, by, rows);
+                }
                 if let Some(choice) = &mut page.choice {
                     super::setting::pick_by(choice, by);
                 }

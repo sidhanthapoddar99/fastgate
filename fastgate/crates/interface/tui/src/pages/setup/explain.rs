@@ -27,6 +27,11 @@ pub(super) const WORDS: &[(&str, &str)] = &[
          under it, or the default, is in force.",
     ),
     (
+        "Recommended",
+        "`✓ recommended` where a choice of setup is on the pick fastgate recommends; else that \
+         pick, dim.",
+    ),
+    (
         "+1",
         "The setting is also set in that many other places, which the one in force wins over.",
     ),

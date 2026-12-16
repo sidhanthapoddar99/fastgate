@@ -1,7 +1,8 @@
 //! The mouse: a click on a menu entry opens its page, a click on a row goes into the page and
-//! selects it, a click on the selected row opens it as Enter does, as one click does on a setup
-//! page, and the wheel scrolls what is under it. Over a setting's pop-up, a click picks the option
-//! under it, a click outside closes it, and the wheel moves the pick. Each place comes from the same layout the screen is drawn from.
+//! selects it, a click on the selected row opens it as Enter does, and the wheel scrolls what is
+//! under it. Over a setting's box, a click picks the option under it, a click outside closes it,
+//! and the wheel moves the pick or scrolls a file's text. Each place comes from the same layout
+//! the screen is drawn from.
 
 use super::{Act, By};
 use crate::app::keys::Where;
@@ -146,10 +147,6 @@ impl App {
             .and_then(|s| s.keys().get(row).map(|k| (*k).clone()));
         if let Some(key) = key {
             self.state_mut().choice = Choice::Row { key, at: row };
-        }
-        // A setup row has nothing to see but its pop-up, so one click opens it.
-        if self.page.is_setup() {
-            return self.act(Act::Enter);
         }
         Vec::new()
     }

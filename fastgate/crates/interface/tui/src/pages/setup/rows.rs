@@ -1,97 +1,134 @@
 //! The table: its columns at each width, and the cells of a row.
 
 use super::ability::Ability;
-use super::{Place, Setup, detail, look, setting};
+use super::parts::{self, Look, files, storage};
+use super::{Place, Setup, Shelf, detail, look, setting};
 use crate::catalogue::Entry;
 use crate::cx::{Cx, Width};
 use crate::pages::{Column, Section};
 use crate::theme::Role;
 use crate::{fmt, say};
 use fastgate_status::Switch;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 
-fn section(title: Option<&str>, head: bool, columns: Vec<Column>) -> Section {
-    Section::new(title.map(str::to_owned), head, columns)
-}
-
-/// The abilities, setup's choices, why there are no settings, and a box for each group of
-/// settings, the first with the column heads.
+/// A box for each section of the page, in its order. The first box of settings has the column
+/// heads, and every box of settings has the same columns, so their values line up.
 pub(super) fn sections(setup: &Setup, cx: &Cx<'_>) -> Vec<Section> {
-    let [abilities, theme] = columns(cx);
-    let said = match (setup.said_words().0, setup.problems.is_empty()) {
-        ("", false) => "Some settings could not be read",
-        (title, _) => title,
-    };
-    // Each box has its title on its edge, which costs no row.
-    let mut all = vec![
-        section(Some("Abilities"), false, abilities),
-        section(Some(look::section(setup)), false, theme),
-        section(Some(said), false, vec![Column::rest("")]),
-    ];
-    for (at, group) in setup.groups.iter().enumerate() {
-        let title = setting::title(group);
-        all.push(section(Some(&title), at == 0, entry_columns(setup, cx)));
-    }
-    all
+    let widths = Widths::of(setup, cx);
+    let first = setup.boxes.iter().position(|b| b.look == Look::Settings);
+    let all = setup.boxes.iter().enumerate().map(|(at, boxed)| {
+        let columns = match boxed.look {
+            Look::Abilities => ability_columns(cx),
+            Look::Settings => widths.columns(setup, cx),
+            Look::Note => vec![Column::rest("")],
+            Look::Disk => vec![Column::left("", storage::widest()), Column::rest("")],
+            Look::Files => files::columns(setup, cx),
+        };
+        let head = Some(at) == first || boxed.look == Look::Files;
+        // Each box has its title on its edge, which costs no row.
+        Section::new(Some(boxed.title.clone()), head, columns)
+    });
+    all.collect()
 }
 
-fn columns(cx: &Cx<'_>) -> [Vec<Column>; 2] {
+fn ability_columns(cx: &Cx<'_>) -> Vec<Column> {
     let state = Column::left("State", 9);
     if cx.narrow() || cx.width == Width::Compact {
-        // The box's title names the theme, so its row is the value and the sample alone.
-        return [vec![state, Column::rest("What")], vec![Column::rest("")]];
+        return vec![state, Column::rest("What")];
     }
-    [
-        vec![
-            state,
-            Column::left("What", 36),
-            Column::rest("How, or why not"),
-        ],
-        vec![Column::left("", 9), Column::left("", 36), Column::rest("")],
+    vec![
+        state,
+        Column::left("What", 36),
+        Column::rest("How, or why not"),
     ]
 }
 
-/// The settings' columns: the name, the value in this page's file, and what is in force with
-/// where from. The page that only shows has the value in force and where from.
-fn entry_columns(setup: &Setup, cx: &Cx<'_>) -> Vec<Column> {
-    let name = widest(setup, |e| fmt::cells(setting::short(e))).clamp(12, 32);
-    // A page's own value may take a third of the list, so a list or a command reads whole.
-    let here = widest(setup, |e| here_cells(setup, cx, e)).clamp(6, (cx.list / 3).max(24));
-    let layered = setup.shelf.layer().is_some();
-    if cx.narrow() {
-        let value = if layered { "Here" } else { "In force" };
-        return vec![Column::rest("Setting"), Column::left(value, here.min(14))];
+/// The widths of the settings' columns, worked out once over the page's settings and choices.
+struct Widths {
+    name: u16,
+    here: u16,
+    /// Whether fastgate recommends this pick, on the page with setup's choices.
+    mark: Option<u16>,
+    from: u16,
+}
+
+impl Widths {
+    fn of(setup: &Setup, cx: &Cx<'_>) -> Self {
+        let titles = setup.choices.iter().map(|c| fmt::cells(&c.title));
+        // Until the choices are read, the theme's own row stands in, with its value.
+        let stand_in = (setup.shelf == Shelf::Machine && setup.choices.is_empty())
+            .then(|| fmt::cells(&look::value(cx)));
+        let picks = setup.choices.iter().map(|c| fmt::cells(c.picked_label()));
+        let picks = picks.chain(stand_in);
+        let names = setup.entries.iter().map(|e| fmt::cells(parts::name(e)));
+        let heres = setup.entries.iter().map(|e| here_cells(setup, cx, e));
+        let marks = setup
+            .choices
+            .iter()
+            .map(|c| fmt::cells(&look::recommends(cx, c).content));
+        let froms = setup.entries.iter().map(|e| from_cells(setup, cx, e));
+        Self {
+            // A choice's title may take half of the list, so it reads whole.
+            name: most(names.chain(titles)).clamp(12, (cx.list / 2).max(32)),
+            // A page's own value may take a third of the list, so a list or a command reads whole.
+            here: most(heres.chain(picks)).clamp(6, (cx.list / 3).max(24)),
+            mark: (!setup.choices.is_empty()).then(|| most(marks).clamp(11, 24)),
+            from: most(froms).clamp(8, 28),
+        }
     }
-    match layered {
-        true => vec![
+
+    /// The settings' columns: the name, the value in this page's file, whether fastgate
+    /// recommends it, and what is in force with where from. The page that only shows has the
+    /// value in force and where from.
+    fn columns(&self, setup: &Setup, cx: &Cx<'_>) -> Vec<Column> {
+        let layered = setup.shelf.layer().is_some();
+        if cx.narrow() {
+            let value = if layered { "Here" } else { "In force" };
+            return vec![
+                Column::rest("Setting"),
+                Column::left(value, self.here.min(14)),
+            ];
+        }
+        if !layered {
+            // The value takes what is left, and where it comes from stands at the edge.
+            return vec![
+                Column::left("Setting", self.name),
+                Column::rest("In force"),
+                Column::left("From", self.from),
+            ];
+        }
+        // The value in force keeps room to be read: the name gives way first, then the
+        // recommendation, which the box of each choice still says.
+        const REST: u16 = 12;
+        let gaps = 2 + u16::from(self.mark.is_some());
+        let fixed = |mark: u16| self.here + mark + gaps + REST;
+        let mut mark = self.mark;
+        let mut name = self
+            .name
+            .min(cx.list.saturating_sub(fixed(mark.unwrap_or(0))));
+        if name < 12 {
+            mark = None;
+            name = self.name.min(cx.list.saturating_sub(fixed(0) - 1)).max(8);
+        }
+        let mut columns = vec![
             Column::left("Setting", name),
-            Column::left("Here", here),
-            Column::rest("In force, from"),
-        ],
-        // The value takes what is left, and where it comes from stands at the edge.
-        false => vec![
-            Column::left("Setting", name),
-            Column::rest("In force"),
-            Column::left(
-                "From",
-                widest(setup, |e| from_cells(setup, cx, e)).clamp(8, 28),
-            ),
-        ],
+            Column::left("Here", self.here),
+        ];
+        columns.extend(mark.map(|mark| Column::left("Recommended", mark)));
+        columns.push(Column::rest("In force, from"));
+        columns
     }
 }
 
-/// The cells of the widest of the page's settings by `cells`.
-fn widest(setup: &Setup, cells: impl Fn(&Entry) -> usize) -> u16 {
-    let most = setup.entries.iter().map(cells).max().unwrap_or(0);
-    u16::try_from(most).unwrap_or(u16::MAX)
+/// The most of these cells, as a width.
+fn most(all: impl Iterator<Item = usize>) -> u16 {
+    u16::try_from(all.max().unwrap_or(0)).unwrap_or(u16::MAX)
 }
 
 /// The cells of where the value in force comes from, with its mark.
 fn from_cells(setup: &Setup, cx: &Cx<'_>, entry: &Entry) -> usize {
     let held = entry.in_force();
-    let from = held.map_or(0, |h| {
-        fmt::cells(&setting::from(cx, setup.root.as_deref(), &h))
-    });
+    let from = held.map_or(0, |h| fmt::cells(&setup.from(cx, &h)));
     let mark = match setting::overridden(entry) {
         0 => 0,
         n => 3 + n.to_string().len(),
@@ -155,11 +192,7 @@ pub(super) fn cells(
             let room = usize::from(widths.last().copied().unwrap_or(0));
             look::cells(cx, widths.len(), room)
         }
-        Place::Choice(at) => {
-            let widest = setup.choices.iter().map(|c| crate::fmt::cells(&c.title));
-            let titles = widest.max().unwrap_or(0);
-            look::choice_cells(cx, &setup.choices[at], widths, titles)
-        }
+        Place::Choice(at) => choice_cells(setup, cx, at, widths),
         Place::Offer => look::offer_cells(cx, widths.len()),
         Place::Said => {
             let (said, why) = (setup.said.as_ref(), setup.said_words().1);
@@ -173,7 +206,33 @@ pub(super) fn cells(
             vec![Line::from(t.span(Role::Warn, text))]
         }
         Place::Entry(at) => entry_cells(setup, cx, &setup.entries[at], widths),
+        Place::Fact(_) | Place::Command(_) => storage::cells(cx, place),
+        Place::Remote => vec![Line::from(t.span(Role::Dim, super::REMOTE))],
+        Place::Quiet => vec![Line::from(t.span(Role::Dim, super::QUIET))],
+        Place::Source(at) => files::cells(setup, cx, at, widths),
     }
+}
+
+/// A choice's row in the settings' columns: its title, its pick, whether fastgate recommends
+/// it, and where the setting behind it comes from. A narrow list says the recommendation with
+/// its sign beside the pick.
+fn choice_cells(setup: &Setup, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let choice = &setup.choices[at];
+    let title = Line::raw(choice.title.clone());
+    let mut pick = Line::from(Span::styled(choice.picked_label().to_owned(), t.bold()));
+    if widths.len() < 3 {
+        if choice.picked == choice.recommended {
+            pick.push_span(t.span(Role::Ok, " ✓"));
+        }
+        return vec![title, pick];
+    }
+    let room = usize::from(widths.last().copied().unwrap_or(0));
+    let force = setup.behind[at].as_ref().map(|e| force(setup, cx, e, room));
+    let mut row = vec![title, pick];
+    row.extend((widths.len() > 3).then(|| Line::from(look::recommends(cx, choice))));
+    row.push(force.unwrap_or_default());
+    row
 }
 
 /// `3 more: …` after a row, `5: …` alone, or `3 more are on` where the names have no room.
@@ -215,24 +274,27 @@ fn entry_cells(setup: &Setup, cx: &Cx<'_>, entry: &Entry, widths: &[u16]) -> Vec
     let (value, set) = here(setup, cx, entry);
     // What nobody changed steps back, so the changes stand out.
     let role = if set { Role::Text } else { Role::Dim };
-    let name = Line::from(t.span(role, setting::short(entry).to_owned()));
+    let name = Line::from(t.span(role, parts::name(entry).to_owned()));
     let value = Line::from(t.span(role, value));
     if widths.len() < 3 {
         return vec![name, value];
     }
-    let room = usize::from(widths[2]);
-    vec![name, value, force(setup, cx, entry, room)]
+    let room = usize::from(widths.last().copied().unwrap_or(0));
+    let mut row = vec![name, value];
+    // Nothing is recommended for a setting; its column stays empty so the values line up.
+    row.extend((widths.len() > 3).then(Line::default));
+    row.push(force(setup, cx, entry, room));
+    row
 }
 
 /// The value in force and where from, with a mark when it wins over other places. Beside a
 /// page's own value it is said in full, and a warning when something above wins over the file.
 fn force(setup: &Setup, cx: &Cx<'_>, entry: &Entry, room: usize) -> Line<'static> {
     let t = cx.theme;
-    let root = setup.root.as_deref();
     let Some(held) = entry.in_force() else {
         return Line::from(t.span(Role::Dim, "unset"));
     };
-    let from = setting::from(cx, root, &held);
+    let from = setup.from(cx, &held);
     let value = crate::catalogue::readable(&entry.key, &held.value);
     let layer = setup.shelf.layer();
     let mark = match setting::overridden(entry) {

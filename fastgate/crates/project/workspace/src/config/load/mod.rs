@@ -20,6 +20,8 @@ pub use discover::find;
 pub use folder::{LOCAL_FOLDER, PROJECT_FOLDER, is_home as folder_is_home};
 pub use include::IncludeGlobs;
 pub(in crate::config) use layers::config_text;
+#[cfg(feature = "schema")]
+pub(in crate::config) use layers::read_regular;
 use layers::{Found, MachineRole, global_layer, project_layers};
 pub use machine::MachineFolder;
 

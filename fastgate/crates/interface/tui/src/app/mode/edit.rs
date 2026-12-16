@@ -10,7 +10,7 @@ mod tests;
 mod value;
 
 use value::{checked, draft, edit_at, start};
-pub(crate) use value::{place, said};
+pub(crate) use value::{place, plain, said};
 
 /// One value a pick offers: what it saves, its label and what it means.
 #[derive(Debug, Clone, PartialEq, Eq)]

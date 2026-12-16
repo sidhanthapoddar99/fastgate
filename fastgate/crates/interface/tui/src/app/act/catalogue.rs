@@ -50,13 +50,13 @@ impl App {
         if let (Page::Global, Some(choice)) = (self.page, setup) {
             return SettingPage {
                 choice: Some(choice),
-                editor: None,
+                ..SettingPage::default()
             };
         }
         let (layer, why) = self.layer_for(&entry);
         SettingPage {
-            choice: None,
             editor: Some(Box::new(Editor::new(entry, layer, why))),
+            ..SettingPage::default()
         }
     }
 

@@ -35,12 +35,9 @@ const KEYS: &[(u64, &str)] = &[
     (17_000, "3"),
     (20_500, "6"),
     (22_500, "v"),
+    // The theme is the first row of Global's General box.
     (24_000, "9"),
-    (24_250, "down"),
-    (24_375, "down"),
-    (24_500, "down"),
-    (24_625, "down"),
-    (24_750, "down"),
+    (24_250, "home"),
     (27_500, "1"),
 ];
 /// Setup's theme is picked on during this time, from the first theme to the last.

@@ -22,7 +22,7 @@ const LOCALS: &str = ".fastgate/local/*.toml";
 
 /// Which part of the folder a config file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Part {
+pub(in crate::config) enum Part {
     Targets,
     Skips,
     Local,
@@ -30,7 +30,7 @@ pub(super) enum Part {
 
 impl Part {
     /// The part that `file` is, or `None` when it lies elsewhere in the project.
-    pub(super) fn of(root: &Path, file: &Path) -> Option<Self> {
+    pub(in crate::config) fn of(root: &Path, file: &Path) -> Option<Self> {
         let inside = file.strip_prefix(root).ok()?;
         let parent = inside.parent()?;
         if inside == Path::new(SKIPS) {

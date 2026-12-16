@@ -49,14 +49,8 @@ impl App {
                 }
                 Vec::new()
             }
-            Enter::Setting => {
-                self.open_setting(None);
-                Vec::new()
-            }
-            Enter::Choose(key) => {
-                self.open_setting(Some(&key));
-                Vec::new()
-            }
+            Enter::Setting => self.open_setting(None),
+            Enter::Choose(key) => self.open_setting(Some(&key)),
             Enter::Copy => self.copy(),
             Enter::NextTheme => {
                 self.theme = self.theme.with(self.theme.scheme.next());

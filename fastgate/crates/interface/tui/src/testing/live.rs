@@ -71,7 +71,7 @@ impl Actions for Nothing {
     }
 
     fn config_file(&self, path: &str) -> Result<String, String> {
-        Err(format!("{path} cannot be read here yet"))
+        super::catalogue::text(path)
     }
 
     fn integrations(&self) -> Vec<crate::catalogue::Integration> {

@@ -98,8 +98,11 @@ impl fastgate_tui::Actions for Local {
         super::catalogue::save(&located.path, layer, key, change)
     }
 
+    // Each read builds the project's file list again, so it is never stale, and the view asks
+    // only when a person opens a file.
     fn config_file(&self, path: &str) -> Result<String, String> {
-        Err(format!("{path} cannot be read here yet"))
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        super::catalogue::config_file(&located.path, path)
     }
 
     fn integrations(&self) -> Vec<fastgate_tui::catalogue::Integration> {

@@ -111,6 +111,8 @@ impl Page {
     /// The part of the page's width that the list takes beside the detail, in percent.
     pub(crate) fn split(self) -> u16 {
         match self {
+            // The setup pages are lists alone, across the whole page.
+            page if page.is_setup() => 100,
             Self::Now => 52,
             _ => 55,
         }

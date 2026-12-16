@@ -1,14 +1,19 @@
 //! The settings of the story's project, as the program would hand them to the view: a few of each
 //! kind, set in each layer, one overridden by a variable, and one the view does not edit.
 
+mod files;
+mod more;
+
+pub(crate) use files::text;
+
 use crate::catalogue::{
     Catalogue, Change, Entry, From, Held, Integration, Kind, Layer, Saved, Value,
 };
 
-const ROOT: &str = "/home/dev/projects/fastgate/.worktrees/slot-3";
+pub(super) const ROOT: &str = "/home/dev/projects/fastgate/.worktrees/slot-3";
 const HOME_FILE: &str = "/home/dev/.fastgate/fastgate.toml";
 
-fn file(layer: Layer) -> String {
+pub(super) fn file(layer: Layer) -> String {
     match layer {
         Layer::Global => HOME_FILE.to_owned(),
         Layer::Project => format!("{ROOT}/fastgate.toml"),
@@ -16,7 +21,7 @@ fn file(layer: Layer) -> String {
     }
 }
 
-fn held(value: &str, layer: Layer, line: u32) -> Held {
+pub(super) fn held(value: &str, layer: Layer, line: u32) -> Held {
     Held {
         value: value.to_owned(),
         from: From::Layer(layer),
@@ -24,7 +29,13 @@ fn held(value: &str, layer: Layer, line: u32) -> Held {
     }
 }
 
-fn entry(key: &str, group: &str, about: &str, kind: Kind, default: Option<&str>) -> Entry {
+pub(super) fn entry(
+    key: &str,
+    group: &str,
+    about: &str,
+    kind: Kind,
+    default: Option<&str>,
+) -> Entry {
     Entry {
         key: key.to_owned(),
         group: group.to_owned(),
@@ -38,14 +49,14 @@ fn entry(key: &str, group: &str, about: &str, kind: Kind, default: Option<&str>)
     }
 }
 
-fn size() -> Kind {
+pub(super) fn size() -> Kind {
     Kind::Text {
         pattern: Some(r"^[0-9]+(\.[0-9]+)? ?(B|KiB|MiB|GiB|TiB|KB|MB|GB|TB)$".to_owned()),
         example: Some("2 GiB".to_owned()),
     }
 }
 
-fn duration() -> Kind {
+pub(super) fn duration() -> Kind {
     Kind::Text {
         pattern: Some(r"^[0-9]+(ms|s|m|h)$".to_owned()),
         example: Some("90s".to_owned()),
@@ -191,11 +202,12 @@ pub(crate) fn story() -> Catalogue {
     entries.extend(test());
     entries.extend(machine());
     entries.extend(boundary());
+    entries.extend(more::entries());
     Catalogue {
         root: Some(ROOT.to_owned()),
         files: Layer::ALL.iter().map(|l| (*l, file(*l))).collect(),
         entries,
-        sources: Vec::new(),
+        sources: files::sources(),
         problems: Vec::new(),
     }
 }

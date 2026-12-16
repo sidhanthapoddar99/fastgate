@@ -163,7 +163,7 @@ fn in_force_shows_every_place_and_changes_nothing() {
     let mut stage = on(Page::InForce);
     open(&mut stage, "test.budget");
     let shown = stage.screen(120, 40);
-    assert!(shown.contains("test.budget  in force"), "{shown}");
+    assert!(shown.contains("test · budget  in force"), "{shown}");
     assert!(shown.contains("fastgate.local.toml:2"), "{shown}");
     assert!(shown.contains("Change it on the Global, Project or Project local page."));
     stage.press("s enter");

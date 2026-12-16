@@ -225,7 +225,7 @@ fn head(row: &Shown, label_width: usize, theme: &Theme) -> Vec<Span<'static>> {
         Span::styled(format!("{:label_width$}  ", row.label), label),
         Span::styled(
             format!("{tag:width$}  ", width = TAG.len()),
-            theme.style(Role::Dim),
+            theme.style(Role::Ok),
         ),
     ]
 }

@@ -174,6 +174,11 @@ impl Stage {
                         saved,
                     });
                 }
+                Effect::ReadConfigFile(path) => {
+                    let read = super::catalogue::text(path);
+                    let path = path.clone();
+                    self.send(Msg::ConfigFile { path, read });
+                }
                 Effect::SaveTheme(_) => {
                     let file = format!("{}/.fastgate/tui.toml", story::HOME);
                     self.send(Msg::ThemeSaved(Ok(file)));

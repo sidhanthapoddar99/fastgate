@@ -19,6 +19,36 @@ pub(crate) struct SettingPage {
     pub(crate) choice: Option<crate::setup::Choice>,
     /// A setting of the catalogue, being changed for one layer's file or shown only.
     pub(crate) editor: Option<Box<edit::Editor>>,
+    /// A config file's text, shown only.
+    pub(crate) file: Option<FileBox>,
+}
+
+/// A config file shown as text: what it is, its text once read, and the first line in view.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FileBox {
+    pub(crate) path: String,
+    /// What the file is, such as `target file`, from the row that opened it.
+    pub(crate) role: String,
+    /// `None` until the program answers.
+    pub(crate) read: Option<Result<String, String>>,
+    pub(crate) top: usize,
+}
+
+impl FileBox {
+    /// The lines of its text; none while it is read or when it could not be.
+    pub(crate) fn lines(&self) -> Vec<&str> {
+        match &self.read {
+            Some(Ok(text)) => text.lines().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Moves the first line in view by `by`, or to the first or the last, keeping `room` lines
+    /// filled where the text is long enough.
+    pub(crate) fn scroll(&mut self, by: isize, room: usize) {
+        let last = self.lines().len().saturating_sub(room.max(1));
+        self.top = self.top.saturating_add_signed(by).min(last);
+    }
 }
 
 #[derive(Debug)]

@@ -96,52 +96,13 @@ pub(super) fn detail(cx: &Cx<'_>, room: Room) -> Detail {
     Detail::new(cx, format!("Theme: {}", value(cx)), scheme.blurb(), lines)
 }
 
-/// The title of the box of setup's choices, or of the theme alone until they are read.
-pub(super) fn section(setup: &super::Setup) -> &'static str {
-    match setup.choices.is_empty() {
-        true => "Theme",
-        false => "Setup · Enter or a click changes one",
-    }
-}
-
-/// The choice's title and its pick, then whether that is what fastgate recommends.
-/// A choice's row: its title in a column as wide as the widest title, or as half the room, then
-/// its pick and the recommended one.
-pub(super) fn choice_cells(
-    cx: &Cx<'_>,
-    choice: &Choice,
-    widths: &[u16],
-    titles: usize,
-) -> Vec<Line<'static>> {
+/// `✓ recommended` in the good colour beside the pick fastgate recommends, else the one it
+/// recommends, dim.
+pub(super) fn recommends(cx: &Cx<'_>, choice: &Choice) -> Span<'static> {
     let t = cx.theme;
-    let mark = recommends(choice);
-    let picked = Span::styled(choice.picked_label().to_owned(), t.bold());
-    if widths.len() < 3 {
-        let room = usize::from(widths.last().copied().unwrap_or(0));
-        let column = titles.min(room / 2).max(12);
-        let title = fmt::fit(&choice.title, column);
-        let title = format!("{title}{}  ", " ".repeat(column - fmt::cells(&title)));
-        let mut line = Line::from(vec![Span::raw(title), picked]);
-        if line.width() + 3 + fmt::cells(&mark.content) <= room {
-            line.push_span(Span::raw("   "));
-            line.push_span(mark);
-        }
-        return vec![line];
-    }
-    let pick = Line::from(vec![picked, Span::raw("   "), mark]);
-    vec![
-        Line::raw(choice.short.clone()),
-        Line::raw(choice.title.clone()),
-        pick,
-    ]
-}
-
-/// `✓ recommended` beside the pick fastgate recommends, else the one it recommends.
-fn recommends(choice: &Choice) -> Span<'static> {
-    let label = &choice.options[choice.recommended].label;
     match choice.picked == choice.recommended {
-        true => Span::raw("✓ recommended"),
-        false => Span::raw(format!("recommended: {label}")),
+        true => t.span(Role::Ok, "✓ recommended"),
+        false => t.span(Role::Dim, choice.options[choice.recommended].label.clone()),
     }
 }
 

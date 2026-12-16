@@ -298,7 +298,7 @@ fn read_toml(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
 }
 
 /// Open without waiting for a FIFO producer, then inspect the descriptor actually read.
-pub(super) fn read_regular(path: &Path) -> io::Result<String> {
+pub(in crate::config) fn read_regular(path: &Path) -> io::Result<String> {
     let mut options = std::fs::File::options();
     options.read(true);
     #[cfg(unix)]

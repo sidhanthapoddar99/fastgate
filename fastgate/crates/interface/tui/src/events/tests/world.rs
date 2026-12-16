@@ -69,7 +69,7 @@ impl Actions for Does {
         Err("the world saves nothing".to_owned())
     }
     fn config_file(&self, path: &str) -> Result<String, String> {
-        Err(format!("{path} cannot be read here yet"))
+        crate::testing::catalogue::text(path)
     }
 
     fn integrations(&self) -> Vec<crate::catalogue::Integration> {

@@ -1,39 +1,42 @@
-//! A setting's editor as a pop-up: what the setting does, every place that sets it with the one in
-//! force first, then the value being made for this layer's file, and what saving will do. Each
-//! row of the editor carries its index, so a click lands on what is drawn.
+//! A setting's editor in its box, as the settings of other tools show one: the options first,
+//! one per line with what each means, which one is in force and which is the default; then a
+//! rule, and under it what explains them. Each row of the editor carries its index, so a click
+//! lands on what is drawn.
 
 use crate::app::mode::edit::{self, Draft, Editor, Row};
-use crate::catalogue::{Held, Kind, readable};
+use crate::catalogue::{Kind, readable};
 use crate::pages::Room;
 use crate::theme::{Role, Theme};
-use crate::widgets::popup::Popup;
+use crate::widgets::popup::{Popup, rule};
 use crate::widgets::wrapped;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// The cells a value takes in the list of places before its source.
-const VALUE: usize = 24;
+/// The mark of the value in force, in its own column at the right of an option.
+const CURRENT: &str = "✓ current";
+/// The column after it, as wide as setup's `recommended`, so the columns line up.
+const TAG: usize = 11;
 
 /// Lines and the editor row each one shows.
 #[derive(Default)]
-struct Lines {
+pub(super) struct Lines {
     lines: Vec<Line<'static>>,
     tags: Vec<Option<usize>>,
 }
 
 impl Lines {
-    fn put(&mut self, line: Line<'static>, tag: Option<usize>) {
+    pub(super) fn put(&mut self, line: Line<'static>, tag: Option<usize>) {
         self.lines.push(line);
         self.tags.push(tag);
     }
 
-    fn words(&mut self, t: &Theme, role: Role, text: &str, width: u16) {
+    pub(super) fn words(&mut self, t: &Theme, role: Role, text: &str, width: u16) {
         for line in wrapped(t, role, text, width) {
             self.put(line, None);
         }
     }
 
-    fn blank(&mut self) {
+    pub(super) fn blank(&mut self) {
         self.put(Line::default(), None);
     }
 }
@@ -45,21 +48,11 @@ pub(crate) fn popup(
     room: Room,
 ) -> Popup {
     let mut out = Lines::default();
-    out.words(t, Role::Text, &editor.entry.about, room.width);
-    out.blank();
-    places(t, editor, short, &mut out);
-    if let Some(note) = &editor.entry.note {
-        out.words(t, Role::Warn, note, room.width);
-    }
-    out.blank();
-    if let Some(why) = &editor.why {
-        out.words(t, Role::Dim, why, room.width);
-    }
     if editor.edits() {
         rows(t, editor, room.width, &mut out);
-        out.blank();
-        after(t, editor, short, room.width, &mut out);
+        out.put(rule(t, room.width), None);
     }
+    super::explain::explain(t, editor, short, room.width, &mut out);
     let (lines, tags) = scrolled(out, editor, usize::from(room.rows));
     Popup {
         title: title(t, editor),
@@ -69,74 +62,28 @@ pub(crate) fn popup(
     }
 }
 
+/// `<Group> · <Setting>`, then the file a save writes, or that it is shown only.
 fn title(t: &Theme, editor: &Editor) -> Line<'static> {
+    let entry = &editor.entry;
+    let name = entry.key.rsplit('.').next().unwrap_or(&entry.key);
     let place = editor
         .layer
         .as_ref()
         .map_or("in force".to_owned(), |(l, _)| format!("{} file", l.name()));
     Line::from(vec![
-        Span::styled(editor.entry.key.clone(), t.bold()),
+        t.span(Role::Dim, format!("{} · ", entry.group)),
+        Span::styled(name.to_owned(), t.bold()),
         t.span(Role::Dim, format!("  {place}")),
     ])
 }
 
-/// Each place that sets it, the one in force marked, then the default.
-fn places(t: &Theme, editor: &Editor, short: &dyn Fn(&str) -> String, out: &mut Lines) {
-    out.put(Line::from(Span::styled("Where it is set", t.bold())), None);
-    let entry = &editor.entry;
-    for (at, held) in entry.set.iter().enumerate() {
-        out.put(place(t, &entry.key, held, at == 0, short), None);
-    }
-    let default = entry
-        .default
-        .as_deref()
-        .map_or("unset".to_owned(), |d| readable(&entry.key, d));
-    let line = Line::from(vec![
-        mark(t, entry.set.is_empty()),
-        t.span(
-            Role::Dim,
-            format!("{:VALUE$}  ", crate::fmt::fit(&default, VALUE)),
-        ),
-        t.span(Role::Dim, "the default"),
-    ]);
-    out.put(line, None);
-}
-
-fn place(
-    t: &Theme,
-    key: &str,
-    held: &Held,
-    wins: bool,
-    short: &dyn Fn(&str) -> String,
-) -> Line<'static> {
-    let value = crate::fmt::fit(&readable(key, &held.value), VALUE);
-    let role = if wins { Role::Text } else { Role::Dim };
-    // A file's name says which place it is, so it stands alone; a default, a variable or a
-    // flag has no file and is said in words.
-    let place = match held.file.is_empty() {
-        true => edit::place(&held.from),
-        false => short(&held.file),
-    };
-    Line::from(vec![
-        mark(t, wins),
-        t.span(role, format!("{value:VALUE$}  ")),
-        t.span(role, place),
-    ])
-}
-
-/// `●` beside the value in force.
-fn mark(t: &Theme, wins: bool) -> Span<'static> {
-    match wins {
-        true => t.span(Role::Accent, "  ● "),
-        false => Span::raw("    "),
-    }
-}
-
-/// The editor's rows under a head that names the file.
+/// The editor's rows. Options say themselves; a field or a list has a head that names the file.
 fn rows(t: &Theme, editor: &Editor, width: u16, out: &mut Lines) {
-    let layer = editor.layer.as_ref().map_or("", |(l, _)| l.name());
-    let head = format!("New value for the {layer} file");
-    out.put(Line::from(Span::styled(head, t.bold())), None);
+    if !matches!(editor.draft, Draft::Pick { .. }) {
+        let layer = editor.layer.as_ref().map_or("", |(l, _)| l.name());
+        let head = format!("New value for the {layer} file");
+        out.put(Line::from(Span::styled(head, t.bold())), None);
+    }
     for (at, row) in editor.rows().into_iter().enumerate() {
         let selected = at == editor.at;
         let mut spans = vec![t.span(Role::Accent, if selected { " › " } else { "   " })];
@@ -170,20 +117,7 @@ fn row_spans(
     width: u16,
 ) -> Vec<Span<'static>> {
     match (row, &editor.draft) {
-        (Row::Option(n), Draft::Pick { options, picked }) => {
-            let option = &options[n];
-            let style = match n == *picked {
-                true => t.style(Role::Accent).add_modifier(Modifier::BOLD),
-                false => t.style(Role::Text),
-            };
-            let label = options.iter().map(|o| o.label.chars().count()).max();
-            let label = label.unwrap_or(0).max(6);
-            vec![
-                Span::styled(if n == *picked { "● " } else { "○ " }, style),
-                Span::styled(format!("{:label$}  ", option.label), style),
-                t.span(Role::Dim, option.says.clone()),
-            ]
-        }
+        (Row::Option(n), Draft::Pick { .. }) => option(t, editor, n, width),
         (Row::Field, Draft::Text { text, cursor }) => {
             let room = usize::from(width).saturating_sub(6).min(48);
             field(t, text, editor.typing.then_some(*cursor), room)
@@ -199,6 +133,49 @@ fn row_spans(
         (Row::Remove, _) => remove(t, editor),
         _ => Vec::new(),
     }
+}
+
+/// One option: its mark and label, what it means cut to fit, then in their own columns at the
+/// right `✓ current` on the value in force and `default` on fastgate's default.
+fn option(t: &Theme, editor: &Editor, n: usize, width: u16) -> Vec<Span<'static>> {
+    let Draft::Pick { options, picked } = &editor.draft else {
+        return Vec::new();
+    };
+    let option = &options[n];
+    let style = match n == *picked {
+        true => t.style(Role::Accent).add_modifier(Modifier::BOLD),
+        false => t.style(Role::Text),
+    };
+    let label = options.iter().map(|o| o.label.chars().count()).max();
+    let label = label.unwrap_or(0).max(6);
+    let value = edit::said(&option.value);
+    let entry = &editor.entry;
+    let current = entry
+        .in_force()
+        .is_some_and(|h| edit::plain(&h.value) == value);
+    let default = entry
+        .default
+        .as_deref()
+        .is_some_and(|d| edit::plain(d) == value);
+    // ` › ` before, `● `, the label and two spaces, then the two columns at the right.
+    let says = usize::from(width)
+        .saturating_sub(3 + 2 + label + 2 + CURRENT.chars().count() + 2 + TAG + 2);
+    let says = format!("{:says$}  ", crate::fmt::fit(&option.says, says));
+    let marks = format!(
+        "{:w$}  ",
+        if current { CURRENT } else { "" },
+        w = CURRENT.chars().count()
+    );
+    vec![
+        Span::styled(if n == *picked { "● " } else { "○ " }, style),
+        Span::styled(format!("{:label$}  ", option.label), style),
+        t.span(Role::Dim, says),
+        t.span(Role::Ok, marks),
+        t.span(
+            Role::Dim,
+            format!("{:TAG$}", if default { "default" } else { "" }),
+        ),
+    ]
 }
 
 /// A text field in brackets, the cursor shown while it has the keys.
@@ -249,28 +226,6 @@ fn remove(t: &Theme, editor: &Editor) -> Vec<Span<'static>> {
         t.span(Role::Bad, "✕ Remove from this file"),
         t.span(Role::Dim, then),
     ]
-}
-
-/// The file saving writes, what stands above it, and why the last save was refused.
-fn after(t: &Theme, editor: &Editor, short: &dyn Fn(&str) -> String, width: u16, out: &mut Lines) {
-    if let Some(file) = editor.saves_in() {
-        out.words(t, Role::Dim, &format!("Saves in {}", short(&file)), width);
-    }
-    if let Some(above) = editor.above() {
-        let words = format!(
-            "{} from {} stands above this file, so a change here does not show until that is \
-             unset.",
-            readable(&editor.entry.key, &above.value),
-            edit::place(&above.from)
-        );
-        out.words(t, Role::Warn, &words, width);
-    }
-    if editor.sent.is_some() {
-        out.words(t, Role::Dim, "Saving…", width);
-    }
-    if let Some(refused) = &editor.refused {
-        out.words(t, Role::Bad, &format!("Not saved: {refused}"), width);
-    }
 }
 
 /// The `room` lines that keep the selected row in view, from the top where they fit, and the

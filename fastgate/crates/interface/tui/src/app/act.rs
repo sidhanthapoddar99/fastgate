@@ -3,6 +3,7 @@
 
 mod catalogue;
 mod deeper;
+mod file;
 mod mouse;
 mod moves;
 mod setting;
@@ -252,9 +253,15 @@ impl App {
         let Some(cx) = self.cx() else {
             return Vec::new();
         };
-        let copied = match (self.mode.opened(), self.selected(), &self.shown) {
-            (Some(opened), ..) => opened.rerun(),
-            (None, Some(at), Some(shown)) => shown.model.copy(&cx, at),
+        let file = self.file_path();
+        let copied = match (file, self.mode.opened(), self.selected(), &self.shown) {
+            (Some(path), ..) => crate::pages::Copied::Text {
+                text: path,
+                folder: None,
+                note: None,
+            },
+            (None, Some(opened), ..) => opened.rerun(),
+            (None, None, Some(at), Some(shown)) => shown.model.copy(&cx, at),
             _ => return Vec::new(),
         };
         match copy::ready(copied, &cx.doc.folder) {

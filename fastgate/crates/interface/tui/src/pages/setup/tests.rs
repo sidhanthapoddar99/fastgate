@@ -9,6 +9,7 @@ use fastgate_status::{Capability, Part, Status, Switch};
 
 mod lists;
 mod look;
+mod sections;
 
 /// The pages' digits and moves: In force is `8`, Global `9`, and the menu goes on from Global.
 const IN_FORCE: &str = "8";
@@ -46,14 +47,26 @@ fn on_with(
     stage
 }
 
-/// Beside the detail at 120 columns the list leaves how an ability works to the detail.
-fn screen(doc: Status, keys: &str) -> String {
-    stage(doc, keys, 120, 40).screen(120, 40)
+/// Wide enough for the list's full columns, and tall enough for Global's abilities.
+fn full(doc: Status, keys: &str) -> String {
+    stage(doc, keys, 200, 80).screen(200, 80)
 }
 
-/// Wide enough for the list's full columns.
-fn full(doc: Status, keys: &str) -> String {
-    stage(doc, keys, 200, 50).screen(200, 50)
+/// The keys that move the selection from the first row to the first one whose key starts so.
+fn to(stage: &mut Stage, starts: &str) -> String {
+    let shown = stage.app().shown.as_ref().expect("a page is shown");
+    let keys = shown.rows.iter().map(|at| &shown.fixed.items[*at].key.0);
+    let at = keys.clone().position(|key| key.starts_with(starts));
+    let at = at.unwrap_or_else(|| panic!("no row {starts:?} among {:?}", keys.collect::<Vec<_>>()));
+    vec!["down"; at].join(" ")
+}
+
+/// Global at this size, on the first row whose key starts so, after these keys.
+fn at_row(doc: Status, starts: &str, keys: &str, (width, height): (u16, u16)) -> Stage {
+    let mut stage = stage(doc, "", width, height);
+    let down = to(&mut stage, starts);
+    stage.press(&format!("{down} {keys}"));
+    stage
 }
 
 /// The first line of the screen that holds the text.
@@ -78,17 +91,10 @@ fn every_screen_is_as_committed() {
     committed(
         "setup",
         &[
-            at("One ability is off", story(), GLOBAL, "", 80, 24),
-            at("One ability is off", story(), GLOBAL, "", 120, 40),
-            at("One ability is off", story(), GLOBAL, "", 160, 48),
-            at(
-                "The theme is selected",
-                story(),
-                GLOBAL,
-                "down down",
-                80,
-                24,
-            ),
+            at("Global", story(), GLOBAL, "", 80, 24),
+            at("Global", story(), GLOBAL, "", 120, 40),
+            at("Global", story(), GLOBAL, "", 160, 48),
+            at("Global, at its end", story(), GLOBAL, "end", 120, 40),
             at("Nothing could be read", blank(), GLOBAL, "", 80, 24),
             at("In force", story(), IN_FORCE, "", 120, 40),
             at("In force", story(), IN_FORCE, "", 80, 24),
@@ -129,12 +135,13 @@ fn long_values_and_problems_fit_at_every_size() {
 
 #[test]
 fn what_is_off_comes_first_with_the_command_that_turns_it_on() {
-    let mut stage = stage(story(), "", 120, 40);
+    let mut stage = at_row(story(), "ability:", "", (120, 40));
     let screen = stage.screen(120, 40);
-    assert!(line(&screen, "▌").contains("! off"), "{screen}");
+    // The first ability selected is the one that is off; the menu's own mark is left aside.
+    assert!(screen.contains("│▌! off"), "{screen}");
     assert!(screen.contains("4 of 5 on") && screen.contains("! 1 can be turned on"));
     // Its own page says how to turn it on; 50 columns make the command wrap under its name.
-    let page = self::stage(story(), "enter", 80, 40).screen(80, 40);
+    let page = at_row(story(), "ability:", "enter", (80, 40)).screen(80, 40);
     assert!(
         line(&page, "Turn it on    ").contains("fastgate doctor --fix"),
         "{page}"
@@ -187,18 +194,29 @@ fn a_disk_that_cannot_be_asked_says_why_and_what_helps() {
         }
     }
     assert!(full(doc.clone(), "").contains("3 of 4 on"));
-    let screen = full(doc.clone(), "down enter");
+    let screen = at_row(doc.clone(), "ability:", "down enter", (200, 80)).screen(200, 80);
     assert!(screen.contains("How worn the disk is: unknown"), "{screen}");
     assert!(screen.contains("the udisks service is not running"));
     assert!(screen.contains("Turn it on    sudo systemctl enable --now udisks2"));
     // Beside a narrow list the words wrap, and none is lost.
-    let narrow = stage(doc, "down enter", 80, 40).screen(80, 40);
+    let narrow = at_row(doc, "ability:", "down enter", (80, 40)).screen(80, 40);
     for word in ["udisks", "service", "running", "systemctl", "udisks2"] {
         assert!(narrow.contains(word), "{word}:\n{narrow}");
     }
-    // Under the title, whose question gives way at this width, no word is cut.
-    let body: Vec<&str> = narrow.lines().skip(3).collect();
-    assert!(!body.iter().any(|l| l.contains('…')), "{narrow}");
+    // In the box no word is cut; the page dimmed behind it may cut its own.
+    let said = ["Why ", "Turn it on "];
+    let boxed = narrow
+        .lines()
+        .filter(|l| said.iter().any(|s| l.contains(s)));
+    let inside = |l: &str| {
+        l.split('│')
+            .find(|p| said.iter().any(|s| p.contains(s)))
+            .map(str::to_owned)
+    };
+    assert!(
+        !boxed.filter_map(inside).any(|p| p.contains('…')),
+        "{narrow}"
+    );
 }
 
 #[test]
@@ -218,12 +236,12 @@ fn other_versions_are_compared_by_number() {
 
 #[test]
 fn help_keeps_the_exact_words() {
-    let help = screen(story(), "?");
+    let help = at_row(story(), "ability:", "?", (120, 40)).screen(120, 40);
     assert!(
         help.contains("the user manager does not expose `io`"),
         "{help}"
     );
-    let blank = screen(blank(), "?");
+    let blank = at_row(blank(), "ability:", "?", (120, 40)).screen(120, 40);
     assert!(blank.contains("the store is locked"), "{blank}");
 }
 
@@ -259,7 +277,7 @@ fn the_settings_say_why_they_are_not_there() {
 
 #[test]
 fn in_force_says_each_value_and_where_it_comes_from() {
-    let screen = settings(story(), "", 200, 60).screen(200, 60);
+    let screen = settings(story(), "", 200, 90).screen(200, 90);
     // Each group of settings is a box of its own.
     for title in ["General", "Test", "Boundary core", "Target fastgate"] {
         assert!(screen.contains(&format!("╭ {title} ")), "{title}\n{screen}");
@@ -288,7 +306,7 @@ fn in_force_says_each_value_and_where_it_comes_from() {
 
 #[test]
 fn each_page_lists_what_its_file_may_hold_and_what_it_holds() {
-    let page = |keys: &str| on(story(), keys, "", (200, 60)).screen(200, 60);
+    let page = |keys: &str| on(story(), keys, "", (200, 90)).screen(200, 90);
     let (global, project, local) = (page(GLOBAL), page(PROJECT), page(LOCAL));
     // A key only the machine may hold is on Global alone, as setup's choice.
     assert!(global.contains("Cores tests may use"), "{global}");
@@ -334,7 +352,7 @@ fn a_setting_opens_in_a_pop_up_with_every_place_that_sets_it() {
     let page = stage.screen(120, 40);
     // The pop-up names the key, says what it does and every place that sets it, the one in
     // force first, and that this page changes nothing.
-    assert!(line(&page, "test.budget").contains('╭'), "{page}");
+    assert!(line(&page, "test · budget").contains('╭'), "{page}");
     assert!(
         page.contains("How long one run of the tests may take"),
         "{page}"

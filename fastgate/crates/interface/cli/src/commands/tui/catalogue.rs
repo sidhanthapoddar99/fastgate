@@ -34,6 +34,17 @@ pub(super) fn save(
     })
 }
 
+/// The text of one of the project's config files; the program checks it is one.
+#[cfg(feature = "schema")]
+pub(super) fn config_file(home: &Path, path: &str) -> Result<String, String> {
+    work::config_file(&options(home)?, Path::new(path))
+}
+
+#[cfg(not(feature = "schema"))]
+pub(super) fn config_file(_: &Path, _: &str) -> Result<String, String> {
+    Err("this build of fastgate cannot read its config files".into())
+}
+
 #[cfg(not(feature = "schema"))]
 pub(super) fn read(_: &Path) -> Result<view::Catalogue, String> {
     Err("this build of fastgate cannot list its settings".into())
@@ -73,7 +84,7 @@ fn catalogue(read: work::Catalogue, offered: &[String]) -> view::Catalogue {
     let shown = |p: &Path| p.display().to_string();
     view::Catalogue {
         root: read.root.as_deref().map(shown),
-        sources: Vec::new(),
+        sources: read.sources.iter().map(|s| source(s, shown)).collect(),
         files: read
             .files
             .iter()
@@ -85,6 +96,16 @@ fn catalogue(read: work::Catalogue, offered: &[String]) -> view::Catalogue {
             .map(|e| entry(e, offered))
             .collect(),
         problems: read.problems,
+    }
+}
+
+#[cfg(feature = "schema")]
+fn source(source: &work::Source, shown: impl Fn(&Path) -> String) -> view::Source {
+    view::Source {
+        file: shown(&source.file),
+        role: source.role.to_owned(),
+        layer: layer_from(source.layer),
+        keys: source.keys.clone(),
     }
 }
 

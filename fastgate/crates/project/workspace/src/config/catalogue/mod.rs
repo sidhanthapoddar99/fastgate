@@ -6,11 +6,13 @@
 mod held;
 mod kind;
 mod save;
+mod sources;
 #[cfg(test)]
 mod tests;
 mod walk;
 
 pub use save::save;
+pub use sources::Source;
 
 use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::load::{self, LOCAL_FILE, LoadOptions, PROJECT_FILE, settings_file};
@@ -115,6 +117,9 @@ pub struct Catalogue {
     /// Each layer's own file, whether or not it exists yet.
     pub files: Vec<(Layer, PathBuf)>,
     pub entries: Vec<Entry>,
+    /// The project's other config files, each once; empty outside a project or when it does not
+    /// load.
+    pub sources: Vec<Source>,
     /// Why a layer could not be read, in the loader's words. Its values are then missing.
     pub problems: Vec<String>,
 }
@@ -167,11 +172,44 @@ pub fn read(options: &LoadOptions) -> Catalogue {
     };
     let places = Places::new(options.home.as_deref(), root.as_deref());
     let entries = walk::entries(&layers, &places, project.is_some());
+    let sources = match &project {
+        Some(_) => sources::sources(&layers, &places),
+        None => Vec::new(),
+    };
     Catalogue {
         files: places.files(),
         root,
         entries,
+        sources,
         problems,
+    }
+}
+
+/// The text of one of this project's config files: a layer's own file, or one of its
+/// [`Catalogue::sources`]. Any other path is refused, so the view reads no file it was not given.
+/// A layer's own file that is not there yet reads as empty.
+pub fn config_file(options: &LoadOptions, path: &Path) -> Result<String, String> {
+    let root = load::find(&options.find).ok().map(|(root, _)| root);
+    let places = Places::new(options.home.as_deref(), root.as_deref());
+    let own = places.files().into_iter().any(|(_, f)| f == path);
+    let other = || {
+        let loaded = root.as_ref().and_then(|_| load::load(options).ok());
+        loaded.is_some_and(|l| {
+            sources::sources(&l.layers, &places)
+                .iter()
+                .any(|s| s.file == path)
+        })
+    };
+    if !own && !other() {
+        return Err(format!(
+            "{} is not one of this project's config files",
+            path.display()
+        ));
+    }
+    match load::read_regular(path) {
+        Ok(text) => Ok(text),
+        Err(e) if own && e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("{} could not be read: {e}", path.display())),
     }
 }
 

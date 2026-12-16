@@ -5,16 +5,18 @@ mod ability;
 mod detail;
 mod explain;
 mod look;
+mod parts;
 mod rows;
 pub(super) mod setting;
 mod tiles;
 
-use crate::catalogue::{Catalogue, Entry, Layer};
-use crate::cx::{Catalogued, Cx, Offered, Width};
-use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, RowKey, Section, Tile};
+use crate::catalogue::{Catalogue, Entry, Held, Layer, Source};
+use crate::cx::{Catalogued, Cx, Offered};
+use crate::pages::{Copied, Detail, Enter, Fixed, PageModel, Room, Section, Tile};
 use crate::setup::Choice;
 use ability::Ability;
 use fastgate_status::Switch;
+use parts::{Boxed, files, storage};
 use ratatui::text::Line;
 
 /// Says everything about the settings, also why they do not load.
@@ -72,10 +74,17 @@ enum Place {
     Problem(usize),
     /// A setting, by its place among the page's entries.
     Entry(usize),
+    /// A number of the machine's storage, by its place among `storage::FACTS`.
+    Fact(usize),
+    /// A command that shows or clears storage, by its place among `storage::COMMANDS`.
+    Command(usize),
+    /// That nothing runs elsewhere yet.
+    Remote,
+    /// That nothing is experimental in this version.
+    Quiet,
+    /// One of the page's other config files, by its place among them.
+    Source(usize),
 }
-
-/// The sections before the settings' own: the abilities, setup's choices, and what is wrong.
-const FIRST_GROUP: usize = 3;
 
 /// Why the page has no settings to list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,36 +99,44 @@ struct Setup {
     abilities: Vec<Ability>,
     /// What setup offers, on the machine's page once it is read.
     choices: Vec<Choice>,
-    /// The page's settings, those of one group after another.
+    /// The setting behind each choice, where the catalogue has one, for where it comes from.
+    behind: Vec<Option<Entry>>,
+    /// The page's settings, in the catalogue's order.
     entries: Vec<Entry>,
-    /// The groups of the settings, in order; an entry's section is `FIRST_GROUP` plus its place.
-    groups: Vec<String>,
+    /// The page's other config files.
+    sources: Vec<Source>,
+    /// Every other config file of the project, which names a value it sets.
+    others: Vec<String>,
     /// The project's root, which names its files shortly.
     root: Option<String>,
     problems: Vec<String>,
     said: Option<Said>,
-    places: Vec<Place>,
+    boxes: Vec<Boxed>,
+    /// Each row, with the box it stands in.
+    places: Vec<(Place, usize)>,
 }
 
 pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
-    let abilities = ability::all(cx);
     let choices = match (shelf, cx.offered) {
         (Shelf::Machine, Offered::Read(choices)) => choices.clone(),
         _ => Vec::new(),
     };
     let mut setup = Setup {
         shelf,
-        abilities,
+        abilities: ability::all(cx),
         choices,
+        behind: Vec::new(),
         entries: Vec::new(),
-        groups: Vec::new(),
+        sources: Vec::new(),
+        others: Vec::new(),
         root: None,
         problems: Vec::new(),
         said: None,
+        boxes: Vec::new(),
         places: Vec::new(),
     };
     setup.read(cx.catalogue);
-    setup.places = setup.all_places(cx);
+    setup.lay_out(cx);
     let fixed = Fixed {
         items: setup.places.iter().map(|p| setup.item(cx, *p)).collect(),
         sorts: &[],
@@ -129,37 +146,10 @@ pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
     (fixed, Box::new(setup))
 }
 
-/// The abilities, folded where they would not fit, then setup's choices, or the theme and why
-/// they are not there yet.
-fn machine_places(cx: &Cx<'_>, abilities: &[Ability], choices: &[Choice]) -> Vec<Place> {
-    let on = abilities.iter().filter(|a| a.state == Switch::On).count();
-    // A small screen folds what is on into one row. A narrow list beside the detail has rows.
-    let fold = cx.page == Width::Compact && on > 1;
-    let shown = if fold {
-        abilities.len() - on
-    } else {
-        abilities.len()
-    };
-    let mut places: Vec<Place> = (0..shown).map(Place::Ability).collect();
-    places.extend(fold.then_some(Place::Folded));
-    match choices.is_empty() {
-        true => places.extend([Place::Theme, Place::Offer]),
-        false => places.extend((0..choices.len()).map(Place::Choice)),
-    }
-    places
-}
-
-/// The entries grouped, each group where its first entry stands, and the groups in that order.
-fn grouped(entries: Vec<Entry>) -> (Vec<Entry>, Vec<String>) {
-    let mut groups: Vec<String> = Vec::new();
-    for entry in &entries {
-        if !groups.contains(&entry.group) {
-            groups.push(entry.group.clone());
-        }
-    }
-    let mut entries = entries;
-    entries.sort_by_key(|e| groups.iter().position(|g| *g == e.group));
-    (entries, groups)
+/// The setting a choice of setup changes.
+fn behind<'a>(catalogue: &'a Catalogue, choice: &Choice) -> Option<&'a Entry> {
+    let key = |e: &&Entry| e.setup.as_deref().unwrap_or(&e.key) == choice.key;
+    catalogue.entries.iter().find(key)
 }
 
 impl Setup {
@@ -177,97 +167,36 @@ impl Setup {
             self.said = Some(Said::NoProject);
             return;
         }
+        let choices = self.choices.iter();
+        self.behind = choices.map(|c| behind(catalogue, c).cloned()).collect();
         // A setting that a choice of setup changes is listed once, as the choice.
         let chosen = |e: &Entry| {
             let key = e.setup.as_deref().unwrap_or(&e.key);
             self.choices.iter().any(|c| c.key == key)
         };
         let shelf = self.shelf;
-        let entries = catalogue
-            .entries
-            .iter()
-            .filter(|e| shelf.holds(e) && !chosen(e));
-        (self.entries, self.groups) = grouped(entries.cloned().collect());
+        let entries = catalogue.entries.iter();
+        let entries = entries.filter(|e| shelf.holds(e) && !chosen(e));
+        self.entries = entries.cloned().collect();
+        let layer = shelf.layer();
+        let sources = catalogue.sources.iter();
+        let own = sources.filter(|s| layer.is_none_or(|l| s.layer == l));
+        self.sources = own.cloned().collect();
+        self.others = catalogue.sources.iter().map(|s| s.file.clone()).collect();
     }
 
-    fn all_places(&self, cx: &Cx<'_>) -> Vec<Place> {
-        let mut places = match self.shelf {
-            Shelf::Machine => machine_places(cx, &self.abilities, &self.choices),
-            _ => Vec::new(),
-        };
-        places.extend(self.said.is_some().then_some(Place::Said));
-        places.extend((0..self.problems.len()).map(Place::Problem));
-        places.extend((0..self.entries.len()).map(Place::Entry));
-        places
-    }
-
-    /// The section a place stands in.
-    fn group(&self, place: Place) -> usize {
-        match place {
-            Place::Ability(_) | Place::Folded => 0,
-            Place::Theme | Place::Choice(_) | Place::Offer => 1,
-            Place::Said | Place::Problem(_) => 2,
-            Place::Entry(at) => {
-                let group = &self.entries[at].group;
-                FIRST_GROUP + self.groups.iter().position(|g| g == group).unwrap_or(0)
-            }
+    /// Where a value comes from, with a file of the project other than a layer's own named by
+    /// its path, so a value set there says where to look.
+    fn from(&self, cx: &Cx<'_>, held: &Held) -> String {
+        let file = crate::catalogue::without_line(&held.file);
+        match self.others.iter().any(|other| other == file) {
+            true => setting::file(cx, self.root.as_deref(), file),
+            false => setting::from(cx, self.root.as_deref(), held),
         }
-    }
-
-    fn item(&self, cx: &Cx<'_>, place: Place) -> Item {
-        let (key, find) = match place {
-            Place::Ability(at) => {
-                let a = &self.abilities[at];
-                let find = format!("{} {} {}", detail::word(a.state), a.title, a.how);
-                (RowKey(format!("ability:{}", a.name)), find)
-            }
-            Place::Folded => {
-                let on = self.abilities.iter().filter(|a| a.state == Switch::On);
-                let find: String = on.map(|a| format!(" {} {}", a.title, a.how)).collect();
-                (RowKey("ability:on".into()), format!("on{find}"))
-            }
-            Place::Theme => {
-                let find = format!("look theme colour color {}", cx.theme.scheme.name());
-                (RowKey("theme".into()), find)
-            }
-            Place::Choice(at) => {
-                let c = &self.choices[at];
-                let find = format!("{} {} {} {}", c.title, c.short, c.key, c.picked_label());
-                (RowKey(format!("choice:{}", c.key)), find)
-            }
-            Place::Offer => (RowKey("choice:none".into()), "setup choices".into()),
-            Place::Said => (RowKey("said".into()), self.said_words().1),
-            Place::Problem(at) => {
-                let text = &self.problems[at];
-                (RowKey(format!("problem:{at}")), format!("! {text}"))
-            }
-            Place::Entry(at) => {
-                let entry = &self.entries[at];
-                (RowKey::setting(&entry.key), self.find(cx, entry))
-            }
-        };
-        Item {
-            key,
-            group: self.group(place),
-            find: find.to_lowercase(),
-            vals: Vec::new(),
-        }
-    }
-
-    /// What `/` looks in: the key, the group, its values and where they come from.
-    fn find(&self, cx: &Cx<'_>, entry: &Entry) -> String {
-        let root = self.root.as_deref();
-        let mut find = format!("{} {}", entry.key, entry.group);
-        for held in &entry.set {
-            let value = crate::catalogue::readable(&entry.key, &held.value);
-            let from = setting::from(cx, root, held);
-            find.push_str(&format!(" {value} {from}"));
-        }
-        find
     }
 
     fn place(&self, at: usize) -> Option<Place> {
-        self.places.get(at).copied()
+        self.places.get(at).map(|(place, _)| *place)
     }
 
     /// The title of the row that says why there are no settings, and its words.
@@ -282,7 +211,20 @@ impl Setup {
             ),
         }
     }
+
+    /// The title of the box above the settings that says what is wrong.
+    fn said_title(&self) -> &'static str {
+        match (self.said_words().0, self.problems.is_empty()) {
+            ("", false) => "Some settings could not be read",
+            (title, _) => title,
+        }
+    }
 }
+
+/// The Remote section until something runs elsewhere.
+const REMOTE: &str = "Nothing to set yet: fastgate runs every check on this machine.";
+/// The Experimental section when it holds nothing.
+const QUIET: &str = "Nothing is experimental in this version.";
 
 impl PageModel for Setup {
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
@@ -304,49 +246,56 @@ impl PageModel for Setup {
     }
 
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
+        let note = |title: &str, text: &str| detail::note(cx, title, text, room);
         match self.place(at) {
             Some(Place::Ability(at)) => detail::ability(cx, &self.abilities[at], room),
             Some(Place::Folded) => detail::folded(cx, &self.abilities, room),
             Some(Place::Theme) => look::detail(cx, room),
             Some(Place::Choice(at)) => look::choice_detail(cx, &self.choices[at], room),
             Some(Place::Offer) => look::offer_detail(cx, room),
-            Some(Place::Said) => {
-                let (title, why) = self.said_words();
-                detail::note(cx, title, &why, room)
-            }
+            Some(Place::Said) => note(self.said_words().0, &self.said_words().1),
             Some(Place::Problem(at)) => {
-                let title = "A file of settings could not be read";
-                detail::note(cx, title, &self.problems[at], room)
+                note("A file of settings could not be read", &self.problems[at])
             }
-            // A setting's own pop-up draws it, the editor's, so the words live in one place.
-            Some(Place::Entry(_)) | None => Detail::default(),
+            Some(Place::Fact(at)) => note(storage::FACTS[at], &storage::value(cx, at).to_string()),
+            Some(Place::Command(at)) => note(storage::COMMANDS[at].0, storage::COMMANDS[at].1),
+            Some(Place::Remote) => note("Remote", REMOTE),
+            Some(Place::Quiet) => note("Experimental", QUIET),
+            // A setting's and a file's own pop-up draw them, so the words live in one place.
+            Some(Place::Entry(_) | Place::Source(_)) | None => Detail::default(),
         }
     }
 
-    /// The theme's own row changes it, and a choice opens its options. Every other row opens its
-    /// own pop-up, because the list has no detail beside it.
+    /// The theme's own row changes it, a choice opens its options and a command is copied.
+    /// Every other row opens its own pop-up, because the list has no detail beside it.
     fn enter(&self, _: &Cx<'_>, at: Option<usize>) -> Enter {
         match at.and_then(|at| self.place(at)) {
             Some(Place::Theme) => Enter::NextTheme,
             Some(Place::Choice(at)) => Enter::Choose(self.choices[at].key.clone()),
+            Some(Place::Command(_)) => Enter::Copy,
             Some(_) => Enter::Setting,
             None => Enter::Nothing,
         }
     }
 
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied {
+        let nothing = |why: &str| Copied::Nothing(why.into());
         let text = match self.place(at) {
             Some(Place::Ability(at)) => match &self.abilities[at] {
-                a if a.state == Switch::On => return Copied::Nothing("It is on already.".into()),
+                a if a.state == Switch::On => return nothing("It is on already."),
                 a => match &a.enable {
                     Some(command) => command.clone(),
-                    None => return Copied::Nothing("No command turns it on.".into()),
+                    None => return nothing("No command turns it on."),
                 },
             },
-            Some(Place::Folded) => return Copied::Nothing("They are on already.".into()),
+            Some(Place::Folded) => return nothing("They are on already."),
             Some(Place::Theme) => format!("fastgate tui theme {}", cx.theme.scheme.name()),
             Some(Place::Choice(_) | Place::Offer) => "fastgate setup".into(),
             Some(Place::Entry(at)) => explain(&self.entries[at].key),
+            Some(Place::Fact(_)) => storage::COMMANDS[0].0.into(),
+            Some(Place::Command(at)) => storage::COMMANDS[at].0.into(),
+            Some(Place::Source(at)) => self.sources[at].file.clone(),
+            Some(Place::Remote | Place::Quiet) => return nothing("There is nothing to copy."),
             Some(Place::Said | Place::Problem(_)) | None => SHOW.into(),
         };
         Copied::Text {
@@ -360,6 +309,14 @@ impl PageModel for Setup {
         match at.and_then(|at| self.place(at)) {
             Some(Place::Ability(at)) => explain::ability(&self.abilities[at]),
             Some(Place::Entry(at)) => explain::entry(cx, self.root.as_deref(), &self.entries[at]),
+            Some(Place::Source(at)) => files::explain(self, cx, at),
+            Some(Place::Command(at)) => {
+                let (command, does) = storage::COMMANDS[at];
+                vec![
+                    ("Runs".into(), command.into()),
+                    ("What it does".into(), does.into()),
+                ]
+            }
             _ => Vec::new(),
         }
     }
