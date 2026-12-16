@@ -9,6 +9,8 @@ use rustix::fs::{Mode, OFlags, open, openat};
 use std::fs::File;
 use std::io::{self, Read};
 
+const OPEN_IO: &str = "open io";
+
 type Fault = (&'static str, io::Error);
 
 pub(super) fn sample(pid: u32, expected: &Task) -> Result<Option<u64>, String> {
@@ -42,41 +44,78 @@ fn read(pid: u32, expected: &Task) -> Result<Option<u64>, Fault> {
             .map_err(|e| (reading, e))?;
         Ok(data)
     };
-    let malformed = || io::Error::new(io::ErrorKind::InvalidData, "malformed process counter");
-    let identity = || -> Result<Option<Task>, Fault> {
+    let stat = || {
         let rows = file("stat", "open stat", "read stat")?;
-        let stat = Task::parse(&rows).ok_or_else(|| ("parse stat", malformed()))?;
-        Ok(
-            (!stat.dead && (stat.started, stat.parent) == (expected.started, expected.parent))
-                .then_some(stat),
-        )
+        Task::parse(&rows).ok_or_else(|| ("parse stat", malformed()))
     };
-    let still_owned = || -> Result<bool, Fault> {
-        let Some(stat) = identity()? else {
-            return Ok(false);
-        };
-        if stat.zombie && stat.runs() {
-            confirm_group_exit(pid, || Ok(identity()?.is_some()))?;
-        }
-        // A zombie's io can belong to root. Its charge passes to its
-        // parent at wait, and the final sample requires all charges back.
-        Ok(!stat.zombie)
-    };
-    if !still_owned()? {
+    read_pinned(pid, expected, stat, || file("io", OPEN_IO, "read io"))
+}
+
+fn malformed() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "malformed process counter")
+}
+
+fn read_pinned(
+    pid: u32,
+    expected: &Task,
+    stat: impl Fn() -> Result<Task, Fault>,
+    io: impl FnOnce() -> Result<Vec<u8>, Fault>,
+) -> Result<Option<u64>, Fault> {
+    let state = || observe(pid, expected, &stat);
+    if state()? != State::Live {
         return Ok(None);
     }
-    let rows = file("io", "open io", "read io")?;
+    let rows = match io() {
+        // Exit can make io root-owned between stat and open. Only a verified
+        // exit defers this charge to wait and the final drain. The pinned
+        // directory disappearing is handled by sample as for any other read.
+        Err((OPEN_IO, ref error))
+            if error.raw_os_error() == Some(libc::EACCES) && state()? == State::Exited =>
+        {
+            return Ok(None);
+        }
+        result => result?,
+    };
     let bytes = std::str::from_utf8(&rows)
         .ok()
         .and_then(crate::process::writes::proc_bytes)
         .ok_or_else(|| ("parse io", malformed()))?;
-    Ok(still_owned()?.then_some(bytes))
+    Ok((state()? == State::Live).then_some(bytes))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum State {
+    Live,
+    Exited,
+    Changed,
+}
+
+fn observe(
+    pid: u32,
+    expected: &Task,
+    stat: impl Fn() -> Result<Task, Fault>,
+) -> Result<State, Fault> {
+    let same = |task: Task| (task.started, task.parent) == (expected.started, expected.parent);
+    let task = stat()?;
+    if !same(task) {
+        return Ok(State::Changed);
+    }
+    if !task.zombie {
+        return Ok(State::Live);
+    }
+    if task.dead || !task.runs() {
+        return Ok(State::Exited);
+    }
+    confirm_group_exit(pid, || Ok(same(stat()?)))
 }
 
 /// The leader can become a zombie while the last threads are exiting.
 /// Give them one polling interval. A group still doing work must not
 /// disappear from the meter just because its leader exited.
-fn confirm_group_exit(pid: u32, same: impl FnOnce() -> Result<bool, Fault>) -> Result<(), Fault> {
+fn confirm_group_exit(
+    pid: u32,
+    same: impl FnOnce() -> Result<bool, Fault>,
+) -> Result<State, Fault> {
     use rustix::process::{Pid, PidfdFlags, pidfd_open};
     let id =
         Pid::from_raw(pid as i32).ok_or_else(|| ("pin leader", io::Error::other("invalid pid")))?;
@@ -84,10 +123,10 @@ fn confirm_group_exit(pid: u32, same: impl FnOnce() -> Result<bool, Fault>) -> R
     // The number may have changed hands before pidfd_open. Verify the
     // original start and parent through the already open proc directory.
     if !same()? {
-        return Ok(());
+        return Ok(State::Changed);
     }
     match fastgate_base::process::linux::exited_within(&fd, crate::capabilities::LAUNCHER_POLL) {
-        Ok(true) => Ok(()),
+        Ok(true) => Ok(State::Exited),
         Ok(false) => Err((
             "verify exit",
             io::Error::other("exited leader still has live threads"),
@@ -113,6 +152,83 @@ fn describe(pid: u32, parent: u32, (stage, error): Fault) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn denied_during_exit(
+        stage: &'static str,
+        errno: i32,
+        after: impl Fn() -> Result<Task, Fault>,
+    ) -> Result<Option<u64>, Fault> {
+        let opened = std::cell::Cell::new(false);
+        let live = task("S", 1);
+        read_pinned(
+            std::process::id(),
+            &live,
+            || if opened.get() { after() } else { Ok(live) },
+            || {
+                opened.set(true);
+                Err((stage, io::Error::from_raw_os_error(errno)))
+            },
+        )
+    }
+
+    fn task(state: &str, threads: u32) -> Task {
+        let line = format!("1 (child) {state} 5 6 7 0 0 0 0 0 0 0 0 0 0 0 0 0 {threads} 0 123");
+        Task::parse(line.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn an_exit_between_stat_and_open_io_defers_the_charge_to_reap() {
+        for state in ["Z", "X"] {
+            let result = denied_during_exit("open io", libc::EACCES, || Ok(task(state, 1)));
+            assert_eq!(result.unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn a_live_or_changed_task_cannot_clear_a_denial() {
+        let mut changed_start = task("Z", 1);
+        changed_start.started += 1;
+        let mut reparented = task("Z", 1);
+        reparented.parent += 1;
+        for next in [task("S", 1), changed_start, reparented] {
+            let (stage, error) =
+                denied_during_exit("open io", libc::EACCES, || Ok(next)).unwrap_err();
+            assert_eq!(stage, "open io");
+            assert_eq!(error.raw_os_error(), Some(libc::EACCES));
+        }
+    }
+
+    #[test]
+    fn a_denied_leader_with_live_threads_cannot_defer_its_charge() {
+        let (stage, _) =
+            denied_during_exit("open io", libc::EACCES, || Ok(task("Z", 2))).unwrap_err();
+        assert_eq!(stage, "verify exit");
+    }
+
+    #[test]
+    fn a_failed_recheck_only_counts_as_gone_when_the_pinned_task_vanished() {
+        for errno in [libc::ESRCH, libc::ENOENT, libc::EACCES, libc::EIO] {
+            let (stage, error) = denied_during_exit("open io", libc::EACCES, || {
+                Err(("open stat", io::Error::from_raw_os_error(errno)))
+            })
+            .unwrap_err();
+            assert_eq!(stage, "open stat");
+            assert_eq!(
+                vanished(&error),
+                matches!(errno, libc::ESRCH | libc::ENOENT)
+            );
+        }
+    }
+
+    #[test]
+    fn only_eacces_at_open_io_can_be_reconsidered() {
+        for (at, errno) in [("read io", libc::EACCES), ("open io", libc::EPERM)] {
+            let (stage, error) =
+                denied_during_exit(at, errno, || panic!("unexpected stat")).unwrap_err();
+            assert_eq!(stage, at);
+            assert_eq!(error.raw_os_error(), Some(errno));
+        }
+    }
 
     #[test]
     fn a_denial_names_the_reader_relation_operation_and_errno() {
@@ -146,7 +262,10 @@ mod tests {
     fn a_new_owner_of_the_pid_does_not_keep_the_previous_group_alive() {
         // The new pidfd points at a live process, but the pinned proc
         // directory no longer identifies the process the scan saw.
-        confirm_group_exit(std::process::id(), || Ok(false)).unwrap();
+        assert_eq!(
+            confirm_group_exit(std::process::id(), || Ok(false)).unwrap(),
+            State::Changed
+        );
         let (stage, _) = confirm_group_exit(std::process::id(), || {
             Err(("read stat", io::Error::other("unreadable")))
         })
