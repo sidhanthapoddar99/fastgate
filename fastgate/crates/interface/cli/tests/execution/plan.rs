@@ -140,7 +140,11 @@ fn a_plan_of_mixed_changes_gives_each_target_its_reasons_in_json_and_text() {
         serde_json::json!([shown, reason["rule"]["glob"]]),
         serde_json::json!([["lib/a.rs", "lib", ["web"]], "lib/**"])
     );
-    assert_eq!(doc["targets"][1]["paths"], serde_json::json!(["lib/a.rs"]));
+    // The explicit group and the web boundary both contribute reasons.
+    assert_eq!(
+        doc["targets"][1]["paths"],
+        serde_json::json!(["lib/a.rs", "web/layout/d.ts"])
+    );
     assert_eq!(names(&doc, "covered"), ["web-focus"]);
     assert_eq!(doc["covered"][0]["covered_by"], "web");
     assert_eq!(doc["skipped_untracked"], 1);

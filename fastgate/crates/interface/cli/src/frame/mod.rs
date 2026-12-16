@@ -240,6 +240,14 @@ fn invoke(
     match root.clone().try_get_matches_from(&args) {
         Ok(m) => {
             let json = leaf(&m).get_flag("json");
+            if m.get_flag(skill::NAME) {
+                panic::set_json(json);
+                return emit::result(
+                    json,
+                    skill::NAME,
+                    skill::run(&root, m.subcommand().is_some()),
+                );
+            }
             let run = m.subcommand_matches("run");
             let json = json || run.is_some_and(|m| m.get_flag("events"));
             panic::set_json(json);
@@ -251,14 +259,6 @@ fn invoke(
                 let path = m.subcommand().map(|(name, sub)| leaf_path(name, sub));
                 let command = path.unwrap_or_default().join(" ");
                 return emit::result(json, &command, Err(failure));
-            }
-            if m.get_flag(skill::NAME) {
-                panic::set_json(json);
-                return emit::result(
-                    json,
-                    skill::NAME,
-                    skill::run(&root, m.subcommand().is_some()),
-                );
             }
             let cells = (stream, after_answer);
             dispatch(&root, &m, json, run_worker, address, cells)
