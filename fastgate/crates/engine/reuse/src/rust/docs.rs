@@ -153,6 +153,7 @@ impl Code<'_> {
                 }
                 Some("concat")
                     if self.called(at)
+                        && !self.file_argument(at)
                         && attributes.iter().any(|range| {
                             range.contains(&at)
                                 && (range.start..at)
@@ -174,6 +175,14 @@ impl Code<'_> {
             }
         }
         named
+    }
+
+    // A file macro already checks its own argument in place(). That
+    // argument builds a path, not the document returned by the macro.
+    fn file_argument(&self, at: usize) -> bool {
+        at.checked_sub(3).is_some_and(|i| {
+            self.called(i) && self.ident(i).is_some_and(|name| MACROS.contains(&name))
+        })
     }
 
     /// Adjacent pieces of a doc string can spell a macro name together.

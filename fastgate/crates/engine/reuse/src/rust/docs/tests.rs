@@ -193,3 +193,14 @@ fn only_markdown_examples_that_rustdoc_can_compile_can_open_a_file() {
         assert!(super::document_names_a_file_macro(markdown), "{markdown}");
     }
 }
+
+#[test]
+fn building_an_include_path_does_not_assemble_the_document_itself() {
+    let source = r#"#![cfg_attr(doctest, doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/guide.md")))]"#;
+    let found = read(source);
+    assert_eq!(found.unsure, None);
+    assert_eq!(
+        found.files,
+        [(Macro::Text, Base::Package, "guide.md".into())]
+    );
+}
