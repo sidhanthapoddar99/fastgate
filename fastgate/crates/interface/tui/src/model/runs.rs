@@ -6,6 +6,7 @@ use crate::model::speed::middle;
 use crate::model::sum::Sum;
 use crate::model::time::DAY_MS;
 use crate::theme::Role;
+use fastgate_status::outcome;
 use fastgate_status::{CommandRun, Part, TargetCost};
 
 /// What stands in an argument whose value was hidden.
@@ -98,12 +99,12 @@ pub(crate) enum Silent {
 pub(crate) fn silent(r: &CommandRun) -> Option<Silent> {
     // A target that never started says nothing of the others either.
     let told = |t: &TargetCost| match t.status.as_str() {
-        "interrupted" => t.cases.is_some() || t.phases.read().is_some(),
-        "not_run" => t.wall_ms > 0,
+        outcome::INTERRUPTED => t.cases.is_some() || t.phases.read().is_some(),
+        outcome::NOT_RUN => t.wall_ms > 0,
         _ => true,
     };
     let told = r.targets.iter().any(told) || !(r.reused.is_empty() && r.failures.is_empty());
-    if r.result != "interrupted" || told {
+    if r.result != outcome::INTERRUPTED || told {
         return None;
     }
     let worked = r.targets.iter().map(|t| t.wall_ms).max();
@@ -162,7 +163,7 @@ pub(crate) fn run_worked(r: &CommandRun) -> Option<u64> {
 pub(crate) fn run_usual(r: &CommandRun, runs: &[CommandRun]) -> Option<u64> {
     let like: Vec<u64> = runs_like(r, runs)
         .into_iter()
-        .filter(|r| r.result == "passed")
+        .filter(|r| r.result == outcome::PASSED)
         .filter_map(run_worked)
         .collect();
     middle(&like)
@@ -191,11 +192,11 @@ pub(crate) fn run_in_range(cx: &Cx<'_>, run: &CommandRun) -> bool {
 /// Sign, word and colour of `result` or of a target's `status`.
 pub(crate) fn outcome(word: &str) -> (&'static str, &'static str, Role) {
     match word {
-        "passed" => ("✓", "passed", Role::Ok),
-        "failed" => ("✗", "failed", Role::Bad),
-        "not_run" => ("!", "not run", Role::Warn),
-        "no_tests" => ("!", "no tests", Role::Warn),
-        "interrupted" => ("–", "stopped", Role::Dim),
+        outcome::PASSED => ("✓", "passed", Role::Ok),
+        outcome::FAILED => ("✗", "failed", Role::Bad),
+        outcome::NOT_RUN => ("!", "not run", Role::Warn),
+        outcome::NO_TESTS => ("!", "no tests", Role::Warn),
+        outcome::INTERRUPTED => ("–", "stopped", Role::Dim),
         _ => ("?", crate::fmt::UNKNOWN, Role::Dim),
     }
 }

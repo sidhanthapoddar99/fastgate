@@ -58,6 +58,42 @@ fn a_global_value_no_layer_overrides_stands_with_its_source() {
 }
 
 #[test]
+fn pass_room_follows_the_project_and_local_layers_with_sources() {
+    let machine =
+        "[retention]\nmax-pass-bytes = 7\nmax-trace-bytes = 2\nclean-old-builds = false\n";
+    let project = format!("[retention]\nmax-pass-bytes = 30\n{TARGET}");
+    let local = "[retention]\nmax-pass-bytes = 0\n";
+    let s = Setup::new(
+        &[("fastgate.toml", &project), ("fastgate.local.toml", local)],
+        &[("fastgate.toml", machine)],
+    );
+    let check = |bytes: u64, source: &str, lower: &[u64]| {
+        let l = s.load(&[], &[]).expect("loads");
+        let rows = fastgate_workspace::config::show::effective(&l);
+        let row = rows
+            .iter()
+            .find(|r| r.key == "retention.max-pass-bytes")
+            .expect("pass room");
+        assert_eq!(row.value, bytes);
+        let shadows: Vec<_> = row
+            .overrides
+            .iter()
+            .map(|s| s.value.as_u64().unwrap())
+            .collect();
+        assert_eq!(shadows, lower);
+        assert!(row.source.to_string().ends_with(source), "{}", row.source);
+        assert!(l.tree.at(&["retention", "max-trace-bytes"]).is_none());
+    };
+    check(0, "fastgate.local.toml:2:18", &[30, 7]);
+    std::fs::remove_file(s.project.path().join("fastgate.local.toml")).unwrap();
+    check(30, "fastgate.toml:2:18", &[7]);
+    std::fs::write(s.project.path().join("fastgate.toml"), TARGET).unwrap();
+    check(7, "fastgate.toml:2:18", &[]);
+    std::fs::remove_file(s.home.path().join("fastgate.toml")).unwrap();
+    check(512 << 20, "built-in default", &[]);
+}
+
+#[test]
 fn project_cache_exclusions_coexist_with_global_retention() {
     let project = format!("[cache]\ndefault-excludes = false\nexclude = [\".scratch\"]\n{TARGET}");
     let s = Setup::new(
@@ -263,4 +299,19 @@ fn a_local_config_fifo_is_refused_without_waiting_for_a_writer() {
         fault.cause.contains("fastgate.local.toml")
             && fault.cause.contains("regular configuration file")
     }));
+}
+
+/// A config is read whole or not at all, so a file past the size cap is an error that names it,
+/// never a config cut short.
+#[test]
+fn a_config_past_the_size_cap_is_an_error_that_names_it() {
+    let project = format!("{TARGET}# {}\n", "x".repeat(8 << 20));
+    let s = Setup::new(&[("fastgate.toml", &project)], &[]);
+    let faults = s.load(&[], &[]).expect_err("too long to read whole");
+    assert!(
+        faults.iter().any(|fault| {
+            fault.cause.contains("fastgate.toml") && fault.cause.contains("larger than 8 MiB")
+        }),
+        "{faults:?}"
+    );
 }

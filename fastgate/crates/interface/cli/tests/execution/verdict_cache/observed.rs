@@ -107,6 +107,32 @@ fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
     }
 }
 
+/// A file a test read once is an input from then on. A later run whose test does not read it, while
+/// another program puts other bytes there and the first ones back, stores no pass.
+#[test]
+fn a_learned_file_swapped_and_put_back_during_a_later_run_stores_no_pass() {
+    let project =
+        lane("if [ -e 'GIT/read-it' ]; then cat data/dist/fixture.json; fi\nhold ready release\n");
+    project.write(".git/read-it", "");
+    let first = project.fresh_once("the first run learns the file");
+    assert_eq!(said(&first, "FG2048").len(), 1, "{first}");
+    clear(&project, &["read-it"]);
+    project.write("data/input.txt", "two");
+    let report = project.run_held(|project| {
+        project.write("data/dist/fixture.json", "B");
+        project.write("data/dist/fixture.json", "A");
+    });
+    assert!(!why(&report).contains("was stored"), "{report}");
+    let warned = said(&report, "FG6038");
+    assert_eq!(warned.len(), 1, "{report}");
+    assert!(
+        warned[0].contains("data/dist/fixture.json"),
+        "{}",
+        warned[0]
+    );
+    project.fresh_once("no pass was stored over the swap");
+}
+
 /// A file opened for reading and writing and read through a mapping makes no read event. The
 /// open alone adds its stamp, so an edit to it starts the test again.
 #[test]

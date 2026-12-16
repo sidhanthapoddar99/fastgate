@@ -6,13 +6,13 @@ use crate::store::{ASKED_SCHEMA, SAVED_SCHEMA, STARTER_SCHEMA};
 use fastgate_base::starter::Starter;
 use rusqlite::{Connection, Row, params};
 
-/// The newest `limit` commands that started before `before_ms`.
+/// The newest `limit` commands that started before `before_ms`, in a store at schema `written`.
 pub(super) fn recent(
     conn: &Connection,
+    written: u32,
     limit: usize,
     before_ms: i64,
 ) -> rusqlite::Result<Vec<Command>> {
-    let written = conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
     // A store that no command of this build has written yet lacks the newest columns.
     let newest = |schema, columns: &'static str, absent: &'static str| match written >= schema {
         true => columns,

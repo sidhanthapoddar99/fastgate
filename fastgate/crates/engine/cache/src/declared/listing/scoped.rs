@@ -6,7 +6,7 @@ use crate::Unkeyable;
 use crate::declared::{covered_units, settings};
 use crate::files::Files;
 use crate::globs::GlobScope;
-use fastgate_workspace::boundary::Scope;
+use fastgate_workspace::boundary::{Scope, Tracking};
 use fastgate_workspace::config::project::ProjectFile;
 use fastgate_workspace::select::Pattern;
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,25 +49,8 @@ impl<'a> Listing<'a> {
         project: &ProjectFile,
         targets: impl IntoIterator<Item = &'t str>,
     ) -> Result<Self, Unkeyable> {
-        Self::look_within(place, until, project, targets, false)
-    }
-
-    /// The same, where each of `targets` reaches every file its boundaries own when `whole`.
-    fn look_within<'t>(
-        place: Arc<Place<'a>>,
-        until: Instant,
-        project: &ProjectFile,
-        targets: impl IntoIterator<Item = &'t str>,
-        whole: bool,
-    ) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
-        let targets: BTreeSet<_> = targets.into_iter().collect();
-        let units = covered_units(place.compiled, &targets);
-        let model = place.compiled.model();
-        let reads = units.iter().filter_map(|name| model.targets.get(*name));
-        let reads: Vec<_> = reads.flat_map(|unit| unit.inputs().cloned()).collect();
-        let prefix = Path::new(&place.repo.prefix);
-        let scopes = Scopes::new(prefix, (targets, whole), project, &reads)?;
+        let scopes = Scopes::of(&place, project, (targets, false))?;
         let files = Files::look_with(
             &place.repo,
             &place.folder,
@@ -80,6 +63,22 @@ impl<'a> Listing<'a> {
 }
 
 impl Scopes {
+    /// The scopes of `targets` and the files their units read, each reaching every file its
+    /// boundaries own when `whole`.
+    fn of<'t>(
+        place: &Place<'_>,
+        project: &ProjectFile,
+        (targets, whole): (impl IntoIterator<Item = &'t str>, bool),
+    ) -> Result<Self, Unkeyable> {
+        let targets: BTreeSet<_> = targets.into_iter().collect();
+        let units = covered_units(place.compiled, &targets);
+        let model = place.compiled.model();
+        let reads = units.iter().filter_map(|name| model.targets.get(*name));
+        let reads: Vec<_> = reads.flat_map(|unit| unit.inputs().cloned()).collect();
+        let prefix = Path::new(&place.repo.prefix);
+        Self::new(prefix, (targets, whole), project, &reads)
+    }
+
     /// The scopes of `targets`, each reaching every file its boundaries own when `whole`.
     pub(crate) fn new<'t>(
         prefix: &Path,
@@ -115,16 +114,19 @@ impl Scopes {
         self.whole && self.covers(target)
     }
 
-    pub(crate) fn contains_folder(&self, path: &Path) -> bool {
+    /// Whether a target's tests may read `path`, relative to the checkout's top: a read names it,
+    /// or a boundary in scope could own it, whatever its filters leave out.
+    pub(crate) fn reaches(&self, path: &Path) -> bool {
         let Ok(own) = path.strip_prefix(&self.prefix) else {
             return false;
         };
-        self.reads.can_contain(own)
-            || fastgate_base::path::slashes(own)
-                .is_some_and(|name| self.targets.values().any(|scope| scope.may_contain(&name)))
+        let reached = |name: &str| self.targets.values().any(|scope| scope.reaches(name));
+        self.reads.includes(own)
+            || fastgate_base::path::slashes(own).is_none_or(|name| reached(&name))
     }
 
-    pub(crate) fn needs(&self, path: &Path) -> bool {
+    /// Whether a target's key counts the listed file at `path`, which Git treats as `tracking`.
+    pub(crate) fn needs(&self, path: &Path, tracking: Tracking) -> bool {
         // A lock or toolchain file above the project may configure every target.
         // A sibling's lock only counts for one that uses it.
         let above = path
@@ -147,16 +149,20 @@ impl Scopes {
             name,
             "fastgate.toml" | ".fastgate/reads.toml" | ".cargo/config" | ".cargo/config.toml"
         ) || self.reads.includes(own)
-            || self.targets.values().any(|scope| scope.matches(name))
+            || self
+                .targets
+                .values()
+                .any(|scope| scope.matches(name, tracking))
     }
 }
 
 impl<'a> Listing<'a> {
     /// This moment's look extended to every file Git lists in `target`'s reach, for a target that
-    /// may read any of them, or `None` when this look already holds the bytes of each. The
-    /// snapshots of a moment share one such look of each target, and the moment after looks again
-    /// from it, so what moved between the two is known. A look that cannot be extended is an error,
-    /// so no pass leaves those files out.
+    /// may read any of them, or `None` when this look already holds the bytes of each. It is made
+    /// from this moment's look, so Git is asked nothing more, and the snapshots of a moment share
+    /// it. The extended look of the moment before saves reads and says what moved since; with none,
+    /// what moved is what this moment's look found. A look that cannot be extended is an error, so
+    /// no pass leaves those files out.
     pub fn reaching_all(
         &self,
         project: &ProjectFile,
@@ -171,12 +177,22 @@ impl<'a> Listing<'a> {
             Arc::clone(cells.entry(target.to_owned()).or_default())
         };
         let look = || {
-            let place = Arc::clone(&self.place);
-            let listing = match self.prior_wide.get(target) {
-                Some(files) => Self::after(place, files, until),
-                None => Self::look_within(place, until, project, [target], true),
+            let scopes = Scopes::of(&self.place, project, ([target], true))?;
+            let earlier = self
+                .earlier
+                .as_ref()
+                .and_then(|files| files.widened(target));
+            let files = Arc::new(self.files().widen(
+                Arc::new(scopes),
+                earlier.as_deref(),
+                until,
+            )?);
+            let moved = match &earlier {
+                Some(earlier) => files.moved_since(earlier),
+                None => self.moved().to_vec(),
             };
-            listing.map(Arc::new)
+            self.files().keep_widened(target, &files);
+            Ok(Arc::new(Self::of(Arc::clone(&self.place), files, moved)))
         };
         cell.get_or_init(look).clone().map(Some)
     }

@@ -69,7 +69,7 @@ impl WebRunner<'_> {
     ) -> fastgate_diag::Result<Executed> {
         let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
         let Some(chosen) = Chosen::of(ctx.root, cwd, &self.suite.paths, filter) else {
-            let missed = filter.map(|filter| report::missed(ctx.target, filter));
+            let missed = filter.map(|filter| filter.missed(ctx.target));
             let missed = missed.expect("only a filter chooses nothing");
             return Ok(Executed::new(Listing::Missed(missed), None, Vec::new()));
         };

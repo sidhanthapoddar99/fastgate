@@ -5,8 +5,9 @@ use super::convert::pack_some;
 use crate::store::{CASE_SETS_SCHEMA, MIGRATIONS, Migration};
 use crate::timings::read::tests::{case, run, target};
 use crate::timings::{
-    CaseHistory, CaseRow, CaseStats, RecentRun, RunRow, case_history, case_stats, last_case_count,
-    longest_case, recent_runs_known, record, target_stats,
+    CaseHistory, CaseRow, CaseStats, KnownFailures, RecentRun, RunRow, all_case_stats,
+    all_target_stats, case_history, case_stats, last_case_count, longest_case, native_p95,
+    recent_runs_known, record, target_stats,
 };
 use crate::{Reader, Store};
 use rusqlite::params;
@@ -227,7 +228,7 @@ fn an_older_build_still_opens_reads_and_writes_the_store() {
     .expect("new");
     record_as_older(&place.path, &run("old", 2), &cases_of(2), 5);
     let reader = Reader::open(&place.path, older_steps()).expect("the older build reads");
-    let found = reader.schema().expect("schema");
+    let found = reader.schema();
     assert_eq!((found.written, found.oldest), (CASE_SETS_SCHEMA, 4));
     let stats = target_stats(&reader, "p", "t").expect("stats");
     assert_eq!(stats.map(|s| s.runs), Some(2), "it counts both runs");
@@ -386,4 +387,56 @@ fn a_run_that_is_pruned_while_another_reads_never_breaks_the_read() {
             recent_runs_known(&reader, 5, &mut Default::default()).expect("recent runs");
         }
     });
+}
+
+/// Every reader the status view and a run use, on a store holding one run: none asks the store for
+/// its schema again once the reader is open.
+#[test]
+fn a_reader_asks_the_store_its_schema_once_when_it_opens() {
+    let place = Place::new();
+    let one = [case("a", 1)];
+    record(&mut place.store(), &run("r1", 0), &[target(1)], &one, 5).expect("record");
+    let mut reader = place.reader();
+    let sent = listen(reader.connection_mut());
+    let reader = &reader;
+    let asked = || {
+        let sent = sent.lock().expect("log");
+        sent.iter()
+            .filter(|sql| sql.contains("user_version"))
+            .count()
+    };
+    let mut known = KnownFailures::default();
+    let reads: [(&str, &mut dyn FnMut() -> bool); 10] = [
+        ("recent_runs_known", &mut || {
+            recent_runs_known(reader, 10, &mut known).is_ok()
+        }),
+        ("all_target_stats", &mut || all_target_stats(reader).is_ok()),
+        ("all_case_stats", &mut || all_case_stats(reader).is_ok()),
+        ("commands::read", &mut || {
+            crate::commands::read(reader, 1, (10, 10)).is_ok()
+        }),
+        ("commands::activity", &mut || {
+            crate::commands::activity(reader, 1).is_ok()
+        }),
+        ("target_stats", &mut || {
+            target_stats(reader, "p", "t").is_ok()
+        }),
+        ("last_case_count", &mut || {
+            last_case_count(reader, "p", "t").is_ok()
+        }),
+        ("longest_case", &mut || {
+            longest_case(reader, "p", "t").is_ok()
+        }),
+        ("case_history", &mut || {
+            case_history(reader, "p", "t", "/w").is_ok()
+        }),
+        ("native_p95", &mut || native_p95(reader, "p", "u").is_ok()),
+    ];
+    let mut asks = Vec::new();
+    for (name, read) in reads {
+        let before = asked();
+        assert!(read(), "{name} read");
+        asks.push((name, asked() - before));
+    }
+    assert!(asks.iter().all(|(_, n)| *n == 0), "{asks:?}");
 }

@@ -7,13 +7,19 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// `ui` in `front`, which uses `shared`, reads with `cat` the files `reads` names. `back` is another
-/// lane. Git ignores `web/dist/` and `web/.cache/`, a cache by its name.
+/// lane. Git ignores `web/dist/` and `web/.cache/`, a cache by its name, and tracks `web/vendor/a.js`
+/// under a name the built-in list skips for an untracked file.
 fn project(reads: &str) -> Sample {
+    project_with(reads, "")
+}
+
+/// [`project`] with `head` written at the top of its config.
+fn project_with(reads: &str, head: &str) -> Sample {
     let sample = Sample::new();
     sample.write(
         "fastgate.toml",
         &format!(
-            r#"
+            r#"{head}
 [boundary.front]
 paths = ["web/**"]
 uses = ["shared"]
@@ -36,6 +42,7 @@ command = ["cat", "api/input"]
     for path in [
         "web/input",
         "web/README.md",
+        "web/vendor/a.js",
         "api/input",
         "lib/input",
         "web/dist/out",
@@ -87,10 +94,12 @@ fn named(doc: &Value) -> BTreeMap<String, String> {
 }
 
 /// A tracked doc in the lane, a tracked file in another lane and an ignored file in the lane are
-/// each named with the line that counts them; a file the key counts and a cache's file are not.
+/// each named with the line that counts them; a file the key counts, a tracked file under a
+/// built-in name such as `vendor`, and a cache's file are not.
 #[test]
 fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
-    let reads = "web/input web/README.md api/input lib/input web/dist/out web/.cache/entry";
+    let reads = "web/input web/README.md web/vendor/a.js api/input lib/input web/dist/out \
+                 web/.cache/entry";
     let sample = project(reads);
     let (doc, exit) = audit(&sample, "ui");
     assert_eq!(exit, 0, "{doc}");
@@ -148,10 +157,70 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("[boundary.front]\ninclude = [\"web/README.md\", \"web/dist/out\"]"),
+        text.contains("commit these lines in fastgate.toml:\n\n[boundary.front]\ninclude = [\"web/README.md\", \"web/dist/out\"]"),
         "{text}"
     );
     assert!(text.contains("another program"), "{text}");
+}
+
+/// With `docs = "include"` every tracked doc counts like any other file, so a read of one is not
+/// reported; the files the key still leaves out are.
+#[test]
+fn with_docs_included_a_tracked_doc_is_counted_and_not_reported() {
+    let sample = project_with(
+        "web/README.md api/input",
+        "[boundaries]\ndocs = \"include\"\n",
+    );
+    let (doc, exit) = audit(&sample, "ui");
+    assert_eq!(exit, 0, "{doc}");
+    let expected: BTreeMap<String, String> =
+        [("api/input".to_owned(), "target.ui reads".to_owned())].into();
+    assert_eq!(named(&doc), expected, "{doc}");
+}
+
+/// A boundary whose `include` its settings file holds gets the line there: the file and its
+/// `[include]` section, one path per line. Committed, it counts the doc.
+#[test]
+fn an_include_in_a_settings_file_is_printed_for_that_file() {
+    let sample = project("web/README.md");
+    let config = std::fs::read_to_string(sample.dir.path().join("fastgate.toml")).unwrap();
+    let config = config.replace(
+        "[boundary.front]",
+        "[boundary.front]\ninclude = \"fastgate.file\"",
+    );
+    sample.write("fastgate.toml", &config);
+    let settings = ".fastgate/boundaries/front/settings";
+    sample.write(settings, "[include]\nweb/fixtures/\n");
+    commit(sample.dir.path(), "an include in the settings file");
+    let (doc, exit) = audit(&sample, "ui");
+    assert_eq!(exit, 0, "{doc}");
+    let lines = doc["reads"]["lines"].as_array().unwrap();
+    let [line] = lines.as_slice() else {
+        panic!("one line: {doc}");
+    };
+    assert_eq!(
+        (&line["file"], &line["section"], &line["line"]),
+        (
+            &Value::from(settings),
+            &Value::from("include"),
+            &Value::from("web/README.md")
+        ),
+        "{doc}"
+    );
+    let out = sample
+        .kept_command()
+        .args(["check", "--reads", "ui"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let wanted = format!("commit these lines in {settings}:\n\n[include]\nweb/README.md\n");
+    assert!(text.contains(&wanted), "{text}");
+    sample.write(settings, "[include]\nweb/fixtures/\nweb/README.md\n");
+    commit(sample.dir.path(), "the printed line");
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    sample.write("web/README.md", "edited");
+    run(&sample, "fresh");
 }
 
 /// Every file of `folder`, by its path below it, with its bytes.
@@ -172,36 +241,35 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     found
 }
 
-/// The audit answers from no pass, stores none and keeps nothing a later run reads: the stored
-/// passes are the same after it, and the pass stored before is still reused.
+/// The audit answers from no pass, stores none and keeps nothing a later run reads: every file of
+/// the store is the same after it, the record of the ignored files a pass learned included, which
+/// it neither reads nor writes; and the pass stored before is still reused.
 #[test]
 fn the_report_changes_no_pass() {
-    let sample = project("web/input web/README.md");
+    let sample = project("web/input web/README.md web/dist/out");
     run(&sample, "fresh");
     let cache = sample.home.path().join("fastgate/cache");
     let before = files(&cache);
+    let names: Vec<&String> = before.keys().collect();
+    assert!(names.iter().any(|name| name.contains("pass-")), "{names:?}");
+    let records = |files: &BTreeMap<String, Vec<u8>>| {
+        let stat = files.iter().filter(|(name, _)| name.contains("stat-"));
+        stat.filter(|(_, bytes)| String::from_utf8_lossy(bytes).contains("web/dist/out"))
+            .count()
+    };
     assert!(
-        before.keys().any(|name| name.contains("pass-")),
-        "{:?}",
-        before.keys()
+        records(&before) > 0,
+        "the pass learned the ignored file: {names:?}"
     );
     let (doc, exit) = audit(&sample, "ui");
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["reads"]["run"]["status"], "passed", "{doc}");
+    // The learned record claims no file: the audit reports what a pass counts with no record.
+    let reported = doc["reads"]["files"].as_array().unwrap().iter();
+    let reported: Vec<&str> = reported.filter_map(|f| f["path"].as_str()).collect();
+    assert!(reported.contains(&"web/dist/out"), "{doc}");
     let after = files(&cache);
-    let kept = |files: &BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
-        let passes = files
-            .iter()
-            .filter(|(name, _)| !name.contains("index-") && !name.contains("hints"));
-        passes
-            .map(|(name, bytes)| (name.clone(), bytes.clone()))
-            .collect()
-    };
-    assert_eq!(
-        kept(&before).keys().collect::<Vec<_>>(),
-        kept(&after).keys().collect::<Vec<_>>()
-    );
-    let (before, after) = (kept(&before), kept(&after));
+    assert_eq!(names, after.keys().collect::<Vec<_>>());
     let changed: Vec<&String> = before
         .keys()
         .filter(|name| before.get(*name) != after.get(*name))
@@ -215,6 +283,42 @@ fn the_report_changes_no_pass() {
     }
     assert!(changed.is_empty(), "a stored file changed: {changed:?}");
     run(&sample, "reused");
+}
+
+/// A tracked doc a test reads and the config does not name is not counted: an edit to it reuses
+/// the pass. `fastgate check --reads` prints the `include` line for it, and once that line is
+/// committed an edit to the doc starts the target again.
+#[test]
+fn a_tracked_doc_a_test_reads_counts_only_once_its_printed_include_is_committed() {
+    let path = "web/README.md";
+    let sample = project(path);
+    run(&sample, "fresh");
+    sample.write(path, "edited");
+    run(&sample, "reused");
+    let out = sample
+        .kept_command()
+        .args(["check", "--json", "--reads", "ui"])
+        .output()
+        .unwrap();
+    let (doc, exit) = document(&out);
+    assert_eq!(exit, 0, "{doc}");
+    let lines = doc["reads"]["lines"].as_array().unwrap();
+    let [line] = lines.as_slice() else {
+        panic!("one line: {doc}");
+    };
+    assert_eq!(line["table"], "boundary.front", "{doc}");
+    assert_eq!(line["line"], r#"include = ["web/README.md"]"#, "{doc}");
+    let file = sample.dir.path().join("fastgate.toml");
+    let config = std::fs::read_to_string(file).unwrap().replace(
+        "[boundary.front]",
+        &format!("[boundary.front]\n{}", line["line"].as_str().unwrap()),
+    );
+    sample.write("fastgate.toml", &config);
+    commit(sample.dir.path(), "the printed include");
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    sample.write(path, "edited again");
+    run(&sample, "fresh");
 }
 
 /// A target that does not exist, or no name, is a usage error.

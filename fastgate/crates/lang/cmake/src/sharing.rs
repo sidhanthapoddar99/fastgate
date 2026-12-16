@@ -223,16 +223,9 @@ impl Sharing {
     #[cfg(unix)]
     fn settle(&self) -> Result<(), String> {
         let failed = |why: std::io::Error| format!("{}: {why}", self.objects.display());
-        if crate::folder::upkeep::bytes(&self.objects) > store::MOST_ON_DISK {
-            let away = self
-                .objects
-                .with_extension(format!("old.{}", std::process::id()));
-            fs::rename(&self.objects, &away).map_err(failed)?;
-            fs::remove_dir_all(&away).map_err(failed)?;
-        }
         let store = store::Store::at(self.objects.clone());
-        store.make().map_err(failed)?;
-        store::index::fold(store.dir()).map_err(failed)
+        store.settle_within(store::MOST_ON_DISK).map_err(failed)?;
+        Ok(())
     }
 
     #[cfg(not(unix))]
@@ -269,7 +262,7 @@ pub(crate) fn compiler_identity(
         };
         parts.extend(found.map(|path| hash(&path)).transpose()?);
     }
-    index.keep(objects);
+    store::Store::at(objects.to_path_buf()).keep_index(&index);
     Ok(store::hex(&Sha256::digest(parts.join("\0"))))
 }
 

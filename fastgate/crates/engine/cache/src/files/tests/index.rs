@@ -174,3 +174,35 @@ fn the_files_read_before_the_time_was_up_are_not_read_again() {
     // The worker that met the long file held up to one share of the others.
     assert!(fixture.look().hashed() < 64);
 }
+
+/// A look that writes the index keeps the row the index had for each file it did not look at. The
+/// row only saves a read while the file's stamps are what they were, so other bytes of the same
+/// size and write time are read again.
+#[test]
+fn a_row_a_look_left_out_is_kept_and_vouches_only_for_its_own_bytes() {
+    let fixture = Fixture::new(&["a", "docs/x"]);
+    later();
+    fixture.look();
+    let index = store::path(&fixture.index(), &fixture.root, &fixture.exclude);
+    let kept = store::read(&index, &fixture.root).expect("an index").table;
+    assert!(kept.at("docs/x").is_some());
+    let only_a = kept
+        .rows()
+        .map(|(path, seen)| Ok(seen.filter(|_| path == "a")));
+    let scan = scan::Scan {
+        paths: Arc::clone(&kept.paths),
+        rows: only_a.collect(),
+        read: 0,
+        stale: 0,
+    };
+    store::write_keeping(&index, &fixture.root, &scan, Some(&kept)).expect("written");
+    let carried = store::read(&index, &fixture.root).expect("an index").table;
+    assert_eq!(carried.at("docs/x"), kept.at("docs/x"));
+    assert_eq!(carried.at("a"), kept.at("a"));
+    fixture.swap("docs/x", "docs/y");
+    let look = scan::look(&fixture.root, &BTreeSet::new(), until());
+    let found = look
+        .at("docs/x", carried.at("docs/x").as_ref())
+        .expect("a file");
+    assert_eq!(found.digest[..], Sha256::digest("docs/y")[..]);
+}

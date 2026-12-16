@@ -7,6 +7,7 @@ use crate::model::causes::{CauseRow, order, state};
 use crate::model::time::DAY_MS;
 use crate::pages::{Item, RowKey, Val};
 use crate::say;
+use fastgate_status::outcome;
 use fastgate_status::{CausePlace, CauseState, Commands, FailureCause};
 use std::path::Path;
 
@@ -113,7 +114,7 @@ fn some_passed(c: &Commands, part: &FailureCause, place: &CausePlace) -> Option<
         r.filter.is_some()
             && r.project == part.project
             && r.worktree == place.worktree
-            && (r.targets.iter()).any(|t| t.target == part.target && t.status == "passed")
+            && (r.targets.iter()).any(|t| t.target == part.target && t.status == outcome::PASSED)
     });
     passed.next().map(|r| r.started_ms)
 }

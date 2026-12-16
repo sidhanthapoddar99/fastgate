@@ -42,7 +42,7 @@ pub fn open_reader_within(
         Err(d) if d.code.id == fastgate_diag::codes::home::STORE_NOT_SET_UP.id => return Ok(None),
         Err(d) => return Err(d),
     };
-    Ok((reader.schema()?.written >= TIMINGS_SCHEMA).then_some(reader))
+    Ok((reader.schema().written >= TIMINGS_SCHEMA).then_some(reader))
 }
 
 /// The wall time of the target's full runs that ended `passed` or `failed`, summarised.
@@ -51,7 +51,7 @@ pub fn target_stats(
     project: &str,
     target: &str,
 ) -> fastgate_diag::Result<Option<Stats>> {
-    let completion = if reader.schema()?.written >= COMPLETION_SCHEMA {
+    let completion = if reader.schema().written >= COMPLETION_SCHEMA {
         "AND t.completion = 'complete'"
     } else {
         ""

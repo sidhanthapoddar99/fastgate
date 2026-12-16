@@ -15,7 +15,7 @@ fn a_file_is_hashed_once_while_it_keeps_its_identity() {
     let moment = later(dir.path());
     let mut index = Index::load(dir.path());
     let (first, _) = index.hash(&file, moment).expect("a hash");
-    index.keep(dir.path());
+    index.keep(dir.path()).expect("kept");
     fold(dir.path()).expect("a fold");
     let again = Index::load(dir.path());
     assert_eq!(again.known.len(), 1);

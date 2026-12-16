@@ -85,6 +85,10 @@ pub struct RunCtx<'a> {
     /// What the runner may do with each test program's own pass, `None` when the run reuses no
     /// pass of the target.
     pub programs: Option<&'a Programs>,
+    /// Whether the target's own tool may answer from results it saved itself. It may not while a
+    /// file that the target's pass counts and Git never lists is other than the pass recorded it,
+    /// because such a tool keys a file by its size and time, which an edit can keep.
+    pub replay: bool,
 }
 
 /// What a run lets a runner do with a test program's own pass.
@@ -228,6 +232,40 @@ impl Filter {
             Self::Holds(_) => "--filter",
             Self::Case(_) => "--case",
         }
+    }
+
+    /// The error a runner gives when this filter takes none of `target`'s cases: the ordinary miss
+    /// another target's match may excuse.
+    pub fn missed(&self, target: &str) -> fastgate_diag::Diagnostic {
+        fastgate_diag::Diagnostic::error(
+            &fastgate_diag::codes::run::FILTER_MATCHES_NOTHING,
+            format!(
+                "target `{target}`: {} `{}` matches none of its cases",
+                self.flag(),
+                self.text()
+            ),
+        )
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_filter_that_takes_no_case_names_its_flag_and_text() {
+    let code = &fastgate_diag::codes::run::FILTER_MATCHES_NOTHING;
+    for (filter, said) in [
+        (
+            Filter::Holds("parse".into()),
+            "target `api`: --filter `parse` matches none of its cases",
+        ),
+        (
+            Filter::Case(CaseId("pkg::parse".into())),
+            "target `api`: --case `pkg::parse` matches none of its cases",
+        ),
+    ] {
+        let miss = filter.missed("api");
+        assert_eq!(miss.code.id, code.id);
+        assert_eq!(miss.severity, fastgate_diag::Severity::Error);
+        assert_eq!(miss.cause, said);
     }
 }
 

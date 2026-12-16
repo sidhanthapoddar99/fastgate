@@ -28,6 +28,21 @@ pub enum CaseStatus {
     Unjudged,
 }
 
+impl CaseStatus {
+    /// Every status.
+    pub const ALL: [Self; 4] = [Self::Passed, Self::Failed, Self::NotRun, Self::Unjudged];
+
+    /// The word a report and the store give the status, the one serde writes.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Passed => "passed",
+            Self::Failed => "failed",
+            Self::NotRun => "not_run",
+            Self::Unjudged => "unjudged",
+        }
+    }
+}
+
 /// Why a case did not pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +86,15 @@ pub enum TargetStatus {
 }
 
 impl TargetStatus {
+    /// Every status.
+    pub const ALL: [Self; 4] = [Self::Passed, Self::Failed, Self::NotRun, Self::NoTests];
+
+    /// The status a report's `word` names, or `None` for a word no target status has.
+    pub fn named(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|status| status.name() == word)
+    }
+
+    /// The word a report and the store give the status, the one serde writes.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Passed => "passed",

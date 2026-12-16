@@ -2,6 +2,7 @@
 
 use super::{Stages, rows};
 use fastgate_analytics::commands::{Busy, Cases, Measured, Parts, Phases, Reused, TargetCost};
+use fastgate_analytics::outcome;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ pub(super) fn stopped(picked: &[String], parts: Option<&Parts>) -> Option<Target
     Some(TargetCost {
         kind: "test".into(),
         target: name.clone(),
-        status: "interrupted".into(),
+        status: outcome::INTERRUPTED.into(),
         span: None,
         wall: parts.finished,
         cases: None,
@@ -64,7 +65,7 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
     // What it had done by then went with its worker.
     let cut = started && cut_short(target);
     let status = match cut {
-        true => "interrupted",
+        true => outcome::INTERRUPTED,
         false => target["status"].as_str()?,
     };
     Some(TargetCost {

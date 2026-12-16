@@ -33,8 +33,8 @@ fn suites_that_wait_together_share_the_threads_evenly() {
     let three = ["a", "b", "c"].iter().zip(0..);
     let waiting = three.map(|(run, at)| paced(run, (1, 24), at)).collect();
     let plan = run(&machine(), &[], waiting);
-    assert_eq!(granted(&plan), [("a".into(), 12), ("b".into(), 12)]);
-    assert!(matches!(reason(&plan, "c"), Reason::Threads { .. }));
+    // Two on twelve and the third after them end all three at 40 s; all three on eight, at 30 s.
+    assert_eq!(widths(&plan), [8, 8, 8]);
 }
 
 #[test]
@@ -161,4 +161,59 @@ fn a_suite_does_not_wait_for_a_run_that_lasts_longer_than_it_would() {
     (long.lease.ticket.pace, long.lease.ticket.expected_ms) = (None, Some(600_000));
     let plan = run(&machine(), &[long], vec![paced("a", (1, 24), 0)]);
     assert_eq!(widths(&plan), [4]);
+}
+
+/// Polly's suite as its four-worktrees cell measured it: 131 s on 3.66 busy threads, so two runs
+/// leave threads idle on eight and three do not fit them evenly.
+const POLLY_LANE: Pace = Pace {
+    wall_ms: 131_384,
+    millithreads: 3_659,
+};
+
+fn polly_lanes() -> Vec<Ticket> {
+    (0..4)
+        .map(|at| floor::lane(&format!("p{at}"), at, Some(POLLY_LANE)))
+        .collect()
+}
+
+#[test]
+fn suites_that_arrive_together_split_the_machine_evenly() {
+    // Three and a fourth that waits for a whole run end the four later than two threads each.
+    let plan = floor::plan_at(0.0, &[], polly_lanes(), 0);
+    assert_eq!(widths(&plan), [2, 2, 2, 2], "{plan:?}");
+}
+
+#[test]
+fn load_outside_at_the_first_plan_holds_back_the_last_suite_not_the_split() {
+    for busy in [1.0, 2.0] {
+        let plan = floor::plan_at(busy, &[], polly_lanes(), 0);
+        assert_eq!(widths(&plan), [2, 2, 2], "{busy}: {plan:?}");
+        assert!(
+            matches!(reason(&plan, "p3"), Reason::Threads { .. }),
+            "{plan:?}"
+        );
+    }
+    // Once that load has passed, the last starts on its part beside the three.
+    let three: Vec<_> = polly_lanes()
+        .into_iter()
+        .take(3)
+        .map(|t| {
+            let mut lease = live(t, 2);
+            lease.age_ms = 500;
+            lease
+        })
+        .collect();
+    let last = polly_lanes().pop().expect("a fourth");
+    let plan = floor::plan_at(0.0, &three, vec![last], 600);
+    assert_eq!(widths(&plan), [2], "{plan:?}");
+}
+
+#[test]
+fn suites_that_fill_an_even_part_go_in_turns_rather_than_all_at_once() {
+    // At 5.8 busy threads, two at a time on four each end the four as soon as all four on two
+    // each, and the first two end sooner.
+    let pace = Pace::new(103_171, 596_328_000);
+    let four = (0..4).map(|at| floor::lane(&format!("p{at}"), at, pace));
+    let plan = floor::plan_at(0.0, &[], four.collect(), 0);
+    assert_eq!(widths(&plan), [4, 4], "{plan:?}");
 }

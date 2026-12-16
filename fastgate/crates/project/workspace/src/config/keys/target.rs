@@ -57,6 +57,7 @@ macro_rules! definitions {
         /// Project paths owned together, with the settings their targets inherit.
         #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
+        #[cfg_attr(feature = "schema", schemars(transform = super::boundaries::pointer_words))]
         #[serde(deny_unknown_fields, rename_all = "kebab-case")]
         pub struct BoundaryDef {
             /// Project-relative globs for the paths of this boundary.
@@ -71,6 +72,10 @@ macro_rules! definitions {
             /// Globs that override the ignored paths in this boundary.
             #[serde(default)]
             pub include: Vec<Sourced<String>>,
+            /// Whether documentation counts as an input of this boundary: `exclude` or
+            /// `include`. Without it, the boundary takes `[boundaries] docs`, else `exclude`.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub docs: Option<Sourced<super::boundaries::Docs>>,
             /// Runner to use when the target sets none.
             #[serde(skip_serializing_if = "Option::is_none")]
             pub runner: Option<Runner>,

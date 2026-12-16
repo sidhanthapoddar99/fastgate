@@ -5,11 +5,13 @@
 //! on the machine may read a listed file during a run.
 
 mod audit;
+mod learned;
 mod notice;
 mod observed;
 mod watch;
 
 pub use audit::{Audit, Unclaimed};
+pub(super) use learned::Recorded;
 pub(super) use watch::Watch;
 
 use super::{Pending, Run};
@@ -62,7 +64,7 @@ impl Contracts {
         target: &str,
     ) -> Result<(), Unkeyable> {
         for layer in &loaded.layers {
-            let scopes = ["boundary", "include", "ignore"]
+            let scopes = ["boundaries", "boundary", "include", "ignore"]
                 .iter()
                 .any(|key| layer.tree.at(&[key]).is_some());
             let assigns = ["boundary", "reads", "rewrites"]
@@ -92,11 +94,14 @@ impl Contracts {
 }
 
 /// What the key of a target counts as its run ends: a file of the key, a tool's stamp of a file,
-/// or a file its build read, each by its absolute path.
+/// a file its build read, or a file an earlier pass learned, each by its absolute path.
 struct Claims<'p> {
     compiled: BTreeSet<PathBuf>,
     stamped: BTreeSet<PathBuf>,
     whole: Option<&'p Whole>,
+    /// The checkout's top, below which `learned` names its files.
+    top: &'p Path,
+    learned: &'p Recorded,
 }
 
 impl Claims<'_> {
@@ -104,6 +109,7 @@ impl Claims<'_> {
         self.compiled.contains(path)
             || self.stamped.contains(path)
             || self.whole.is_some_and(|whole| whole.answers_for(path))
+            || self.learned.holds(self.top, path)
     }
 }
 
@@ -175,6 +181,8 @@ impl Run<'_> {
                 .map(|stamp| stamp.path_from(&self.loaded.root))
                 .collect(),
             whole: pending.before.inputs.whole(),
+            top: pending.before.files.root(),
+            learned: &pending.learned,
         })
     }
 
@@ -206,8 +214,9 @@ impl Run<'_> {
             Ok(claims) => claims,
             Err(why) => return Some(format!("{why}, so no pass is stored")),
         };
+        let root = pending.before.files.root();
         let view = observed::View {
-            root: pending.before.files.root(),
+            root,
             uncovered: whole.uncovered(),
             claims: &|path| claims.holds(path),
         };
@@ -219,6 +228,7 @@ impl Run<'_> {
             self.warn_stamped(&target.name, stamped);
         }
         pending.observed.extend(done.stamps);
+        pending.learned.learn(done.learned);
         done.withhold
     }
 }

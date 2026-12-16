@@ -1,12 +1,13 @@
 //! What broke in a run: how many tests, which targets failed without one, and the first failure.
 
 use crate::fmt;
+use fastgate_status::outcome;
 use fastgate_status::{CommandFailure, CommandRun, TargetCost};
 
 /// The failure that a person reads first: that of the first target that failed, by start.
 pub(crate) fn first_failure(run: &CommandRun) -> Option<&CommandFailure> {
     let cost = |f: &CommandFailure| run.targets.iter().find(|t| t.target == f.target);
-    let own = |f: &&CommandFailure| cost(f).is_none_or(|t| t.status != "passed");
+    let own = |f: &&CommandFailure| cost(f).is_none_or(|t| t.status != outcome::PASSED);
     let start = |f: &&CommandFailure| {
         let at = cost(f).and_then(|t| t.start_ms);
         (at.is_none(), at)
@@ -54,7 +55,7 @@ fn not_compiled(failure: &CommandFailure) -> bool {
 pub(super) fn ended(failure: &CommandFailure) -> &'static str {
     match failure.status.as_str() {
         _ if not_compiled(failure) => "did not compile",
-        "not_run" => "could not run",
+        outcome::NOT_RUN => "could not run",
         _ => "failed",
     }
 }
@@ -74,7 +75,9 @@ fn whole_target(run: &CommandRun, failure: &CommandFailure) -> &'static str {
 /// What broke, in a few words: `3 of 1,395 tests failed, and lint failed`. `None` for a run that
 /// passed.
 pub(crate) fn broke(run: &CommandRun) -> Option<String> {
-    if run.result == "passed" || run.failures.is_empty() && run.result == "interrupted" {
+    if run.result == outcome::PASSED
+        || run.failures.is_empty() && run.result == outcome::INTERRUPTED
+    {
         return None;
     }
     let mut said = Vec::new();
@@ -104,9 +107,9 @@ pub(crate) fn broke(run: &CommandRun) -> Option<String> {
         )),
     }
     match run.result.as_str() {
-        "interrupted" => said.push("it was stopped".into()),
+        outcome::INTERRUPTED => said.push("it was stopped".into()),
         _ if !said.is_empty() => {}
-        "not_run" => said.push("it could not run".into()),
+        outcome::NOT_RUN => said.push("it could not run".into()),
         _ => said.push("it failed".into()),
     }
     Some(said.join(", and "))

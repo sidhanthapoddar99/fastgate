@@ -10,17 +10,19 @@ use std::path::{Path, PathBuf};
 
 /// One call of the shell for the programs that start alike: `sh -c LIST sh <folder> <loader> <m>
 /// <m variables> <programs>`. Only the loader gets the variables, through `env`, so a preloaded
-/// library never runs in the shell. `eval` reads only the shell's own `${n}`, `$i` and `$p`. A
-/// line `== <program>` comes before what the loader says of each, and `!! <status>` when it fails.
-const LIST: &str = r#"d=$1; i=$2; m=$3; shift 3
+/// library never runs in the shell; with none, the shell starts the loader itself. `eval` reads
+/// only the shell's own `${n}`, `$i` and `$p`. A line `== <program>` comes before what the loader
+/// says of each, and `!! <status>` when it fails.
+pub(super) const LIST: &str = r#"d=$1; i=$2; m=$3; shift 3
 cd "$d" || exit 1
 e=; j=1
 while [ "$j" -le "$m" ]; do e="$e \"\${$j}\""; j=$((j + 1)); done
+[ "$m" -gt 0 ] && e="env$e"
 j=$((m + 1))
 while [ "$j" -le "$#" ]; do
   eval "p=\${$j}"
   printf '== %s\n' "$p"
-  eval "env $e \"\$i\" --list \"\$p\"" || printf '!! %s\n' "$?"
+  eval "$e \"\$i\" --list \"\$p\"" || printf '!! %s\n' "$?"
   j=$((j + 1))
 done"#;
 
@@ -59,19 +61,13 @@ pub(super) fn loads(
                 .iter()
                 .map(|start| start.program.display().to_string()),
         );
-        let mut said = String::new();
-        let ended = place
-            .ctx
-            .launcher
-            .run(&argv, &[], place.ctx.target_cap(), &mut |line| {
-                said.push_str(line);
-                said.push('\n');
-                false
-            });
-        let read = match ended {
-            Ok(ended) if ended.exit == Some(0) => read(&said),
-            _ => BTreeMap::new(),
+        // `--list` runs none of a program's code, so it is a question; one a plain child cannot
+        // answer is asked under the guard, whose log keeps what the loader said on stderr.
+        let said = match place.ctx.launcher.ask_plainly(&argv, place.ctx.run.timeout) {
+            Some(said) => Some(said),
+            None => under_guard(place, &argv),
         };
+        let read = said.as_deref().map(read).unwrap_or_default();
         for start in starts {
             let libraries = read.get(&start.program.display().to_string()).cloned();
             let libraries =
@@ -81,6 +77,23 @@ pub(super) fn loads(
         }
     }
     found
+}
+
+/// What the shell printed on stdout under the target's guard, `None` when it failed.
+fn under_guard(place: &Place<'_>, argv: &[String]) -> Option<String> {
+    let mut said = String::new();
+    let ended = place
+        .ctx
+        .launcher
+        .run(argv, &[], place.ctx.target_cap(), &mut |line| {
+            said.push_str(line);
+            said.push('\n');
+            false
+        });
+    ended
+        .ok()
+        .filter(|ended| ended.exit == Some(0))
+        .map(|_| said)
 }
 
 /// What the loader said of each program: the path of each library it loads, the loader itself

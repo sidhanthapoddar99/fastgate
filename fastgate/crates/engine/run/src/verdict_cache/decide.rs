@@ -299,7 +299,10 @@ impl<'a> Run<'a> {
         });
         let inputs = taken.iter().flatten().map(|snapshot| &snapshot.inputs);
         let (known, root) = (&self.place.hints, &self.loaded.root);
-        if let Some(hints) = self.store.keep_hints(root, known, inputs) {
+        // A read audit keeps nothing a later run reads, the stamps that save a read included.
+        if !self.audit
+            && let Some(hints) = self.store.keep_hints(root, known, inputs)
+        {
             Arc::make_mut(&mut self.place).hints = hints;
         }
         taken
@@ -522,6 +525,7 @@ impl<'a> Run<'a> {
             pending: Pending {
                 watch: boundary::Watch::Idle,
                 observed: Vec::new(),
+                learned: boundary::Recorded::default(),
                 attempt,
                 key,
                 grouped,
@@ -579,6 +583,10 @@ impl<'a> Run<'a> {
         } = looked;
         pending.sampled = sampled;
         self.plan_watch(&target, &mut pending);
+        // A read audit reports what a pass would count with no record: it reads none.
+        if !self.audit {
+            self.look_learned(&target, &mut pending);
+        }
         self.decisions
             .insert(target.clone(), (Some(pending.key.clone()), note));
         self.pending.insert(target, pending);

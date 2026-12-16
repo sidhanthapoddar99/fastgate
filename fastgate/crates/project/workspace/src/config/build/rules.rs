@@ -36,14 +36,28 @@ pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec
         }
         let source = location(boundary, faults);
         let (ignore, include) = Filter::globs(file, &boundary.value);
+        let (taken_back, paths): (Vec<_>, Vec<_>) = boundary
+            .value
+            .paths
+            .iter()
+            .cloned()
+            .partition(|path| path.value.starts_with('!'));
+        let taken_back: Vec<_> = taken_back
+            .into_iter()
+            .map(|mut path| {
+                path.value.remove(0);
+                path
+            })
+            .collect();
         model.rules.push(Rule {
-            paths: patterns(&boundary.value.paths, faults),
-            except: Vec::new(),
+            paths: patterns(&paths, faults),
+            except: patterns(&taken_back, faults),
             action: RuleAction::Owner(name.clone()),
             origin: RuleOrigin::Boundary {
                 name: name.clone(),
                 ignore,
                 include,
+                docs: Filter::docs(file, &boundary.value),
             },
             source: source.clone(),
         });

@@ -54,18 +54,41 @@ fn doctest(path: &str) -> String {
     )
 }
 
+/// Package `a` asks only whether `notes.md` is there, through a link in a folder of the package
+/// that Git ignores, named `name`. The files Git lists behind the link count, a doc included, and
+/// so does where the link leads.
 #[cfg(unix)]
 #[test]
-fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_prevents_reuse() {
-    let sample = project_with(Some(TABLE), |dir| {
-        append(dir, ".gitignore", "/crates/a/gen/\n");
-        fs::create_dir_all(dir.join("crates/a/gen")).unwrap();
-        link(dir, "crates/a/gen/linked_docs", "../../../docs");
-        let read = "assert!(std::path::Path::new(&format!(\"{root}/crates/a/gen/linked_docs/notes.md\")).exists());";
-        package(dir, "a", "", &format!("{READS_DATA}\n    {read}"));
-    });
-    ran(&sample);
-    ran(&sample);
+fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_counts_what_it_leads_to() {
+    for name in ["linked_docs", ".cache"] {
+        let at = format!("crates/a/gen/{name}");
+        let sample = project_with(Some(TABLE), |dir| {
+            append(dir, ".gitignore", "/crates/a/gen/\n");
+            write(dir, "seeds/notes.md", "seed\n");
+            fs::create_dir_all(dir.join("crates/a/gen")).unwrap();
+            link(dir, &at, "../../../docs");
+            let read = format!(
+                "assert!(std::path::Path::new(&format!(\"{{root}}/{at}/notes.md\")).exists());"
+            );
+            package(dir, "a", "", &format!("{READS_DATA}\n    {read}"));
+        });
+        let dir = sample.dir.path();
+        ran(&sample);
+        kept(&sample);
+        sample.write("docs/notes.md", "other notes\n");
+        ran(&sample);
+        kept(&sample);
+        fs::remove_file(dir.join(&at)).unwrap();
+        link(dir, &at, "../../../seeds");
+        ran(&sample);
+        kept(&sample);
+        sample.write("seeds/notes.md", "another seed\n");
+        ran(&sample);
+        fs::remove_file(dir.join("seeds/notes.md")).unwrap();
+        let (exit, report, counts) = run(&sample);
+        assert_eq!(counts[0], 1, "the doc is gone: {report}");
+        assert_ne!(exit, 0, "{report}");
+    }
 }
 
 /// Package `a`'s docs are made of `docs/guide.md`, with no example, past `form`, the attribute's

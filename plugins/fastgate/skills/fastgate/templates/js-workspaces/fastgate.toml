@@ -11,6 +11,9 @@
 # Install the packages first, because fastgate installs nothing.
 # Set each `version` to what the tool's `--version` prints. Vitest needs 3 or newer, Jest 29.
 
+[boundaries]                 # Settings every boundary inherits.
+docs = "exclude"            # Markdown, docs/ and README are no test input.
+
 [boundary.workspace]
 paths = ["package.json", "bun.lock", "tsconfig.base.json", ".oxlintrc.json", "fastgate.toml", ".fastgate/**"]
 

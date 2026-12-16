@@ -3,6 +3,8 @@
 use super::{Hash, Hasher};
 use crate::table::{Entry, Globs, Section, Selector};
 use sha2::{Digest, Sha256};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The digest of what `program` reads in the checkout at `root`, as `section` promises: the
@@ -15,16 +17,59 @@ pub fn checkout(
     section: &Section,
     program: &str,
     root: &Path,
-    (files, links): (&[String], &[String]),
+    files: (&[String], &[String]),
     hash: Hasher<'_>,
 ) -> Option<Result<Hash, String>> {
-    let own = |entry: &&Entry| match &entry.program {
-        Selector::Every => true,
-        Selector::Package(name) => name == program,
-        Selector::Program { .. } => false,
-    };
-    let entries: Vec<&Entry> = section.entries().iter().filter(own).collect();
-    (!entries.is_empty()).then(|| digest(&entries, root, (files, links), hash))
+    Reads::new(section, root, files, hash).of(program)
+}
+
+/// What each program reads in one checkout, as [`checkout`] gives it. The digest rests only on the
+/// entries that speak for a program, so it is worked out once for each set of them: every program
+/// that only `"*"` speaks for shares one, and the checkout's files are matched and hashed once.
+pub struct Reads<'a> {
+    section: &'a Section,
+    root: &'a Path,
+    files: (&'a [String], &'a [String]),
+    hash: Hasher<'a>,
+    known: RefCell<BTreeMap<Vec<usize>, Result<Hash, String>>>,
+}
+
+impl<'a> Reads<'a> {
+    pub fn new(
+        section: &'a Section,
+        root: &'a Path,
+        files: (&'a [String], &'a [String]),
+        hash: Hasher<'a>,
+    ) -> Self {
+        Self {
+            section,
+            root,
+            files,
+            hash,
+            known: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    /// The digest of what `program` reads, as [`checkout`] gives it.
+    pub fn of(&self, program: &str) -> Option<Result<Hash, String>> {
+        let own = |entry: &Entry| match &entry.program {
+            Selector::Every => true,
+            Selector::Package(name) => name == program,
+            Selector::Program { .. } => false,
+        };
+        let all = self.section.entries();
+        let speak: Vec<usize> = (0..all.len()).filter(|at| own(&all[*at])).collect();
+        if speak.is_empty() {
+            return None;
+        }
+        if let Some(known) = self.known.borrow().get(&speak) {
+            return Some(known.clone());
+        }
+        let entries: Vec<&Entry> = speak.iter().map(|at| &all[*at]).collect();
+        let found = digest(&entries, self.root, self.files, self.hash);
+        self.known.borrow_mut().insert(speak, found.clone());
+        Some(found)
+    }
 }
 
 fn digest(

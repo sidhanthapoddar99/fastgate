@@ -92,6 +92,16 @@ fn regular(path: &Path) -> Result<bool, String> {
 }
 
 pub(crate) fn document(path: &Path) -> Result<Option<toml::Value>, String> {
+    let Some(text) = text(path)? else {
+        return Ok(None);
+    };
+    toml::from_str(&text)
+        .map(Some)
+        .map_err(|_| format!("could not parse Rust config {}", path.display()))
+}
+
+/// The text of the Rust config at `path`, `None` when there is none.
+pub(crate) fn text(path: &Path) -> Result<Option<String>, String> {
     let file = match fastgate_lint::inputs::verified::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -99,11 +109,9 @@ pub(crate) fn document(path: &Path) -> Result<Option<toml::Value>, String> {
     };
     let bytes = fastgate_base::fs::regular::read_from(file, 1024 * 1024)
         .map_err(|_| format!("could not read Rust config {}", path.display()))?;
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|_| format!("Rust config {} is not UTF-8", path.display()))?;
-    toml::from_str(text)
+    String::from_utf8(bytes)
         .map(Some)
-        .map_err(|_| format!("could not parse Rust config {}", path.display()))
+        .map_err(|_| format!("Rust config {} is not UTF-8", path.display()))
 }
 
 fn relative(folder: &Path, name: &str) -> Result<PathBuf, String> {

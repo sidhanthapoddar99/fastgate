@@ -6,7 +6,6 @@
 
 mod lines;
 
-use super::Summary;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::selection;
 use clap::ArgMatches;
@@ -112,13 +111,13 @@ fn report(
             status: run["targets"][0]["status"].as_str().map(str::to_owned),
         },
         complete: gaps.is_empty(),
-        lines: lines::lines(&files),
+        lines: lines::lines(loaded, &files),
         files,
         gaps,
     };
     let summary = super::summary(loaded);
     Ok(Outcome::new()
-        .text(text(&summary, &report))
+        .text(text(&report))
         .field("summary", &summary)
         .field("reads", &report)
         .diagnostics(diagnostics)
@@ -147,7 +146,7 @@ fn unwatched(
     Failure(diagnostics)
 }
 
-fn text(summary: &Summary<'_>, report: &Report<'_>) -> String {
+fn text(report: &Report<'_>) -> String {
     let target = report.target;
     let status = report.run.status.as_deref().unwrap_or("not judged");
     let mut text = format!("ran `{target}` once ({status}) under a watch of the whole checkout\n");
@@ -164,14 +163,16 @@ fn text(summary: &Summary<'_>, report: &Report<'_>) -> String {
             text.push_str(&format!("  {}  {}\n", file.path, kind(file)));
         }
     }
-    if !report.lines.is_empty() {
-        text.push_str(&format!(
-            "\nto count them on every system, commit these lines in {}:\n",
-            summary.file.display()
-        ));
-        for line in &report.lines {
-            text.push_str(&format!("\n[{}]\n{}\n", line.place.table, line.line));
+    let mut file = None;
+    for line in &report.lines {
+        if file != Some(&line.file) {
+            file = Some(&line.file);
+            text.push_str(&format!(
+                "\nto count them on every system, commit these lines in {}:\n",
+                line.file.display()
+            ));
         }
+        text.push_str(&format!("\n[{}]\n{}\n", line.section, line.line));
     }
     text.push_str(&format!(
         "\na file another program opened while `{target}` ran shows up here too, because the \

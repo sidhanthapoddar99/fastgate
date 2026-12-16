@@ -7,6 +7,7 @@ use crate::doc::{
     Analytics, Builds, CaseFailure, CaseLists, CaseTimes, History, Part, ProjectStats, RunResult,
     Share, ShareRow, TargetResult, TargetTimes,
 };
+use crate::outcome;
 use fastgate_analytics::Reader;
 use fastgate_analytics::timings::{CaseStats, KnownFailures, RecentRun, Stats};
 use fastgate_base::time::millis;
@@ -174,11 +175,13 @@ fn project_stats(recent: &[RecentRun]) -> Vec<ProjectStats> {
         .map(|(project, runs)| {
             let failed = runs
                 .iter()
-                .filter(|r| r.targets.iter().any(|t| t.status == "failed"))
+                .filter(|r| r.targets.iter().any(|t| t.status == outcome::FAILED))
                 .count();
             let passed = runs
                 .iter()
-                .filter(|r| !r.targets.is_empty() && r.targets.iter().all(|t| t.status == "passed"))
+                .filter(|r| {
+                    !r.targets.is_empty() && r.targets.iter().all(|t| t.status == outcome::PASSED)
+                })
                 .count();
             let run_ms: Vec<u64> = runs
                 .iter()

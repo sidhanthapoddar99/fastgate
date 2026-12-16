@@ -34,9 +34,10 @@ impl Plan {
     }
 }
 
-/// The checkout-relative paths in the Git index, before the per-file selection.
+/// The checkout-relative paths in the Git index, before the per-file selection. The index alone
+/// says what Git tracks, so a listing the process kept of the same index answers too.
 pub fn tracked_paths(root: &Path) -> Result<Vec<String>, String> {
-    fastgate_workspace::git::Repo::open(root)
+    fastgate_workspace::git::Repo::open_kept(root)
         .and_then(|repo| repo.tracked())
         .map_err(|why| why.cause)
 }

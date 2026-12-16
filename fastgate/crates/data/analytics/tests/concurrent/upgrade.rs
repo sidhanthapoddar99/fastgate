@@ -20,7 +20,7 @@ fn two_processes_upgrade_one_old_store_at_once() {
             assert!(guard.get(n).wait(deadline).success(), "upgrader {n} failed");
         }
         let r = Reader::open(&path, UPGRADE).expect("reader");
-        assert_eq!(r.schema().expect("schema").written, 2);
+        assert_eq!(r.schema().written, 2);
         let rows: u32 = r
             .connection()
             .query_row("SELECT count(*) FROM upgraded", [], |row| row.get(0))

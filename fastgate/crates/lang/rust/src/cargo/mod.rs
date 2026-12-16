@@ -49,7 +49,7 @@ impl<'a> Widen<'a> {
         let mut paths = changed_paths(&loaded.root, changes, outside);
         paths.retain(|change| {
             use fastgate_workspace::select::{Fate, trace};
-            trace(&loaded.compiled, change.name)
+            trace(&loaded.compiled, change.name, changes.tracking(change.name))
                 .is_ok_and(|t| !t.readers.is_empty() || matches!(t.fate, Fate::Owned { .. }))
         });
         Self {

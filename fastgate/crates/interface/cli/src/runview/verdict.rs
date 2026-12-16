@@ -5,6 +5,7 @@ use crate::frame::render;
 use crate::frame::{emit::Printed, events::Mode};
 use counts::Counts;
 use fastgate_diag::{Diagnostic, codes::cli as code};
+use fastgate_run::{CaseStatus, TargetStatus};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -114,7 +115,7 @@ fn classify(printed: &mut Printed, doc: &mut Value, counts: &Counts) -> State {
 }
 
 fn first_failure(doc: &Value, observed: Option<&Failure>) -> Option<Failure> {
-    let failed = rows(doc, "failures").filter(|row| row["status"] == "failed");
+    let failed = rows(doc, "failures").filter(|row| row["status"] == CaseStatus::Failed.name());
     if let Some(observed) = observed
         && let Some(row) = failed.clone().find(|row| includes(row, observed))
     {
@@ -210,7 +211,7 @@ pub(crate) fn first_failed_build(doc: &Value) -> Option<(Option<&str>, &str)> {
     doc["targets"]
         .as_array()?
         .iter()
-        .filter(|target| target["status"] == "failed")
+        .filter(|target| target["status"] == TargetStatus::Failed.name())
         .find_map(|target| Some((target["name"].as_str(), failed_build_log(target)?)))
 }
 
@@ -224,7 +225,9 @@ fn failed_build_place(doc: &Value) -> Option<Cow<'_, str>> {
 
 fn failed_build_log(target: &Value) -> Option<&str> {
     let failed = match target["parts"].as_array() {
-        Some(parts) => parts.iter().find(|part| part["status"] == "failed")?,
+        Some(parts) => parts
+            .iter()
+            .find(|part| part["status"] == TargetStatus::Failed.name())?,
         None => target,
     };
     failed["log"].as_str().filter(|log| !log.is_empty())

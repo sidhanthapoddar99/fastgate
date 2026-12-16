@@ -162,6 +162,7 @@ fn planned(
             | Why::NoTargetReached { .. }
             | Why::FullRun
             | Why::UnverifiedInput
+            | Why::Unseen { .. }
             | Why::TrackedLinkChanged
             | Why::HiddenIndexEntry
             | Why::CargoGraphUnavailable => true,

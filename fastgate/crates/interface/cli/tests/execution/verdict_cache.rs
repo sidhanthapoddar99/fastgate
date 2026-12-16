@@ -3,6 +3,8 @@
 mod absent;
 #[cfg(target_os = "linux")]
 mod boundaries;
+#[cfg(unix)]
+mod boundary_settings;
 mod cache_names;
 #[cfg(target_os = "linux")]
 mod check_reads;
@@ -26,6 +28,7 @@ mod rust;
 mod shadow;
 mod shadow_builds;
 mod stale_guard;
+mod unseen;
 mod whole;
 
 use crate::common::{Sample, assert_reused, code, stdout, write_script};

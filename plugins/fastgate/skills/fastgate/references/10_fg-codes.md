@@ -15,6 +15,8 @@ A code that is not here has its whole fix in `fastgate explain`.
 |---|---|---|---|
 | FG2043 | 2 | no project file | Use `--dir` to start in the right project or run `fastgate init` at its root. Machine commands work outside a project |
 | FG2047 | 2 | invalid boundaries | Check each target’s `boundary`, the boundary names and `uses` links. See `02_config.md` § Boundaries, filters and warnings |
+| FG2053 | 2 | a boundary's settings file and fastgate.toml disagree | Keep each list or setting in one place. A list in the file needs `paths = "fastgate.file"` (or `ignore`, `include`) in `[boundary.<name>]`; a setting needs `<key> = "fastgate.settings"`. Remove a folder or file under `.fastgate/boundaries/` that names no boundary. See `02_config.md` § Long lists in a settings file |
+| FG2054 | 2 | a boundary's settings file has a line fastgate cannot read | Fix the named line. Start with a section header, write each section once, and put every `!` line after the lines it takes back. See `02_config.md` § Long lists in a settings file |
 | FG2055 | 3 | `fastgate check --reads` watched nothing | Only Linux can watch file opens. On Linux, the cause says why: the watch could not start, the target did not start, or its pass key could not be made, such as an uncommitted config |
 | FG4015 | 2 | a `data-readers` entry names a file, a package or a test that is not there | The files or the test moved, or were removed. Correct the entry: `02_config.md` § Which packages a changed data file runs |
 | FG4016 | 2 | the reads table `.fastgate/reads.toml` does not fit the project | A glob matches no file, or an entry names a package or a program that is not there. Correct the entry, or remove it: `04_reuse.md` § The reads table. As a warning: a package with a build script or a proc macro, or a Go package with cgo, SWIG or assembly, needs an entry of its own, even an empty one, before the table narrows a target that builds it; doctests whose reads fastgate cannot list keep the table from narrowing a target that runs them, and a target whose doctests may read a file its scan cannot find keeps no pass |
@@ -31,7 +33,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG8011 | 3 | `the gate could not lock the checkout` | Another gate or run works in this checkout. Wait for it to end |
 | FG8011 | 3 | `the admission deadline expired` | The target's `timeout` ended while the run still waited in the queue. Run again when `fastgate queue` shows room |
 | FG8024, FG8027 | 3, 1 | the run was stopped for memory, or a job hit its memory limit | `06_queue-and-status.md` § How memory is asked for. Most often, run the same command again |
-| FG9004 | 3 | `requires an exact installed rust-toolchain.toml release` | Set `channel` in `rust-toolchain.toml` to one exact release, such as `"1.100.0"`, and install it |
+| FG9004 | 3 | `requires an exact installed release in rust-toolchain.toml or rust-toolchain` | Set `channel` in the toolchain file rustup reads for the unit's folder to one exact release, such as `"1.100.0"`, and install it. In each folder rustup reads `rust-toolchain` before `rust-toolchain.toml`, and the nearest folder with either wins |
 | FG9004 | 3 | any other cause | fastgate could not read the tool's output. Run the tool by hand to see it. Until it is fixed, check that tool in the project's own gate |
 | FG9013 | 3 | `permission denied at <path>` | Lint and typecheck scan the checkout, Git-ignored files too, to see an edit during the check, and could not read that path. Give the user that runs fastgate read access to it. Or, when no check reads it, add the line the cause gives, such as `exclude = ["pgdata"]` under `[cache]`. A path that Git tracks, or tracks something in, is still scanned |
 | FG9014 | 3 | the config has units for the rung, but no change can select one | Give a unit `follows` |
@@ -47,7 +49,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2044, FG2045 | the starting folder is outside all boundaries or the selection is elsewhere | Verify the checkout and selected names before accepting the result |
 | FG2046 | tracked source lies outside every boundary | Add missing paths to the right boundary |
 | FG2048 | a test opened an ignored file that no input names, and its content is now part of the pass | Name it in `include` if tests read it, or its folder in `[cache] exclude` if it is a cache. See `04_reuse.md` § What counts as a change |
-| FG2049, FG2050 | tracked files match default ignores or an include restores one | Verify generated files and real inputs under `02_config.md` § Warning switches |
+| FG2049, FG2050 | tracked docs match default ignores or an include restores a default-ignored file | Check the docs tests read and the real inputs under `02_config.md` § Warning switches |
 | FG2051 | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 | FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
 | FG2056 | `fastgate check --reads` could not watch every folder | The list may miss files read there. The cause names the first folder or the bound it hit |

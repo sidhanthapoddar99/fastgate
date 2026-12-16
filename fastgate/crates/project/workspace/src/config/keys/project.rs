@@ -4,6 +4,7 @@
 
 use crate::config::de::Sourced;
 use crate::config::keys::beta::BetaSection;
+use crate::config::keys::boundaries::BoundariesSection;
 use crate::config::keys::reuse::Reuse;
 use crate::config::keys::share_builds::ShareBuilds;
 use crate::config::keys::skip::SkipDef;
@@ -65,6 +66,9 @@ pub struct ProjectFile {
     /// variables tests get.
     #[serde(default)]
     pub cache: CacheSection,
+    /// How much space this project's stored passes may use.
+    #[serde(default)]
+    pub retention: ProjectRetention,
     /// Where each run writes its log, `run.log`, and its report, `report.json`.
     #[serde(default)]
     pub log: LogSection,
@@ -97,6 +101,9 @@ pub struct ProjectFile {
     /// Project-relative globs that override the built-in and configured ignore lists.
     #[serde(default)]
     pub include: Vec<Sourced<String>>,
+    /// Settings every boundary inherits, such as `docs`. It names no paths.
+    #[serde(default)]
+    pub boundaries: BoundariesSection,
     /// Named sets of project paths, defaults and dependencies.
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}, "minProperties" = 1)))]
     pub boundary: BTreeMap<String, Sourced<BoundaryDef>>,
@@ -185,6 +192,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "typecheck",
     "selection",
     "cache",
+    "retention",
     "log",
     "beta",
     "external",
@@ -195,6 +203,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "go",
     "ignore",
     "include",
+    "boundaries",
     "boundary",
     "warnings",
     "rule",
@@ -204,6 +213,24 @@ pub const PROJECT_KEYS: &[&str] = &[
     "step",
     "skip",
 ];
+
+/// The part of the home's retention policy a project may override.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ProjectRetention {
+    /// Bytes of stored passes to keep across this project's worktrees at prune time.
+    /// Defaults to the machine setting (512 MiB unless changed). Zero removes every pass.
+    pub max_pass_bytes: u64,
+}
+
+impl Default for ProjectRetention {
+    fn default() -> Self {
+        Self {
+            max_pass_bytes: super::global::RetentionSection::default().max_pass_bytes,
+        }
+    }
+}
 
 /// `[cache]`: settings for reuse, input walks and the inherited run environment.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

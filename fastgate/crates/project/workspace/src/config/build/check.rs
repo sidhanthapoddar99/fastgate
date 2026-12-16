@@ -8,6 +8,7 @@ use super::duration;
 use super::values::{command_fault, file_command_fault, file_matcher};
 use crate::config::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::config::keys::beta::BetaSection;
+use crate::config::keys::boundaries::BoundariesSection;
 use crate::config::keys::global::{
     GLOBAL_KEYS, GlobalCacheSection, GlobalGeneralSection, GlobalRustCheckSection,
     GlobalRustSection, RamSection, Reserve, RetentionSection,
@@ -48,6 +49,9 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 check_fields::<CacheSection>(node, name, &sink);
                 session_environment(node, &mut faults);
             }
+            "retention" => {
+                check_fields::<crate::config::keys::project::ProjectRetention>(node, name, &sink)
+            }
             "log" => check_fields::<crate::config::keys::project::LogSection>(node, name, &sink),
             "beta" => check_fields::<BetaSection>(node, name, &sink),
             "external" => each_entry::<ExternalDef>(node, name, &sink),
@@ -64,6 +68,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "ignore" | "include" => {
                 let _ = read::<Vec<String>>(node, name, &sink);
             }
+            "boundaries" => boundaries_section(node, &sink, &mut faults),
             "boundary" => {
                 each_entry::<BoundaryDef>(node, name, &sink);
                 target_values(node, name, &mut faults);
@@ -84,6 +89,22 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
     let mut all = sink.into_diagnostics();
     all.append(&mut faults);
     all
+}
+
+/// `[boundaries]` holds the settings every boundary inherits. A `paths` there would claim files
+/// for no boundary, so it is refused with where paths go, not as an unknown key.
+fn boundaries_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    const KEY: &str = "boundaries";
+    if let Some(entry) = node.table().and_then(|table| table.entries.get("paths")) {
+        let why = format!(
+            "`[boundaries]` holds the settings every boundary inherits and takes no `paths`; \
+             put the paths in a `[boundary.<name>]` (see {})",
+            codes::SKILL_PAGE
+        );
+        let diag = Diagnostic::error(&codes::config::BOUNDARY_BAD, why);
+        faults.push(entry.key_source.place(diag, &join_key(KEY, "paths")));
+    }
+    check_fields_except::<BoundariesSection>(node, KEY, &["paths"], sink);
 }
 
 fn session_environment(node: &Node, faults: &mut Vec<Diagnostic>) {

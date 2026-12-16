@@ -3,7 +3,9 @@
 
 use crate::frame::spec::Failure;
 use fastgate_diag::{Code, Diagnostic, codes::config as code};
-use fastgate_workspace::boundary::{Filter, Owners, default_ignored, is_code};
+use fastgate_workspace::boundary::{
+    Filter, Owners, Tracking, default_ignored, default_ignored_as, is_code,
+};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Repo, in_a_checkout};
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,7 +134,7 @@ fn inventory(
     );
     let mut filters = BTreeMap::new();
     for path in tracked {
-        if default_ignored(path) {
+        if default_ignored_as(path, Tracking::Tracked) {
             if flags.tracked_ignored {
                 ignored.add(path);
             }
@@ -166,14 +168,14 @@ fn inventory(
     Ok(notes)
 }
 
-/// An exact include names its input before Git sees it. The sorted index already supplied
+/// An exact include names its input before Git sees it, so the whole built-in list applies to it. The sorted index already supplied
 /// every tracked example above. Globs need actual matching names, so leave them to that pass.
 fn literal_includes(loaded: &Loaded, tracked: &[String], owners: &Owners, forced: &mut Examples) {
     let project = &loaded.project;
     for (name, lane) in &project.boundary {
         for pattern in project.include.iter().chain(&lane.value.include) {
             let path = &pattern.value;
-            if !path.contains(['*', '?', '[', '{', '\\'])
+            if !path.contains(['*', '?', '[', '{', '\\', '!'])
                 && default_ignored(path)
                 && tracked.binary_search(path).is_err()
                 && owners.owners(path).contains(name)

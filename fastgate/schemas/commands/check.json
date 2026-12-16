@@ -184,14 +184,24 @@
                       "type": "string"
                     }
                   },
+                  "file": {
+                    "type": "string",
+                    "description": "The file to add the line to, from the project's folder: the config file that holds the table, or the boundary's settings file when its include lives there."
+                  },
+                  "section": {
+                    "type": "string",
+                    "description": "The section header the line goes under, without brackets: the table, or `include` in a settings file."
+                  },
                   "line": {
                     "type": "string",
-                    "description": "The line to commit under the table."
+                    "description": "The text to add under the section: a TOML key, or one pattern per line in a settings file."
                   }
                 },
                 "required": [
                   "table",
                   "key",
+                  "file",
+                  "section",
                   "paths",
                   "line"
                 ],

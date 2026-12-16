@@ -14,10 +14,12 @@ pub(in crate::config) mod migrate;
 pub(in crate::config) mod path;
 pub mod process;
 pub(in crate::config) mod roles;
+pub mod settings_file;
 
 pub use discover::find;
 pub use folder::{LOCAL_FOLDER, PROJECT_FOLDER, is_home as folder_is_home};
 pub use include::IncludeGlobs;
+pub(in crate::config) use layers::config_text;
 use layers::{Found, MachineRole, global_layer, project_layers};
 pub use machine::MachineFolder;
 
@@ -27,7 +29,7 @@ use crate::config::build::read::read_project;
 use crate::config::build::resolve::{Config, resolve};
 use crate::config::build::settings::TargetSettingsReport;
 use crate::config::de::{Sink, Sourced};
-use crate::config::keys::global::{GLOBAL_FILE, GlobalFile, SHARED_SECTIONS};
+use crate::config::keys::global::{GLOBAL_FILE, GlobalFile, PASS_LIMIT, SHARED_SECTIONS};
 use crate::config::keys::options::{FlagValue, env_layer, flag_layer};
 use crate::config::keys::project::ProjectFile;
 use crate::config::tree::Node;
@@ -162,6 +164,18 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// Only remember an override. An inherited limit follows the machine at prune time.
+    pub fn pass_limit_override(&self) -> Option<u64> {
+        self.layers
+            .iter()
+            .rev()
+            .any(|layer| {
+                !matches!(layer.kind, LayerKind::Global | LayerKind::Reserve)
+                    && layer.tree.at(&PASS_LIMIT).is_some()
+            })
+            .then_some(self.project.retention.max_pass_bytes)
+    }
+
     /// The original contents of a configuration file, before merging and overrides.
     pub fn loaded_bytes(&self, path: &Path) -> Option<&[u8]> {
         self.contents.get(path)?.as_deref().map(str::as_bytes)
@@ -437,6 +451,11 @@ fn gather(
         user_home,
         found,
     ));
+    // The boundaries' settings files belong to the project's folder, which fastgate's own home
+    // never is.
+    if !globs.is_empty() {
+        settings_file::apply(root, &mut layers, found);
+    }
     let includes = layers
         .iter()
         .filter(|layer| layer.kind == LayerKind::Include)
@@ -636,6 +655,9 @@ pub(in crate::config) fn shared(global: &Node) -> Node {
         let kept = src.entries.iter().filter(shared);
         dst.entries
             .extend(kept.map(|(k, e)| (k.clone(), e.clone())));
+    }
+    if let Some(entry) = global.entry(&PASS_LIMIT) {
+        out.put(&PASS_LIMIT, entry.clone());
     }
     out
 }

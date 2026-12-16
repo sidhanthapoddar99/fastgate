@@ -13,6 +13,9 @@
 # Set each `version` to what `cargo clippy --version` and `rustfmt --version` print for the
 # release in rust-toolchain.toml.
 
+[boundaries]                 # Settings every boundary inherits.
+docs = "exclude"            # Markdown, docs/ and README are no test input.
+
 [boundary.toolchain]
 paths = ["rust-toolchain.toml", "fastgate.toml", ".fastgate/**"]
 

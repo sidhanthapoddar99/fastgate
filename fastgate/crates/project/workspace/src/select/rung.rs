@@ -100,6 +100,39 @@ pub fn for_rung_with_inputs_and_configs(
     Ok(with_picks(model, plan, picked))
 }
 
+/// `plan` with each of `unseen`, a target and the reason that its pass counts a file Git cannot
+/// show changed. A target of another rung, an opt-in one or one the model does not know is left
+/// out, as Git's own changes would leave it.
+pub fn with_unseen(
+    compiled: &Compiled,
+    mut plan: Plan,
+    rung: Rung,
+    unseen: Vec<(String, Reason)>,
+) -> Plan {
+    let model = compiled.model();
+    let takes = |name: &String| {
+        let target = model.targets.get(name);
+        target.is_some_and(|t| t.rung == rung && t.selection != SelectionKind::OptIn)
+    };
+    let mut unseen = unseen
+        .into_iter()
+        .filter(|(name, _)| takes(name))
+        .peekable();
+    if unseen.peek().is_none() {
+        return plan;
+    }
+    let mut picked: BTreeMap<_, _> = plan
+        .run
+        .drain(..)
+        .chain(plan.covered.drain(..).map(|c| c.target))
+        .map(|target| (target.name, target.reasons))
+        .collect();
+    for (name, reason) in unseen {
+        picked.entry(name).or_insert_with(Vec::new).push(reason);
+    }
+    with_picks(model, plan, picked)
+}
+
 fn with_picks(
     model: &crate::select::Model,
     plan: Plan,

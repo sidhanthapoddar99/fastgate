@@ -3,11 +3,9 @@
 use super::{Rung, rows, rungs};
 use crate::runview::failures::Failure;
 use fastgate_analytics::commands::{Cause, Failed};
+use fastgate_analytics::outcome::{FAILED, NOT_RUN};
 use serde::Deserialize;
 use serde_json::Value;
-
-const NOT_RUN: &str = "not_run";
-const FAILED: &str = "failed";
 
 /// Each failing case, then each target and step that failed without one, such as a build that did
 /// not compile. A command that could not work at all gives one entry of its own.

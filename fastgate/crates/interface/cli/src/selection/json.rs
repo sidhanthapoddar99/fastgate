@@ -3,7 +3,7 @@
 use super::Times;
 use fastgate_workspace::select::{
     Compiled, Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Rung,
-    SelectionKind, Tier, Why,
+    SelectionKind, Tier, Unseen, Why,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -51,6 +51,16 @@ pub(crate) fn rule(r: &RuleRef) -> Value {
     json!({ "index": r.index, "glob": r.pattern.glob, "file": r.pattern.source.file, "line": r.pattern.source.line })
 }
 
+/// The kind of a reason that a file Git never lists gave.
+const fn unseen(by: Unseen) -> &'static str {
+    match by {
+        Unseen::Declared => "ignored-declared",
+        Unseen::Moved => "ignored-moved",
+        Unseen::Linked => "ignored-linked",
+        Unseen::Reach => "ignored-reach",
+    }
+}
+
 pub(crate) fn reason(r: &Reason) -> Value {
     let (kind, rule_ref, owner, via, read): (_, Option<&RuleRef>, Option<&str>, &[String], _) =
         match &r.why {
@@ -68,6 +78,7 @@ pub(crate) fn reason(r: &Reason) -> Value {
             }
             Why::ToolConfig => ("tool-config", None, None, &[], None),
             Why::UnverifiedInput => ("unverified-input", None, None, &[], None),
+            Why::Unseen { by } => (unseen(*by), None, None, &[], None),
             Why::TrackedLinkChanged => ("tracked-link-changed", None, None, &[], None),
             Why::HiddenIndexEntry => ("hidden-index-entry", None, None, &[], None),
             Why::CargoGraph { from, package } => (

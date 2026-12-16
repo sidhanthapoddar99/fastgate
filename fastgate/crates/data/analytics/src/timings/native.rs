@@ -11,7 +11,7 @@ pub fn native_p95(
     project: &str,
     unit: &str,
 ) -> fastgate_diag::Result<Option<Duration>> {
-    if reader.schema()?.written < NATIVE_TIMINGS_SCHEMA {
+    if reader.schema().written < NATIVE_TIMINGS_SCHEMA {
         return Ok(None);
     }
     let times = query(

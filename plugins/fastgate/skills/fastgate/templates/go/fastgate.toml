@@ -11,6 +11,9 @@
 # integration build tag are in `.fastgate/targets/integration.toml`, so they are opt-in.
 # fastgate has no Go lint unit. Run `go vet` or golangci-lint from the project's own gate script.
 
+[boundaries]                 # Settings every boundary inherits.
+docs = "exclude"            # Markdown, docs/ and README are no test input.
+
 [boundary.workspace]
 paths = ["go.work", "go.work.sum", ".mise.toml", "fastgate.toml", ".fastgate/**"]
 
