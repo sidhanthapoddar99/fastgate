@@ -211,7 +211,15 @@ impl Launcher {
     /// [`Self::variable`] with its value as the child processes get it, UTF-8 or not.
     pub fn variable_os(&self, name: &str) -> Option<std::ffi::OsString> {
         let own = self.configured_environment(name).map(Into::into);
-        own.or_else(|| std::env::var_os(name).filter(|_| !self.isolated_environment))
+        own.or_else(|| std::env::var_os(name).filter(|_| self.inherits(name)))
+    }
+
+    /// Whether the child processes get fastgate's own value of `name` where the launcher
+    /// configures none: never when it isolates them, and never for a name it removes.
+    fn inherits(&self, name: &str) -> bool {
+        let fold = |name: &str| fastgate_base::env::fold_name(name.to_owned());
+        let name = fold(name);
+        !self.isolated_environment && !self.removed_env.iter().any(|removed| fold(removed) == name)
     }
 
     /// The environment a tool sees before a command wrapper can change it.
@@ -228,15 +236,9 @@ impl Launcher {
         };
         if !self.isolated_environment {
             for (name, value) in std::env::vars_os() {
-                if let Ok(name) = name.into_string() {
-                    let folded = fastgate_base::env::fold_name(name.clone());
-                    if self
-                        .removed_env
-                        .iter()
-                        .any(|removed| fastgate_base::env::fold_name((*removed).into()) == folded)
-                    {
-                        continue;
-                    }
+                if let Ok(name) = name.into_string()
+                    && self.inherits(&name)
+                {
                     insert(name, value);
                 }
             }
@@ -283,4 +285,31 @@ fn retires_case_trees(kill: Reach, retirement: Proof) -> bool {
 /// Called only after every file launcher has joined and reaped its own child.
 pub fn finish_case_group() -> (Retire, Option<String>) {
     fastgate_exec::process::native_case::finish_group(GRACE)
+}
+
+/// A lookup answers what the child processes get: the configured value, else fastgate's own, but
+/// not when the launcher isolates them from it or removes that name from what they inherit.
+#[cfg(test)]
+#[test]
+fn a_lookup_reads_fastgates_own_variable_only_where_a_child_inherits_it() {
+    let own = std::env::var_os("PATH").expect("the test process has a PATH");
+    let dir = tempfile::tempdir().expect("a folder");
+    let env = BTreeMap::from([("FG_CONFIGURED".to_owned(), "set".to_owned())]);
+    let launcher = |isolated, removed: &[&'static str]| {
+        let log = dir.path().join(format!("{isolated}-{}.log", removed.len()));
+        let file = std::fs::File::create(&log).expect("a log");
+        Launcher::with_log(dir.path(), &[], &env, log, TextLog::new(file), None)
+            .with_removed_env(removed.to_vec())
+            .with_isolated_environment(isolated)
+    };
+    for (launcher, inherited) in [
+        (launcher(false, &[]), Some(own)),
+        (launcher(true, &[]), None),
+        (launcher(false, &["PATH"]), None),
+    ] {
+        assert_eq!(launcher.variable_os("PATH"), inherited);
+        assert_eq!(launcher.variable("FG_CONFIGURED").as_deref(), Some("set"));
+        let tool = launcher.tool_environment(|_| true);
+        assert_eq!(tool.get(std::ffi::OsStr::new("PATH")).cloned(), inherited);
+    }
 }
