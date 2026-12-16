@@ -82,7 +82,7 @@ pub fn inputs(
     settings(&cwd, env, &mut found)?;
     let table = root.join(fastgate_reuse::table::FILE).is_file();
     let asked = (table, test.runs_doctests());
-    let listed = graphed(ask, (&cwd, &manifest), (&metadata, asked), &mut found);
+    let listed = graphed(ask, (root, &cwd, &manifest), (&metadata, asked), &mut found);
     let mut facts = vec![("cargo".to_owned(), cargo?), ("rustc".to_owned(), rustc?)];
     facts.push((
         "build targets".to_owned(),
@@ -109,23 +109,29 @@ pub fn inputs(
 /// dependency graph. Failure still leaves the local packages available.
 fn graphed(
     ask: &Ask<'_>,
-    (cwd, manifest): (&Path, &Path),
+    (root, cwd, manifest): (&Path, &Path, &Path),
     (metadata, (table, runs_doctests)): (&Metadata, (bool, bool)),
     found: &mut Found,
 ) -> listed::Listed {
     let listed_here = local_packages(metadata, &found.folders);
-    let unlisted = |folder: &&PathBuf| !listed_here.iter().any(|(_, at)| at == *folder);
-    let outside: Vec<&PathBuf> = match runs_doctests {
-        true => found.folders.iter().filter(unlisted).collect(),
-        false => Vec::new(),
-    };
-    let graph = (table || !outside.is_empty()).then(|| listed::graph(ask, cwd, manifest));
+    let unlisted = |folder: &PathBuf| !listed_here.iter().any(|(_, at)| at == folder);
+    let missing = runs_doctests && found.folders.iter().any(unlisted);
+    // The cache cannot key a package folder outside the checkout. Asking
+    // Cargo for its full graph there buys neither a pass nor a better key.
+    // A sibling of a nested project can still belong to the same checkout.
+    let graph = (table || missing).then(|| {
+        if keyable_folders(root, &found.folders) {
+            listed::graph(ask, cwd, manifest)
+        } else {
+            Err("a package folder lies outside the checkout".to_owned())
+        }
+    });
     let listed = match &graph {
         Some(graph) if table => listed::listed(graph, &found.folders, runs_doctests),
         _ => listed::Listed::default(),
     };
     if runs_doctests {
-        let graph = graph.as_ref().filter(|_| !outside.is_empty());
+        let graph = graph.as_ref().filter(|_| missing);
         let local = graph
             .and_then(|g| g.as_ref().ok())
             .map(|p| local_packages(p, &found.folders))
@@ -144,6 +150,14 @@ fn graphed(
         });
     }
     listed
+}
+
+fn keyable_folders(root: &Path, folders: &BTreeSet<PathBuf>) -> bool {
+    let inside = |top: &Path| folders.iter().all(|folder| folder.starts_with(top));
+    inside(root)
+        || fastgate_workspace::git::checkout_root(root)
+            .as_deref()
+            .is_some_and(inside)
 }
 
 /// Each package of `metadata` whose folder is in `folders`, with that folder.

@@ -358,7 +358,8 @@ fn doctests_ask_for_the_full_graph_only_for_a_package_outside_the_workspace() {
         &format!("{LOCK}\n[[package]]\nname = 'leaf'\nversion = '0.1.0'\n"),
     );
     assert_eq!(full(&[("leaf", "vendor/leaf")]), 1);
-    // An optional graph that omits a package still leaves the local inputs and a warning.
+    // A package outside the checkout cannot contribute a reusable input folder.
+    // Keep the diagnostic without issuing a second full Cargo query.
     let far = tempfile::tempdir().unwrap();
     fs::write(far.path().join("Cargo.toml"), "[package]\nname = 'far'\n").unwrap();
     workspace.write(
@@ -368,9 +369,10 @@ fn doctests_ask_for_the_full_graph_only_for_a_package_outside_the_workspace() {
     let far = far.path().display().to_string();
     let (inputs, asked) = workspace.inputs(&["a"], &[("far", &far)], &[]).unwrap();
     assert!(
-        asked
+        !asked
             .iter()
-            .any(|q| q.args.iter().any(|arg| arg == "--all-features"))
+            .any(|q| q.args.iter().any(|arg| arg == "--all-features")),
+        "{asked:?}"
     );
     let notice = inputs.warning.expect("unlisted doctest package");
     assert!(
@@ -378,6 +380,18 @@ fn doctests_ask_for_the_full_graph_only_for_a_package_outside_the_workspace() {
         "{notice}"
     );
     assert!(inputs.files.iter().any(|file| file.ends_with("Cargo.lock")));
+}
+
+#[test]
+fn a_nested_project_can_still_key_a_sibling_package_in_its_checkout() {
+    let workspace = Workspace::new();
+    let top = workspace.root();
+    fs::create_dir(top.join(".git")).unwrap();
+    let nested = top.join("a");
+    let folders = BTreeSet::from([nested.clone(), top.join("shared")]);
+    assert!(keyable_folders(&nested, &folders));
+    fs::create_dir(nested.join(".git")).unwrap();
+    assert!(!keyable_folders(&nested, &folders));
 }
 
 #[test]

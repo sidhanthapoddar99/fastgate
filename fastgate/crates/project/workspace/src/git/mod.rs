@@ -20,7 +20,7 @@ mod worktree;
 use fastgate_base::fs::own_output;
 use fastgate_diag::codes;
 pub use inherited::Inherited;
-pub use place::{Place, left_behind};
+pub use place::{Place, left_behind, top as checkout_root};
 pub use run::command;
 use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;

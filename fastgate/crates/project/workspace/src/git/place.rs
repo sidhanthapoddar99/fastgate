@@ -40,7 +40,7 @@ impl fmt::Display for Place {
 }
 
 /// The nearest folder at `root` or above it that holds a `.git` file or folder.
-pub(super) fn top(root: &Path) -> Option<PathBuf> {
+pub fn top(root: &Path) -> Option<PathBuf> {
     let root = fastgate_base::path::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     root.ancestors()
         .find(|dir| dir.join(".git").exists())
