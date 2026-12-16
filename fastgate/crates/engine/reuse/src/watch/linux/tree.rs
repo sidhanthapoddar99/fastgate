@@ -5,8 +5,13 @@ use rustix::fs::inotify::{self, WatchFlags};
 use std::path::Path;
 
 impl Watch {
-    pub(super) fn add_tree(&mut self, root: &Path, name: &str) -> Result<(), String> {
-        let Some(branches) = branches(root, name)? else {
+    pub(super) fn add_tree(
+        &mut self,
+        root: &Path,
+        name: &str,
+        before: &mut dyn FnMut(&Path, u64),
+    ) -> Result<(), String> {
+        let Some(branches) = branches(root, name, before)? else {
             self.shallow.push(name.to_owned());
             return self.output(root, name, true);
         };
@@ -34,7 +39,11 @@ impl Watch {
     }
 }
 
-fn branches(root: &Path, name: &str) -> Result<Option<Vec<std::path::PathBuf>>, String> {
+fn branches(
+    root: &Path,
+    name: &str,
+    before: &mut dyn FnMut(&Path, u64),
+) -> Result<Option<Vec<std::path::PathBuf>>, String> {
     let mut pending = vec![root.to_owned()];
     let mut branches = Vec::new();
     let mut files = 0;
@@ -65,6 +74,7 @@ fn branches(root: &Path, name: &str) -> Result<Option<Vec<std::path::PathBuf>>, 
                 if !meta.is_file() {
                     return Err(format!("unwatchable entry in ignored folder `{name}`"));
                 }
+                before(&file, meta.len());
             }
         }
         branches.push(path);
@@ -74,5 +84,5 @@ fn branches(root: &Path, name: &str) -> Result<Option<Vec<std::path::PathBuf>>, 
 
 /// Whether this ignored path would receive a direct-child watch only.
 pub fn shallow(root: &Path) -> bool {
-    root.is_dir() && matches!(branches(root, ""), Ok(None))
+    root.is_dir() && matches!(branches(root, "", &mut |_, _| {}), Ok(None))
 }

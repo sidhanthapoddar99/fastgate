@@ -522,6 +522,7 @@ impl<'a> Run<'a> {
             pending: Pending {
                 watch: None,
                 observed: Vec::new(),
+                outputs: Default::default(),
                 attempt,
                 key,
                 grouped,
@@ -576,7 +577,7 @@ impl<'a> Run<'a> {
             note,
         } = looked;
         pending.sampled = sampled;
-        self.watch_omissions(&mut pending);
+        self.watch_omissions(&target, &mut pending);
         self.decisions
             .insert(target.clone(), (Some(pending.key.clone()), note));
         self.pending.insert(target, pending);

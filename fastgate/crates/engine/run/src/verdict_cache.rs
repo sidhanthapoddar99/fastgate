@@ -179,6 +179,7 @@ struct Pending {
     watch: Option<Result<fastgate_reuse::watch::Watch, String>>,
     /// Stable ignored reads checked beside the compiler's own extra inputs.
     observed: Vec<InputStamp>,
+    outputs: boundary::StartingOutputs,
     attempt: Attempt,
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
@@ -498,7 +499,7 @@ impl<'a> Run<'a> {
     fn publish(
         &mut self,
         target: &TargetReport,
-        pending: Pending,
+        mut pending: Pending,
         after: Snapshot,
     ) -> Result<&'static str, Unkeyable> {
         if proof::built_other_than_keyed(
@@ -513,10 +514,15 @@ impl<'a> Run<'a> {
         // A target that omitted work altogether is checked separately below.
         let pass = self.proved_pass(target);
         let mut outputs = fastgate_cache::declared::Outputs {
-            known: self.store.rewrites(&target.name),
+            known: pending
+                .outputs
+                .known
+                .take()
+                .unwrap_or_else(|| self.store.rewrites(&target.name)),
             ..Default::default()
         };
         let unchanged = pending.before.verify_unchanged(&after, Some(&mut outputs));
+        outputs.written.append(&mut pending.outputs.rewritten);
         if outputs.written != outputs.known {
             self.store.keep_rewrites(&target.name, &outputs.written);
         }

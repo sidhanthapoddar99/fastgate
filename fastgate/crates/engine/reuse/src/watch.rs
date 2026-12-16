@@ -9,6 +9,8 @@ pub struct Reads {
     pub paths: BTreeSet<PathBuf>,
     /// Files written and closed before their first read, without any later writes.
     pub generated: BTreeSet<PathBuf>,
+    /// The first read preceded a rewrite. The final bytes must match the start.
+    pub rewritten: BTreeSet<PathBuf>,
 }
 
 pub const AVAILABLE: bool = cfg!(target_os = "linux");
@@ -40,6 +42,7 @@ impl Watch {
         _root: &std::path::Path,
         _paths: &[String],
         _ignored: &[std::path::PathBuf],
+        _before: &mut dyn FnMut(&std::path::Path, u64),
     ) -> Result<Self, String> {
         Ok(Self)
     }
@@ -63,7 +66,7 @@ impl Watch {
     }
 
     pub fn start(root: &std::path::Path, paths: &[String]) -> Result<Self, String> {
-        Self::observe(root, paths, &[])
+        Self::observe(root, paths, &[], &mut |_, _| {})
     }
 
     pub fn finish(self) -> Result<(), String> {

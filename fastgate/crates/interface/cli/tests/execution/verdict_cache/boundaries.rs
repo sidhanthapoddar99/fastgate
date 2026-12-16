@@ -308,7 +308,7 @@ fn ignored_open_during_a_rewrite_cannot_stamp_the_later_bytes() {
     let file = sample.dir.path().join("fastgate.toml");
     let config = std::fs::read_to_string(file).unwrap().replace(
         r#"["cat", "web/input"]"#,
-        r#"["sh", "-c", "cat web/dist/input && echo later > web/dist/input"]"#,
+        r#"["sh", "-c", "cat web/dist/input && echo later >> web/dist/input"]"#,
     );
     sample.write("fastgate.toml", &config);
     sample.write(".gitignore", "/web/dist/\n");
@@ -416,4 +416,69 @@ fn ignored_output_written_before_the_first_read_is_stamped() {
     sample.write("web/types/vendor/test.d.ts", "changed outside the test");
     run(&sample, "fresh");
     run(&sample, "reused");
+}
+
+#[test]
+fn ignored_input_rewritten_with_the_same_bytes_keeps_its_observed_stamp() {
+    let sample = project("web/input");
+    let file = sample.dir.path().join("fastgate.toml");
+    let config = std::fs::read_to_string(file).unwrap().replace(
+        r#"["cat", "web/input"]"#,
+        r#"["sh", "-ec", "cat web/types/vendor/header && cat web/input > web/types/vendor/header && cat web/types/vendor/header"]"#,
+    );
+    sample.write("fastgate.toml", &config);
+    sample.write(".gitignore", "/web/types/\n");
+    sample.write("web/types/vendor/header", "first");
+    commit(
+        sample.dir.path(),
+        "generate identical declarations after checking them",
+    );
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    sample.write("web/types/vendor/header", "other");
+    let changed = run(&sample, "fresh");
+    assert!(
+        changed["targets"][0]["cache"]["why"]
+            .as_str()
+            .unwrap()
+            .contains("changed during"),
+        "{changed}"
+    );
+}
+
+#[test]
+fn an_oversized_ignored_rewrite_earns_only_a_path_hint_on_its_first_run() {
+    let sample = project("web/input");
+    let file = sample.dir.path().join("fastgate.toml");
+    let config = std::fs::read_to_string(file).unwrap().replace(
+        r#"["cat", "web/input"]"#,
+        r#"["sh", "-ec", "head -c1 web/dist/data >/dev/null && printf x | dd of=web/dist/data conv=notrunc status=none"]"#,
+    );
+    sample.write("fastgate.toml", &config);
+    sample.write(".gitignore", "/web/dist/\n");
+    sample.write("web/dist/data", "x");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(sample.dir.path().join("web/dist/data"))
+        .unwrap()
+        .set_len((8 << 20) + 1)
+        .unwrap();
+    commit(sample.dir.path(), "large ignored output");
+    let report = run(&sample, "fresh");
+    assert!(
+        report["targets"][0]["cache"]["why"]
+            .as_str()
+            .unwrap()
+            .contains("no starting digest"),
+        "{report}"
+    );
+    run(&sample, "fresh");
+    let hit = run(&sample, "reused");
+    assert!(
+        !hit["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "cache_input_watch")
+    );
 }

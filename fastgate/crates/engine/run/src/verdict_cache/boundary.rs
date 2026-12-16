@@ -2,6 +2,8 @@
 //! the declared inputs or change which targets an edit selects.
 
 mod observed;
+mod starting;
+pub(super) use starting::StartingOutputs;
 
 use super::{Pending, Run, snapshot::Snapshot};
 use crate::session::TargetReport;
@@ -121,7 +123,7 @@ impl Run<'_> {
         self.pending.get(target)?.watch.as_ref()?.as_ref().ok()
     }
 
-    pub(super) fn watch_omissions(&self, pending: &mut Pending) {
+    pub(super) fn watch_omissions(&self, target: &str, pending: &mut Pending) {
         let mut names = pending.before.omitted.clone();
         if !self.peers.is_empty() {
             let prefix = &self.place.repo.prefix;
@@ -137,15 +139,24 @@ impl Run<'_> {
                         .any(|(name, _)| self.peers.contains_key(name))
             });
         }
-        if !names.is_empty() {
-            pending.watch = Some(fastgate_reuse::watch::Watch::observe(
-                pending.before.files.root(),
-                &names,
+        if !names.is_empty() && fastgate_reuse::watch::AVAILABLE {
+            let _watch = fastgate_base::trace::target_span("cache_input_watch", target);
+            let root = pending.before.files.root();
+            let ignored = pending
+                .before
+                .inputs
+                .whole()
+                .map_or(&[][..], |whole| whole.uncovered());
+            if !ignored.is_empty() {
                 pending
-                    .before
-                    .inputs
-                    .whole()
-                    .map_or(&[], |whole| whole.uncovered()),
+                    .outputs
+                    .prior(root, ignored, self.store.rewrites(target));
+            }
+            pending.watch = Some(fastgate_reuse::watch::Watch::observe(
+                root,
+                &names,
+                ignored,
+                &mut |path, size| pending.outputs.sample(root, path, size),
             ));
         }
     }
@@ -242,7 +253,16 @@ impl Run<'_> {
             opened.paths.retain(|path| !covered.contains(path));
             self.stamp_ignored(target, pending, opened, ended)
         });
+        pending.outputs.files.clear();
         let why = result.err()?;
+        if !pending.outputs.rewritten.is_empty() {
+            let mut hints = pending.outputs.known.take().unwrap_or_default();
+            let previous = hints.len();
+            hints.append(&mut pending.outputs.rewritten);
+            if hints.len() != previous {
+                self.store.keep_rewrites(&target.name, &hints);
+            }
+        }
         let dropped = self.store.forget_verdicts(&target.name);
         let why = match dropped {
             Ok(()) => format!("{why}. No pass kept for `{}`", target.name),

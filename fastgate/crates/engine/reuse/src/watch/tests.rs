@@ -278,7 +278,7 @@ fn only_peer_opens_during_a_build_are_exempt() {
 }
 
 #[test]
-fn output_order_survives_a_checkpoint_but_rejects_a_second_write() {
+fn output_order_survives_a_checkpoint_and_records_a_second_write() {
     let dir = fixture();
     let root = dir.path();
     let path = root.join(GUIDE);
@@ -289,7 +289,9 @@ fn output_order_survives_a_checkpoint_but_rejects_a_second_write() {
         fs::read(&path).unwrap();
         if rewrite {
             fs::write(&path, "again").unwrap();
-            assert!(watch.reads().unwrap_err().contains(GUIDE));
+            let reads = watch.reads().unwrap();
+            assert!(reads.rewritten.contains(&path));
+            assert!(!reads.generated.contains(&path));
         } else {
             let reads = watch.reads().unwrap();
             assert!(reads.generated.contains(&path));
