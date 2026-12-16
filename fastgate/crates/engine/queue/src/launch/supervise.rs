@@ -256,7 +256,7 @@ impl Supervisor<'_> {
                 return Ok(Some(StopReason::OverLimit));
             }
         }
-        if self.check_write_cap()? {
+        if self.check_write_cap(false)? {
             return Ok(Some(StopReason::OverLimit));
         }
         if self.asked.load(Ordering::Relaxed)
@@ -270,11 +270,14 @@ impl Supervisor<'_> {
         Ok(None)
     }
 
-    fn check_write_cap(&mut self) -> Result<bool, String> {
+    fn check_write_cap(&mut self, final_read: bool) -> Result<bool, String> {
         let Some(meter) = &self.resources.write_cap else {
             return Ok(false);
         };
-        if let Some(why) = meter.exceeded(self.resources.units.as_ref().map(|[slice, _]| slice))? {
+        if let Some(why) = meter.exceeded(
+            self.resources.units.as_ref().map(|[slice, _]| slice),
+            (!final_read).then_some(self.child),
+        )? {
             self.resources.write_cap = None;
             self.note(&format!("retired {why}"));
             return Ok(true);
@@ -297,7 +300,7 @@ impl Supervisor<'_> {
         let Some(tree) = self.tree() else {
             return Ok(0);
         };
-        crate::machine::units::signal::others(tree, self.child.id())
+        crate::machine::units::signal::others(tree)
     }
 
     /// Signals the verified tree. Signal failures take precedence over later exit status.
@@ -324,7 +327,7 @@ impl Supervisor<'_> {
                 return 3;
             }
         };
-        if natural_end && let Err(why) = self.check_write_cap() {
+        if natural_end && let Err(why) = self.check_write_cap(true) {
             self.trouble(&why);
         }
         if let Some(temp) = self.resources.temp.take() {

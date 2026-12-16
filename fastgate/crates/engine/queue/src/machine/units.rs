@@ -23,13 +23,11 @@ pub(crate) mod signal {
     }
 
     /// How many live processes of the tree are left besides the launcher and its exited payload.
-    pub(crate) fn others(tree: Tree<'_>, payload: u32) -> Result<usize, String> {
+    pub(crate) fn others(tree: Tree<'_>) -> Result<usize, String> {
+        // Only live members are listed. A reaped payload's number
+        // could now name a different member that must still count.
         let me = std::process::id();
-        Ok(tree
-            .members()?
-            .into_iter()
-            .filter(|p| *p != me && *p != payload)
-            .count())
+        Ok(tree.members()?.into_iter().filter(|p| *p != me).count())
     }
 
     /// Signals every process of the tree.

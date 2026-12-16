@@ -1,5 +1,6 @@
 //! Runtime write accounting for a single owned launcher.
 
+use crate::machine::handoff::Payload;
 use crate::machine::units::group::tree;
 use crate::scope::HeldUnit;
 
@@ -21,7 +22,7 @@ impl Meter {
         let (mode, before) = if let Some(before) = slice.and_then(HeldUnit::write_bytes) {
             (Source::Cgroup, before)
         } else {
-            (Source::ProcessTree, process_writes("baseline")?)
+            (Source::ProcessTree, process_writes("baseline", false)?)
         };
         Ok(Self {
             limit,
@@ -37,12 +38,20 @@ impl Meter {
         }
     }
 
-    pub(super) fn exceeded(&self, slice: Option<&HeldUnit>) -> Result<Option<String>, String> {
+    /// The last check has no payload. The supervisor has waited for it.
+    pub(super) fn exceeded(
+        &self,
+        slice: Option<&HeldUnit>,
+        payload: Option<&mut Payload>,
+    ) -> Result<Option<String>, String> {
         let after = match self.mode {
             Source::Cgroup => slice
                 .and_then(HeldUnit::write_bytes)
                 .ok_or_else(|| unavailable("the owned cgroup counter could not be read"))?,
-            Source::ProcessTree => process_writes("poll")?,
+            Source::ProcessTree => match payload {
+                Some(child) => sample_payload(child, || process_writes("poll", false))?,
+                None => process_writes("final", true)?,
+            },
         };
         // Reaping during a proc sample can temporarily lower the sum, so it may still be
         // below baseline on a partial pass. The pinned cgroup counter must remain monotonic.
@@ -57,13 +66,55 @@ impl Meter {
     }
 }
 
-fn process_writes(stage: &str) -> Result<u64, String> {
-    fastgate_base::bounded_io::with_deadline(|| {
-        tree::sample_writes().map_err(std::io::Error::other)
+fn process_writes(stage: &str, final_read: bool) -> Result<u64, String> {
+    fastgate_base::bounded_io::with_deadline(move || {
+        tree::sample_writes(final_read).map_err(std::io::Error::other)
     })
     .map_err(|why| unavailable(format_args!("{stage}: {why}")))
 }
 
 fn unavailable(why: impl std::fmt::Display) -> String {
     format!("write cap cannot be measured: {why}")
+}
+
+/// A pidfd reports exit without reaping. Transfer an exited worker's
+/// writes into the launcher before sampling. Child caches the original
+/// status for the supervisor's final wait and never blocks on a live run.
+fn sample_payload<T>(
+    child: &mut Payload,
+    sample: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    child
+        .try_wait()
+        .map_err(|why| unavailable(format_args!("wait before sampling: {why}")))?;
+    sample()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+
+    #[test]
+    fn the_worker_is_reaped_before_sampling_and_its_original_status_is_kept() {
+        let mut child =
+            fastgate_base::launch::spawn(std::process::Command::new("sh").args(["-c", "exit 23"]))
+                .unwrap();
+        let pid = Pid::from_child(&child);
+        waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+        )
+        .unwrap()
+        .unwrap();
+        let reaped_at_read = sample_payload(&mut child, || {
+            Ok(fastgate_base::reaper::retired(WaitId::Pid(pid)))
+        })
+        .unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(23));
+        assert!(
+            reaped_at_read,
+            "the launcher still had an unreaped child at the write sample"
+        );
+    }
 }

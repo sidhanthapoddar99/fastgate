@@ -357,7 +357,7 @@ pub(crate) mod group {
     }
 
     pub(crate) mod tree {
-        pub(crate) fn sample_writes() -> Result<u64, String> {
+        pub(crate) fn sample_writes(_final_read: bool) -> Result<u64, String> {
             Err(super::super::ABSENT.to_owned())
         }
     }
@@ -414,8 +414,7 @@ pub(crate) mod signal {
 
     /// How many of the tree's processes are left besides the launcher and its exited payload. A
     /// unit counts its members itself and never holds the launcher.
-    pub(crate) fn others(tree: Tree<'_>, payload: u32) -> Result<usize, String> {
-        let _ = payload;
+    pub(crate) fn others(tree: Tree<'_>) -> Result<usize, String> {
         match tree {
             Tree::Slice(dir) => Err(format!("{}: {}", dir.display(), super::ABSENT)),
             Tree::Unit(unit) => crate::machine::handoff::members(unit),

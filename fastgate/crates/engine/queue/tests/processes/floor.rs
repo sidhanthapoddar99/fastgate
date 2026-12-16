@@ -151,6 +151,49 @@ fn a_sampled_write_cap_stops_the_owned_live_tree() {
     assert_eq!(finished.write_cap, Some("sampled"));
 }
 
+/// A writer that exits before the first poll still owes its writes.
+/// The launcher has to count them even after the process is gone.
+#[test]
+fn a_sampled_write_cap_counts_a_writer_that_exits_immediately() {
+    use fastgate_queue::launch::{Interrupt, Role, StartWait};
+    let _one = serial();
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("disk fixture");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("short-writer", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let payload = [
+        "dd".into(),
+        "if=/dev/zero".into(),
+        format!("of={}", dir.path().join("writes").display()).into(),
+        "bs=1048576".into(),
+        "count=4".into(),
+        "conv=fsync".into(),
+        "status=none".into(),
+    ];
+    let interrupt = Interrupt::catch().expect("interrupt");
+    let finished = lease
+        .run_to_end(
+            &payload,
+            StartWait::No,
+            (Role::WriteCapped(1 << 20), &interrupt),
+            |_| {},
+            |_| |_: &Path| {},
+        )
+        .expect("settled")
+        .expect("started");
+    assert!(
+        matches!(finished.ended, Ended::Retired(ref why) if why.starts_with("write cap exceeded")),
+        "{finished:?}"
+    );
+    assert_eq!(finished.write_cap, Some("sampled"));
+}
+
 pub(super) const OOM_CAP: u64 = 256 << 20;
 const OOM_RUN: &str = "oom-launcher";
 

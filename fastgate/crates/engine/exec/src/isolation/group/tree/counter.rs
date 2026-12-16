@@ -46,8 +46,15 @@ fn read(pid: u32, expected: &Task) -> Result<Option<u64>, Fault> {
     let still_owned = || -> Result<bool, Fault> {
         let rows = file("stat", "open stat", "read stat")?;
         let stat = Task::parse(&rows).ok_or_else(|| ("parse stat", malformed()))?;
-        // wait() can transfer a dead child's charge to the parent before proc unlinks it.
-        Ok(!stat.dead && (stat.started, stat.parent) == (expected.started, expected.parent))
+        if stat.dead || (stat.started, stat.parent) != (expected.started, expected.parent) {
+            return Ok(false);
+        }
+        if stat.zombie && stat.runs() {
+            confirm_group_exit(pid)?;
+        }
+        // A zombie's io can belong to root. Its charge passes to its
+        // parent at wait, and the final sample requires all charges back.
+        Ok(!stat.zombie)
     };
     if !still_owned()? {
         return Ok(None);
@@ -58,6 +65,24 @@ fn read(pid: u32, expected: &Task) -> Result<Option<u64>, Fault> {
         .and_then(crate::process::writes::proc_bytes)
         .ok_or_else(|| ("parse io", malformed()))?;
     Ok(still_owned()?.then_some(bytes))
+}
+
+/// The leader can become a zombie while the last threads are exiting.
+/// Give them one polling interval. A group still doing work must not
+/// disappear from the meter just because its leader exited.
+fn confirm_group_exit(pid: u32) -> Result<(), Fault> {
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+    let id =
+        Pid::from_raw(pid as i32).ok_or_else(|| ("pin leader", io::Error::other("invalid pid")))?;
+    let fd = pidfd_open(id, PidfdFlags::empty()).map_err(|e| ("pin leader", e.into()))?;
+    match fastgate_base::process::linux::exited_within(&fd, crate::capabilities::LAUNCHER_POLL) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err((
+            "verify exit",
+            io::Error::other("exited leader still has live threads"),
+        )),
+        Err(why) => Err(("verify exit", io::Error::other(why))),
+    }
 }
 
 fn describe(pid: u32, parent: u32, (stage, error): Fault) -> String {
@@ -97,5 +122,30 @@ mod tests {
                 "{why}"
             );
         }
+    }
+
+    #[test]
+    fn a_thread_group_still_running_cannot_be_omitted_from_the_charge() {
+        let (stage, why) = confirm_group_exit(std::process::id()).unwrap_err();
+        assert_eq!(stage, "verify exit");
+        assert!(why.to_string().contains("live threads"));
+    }
+
+    #[test]
+    fn a_zombie_is_never_sampled_even_when_its_io_is_readable() {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let mut child =
+            fastgate_base::launch::spawn(std::process::Command::new("sh").args(["-c", "exit 17"]))
+                .unwrap();
+        let id = WaitId::Pid(Pid::from_child(&child));
+        waitid(id, WaitIdOptions::EXITED | WaitIdOptions::NOWAIT)
+            .unwrap()
+            .unwrap();
+        let task =
+            Task::parse(&std::fs::read(format!("/proc/{}/stat", child.id())).unwrap()).unwrap();
+        let sample = sample(child.id(), &task);
+        assert_eq!(child.wait().unwrap().code(), Some(17));
+        assert!(task.zombie && !task.runs());
+        assert_eq!(sample, Ok(None));
     }
 }

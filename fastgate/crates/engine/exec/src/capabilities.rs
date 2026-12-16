@@ -247,7 +247,7 @@ pub struct Readings {
 }
 
 /// How often the launcher checks a running lease's write counter against its cap.
-const LAUNCHER_POLL: Duration = Duration::from_millis(100);
+pub(crate) const LAUNCHER_POLL: Duration = Duration::from_millis(100);
 /// How often the macOS backend samples its tree's footprints and members.
 pub(crate) const MACOS_SAMPLE_EVERY: Duration = Duration::from_millis(100);
 

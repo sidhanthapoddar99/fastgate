@@ -126,7 +126,12 @@ impl Scan {
 
 /// Sample the calling subreaper and its descendants, parents first. A parent's counter includes
 /// children it has reaped. A child that exits during a sample may first appear in the next one.
-pub fn sample_writes() -> Result<u64, String> {
+pub fn sample_writes(final_read: bool) -> Result<u64, String> {
+    // After the payload was reaped, drain adopted zombies too. Never
+    // accept a final total while any child's charge may still be pending.
+    if final_read && !no_children()? {
+        return Err("a child's final write charge is still pending".to_owned());
+    }
     let Scan { own, procs, errors } = scan();
     if let Some(why) = errors.into_iter().next() {
         return Err(why);
