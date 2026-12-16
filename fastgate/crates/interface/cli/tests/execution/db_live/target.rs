@@ -452,6 +452,10 @@ fn a_run_stopped_while_the_template_builds_leaves_no_session() {
     command.env("PATH", fixture::shim(bin.path(), "docker", &delay));
     let out = interrupt_when(&mut command, || building.exists());
     assert_eq!(out.status.code(), Some(130), "{}", stdout(&out));
+    assert!(
+        bin.path().join("bin/docker.once").is_dir(),
+        "the first Docker inspection must have lost its reply"
+    );
     project.assert_nothing_left();
 }
 
