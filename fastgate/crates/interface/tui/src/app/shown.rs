@@ -22,6 +22,11 @@ impl Shown {
         self.item(row).map_or(0, |item| item.group)
     }
 
+    /// The heading this listed row stands under inside its box.
+    pub(crate) fn heading(&self, row: usize) -> Option<&'static str> {
+        self.model.heading(*self.rows.get(row)?)
+    }
+
     /// The identity of every listed row.
     pub(super) fn keys(&self) -> Vec<&RowKey> {
         self.rows

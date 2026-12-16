@@ -169,10 +169,54 @@ fn the_project_s_other_files_are_rows_and_a_value_set_there_names_its_file() {
     );
     assert!(rows.is_sorted(), "{rows:?}\n{project}");
     let [languages, files] = [
-        rows_of(&project, &["╭ Languages · Rust"])[0],
+        rows_of(&project, &["╭ Languages "])[0],
         rows_of(&project, &["╭ Files"])[0],
     ];
     assert!(rows[3] < languages && languages < files, "{project}");
+}
+
+#[test]
+fn the_languages_are_one_box_with_a_heading_for_each_and_every_rust_setting_under_rust() {
+    let screen = on_with(with_files(), story(), GLOBAL, "", (200, 200)).screen(200, 200);
+    assert_eq!(screen.matches("╭ Languages").count(), 1, "{screen}");
+    let start = rows_of(&screen, &["╭ Languages "])[0];
+    let names: Vec<String> = screen
+        .lines()
+        .skip(start + 1)
+        .filter_map(|line| line.split('│').nth(3))
+        .take_while(|row| !row.is_empty())
+        .map(|row| row.split_whitespace().next().unwrap_or("").to_owned())
+        .collect();
+    let wanted = [
+        "Rust",
+        "no-deps",
+        "test.doctests",
+        "",
+        "Python",
+        "paths",
+        "",
+        "TypeScript",
+        "runner",
+        "",
+        "Go",
+        "tags",
+    ];
+    assert_eq!(names[..wanted.len().min(names.len())], wanted, "{screen}");
+}
+
+#[test]
+fn a_heading_comes_into_view_with_its_first_row_and_is_no_row_itself() {
+    let mut stage = on_with(with_files(), story(), GLOBAL, "", (120, 30));
+    let before = super::to(&mut stage, "setting:python.paths");
+    let before = before.split_whitespace().count();
+    let all = stage.app().shown.as_ref().expect("rows").rows.len();
+    // From the page's end up to it, so the row comes in at the top of the window.
+    let up = vec!["up"; all - 1 - before].join(" ");
+    stage.press(&format!("G {up}"));
+    let screen = stage.screen(120, 30);
+    assert!(screen.contains("▌paths"), "{screen}");
+    let rows = rows_of(&screen, &["Python ", "▌paths"]);
+    assert_eq!(rows[1], rows[0] + 1, "{screen}");
 }
 
 #[test]

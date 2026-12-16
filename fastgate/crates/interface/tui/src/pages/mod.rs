@@ -188,6 +188,11 @@ pub(crate) trait PageModel {
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile>;
     /// One per group, in group order.
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section>;
+    /// The heading a row stands under inside its box, drawn over the first row that has it. Only
+    /// the settings pages, which scroll as a whole, draw them.
+    fn heading(&self, _at: usize) -> Option<&'static str> {
+        None
+    }
     /// One line per column of the row's section. Called only for rows on the screen.
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>>;
     /// In place of the table when there is no row: what would fill it and the command that does.

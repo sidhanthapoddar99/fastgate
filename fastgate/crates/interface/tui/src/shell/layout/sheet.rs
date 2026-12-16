@@ -2,7 +2,7 @@
 //! sheet, taller than the window when it must be, and the window shows a part of it. The sheet's
 //! places start where the window does, so a sheet that fits is drawn as it is laid out.
 
-use super::{Body, Boxed, EDGES, Piece, TILE, groups, need, window};
+use super::{Body, Boxed, EDGES, Piece, TILE, groups, window};
 use crate::app::{App, Shown};
 use ratatui::layout::{Position, Rect};
 
@@ -55,16 +55,12 @@ pub(super) fn body(app: &App, shown: &Shown, tiles: bool, page: Rect) -> Body {
     let mut y = tiles.bottom();
     let mut boxes = Vec::new();
     for (group, rows) in groups(shown) {
-        let height = need(shown, &(group, rows.clone()));
-        let head = shown.sections.get(group).is_some_and(|s| s.head);
-        let head = head.then_some(Piece::Head);
+        let lines = lines(shown, group, &rows);
+        let height = EDGES.saturating_add(u16::try_from(lines.len()).unwrap_or(u16::MAX));
         boxes.push(Boxed {
             group,
             area: Rect { y, height, ..page },
-            lines: head
-                .into_iter()
-                .chain(rows.iter().map(|r| Piece::Row(*r)))
-                .collect(),
+            lines,
             rows,
             top: 0,
         });
@@ -85,6 +81,24 @@ pub(super) fn body(app: &App, shown: &Shown, tiles: bool, page: Rect) -> Body {
         }),
         ..Body::default()
     }
+}
+
+/// A box's lines: its column heads, then its rows, each heading over the first row it holds and
+/// apart from what stands above it.
+fn lines(shown: &Shown, group: usize, rows: &[usize]) -> Vec<Piece> {
+    let head = shown.sections.get(group).is_some_and(|s| s.head);
+    let mut lines: Vec<Piece> = head.then_some(Piece::Head).into_iter().collect();
+    let mut under = None;
+    for row in rows {
+        let heading = shown.heading(*row);
+        if heading != under && heading.is_some() {
+            lines.extend((!lines.is_empty()).then_some(Piece::Gap));
+            lines.push(Piece::Heading(*row));
+        }
+        under = heading;
+        lines.push(Piece::Row(*row));
+    }
+    lines
 }
 
 /// The box of a listed row, and the sheet's line the row stands on.
@@ -121,15 +135,16 @@ impl Body {
     }
 
     /// Where a sheet starts once a move landed on this row: as little moved as shows the row with
-    /// what belongs to it, which is the title over a box's first row, the edge under its last, and
-    /// the key numbers over the page's first. `None` on a page that is no sheet.
+    /// what belongs to it, which is the title over a box's first row, the heading right over a
+    /// row, the edge under a box's last, and the key numbers over the page's first. `None` on a
+    /// page that is no sheet.
     pub(crate) fn landed(&self, at: usize) -> Option<usize> {
         let sheet = self.sheet?;
         let (boxed, line) = line_of(&self.boxes, at)?;
         let from = match boxed.rows.first() == Some(&at) {
             true if at == 0 => sheet.window.y,
             true => boxed.area.y,
-            false => line,
+            false => line - u16::from(boxed.lines.contains(&Piece::Heading(at))),
         };
         let to = match boxed.rows.last() == Some(&at) {
             true => boxed.area.bottom(),

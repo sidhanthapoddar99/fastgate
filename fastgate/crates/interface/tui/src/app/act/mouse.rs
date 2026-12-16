@@ -125,7 +125,7 @@ impl App {
         }
         match boxed.lines.get(usize::from(at.y - inner.y))? {
             Piece::Row(row) => Some(*row),
-            Piece::Head => None,
+            Piece::Head | Piece::Gap | Piece::Heading(_) => None,
         }
     }
 

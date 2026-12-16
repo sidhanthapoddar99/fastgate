@@ -3,6 +3,7 @@
 
 pub(super) mod files;
 mod items;
+pub(super) mod languages;
 pub(super) mod storage;
 
 use super::{Place, Setup, Shelf, setting};
@@ -20,7 +21,7 @@ pub(super) enum Part {
     /// Nothing to set yet; the machine's page says so.
     Remote,
     Experimental,
-    /// A box for each language.
+    /// One box, with a heading for each language.
     Languages,
     /// A box for each boundary.
     Boundaries,
@@ -129,9 +130,9 @@ impl Part {
         }
     }
 
-    /// Whether each group of the section has a box of its own: a language, a boundary, a target.
+    /// Whether each group of the section has a box of its own: a boundary, a target.
     fn split(self) -> bool {
-        matches!(self, Self::Languages | Self::Boundaries | Self::Targets)
+        matches!(self, Self::Boundaries | Self::Targets)
     }
 
     /// The table whose keys the section's one box names without it: `budget` for `test.budget`.
@@ -143,11 +144,14 @@ impl Part {
     }
 }
 
-/// A setting's name in its box: without the table the box already names.
+/// A setting's name in its box: without the table the box, or the heading in it, already names.
 pub(super) fn name(entry: &Entry) -> &str {
     let part = Part::of(&entry.key);
     if part.split() {
         return setting::short(entry);
+    }
+    if part == Part::Languages {
+        return languages::name(&entry.key);
     }
     let home = part.home().unwrap_or_default();
     let rest = entry
@@ -218,9 +222,6 @@ impl Setup {
         for part in Part::order(self.shelf) {
             for (_, group, places) in settings.iter().filter(|(p, ..)| p == part) {
                 let title = match group {
-                    Some(group) if *part == Part::Languages => {
-                        format!("Languages · {}", setting::title(group))
-                    }
                     Some(group) => setting::title(group),
                     None => part.name().to_owned(),
                 };
@@ -282,6 +283,12 @@ impl Setup {
         }
         for (at, entry) in self.entries.iter().enumerate() {
             put(&entry.key, &entry.group, Place::Entry(at));
+        }
+        for (.., places) in boxes.iter_mut().filter(|b| b.0 == Part::Languages) {
+            places.sort_by_key(|place| match place {
+                Place::Entry(at) => languages::rank(&self.entries[*at].key),
+                _ => (0, 0),
+            });
         }
         boxes
     }

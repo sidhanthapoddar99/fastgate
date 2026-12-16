@@ -71,6 +71,11 @@ fn one(
     for (y, piece) in lines.filter(|(y, _)| body.in_view(Rect::new(inner.x, *y, inner.width, 1))) {
         let line = match *piece {
             Piece::Head => heads(t, columns, (&widths, gap), app.sorted()),
+            Piece::Gap => continue,
+            Piece::Heading(row) => {
+                let words = shown.heading(row).unwrap_or_default();
+                Line::from(super::menu::heading(t, words))
+            }
             Piece::Row(row) => {
                 if at == Some(row) {
                     select(t, buf, Rect::new(inner.x - 1, y, inner.width + 1, 1));

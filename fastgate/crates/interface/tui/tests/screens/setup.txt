@@ -118,38 +118,38 @@
 
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ │ clean-old-builds                               2                              2  global     │
- │ Errors        ✗2 3 │ │ cache.env-mode                                 ·                              …t  default   │
- │                    │ │ log.keep                                       100                            100  global   │
- │ Speed            4 │ │ db.path                                        ·                              unset         │
- │ Disk             5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Analytics        6 │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────╮
- │ Improve          7 │ │ Build folders                 213 GB in 9 checkouts                                         │
- │                    │ │ Room left                     429 GB free on fastgate's disk                                │
- │ Remote CI        · │ │ fastgate cache status         Shows the bytes each project keeps.                           │
- │ Slop guard       · │ │ fastgate cache prune          Shows what the retention settings would remove, and removes … │
- │                    │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the ret… │
- │ Settings           │ │ fastgate db gc                Drops what ended test runs left in their databases, and stop… │
- │ In force         8 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │▌Global        !1 9 │ ╭ Remote ─────────────────────────────────────────────────────────────────────────────────────╮
- │ Project          · │ │ Nothing to set yet: fastgate runs every check on this machine.                              │
- │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────╮
- │ Help             ? │ │ Nothing is experimental in this version.                                                    │▐
- │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │                    │ ╭ Languages · Rust test ──────────────────────────────────────────────────────────────────────╮▐
- │ Machine            │ │ doctests                                       ·                              no  project   │▐
- │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ ━━━━━━━━━━╸━━╸──── │ ╭ Languages · Rust ───────────────────────────────────────────────────────────────────────────╮▐
- │ 18.8/23.1/32       │ │ no-deps                                        ·                              …s  default   │▐
+ │ Runs             2 │ │ Clean old Rust builds: copies of each crate …  8 copies        ✓ recommended                │
+ │ Errors        ✗2 3 │ │ clean-old-builds                               2                              2  global     │
+ │                    │ │ cache.env-mode                                 ·                              …t  default   │
+ │ Speed            4 │ │ log.keep                                       100                            100  global   │
+ │ Disk             5 │ │ db.path                                        ·                              unset         │
+ │ Analytics        6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Improve          7 │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────╮
+ │                    │ │ Build folders                 213 GB in 9 checkouts                                         │
+ │ Remote CI        · │ │ Room left                     429 GB free on fastgate's disk                                │
+ │ Slop guard       · │ │ fastgate cache status         Shows the bytes each project keeps.                           │
+ │                    │ │ fastgate cache prune          Shows what the retention settings would remove, and removes … │
+ │ Settings           │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the ret… │
+ │ In force         8 │ │ fastgate db gc                Drops what ended test runs left in their databases, and stop… │
+ │▌Global        !1 9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Project          · │ ╭ Remote ─────────────────────────────────────────────────────────────────────────────────────╮
+ │ Project local    · │ │ Nothing to set yet: fastgate runs every check on this machine.                              │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Help             ? │ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────╮▐
+ │ Integrations     · │ │ Nothing is experimental in this version.                                                    │▐
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Memory         65% │ ╭ Languages · Python ─────────────────────────────────────────────────────────────────────────╮▐
+ │ Machine            │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮▐
+ │ Processor      72% │ │ Rust                                                                                        │▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ no-deps                                        ·                              …s  default   │▐
+ │ 18.8/23.1/32       │ │ test.doctests                                  ·                              no  project   │▐
+ │                    │ │                                                                                             │▐
+ │ Memory         65% │ │ Python                                                                                      │▐
  │ ━━━━━━━━━━━╸────── │ │ paths                                          ·                              unset         │▐
- │ 18.6/41.3/64.0 GiB │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │                    │ ╭ Languages · Typescript ─────────────────────────────────────────────────────────────────────╮▐
+ │ 18.6/41.3/64.0 GiB │ │                                                                                             │▐
+ │                    │ │ TypeScript                                                                                  │▐
  │ Writes    212 MB/s │ │ runner                                         ·                              …t  default   │▐
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ fastgate slot-3    │ ╭ Languages · Go ─────────────────────────────────────────────────────────────────────────────╮▐
+ │                    │ │                                                                                             │▐
+ │ fastgate slot-3    │ │ Go                                                                                          │▐
  │ ○ this project     │ │▌tags                                           ·                              unset         │▐
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
 
@@ -444,13 +444,13 @@
  │ 18.8/23.1/32       │ │ typecheck.budget        ·       5m  default                                                 │
  │                    │ │ warnings.unowned-paths  ·       yes  default                                                │
  │ Memory         65% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ ━━━━━━━━━━━╸────── │ ╭ Languages · Rust test ──────────────────────────────────────────────────────────────────────╮
- │ 18.6/41.3/64.0 GiB │ │ doctests                ·       no  project                                                 │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Writes    212 MB/s │ ╭ Languages · Rust ───────────────────────────────────────────────────────────────────────────╮
+ │ ━━━━━━━━━━━╸────── │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮
+ │ 18.6/41.3/64.0 GiB │ │ Rust                                                                                        │
  │                    │ │ no-deps                 ·       yes  default                                                │
- │ fastgate slot-3    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ ○ this project     │ ╭ Languages · Python ─────────────────────────────────────────────────────────────────────────╮
- ╰────────────────────╯ │ paths                   ·       unset                                                       │
+ │ Writes    212 MB/s │ │ test.doctests           ·       no  project                                                 │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │ Python                                                                                      │
+ │ ○ this project     │ │ paths                   ·       unset                                                       │
+ ╰────────────────────╯ │                                                                                             │
 
  ↑↓ select  Enter open  / find  c copy                                                                ? explain  q quit

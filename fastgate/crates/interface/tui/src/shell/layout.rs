@@ -128,6 +128,10 @@ impl Boxed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Piece {
     Head,
+    /// An empty line before a heading.
+    Gap,
+    /// The heading over this listed row, inside its box.
+    Heading(usize),
     /// A place among the listed rows.
     Row(usize),
 }

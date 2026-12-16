@@ -161,8 +161,8 @@ fn needs_project(cx: Option<&Cx<'_>>, entry: Entry) -> bool {
     }
 }
 
-/// A section's heading: written as the entries are, and underlined.
-fn heading(t: &crate::theme::Theme, words: &'static str) -> Span<'static> {
+/// A section's heading, here and inside a box: written as the entries are, and underlined.
+pub(super) fn heading(t: &crate::theme::Theme, words: &'static str) -> Span<'static> {
     let style = t
         .style(Role::Text)
         .add_modifier(ratatui::style::Modifier::UNDERLINED);

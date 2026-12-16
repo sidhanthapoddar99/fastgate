@@ -41,7 +41,7 @@ fn row(s: &mut Stage, n: usize) -> ((u16, u16), usize) {
         .enumerate()
         .filter_map(|(line, piece)| match piece {
             Piece::Row(at) => Some((line, *at)),
-            Piece::Head => None,
+            Piece::Head | Piece::Gap | Piece::Heading(_) => None,
         })
         .nth(n)
         .expect("enough rows");
