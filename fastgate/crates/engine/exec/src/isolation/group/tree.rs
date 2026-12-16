@@ -129,7 +129,7 @@ impl Scan {
 pub fn sample_writes(final_read: bool) -> Result<u64, String> {
     // After the payload was reaped, drain adopted zombies too. Never
     // accept a final total while any child's charge may still be pending.
-    if final_read && !no_children()? {
+    if final_read && !super::reaper::drained(no_children)? {
         return Err("a child's final write charge is still pending".to_owned());
     }
     let Scan { own, procs, errors } = scan();

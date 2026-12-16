@@ -43,14 +43,20 @@ fn read(pid: u32, expected: &Task) -> Result<Option<u64>, Fault> {
         Ok(data)
     };
     let malformed = || io::Error::new(io::ErrorKind::InvalidData, "malformed process counter");
-    let still_owned = || -> Result<bool, Fault> {
+    let identity = || -> Result<Option<Task>, Fault> {
         let rows = file("stat", "open stat", "read stat")?;
         let stat = Task::parse(&rows).ok_or_else(|| ("parse stat", malformed()))?;
-        if stat.dead || (stat.started, stat.parent) != (expected.started, expected.parent) {
+        Ok(
+            (!stat.dead && (stat.started, stat.parent) == (expected.started, expected.parent))
+                .then_some(stat),
+        )
+    };
+    let still_owned = || -> Result<bool, Fault> {
+        let Some(stat) = identity()? else {
             return Ok(false);
-        }
+        };
         if stat.zombie && stat.runs() {
-            confirm_group_exit(pid)?;
+            confirm_group_exit(pid, || Ok(identity()?.is_some()))?;
         }
         // A zombie's io can belong to root. Its charge passes to its
         // parent at wait, and the final sample requires all charges back.
@@ -70,11 +76,16 @@ fn read(pid: u32, expected: &Task) -> Result<Option<u64>, Fault> {
 /// The leader can become a zombie while the last threads are exiting.
 /// Give them one polling interval. A group still doing work must not
 /// disappear from the meter just because its leader exited.
-fn confirm_group_exit(pid: u32) -> Result<(), Fault> {
+fn confirm_group_exit(pid: u32, same: impl FnOnce() -> Result<bool, Fault>) -> Result<(), Fault> {
     use rustix::process::{Pid, PidfdFlags, pidfd_open};
     let id =
         Pid::from_raw(pid as i32).ok_or_else(|| ("pin leader", io::Error::other("invalid pid")))?;
     let fd = pidfd_open(id, PidfdFlags::empty()).map_err(|e| ("pin leader", e.into()))?;
+    // The number may have changed hands before pidfd_open. Verify the
+    // original start and parent through the already open proc directory.
+    if !same()? {
+        return Ok(());
+    }
     match fastgate_base::process::linux::exited_within(&fd, crate::capabilities::LAUNCHER_POLL) {
         Ok(true) => Ok(()),
         Ok(false) => Err((
@@ -126,9 +137,21 @@ mod tests {
 
     #[test]
     fn a_thread_group_still_running_cannot_be_omitted_from_the_charge() {
-        let (stage, why) = confirm_group_exit(std::process::id()).unwrap_err();
+        let (stage, why) = confirm_group_exit(std::process::id(), || Ok(true)).unwrap_err();
         assert_eq!(stage, "verify exit");
         assert!(why.to_string().contains("live threads"));
+    }
+
+    #[test]
+    fn a_new_owner_of_the_pid_does_not_keep_the_previous_group_alive() {
+        // The new pidfd points at a live process, but the pinned proc
+        // directory no longer identifies the process the scan saw.
+        confirm_group_exit(std::process::id(), || Ok(false)).unwrap();
+        let (stage, _) = confirm_group_exit(std::process::id(), || {
+            Err(("read stat", io::Error::other("unreadable")))
+        })
+        .unwrap_err();
+        assert_eq!(stage, "read stat");
     }
 
     #[test]

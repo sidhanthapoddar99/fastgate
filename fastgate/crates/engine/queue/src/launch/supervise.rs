@@ -83,7 +83,7 @@ impl Supervisor<'_> {
             if let Some(at) = exited
                 && self.descendants_gone(at, &mut ending)
             {
-                return self.finish(ending.is_none());
+                return self.finish(ending);
             }
             self.refresh_group_identity(&mut ending);
             if let Some(code) = self.escalate(&mut ending) {
@@ -319,7 +319,7 @@ impl Supervisor<'_> {
         }
     }
 
-    fn finish(mut self, natural_end: bool) -> i32 {
+    fn finish(mut self, ending: Option<StopPlan>) -> i32 {
         let status = match self.child.wait() {
             Ok(status) => status,
             Err(e) => {
@@ -327,7 +327,11 @@ impl Supervisor<'_> {
                 return 3;
             }
         };
-        if natural_end && let Err(why) = self.check_write_cap(true) {
+        // Clearing leftovers preserves the payload's exit status. A child
+        // can flush writes on SIGTERM after regular sampling has stopped.
+        if ending.is_none_or(|plan| plan.reason() == StopReason::Leftovers)
+            && let Err(why) = self.check_write_cap(true)
+        {
             self.trouble(&why);
         }
         if let Some(temp) = self.resources.temp.take() {

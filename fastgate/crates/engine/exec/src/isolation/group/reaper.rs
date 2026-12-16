@@ -119,3 +119,38 @@ pub(crate) fn no_children() -> Result<bool, String> {
         )),
     }
 }
+
+/// A simultaneous SIGCHLD sweep can hold the direct-child register,
+/// so one unsuccessful sweep is inconclusive. Allow one reaper cycle
+/// for all charges to reach the launcher. A read error remains fatal.
+pub(super) fn drained(mut empty: impl FnMut() -> Result<bool, String>) -> Result<bool, String> {
+    let mut result = Ok(false);
+    crate::isolation::poll::wait(CATCH_UP, || {
+        result = empty();
+        !matches!(result, Ok(false))
+    });
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pending_reaper_can_finish_before_the_last_write_sample() {
+        let mut seen = false;
+        assert_eq!(drained(|| Ok(std::mem::replace(&mut seen, true))), Ok(true));
+    }
+
+    #[test]
+    fn an_unsettled_or_unreadable_tree_never_allows_a_final_sample() {
+        assert_eq!(drained(|| Ok(false)), Ok(false));
+        let mut calls = 0;
+        let result = drained(|| {
+            calls += 1;
+            Err("unreadable".to_owned())
+        });
+        assert_eq!(result, Err("unreadable".to_owned()));
+        assert_eq!(calls, 1);
+    }
+}

@@ -155,18 +155,8 @@ fn a_sampled_write_cap_stops_the_owned_live_tree() {
 /// The launcher has to count them even after the process is gone.
 #[test]
 fn a_sampled_write_cap_counts_a_writer_that_exits_immediately() {
-    use fastgate_queue::launch::{Interrupt, Role, StartWait};
     let _one = serial();
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("disk fixture");
-    let mut q = helper::queue(dir.path());
-    q.scopes = false;
-    let mut lease = q
-        .admit(
-            helper::request("short-writer", "p", Class::Suite, 1),
-            Wait::No,
-            &mut |_| {},
-        )
-        .expect("lease");
     let payload = [
         "dd".into(),
         "if=/dev/zero".into(),
@@ -176,17 +166,67 @@ fn a_sampled_write_cap_counts_a_writer_that_exits_immediately() {
         "conv=fsync".into(),
         "status=none".into(),
     ];
+    assert_write_cap(&capped(dir.path(), &payload));
+}
+
+/// The coordinator exits green. Its child writes only when the launcher
+/// asks leftovers to stop, after normal polling has ended.
+#[test]
+fn a_sampled_write_cap_counts_a_leftover_that_flushes_on_term() {
+    let _one = serial();
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("disk fixture");
+    let writes = dir.path().join("writes");
+    let script = r#"
+import os, signal, sys
+def flush(*args):
+    with open(sys.argv[1], "wb") as f:
+        f.write(bytes(4 << 20))
+        f.flush()
+        os.fsync(f.fileno())
+    os._exit(0)
+signal.signal(signal.SIGTERM, flush)
+if os.fork():
+    os._exit(0)
+signal.alarm(12)
+signal.pause()
+"#;
+    let payload = [
+        "python3".into(),
+        "-c".into(),
+        script.into(),
+        writes.clone().into_os_string(),
+    ];
+    let finished = capped(dir.path(), &payload);
+    assert_eq!(finished.left, 1, "{finished:?}");
+    assert_eq!(std::fs::metadata(writes).unwrap().len(), 4 << 20);
+    assert_write_cap(&finished);
+}
+
+fn capped(dir: &Path, payload: &[std::ffi::OsString]) -> Finished {
+    use fastgate_queue::launch::{Interrupt, Role, StartWait};
+    let mut q = helper::queue(dir);
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("short-writer", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
     let interrupt = Interrupt::catch().expect("interrupt");
-    let finished = lease
+    lease
         .run_to_end(
-            &payload,
+            payload,
             StartWait::No,
             (Role::WriteCapped(1 << 20), &interrupt),
             |_| {},
             |_| |_: &Path| {},
         )
         .expect("settled")
-        .expect("started");
+        .expect("started")
+}
+
+fn assert_write_cap(finished: &Finished) {
     assert!(
         matches!(finished.ended, Ended::Retired(ref why) if why.starts_with("write cap exceeded")),
         "{finished:?}"
