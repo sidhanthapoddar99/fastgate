@@ -74,6 +74,15 @@ impl fastgate_tui::Actions for Local {
         Err("this build of fastgate cannot describe a setting".into())
     }
 
+    fn setup_choices(&self) -> Result<Vec<fastgate_tui::setup::Choice>, String> {
+        crate::commands::setup::offered().map_err(said)
+    }
+
+    fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String> {
+        let files = crate::commands::setup::save_one(key, picked).map_err(said)?;
+        Ok(files.iter().map(|f| f.display().to_string()).collect())
+    }
+
     fn stop_asked(&self) -> bool {
         self.stop.requested()
     }
@@ -84,6 +93,12 @@ impl fastgate_tui::Actions for Local {
             .map(|f| f.display().to_string())
             .map_err(|d| d.cause)
     }
+}
+
+/// What went wrong, in the words of each fault.
+fn said(failure: crate::frame::spec::Failure) -> String {
+    let causes: Vec<String> = failure.0.into_iter().map(|fault| fault.cause).collect();
+    causes.join("; ")
 }
 
 /// How long the view waits for a run's log.

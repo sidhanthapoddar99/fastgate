@@ -9,6 +9,14 @@ use super::trail::Picker;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Illegal;
 
+/// A setting's pop-up, over the page that lists it. The row is the page's selected one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SettingPage {
+    /// A copy of the choice of setup being changed, its pick under the arrows. `None`: the row's
+    /// words alone.
+    pub(crate) choice: Option<crate::setup::Choice>,
+}
+
 #[derive(Debug)]
 pub(crate) enum Mode {
     /// The menu: the arrows go through the pages, and the page shows no selection.
@@ -19,6 +27,8 @@ pub(crate) enum Mode {
     Picking(Picker),
     Opened(Box<Opened>),
     FindingInLog(Box<Opened>),
+    /// A setting's pop-up over its list.
+    Setting(Box<SettingPage>),
     Explaining {
         /// The run that the help lies over, else it is the page.
         under: Option<Box<Opened>>,
@@ -45,6 +55,8 @@ pub(crate) enum Step {
     Into,
     /// From the page out to the menu.
     Out,
+    /// Opens the selected row's pop-up.
+    Set(Box<SettingPage>),
 }
 
 impl Mode {
@@ -56,6 +68,12 @@ impl Mode {
             (Self::Page, step) => from_page(step),
             (Self::Finding, Step::EndFind) | (Self::Picking(_), Step::Close) => Ok(Self::Page),
             (Self::FindingInLog(run), Step::EndFind) => Ok(Self::Opened(run)),
+            (Self::Setting(_), Step::Close | Step::Leave) => Ok(Self::Page),
+            (Self::Setting(_), Step::Explain) => Ok(Self::Explaining {
+                under: None,
+                menu: false,
+                top: 0,
+            }),
             (Self::Opened(run), step) => from_opened(run, step),
             (Self::Explaining { menu: true, .. }, Step::Leave | Step::Close | Step::Explain) => {
                 Ok(Self::Menu)
@@ -119,6 +137,7 @@ fn from_page(step: Step) -> Result<Mode, Mode> {
         }),
         Step::Leave => Ok(Mode::Page),
         Step::Out => Ok(Mode::Menu),
+        Step::Set(setting) => Ok(Mode::Setting(setting)),
         _ => Err(Mode::Page),
     }
 }
@@ -149,7 +168,7 @@ mod tests {
     use super::*;
     use crate::testing::opened_run;
 
-    const STEPS: [&str; 10] = [
+    const STEPS: [&str; 11] = [
         "start find",
         "end find",
         "pick",
@@ -160,6 +179,7 @@ mod tests {
         "leave",
         "into",
         "out",
+        "set",
     ];
 
     fn step(name: &str) -> Step {
@@ -173,6 +193,7 @@ mod tests {
             "close" => Step::Close,
             "into" => Step::Into,
             "out" => Step::Out,
+            "set" => Step::Set(Box::default()),
             _ => Step::Leave,
         }
     }
@@ -191,6 +212,7 @@ mod tests {
             "opened" => Mode::Opened(run(Pane::Whole)),
             "log" => Mode::Opened(run(Pane::LogOnly)),
             "finding in log" => Mode::FindingInLog(run(Pane::Whole)),
+            "setting" => Mode::Setting(Box::default()),
             "help" => Mode::Explaining {
                 under: None,
                 menu: false,
@@ -218,6 +240,7 @@ mod tests {
             Mode::Opened(run) if run.pane == Pane::LogOnly => "log",
             Mode::Opened(_) => "opened",
             Mode::FindingInLog(_) => "finding in log",
+            Mode::Setting(_) => "setting",
             Mode::Explaining { menu: true, .. } => "help over menu",
             Mode::Explaining { under: None, .. } => "help",
             Mode::Explaining { .. } => "help over log",
@@ -230,16 +253,33 @@ mod tests {
         let table = [
             (
                 "menu",
-                ["", "", "", "", "", "help over menu", "", "menu", "page", ""],
+                [
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "help over menu",
+                    "",
+                    "menu",
+                    "page",
+                    "",
+                    "",
+                ],
             ),
             (
                 "page",
                 [
                     "finding", "", "picking", "opened", "", "help", "", "page", "", "menu",
+                    "setting",
                 ],
             ),
-            ("finding", ["", "page", "", "", "", "", "", "", "", ""]),
-            ("picking", ["", "", "", "", "", "", "page", "", "", ""]),
+            ("finding", ["", "page", "", "", "", "", "", "", "", "", ""]),
+            ("picking", ["", "", "", "", "", "", "page", "", "", "", ""]),
+            (
+                "setting",
+                ["", "", "", "", "", "help", "page", "page", "", "", ""],
+            ),
             (
                 "opened",
                 [
@@ -251,6 +291,7 @@ mod tests {
                     "help over log",
                     "page",
                     "page",
+                    "",
                     "",
                     "",
                 ],
@@ -268,20 +309,24 @@ mod tests {
                     "page",
                     "",
                     "",
+                    "",
                 ],
             ),
             (
                 "finding in log",
-                ["", "opened", "", "", "", "", "", "", "", ""],
+                ["", "opened", "", "", "", "", "", "", "", "", ""],
             ),
-            ("help", ["", "", "", "", "", "page", "page", "page", "", ""]),
+            (
+                "help",
+                ["", "", "", "", "", "page", "page", "page", "", "", ""],
+            ),
             (
                 "help over menu",
-                ["", "", "", "", "", "menu", "menu", "menu", "", ""],
+                ["", "", "", "", "", "menu", "menu", "menu", "", "", ""],
             ),
             (
                 "help over log",
-                ["", "", "", "", "", "log", "log", "page", "", ""],
+                ["", "", "", "", "", "log", "log", "page", "", "", ""],
             ),
         ];
         for (from, wants) in table {

@@ -118,17 +118,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     } else {
         None
     };
-    let located = fastgate_store::locate()?;
-    let now = Now::read(&located.path)?;
-    let machine = machine();
-    let mut defs = defs(machine);
-    let (form, set) = form(&mut defs, &now, &machine)?;
-    let ground = Ground {
-        located,
-        now,
-        defs,
-        set,
-    };
+    let (ground, form) = ground()?;
     let yes = m.get_flag("yes");
     let agent = match Starter::of_this_process() {
         Starter::Agent { name, .. } => Some(name.as_str()),
@@ -243,6 +233,58 @@ fn machine() -> Machine {
             .as_ref()
             .map(|seen| seen.memory_total.saturating_sub(seen.memory_available) >> 30),
     }
+}
+
+/// Every choice `fastgate setup` offers on this machine, each on what the files hold now: the
+/// live view lists them and changes one at a time.
+pub(crate) fn offered() -> Result<Vec<fastgate_tui::setup::Choice>, Failure> {
+    Ok(ground()?.1.choices)
+}
+
+/// Saves one choice at option `picked`, as the setup screen would with every other choice left
+/// as the files hold it, and gives back the files written. Nothing is written when the pick is
+/// what the files hold already.
+pub(crate) fn save_one(key: &str, picked: usize) -> Result<Vec<std::path::PathBuf>, Failure> {
+    let (ground, form) = ground()?;
+    save_in(ground, form, key, picked)
+}
+
+/// Saves one choice of `form` at option `picked`, every other one as `ground` holds it.
+fn save_in(
+    ground: Ground,
+    mut form: Form,
+    key: &str,
+    picked: usize,
+) -> Result<Vec<std::path::PathBuf>, Failure> {
+    let choice = form.choices.iter_mut().find(|c| c.key == key);
+    let choice = choice.ok_or_else(|| unreadable(format!("setup offers no `{key}` here")))?;
+    if picked >= choice.options.len() {
+        return Err(unreadable(format!("`{key}` has no option {picked}")).into());
+    }
+    choice.picked = picked;
+    let changes = picks_changes(&ground.defs, &form, &ground.set);
+    write::write(&ground.located, &ground.now, &changes)
+}
+
+/// The files, the choices on this machine and the form over them, read once.
+fn ground() -> Result<(Ground, Form), Failure> {
+    ground_at(fastgate_store::locate()?, machine())
+}
+
+fn ground_at(
+    located: fastgate_store::Located,
+    machine: Machine,
+) -> Result<(Ground, Form), Failure> {
+    let now = Now::read(&located.path)?;
+    let mut defs = defs(machine);
+    let (form, set) = form(&mut defs, &now, &machine)?;
+    let ground = Ground {
+        located,
+        now,
+        defs,
+        set,
+    };
+    Ok((ground, form))
 }
 
 /// The screen's form, each choice on what the files hold now, and what they hold.

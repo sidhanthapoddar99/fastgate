@@ -77,6 +77,8 @@ pub(crate) struct App {
     tickets: u64,
     /// The settings whose words were asked for.
     asked: BTreeSet<String>,
+    /// What setup offers, read when Setup is first shown and again after each save.
+    pub(crate) offered: crate::cx::Offered,
     need: Need,
     dirty: bool,
 }
@@ -103,6 +105,7 @@ impl App {
             home: start.home,
             tickets: 0,
             asked: BTreeSet::new(),
+            offered: crate::cx::Offered::NotAsked,
             need: Need::Nothing,
             dirty: true,
         }
@@ -131,6 +134,10 @@ impl App {
             Msg::Log { ticket, read } => self.log(ticket, read),
             Msg::About { key, read } => self.about(key, read),
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
+            Msg::Offered(read) => self.offered_read(read),
+            Msg::SetupSaved { key, picked, saved } => {
+                effects = self.setup_saved(&key, picked, saved);
+            }
         }
         self.follow(page, &mut effects);
         effects
@@ -162,6 +169,7 @@ impl App {
             Mode::Page => Where::Page,
             Mode::Opened(_) => Where::Opened,
             Mode::Explaining { .. } => Where::Help,
+            Mode::Setting(_) => Where::Setting,
             Mode::Finding | Mode::FindingInLog(_) | Mode::Picking(_) => Where::Typing,
         }
     }
@@ -233,6 +241,7 @@ impl App {
                 None => self.clock.wall_ms.max(at_ms),
             },
             theme: &self.theme,
+            offered: &self.offered,
             width,
             list,
             page,

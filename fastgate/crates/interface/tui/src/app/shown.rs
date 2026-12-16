@@ -72,6 +72,7 @@ impl App {
     /// Works out again what the message changed, and asks for what the page now needs. `before`:
     /// the page that was open then.
     pub(super) fn follow(&mut self, before: Page, effects: &mut Vec<Effect>) {
+        self.ask_setup(effects);
         let need = std::mem::replace(&mut self.need, Need::Nothing);
         if need != Need::Nothing {
             self.remake(need);

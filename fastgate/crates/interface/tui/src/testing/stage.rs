@@ -113,6 +113,12 @@ impl Stage {
                     key: key.clone(),
                     read: Ok(format!("What {key} does.")),
                 }),
+                Effect::ReadSetup => self.send(Msg::Offered(Ok(super::choices::all()))),
+                Effect::SaveSetup { key, picked } => self.send(Msg::SetupSaved {
+                    key: key.clone(),
+                    picked: *picked,
+                    saved: Ok(vec![super::choices::FILE.to_owned()]),
+                }),
                 Effect::SaveTheme(_) => {
                     let file = format!("{}/.fastgate/tui.toml", story::HOME);
                     self.send(Msg::ThemeSaved(Ok(file)));

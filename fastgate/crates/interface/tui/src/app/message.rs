@@ -34,6 +34,14 @@ pub(crate) enum Msg {
         read: Result<String, String>,
     },
     ThemeSaved(Result<String, String>),
+    /// What setup offers on this machine.
+    Offered(Result<Vec<crate::setup::Choice>, String>),
+    /// One setup choice was saved at option `picked`, in these files.
+    SetupSaved {
+        key: String,
+        picked: usize,
+        saved: Result<Vec<String>, String>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +54,13 @@ pub(crate) enum Effect {
     /// To the terminal's clipboard.
     Copy(String),
     SaveTheme(Scheme),
+    /// What setup offers on this machine.
+    ReadSetup,
+    /// One setup choice at option `picked`.
+    SaveSetup {
+        key: String,
+        picked: usize,
+    },
     Refresh,
     /// The case lists are read only while a page shows them.
     ReadCases(bool),

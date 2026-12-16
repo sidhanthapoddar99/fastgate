@@ -130,7 +130,7 @@ impl Choice {
 
     /// Option `index` as a click picks it: on a shared row the option in view stays, else the row
     /// starts on its entry. An index past the options picks nothing.
-    fn pick(&mut self, index: usize) {
+    pub(crate) fn pick(&mut self, index: usize) {
         if index >= self.options.len() {
             return;
         }
@@ -141,7 +141,7 @@ impl Choice {
     }
 
     /// The row above or below the picked one.
-    fn step_row(&mut self, down: bool) {
+    pub(crate) fn step_row(&mut self, down: bool) {
         let (first, last) = self.row_of(self.picked);
         let next = if down {
             Some(last + 1).filter(|&i| i < self.options.len())
@@ -154,7 +154,7 @@ impl Choice {
     }
 
     /// The option beside the picked one in its row, when it shares a row; `false` when it does not.
-    fn step_within(&mut self, right: bool) -> bool {
+    pub(crate) fn step_within(&mut self, right: bool) -> bool {
         let (first, last) = self.row_of(self.picked);
         if first == last && self.options[self.picked].row.is_none() {
             return false;

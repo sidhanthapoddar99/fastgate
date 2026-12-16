@@ -378,3 +378,42 @@ fn an_old_cleanup_switch_reads_as_off_and_a_new_pick_replaces_it() {
         "[retention]\nold-builds-after-days = 2\n"
     );
 }
+
+#[test]
+fn the_live_view_saves_one_choice_and_writes_only_its_key() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    std::fs::create_dir_all(&located.path).expect("home");
+    let global = located.path.join("fastgate.toml");
+    std::fs::write(&global, "# mine\n[reserve]\nmemory = \"8GiB\"\n").expect("seed");
+    let save = |key: &str, picked: usize| {
+        let (ground, form) = ground_at(located.clone(), EVERYTHING).expect("ground");
+        save_in(ground, form, key, picked)
+    };
+    let (_, offered) = ground_at(located.clone(), EVERYTHING).expect("ground");
+    let tips = &offered.choices[at(&offered, "general.show-insights")];
+    let off = tips
+        .options
+        .iter()
+        .position(|o| o.label == "off")
+        .expect("off");
+    assert_eq!(
+        save("general.show-insights", off).expect("saved"),
+        [global.clone()]
+    );
+    let text = std::fs::read_to_string(&global).expect("read");
+    assert_eq!(
+        text, "# mine\n[reserve]\nmemory = \"8GiB\"\n\n[general]\nshow-insights = false\n",
+        "every other choice, recommended or not, is left as it is"
+    );
+    assert!(
+        !located.path.join("tui.toml").exists(),
+        "the theme is not written"
+    );
+    let again = save("general.show-insights", off).expect("saved");
+    assert!(again.is_empty(), "nothing changed, so nothing is written");
+    let (_, read) = ground_at(located.clone(), EVERYTHING).expect("ground");
+    assert_eq!(read.choices[at(&read, "general.show-insights")].picked, off);
+    assert!(save("general.show-insights", 99).is_err(), "no such option");
+    assert!(save("no.such-key", 0).is_err(), "no such choice");
+}

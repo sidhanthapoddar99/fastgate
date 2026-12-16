@@ -26,6 +26,9 @@ impl App {
             self.step(Step::Deeper);
             return Vec::new();
         }
+        if matches!(self.mode, Mode::Setting(_)) {
+            return self.save_pick();
+        }
         match self.enter() {
             Enter::Nothing => Vec::new(),
             Enter::Run(id) => self.open_run(&id),
@@ -44,6 +47,14 @@ impl App {
                 if let Some(why) = why {
                     self.say(&why);
                 }
+                Vec::new()
+            }
+            Enter::Setting => {
+                self.open_setting(None);
+                Vec::new()
+            }
+            Enter::Choose(key) => {
+                self.open_setting(Some(&key));
                 Vec::new()
             }
             Enter::NextTheme => {
@@ -159,7 +170,9 @@ impl App {
             Mode::Opened(opened) if !opened.find.is_empty() => {
                 opened.clear_find();
             }
-            Mode::Picking(_) | Mode::Opened(_) | Mode::Explaining { .. } => self.step(Step::Close),
+            Mode::Picking(_) | Mode::Opened(_) | Mode::Setting(_) | Mode::Explaining { .. } => {
+                self.step(Step::Close)
+            }
             Mode::Page => self.back_on_page(),
             Mode::Menu => self.say("Nothing to go back to. q quits."),
         }

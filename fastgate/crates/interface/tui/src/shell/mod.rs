@@ -7,7 +7,7 @@ pub(crate) mod help;
 pub(crate) mod layout;
 pub(crate) mod menu;
 pub(crate) mod opened;
-mod picker;
+pub(crate) mod over;
 pub(crate) mod table;
 
 use crate::app::App;
@@ -64,7 +64,7 @@ fn frame(app: &App, buf: &mut Buffer) {
             let head = Head::new("Projects").focused(true);
             bars::filter::draw(app, buf, frame.filter);
             let inner = panel::draw(t, buf, frame.page, &head);
-            picker::draw(t, picker, buf, inner);
+            over::picker::draw(t, picker, buf, inner);
         }
         (_, _, Some(cx)) => {
             bars::title(app, buf, frame.title, title);
@@ -75,6 +75,11 @@ fn frame(app: &App, buf: &mut Buffer) {
             bars::title(app, buf, frame.title, title);
             reading(app, buf, frame.page);
         }
+    }
+    if let Some(cx) = app.cx()
+        && let Some((over, popup, theme)) = over::setting::popup(app, &cx)
+    {
+        widgets::popup::draw(&theme, buf, over, &popup);
     }
     foot::keys(app, buf, frame.keys);
     foot::notice(app, buf, frame.notice);

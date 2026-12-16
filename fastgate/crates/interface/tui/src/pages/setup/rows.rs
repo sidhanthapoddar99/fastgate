@@ -21,7 +21,7 @@ pub(super) fn sections(setup: &Setup, cx: &Cx<'_>) -> Vec<Section> {
     // Each box has its title on its edge, which costs no row.
     vec![
         section(Some("Abilities"), false, abilities),
-        section(Some("Theme"), false, theme),
+        section(Some(look::section(setup)), false, theme),
         section(Some(problem), false, vec![Column::rest("")]),
         section(Some("Config"), true, settings),
     ]
@@ -124,6 +124,8 @@ pub(super) fn cells(
             let room = usize::from(widths.last().copied().unwrap_or(0));
             look::cells(cx, widths.len(), room)
         }
+        Place::Choice(at) => look::choice_cells(cx, &setup.choices[at], widths),
+        Place::Offer => look::offer_cells(cx, widths.len()),
         Place::Warning(at) => {
             let text = format!("! {}", warning(cx, at).unwrap_or_default());
             vec![Line::from(t.span(Role::Warn, text))]

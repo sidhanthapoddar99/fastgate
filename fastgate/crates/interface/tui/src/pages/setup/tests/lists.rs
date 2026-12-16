@@ -32,17 +32,17 @@ fn with_lists() -> Status {
 
 #[test]
 fn a_list_is_one_setting() {
-    // Wide enough for the whole command on one line of the detail.
     let screen = |keys: &str| stage(with_lists(), keys, 200, 50).screen(200, 50);
     let all = screen("");
     assert!(all.contains("65  "), "63 and two lists, not 14 more\n{all}");
     assert_eq!(all.matches("target.api.command").count(), 1, "{all}");
-    let row = screen("/ target.api.command enter");
+    // 80 columns make the command wrap under its name on its own page.
+    let row = stage(with_lists(), "/ target.api.command enter enter", 80, 50).screen(80, 50);
     // In the order of the list, where 10 comes after 9.
-    let command = "cargo nextest run --profile ci -E 'not slow' --jobs 4 a b";
+    let command = "cargo nextest run --profile ci -E 'not slow'";
     assert!(row.contains(command), "{row}");
     assert!(
-        line(&row, "--no-fail-fast").contains("              --no-fail-fast"),
+        line(&row, "--no-fail-fast").contains("              --jobs 4 a b --no-fail-fast"),
         "{row}"
     );
     assert!(row.contains("fastgate.toml:40"), "{row}");
@@ -50,7 +50,7 @@ fn a_list_is_one_setting() {
         row.contains("fastgate config explain target.api.command"),
         "{row}"
     );
-    assert!(screen("/ rule enter").contains("src/**, Cargo.lock"));
+    assert!(screen("/ rule enter enter").contains("src/**, Cargo.lock"));
 }
 
 #[test]

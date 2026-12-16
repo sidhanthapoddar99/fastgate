@@ -9,8 +9,10 @@ mod rows;
 pub(super) mod setting;
 mod tiles;
 
+use crate::cx::Offered;
 use crate::cx::{Cx, Gap, Width};
 use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, RowKey, Section, Tile};
+use crate::setup::Choice;
 use ability::Ability;
 use fastgate_status::{ConfigRow, ConfigView, Switch};
 use ratatui::text::Line;
@@ -53,8 +55,12 @@ enum Place {
     Ability(usize),
     /// Everything that is on, in one row.
     Folded,
-    /// The theme of this view. Enter changes it.
+    /// The theme of this view, until setup's choices are read. Enter changes it.
     Theme,
+    /// A choice that setup offers, by its place among them. Enter opens its options.
+    Choice(usize),
+    /// Why setup's choices are not listed yet.
+    Offer,
     /// A warning of the settings.
     Warning(usize),
     /// Why there are no settings.
@@ -68,7 +74,7 @@ impl Place {
     fn group(self) -> usize {
         match self {
             Self::Ability(_) | Self::Folded => 0,
-            Self::Theme => 1,
+            Self::Theme | Self::Choice(_) | Self::Offer => 1,
             Self::Warning(_) | Self::Missing => 2,
             Self::Setting(_) => 3,
         }
@@ -78,6 +84,8 @@ impl Place {
 struct Setup {
     shelf: Shelf,
     abilities: Vec<Ability>,
+    /// What setup offers, on the machine's page once it is read.
+    choices: Vec<Choice>,
     /// The rows of the config, each list as one.
     settings: Vec<ConfigRow>,
     places: Vec<Place>,
@@ -86,8 +94,12 @@ struct Setup {
 
 pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
     let abilities = ability::all(cx);
+    let choices = match (shelf, cx.offered) {
+        (Shelf::Machine, Offered::Read(choices)) => choices.clone(),
+        _ => Vec::new(),
+    };
     let mut places = match shelf {
-        Shelf::Machine => machine_places(cx, &abilities),
+        Shelf::Machine => machine_places(cx, &abilities, &choices),
         _ => Vec::new(),
     };
     let mut settings = Vec::new();
@@ -104,7 +116,9 @@ pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
                 places.extend((0..config.warnings.len()).map(Place::Warning));
             }
             settings = setting::all(config);
-            settings.retain(|row| shelf.holds(Layer::of(config, row)));
+            // A setting that a choice above changes is listed once, as the choice.
+            let chosen = |row: &ConfigRow| choices.iter().any(|c| c.key == row.key);
+            settings.retain(|row| shelf.holds(Layer::of(config, row)) && !chosen(row));
             places.extend((0..settings.len()).map(Place::Setting));
             None
         }
@@ -112,6 +126,7 @@ pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
     let setup = Setup {
         shelf,
         abilities,
+        choices,
         settings,
         places,
         gap,
@@ -125,8 +140,9 @@ pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
     (fixed, Box::new(setup))
 }
 
-/// The abilities, folded where they would not fit, and the theme.
-fn machine_places(cx: &Cx<'_>, abilities: &[Ability]) -> Vec<Place> {
+/// The abilities, folded where they would not fit, then setup's choices, or the theme and why
+/// they are not there yet.
+fn machine_places(cx: &Cx<'_>, abilities: &[Ability], choices: &[Choice]) -> Vec<Place> {
     let on = abilities.iter().filter(|a| a.state == Switch::On).count();
     // A small screen folds what is on into one row. A narrow list beside the detail has rows.
     let fold = cx.page == Width::Compact && on > 1;
@@ -137,7 +153,10 @@ fn machine_places(cx: &Cx<'_>, abilities: &[Ability]) -> Vec<Place> {
     };
     let mut places: Vec<Place> = (0..shown).map(Place::Ability).collect();
     places.extend(fold.then_some(Place::Folded));
-    places.push(Place::Theme);
+    match choices.is_empty() {
+        true => places.extend([Place::Theme, Place::Offer]),
+        false => places.extend((0..choices.len()).map(Place::Choice)),
+    }
     places
 }
 
@@ -158,6 +177,12 @@ impl Setup {
                 let find = format!("look theme colour color {}", cx.theme.scheme.name());
                 (RowKey("theme".into()), find)
             }
+            Place::Choice(at) => {
+                let c = &self.choices[at];
+                let find = format!("{} {} {} {}", c.title, c.short, c.key, c.picked_label());
+                (RowKey(format!("choice:{}", c.key)), find)
+            }
+            Place::Offer => (RowKey("choice:none".into()), "setup choices".into()),
             Place::Warning(at) => {
                 let text = warning(cx, at).unwrap_or_default();
                 (RowKey(format!("warning:{at}")), format!("! {text}"))
@@ -222,6 +247,8 @@ impl PageModel for Setup {
             Some(Place::Ability(at)) => detail::ability(cx, &self.abilities[at], room),
             Some(Place::Folded) => detail::folded(cx, &self.abilities, room),
             Some(Place::Theme) => look::detail(cx, room),
+            Some(Place::Choice(at)) => look::choice_detail(cx, &self.choices[at], room),
+            Some(Place::Offer) => look::offer_detail(cx, room),
             Some(Place::Warning(at)) => {
                 let text = warning(cx, at).unwrap_or_default();
                 detail::note(cx, "A warning about the settings", text, room)
@@ -237,11 +264,14 @@ impl PageModel for Setup {
         }
     }
 
-    /// Only the theme's own row changes it: on any other row a person means that row.
+    /// The theme's own row changes it. Every other row opens its own page, because the list has
+    /// no detail beside it.
     fn enter(&self, _: &Cx<'_>, at: Option<usize>) -> Enter {
         match at.and_then(|at| self.place(at)) {
             Some(Place::Theme) => Enter::NextTheme,
-            _ => Enter::Nothing,
+            Some(Place::Choice(at)) => Enter::Choose(self.choices[at].key.clone()),
+            Some(_) => Enter::Setting,
+            None => Enter::Nothing,
         }
     }
 
@@ -256,6 +286,7 @@ impl PageModel for Setup {
             },
             Some(Place::Folded) => return Copied::Nothing("They are on already.".into()),
             Some(Place::Theme) => format!("fastgate tui theme {}", cx.theme.scheme.name()),
+            Some(Place::Choice(_) | Place::Offer) => "fastgate setup".into(),
             Some(Place::Setting(at)) => explain(&self.settings[at].key),
             Some(Place::Warning(_) | Place::Missing) | None => SHOW.into(),
         };

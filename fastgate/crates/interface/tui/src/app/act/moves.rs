@@ -24,6 +24,11 @@ impl App {
             Mode::Explaining { .. } => self.shift_help(by),
             // The menu's arrows turn the page; nothing in the page moves.
             Mode::Menu => {}
+            Mode::Setting(page) => {
+                if let Some(choice) = &mut page.choice {
+                    super::setting::pick_by(choice, by);
+                }
+            }
         }
     }
 

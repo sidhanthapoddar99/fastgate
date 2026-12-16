@@ -12,6 +12,16 @@ use fastgate_status::{
 };
 use std::collections::BTreeMap;
 
+/// What `fastgate setup` offers on this machine, as the program read it for the view.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Offered {
+    #[default]
+    NotAsked,
+    Reading,
+    Read(Vec<crate::setup::Choice>),
+    Failed(String),
+}
+
 /// How much room a box of the list has inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Width {
@@ -95,6 +105,8 @@ pub(crate) struct Cx<'a> {
     /// not count on by itself.
     pub(crate) now_ms: u64,
     pub(crate) theme: &'a Theme,
+    /// What setup offers, for the Setup page.
+    pub(crate) offered: &'a Offered,
     /// The class of the list's boxes.
     pub(crate) width: Width,
     /// The cells inside a box of the list.

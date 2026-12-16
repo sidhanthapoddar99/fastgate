@@ -5,7 +5,7 @@
 //! choices, says what saving would write, and saves. The screen draws itself in the theme that the
 //! theme choice has picked, so moving through the themes shows each.
 
-mod draw;
+pub(crate) mod draw;
 mod form;
 
 #[cfg(test)]

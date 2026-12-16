@@ -1,0 +1,165 @@
+//! A setting's pop-up: opened on the selected row, its pick moved and saved, and what the program
+//! answers. A choice of setup is edited on a copy, so closing without Enter changes nothing.
+
+use super::{Act, By};
+use crate::app::mode::{Mode, SettingPage, Step};
+use crate::app::{App, Effect, Need, Notice};
+use crate::cx::Offered;
+use crate::pages::Page;
+use crate::setup::Choice;
+use crate::theme::Scheme;
+use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::Position;
+
+impl App {
+    /// Asks the program what setup offers, the first time Setup shows.
+    pub(crate) fn ask_setup(&mut self, effects: &mut Vec<Effect>) {
+        if self.page == Page::Setup && self.offered == Offered::NotAsked {
+            self.offered = Offered::Reading;
+            effects.push(Effect::ReadSetup);
+            if self.need == Need::Nothing {
+                self.need = Need::Document;
+            }
+        }
+    }
+
+    /// Opens the selected row's pop-up: the choice of setup named `key` with its options, else
+    /// the row's own words.
+    pub(super) fn open_setting(&mut self, key: Option<&str>) {
+        let choice = match (&self.offered, key) {
+            (Offered::Read(choices), Some(key)) => choices.iter().find(|c| c.key == key).cloned(),
+            _ => None,
+        };
+        self.step(Step::Set(Box::new(SettingPage { choice })));
+    }
+
+    /// Within a row that options share, else `←` closes, as Esc does.
+    pub(super) fn side(&mut self, by: i8) {
+        let moved = match &mut self.mode {
+            Mode::Setting(page) => page.choice.as_mut().is_some_and(|c| c.step_within(by > 0)),
+            _ => false,
+        };
+        if !moved && by < 0 {
+            self.step(Step::Close);
+        }
+    }
+
+    /// Saves the open choice at its pick and closes. A pop-up without options only closes.
+    pub(super) fn save_pick(&mut self) -> Vec<Effect> {
+        let Mode::Setting(page) = &self.mode else {
+            return Vec::new();
+        };
+        let save = page.choice.as_ref().map(|c| Effect::SaveSetup {
+            key: c.key.clone(),
+            picked: c.picked,
+        });
+        self.step(Step::Close);
+        if save.is_some() {
+            self.say("Saving…");
+        }
+        save.into_iter().collect()
+    }
+
+    /// Over the pop-up: a click on an option picks it, a click outside closes, the wheel moves.
+    pub(super) fn popup_mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
+        let by = match event.kind {
+            MouseEventKind::ScrollDown => 1,
+            MouseEventKind::ScrollUp => -1,
+            MouseEventKind::Down(MouseButton::Left) => 0,
+            _ => return Vec::new(),
+        };
+        if by != 0 {
+            return self.act(Act::Move(By::Rows(by)));
+        }
+        let at = Position::new(event.column, event.row);
+        let hit = self.cx().and_then(|cx| {
+            let (over, popup, _) = crate::shell::over::setting::popup(self, &cx)?;
+            Some(crate::widgets::popup::at(over, &popup, at))
+        });
+        match (hit.flatten(), &mut self.mode) {
+            (None, _) => self.step(Step::Close),
+            (Some(Some(option)), Mode::Setting(page)) => {
+                if let Some(choice) = &mut page.choice {
+                    choice.pick(option);
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    pub(crate) fn offered_read(&mut self, read: Result<Vec<Choice>, String>) {
+        self.offered = match read {
+            Ok(choices) => Offered::Read(choices),
+            Err(why) => Offered::Failed(why),
+        };
+        self.need = Need::Document;
+    }
+
+    /// Says what was saved, takes a saved theme at once, and reads the choices again.
+    pub(crate) fn setup_saved(
+        &mut self,
+        key: &str,
+        picked: usize,
+        saved: Result<Vec<String>, String>,
+    ) -> Vec<Effect> {
+        let named = self.chosen(key, picked);
+        let files = match saved {
+            Ok(files) => files,
+            Err(why) => {
+                self.notice = Some(Notice::Failed(format!("{} is not saved: {why}", named.0)));
+                return Vec::new();
+            }
+        };
+        if let Some(scheme) = named.2 {
+            self.theme = self.theme.with(scheme);
+        }
+        self.notice = Some(Notice::Said(self.saved_in(&named, &files)));
+        self.offered = Offered::Reading;
+        self.need = Need::Document;
+        vec![Effect::ReadSetup]
+    }
+
+    /// The choice's title, the label of option `picked`, and the theme it names.
+    fn chosen(&self, key: &str, picked: usize) -> (String, String, Option<Scheme>) {
+        let Offered::Read(choices) = &self.offered else {
+            return (key.to_owned(), String::new(), None);
+        };
+        let Some(choice) = choices.iter().find(|c| c.key == key) else {
+            return (key.to_owned(), String::new(), None);
+        };
+        let label = choice.options.get(picked).map(|o| o.label.clone());
+        let label = label.unwrap_or_default();
+        let scheme = choice.theme.then(|| Scheme::named(&label)).flatten();
+        (choice.title.clone(), label, scheme)
+    }
+
+    fn saved_in(
+        &self,
+        (title, label, _): &(String, String, Option<Scheme>),
+        files: &[String],
+    ) -> String {
+        if files.is_empty() {
+            return format!("{title}: {label} was saved already. Nothing changed.");
+        }
+        let short = |file: &String| {
+            self.cx()
+                .map_or(file.clone(), |cx| cx.facts.names.path(file))
+        };
+        let files: Vec<String> = files.iter().map(short).collect();
+        format!("{title}: {label}, saved in {}.", files.join(" and "))
+    }
+}
+
+/// The pick moved as the arrows ask: a row at a time, or to the first or the last option.
+pub(super) fn pick_by(choice: &mut Choice, by: By) {
+    match by {
+        By::Rows(n) | By::Screens(n) => {
+            for _ in 0..n.unsigned_abs() {
+                choice.step_row(n > 0);
+            }
+        }
+        By::First => choice.pick(0),
+        By::Last => choice.pick(choice.options.len().saturating_sub(1)),
+    }
+}

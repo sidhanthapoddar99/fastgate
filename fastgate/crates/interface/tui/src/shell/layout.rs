@@ -177,7 +177,8 @@ impl Body {
         };
         let rest = down(rest, graph.height);
         let groups = groups(shown);
-        let beside = page.width >= BESIDE && !groups.is_empty();
+        // The setup pages are lists alone: Enter opens a row's own page.
+        let beside = page.width >= BESIDE && !groups.is_empty() && !app.page.is_setup();
         let mut body = Self {
             tiles,
             boxes: Vec::new(),
@@ -190,7 +191,11 @@ impl Body {
         let at = app.position();
         if !beside {
             let deep = detail_rows(app.page, app.size.1) + EDGES;
-            let kept = if groups.is_empty() { 0 } else { deep };
+            let kept = if groups.is_empty() || app.page.is_setup() {
+                0
+            } else {
+                deep
+            };
             let list = Rect {
                 height: rest.height.saturating_sub(kept),
                 ..rest

@@ -3,7 +3,7 @@
 //! `cargo test -p fastgate-tui live_story -- --ignored --nocapture`
 //!
 //! Each second shows the timeline's next document, and after its last second it begins again.
-//! Logs and the help for keys are not there, and a theme is not saved. `q` quits.
+//! Logs and the help for keys are not there, and a pick of setup is kept in memory only. `q` quits.
 
 use super::timeline;
 use crate::{Actions, LogText, Scheme, Source};
@@ -33,7 +33,10 @@ impl Source for Story {
     fn want_activity(&mut self, _: bool) {}
 }
 
-struct Nothing;
+/// Saves nothing to disk. Setup's picks are kept in memory, so the story shows them.
+struct Nothing {
+    choices: std::sync::Mutex<Vec<crate::setup::Choice>>,
+}
 
 impl Actions for Nothing {
     fn log(&self, _: &Path, _: usize) -> Result<LogText, String> {
@@ -48,6 +51,21 @@ impl Actions for Nothing {
         Err("the story saves nothing".to_owned())
     }
 
+    fn setup_choices(&self) -> Result<Vec<crate::setup::Choice>, String> {
+        Ok(fastgate_base::sync::lock(&self.choices).clone())
+    }
+
+    fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String> {
+        let mut choices = fastgate_base::sync::lock(&self.choices);
+        let choice = choices.iter_mut().find(|c| c.key == key);
+        let choice = choice.ok_or_else(|| format!("the story offers no {key}"))?;
+        if choice.picked == picked {
+            return Ok(Vec::new());
+        }
+        choice.picked = picked;
+        Ok(vec![super::choices::FILE.to_owned()])
+    }
+
     fn stop_asked(&self) -> bool {
         false
     }
@@ -59,5 +77,8 @@ fn live_story() {
     let story = Story {
         started: Instant::now(),
     };
-    crate::run(story, Arc::new(Nothing), Scheme::Violet, None).expect("the view ran");
+    let actions = Nothing {
+        choices: std::sync::Mutex::new(super::choices::all()),
+    };
+    crate::run(story, Arc::new(actions), Scheme::Violet, None).expect("the view ran");
 }

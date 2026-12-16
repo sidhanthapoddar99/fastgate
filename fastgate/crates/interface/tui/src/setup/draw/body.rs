@@ -26,6 +26,26 @@ pub(super) fn lines(
         Page::Review => untagged(review(form, plan, theme, width)),
         Page::Done => untagged(sections(form.done(), theme, width)),
     };
+    scrolled(lines, tags, room)
+}
+
+/// A choice's page alone, as the live view shows it in a box of `width` and `room` rows.
+pub(crate) fn choice_page(
+    choice: &Choice,
+    theme: &Theme,
+    width: usize,
+    room: usize,
+) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
+    let (lines, tags) = self::choice(choice, theme, width);
+    scrolled(lines, tags, room)
+}
+
+/// The `room` rows that show the options whole, from the top where they fit.
+fn scrolled(
+    lines: Vec<Line<'static>>,
+    tags: Vec<Option<usize>>,
+    room: usize,
+) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
     let first = tags.iter().position(Option::is_some);
     let last = tags.iter().rposition(Option::is_some);
     let top = match (first, last) {

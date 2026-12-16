@@ -57,8 +57,8 @@ pub trait Source: Send + 'static {
     fn want_activity(&mut self, wanted: bool);
 }
 
-/// What the view may ask of the program. `log`, `about` and `save_theme` run on threads of their
-/// own, so they may be slow.
+/// What the view may ask of the program. Everything but `stop_asked` runs on a thread of its own,
+/// so it may be slow.
 pub trait Actions: Send + Sync + 'static {
     /// At most the last `max` bytes of a log, from wherever they begin.
     fn log(&self, path: &Path, max: usize) -> Result<LogText, String>;
@@ -66,6 +66,11 @@ pub trait Actions: Send + Sync + 'static {
     fn about(&self, key: &str) -> Result<String, String>;
     /// Saves the theme and gives back the file it is in.
     fn save_theme(&self, scheme: Scheme) -> Result<String, String>;
+    /// Every choice `fastgate setup` offers on this machine, each on what is saved now.
+    fn setup_choices(&self) -> Result<Vec<setup::Choice>, String>;
+    /// Saves one choice at option `picked` as `fastgate setup` would, and gives back the files
+    /// written: none when it was saved so already.
+    fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String>;
     /// Someone asked the program to end from outside.
     fn stop_asked(&self) -> bool;
 }

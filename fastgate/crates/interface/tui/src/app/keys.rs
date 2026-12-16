@@ -13,6 +13,8 @@ pub(crate) enum Where {
     Page,
     Opened,
     Help,
+    /// A setting's own page.
+    Setting,
     /// A text field: every letter and digit is text.
     Typing,
     /// The window is too small to show what a key would change.
@@ -47,6 +49,7 @@ use KeyCode::{BackTab, Char, Down, End, Enter, Esc, Home, Left, PageDown, PageUp
 const MENU: &[Where] = &[Where::Menu];
 const PAGE: &[Where] = &[Where::Page];
 const OPENED: &[Where] = &[Where::Opened];
+const SETTING: &[Where] = &[Where::Setting];
 const TYPING: &[Where] = &[Where::Typing];
 const BOTH: &[Where] = &[Where::Page, Where::Opened];
 const LISTS: &[Where] = &[Where::Page, Where::Opened, Where::Help];
@@ -60,7 +63,13 @@ const ROWS: &[(KeyCode, Act)] = &[
 
 pub(crate) const TABLE: &[Key] = &[
     key(
-        &[Where::Menu, Where::Page, Where::Opened, Where::Help],
+        &[
+            Where::Menu,
+            Where::Page,
+            Where::Opened,
+            Where::Setting,
+            Where::Help,
+        ],
         "1 to 9",
         "go to a page",
         &[
@@ -139,12 +148,43 @@ pub(crate) const TABLE: &[Key] = &[
         &[(Enter, Act::Enter)],
     ),
     key(OPENED, "Enter", "the log alone", &[(Enter, Act::Enter)]),
+    key(
+        SETTING,
+        "↑↓",
+        "a setting's pop-up: pick an option, also j and k",
+        &[
+            (Down, Act::Move(By::Rows(1))),
+            (Up, Act::Move(By::Rows(-1))),
+            (Char('j'), Act::Move(By::Rows(1))),
+            (Char('k'), Act::Move(By::Rows(-1))),
+            (Home, Act::Move(By::First)),
+            (End, Act::Move(By::Last)),
+        ],
+    ),
+    key(
+        SETTING,
+        "←→",
+        "the option beside it in a shared row; ← elsewhere closes, also h and l",
+        &[
+            (Left, Act::Side(-1)),
+            (Right, Act::Side(1)),
+            (Char('h'), Act::Side(-1)),
+            (Char('l'), Act::Side(1)),
+        ],
+    ),
+    key(
+        SETTING,
+        "Enter",
+        "save the picked option",
+        &[(Enter, Act::Enter)],
+    ),
     key(TYPING, "Enter", "", &[(Enter, Act::Keep)]),
     key(
         &[
             Where::Menu,
             Where::Page,
             Where::Opened,
+            Where::Setting,
             Where::Help,
             Where::Typing,
         ],
@@ -215,7 +255,13 @@ pub(crate) const TABLE: &[Key] = &[
         &[(Char('r'), Act::Refresh)],
     ),
     key(
-        &[Where::Menu, Where::Page, Where::Opened, Where::Help],
+        &[
+            Where::Menu,
+            Where::Page,
+            Where::Opened,
+            Where::Setting,
+            Where::Help,
+        ],
         "?",
         "this help",
         &[(Char('?'), Act::Explain)],
@@ -225,6 +271,7 @@ pub(crate) const TABLE: &[Key] = &[
             Where::Menu,
             Where::Page,
             Where::Opened,
+            Where::Setting,
             Where::Help,
             Where::Small,
         ],
@@ -287,6 +334,7 @@ mod tests {
             Where::Menu,
             Where::Page,
             Where::Opened,
+            Where::Setting,
             Where::Help,
             Where::Typing,
         ] {

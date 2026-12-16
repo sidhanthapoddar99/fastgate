@@ -4,6 +4,7 @@
 mod deeper;
 mod mouse;
 mod moves;
+mod setting;
 
 use super::mode::{Mode, Step};
 use super::trail::{Choice, Picker};
@@ -34,6 +35,8 @@ pub(crate) enum Act {
     Range,
     Copy,
     Target(i8),
+    /// A setting's pop-up: the option beside the picked one in a shared row; `←` elsewhere closes.
+    Side(i8),
     Failure(i8),
     Match(i8),
     /// Analytics: the next tab, what its graphs count, what colours their bars.
@@ -102,6 +105,7 @@ impl App {
             Act::Range => self.range(),
             Act::Copy => return self.copy(),
             Act::Target(by) => return self.turn_target(by),
+            Act::Side(by) => self.side(by),
             Act::Failure(by) => {
                 let shown = self.mode.opened_mut().map(|o| o.show_failure(by));
                 if let Some(Err(why)) = shown {

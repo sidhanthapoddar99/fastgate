@@ -115,6 +115,12 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
                 read: actions.about(&key),
                 key,
             },
+            Work::ReadSetup => Msg::Offered(actions.setup_choices()),
+            Work::SaveSetup { key, picked } => Msg::SetupSaved {
+                saved: actions.save_setup(&key, picked),
+                key,
+                picked,
+            },
         };
         if mail.send(Mail::Said(done)).is_err() {
             return;

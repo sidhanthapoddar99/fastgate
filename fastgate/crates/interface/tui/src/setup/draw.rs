@@ -1,7 +1,7 @@
 //! Draws the form into a buffer. Every page has the same frame: a head with where the person is,
 //! the row of steps, the page itself, and the keys at the foot.
 
-mod body;
+pub(crate) mod body;
 mod sketch;
 
 use super::form::{Form, Move, Page};

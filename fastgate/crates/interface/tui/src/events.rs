@@ -44,6 +44,8 @@ enum Ask {
 enum Work {
     Save(Scheme),
     About(String),
+    ReadSetup,
+    SaveSetup { key: String, picked: usize },
 }
 
 /// The ways from the screen's thread to the others.
@@ -97,6 +99,11 @@ impl Links {
             Effect::ReadCases(wanted) => drop(self.asks.send(Ask::Cases(wanted))),
             Effect::ReadActivity(wanted) => drop(self.asks.send(Ask::Activity(wanted))),
             Effect::About(key) => drop(self.work.send(Work::About(key))),
+            Effect::ReadSetup => drop(self.work.send(Work::ReadSetup)),
+            Effect::SaveSetup { key, picked } => {
+                self.saving += 1;
+                drop(self.work.send(Work::SaveSetup { key, picked }));
+            }
             Effect::SaveTheme(scheme) => {
                 self.saving += 1;
                 drop(self.work.send(Work::Save(scheme)));
@@ -121,7 +128,7 @@ impl Links {
                 slot.take().map(|(doc, first)| Msg::Document { doc, first })
             }
             Mail::Said(msg) => {
-                if matches!(msg, Msg::ThemeSaved(_)) {
+                if matches!(msg, Msg::ThemeSaved(_) | Msg::SetupSaved { .. }) {
                     self.saving = self.saving.saturating_sub(1);
                 }
                 Some(msg)

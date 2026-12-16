@@ -98,6 +98,18 @@ fn hints(app: &App) -> Vec<Hint> {
             at(Act::Quit, "quit", 2),
         ],
         Mode::Opened(run) => of_run(run, at),
+        Mode::Setting(page) if page.choice.is_some() => vec![
+            at(select, "pick", 1),
+            at(Act::Enter, "save", 0),
+            at(Act::Back, "close", 0),
+            at(Act::Explain, "help", 2),
+            at(Act::Quit, "quit", 3),
+        ],
+        Mode::Setting(_) => vec![
+            at(Act::Back, "close", 0),
+            at(Act::Explain, "help", 1),
+            at(Act::Quit, "quit", 2),
+        ],
         Mode::Page => of_page(app, at),
         Mode::Menu => vec![
             at(Act::Turn(1), "pages", 1),
@@ -126,6 +138,8 @@ fn deeper(app: &App) -> String {
             return format!("runs of {}", fmt::fit(&name.unwrap_or(project), NAME));
         }
         Enter::NextTheme => "change theme",
+        Enter::Setting => "open",
+        Enter::Choose(_) => "change",
     }
     .into()
 }

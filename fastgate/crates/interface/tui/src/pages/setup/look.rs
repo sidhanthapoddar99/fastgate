@@ -1,8 +1,10 @@
-//! The theme: its name, a sample of its colours and signs, and how to change it.
+//! What setup offers: a row for each choice with its pick, and the theme's own row, with a sample
+//! of its colours and signs, until the choices are read.
 
-use crate::cx::Cx;
+use crate::cx::{Cx, Offered};
 use crate::fmt;
 use crate::pages::{Detail, Room};
+use crate::setup::Choice;
 use crate::theme::{Phase, Role, Scheme};
 use crate::widgets::told_in;
 use ratatui::text::{Line, Span};
@@ -92,4 +94,83 @@ pub(super) fn detail(cx: &Cx<'_>, room: Room) -> Detail {
     }
     lines.truncate(usize::from(room.rows));
     Detail::new(cx, format!("Theme: {}", value(cx)), scheme.blurb(), lines)
+}
+
+/// The title of the box of setup's choices, or of the theme alone until they are read.
+pub(super) fn section(setup: &super::Setup) -> &'static str {
+    match setup.choices.is_empty() {
+        true => "Theme",
+        false => "Setup · Enter or a click changes one",
+    }
+}
+
+/// The choice's title and its pick, then whether that is what fastgate recommends.
+pub(super) fn choice_cells(cx: &Cx<'_>, choice: &Choice, widths: &[u16]) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let mark = recommends(choice);
+    let picked = Span::styled(choice.picked_label().to_owned(), t.bold());
+    if widths.len() < 3 {
+        let room = usize::from(widths.last().copied().unwrap_or(0));
+        let title = format!("{:<44}", fmt::fit(&choice.title, 42));
+        let mut line = Line::from(vec![Span::raw(title), picked]);
+        if line.width() + 3 + fmt::cells(&mark.content) <= room {
+            line.push_span(Span::raw("   "));
+            line.push_span(mark);
+        }
+        return vec![line];
+    }
+    let pick = Line::from(vec![picked, Span::raw("   "), mark]);
+    vec![
+        Line::raw(choice.short.clone()),
+        Line::raw(choice.title.clone()),
+        pick,
+    ]
+}
+
+/// `✓ recommended` beside the pick fastgate recommends, else the one it recommends.
+fn recommends(choice: &Choice) -> Span<'static> {
+    let label = &choice.options[choice.recommended].label;
+    match choice.picked == choice.recommended {
+        true => Span::raw("✓ recommended"),
+        false => Span::raw(format!("recommended: {label}")),
+    }
+}
+
+/// What a choice's row says beside the list, where a page shows it.
+pub(super) fn choice_detail(cx: &Cx<'_>, choice: &Choice, room: Room) -> Detail {
+    let t = cx.theme;
+    let lines = [
+        ("Picked", choice.picked_label()),
+        ("Enter", "shows every option, with what each does here"),
+    ];
+    let lines = lines
+        .iter()
+        .flat_map(|l| told_in(t, *l, (room.width, NAME), 2))
+        .collect();
+    Detail::new(cx, choice.title.clone(), String::new(), lines)
+}
+
+/// Why setup's choices are not listed: still being read, or why they could not be.
+fn offer_words(cx: &Cx<'_>) -> (Role, String) {
+    match cx.offered {
+        Offered::Failed(why) => (
+            Role::Warn,
+            format!("! Setup's choices could not be read: {why}"),
+        ),
+        Offered::Read(_) => (Role::Dim, "Setup offers no choice on this machine.".into()),
+        Offered::NotAsked | Offered::Reading => (Role::Dim, "Reading what setup offers…".into()),
+    }
+}
+
+pub(super) fn offer_cells(cx: &Cx<'_>, columns: usize) -> Vec<Line<'static>> {
+    let (role, words) = offer_words(cx);
+    let mut cells = vec![Line::default(); columns.saturating_sub(1)];
+    cells.push(Line::from(cx.theme.span(role, words)));
+    cells
+}
+
+pub(super) fn offer_detail(cx: &Cx<'_>, room: Room) -> Detail {
+    let (_, words) = offer_words(cx);
+    let lines = told_in(cx.theme, ("Why", &words), (room.width, NAME), usize::MAX);
+    Detail::new(cx, "Setup's choices".to_owned(), String::new(), lines)
 }

@@ -92,10 +92,13 @@ fn what_is_off_comes_first_with_the_command_that_turns_it_on() {
     let mut stage = stage(story(), "", 120, 40);
     let screen = stage.screen(120, 40);
     assert!(line(&screen, "▌").contains("! off"), "{screen}");
-    // The command wraps under its name, where one line would cut it.
-    assert!(line(&screen, "Turn it on    ").contains("fastgate doctor --fix"));
-    assert!(line(&screen, "io-accounting").contains("              io-accounting"));
     assert!(screen.contains("4 of 5 on") && screen.contains("! 1 can be turned on"));
+    // Its own page says how to turn it on; 50 columns make the command wrap under its name.
+    let page = self::stage(story(), "enter", 80, 40).screen(80, 40);
+    assert!(
+        line(&page, "Turn it on    ").contains("fastgate doctor --fix"),
+        "{page}"
+    );
     stage.press("c");
     let sent = format!("{:?}", stage.did);
     assert!(
@@ -143,13 +146,13 @@ fn a_disk_that_cannot_be_asked_says_why_and_what_helps() {
             disk.wear_fix = Some("sudo systemctl enable --now udisks2".into());
         }
     }
-    let screen = full(doc.clone(), "down");
+    assert!(full(doc.clone(), "").contains("3 of 4 on"));
+    let screen = full(doc.clone(), "down enter");
     assert!(screen.contains("How worn the disk is: unknown"), "{screen}");
     assert!(screen.contains("the udisks service is not running"));
     assert!(screen.contains("Turn it on    sudo systemctl enable --now udisks2"));
-    assert!(screen.contains("3 of 4 on"));
     // Beside a narrow list the words wrap, and none is lost.
-    let narrow = self::screen(doc, "down");
+    let narrow = stage(doc, "down enter", 80, 40).screen(80, 40);
     for word in ["udisks", "service", "running", "systemctl", "udisks2"] {
         assert!(narrow.contains(word), "{word}:\n{narrow}");
     }
@@ -254,20 +257,16 @@ fn a_warning_about_the_settings_stands_above_them() {
 
 #[test]
 fn the_selected_setting_says_what_it_does_and_what_it_wins_over() {
-    let screen = settings(story(), "/ test.budget enter", 120, 40).screen(120, 40);
-    // The value has its own line where the title and the place do not both fit.
-    assert!(line(&screen, "Value         ").contains("1s"), "{screen}");
+    let screen = settings(story(), "/ test.budget enter enter", 80, 40).screen(80, 40);
+    assert!(screen.contains("test.budget: 1s"), "{screen}");
     assert!(screen.contains("set in fastgate.toml:6"), "{screen}");
     assert!(screen.contains("What test.budget does."), "{screen}");
-    // Beside a narrow list the sentences wrap, and every word stays.
     let wins = line(&screen, "Wins over");
-    assert!(wins.contains("the same setting in 1"), "{screen}");
-    assert!(line(&screen, "other place").contains("              other place"));
-    assert!(line(&screen, "Read more").contains("fastgate config explain"));
     assert!(
-        line(&screen, "              test.budget").contains("│"),
+        wins.contains("the same setting in 1 other place"),
         "{screen}"
     );
+    assert!(line(&screen, "Read more").contains("fastgate config explain test.budget"));
 }
 
 #[test]
@@ -323,4 +322,22 @@ fn each_settings_page_lists_its_own_layer_and_current_settings_lists_all() {
     ] {
         assert!(all.contains(key), "{key}\n{all}");
     }
+}
+
+#[test]
+fn a_setting_opens_in_a_pop_up_over_its_list_and_esc_closes_it() {
+    let mut stage = settings(story(), "/ test.budget enter", 120, 40);
+    let list = stage.screen(120, 40);
+    // The list has no detail beside it.
+    assert!(!list.contains("What test.budget does."), "{list}");
+    stage.press("enter");
+    let page = stage.screen(120, 40);
+    assert!(line(&page, "test.budget: 1s").contains('╭'), "{page}");
+    assert!(page.contains("What test.budget does."), "{page}");
+    assert!(page.contains("set in fastgate.toml:6"), "{page}");
+    assert!(page.contains("Esc close"), "{page}");
+    stage.press("esc");
+    assert_eq!(stage.screen(120, 40), list);
+    stage.press("enter left");
+    assert_eq!(stage.screen(120, 40), list, "← closes too");
 }
