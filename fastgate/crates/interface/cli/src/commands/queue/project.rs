@@ -70,12 +70,13 @@ impl Checkout {
         }
     }
 
-    /// The checkout, opened on the first use that succeeds.
+    /// The checkout, opened on the first use that succeeds. The open is the process's own, which
+    /// the runners' readers of the files share.
     pub(crate) fn repo(&self) -> fastgate_diag::Result<&Repo> {
         if let Some(repo) = self.repo.get() {
             return Ok(repo);
         }
-        let repo = Repo::open(&self.root)?;
+        let repo = Repo::open_kept(&self.root)?;
         Ok(self.repo.get_or_init(|| repo))
     }
 

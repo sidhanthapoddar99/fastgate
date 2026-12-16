@@ -26,7 +26,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-fn git(root: &Path, args: &[&str]) {
+pub(super) fn git(root: &Path, args: &[&str]) {
     let mut command = Command::new("git");
     command
         .args(args)
@@ -127,18 +127,18 @@ static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
 
 /// A checkout of Rust targets, each over the package folder of its own name, with a home for their
 /// passes and a stub `cargo` on the search path they run with.
-struct Checkout {
+pub(super) struct Checkout {
     dir: tempfile::TempDir,
-    names: Vec<String>,
-    loaded: Loaded,
-    home: Home,
+    pub(super) names: Vec<String>,
+    pub(super) loaded: Loaded,
+    pub(super) home: Home,
     project: ProjectId,
     env: BTreeMap<String, String>,
 }
 
 impl Checkout {
     /// Each target of `names` also reads the file that `reads` gives its name.
-    fn new(names: Vec<String>, reads: impl Fn(&str) -> &'static str) -> Self {
+    pub(super) fn new(names: Vec<String>, reads: impl Fn(&str) -> &'static str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
         fs::create_dir(&root).unwrap();
@@ -168,22 +168,27 @@ impl Checkout {
         }
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(super) fn write(&self, path: &str, text: &str) {
         fs::write(self.loaded.root.join(path), text).unwrap();
     }
 
-    fn claim(&self, name: &str) -> Folder {
+    pub(super) fn claim(&self, name: &str) -> Folder {
         Folder::claim(&self.dir.path().join(name)).unwrap()
     }
 
-    fn asked(&self, names: &[String]) -> Vec<(String, BTreeMap<String, String>)> {
+    pub(super) fn asked(&self, names: &[String]) -> Vec<(String, BTreeMap<String, String>)> {
         names
             .iter()
             .map(|name| (name.clone(), self.env.clone()))
             .collect()
     }
 
-    fn run<'a>(&'a self, home: &'a Home, dir: &'a Folder, languages: &'a Languages<'a>) -> Run<'a> {
+    pub(super) fn run<'a>(
+        &'a self,
+        home: &'a Home,
+        dir: &'a Folder,
+        languages: &'a Languages<'a>,
+    ) -> Run<'a> {
         self.run_of(&NONE, home, dir, languages)
     }
 
@@ -229,7 +234,7 @@ impl Checkout {
     }
 
     /// Stores a pass of each of `names`.
-    fn prime(&self, names: &[String]) {
+    pub(super) fn prime(&self, names: &[String]) {
         let lang = StubRust::default();
         let languages = Languages::new().with(&lang);
         let dir = self.claim("prime");
@@ -255,7 +260,7 @@ impl Checkout {
 /// optionally asking a tool for the compiler version, or panicking on a chosen
 /// `(pkg, call_index)` to test worker panic safety.
 #[derive(Default)]
-struct StubRust {
+pub(super) struct StubRust {
     warning: Option<&'static str>,
     asks_a_tool: bool,
     panic_pkg: Option<&'static str>,
@@ -450,7 +455,7 @@ fn keys_equal_one_verdict_key_per_build() {
 }
 
 /// `count` target names that start with `prefix`.
-fn names(prefix: &str, count: usize) -> Vec<String> {
+pub(super) fn names(prefix: &str, count: usize) -> Vec<String> {
     (0..count).map(|i| format!("{prefix}{i}")).collect()
 }
 

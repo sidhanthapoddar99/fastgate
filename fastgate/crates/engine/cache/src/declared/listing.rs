@@ -107,6 +107,15 @@ impl<'a> Listing<'a> {
         Ok(Self::of(place, Arc::new(files), Vec::new()))
     }
 
+    /// Looks at the checkout now as [`Files::first`] does: with the file list this process took
+    /// first, for the first moment before a run. Every answer from it waits for [`Listing::next`]
+    /// or [`Listing::after`], which list again.
+    pub fn first(place: Arc<Place<'a>>, until: Instant) -> Result<Self, Unkeyable> {
+        let _list = fastgate_base::trace::span("cache_checkout_list");
+        let files = Files::first(&place.repo, &place.folder, &place.exclude, until)?;
+        Ok(Self::of(place, Arc::new(files), Vec::new()))
+    }
+
     /// Looks again at the checkout of an earlier look, and names what moved since that look began.
     /// When something moved, the look that found it is this moment's look.
     pub fn after(

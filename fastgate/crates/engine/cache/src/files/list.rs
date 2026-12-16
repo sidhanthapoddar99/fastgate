@@ -29,7 +29,9 @@ pub(super) struct List {
     private: Vec<Vec<(String, String)>>,
 }
 
-pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
+/// The list of `look`. A `first` look takes what this process listed first, as [`Tree::files`]
+/// says; a later look asks Git again.
+pub(super) fn list(repo: &Repo, look: &Look, first: bool) -> Result<List, Stop> {
     let mut list = List {
         paths: Vec::new(),
         trees: Vec::new(),
@@ -46,7 +48,7 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
     }];
     while let Some(tree) = next.pop() {
         list.heads.push(tree.head());
-        let (tracked, others) = tree.files(&mut index, look.until)?;
+        let (tracked, others) = tree.files(&mut index, look.until, first)?;
         let mut private = Vec::new();
         for entry in tracked {
             match entry {

@@ -4,7 +4,7 @@ use super::Stop;
 use super::stamp::{Stamp, refused, unreadable};
 use crate::key::feed;
 use fastgate_base::forbidden;
-use fastgate_workspace::git::{Inherited, Repo};
+use fastgate_workspace::git::{Inherited, LsFiles, Repo};
 use sha2::Sha256;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -43,25 +43,34 @@ pub(super) enum Tracked {
 struct Answer(mpsc::Receiver<Option<Vec<u8>>>);
 
 impl Answer {
-    /// What Git printed, cut at each NUL.
-    fn wait(self, until: Instant) -> Result<Vec<String>, Stop> {
+    /// What Git printed.
+    fn bytes(self, until: Instant) -> Result<Vec<u8>, Stop> {
         let left = until.saturating_duration_since(Instant::now());
-        let bytes = match self.0.recv_timeout(left) {
-            Ok(Some(bytes)) => bytes,
-            Err(mpsc::RecvTimeoutError::Timeout) => return Err(Stop::Late),
+        match self.0.recv_timeout(left) {
+            Ok(Some(bytes)) => Ok(bytes),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(Stop::Late),
             _ => {
                 let why = "`git ls-files` could not answer for the checkout";
-                return Err(Stop::Refused(why.into()));
+                Err(Stop::Refused(why.into()))
             }
-        };
-        let texts = bytes
-            .split(|&byte| byte == 0)
-            .filter(|text| !text.is_empty());
-        let texts = texts.map(|text| String::from_utf8(text.to_vec()));
-        texts
-            .collect::<Result<_, _>>()
-            .map_err(|_| Stop::Refused("Git lists a path that is not UTF-8".into()))
+        }
     }
+
+    /// What Git printed, cut at each NUL.
+    fn wait(self, until: Instant) -> Result<Vec<String>, Stop> {
+        texts(&self.bytes(until)?)
+    }
+}
+
+/// Git's answer cut at each NUL.
+fn texts(bytes: &[u8]) -> Result<Vec<String>, Stop> {
+    let texts = bytes
+        .split(|&byte| byte == 0)
+        .filter(|text| !text.is_empty());
+    let texts = texts.map(|text| String::from_utf8(text.to_vec()));
+    texts
+        .collect::<Result<_, _>>()
+        .map_err(|_| Stop::Refused("Git lists a path that is not UTF-8".into()))
 }
 
 impl Tree {
@@ -87,13 +96,26 @@ impl Tree {
     /// Every path in the index, and every file that Git would add. A nested repository is one path
     /// with a slash at its end. Paths are relative to this tree.
     /// Each line of the index is fed into `index`, so its digest says what is staged.
+    /// A `first` look takes the listing this process kept while the index is the same file. Every
+    /// listing Git gives here is kept in its place, so the next first look takes the newest.
     pub(super) fn files(
         &self,
         index: &mut Sha256,
         until: Instant,
+        first: bool,
     ) -> Result<(Vec<Tracked>, Vec<String>), Stop> {
-        let others = self.ask(&["--others", "--exclude-standard"]);
-        let tracked = self.ask(&["-v", "-s"]).wait(until)?;
+        let ask = || -> Result<LsFiles, Stop> {
+            let others = self.ask(&["--others", "--exclude-standard"]);
+            let tracked = self.ask(&["-v", "-s"]).bytes(until)?;
+            let untracked = others.bytes(until)?;
+            Ok(LsFiles { tracked, untracked })
+        };
+        let kept = first.then(|| self.repo.kept_listing()).flatten();
+        let listed = match kept {
+            Some(listed) => listed,
+            None => self.repo.list_and_keep(ask)?,
+        };
+        let tracked = texts(&listed.tracked)?;
         for line in &tracked {
             feed(index, self.prefix.as_bytes(), line.as_bytes());
         }
@@ -103,7 +125,7 @@ impl Tree {
             .collect::<Option<_>>();
         let why = "Git's index has an entry of an unknown form";
         let tracked = tracked.ok_or_else(|| Stop::Refused(why.into()))?;
-        Ok((tracked, others.wait(until)?))
+        Ok((tracked, texts(&listed.untracked)?))
     }
 
     /// What Git ignores: files, and folders with a slash at their end. A folder that holds only

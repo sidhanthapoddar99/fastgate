@@ -308,12 +308,15 @@ child_tests! {
         let dir = tmp.path();
         write(dir, "sub/proj/new.txt", "x\n");
         write(dir, "a/x.txt", "two\n");
-        for root in [dir.to_path_buf(), dir.join("sub/proj")] {
-            let r = Repo::open(&root).unwrap();
+        let roots = [dir.to_path_buf(), dir.join("sub/proj")];
+        // Before any comparison, so that Git lists the names afresh.
+        let names = roots.each_ref().map(|root| Repo::open(root).unwrap().tracked().unwrap());
+        for (root, names) in roots.iter().zip(names) {
+            let r = Repo::open(root).unwrap();
             let (_, tracked) = r.changed_tracked("main", none).unwrap();
             let (_, inventory) = r.changed_inventory("main", none).unwrap();
-            assert_eq!(tracked.unwrap(), r.tracked().unwrap(), "{}", root.display());
-            assert_eq!(inventory.tracked, r.tracked().unwrap(), "{}", root.display());
+            assert_eq!(tracked.unwrap(), names, "{}", root.display());
+            assert_eq!(inventory.tracked, names, "{}", root.display());
         }
         git(dir, &["sparse-checkout", "set", "--cone", "a"]);
         let r = Repo::open(dir).unwrap();

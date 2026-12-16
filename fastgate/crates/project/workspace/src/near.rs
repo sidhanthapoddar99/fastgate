@@ -67,10 +67,13 @@ fn write(open: &Mutex<bool>, file: &Path, steps: &Steps) {
     }
 }
 
-/// Every file Git lists under the root, with the bytes of those `reads` names, or nothing when Git
-/// cannot list them.
+/// Every file Git lists under the root as the process first found the checkout, with the bytes of
+/// those `reads` names, or nothing when Git cannot list them. The order this gives needs no later
+/// file: a test that came since runs in its own place.
 fn checkout(root: &Path, reads: fn(&str) -> bool) -> Option<BTreeMap<String, Option<Vec<u8>>>> {
-    let files = Repo::open(root).and_then(|repo| repo.files()).ok()?;
+    let files = Repo::open_kept(root)
+        .and_then(|repo| repo.first_files())
+        .ok()?;
     let read = |name: &String| {
         let wanted = reads(name);
         wanted

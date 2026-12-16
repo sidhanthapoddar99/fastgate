@@ -54,7 +54,7 @@ impl Files {
     /// still vouch, as the index on disk does for [`Files::look`].
     pub(crate) fn later(&self, until: Instant) -> Result<Option<(Files, Vec<PathBuf>)>, Unkeyable> {
         let look = look(&self.root, &self.exclude, until);
-        let mut list = list(&self.repo, &look)?;
+        let mut list = list(&self.repo, &look, false)?;
         let head = list.heads != self.heads;
         let scan = scan(look, &mut list, &self.table)?;
         let (read, stale) = (scan.read, scan.stale);

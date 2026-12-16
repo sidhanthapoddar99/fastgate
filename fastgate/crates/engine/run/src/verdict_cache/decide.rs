@@ -259,11 +259,15 @@ impl<'a> Run<'a> {
     }
 
     /// The checkout now. A later decision of one run asks what moved since the one before, and
-    /// shares its look when nothing did.
+    /// shares its look when nothing did. Before the run's commands, the first takes the file list
+    /// this process took first, because each answer from it waits for a later look that lists
+    /// again: the second look of a match, and the look after a run before its pass is stored.
+    /// After them it lists the checkout now, because a failure is remembered by that look alone.
     pub(super) fn moment(&mut self) -> Result<Listing<'a>, Unkeyable> {
         let place = Arc::clone(&self.place);
         let listing = match self.files.take() {
-            None => Listing::look(place, until()),
+            None if self.after_run => Listing::look(place, until()),
+            None => Listing::first(place, until()),
             Some(files) => Listing::after(place, &files, until()),
         }?;
         self.files = Some(Arc::clone(listing.files()));

@@ -92,6 +92,8 @@ pub struct Run<'a> {
     place: Arc<Place<'a>>,
     /// The last look at the checkout's files. The next decision asks only what moved since.
     files: Option<Arc<Files>>,
+    /// Whether the run's commands have ended, so that a first look lists the checkout now.
+    after_run: bool,
     common_git_dir: PathBuf,
     /// The steps that the `parts` target running a target needs, by that target's name.
     above: BTreeMap<String, Vec<String>>,
@@ -216,6 +218,7 @@ impl<'a> Run<'a> {
             common_git_dir: place.repo.common_dir().ok()?,
             place: Arc::new(place),
             files: None,
+            after_run: false,
             above: BTreeMap::new(),
             looked: BTreeSet::new(),
             leaves: Vec::new(),
@@ -780,6 +783,8 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
 mod compiled_tests;
 #[cfg(test)]
 mod decide_tests;
+#[cfg(test)]
+mod kept_listing_tests;
 #[cfg(test)]
 mod proof_tests;
 #[cfg(test)]

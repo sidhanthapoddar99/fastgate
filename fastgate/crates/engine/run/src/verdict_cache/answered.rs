@@ -109,6 +109,7 @@ impl Run<'_> {
         since: Option<(i64, i64)>,
     ) -> BTreeMap<String, Moved> {
         self.checks = Checks::Drawn;
+        self.after_run = true;
         let names: Vec<String> = asked.iter().map(|(name, ..)| name.clone()).collect();
         let alone = self.placed(asked);
         let still = self.decide_all(&alone).reused;
@@ -139,6 +140,7 @@ impl Run<'_> {
     /// Remembers that each of `asked` failed over the files as they are now, in a run that looked
     /// for no pass. One without a key has no pass that a later run could find.
     pub fn failed(mut self, asked: Vec<Asked>) {
+        self.after_run = true;
         let asked = self.placed(asked);
         let Ok(listing) = self.moment() else {
             return;

@@ -318,9 +318,9 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
     assert!(has_stage(&changed, "selection"));
     assert_no_nested_stage(&changed, "selection");
     // Each process that picks opens its checkout once and reads the tracked names from the
-    // comparison's own copy of the index.
+    // comparison's own copy of the index, and its first look takes the comparison's list.
     let counts = &changed["counts"];
-    assert_eq!(counts["git_processes"].as_u64(), Some(44), "{counts}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(40), "{counts}");
 
     // A run its stored passes answer in part sizes one queue request, for what they left.
     fs::write(

@@ -107,13 +107,36 @@ impl Files {
         exclude: &BTreeSet<String>,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
+        Self::look_with(repo, (folder, exclude), until, false)
+    }
+
+    /// As [`Files::look`], with the file list this process took first of the checkout while its
+    /// index is the same file, and the list kept for later readers when there was none. Every
+    /// file in the list is read now, but a file Git would add that came since the list is missing
+    /// and one that went is still named, so no answer may rest on this look alone: a later look,
+    /// such as [`Files::again`], lists again and names each of them as moved.
+    pub fn first(
+        repo: &Repo,
+        folder: &Path,
+        exclude: &BTreeSet<String>,
+        until: Instant,
+    ) -> Result<Self, Unkeyable> {
+        Self::look_with(repo, (folder, exclude), until, true)
+    }
+
+    fn look_with(
+        repo: &Repo,
+        (folder, exclude): (&Path, &BTreeSet<String>),
+        until: Instant,
+        first: bool,
+    ) -> Result<Self, Unkeyable> {
         let root =
             canonical(&repo.top).map_err(|why| unreadable(&repo.top.to_string_lossy(), &why))?;
         let index = store::path(folder, &root, exclude);
         let look = look(&root, exclude, until);
         let (kept, list) = thread::scope(|threads| {
             let kept = threads.spawn(|| store::read(&index, &root));
-            let list = list(repo, &look);
+            let list = list(repo, &look, first);
             (kept.join().expect("an index of any form can be read"), list)
         });
         let mut list = list?;
