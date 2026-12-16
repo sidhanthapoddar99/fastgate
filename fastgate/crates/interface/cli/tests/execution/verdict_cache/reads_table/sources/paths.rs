@@ -151,27 +151,23 @@ fn warned(sample: &Sample, file: &str) -> String {
     cause
 }
 
-/// The scanner is advisory. An actual observed open of an omitted file vetoes
-/// both attempts, even after the once-per-checkout scan warning has been shown.
+/// The scanner is advisory. An observed ignored read adds its actual
+/// contents to the pass even when the scan did not resolve the path.
 #[track_caller]
 pub(super) fn observed(sample: &Sample, path: &str, expect_warning: bool) {
-    for attempt in 0..2 {
-        let report = ran(sample);
-        if attempt == 0 && expect_warning {
-            warning(&report, "crates/a/src/lib.rs");
-        } else if attempt == 1 {
-            assert!(scan_warnings(&report).is_empty(), "{report}");
-        }
-        assert!(
-            report["diagnostics"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|item| item["code"] == "FG2048"
-                    && item["cause"].as_str().unwrap().contains(path)),
-            "{report}"
-        );
+    let report = ran(sample);
+    if expect_warning {
+        warning(&report, "crates/a/src/lib.rs");
     }
+    assert!(
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["code"] == "FG2048" && item["cause"].as_str().unwrap().contains(path)),
+        "{report}"
+    );
+    kept(sample);
 }
 
 #[track_caller]

@@ -1,5 +1,7 @@
-//! One authority for a lane and its declared inputs. Observation may withdraw
-//! that authority for a run. It cannot add a path to a project's promise.
+//! Observations can add ignored files to a pass or veto it. They never narrow
+//! the declared inputs or change which targets an edit selects.
+
+mod observed;
 
 use super::{Pending, Run, snapshot::Snapshot};
 use crate::session::TargetReport;
@@ -58,7 +60,8 @@ impl Contracts {
             let assigns = ["boundary", "reads"]
                 .iter()
                 .any(|key| layer.tree.at(&["target", target, key]).is_some());
-            if !scopes && !assigns && layer.file.as_ref() != Some(&loaded.file) {
+            let excludes = layer.tree.at(&["cache", "exclude"]).is_some();
+            if !scopes && !assigns && !excludes && layer.file.as_ref() != Some(&loaded.file) {
                 continue;
             }
             let why =
@@ -193,6 +196,33 @@ impl Run<'_> {
         }
     }
 
+    fn accounted(
+        &self,
+        target: &TargetReport,
+        pending: &Pending,
+    ) -> Result<BTreeSet<PathBuf>, String> {
+        let mut covered = compiled(&self.loaded.root, target)?;
+        if !self.peers.is_empty()
+            && let Some(inputs) = &target.compiled_inputs
+        {
+            covered.extend(
+                inputs
+                    .peer_files
+                    .iter()
+                    .filter_map(|path| fastgate_base::path::canonical(path).ok()),
+            );
+        }
+        covered.extend(
+            pending
+                .before
+                .inputs
+                .stamps()
+                .iter()
+                .map(|stamp| self.loaded.root.join(stamp.key().0)),
+        );
+        Ok(covered)
+    }
+
     pub(super) fn contradiction(
         &mut self,
         target: &TargetReport,
@@ -203,28 +233,13 @@ impl Run<'_> {
             self.warn_shallow(active.unwatched());
         }
         let result = watch.and_then(|watch| {
-            watch.finish_with(|| {
-                let mut covered = compiled(&self.loaded.root, target)?;
-                if !self.peers.is_empty()
-                    && let Some(inputs) = &target.compiled_inputs
-                {
-                    covered.extend(
-                        inputs
-                            .peer_files
-                            .iter()
-                            .filter_map(|path| fastgate_base::path::canonical(path).ok()),
-                    );
-                }
-                covered.extend(
-                    pending
-                        .before
-                        .inputs
-                        .stamps()
-                        .iter()
-                        .map(|stamp| self.loaded.root.join(stamp.key().0)),
-                );
-                Ok(covered)
-            })
+            let mut opened = watch.reads()?;
+            if opened.is_empty() {
+                return Ok(());
+            }
+            let covered = self.accounted(target, pending)?;
+            opened.retain(|path| !covered.contains(path));
+            self.stamp_ignored(target, pending, opened)
         });
         let why = result.err()?;
         let dropped = self.store.forget_verdicts(&target.name);

@@ -25,7 +25,7 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
 
    | The `cache:` line says | Do this |
    |---|---|
-   | the boundary or reads must be committed | Review the file named in the message. Its bytes must match the committed version at `HEAD` |
+   | the boundary or reads must be committed | Review the file named in the message. Its bytes must match the committed version at `HEAD` or the result of Git’s checkout conversion |
    | FG2048 or a watch could not run | See § What counts as a change. Check the path and the platform before retrying |
    | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `[cache] exclude` |
    | the ignored `x` changed during the command | Add the name the message gives to `[cache] exclude`, if no test reads it |
@@ -69,9 +69,11 @@ Look at the other targets too. A target that writes into a shared folder makes e
 
 For a test target, start with its boundary's paths and each boundary it uses, transitively. Apply each boundary's filters as described in `02_config.md` § Boundaries, filters and warnings. Add the target's explicit `reads`, the runner's build inputs, programs, settings and dependencies. An ordinary edit outside this set leaves the target's pass intact. A shared input can invalidate several targets.
 
-Review the paths against the code, test fixtures and build scripts. For reuse, Git must have the exact project file and relevant configuration fragments at `HEAD`. This includes files that define boundaries, root filters, the target's assignment or its reads. An unstaged, staged-only or local change to these declarations can still drive selection and a fresh run. It cannot establish a new reusable pass. Commit the reviewed files through the project's usual workflow.
+Review the paths against the code, test fixtures and build scripts. For reuse, Git must have the exact project file and relevant configuration fragments at `HEAD`. Git checkout conversions such as CRLF are accepted. This includes files that define boundaries, root filters, output exclusions, the target's assignment or its reads. An unstaged, staged-only or local change to these declarations can still drive selection and a fresh run. It cannot establish a new reusable pass. Commit the reviewed files through the project's usual workflow.
 
-On Linux fastgate watches omitted paths while an eligible test runs. An observed open outside the inputs can veto reuse, even if another process opened the file. When the watch detects an unaccounted read, fastgate keeps no pass for the affected target and reports FG2048. During parallel runs each target keeps its own key. A read inside any concurrent lane can come from a sibling worker, so only reads outside the combined lanes veto a pass. Run one target alone to check cross-lane reads. A quiet watch cannot certify a declaration. Metadata checks and attempts to open missing files can go unseen.
+On Linux fastgate watches omitted paths while an eligible test runs. If a test reads a stable file ignored by Git or the default filters, fastgate adds the path and content digest to the pass. A later run checks these files before reuse. An edit, deletion or unreadable file forces a fresh run. Observation only adds checks. It never removes a declared input or selects a target for `--changed`.
+
+An ordinary file read outside the boundary, an input that changed during the run, or a read that fastgate cannot verify prevents storage. FG2048 explains which inputs were added or why the pass was lost. Opens from other processes can count too. During parallel runs each target keeps its own key. A read inside any concurrent lane can come from a sibling worker, so only reads outside the combined lanes veto a pass. Run one target alone to check cross-lane reads. A quiet watch cannot certify a declaration. Metadata checks and attempts to open missing files can go unseen.
 
 Linux watches inside small ignored folders up to 5,000 files and 256 MiB. A larger tree gets a direct-child watch and a warning (FG2051). Fastgate can still reuse a pass there. Include deeper inputs explicitly. Tool caches and editor state are outside this watch. A command that selects tests from a cache, such as `pytest --lf` or `pytest --ff`, cannot provide a reusable pass.
 
@@ -79,7 +81,7 @@ A pass is independent of the machine grant. If a test depends on granted resourc
 
 On macOS and Windows, fastgate relies on the committed declarations without watching file opens. FG2052 appears on the first reuse per checkout, in `check` and in `why` for a cached target. A missing declaration can cause a stale pass. Set `warnings.runtime-watch = false` to suppress this notice.
 
-Choose the fix that describes the dependency. A shared fixture belongs in a boundary's `paths`. For a default-ignored input inside those paths, use `include`. For a single consumer, use `reads` even outside the boundary. Disabling `warnings.ignored-read` hides the diagnostic and leaves the refusal in place.
+Choose the fix that describes the dependency. A shared fixture belongs in a boundary's `paths`. For a default-ignored input inside those paths, use `include`. For a single consumer, use `reads` even outside the boundary. Disabling `warnings.ignored-read` hides the diagnostic. The same inputs and checks still apply.
 
 ```toml
 [boundary.billing]
@@ -99,18 +101,20 @@ Tracked and new untracked files in scope count by content unless Git ignores the
 
 One file does not count: the file that this command's own output goes to, as in `fastgate run > out.txt`. That holds only when Git does not track the file and it is empty when the run starts. A file that already holds text and that `>>` adds to counts. The file of `| tee out.txt` counts too, because fastgate cannot see who writes it. Put such files outside the project or in `.gitignore`.
 
-**Files Git ignores inside the scope.** Boundary filters still apply. For real inputs in Git-ignored folders, declare the paths explicitly.
+**Files Git ignores inside the scope.** Boundary filters still apply. For real inputs in Git-ignored folders, declare the paths explicitly. When a command creates a new Git-ignored file or an empty folder, fastgate can store the pass under the inputs it found at the start. A checkout where that path already exists gets a different key if it counts for the target. A concurrent writer can look like the command itself. Keep unrelated writers away from test inputs.
 
 - A folder of up to 5,000 files and 256 MiB counts by content. A larger one counts by path, size and time.
 - A link whose destination fastgate cannot verify can prevent reuse. Build outputs needed for tests still count through the build facts.
 - If a test needs a folder to exist, have its setup create that folder. An ignored output directory may be missing in another worktree.
 - For a Rust or Go target, check ignored inputs outside the package folders, such as `web/dist` served by a Rust server. Name them in the target’s `reads` and check the Git-ignore policy with `fastgate why <target>`.
 
+**Output declared with `[cache] exclude`.** A committed exclusion says a Git-ignored path holds output. A test can create, reopen and remove that output. Fastgate leaves it out of both the key and the open watch. Use this only for state that cannot change the test result. Tracked inputs still count.
+
 **Installed packages.** `node_modules`, `vendor` and a Python environment count by the package manager's own record of them. If a test also reads generated data there, name the input explicitly.
 
 **Programs and settings.**
 
-- the target’s settings and effective environment, including resource grants the runner exposes;
+- the target’s settings and effective environment, including any thread count set by the project. A scheduling grant alone leaves the key unchanged.
 - the programs that the command, its `wrap` and its steps start by their first word. Behind a version manager such as mise, pyenv or rustup, the version it picks counts;
 - for a command, also each common tool on `PATH`: shells, Git, compilers, `make`, `cmake`, `ninja`, `node`, `npm`, `pnpm`, `yarn`, `bun`, `deno`, `tsc`, `python`, `uv`, `go`, `cargo`, `rustc`, `java`, `mvn`, `dotnet`, `swift`, `ruby`, `perl`, `php`, `just` and `mise`;
 - the state of Git, when a script of the command, a step or a wrapper mentions `git`. Such a target runs again after each commit;
@@ -158,7 +162,7 @@ For an eligible Rust target using `cache-inputs = "auto"`, account for these inp
 - The table adds inputs. No section can remove a file from the target’s boundary. A bare `"**"` adds no extra paths. If inputs cannot be bounded, use `cache-inputs = "never"`.
 - Cargo reads the workspace manifests even for a single package. For build scripts, proc macros and local packages, include any other inputs that the compiler cannot report.
 - For doctests, fastgate parses the Markdown blocks rustdoc compiles. It counts files named by `include!`, `include_str!` and `include_bytes!` by content, including ignored files. This covers literal paths relative to the source or anchored at `CARGO_MANIFEST_DIR`. Build inputs stand for files generated under `OUT_DIR`.
-- When fastgate cannot resolve a block, FG4022 names the file and line once per checkout. That warning alone permits reuse. On Linux a test or rustdoc opening a file the key omits still triggers FG2048 and drops the pass. Add the path to `reads` or use `include` for an ignored input. A computed path or alias that escapes observation can hide an input.
+- When fastgate cannot resolve a block, FG4022 names the file and line once per checkout. That warning alone permits reuse. On Linux an observed open by rustdoc adds a stable ignored input to the pass or prevents storage for an undeclared cross-boundary read. Add the path to `reads` or use `include` for an ignored input. A computed path or alias that escapes observation can hide an input.
 - A file link in scope counts by its text and destination contents. A folder link across boundaries can prevent reuse. So can a `looks` path through a link.
 - Run `fastgate check` to see missing entries. A target with `cache-inputs = "declared"` uses its explicit input settings.
 

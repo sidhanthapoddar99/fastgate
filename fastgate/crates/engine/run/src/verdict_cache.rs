@@ -177,6 +177,8 @@ pub struct Finished {
 
 struct Pending {
     watch: Option<Result<fastgate_reuse::watch::Watch, String>>,
+    /// Stable ignored reads checked beside the compiler's own extra inputs.
+    observed: Vec<InputStamp>,
     attempt: Attempt,
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
@@ -520,11 +522,13 @@ impl<'a> Run<'a> {
             return Ok("the test tool replayed only part of this run");
         }
         let pass = self.proved_pass(target);
-        let known = self.store.rewrites(&target.name);
-        let unchanged = pending.before.verify_unchanged(&after, &known);
-        let written = pending.before.inputs.written(&after.inputs);
-        if written != known {
-            self.store.keep_rewrites(&target.name, &written);
+        let mut outputs = fastgate_cache::declared::Outputs {
+            known: self.store.rewrites(&target.name),
+            ..Default::default()
+        };
+        let unchanged = pending.before.verify_unchanged(&after, Some(&mut outputs));
+        if outputs.written != outputs.known {
+            self.store.keep_rewrites(&target.name, &outputs.written);
         }
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
@@ -543,7 +547,7 @@ impl<'a> Run<'a> {
             return Ok(why);
         }
         if unchanged.is_err() && pass.is_some() {
-            self.tell_what_it_writes(&target.name, (&pending.before, &after), &known);
+            self.tell_what_it_writes(&target.name, outputs.warning);
         }
         unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
@@ -595,6 +599,7 @@ impl<'a> Run<'a> {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extra_stamps);
+            artifacts.extend(pending.observed);
             let saved = self.store.remember_verdict(
                 &self.loaded.root,
                 &pending.attempt,
@@ -616,15 +621,7 @@ impl<'a> Run<'a> {
     /// Says which ignored file keeps `target` from ever reusing a pass, when the run before wrote
     /// in the same place: the first run that makes a folder may be the last to change it. A person
     /// has to decide whether a test reads it, so it is told where they read the verdict.
-    fn tell_what_it_writes(
-        &mut self,
-        target: &str,
-        (before, after): (&Snapshot, &Snapshot),
-        known: &BTreeSet<PathBuf>,
-    ) {
-        let both = before.inputs.whole().zip(after.inputs.whole());
-        let moved =
-            both.and_then(|(before, after)| before.ignored_moved(after, |at| known.contains(at)));
+    fn tell_what_it_writes(&mut self, target: &str, moved: Option<(PathBuf, String)>) {
         let Some((path, name)) = moved else {
             return;
         };
@@ -768,9 +765,11 @@ impl Run<'_> {
 }
 
 fn unix_now() -> Option<(i64, i64)> {
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
+    unix_time(SystemTime::now())
+}
+
+fn unix_time(when: SystemTime) -> Option<(i64, i64)> {
+    let since = when.duration_since(std::time::UNIX_EPOCH).ok()?;
     Some((
         since.as_secs().try_into().ok()?,
         i64::from(since.subsec_nanos()),

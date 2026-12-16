@@ -433,3 +433,52 @@ fn a_tree_of_45000_files_is_reused_without_reading_one_again() {
     let second = project.reused("nothing changed");
     assert_eq!(hashed(&second), Some(0), "{second}");
 }
+
+#[test]
+fn ignored_output_new_at_the_end_is_absent_in_the_starting_key() {
+    for (ignore, command) in [
+        ("/state/\n", "mkdir state && echo output > state/log"),
+        ("/state/\n", "mkdir state"),
+        ("", "mkdir state"),
+    ] {
+        let project = Project::command(COMMAND);
+        project.write(".gitignore", ignore);
+        project.write(
+            "note",
+            &format!("{NOTE}test ! -d state || exit 1\n{command}\n"),
+        );
+        commit(project.root(), "write a report");
+        let first = project.fresh("first command");
+        assert!(why(&first).contains("pass was stored"), "{first}");
+        let beside = tempfile::tempdir().unwrap();
+        let other = beside.path().join("other");
+        git(
+            project.root(),
+            &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+        );
+        let doc = project.run_in(&other);
+        assert!(!target(&doc, "t")["reused"].is_null(), "{doc}");
+        assert_eq!(project.ran(), 1);
+        let out = project
+            .sample
+            .kept_command()
+            .args(["run", "--json", "t"])
+            .output()
+            .unwrap();
+        let (doc, exit) = document(&out);
+        assert_eq!(exit, 1, "{doc}");
+    }
+}
+
+/// A concurrent writer is indistinguishable from a producer in this command.
+/// The pass belongs to the absent start state, never to the changed checkout.
+#[test]
+fn ignored_output_created_by_another_writer_uses_the_start_key() {
+    let project = Project::command(COMMAND);
+    project.write(".gitignore", "/generated/\n");
+    let report = project.run_held(|p| p.write("generated/entry", "another writer"));
+    assert!(why(&report).contains("pass was stored"), "{report}");
+    project.fresh_once("the new input now exists");
+    fs::remove_dir_all(project.root().join("generated")).unwrap();
+    project.reused("back to the absent state");
+}

@@ -403,7 +403,7 @@ pub const BOUNDARY_READ: Code = Code {
     id: "FG2048",
     exit: ExitClass::Usage,
     title: "a test read an ignored or undeclared file",
-    explain: "Use include in the boundary for a file ignored by default. Add a file outside the boundary to its paths or the target's reads. A run that opens an uncounted file cannot store that pass.",
+    explain: "Use include in the boundary for a file ignored by default. Add a file outside the boundary to its paths or the target's reads. Stable ignored reads count for reuse. A cross-boundary read or an input that could not be verified prevents storage.",
     next: Some("fastgate config show"),
 };
 

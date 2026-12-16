@@ -354,7 +354,7 @@ impl<'a> Run<'a> {
                 &pending.launched,
                 &confirmations,
             )?;
-            pending.before.verify_unchanged(&after, &BTreeSet::new())
+            pending.before.verify_unchanged(&after, None)
         });
         let mut confirmed = Vec::new();
         for (found, outcome) in matched.into_iter().zip(outcomes) {
@@ -521,6 +521,7 @@ impl<'a> Run<'a> {
             target,
             pending: Pending {
                 watch: None,
+                observed: Vec::new(),
                 attempt,
                 key,
                 grouped,

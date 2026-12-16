@@ -32,10 +32,24 @@ impl Ignored {
         name(&self.place(path).to_string_lossy()).to_owned()
     }
 
+    /// New ignored files and empty folders are outputs of this invocation.
+    /// Installation records and existing inputs must still match.
+    pub fn appeared(&self, now: &Self, path: &Path) -> bool {
+        path.to_str().is_some_and(|name| {
+            now.files.contains_key(name)
+                && !self.files.contains_key(name)
+                && !self.installed.contains_key(name)
+                && !now.installed.contains_key(name)
+        })
+    }
+
     /// Whether the file at `path` holds in the later look `now` what it held.
     pub fn same(&self, now: &Self, path: &Path) -> bool {
-        let held = path.to_str().and_then(|path| self.files.get(path));
-        held.is_some() && held == path.to_str().and_then(|path| now.files.get(path))
+        path.to_str().is_some_and(|name| {
+            self.files.contains_key(name)
+                && self.files.get(name) == now.files.get(name)
+                && self.installed.get(name) == now.installed.get(name)
+        })
     }
 
     /// Whether `path` counts by its content, or lies in a folder that counts by what was installed

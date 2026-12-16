@@ -61,13 +61,14 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    /// `own` are the files that the target may write again with the content that they had.
+    /// Only a fresh execution may produce new ignored outputs. A hit must confirm all inputs.
     pub(super) fn verify_unchanged(
         &self,
         after: &Self,
-        own: &BTreeSet<PathBuf>,
+        outputs: Option<&mut fastgate_cache::declared::Outputs>,
     ) -> Result<(), Unkeyable> {
-        self.inputs.verify_verdict_unchanged(&after.inputs, own)?;
+        self.inputs
+            .verify_verdict_unchanged(&after.inputs, outputs)?;
         if self.toolchain_digest() != after.toolchain_digest() {
             return Err(Unkeyable("the toolchain changed during the command".into()));
         }

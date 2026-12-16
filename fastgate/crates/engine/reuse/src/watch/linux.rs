@@ -127,10 +127,7 @@ impl Watch {
 
     fn opened(&self) -> Result<BTreeSet<PathBuf>, String> {
         let mut opened = BTreeSet::new();
-        self.drain(|path| {
-            opened.insert(path.to_owned());
-            Ok(true)
-        })?;
+        self.drain(&mut opened)?;
         Ok(opened)
     }
 
@@ -159,12 +156,7 @@ impl Watch {
     }
 
     /// Check the paths before draining the queue so a change during verification counts too.
-    pub fn finish_with(
-        self,
-        covered: impl FnOnce() -> Result<BTreeSet<PathBuf>, String>,
-    ) -> Result<(), String> {
-        // On the usual quiet invocation, never resolve the compiler's input paths.
-        let covered = std::cell::LazyCell::new(covered);
+    pub fn reads(self) -> Result<BTreeSet<PathBuf>, String> {
         for (path, stamp) in self.names.values() {
             if matches!(stamp, Stamp::Output) {
                 continue;
@@ -174,24 +166,16 @@ impl Watch {
                 return Err(format!("boundary path `{}` changed", path.display()));
             }
         }
-        let allows = |path: &Path| Ok(covered.as_ref().map_err(Clone::clone)?.contains(path));
-        for build in [self.before_build.get(), self.build.get()]
-            .into_iter()
-            .flatten()
-        {
-            for path in build.as_ref().map_err(Clone::clone)? {
-                if !allows(path)? {
-                    return Err(format!(
-                        "boundary contradicted at `{}` before tests",
-                        path.display()
-                    ));
-                }
+        let mut opened = self.opened()?;
+        for phase in [self.before_build, self.build] {
+            if let Some(earlier) = phase.into_inner() {
+                opened.extend(earlier?);
             }
         }
-        self.drain(allows)
+        Ok(opened)
     }
 
-    fn drain(&self, mut allows: impl FnMut(&Path) -> Result<bool, String>) -> Result<(), String> {
+    fn drain(&self, opened: &mut BTreeSet<PathBuf>) -> Result<(), String> {
         let mut buffer = [MaybeUninit::uninit(); 512];
         let mut events = inotify::Reader::new(&self.fd, &mut buffer);
         let reads = ReadFlags::OPEN | ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE;
@@ -220,7 +204,8 @@ impl Watch {
                 use std::os::unix::ffi::OsStrExt;
                 path.join(std::ffi::OsStr::from_bytes(name.to_bytes()))
             });
-            if reads.contains(event.events()) && allows(leaf.as_ref().unwrap_or(path))? {
+            if reads.contains(event.events()) {
+                opened.insert(leaf.unwrap_or_else(|| path.clone()));
                 continue;
             }
             if let Some(leaf) = leaf {

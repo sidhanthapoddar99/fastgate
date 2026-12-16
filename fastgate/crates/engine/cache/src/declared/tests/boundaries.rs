@@ -160,17 +160,12 @@ fn edits_undone_during_a_run_still_veto_a_lane_pass() {
     fs::write(root.join("server/other.go"), "outside").unwrap();
     let at = at.next(deadline()).unwrap();
     let same = take(&at);
-    before
-        .verify_verdict_unchanged(&same, &BTreeSet::new())
-        .unwrap();
+    before.verify_verdict_unchanged(&same, None).unwrap();
     let file = root.join("front/main.rs");
     fs::write(&file, "changed").unwrap();
     fs::write(&file, "front/main.rs").unwrap();
     let after = take(&at.next(deadline()).unwrap());
-    assert!(
-        same.verify_verdict_unchanged(&after, &BTreeSet::new())
-            .is_err()
-    );
+    assert!(same.verify_verdict_unchanged(&after, None).is_err());
 }
 
 #[test]

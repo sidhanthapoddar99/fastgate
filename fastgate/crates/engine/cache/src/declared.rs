@@ -19,7 +19,7 @@ pub use listing::{Hints, Listing, Place};
 pub use managers::Which;
 pub use programs::search;
 pub use stamps::Stamps;
-pub use whole::Whole;
+pub use whole::{Outputs, Whole};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
@@ -140,23 +140,15 @@ impl RunInputs {
         self.stamps.dedup();
     }
 
-    /// What a command wrote until the later look `after`: the files of the checkout that it wrote
-    /// again with the content that they had, and each ignored folder or file that moved.
-    pub fn written(&self, after: &Self) -> BTreeSet<PathBuf> {
-        let both = self.whole.as_ref().zip(after.whole.as_ref());
-        both.map(|(whole, after)| whole.written(after))
-            .unwrap_or_default()
-    }
-
-    /// Nothing moved until the later look `after`. The target may write what it wrote in the run
-    /// before, which [`Inputs::written`] gave as `own`, again with the content that it had.
+    /// A hit needs two equal inventories. Publication also records rewrites and
+    /// tolerates newly produced ignored files under the original input key.
     pub fn verify_verdict_unchanged(
         &self,
         after: &Self,
-        own: &BTreeSet<PathBuf>,
+        outputs: Option<&mut Outputs>,
     ) -> Result<(), Unkeyable> {
         match (&self.whole, &after.whole) {
-            (Some(whole), Some(after)) => whole.verify_unchanged(after, own)?,
+            (Some(whole), Some(after)) => whole.verify_unchanged(after, outputs)?,
             (None, None) => {}
             _ => {
                 return Err(refusal(

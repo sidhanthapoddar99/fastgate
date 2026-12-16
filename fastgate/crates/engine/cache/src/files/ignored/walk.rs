@@ -89,6 +89,13 @@ impl<'a> Walk<'a> {
     /// No bytes under an omitted directory are read by this walk. The watcher
     /// must be able to observe its real name, so a link cannot stand in for it.
     pub(super) fn omit(&mut self, path: &str) -> Result<(), Stop> {
+        // An explicit output exclusion also covers producers reopening
+        // their temporary files. This walk only handles Git-ignored paths.
+        if excluded(&self.look.exclude, Path::new(path))
+            && !self.globs.lifts(path, &self.look.exclude)
+        {
+            return Ok(());
+        }
         if self.globs.scoped() && known(name(path)) != Some(Kind::Cache) {
             if is_link(&self.look.root.join(path)) {
                 return Err(refused(path, "is a link across a test boundary"));

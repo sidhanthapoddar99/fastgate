@@ -33,6 +33,14 @@ pub(super) struct Shared {
     ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
 }
 
+/// One comparison supplies the store decision, rewrite history and warning.
+#[derive(Default)]
+pub struct Outputs {
+    pub known: BTreeSet<PathBuf>,
+    pub written: BTreeSet<PathBuf>,
+    pub warning: Option<(PathBuf, String)>,
+}
+
 /// The whole checkout as one target's key holds it.
 pub struct Whole {
     kept: Arc<Kept>,
@@ -116,17 +124,23 @@ impl Whole {
                 .is_ok_and(|path| link(path) || self.ignored.answers_for(path))
     }
 
-    /// Nothing that the key holds moved until the later look `after`, also no edit that was undone.
-    /// A step before the target, or the target itself for what [`Whole::written`] gave `own` after
-    /// the run before, may write a file again with the content that it had.
+    /// During publication, a fresh output can appear. Existing inputs remain stable
+    /// except for known rewrites that put the same bytes back.
     pub(super) fn verify_unchanged(
         &self,
         after: &Self,
-        own: &BTreeSet<PathBuf>,
+        outputs: Option<&mut Outputs>,
     ) -> Result<(), Unkeyable> {
         let again = self.rewritten(after);
+        let publishing = outputs.is_some();
+        let mut strict = Outputs::default();
+        let out = outputs.unwrap_or(&mut strict);
+        if publishing {
+            out.written.clone_from(&again);
+        }
+        let ignored = self.compare_ignored(after, out, publishing);
         let counts = |path: &&PathBuf| {
-            !again.contains(*path) || !self.made.holds(path) && !own.contains(*path)
+            !again.contains(*path) || !self.made.holds(path) && !out.known.contains(*path)
         };
         let head = Path::new(HEAD_LOG);
         if let Some(path) = self.moved(after).find(counts) {
@@ -140,23 +154,13 @@ impl Whole {
                 ),
             }));
         }
-        if let Some((path, name)) = self.ignored_moved(after, |_| true) {
-            return Err(refusal(&format!(
-                "the ignored `{}` changed during the command. If no test reads it, add `{name}` to \
-                 `[cache] exclude`",
-                path.display()
-            )));
-        }
-        let mut written = self.ignored.moved(&after.ignored).into_iter();
-        if let Some(path) = written.find(|path| !own.contains(&after.ignored.place(path))) {
-            return Err(refusal(&put_back(&path)));
-        }
+        ignored?;
         if after.moved.iter().any(|path| path == head) {
             return Err(refusal(
                 "Git's HEAD moved during the command, so files may have come and gone",
             ));
         }
-        if self.parts() != after.parts() {
+        if self.files() != after.files() {
             return Err(refusal("the checkout changed during the command"));
         }
         Ok(())
@@ -169,15 +173,6 @@ impl Whole {
         moved
             .filter(|path| *path != Path::new(HEAD_LOG))
             .filter(held)
-    }
-
-    /// What something wrote until the later look `after`: the files of the key that it wrote again
-    /// with the content that they had, and each ignored folder or file that moved.
-    pub(super) fn written(&self, after: &Self) -> BTreeSet<PathBuf> {
-        let ignored = self.ignored.moved(&after.ignored).into_iter();
-        let mut written = self.rewritten(after);
-        written.extend(ignored.map(|path| after.ignored.place(&path)));
-        written
     }
 
     /// The files of the key that something wrote again with the content that they had.
@@ -201,20 +196,48 @@ impl Whole {
         });
     }
 
-    /// The first path that Git ignores and that the later look `after` finds with another content,
-    /// with the name that `[cache] exclude` takes to leave it out. `among` is asked about its
-    /// ignored folder.
-    pub fn ignored_moved(
+    /// One difference supplies the changed path, all rewrites and the first
+    /// recurring change to explain to the user. Only a producer can add outputs.
+    fn compare_ignored(
         &self,
         after: &Self,
-        among: impl Fn(&Path) -> bool,
-    ) -> Option<(PathBuf, String)> {
-        let mut moved = self.ignored.moved(&after.ignored).into_iter();
-        let path = moved.find(|path| {
-            !self.ignored.same(&after.ignored, path) && among(&after.ignored.place(path))
-        })?;
-        let name = after.ignored.line(&path);
-        Some((path, name))
+        out: &mut Outputs,
+        publishing: bool,
+    ) -> Result<(), Unkeyable> {
+        let now = &after.ignored;
+        let mut change = None;
+        let mut rewrite = None;
+        for path in self.ignored.moved(now) {
+            let place = now.place(&path);
+            let known = out.known.contains(&place);
+            if publishing {
+                out.written.insert(place);
+                if self.ignored.appeared(now, &path) {
+                    continue;
+                }
+            }
+            if self.ignored.same(now, &path) {
+                if !known {
+                    rewrite.get_or_insert(path);
+                }
+                continue;
+            }
+            if known && out.warning.is_none() {
+                out.warning = Some((path.clone(), now.line(&path)));
+            }
+            change.get_or_insert(path);
+        }
+        if let Some(path) = change {
+            let name = now.line(&path);
+            return Err(refusal(&format!(
+                "the ignored `{}` changed during the command. If no test reads it, add `{name}` to `[cache] exclude`",
+                path.display()
+            )));
+        }
+        if let Some(path) = rewrite {
+            return Err(refusal(&put_back(&path)));
+        }
+        Ok(())
     }
 
     /// A path that Git ignores and that changed at or after the time `since`, with the name that

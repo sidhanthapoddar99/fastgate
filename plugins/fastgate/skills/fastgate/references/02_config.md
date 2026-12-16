@@ -183,7 +183,7 @@ All seven switches default to `true`. Set an individual switch to `false` only a
 | `unowned-code` | FG2046 names tracked source files outside all boundaries. Check for missing paths |
 | `tracked-ignored` | FG2049 flags tracked paths on the built-in ignore list. Check for committed output or a real input |
 | `force-include` | FG2050 identifies tracked, default-ignored inputs restored by an include |
-| `ignored-read` | FG2048 reports an omitted read or a failed watch. Turning off the warning cannot make a pass reusable |
+| `ignored-read` | FG2048 reports ignored inputs added to a pass, an undeclared read or a failed watch. Silencing it leaves the checks in place |
 | `unwatched-folder` | FG2051 names a large ignored tree where only direct reads are watched. Include any deeper test inputs |
 | `runtime-watch` | FG2052 explains the reliance on committed declarations on macOS and Windows. It appears on the first reuse in a checkout, in `check` and in `why` for a cached target |
 

@@ -1,4 +1,4 @@
-//! Negative evidence for an explicit promise. An open by any process counts against it.
+//! Opens can add inputs to an explicit promise or contradict it.
 //! Silence proves nothing: file metadata, failed operations and other state can still
 //! affect a test, and the project must only name files it never depends on.
 
@@ -35,16 +35,24 @@ impl Watch {
         Ok(Self)
     }
 
-    pub fn finish_with(
-        self,
-        _covered: impl FnOnce() -> Result<std::collections::BTreeSet<std::path::PathBuf>, String>,
-    ) -> Result<(), String> {
-        Ok(())
+    pub fn reads(self) -> Result<std::collections::BTreeSet<std::path::PathBuf>, String> {
+        Ok(Default::default())
     }
 }
 
+#[cfg(test)]
 impl Watch {
-    #[cfg(test)]
+    fn finish_with(
+        self,
+        covered: impl FnOnce() -> Result<std::collections::BTreeSet<std::path::PathBuf>, String>,
+    ) -> Result<(), String> {
+        let covered = covered()?;
+        if let Some(path) = self.reads()?.difference(&covered).next() {
+            return Err(format!("read `{}`", path.display()));
+        }
+        Ok(())
+    }
+
     pub fn start(root: &std::path::Path, paths: &[String]) -> Result<Self, String> {
         Self::observe(root, paths, &[])
     }
@@ -53,7 +61,6 @@ impl Watch {
         self.finish_with(|| Ok(Default::default()))
     }
 
-    #[cfg(test)]
     pub fn validate(root: &std::path::Path, paths: &[String]) -> Result<(), String> {
         Self::start(root, paths)?.finish()
     }

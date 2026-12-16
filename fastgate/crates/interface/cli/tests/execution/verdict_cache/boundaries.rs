@@ -30,6 +30,7 @@ command = ["cat", "api/input"]
     for path in [
         "api/input",
         "web/input",
+        "unowned.rs",
         "web/README.md",
         "admin/input",
         "lib/input",
@@ -55,8 +56,8 @@ fn run(sample: &Sample, expected: &str) -> Value {
 }
 
 #[test]
-fn boundary_veto_names_an_ignored_or_outside_open_and_stores_nothing() {
-    for file in ["web/README.md", "api/input", "notes.md"] {
+fn boundary_veto_names_an_outside_open_and_stores_nothing() {
+    for file in ["api/input", "unowned.rs"] {
         let sample = project(file);
         for _ in 0..2 {
             let doc = run(&sample, "fresh");
@@ -140,6 +141,8 @@ fn boundary_veto_sees_unlisted_small_tree_opens_but_ignores_tool_state() {
                 "{doc}"
             );
         }
+        run(&sample, "reused");
+        sample.write(path, "changed");
         run(&sample, expected);
     }
 }
@@ -250,6 +253,97 @@ fn a_listed_folder_link_outside_the_boundary_cannot_keep_a_pass() {
         let why = report["targets"][0]["cache"]["why"].as_str().unwrap();
         assert!(why.contains("web/linked"), "{report}");
     }
+}
+
+#[test]
+fn ignored_open_stamps_only_the_observed_paths_and_detects_restored_times() {
+    for path in [
+        "web/README.md",
+        "notes.md",
+        "web/vendor/a.js",
+        "api/unlisted/input",
+        "web/dist/nested/file",
+    ] {
+        let sample = project(path);
+        sample.write(".gitignore", "/api/unlisted/\n/web/dist/\n");
+        sample.write(path, "first");
+        commit(sample.dir.path(), "ignored input");
+        let doc = run(&sample, "fresh");
+        assert!(
+            doc["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "FG2048" && d["cause"].as_str().unwrap().contains(path)),
+            "{doc}"
+        );
+        run(&sample, "reused");
+        sample.write("web/vendor/unread.js", "unread");
+        run(&sample, "reused");
+        let file = sample.dir.path().join(path);
+        let mtime = file.metadata().unwrap().modified().unwrap();
+        sample.write(path, "other");
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        run(&sample, "fresh");
+        run(&sample, "reused");
+        std::fs::remove_file(file).unwrap();
+        let output = sample
+            .kept_command()
+            .args(["run", "--json", "--cache", "ui"])
+            .output()
+            .unwrap();
+        let (report, exit) = document(&output);
+        assert_eq!(exit, 1, "{report}");
+    }
+}
+
+#[test]
+fn ignored_open_during_a_rewrite_cannot_stamp_the_later_bytes() {
+    let sample = project("web/input");
+    let file = sample.dir.path().join("fastgate.toml");
+    let config = std::fs::read_to_string(file).unwrap().replace(
+        r#"["cat", "web/input"]"#,
+        r#"["sh", "-c", "cat web/dist/input && echo later > web/dist/input"]"#,
+    );
+    sample.write("fastgate.toml", &config);
+    sample.write(".gitignore", "/web/dist/\n");
+    sample.write("web/dist/input", "before");
+    commit(sample.dir.path(), "rewrite omitted input");
+    for _ in 0..2 {
+        let doc = run(&sample, "fresh");
+        let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
+        assert!(
+            why.contains("web/dist/input") && why.contains("changed"),
+            "{doc}"
+        );
+    }
+}
+
+#[test]
+fn excluded_output_can_be_reopened_and_removed_during_the_test() {
+    let sample = project("web/input");
+    let path = sample.dir.path().join("fastgate.toml");
+    let cmd = r#"["sh", "-ec", "echo query > web/data/queries.active && cat web/data/queries.active && rm web/data/queries.active"]"#;
+    let config = std::fs::read_to_string(path)
+        .unwrap()
+        .replace(r#"["cat", "web/input"]"#, cmd);
+    sample.write(
+        "fastgate.toml",
+        &format!("[cache]\nexclude = ['data']\n{config}"),
+    );
+    sample.write(".gitignore", "/web/data/\n");
+    sample.write("web/data/prior", "old");
+    commit(sample.dir.path(), "excluded test state");
+    run(&sample, "fresh");
+    sample.write("web/data/prior", "new");
+    run(&sample, "reused");
+    sample.write("web/input", "new");
+    run(&sample, "fresh");
 }
 
 #[test]

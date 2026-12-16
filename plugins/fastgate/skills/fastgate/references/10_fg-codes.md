@@ -45,7 +45,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2042 | a `[[skip]]` entry is over, so its case runs again | Remove the entry, or ask the user for a later day |
 | FG2044, FG2045 | the starting folder is outside all boundaries or the selection is elsewhere | Verify the checkout and selected names before accepting the result |
 | FG2046 | tracked source lies outside every boundary | Add missing paths to the right boundary |
-| FG2048 | a read falls outside the inputs or the watch fails | Inspect the named path or cause. The affected run keeps no pass. See `04_reuse.md` § What counts as a change |
+| FG2048 | a read falls outside the inputs or the watch fails | Check the path. Stable ignored inputs are recorded for reuse. An undeclared cross-boundary read or failed check prevents storage. See `04_reuse.md` § What counts as a change |
 | FG2049, FG2050 | tracked files match default ignores or an include restores one | Verify generated files and real inputs under `02_config.md` § Warning switches |
 | FG2051 | only direct reads in a large ignored folder are visible | Use `include` for deeper test inputs |
 | FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
