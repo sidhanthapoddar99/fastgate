@@ -61,6 +61,8 @@ When several tables set the same option, such as `threads` or `budget`:
 | which file won a setting for one target, and what lost | `fastgate config explain <target> <key>` |
 | the JSON Schema of the file | `fastgate config schema` |
 
+The live view's Settings section shows the same layers on screen, and a person can change a setting there: In force (every value with its source), Global (General, Test, Resources, Storage, Remote, Experimental and one page per language), Project, Project local and Integrations. The Project pages list the boundaries, targets and rules, and open each config file read-only. Use the commands above when you work as an agent, because their output can be read and checked; the live view is for the user.
+
 Set `min-version` under `[general]` to the minimum tested fastgate release. An older program then stops with FG2035 and exit 2, instead of failing on a key it does not know.
 
 ## The project's `.fastgate/` folder
@@ -561,7 +563,7 @@ reads = ["api/input"]
 | `[cache]` | `reuse` (`true`, `"whole"` or `false`; the removed `"opened"` stops the config from loading), `exclude`, `include-ignored` (`04_reuse.md`), and the variable keys below |
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
-| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes` and `clean-old-builds` |
+| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days` and `old-builds-keep`. The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes |
 
 ## Room for stored passes
