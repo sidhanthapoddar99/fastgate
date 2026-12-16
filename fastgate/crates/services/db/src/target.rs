@@ -37,19 +37,28 @@ pub struct Target {
 
 impl Target {
     /// Opens the session under `lease`, the run's own, and builds the template when it is missing.
+    /// If the template fails and cleanup itself fails, give the caller the
+    /// still-open session so it can retry after a stop has retired the children.
     pub fn open(
         db_dir: &Path,
         db: &Database,
         (lease, maintenance): (&Lease, BorrowerMaintenance),
         env: BTreeMap<String, String>,
         until: Instant,
+        unfinished: impl FnOnce(Self),
     ) -> fastgate_diag::Result<Self> {
         let within = Within { env, until };
-        let session = Session::within(db_dir, db, (lease, maintenance), within)?;
-        Ok(Self {
+        let target = |session: Session| Self {
             file: session.file.clone(),
             session: Mutex::new(Some(session)),
-        })
+        };
+        let cleanup = |session| {
+            let failed = target(session);
+            if !failed.close().is_empty() {
+                unfinished(failed);
+            }
+        };
+        Session::within(db_dir, db, (lease, maintenance), within, cleanup).map(target)
     }
 
     /// A fresh copy for `case`: its name, and the variables that lead to it.

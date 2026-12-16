@@ -14,10 +14,6 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// How long a stopped run waits for a session that is just being opened. What built its template is
-/// gone by then, so the opening fails and ends the session itself.
-const OPENING: Duration = Duration::from_secs(1);
-
 pub(crate) struct Databases<'a> {
     loaded: &'a Loaded,
     home: &'a Home,
@@ -79,6 +75,12 @@ impl database::Databases for Databases<'_> {
             (lease, super::maintain_borrower),
             env.clone(),
             until,
+            |failed| {
+                // The stop sweep may itself have killed the cleanup helper.
+                if owned::stopping() {
+                    *opening = Some(Arc::new(Open(failed)));
+                }
+            },
         )?));
         *opening = Some(Arc::clone(&open));
         Ok(open)
@@ -86,7 +88,9 @@ impl database::Databases for Databases<'_> {
 }
 
 fn end(opened: &Mutex<Option<Arc<Open>>>) {
-    let until = Instant::now() + OPENING;
+    // An interrupted template build closes the session before releasing
+    // this lock. Give that cleanup the worker's full shutdown grace.
+    let until = Instant::now() + fastgate_queue::launch::GRACE;
     while Instant::now() < until {
         if let Ok(session) = opened.try_lock() {
             drop(session.as_ref().map(|session| session.close()));

@@ -85,7 +85,8 @@ impl Session {
         request: Request,
         maintenance: BorrowerMaintenance,
     ) -> fastgate_diag::Result<Session> {
-        Self::reserve(db_dir, db, options, queue, request, maintenance)?.with_templates(db)
+        Self::reserve(db_dir, db, options, queue, request, maintenance)?
+            .with_templates(db, |session| drop(session.close()))
     }
 
     /// Opens a session inside the run of `lease`, which the caller is a worker of, and builds its
@@ -95,6 +96,7 @@ impl Session {
         db: &Database,
         (lease, maintenance): (&Lease, BorrowerMaintenance),
         within: crate::target::Within,
+        on_error: impl FnOnce(Self),
     ) -> fastgate_diag::Result<Session> {
         let borrowers = Borrowers::new(lease.store(), maintenance);
         let server = server::ensure_with_isolation(db_dir, &db.server, 0, Some(borrowers))?;
@@ -116,14 +118,18 @@ impl Session {
             file,
             opened,
         };
-        session.with_templates(db)
+        session.with_templates(db, on_error)
     }
 
-    fn with_templates(mut self, db: &Database) -> fastgate_diag::Result<Session> {
+    fn with_templates(
+        mut self,
+        db: &Database,
+        on_error: impl FnOnce(Self),
+    ) -> fastgate_diag::Result<Session> {
         match prepare_templates(&self.server, db, &self.file.template) {
             Ok(built) => self.opened.built_ms = built,
             Err(e) => {
-                let _ = self.close();
+                on_error(self);
                 return Err(e);
             }
         }

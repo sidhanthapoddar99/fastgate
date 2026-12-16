@@ -125,7 +125,7 @@ fn a_target_ends_at_the_next_close_what_the_first_one_left(root: &Path) {
     let lease = common::admit(&db_dir(), root);
     let until = std::time::Instant::now() + Duration::from_secs(60);
     let share = (&lease, common::maintain_borrower as _);
-    let target = fastgate_db::Target::open(&db_dir(), &db, share, BTreeMap::new(), until)
+    let target = fastgate_db::Target::open(&db_dir(), &db, share, BTreeMap::new(), until, drop)
         .expect("a session in the run's own lease");
     let (copy, _) = target.copy("live_lifecycle::helper").expect("a copy");
     let dropped = marks.join(format!("{copy}.dropped"));

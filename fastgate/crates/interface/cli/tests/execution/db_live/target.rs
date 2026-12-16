@@ -441,6 +441,15 @@ fn a_run_stopped_while_the_template_builds_leaves_no_session() {
     let script = format!("touch {}\nsleep 30\n", building.display());
     project.write("build.sh", &script);
     let mut command = project.command(&["run", "db"]);
+    // The stop sweep can kill Docker while the opening thread checks
+    // the server for cleanup. Lose the first reply even if the sweep
+    // finished before Docker started, and leave the retry undisturbed.
+    let bin = tempfile::tempdir().unwrap();
+    let delay = format!(
+        "if [ \"$1\" = inspect ] && [ -e '{}' ] && mkdir \"$0.once\" 2>/dev/null; then sleep 1.3; exit 1; fi",
+        building.display()
+    );
+    command.env("PATH", fixture::shim(bin.path(), "docker", &delay));
     let out = interrupt_when(&mut command, || building.exists());
     assert_eq!(out.status.code(), Some(130), "{}", stdout(&out));
     project.assert_nothing_left();
