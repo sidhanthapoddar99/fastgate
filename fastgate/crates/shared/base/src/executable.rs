@@ -141,7 +141,9 @@ mod tests {
         fs::create_dir(dirs[1].join("tool")).unwrap();
         fs::write(dirs[2].join("tool"), "#!/bin/sh\necho two\n").unwrap();
         fs::set_permissions(dirs[2].join("tool"), fs::Permissions::from_mode(0o644)).unwrap();
-        symlink("/bin/echo", dirs[3].join("tool")).unwrap();
+        // A script, not a link to /bin/echo: a multi-call coreutils picks its job by the name it is run as.
+        fs::write(dirs[3].join("tool"), "#!/bin/sh\necho \"$@\"\n").unwrap();
+        fs::set_permissions(dirs[3].join("tool"), fs::Permissions::from_mode(0o755)).unwrap();
         symlink("/bin/sh", dirs[4].join("tool")).unwrap();
         (std::env::join_paths(&dirs).unwrap(), dirs[3].join("tool"))
     }
