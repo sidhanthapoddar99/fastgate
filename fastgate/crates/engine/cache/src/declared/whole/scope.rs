@@ -97,8 +97,18 @@ impl Lane {
             let path = Path::new(name);
             match kind {
                 Some(Kind::Absent) => {}
+                // A file link already counts both its text and the file behind
+                // it. For a folder, the destination needs its own inventory.
+                Some(Kind::Link) if !self.scope.needs(path) => {}
                 Some(Kind::Link) => {
-                    return Err(Unkeyable(format!("cannot scope the link `{name}`")));
+                    if let Some(folder) = files.linked_folder(path)
+                        && !self.scope.contains_folder(&folder)
+                    {
+                        return Err(Unkeyable(format!(
+                            "folder link `{name}` leaves its boundary"
+                        )));
+                    }
+                    kept.push(path.to_owned());
                 }
                 None if self.stamped.contains(path) || fastgate_base::forbidden(path) => {}
                 None if self.scope.needs(path) => {

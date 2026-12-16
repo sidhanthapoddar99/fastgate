@@ -280,3 +280,22 @@ fn a_folder_link_cannot_hide_reads_across_boundaries() {
     let fault = scoped(root).err().expect("ambiguous alias");
     assert!(fault.0.contains("front/alias"), "{}", fault.0);
 }
+
+#[cfg(unix)]
+#[test]
+fn links_inside_the_lane_count_the_link_and_its_destination() {
+    let repo = fixture();
+    let root = repo.path();
+    let link = |dest: &str, name: &str| std::os::unix::fs::symlink(dest, root.join(name)).unwrap();
+    link("../shared", "front/alias");
+    link("../base/util.rs", "front/one");
+    link("front/main.rs", "README.link.md");
+    let digest = || scoped(root).unwrap().0.whole().unwrap().parts();
+    let first = digest();
+    fs::write(root.join("shared/types.ts"), "updated").unwrap();
+    let second = digest();
+    assert_ne!(first, second);
+    fs::remove_file(root.join("front/one")).unwrap();
+    link("../admin/new.ts", "front/one");
+    assert_ne!(second, digest());
+}

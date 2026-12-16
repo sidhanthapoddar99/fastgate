@@ -90,6 +90,15 @@ impl Scopes {
         self.targets.contains_key(target)
     }
 
+    pub(crate) fn contains_folder(&self, path: &Path) -> bool {
+        let Ok(own) = path.strip_prefix(&self.prefix) else {
+            return false;
+        };
+        self.reads.can_contain(own)
+            || fastgate_base::path::slashes(own)
+                .is_some_and(|name| self.targets.values().any(|scope| scope.may_contain(&name)))
+    }
+
     pub(crate) fn needs(&self, path: &Path) -> bool {
         // A lock or toolchain file above the project may configure every target.
         // A sibling's lock only counts for one that uses it.

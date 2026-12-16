@@ -122,13 +122,11 @@ pub(super) fn scan(
             .is_some_and(|scope| !scope.needs(Path::new(path)))
         {
             let full = look.root.join(path);
-            match std::fs::symlink_metadata(&full) {
-                Ok(meta) if meta.is_file() => return Ok((None, false)),
-                Ok(meta) if meta.is_symlink() => {
-                    return Err(Stop::Refused(format!("cannot scope the link `{path}`")));
-                }
-                _ => {}
+            if std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file()) {
+                return Ok((None, false));
             }
+            // A symlink has separate identity and destination stamps. Leave it to
+            // the regular link reader. The observer watches the physical path.
         }
         let found = match vouched.get(path) {
             Some(seen) => *seen,

@@ -302,12 +302,18 @@ impl Files {
         let to_folder = |_: &str, seen: &Seen| seen.kind == Kind::Link && seen.behind.is_none();
         let links = self.those(to_folder).into_iter();
         let real = |link: PathBuf| {
-            let real = canonical(self.root.join(&link))
-                .ok()
-                .filter(|real| real.is_dir())?;
-            Some((link, real.strip_prefix(&self.root).ok()?.to_owned()))
+            let folder = self.linked_folder(&link)?;
+            Some((link, folder))
         };
         links.filter_map(real).collect()
+    }
+
+    /// The physical checkout directory behind a link, relative to its top.
+    pub(crate) fn linked_folder(&self, link: &Path) -> Option<PathBuf> {
+        let real = canonical(self.root.join(link))
+            .ok()
+            .filter(|real| real.is_dir())?;
+        Some(real.strip_prefix(&self.root).ok()?.to_owned())
     }
 
     /// Whether this snapshot was taken for the union of specific test boundaries.
