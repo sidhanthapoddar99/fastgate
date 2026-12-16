@@ -292,7 +292,12 @@ fn an_ignored_file_a_test_reads_through_a_link_to_its_folder_counts_by_content()
             write(dir, "a/a_test.go", &a_test(&["../data/input.txt", read]));
         });
         ran(&sample);
-        ran(&sample);
+        if link.starts_with("a/gen/") {
+            // Git does not list the link itself. Its destination is uncertain.
+            ran(&sample);
+        } else {
+            kept(&sample);
+        }
         sample.write("seeds/value.txt", "broken\n");
         broke(&sample, "value.txt broken");
     }

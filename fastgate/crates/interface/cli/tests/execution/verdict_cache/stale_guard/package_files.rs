@@ -59,7 +59,7 @@ fn files_behind_a_linked_folder_are_watched_by_default() {
         let root = project.dir.path();
         symlink("../data", root.join("mathlib/data")).unwrap();
         commit_workspace(root);
-        linked_runs_fresh(&project, "mathlib/data");
+        settle_pass(&project);
         write_with_restored_mtime(&root.join("data/v"), "4\n");
         assert_fails_twice(&project, ignored);
     }

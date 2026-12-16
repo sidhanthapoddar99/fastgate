@@ -122,7 +122,7 @@ fn a_git_ignored_table_counts_by_content() {
 
 #[cfg(unix)]
 #[test]
-fn a_tracked_link_to_a_folder_inside_a_package_prevents_reuse() {
+fn a_tracked_link_counts_the_contents_of_its_in_scope_destination() {
     let sample = project_with(Some(TABLE), |dir| {
         ignore(dir, "/shared_data/");
         write(dir, "shared_data/gen.txt", "ok\n");
@@ -131,14 +131,14 @@ fn a_tracked_link_to_a_folder_inside_a_package_prevents_reuse() {
         package(dir, "a", "", &body);
     });
     ran(&sample);
-    ran(&sample);
+    kept(&sample);
     sample.write("shared_data/gen.txt", "bad\n");
     breaks_a(&sample);
-    // A link leaves the scope uncertain even when the input is restored.
+    // The destination is covered. Restoring it recovers the pass.
     sample.write("shared_data/gen.txt", "ok\n");
-    ran(&sample);
+    kept(&sample);
     sample.write("docs/notes.md", "other notes\n");
-    ran(&sample);
+    kept(&sample);
 }
 
 #[cfg(unix)]

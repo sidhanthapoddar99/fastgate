@@ -80,8 +80,7 @@ fn main() {
     )
     .unwrap();
     commit_workspace(root);
-    std::thread::sleep(std::time::Duration::from_millis(2100));
-    linked_runs_fresh(&project, "proto/linked");
+    settle_pass(&project);
 
     fs::write(root.join("sub/added"), "x\n").unwrap();
     let (cl, after_linked_add) = run_leaf(&project);
@@ -157,8 +156,7 @@ fn symlink_on_the_way_retarget_and_escape_are_handled_safely() {
     .unwrap();
     commit_workspace(root);
 
-    std::thread::sleep(std::time::Duration::from_millis(2100));
-    linked_runs_fresh(&project, "sch/cur");
+    settle_pass(&project);
 
     // Retargeting `sch/cur` from `a` to `b` must rebuild and fail.
     fs::remove_file(root.join("sch/cur")).unwrap();

@@ -282,10 +282,6 @@ fn a_file_that_the_config_names_counts_although_git_ignores_it() {
         project.write("other/a.txt", "one");
         if linked {
             symlink("../samples", project.root().join("app/samples")).expect("a link");
-            never_kept(&project, "app/samples");
-            project.write("samples/deep/a.txt", "two");
-            never_kept(&project, "app/samples");
-            continue;
         }
         project.fresh_once("the first run");
         project.write("samples/deep/a.txt", "two");

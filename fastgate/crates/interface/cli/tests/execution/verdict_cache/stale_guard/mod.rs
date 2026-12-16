@@ -105,18 +105,6 @@ fn settle_pass(project: &Sample) {
     assert!(matched_pass(&warm), "first:\n{report:#}\nwarm:\n{warm:#}");
 }
 
-/// A package link can alias an omitted input. The stale-build guard still runs even
-/// when the verdict cache cannot answer.
-fn linked_runs_fresh(project: &Sample, link: &str) {
-    for _ in 0..2 {
-        let (exit, report) = run_leaf(project);
-        assert_eq!(exit, 0, "{report:#}");
-        assert!(!matched_pass(&report), "{report:#}");
-        let why = target(&report, "leaf")["cache"]["why"].as_str().unwrap();
-        assert!(why.contains(link), "{report:#}");
-    }
-}
-
 fn write_with_restored_mtime(path: &Path, new_contents: &str) {
     let mtime = fs::metadata(path).unwrap().modified().unwrap();
     fs::write(path, new_contents).unwrap();

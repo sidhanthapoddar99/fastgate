@@ -3,7 +3,7 @@
 //! - Undeclared compiled & build-script inputs (`README.md`, `.git/HEAD`, gitignored generated files,
 //!   outside-checkout files) are stamped onto the pass record by compile-time content hash and
 //!   invalidated on edit even with restored old mtime.
-//! - Symlinks in packages and >10,000-file build-script watched folders still refuse passes.
+//! - External symlinks in packages and >10,000-file build-script watched folders still refuse passes.
 //! - Group-build isolation (editing a stamped compiled input invalidates only its target).
 
 use super::{commit_workspace, write_with_restored_mtime};
@@ -34,15 +34,6 @@ impl Layout {
             Self::Outside => "outside",
             Self::Ignored => "ignored",
             Self::TestReads => "test-reads",
-        }
-    }
-
-    fn link(self) -> Option<&'static str> {
-        match self {
-            Self::FolderLink | Self::Outside | Self::Ignored => Some("mathlib/src/d"),
-            Self::FileLink => Some("mathlib/src/v.in"),
-            Self::TestReads => Some("leaf2/d"),
-            Self::NoLink => None,
         }
     }
 }
@@ -179,9 +170,12 @@ fn check_between_runs(layout: Layout, declared: bool) {
 
     let (rc_same, r_same) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
     assert_eq!(rc_same, 0, "{name} unchanged rerun failed: {r_same}");
-    if let Some(link) = layout.link() {
+    if matches!(layout, Layout::Outside) {
         let why = cache_why(&r1);
-        assert!(why.contains(link), "{name} should name {link}, got: {why}");
+        assert!(
+            why.contains("mathlib/src/d") && why.contains("outside"),
+            "{name} should name the external link, got: {why}"
+        );
         assert_eq!(cache_state(&r_same), "fresh", "{name}: {r_same}");
     } else {
         assert_eq!(cache_state(&r_same), "reused", "{name}: {r_same}");
