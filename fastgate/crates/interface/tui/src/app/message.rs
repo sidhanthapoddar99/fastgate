@@ -36,6 +36,14 @@ pub(crate) enum Msg {
     ThemeSaved(Result<String, String>),
     /// What setup offers on this machine.
     Offered(Result<Vec<crate::setup::Choice>, String>),
+    /// Every setting, with its value in each layer.
+    Catalogue(Result<crate::catalogue::Catalogue, String>),
+    /// One setting was changed in one layer's file.
+    SettingSaved {
+        layer: crate::catalogue::Layer,
+        key: String,
+        saved: Result<crate::catalogue::Saved, String>,
+    },
     /// One setup choice was saved at option `picked`, in these files.
     SetupSaved {
         key: String,
@@ -60,6 +68,14 @@ pub(crate) enum Effect {
     SaveSetup {
         key: String,
         picked: usize,
+    },
+    /// Every setting, with its value in each layer.
+    ReadSettings,
+    /// One setting in one layer's file.
+    SaveSetting {
+        layer: crate::catalogue::Layer,
+        key: String,
+        change: crate::catalogue::Change,
     },
     Refresh,
     /// The case lists are read only while a page shows them.

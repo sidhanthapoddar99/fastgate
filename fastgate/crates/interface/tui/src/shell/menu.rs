@@ -38,10 +38,10 @@ const GROUPS: [&[Entry]; 4] = [
     ],
     &[Entry::Page(Page::RemoteCi), Entry::Page(Page::SlopGuard)],
     &[
-        Entry::Page(Page::Setup),
-        Entry::Page(Page::SetupProject),
-        Entry::Page(Page::SetupLocal),
-        Entry::Page(Page::Settings),
+        Entry::Page(Page::Global),
+        Entry::Page(Page::Project),
+        Entry::Page(Page::Local),
+        Entry::Page(Page::InForce),
         Entry::Help,
     ],
 ];
@@ -224,7 +224,7 @@ pub(crate) fn count(cx: &Cx<'_>, page: Page) -> Option<(String, Role)> {
             });
             ("✗", mine, Role::Bad)
         }
-        Page::Setup => {
+        Page::Global => {
             let off = |c: &&Capability| c.state == Switch::Off;
             let count = cx.doc.capabilities.iter().filter(off).count();
             ("!", Ok(count), Role::Warn)

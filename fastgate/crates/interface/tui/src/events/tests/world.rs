@@ -57,6 +57,20 @@ impl Actions for Does {
     fn save_setup(&self, _: &str, _: usize) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }
+    fn settings(&self) -> Result<crate::catalogue::Catalogue, String> {
+        Ok(crate::catalogue::Catalogue::default())
+    }
+    fn save_setting(
+        &self,
+        _: crate::catalogue::Layer,
+        _: &str,
+        _: crate::catalogue::Change,
+    ) -> Result<crate::catalogue::Saved, String> {
+        Err("the world saves nothing".to_owned())
+    }
+    fn integrations(&self) -> Vec<crate::catalogue::Integration> {
+        Vec::new()
+    }
     fn stop_asked(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }

@@ -22,6 +22,16 @@ pub(crate) enum Offered {
     Failed(String),
 }
 
+/// Every setting, as the program read it for the settings pages.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Catalogued {
+    #[default]
+    NotAsked,
+    Reading,
+    Read(crate::catalogue::Catalogue),
+    Failed(String),
+}
+
 /// How much room a box of the list has inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Width {
@@ -107,6 +117,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) theme: &'a Theme,
     /// What setup offers, for the Setup page.
     pub(crate) offered: &'a Offered,
+    /// Every setting, for the settings pages.
+    pub(crate) catalogue: &'a Catalogued,
     /// The class of the list's boxes.
     pub(crate) width: Width,
     /// The cells inside a box of the list.

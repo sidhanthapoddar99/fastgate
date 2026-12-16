@@ -30,21 +30,23 @@ pub enum Page {
     Disk,
     Analytics,
     Improve,
+    /// Every setting in force here, with where it comes from. It changes nothing.
+    InForce,
     /// What this machine lets fastgate do, and the settings kept for every project on it.
-    Setup,
+    Global,
     /// The settings the project in view keeps, for everyone who works on it.
-    SetupProject,
+    Project,
     /// The settings a person keeps for this checkout alone.
-    SetupLocal,
-    /// Every setting in force here, with where it comes from.
-    Settings,
+    Local,
+    /// How to give a coding agent fastgate's skill.
+    Integrations,
     RemoteCi,
     SlopGuard,
 }
 
 impl Page {
     /// In the order of the side menu, which the menu's arrows follow.
-    pub const ALL: [Page; 13] = [
+    pub const ALL: [Page; 14] = [
         Page::Now,
         Page::Runs,
         Page::Errors,
@@ -54,10 +56,11 @@ impl Page {
         Page::Improve,
         Page::RemoteCi,
         Page::SlopGuard,
-        Page::Setup,
-        Page::SetupProject,
-        Page::SetupLocal,
-        Page::Settings,
+        Page::InForce,
+        Page::Global,
+        Page::Project,
+        Page::Local,
+        Page::Integrations,
     ];
 
     pub fn title(self) -> &'static str {
@@ -69,10 +72,11 @@ impl Page {
             Self::Disk => "Disk",
             Self::Analytics => "Analytics",
             Self::Improve => "Improve",
-            Self::Setup => "Setup",
-            Self::SetupProject => "Setup project",
-            Self::SetupLocal => "Setup local",
-            Self::Settings => "Current settings",
+            Self::InForce => "In force",
+            Self::Global => "Global",
+            Self::Project => "Project",
+            Self::Local => "Project local",
+            Self::Integrations => "Integrations",
             Self::RemoteCi => "Remote CI",
             Self::SlopGuard => "Slop guard",
         }
@@ -80,10 +84,7 @@ impl Page {
 
     /// Its name in the side menu, which has 15 cells for it.
     pub(crate) fn menu_name(self) -> &'static str {
-        match self {
-            Self::Settings => "Settings in use",
-            page => page.title(),
-        }
+        self.title()
     }
 
     /// What the page answers.
@@ -96,10 +97,11 @@ impl Page {
             Self::Disk => "What writes to my disk, and how much?",
             Self::Analytics => "How much is tested, at what cost, and by whom?",
             Self::Improve => "What should I change first?",
-            Self::Setup => "What may fastgate use on this machine?",
-            Self::SetupProject => "What does this project set for everyone?",
-            Self::SetupLocal => "What do you set for yourself here?",
-            Self::Settings => "What is in force here, and who set it?",
+            Self::Global => "What may fastgate use on this machine?",
+            Self::Project => "What does this project set for everyone?",
+            Self::Local => "What do you set for yourself here?",
+            Self::InForce => "What is in force here, and who set it?",
+            Self::Integrations => "How do my coding agents learn fastgate?",
             Self::RemoteCi => "Where else will these checks run?",
             Self::SlopGuard => "Is agent-written code getting worse?",
         }
@@ -117,7 +119,7 @@ impl Page {
     pub(crate) fn is_setup(self) -> bool {
         matches!(
             self,
-            Self::Setup | Self::SetupProject | Self::SetupLocal | Self::Settings
+            Self::Global | Self::Project | Self::Local | Self::InForce | Self::Integrations
         )
     }
 
@@ -145,9 +147,13 @@ impl Page {
             Page::Disk => '5',
             Page::Analytics => '6',
             Page::Improve => '7',
-            Page::Setup => '8',
-            Page::SetupProject => '9',
-            Page::SetupLocal | Page::Settings | Page::RemoteCi | Page::SlopGuard => return None,
+            Page::InForce => '8',
+            Page::Global => '9',
+            Page::Project
+            | Page::Local
+            | Page::Integrations
+            | Page::RemoteCi
+            | Page::SlopGuard => return None,
         })
     }
 
@@ -439,11 +445,11 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Speed => speed::model(cx),
         Page::Disk => disk::model(cx),
         Page::Improve => improve::model(cx),
-        Page::Setup => setup::model(cx, setup::Shelf::Machine),
-        Page::SetupProject => setup::model(cx, setup::Shelf::Project),
-        Page::SetupLocal => setup::model(cx, setup::Shelf::Local),
-        Page::Settings => setup::model(cx, setup::Shelf::All),
+        Page::Global => setup::model(cx, setup::Shelf::Machine),
+        Page::Project => setup::model(cx, setup::Shelf::Project),
+        Page::Local => setup::model(cx, setup::Shelf::Local),
+        Page::InForce => setup::model(cx, setup::Shelf::All),
         Page::Analytics => analytics::model(cx),
-        Page::RemoteCi | Page::SlopGuard => soon::model(page),
+        Page::RemoteCi | Page::SlopGuard | Page::Integrations => soon::model(page),
     }
 }

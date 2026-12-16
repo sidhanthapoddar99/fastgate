@@ -7,6 +7,7 @@
 //! `events` and `screen` are the only parts that meet threads and the terminal.
 
 mod app;
+pub mod catalogue;
 mod clean;
 mod copy;
 mod cx;
@@ -71,6 +72,18 @@ pub trait Actions: Send + Sync + 'static {
     /// Saves one choice at option `picked` as `fastgate setup` would, and gives back the files
     /// written: none when it was saved so already.
     fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String>;
+    /// Every setting with its value in each layer, for the project the view was opened in.
+    fn settings(&self) -> Result<catalogue::Catalogue, String>;
+    /// Checks and saves one setting in one layer's file, keeping the file's comments. A change
+    /// that would leave the config unreadable is refused with why, and nothing is written.
+    fn save_setting(
+        &self,
+        layer: catalogue::Layer,
+        key: &str,
+        change: catalogue::Change,
+    ) -> Result<catalogue::Saved, String>;
+    /// The coding agents fastgate's skill can be added to, and the commands that add it.
+    fn integrations(&self) -> Vec<catalogue::Integration>;
     /// Someone asked the program to end from outside.
     fn stop_asked(&self) -> bool;
 }

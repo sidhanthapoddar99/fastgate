@@ -121,6 +121,12 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
                 key,
                 picked,
             },
+            Work::ReadSettings => Msg::Catalogue(actions.settings()),
+            Work::SaveSetting { layer, key, change } => Msg::SettingSaved {
+                saved: actions.save_setting(layer, &key, change),
+                layer,
+                key,
+            },
         };
         if mail.send(Mail::Said(done)).is_err() {
             return;

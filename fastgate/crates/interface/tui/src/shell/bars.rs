@@ -132,7 +132,7 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
         let folder = cx.facts.names.path(&cx.doc.folder.to_string_lossy());
         // The project's pages name the project they set up.
         let project = match (app.page, &cx.facts.here) {
-            (Page::SetupProject | Page::SetupLocal, Some(id)) => {
+            (Page::Project | Page::Local, Some(id)) => {
                 format!("{} · ", cx.facts.names.full(id))
             }
             _ => String::new(),

@@ -1,6 +1,7 @@
 //! What a key means, and doing it. An act changes the view alone. What the program must do for
 //! it, such as reading a log, goes back as an effect.
 
+mod catalogue;
 mod deeper;
 mod mouse;
 mod moves;

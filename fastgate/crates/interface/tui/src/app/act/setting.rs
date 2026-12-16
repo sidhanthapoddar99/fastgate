@@ -14,7 +14,7 @@ use ratatui::layout::Position;
 impl App {
     /// Asks the program what setup offers, the first time Setup shows.
     pub(crate) fn ask_setup(&mut self, effects: &mut Vec<Effect>) {
-        if self.page == Page::Setup && self.offered == Offered::NotAsked {
+        if self.page == Page::Global && self.offered == Offered::NotAsked {
             self.offered = Offered::Reading;
             effects.push(Effect::ReadSetup);
             if self.need == Need::Nothing {

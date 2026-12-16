@@ -80,8 +80,8 @@ pub(crate) const TABLE: &[Key] = &[
             (Char('5'), Act::Page(Page::Disk)),
             (Char('6'), Act::Page(Page::Analytics)),
             (Char('7'), Act::Page(Page::Improve)),
-            (Char('8'), Act::Page(Page::Setup)),
-            (Char('9'), Act::Page(Page::SetupProject)),
+            (Char('8'), Act::Page(Page::Global)),
+            (Char('9'), Act::Page(Page::Project)),
         ],
     ),
     key(

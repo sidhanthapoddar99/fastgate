@@ -79,6 +79,7 @@ pub(crate) struct App {
     asked: BTreeSet<String>,
     /// What setup offers, read when Setup is first shown and again after each save.
     pub(crate) offered: crate::cx::Offered,
+    pub(crate) catalogue: crate::cx::Catalogued,
     need: Need,
     dirty: bool,
 }
@@ -106,6 +107,7 @@ impl App {
             tickets: 0,
             asked: BTreeSet::new(),
             offered: crate::cx::Offered::NotAsked,
+            catalogue: crate::cx::Catalogued::NotAsked,
             need: Need::Nothing,
             dirty: true,
         }
@@ -135,6 +137,10 @@ impl App {
             Msg::About { key, read } => self.about(key, read),
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
             Msg::Offered(read) => self.offered_read(read),
+            Msg::Catalogue(read) => self.catalogue_read(read),
+            Msg::SettingSaved { layer, key, saved } => {
+                effects = self.setting_saved(layer, &key, saved);
+            }
             Msg::SetupSaved { key, picked, saved } => {
                 effects = self.setup_saved(&key, picked, saved);
             }
@@ -242,6 +248,7 @@ impl App {
             },
             theme: &self.theme,
             offered: &self.offered,
+            catalogue: &self.catalogue,
             width,
             list,
             page,

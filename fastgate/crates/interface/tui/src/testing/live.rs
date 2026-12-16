@@ -55,6 +55,23 @@ impl Actions for Nothing {
         Ok(fastgate_base::sync::lock(&self.choices).clone())
     }
 
+    fn settings(&self) -> Result<crate::catalogue::Catalogue, String> {
+        Ok(crate::catalogue::Catalogue::default())
+    }
+
+    fn save_setting(
+        &self,
+        _: crate::catalogue::Layer,
+        _: &str,
+        _: crate::catalogue::Change,
+    ) -> Result<crate::catalogue::Saved, String> {
+        Err("the story saves nothing yet".to_owned())
+    }
+
+    fn integrations(&self) -> Vec<crate::catalogue::Integration> {
+        Vec::new()
+    }
+
     fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String> {
         let mut choices = fastgate_base::sync::lock(&self.choices);
         let choice = choices.iter_mut().find(|c| c.key == key);

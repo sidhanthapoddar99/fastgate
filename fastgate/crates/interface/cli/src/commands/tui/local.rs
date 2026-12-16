@@ -83,6 +83,23 @@ impl fastgate_tui::Actions for Local {
         Ok(files.iter().map(|f| f.display().to_string()).collect())
     }
 
+    fn settings(&self) -> Result<fastgate_tui::catalogue::Catalogue, String> {
+        Err("not built yet".to_owned())
+    }
+
+    fn save_setting(
+        &self,
+        _: fastgate_tui::catalogue::Layer,
+        _: &str,
+        _: fastgate_tui::catalogue::Change,
+    ) -> Result<fastgate_tui::catalogue::Saved, String> {
+        Err("not built yet".to_owned())
+    }
+
+    fn integrations(&self) -> Vec<fastgate_tui::catalogue::Integration> {
+        Vec::new()
+    }
+
     fn stop_asked(&self) -> bool {
         self.stop.requested()
     }

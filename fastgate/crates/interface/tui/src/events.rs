@@ -46,6 +46,12 @@ enum Work {
     About(String),
     ReadSetup,
     SaveSetup { key: String, picked: usize },
+    ReadSettings,
+    SaveSetting {
+        layer: crate::catalogue::Layer,
+        key: String,
+        change: crate::catalogue::Change,
+    },
 }
 
 /// The ways from the screen's thread to the others.
@@ -104,6 +110,11 @@ impl Links {
                 self.saving += 1;
                 drop(self.work.send(Work::SaveSetup { key, picked }));
             }
+            Effect::ReadSettings => drop(self.work.send(Work::ReadSettings)),
+            Effect::SaveSetting { layer, key, change } => {
+                self.saving += 1;
+                drop(self.work.send(Work::SaveSetting { layer, key, change }));
+            }
             Effect::SaveTheme(scheme) => {
                 self.saving += 1;
                 drop(self.work.send(Work::Save(scheme)));
@@ -128,7 +139,7 @@ impl Links {
                 slot.take().map(|(doc, first)| Msg::Document { doc, first })
             }
             Mail::Said(msg) => {
-                if matches!(msg, Msg::ThemeSaved(_) | Msg::SetupSaved { .. }) {
+                if matches!(msg, Msg::ThemeSaved(_) | Msg::SetupSaved { .. } | Msg::SettingSaved { .. }) {
                     self.saving = self.saving.saturating_sub(1);
                 }
                 Some(msg)
