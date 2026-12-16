@@ -26,6 +26,31 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(status.success(), "{args:?}");
 }
 
+/// The real config loader always locates its home. Set it only on a
+/// subprocess, so parallel tests cannot see this fixture's settings.
+fn with_home(test: impl FnOnce()) {
+    const CHILD: &str = "FG_TEST_GATE_PLAN";
+    let thread = std::thread::current();
+    let name = thread.name().expect("a named test");
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        test();
+        return;
+    }
+    let home = tempfile::tempdir().expect("a private gate home");
+    let child = Command::new(std::env::current_exe().expect("the test binary"))
+        .args(["--exact", name])
+        .env(CHILD, name)
+        .env("FASTGATE_HOME", home.path())
+        .output()
+        .expect("start a gate fixture");
+    let out = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && out.contains("1 passed;"),
+        "{name}: {out}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
 fn args(root: &Path) -> ArgMatches {
     let mut matches = crate::frame::tree::tree()
         .try_get_matches_from([
@@ -68,96 +93,106 @@ fn fixture() -> tempfile::TempDir {
 
 #[test]
 fn clean_file_metadata_and_index_refresh_leave_the_handoff_binding_unchanged() {
-    let dir = fixture();
-    let root = dir.path();
-    let before = binding(root, &Mode::Changed);
-    fs::File::options()
-        .write(true)
-        .open(root.join("project/inside"))
-        .unwrap()
-        .set_modified(UNIX_EPOCH + Duration::from_secs(1))
-        .unwrap();
-    git(root, &["update-index", "--refresh"]);
-    assert_eq!(binding(root, &Mode::Changed), before);
+    with_home(|| {
+        let dir = fixture();
+        let root = dir.path();
+        let before = binding(root, &Mode::Changed);
+        fs::File::options()
+            .write(true)
+            .open(root.join("project/inside"))
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1))
+            .unwrap();
+        git(root, &["update-index", "--refresh"]);
+        assert_eq!(binding(root, &Mode::Changed), before);
+    });
 }
 
 #[test]
 fn the_handoff_binding_covers_dirty_files_outside_paths_config_index_and_head() {
-    for mode in [Mode::Changed, Mode::All] {
-        let dir = fixture();
-        let root = dir.path();
-        let path = |name| root.join(name);
-        let clean = binding(root, &mode);
-        git(root, &["commit", "--allow-empty", "-qm", "advance HEAD"]);
-        let head = binding(root, &mode);
-        assert_ne!(head, clean);
-        fs::write(path("project/inside"), "dirty").unwrap();
-        let before = binding(root, &mode);
-        assert_ne!(before, head);
-        git(root, &["add", "project/inside"]);
-        let staged = binding(root, &mode);
-        assert_ne!(staged, before, "the working file did not change");
-        fs::write(path("outside"), "outside edit").unwrap();
-        let outside = binding(root, &mode);
-        assert_ne!(outside, staged);
-        fs::write(
-            path("project/fastgate.toml"),
-            format!("{CONFIG}# config edit\n"),
-        )
-        .unwrap();
-        let config = binding(root, &mode);
-        assert_ne!(config, outside, "Git ignores the config");
-    }
+    with_home(|| {
+        for mode in [Mode::Changed, Mode::All] {
+            let dir = fixture();
+            let root = dir.path();
+            let path = |name| root.join(name);
+            let clean = binding(root, &mode);
+            git(root, &["commit", "--allow-empty", "-qm", "advance HEAD"]);
+            let head = binding(root, &mode);
+            assert_ne!(head, clean);
+            fs::write(path("project/inside"), "dirty").unwrap();
+            let before = binding(root, &mode);
+            assert_ne!(before, head);
+            git(root, &["add", "project/inside"]);
+            let staged = binding(root, &mode);
+            assert_ne!(staged, before, "the working file did not change");
+            fs::write(path("outside"), "outside edit").unwrap();
+            let outside = binding(root, &mode);
+            assert_ne!(outside, staged);
+            fs::write(
+                path("project/fastgate.toml"),
+                format!("{CONFIG}# config edit\n"),
+            )
+            .unwrap();
+            let config = binding(root, &mode);
+            assert_ne!(config, outside, "Git ignores the config");
+        }
+    });
 }
 
 #[test]
 fn opening_then_selecting_binds_the_same_as_loading_at_once() {
-    for mode in [Mode::Changed, Mode::All] {
-        let dir = fixture();
-        let root = dir.path();
-        fs::write(root.join("project/inside"), "dirty").unwrap();
-        let (loaded, repo) = opened(root);
-        let selection = Selection::make(loaded, repo, &mode).unwrap();
-        let tests = selection.tests.as_ref().ok();
-        assert!(tests.is_some(), "the test plan is kept with its inputs");
-        let at_once = Inputs::load(&args(root), &mode).unwrap();
-        assert_eq!(
-            selection.inputs.binding(tests).unwrap(),
-            at_once.binding(at_once.tests(&mode).as_ref().ok()).unwrap()
-        );
-        assert_eq!(selection.inputs.base(), at_once.base());
-    }
+    with_home(|| {
+        for mode in [Mode::Changed, Mode::All] {
+            let dir = fixture();
+            let root = dir.path();
+            fs::write(root.join("project/inside"), "dirty").unwrap();
+            let (loaded, repo) = opened(root);
+            let selection = Selection::make(loaded, repo, &mode).unwrap();
+            let tests = selection.tests.as_ref().ok();
+            assert!(tests.is_some(), "the test plan is kept with its inputs");
+            let at_once = Inputs::load(&args(root), &mode).unwrap();
+            assert_eq!(
+                selection.inputs.binding(tests).unwrap(),
+                at_once.binding(at_once.tests(&mode).as_ref().ok()).unwrap()
+            );
+            assert_eq!(selection.inputs.base(), at_once.base());
+        }
+    });
 }
 
 #[test]
 fn the_scope_step_selects_the_tree_as_it_is_when_the_step_runs() {
-    let dir = fixture();
-    let root = dir.path();
-    let (loaded, repo) = opened(root);
-    let before = binding(root, &Mode::Changed);
-    fs::write(root.join("project/inside"), "edited after opening").unwrap();
-    let selection = Selection::make(loaded, repo, &Mode::Changed).unwrap();
-    let Scope::Changed(changed, _) = &selection.inputs.scope else {
-        panic!("a changed gate compares against its base");
-    };
-    assert_eq!(changed.paths, ["inside"]);
-    let after = selection.inputs.binding(None).unwrap();
-    assert_ne!(after, before);
-    assert_eq!(after, binding(root, &Mode::Changed));
+    with_home(|| {
+        let dir = fixture();
+        let root = dir.path();
+        let (loaded, repo) = opened(root);
+        let before = binding(root, &Mode::Changed);
+        fs::write(root.join("project/inside"), "edited after opening").unwrap();
+        let selection = Selection::make(loaded, repo, &Mode::Changed).unwrap();
+        let Scope::Changed(changed, _) = &selection.inputs.scope else {
+            panic!("a changed gate compares against its base");
+        };
+        assert_eq!(changed.paths, ["inside"]);
+        let after = selection.inputs.binding(None).unwrap();
+        assert_ne!(after, before);
+        assert_eq!(after, binding(root, &Mode::Changed));
+    });
 }
 
 #[test]
 fn an_all_gate_selects_every_tracked_file_and_no_base() {
-    let dir = fixture();
-    let root = dir.path();
-    let (loaded, repo) = opened(root);
-    let selection = Selection::make(loaded, repo, &Mode::All).unwrap();
-    let Scope::All { tracked } = &selection.inputs.scope else {
-        panic!("an all gate lists the tracked files");
-    };
-    assert_eq!(tracked, &["inside"]);
-    assert_eq!(selection.inputs.base(), None);
-    assert_eq!(selection.tests.unwrap().targets, ["t"]);
+    with_home(|| {
+        let dir = fixture();
+        let root = dir.path();
+        let (loaded, repo) = opened(root);
+        let selection = Selection::make(loaded, repo, &Mode::All).unwrap();
+        let Scope::All { tracked } = &selection.inputs.scope else {
+            panic!("an all gate lists the tracked files");
+        };
+        assert_eq!(tracked, &["inside"]);
+        assert_eq!(selection.inputs.base(), None);
+        assert_eq!(selection.tests.unwrap().targets, ["t"]);
+    });
 }
 
 #[test]
