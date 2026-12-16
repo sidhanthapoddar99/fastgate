@@ -16,7 +16,8 @@
             "newest",
             "installed",
             "program",
-            "passed_over"
+            "passed_over",
+            "download"
           ],
           "properties": {
             "result": {
@@ -25,7 +26,7 @@
                 "available",
                 "installed"
               ],
-              "description": "current: nothing to install. available: --check found a release to install. installed: the release is in the program's place."
+              "description": "current: nothing to install. available: there is a release to install, and --check, or a system where fastgate does not replace itself, left the program as it is. installed: the release is in the program's place."
             },
             "have": {
               "type": "string",
@@ -55,6 +56,27 @@
                 "null"
               ],
               "description": "A newer release that has no file for this system."
+            },
+            "download": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "page",
+                "file"
+              ],
+              "properties": {
+                "page": {
+                  "type": "string",
+                  "description": "The release's page."
+                },
+                "file": {
+                  "type": "string",
+                  "description": "The name of this system's file on that page."
+                }
+              },
+              "description": "Where to get the release by hand, on Windows, where fastgate does not replace itself yet; null with --check and on every other system."
             }
           }
         }

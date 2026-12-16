@@ -2,7 +2,7 @@
 
 ## 0.3.2
 
-- `fastgate update` installs the newest release in the place of the installed one, after the same SHA-256 check the installer makes. `--check` only says what there is, and a version, as in `fastgate update 0.3.1`, installs that one, also an older one. A failed update leaves the program as it was.
+- `fastgate update` installs the newest release in the place of the installed one, after the same SHA-256 check the installer makes. `--check` only says what there is, and a version, as in `fastgate update 0.3.1`, installs that one, also an older one. A failed update leaves the program as it was. Named limit: on Windows it installs nothing yet; it names the release's page and the file to download there.
 - fastgate looks for a newer release at most once a day, beside a run that a person started on a terminal and in the live view, and says so in one line. Agents, scripts, CI and JSON output never start it or see it. `general.check-updates = false` in the machine's `fastgate.toml` turns it off.
 - The live view has the same under Global, General, Updates: the daily check, a check now, and the update.
 

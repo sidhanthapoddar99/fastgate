@@ -9,7 +9,7 @@ use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spe
 use crate::version::{EMBEDDED, shown};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as code};
-use fastgate_update::{Checked, Release, Source, newer};
+use fastgate_update::{Checked, Download, Release, SELF_INSTALLS, Source, newer};
 use serde::Serialize;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -68,9 +68,10 @@ fn command() -> Command {
              was. When this version is the newest, or newer, nothing changes. A version installs \
              that release, also an older one. --check only says what there is. It refuses while a \
              run holds or waits for a share of this machine. On a terminal, fastgate also looks \
-             once a day after a person's run and in the live view, and says when a newer release \
+             once a day beside a person's run and in the live view, and says when a newer release \
              is out; `general.check-updates = false` in fastgate.toml in fastgate's home turns \
-             that off.",
+             that off. On Windows it does not replace itself yet: it names the release's page \
+             and the file to download there.",
         )
         .arg(
             Arg::new("release")
@@ -101,7 +102,7 @@ fn release_version(text: &str) -> Result<String, String> {
 enum Done {
     /// Nothing to install.
     Current,
-    /// `--check`: there is a release to install.
+    /// There is a release to install, and `--check` or this system left the program as it is.
     Available,
     Installed,
 }
@@ -118,6 +119,8 @@ struct Report<'a> {
     program: &'a Path,
     /// A newer release that has no file for this system.
     passed_over: Option<&'a str>,
+    /// Where to get the release, when fastgate does not replace itself on this system.
+    download: Option<&'a Download>,
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -134,7 +137,12 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(version) => version != have,
         None => newer(&release.version, have),
     };
-    let done = match (wanted, m.get_flag("check")) {
+    let check = m.get_flag("check");
+    let download = match wanted && !check && !SELF_INSTALLS {
+        true => source.by_hand(&release.version),
+        false => None,
+    };
+    let done = match (wanted, check || !SELF_INSTALLS) {
         (false, _) => Done::Current,
         (true, true) => Done::Available,
         (true, false) => {
@@ -152,6 +160,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         installed: (done == Done::Installed).then_some(version),
         program: &program,
         passed_over: release.passed_over.as_deref(),
+        download: download.as_ref(),
     };
     Ok(Outcome::new()
         .text(text(&report, version))
@@ -161,6 +170,15 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 fn text(report: &Report<'_>, version: &str) -> String {
     let Report { have, program, .. } = report;
     let mut out = match (report.result, report.newest) {
+        (Done::Available, newest) if let Some(download) = report.download => {
+            let there = if newest.is_some() { "out" } else { "there" };
+            format!(
+                "fastgate {version} is {there}; you have {have}. fastgate {}, and put its program in \
+                 the place of {}.\n",
+                by_hand(download),
+                program.display()
+            )
+        }
         (Done::Current, Some(_)) if newer(have, version) => {
             format!(
                 "fastgate {have} is newer than the newest release, {version}. Nothing changed.\n"
@@ -188,6 +206,12 @@ fn text(report: &Report<'_>, version: &str) -> String {
 /// The one line that says a newer release is out, here and after a run.
 fn is_out(version: &str, have: &str) -> String {
     format!("fastgate {version} is out; you have {have}. Run `fastgate update`.")
+}
+
+/// What a person does on a system whose program fastgate does not replace itself.
+fn by_hand(download: &Download) -> String {
+    let Download { page, file } = download;
+    format!("does not replace itself on Windows yet: from {page} download {file}")
 }
 
 /// Where the releases are, or why this copy has none to update from.
@@ -253,8 +277,38 @@ mod tests {
             installed: None,
             program: Path::new("/bin/fastgate"),
             passed_over: None,
+            download: None,
         };
         text(&report, version)
+    }
+
+    #[test]
+    fn a_system_whose_program_stays_gets_the_page_and_the_file() {
+        let download = Download {
+            page: "https://h/releases/tag/v0.3.2".into(),
+            file: "fastgate-x.zip".into(),
+        };
+        let mut report = Report {
+            result: Done::Available,
+            have: "0.3.1",
+            newest: Some("0.3.2"),
+            installed: None,
+            program: Path::new("C:/bin/fastgate.exe"),
+            passed_over: None,
+            download: Some(&download),
+        };
+        let rest = "you have 0.3.1. fastgate does not replace itself on Windows yet: from \
+                    https://h/releases/tag/v0.3.2 download fastgate-x.zip, and put its program in \
+                    the place of C:/bin/fastgate.exe.\n";
+        assert_eq!(
+            text(&report, "0.3.2"),
+            format!("fastgate 0.3.2 is out; {rest}")
+        );
+        report.newest = None;
+        assert_eq!(
+            text(&report, "0.3.2"),
+            format!("fastgate 0.3.2 is there; {rest}")
+        );
     }
 
     #[test]

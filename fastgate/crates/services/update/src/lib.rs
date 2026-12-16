@@ -15,4 +15,4 @@ pub use checked::Checked;
 pub use find::{Release, newer};
 pub use install::install;
 pub use look::Look;
-pub use source::Source;
+pub use source::{Download, SELF_INSTALLS, Source};

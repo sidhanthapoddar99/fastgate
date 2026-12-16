@@ -115,7 +115,7 @@ Both exit 0 when no change needed a check.
 
 ## Updating fastgate
 
-`fastgate update` installs the newest release in the place of the installed one. `--check` only says what there is, and a version, as in `fastgate update 0.3.2`, installs that one. Run it only when the user asks. `01_install.md` § Update an installed fastgate has the rest.
+`fastgate update` installs the newest release in the place of the installed one. `--check` only says what there is, and a version, as in `fastgate update 0.3.2`, installs that one. On Windows it installs nothing yet and names the file to download. Run it only when the user asks. `01_install.md` § Update an installed fastgate has the rest.
 
 ## Removing fastgate
 

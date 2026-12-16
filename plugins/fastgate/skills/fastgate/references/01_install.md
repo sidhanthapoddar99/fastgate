@@ -25,7 +25,7 @@ fastgate update             # installs the newest release in the place of this o
 fastgate update 0.3.2       # installs that release, also an older one
 ```
 
-It makes the same checks as the install script, and a failed update leaves the program as it was. When the installed version is the newest, or newer, it exits 0 and changes nothing. It refuses while a run holds or waits for a share of the machine (exit 3). `FASTGATE_RELEASES` names a folder or an address laid out as GitHub's releases, such as a mirror. A version older than 0.3.2 has no `fastgate update`: run the install script again.
+On Windows it installs nothing yet: it exits 0 and names the release's page and the file to download (`update.download` with `--json`). Elsewhere it makes the same checks as the install script, and a failed update leaves the program as it was. When the installed version is the newest, or newer, it exits 0 and changes nothing. It refuses while a run holds or waits for a share of the machine (exit 3). `FASTGATE_RELEASES` names a folder or an address laid out as GitHub's releases, such as a mirror. A version older than 0.3.2 has no `fastgate update`: run the install script again.
 
 fastgate looks for a newer release by itself at most once a day, only beside a run that a person started on a terminal and in the live view. An agent's run never looks and never prints the line. `check-updates = false` under `[general]` in the home's `fastgate.toml` turns it off. A project's file cannot set it.
 

@@ -84,7 +84,7 @@ It picks the file for your system, shows the download as it comes, checks its SH
 
 A coding agent can install it too. Ask yours: *"Install fastgate with `curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh`, then set it up in this project."* The installer sees that an agent runs it, asks nothing, keeps the recommended settings, and tells the agent its next steps: the fastgate skill and `fastgate init`.
 
-To update it, run `fastgate update`. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `general.check-updates = false` in `~/.fastgate/fastgate.toml` turns that off.
+To update it, run `fastgate update`. On Windows it installs nothing yet and names the file to download instead. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `general.check-updates = false` in `~/.fastgate/fastgate.toml` turns that off.
 
 To remove it, run `fastgate uninstall`: it lists what goes, with sizes, and asks first. Each project's own `fastgate.toml` and `.fastgate/` stay.
 

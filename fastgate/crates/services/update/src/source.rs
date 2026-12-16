@@ -6,6 +6,19 @@ const GITHUB: &str = "https://github.com/sidhanthapoddar99/fastgate/releases";
 const GITHUB_LIST: &str =
     "https://api.github.com/repos/sidhanthapoddar99/fastgate/releases?per_page=100";
 
+/// Whether an update puts the new program in place itself. Not on Windows, because its own way, the
+/// running program put aside first, has not been tried on a real Windows yet.
+pub const SELF_INSTALLS: bool = cfg!(not(windows));
+
+/// Where a person gets a release by hand.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Download {
+    /// The release's page.
+    pub page: String,
+    /// The name of this system's file on it.
+    pub file: String,
+}
+
 /// Where the releases are: GitHub, or a folder or server laid out as GitHub's releases.
 #[derive(Debug, Clone)]
 pub struct Source {
@@ -44,6 +57,13 @@ impl Source {
             base,
             github: false,
         }
+    }
+
+    /// The page of a release and this system's file on it. `None` on a system no release is built
+    /// for.
+    pub fn by_hand(&self, version: &str) -> Option<Download> {
+        let page = format!("{}/tag/v{version}", self.base);
+        archive().map(|file| Download { page, file })
     }
 
     /// The folder of one release's files.
@@ -89,6 +109,16 @@ pub(crate) fn archive() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_taken_by_hand_names_its_page_and_this_systems_file() {
+        let source = Source::at("https://h/releases");
+        let Some(download) = source.by_hand("0.3.2") else {
+            return assert_eq!(archive(), None);
+        };
+        assert_eq!(download.page, "https://h/releases/tag/v0.3.2");
+        assert_eq!(Some(download.file), archive());
+    }
 
     #[test]
     fn a_folder_becomes_an_address_and_an_address_stays() {
