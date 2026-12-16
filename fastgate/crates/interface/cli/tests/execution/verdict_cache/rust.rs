@@ -160,6 +160,41 @@ fn the_first_run_in_a_checkout_stores_its_pass() {
     assert_eq!(cache["origin"], first["run_id"], "{next}");
 }
 
+/// Cargo names its target and build folders before it builds, so they are outputs even where Git
+/// does not ignore them: their files, hard-linked programs and markers are untracked, and none of
+/// them counts, appears or is named.
+#[test]
+fn cargo_s_own_folders_are_outputs_where_git_does_not_ignore_them() {
+    for (config, folders) in [
+        (None, ["target"]),
+        (
+            Some("[build]\nbuild-dir = 'objects-here'\n"),
+            ["objects-here"],
+        ),
+    ] {
+        let fixture = project(TARGET);
+        let root = fixture.dir.path();
+        fs::remove_file(root.join(".gitignore")).unwrap();
+        if let Some(config) = config {
+            fixture.write(".cargo/config.toml", config);
+        }
+        commit(root, "no ignored folders");
+        let first = run(&fixture, &[]);
+        let why = first["targets"][0]["cache"]["why"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(why.ends_with("a verified pass was stored"), "{first}");
+        let next = reused(&fixture);
+        assert_eq!(count(&fixture), 1, "{next}");
+        for folder in folders {
+            for report in [&first, &next] {
+                let text = report.to_string();
+                assert!(!text.contains(&format!("{folder}/")), "{folder}: {report}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_rust_target_bound_to_its_checkout_reuses_its_pass_there() {
     let fixture = project(&format!("{TARGET}path-independent = false\n"));

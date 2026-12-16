@@ -16,13 +16,18 @@ fn suite(tool: SuiteTool, executable: Option<&str>, launcher: &[&str]) -> Suite 
     }
 }
 
+/// A folder of fastgate's home that a test never asks for.
+fn unused() -> fastgate_diag::Result<PathBuf> {
+    Ok(PathBuf::from("/unused"))
+}
+
 fn facts(files: &[(&str, &str)], suite: &Suite) -> (Vec<(String, String)>, Vec<String>) {
     let dir = checkout(files);
     let ask = |query: &ToolQuery| {
         assert_eq!(query.cwd, dir.path());
         Ok(format!("{} {}\n", query.program, query.args.join(" ")))
     };
-    let found = inputs(dir.path(), dir.path(), suite, &ask).expect("inputs");
+    let found = inputs((dir.path(), dir.path()), suite, &ask, &unused).expect("inputs");
     let name = |path: PathBuf| {
         let own = path.strip_prefix(dir.path()).unwrap_or(&path);
         own.to_str().expect("text").to_owned()
@@ -62,7 +67,26 @@ fn a_pass_holds_the_versions_of_the_tool_and_its_runtime_and_the_install() {
 fn what_cannot_be_asked_or_found_keys_no_pass() {
     let dir = checkout(&[(LOCK, "")]);
     let jest = suite(SuiteTool::Jest, None, &[]);
-    let of = |ask: &Ask<'_>| inputs(dir.path(), dir.path(), &jest, ask).expect_err("no key");
+    let at = (dir.path(), dir.path());
+    let of = |ask: &Ask<'_>| inputs(at, &jest, ask, &unused).expect_err("no key");
     assert_eq!(of(&|_| Err("no node".to_owned())), "no node");
     assert!(of(&|_| Ok("v24".to_owned())).contains("jest is not installed"));
+}
+
+/// fastgate names Jest's cache folder to it, so the folder is named before the first run makes
+/// it. Vitest and Bun get none.
+#[test]
+fn the_folder_fastgate_gives_jest_for_its_cache_is_named_before_it_exists() {
+    let jest = "node_modules/jest/package.json";
+    let dir = checkout(&[(jest, r#"{"version":"30.0.0","bin":"a"}"#), (LOCK, "")]);
+    let cache = dir.path().join("home/jest");
+    let given = || Ok(cache.clone());
+    let ask = |_: &ToolQuery| Ok("v24".to_owned());
+    let at = (dir.path(), dir.path());
+    let found = inputs(at, &suite(SuiteTool::Jest, None, &[]), &ask, &given).expect("inputs");
+    assert_eq!(found.build_outputs, std::slice::from_ref(&cache));
+    assert!(!cache.exists());
+    let vitest = suite(SuiteTool::Vitest, Some("/opt/vitest"), &[]);
+    let found = inputs(at, &vitest, &ask, &given).expect("inputs");
+    assert!(found.build_outputs.is_empty());
 }

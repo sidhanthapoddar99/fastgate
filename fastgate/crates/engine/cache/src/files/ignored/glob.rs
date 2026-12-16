@@ -12,7 +12,6 @@ pub(super) struct Globs {
     scope: Option<Scope>,
     also: GlobScope,
     reads: GlobScope,
-    made: GlobScope,
     whole: Vec<PathBuf>,
     /// The part of each glob before its first wildcard, and each whole folder.
     starts: Vec<PathBuf>,
@@ -28,7 +27,6 @@ impl Globs {
             scope,
             also: GlobScope::new(&wanted.also)?,
             reads: GlobScope::new(&wanted.reads)?,
-            made: GlobScope::new(&wanted.made)?,
             whole: wanted.whole.clone(),
             starts: starts.chain(wanted.whole.iter().cloned()).collect(),
         })
@@ -110,10 +108,5 @@ impl Globs {
         let near = |start: &PathBuf| at.starts_with(start) || start.starts_with(at);
         let mut starts = self.starts.iter().filter(|start| excluded(exclude, start));
         self.inside(path).is_some_and(also) || starts.any(near)
-    }
-
-    pub(super) fn made(&self, path: &str) -> bool {
-        self.inside(path)
-            .is_some_and(|path| self.made.includes(path))
     }
 }

@@ -9,6 +9,7 @@ mod inventory;
 mod key;
 pub mod maintenance;
 pub mod ordinary;
+pub mod outputs;
 mod probe;
 
 pub use evidence::Unkeyable;

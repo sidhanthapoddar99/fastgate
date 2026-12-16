@@ -61,13 +61,13 @@ impl Machine {
                 .ok_or_else(|| "no such program".to_owned())
         };
         let project = Project::of(suite).expect("a CMake suite");
-        of(
-            &project,
-            self.root.path(),
-            self.root.path(),
-            &self.env,
-            &ask,
-        )
+        let root = self.root.path();
+        of(&project, (root, root), &self.env, &ask, Some(self.builds()))
+    }
+
+    /// Where fastgate keeps this project's CMake builds.
+    fn builds(&self) -> PathBuf {
+        self.root.path().join("home/cmake")
     }
 }
 
@@ -114,6 +114,16 @@ fn everything_the_build_rests_on_changes_the_facts() {
     machine.env.insert("HOME".into(), "/other".into());
     let last = machine.inputs(&plain).expect("the inputs").facts;
     assert_eq!(Some(&last), seen.last());
+}
+
+/// fastgate gives CMake each build folder in its home, so the folder that holds them is named
+/// before the first configure call makes any of them.
+#[test]
+fn the_folder_of_fastgate_s_builds_is_named_before_the_first_build() {
+    let machine = Machine::new();
+    let inputs = machine.inputs(&suite(&[], None)).expect("the inputs");
+    assert_eq!(inputs.build_outputs, [machine.builds()]);
+    assert!(!machine.builds().exists());
 }
 
 #[test]

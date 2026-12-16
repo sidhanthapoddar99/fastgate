@@ -8,12 +8,12 @@ use fastgate_base::fs::regular;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fastgate_base::ignored::CACHES;
+use crate::outputs::{TAG, cache_name, tagged};
 
 /// What an ignored folder is, by what lies in it.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
-    /// It says of itself that it is one, or its name does.
+    /// An output by its tag or its name, as [`crate::outputs`] tells.
     Cache,
     Cargo,
     /// Another checkout of this repository, with tests of its own.
@@ -44,7 +44,7 @@ impl Walk<'_> {
             Kind::Python
         } else if has(".rustc_info.json") {
             Kind::Cargo
-        } else if has("CACHEDIR.TAG") {
+        } else if has(TAG) && tagged(&self.look.root.join(path)) {
             Kind::Cache
         } else if has(".git") && self.worktree(path)? {
             Kind::Worktree
@@ -85,7 +85,7 @@ impl Walk<'_> {
 pub(super) fn known(name: &str) -> Option<Kind> {
     match name {
         "node_modules" => Some(Kind::Node),
-        name if CACHES.contains(&name) => Some(Kind::Cache),
+        name if cache_name(name) => Some(Kind::Cache),
         _ => None,
     }
 }

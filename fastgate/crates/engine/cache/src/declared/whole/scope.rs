@@ -6,6 +6,7 @@ use crate::Unkeyable;
 use crate::declared::{RunInputs, Scopes, explicit};
 use crate::files::{Files, Kind, Opens};
 use crate::input::InputStamp;
+use crate::outputs::Outputs;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -13,12 +14,13 @@ use std::path::{Path, PathBuf};
 impl RunInputs {
     /// Count the target's paths and transitive dependencies plus its reads and
     /// tool inputs. Return the regular files the run must watch for contradictions,
-    /// relative to the Git checkout root, even for a project in a subdirectory.
+    /// relative to the Git checkout root, even for a project in a subdirectory. A file that Git
+    /// would add and that `outputs` proves an output is neither counted nor watched.
     pub fn scope_to_boundary(
         &mut self,
         request: &Request<'_>,
         target: &str,
-        build_outputs: &[PathBuf],
+        outputs: &Outputs,
     ) -> Result<Vec<String>, Unkeyable> {
         let whole = self.whole.as_mut().ok_or_else(|| {
             refusal("a boundary requires a checkout inventory to check omitted reads")
@@ -31,21 +33,17 @@ impl RunInputs {
         }
         let files = &whole.kept.files;
         let lane = Lane::new(request, target, files.root(), &self.stamps)?;
-        // Build products can appear before the build tool creates its markers.
-        // Only drop watches on generated paths, never on tracked inputs.
-        let roots: Vec<_> = build_outputs
-            .iter()
-            .filter_map(|dir| dir.strip_prefix(files.root()).ok())
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .collect();
-        let generated = |path: &Path| roots.iter().any(|root| path.starts_with(root));
-        let (kept, mut omitted) = lane.partition(files, &generated)?;
+        // A tracked file is an input wherever it lies, so only one that Git would add is asked
+        // about, and a tracked one never costs a look for a tag.
+        let made =
+            |name: &str, path: &Path| files.is_untracked(name) && outputs.untracked(path).is_some();
+        let (kept, mut omitted) = lane.partition(files, &made)?;
         // A tool can stamp a Git-ignored path directly, even though the
         // ignored walk does not visit that file. Count its bytes once.
         for path in whole
             .uncovered()
             .iter()
-            .filter(|path| !lane.stamped.contains(*path) && !generated(path))
+            .filter(|path| !lane.stamped.contains(*path) && outputs.ignored(path).is_none())
         {
             let name = fastgate_base::path::slashes(path)
                 .ok_or_else(|| refusal("a boundary path is not UTF-8"))?;
@@ -93,12 +91,16 @@ impl Lane {
         })
     }
 
+    /// The listed files the key counts, and those it leaves out but watches. `made` says that a
+    /// listed file is an output, which is neither.
     fn partition(
         &self,
         files: &Files,
-        generated: &dyn Fn(&Path) -> bool,
+        made: &dyn Fn(&str, &Path) -> bool,
     ) -> Result<(Vec<PathBuf>, Vec<String>), Unkeyable> {
-        if let Some((path, why)) = files.refused().next() {
+        let mut refused = files.refused();
+        let refused = refused.find(|(path, _)| path.to_str().is_none_or(|name| !made(name, path)));
+        if let Some((path, why)) = refused {
             return Err(Unkeyable(format!(
                 "cannot scope `{}`: {why}",
                 path.display()
@@ -108,6 +110,9 @@ impl Lane {
         let mut omitted = Vec::new();
         for (name, kind) in files.listed_kinds() {
             let path = Path::new(name);
+            if made(name, path) {
+                continue;
+            }
             match kind {
                 Some(Kind::Absent) => {}
                 // A file link already counts both its text and the file behind
@@ -127,8 +132,7 @@ impl Lane {
                 // count it in the lane just because a peer needed its bytes.
                 None if fastgate_base::forbidden(path) => {}
                 None | Some(Kind::File) if !self.scope.needs(path) => {
-                    if !(self.stamped.contains(path) || generated(path) && files.is_untracked(name))
-                    {
+                    if !self.stamped.contains(path) {
                         omitted.push(name.to_owned());
                     }
                 }

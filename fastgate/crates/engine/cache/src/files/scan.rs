@@ -1,10 +1,11 @@
 //! One pass over a checkout: what is at each path that Git lists.
 
 use super::Stop;
-use super::list::{List, excluded};
+use super::list::List;
 use super::pool::each;
 use super::seen::{Kind, Look, Seen};
 use super::stamp::quiet_before;
+use crate::outputs::excluded;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
