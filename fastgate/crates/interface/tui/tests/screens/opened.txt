@@ -48,19 +48,19 @@
  │                    │ │   finished up                                                 ▒        4s                   │
  │                    │ │   reused        vector, db-migrations, types                            —  ✓ saved 2m 33s+  │
  │                    │ │ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   wrote 9.6 GB   built on disk  │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Log of api ───────────────────────────────────────────────── lines 4,096 to 4,106 of 4,188 ─╮
- │                    │ │                                                                                             │
- │ MACHINE            │ │    ---- projects::rename_returns_200 ----                                                   │
- │ Processor      72% │ │  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:    │
- │ ━━━━━━━━━━╸━━╸──── │ │  ✗ assertion `left == right` failed: rename returns 200                                     │
- │ 18.8/23.1/32       │ │      left: 404                                                                              │
- │                    │ │     right: 200                                                                              │
- │ Memory         65% │ │  ✗ test projects::rename_keeps_id ... FAILED                                                │
- │ ━━━━━━━━━━━╸────── │ │    test billing::case_4102 ... ok                                                           │
- │ 18.6/41.3/64.0 GiB │ │    test billing::case_4103 ... ok                                                           │
- │                    │ │    test billing::case_4104 ... ok                                                           │
- │ Writes    212 MB/s │ │    test billing::case_4105 ... ok                                                           │
+ │ MACHINE            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Processor      72% │ ╭ Log of api ───────────────────────────────────────────────── lines 4,096 to 4,106 of 4,188 ─╮
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             │
+ │ 18.8/23.1/32       │ │    ---- projects::rename_returns_200 ----                                                   │
+ │                    │ │  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:    │
+ │ Memory         65% │ │  ✗ assertion `left == right` failed: rename returns 200                                     │
+ │ ━━━━━━━━━━━╸────── │ │      left: 404                                                                              │
+ │ 18.6/41.3/64.0 GiB │ │     right: 200                                                                              │
+ │                    │ │  ✗ test projects::rename_keeps_id ... FAILED                                                │
+ │ Writes    212 MB/s │ │    test billing::case_4102 ... ok                                                           │
+ │                    │ │    test billing::case_4103 ... ok                                                           │
+ │ fastgate slot-3    │ │    test billing::case_4104 ... ok                                                           │
+ │ ○ this project     │ │    test billing::case_4105 ... ok                                                           │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  Esc back                            ? explain  q quit
@@ -97,19 +97,19 @@
  │                    │ │ 4,100      left: 404                                                                                                                │
  │                    │ │ 4,101     right: 200                                                                                                                │
  │                    │ │ 4,102  ✗ test projects::rename_keeps_id ... FAILED                                                                                  │
- │                    │ │ 4,103    test billing::case_4102 ... ok                                                                                             │
- │                    │ │ 4,104    test billing::case_4103 ... ok                                                                                             │
- │                    │ │ 4,105    test billing::case_4104 ... ok                                                                                             │
- │ MACHINE            │ │ 4,106    test billing::case_4105 ... ok                                                                                             │
- │ Processor      72% │ │ 4,107    test billing::case_4106 ... ok                                                                                             │
- │ ━━━━━━━━━━╸━━╸──── │ │ 4,108    test billing::case_4107 ... ok                                                                                             │
- │ 18.8/23.1/32       │ │ 4,109    test billing::case_4108 ... ok                                                                                             │
- │                    │ │ 4,110    test billing::case_4109 ... ok                                                                                             │
- │ Memory         65% │ │ 4,111    test billing::case_4110 ... ok                                                                                             │
- │ ━━━━━━━━━━━╸────── │ │ 4,112    test billing::case_4111 ... ok                                                                                             │
- │ 18.6/41.3/64.0 GiB │ │ 4,113    test billing::case_4112 ... ok                                                                                             │
- │                    │ │ 4,114    test billing::case_4113 ... ok                                                                                             │
- │ Writes    212 MB/s │ │ 4,115    test billing::case_4114 ... ok                                                                                             │
+ │ MACHINE            │ │ 4,103    test billing::case_4102 ... ok                                                                                             │
+ │ Processor      72% │ │ 4,104    test billing::case_4103 ... ok                                                                                             │
+ │ ━━━━━━━━━━╸━━╸──── │ │ 4,105    test billing::case_4104 ... ok                                                                                             │
+ │ 18.8/23.1/32       │ │ 4,106    test billing::case_4105 ... ok                                                                                             │
+ │                    │ │ 4,107    test billing::case_4106 ... ok                                                                                             │
+ │ Memory         65% │ │ 4,108    test billing::case_4107 ... ok                                                                                             │
+ │ ━━━━━━━━━━━╸────── │ │ 4,109    test billing::case_4108 ... ok                                                                                             │
+ │ 18.6/41.3/64.0 GiB │ │ 4,110    test billing::case_4109 ... ok                                                                                             │
+ │                    │ │ 4,111    test billing::case_4110 ... ok                                                                                             │
+ │ Writes    212 MB/s │ │ 4,112    test billing::case_4111 ... ok                                                                                             │
+ │                    │ │ 4,113    test billing::case_4112 ... ok                                                                                             │
+ │ fastgate slot-3    │ │ 4,114    test billing::case_4113 ... ok                                                                                             │
+ │ ○ this project     │ │ 4,115    test billing::case_4114 ... ok                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  Esc back                                                                    ? explain  q quit
@@ -213,19 +213,19 @@
  │                    │ │    test billing::case_4112 ... ok                                                           │
  │                    │ │    test billing::case_4113 ... ok                                                           │
  │                    │ │    test billing::case_4114 ... ok                                                           │
- │                    │ │    test billing::case_4115 ... ok                                                           │
- │                    │ │    test billing::case_4116 ... ok                                                           │
- │                    │ │    test billing::case_4117 ... ok                                                           │
- │ MACHINE            │ │    test billing::case_4118 ... ok                                                           │
- │ Processor      72% │ │    test billing::case_4119 ... ok                                                           │
- │ ━━━━━━━━━━╸━━╸──── │ │    test billing::case_4120 ... ok                                                           │
- │ 18.8/23.1/32       │ │    test billing::case_4121 ... ok                                                           │
- │                    │ │    test billing::case_4122 ... ok                                                           │
- │ Memory         65% │ │    test billing::case_4123 ... ok                                                           │
- │ ━━━━━━━━━━━╸────── │ │    test billing::case_4124 ... ok                                                           │
- │ 18.6/41.3/64.0 GiB │ │    test billing::case_4125 ... ok                                                           │
- │                    │ │    test billing::case_4126 ... ok                                                           │
- │ Writes    212 MB/s │ │    test billing::case_4127 ... ok                                                           │
+ │ MACHINE            │ │    test billing::case_4115 ... ok                                                           │
+ │ Processor      72% │ │    test billing::case_4116 ... ok                                                           │
+ │ ━━━━━━━━━━╸━━╸──── │ │    test billing::case_4117 ... ok                                                           │
+ │ 18.8/23.1/32       │ │    test billing::case_4118 ... ok                                                           │
+ │                    │ │    test billing::case_4119 ... ok                                                           │
+ │ Memory         65% │ │    test billing::case_4120 ... ok                                                           │
+ │ ━━━━━━━━━━━╸────── │ │    test billing::case_4121 ... ok                                                           │
+ │ 18.6/41.3/64.0 GiB │ │    test billing::case_4122 ... ok                                                           │
+ │                    │ │    test billing::case_4123 ... ok                                                           │
+ │ Writes    212 MB/s │ │    test billing::case_4124 ... ok                                                           │
+ │                    │ │    test billing::case_4125 ... ok                                                           │
+ │ fastgate slot-3    │ │    test billing::case_4126 ... ok                                                           │
+ │ ○ this project     │ │    test billing::case_4127 ... ok                                                           │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ log  Tab target  f failure  / search  c copy  Esc time line                                       ? explain  q quit
@@ -254,9 +254,6 @@
  │                    │ │                                                                                             │
  │                    │ │                                                                                             │
  │                    │ │                                                                                             │
- │                    │ │                                                                                             │
- │                    │ │                                                                                             │
- │                    │ │                                                                                             │
  │ MACHINE            │ │                                                                                             │
  │ Processor      72% │ │                                                                                             │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             │
@@ -267,6 +264,9 @@
  │ 18.6/41.3/64.0 GiB │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  c copy  Esc back                                                                                     ? explain  q quit

@@ -48,19 +48,19 @@
  │                    │ │ reserve.cpu                       8 threads      │ │                                        │
  │                    │ │ reserve.memory                    16 GiB         │ │                                        │
  │                    │ │ retention.max-trace-bytes         256.0 MiB      │ │                                        │
- │                    │ │ target.fastgate.runner            rust           │ │                                        │
- │                    │ │ test.budget                       1s             │ │                                        │
- │                    │ │ beta.intelligence.enabled         no             │ │                                        │
- │ MACHINE            │ │ cache.default-excludes            yes            │ │                                        │
- │ Processor      72% │ │ cache.env-mode                    inherit        │ │                                        │
- │ ━━━━━━━━━━╸━━╸──── │ │ cache.exclude                     none           │ │                                        │
- │ 18.8/23.1/32       │ │ cache.git-ignore                  yes            │ │                                        │
- │                    │ │ cache.include-ignored             none           │ │                                        │
- │ Memory         65% │ │ cache.pass-env                    none           │ │                                        │
- │ ━━━━━━━━━━━╸────── │ │ cache.strip-session-env           none           │ │                                        │
- │ 18.6/41.3/64.0 GiB │ │ database.main.description         empty          │ │                                        │
- │                    │ │ database.main.image               postgres:18    │ │                                        │
- │ Writes    212 MB/s │ │ database.main.initdb-args         none           │ │                                        │
+ │ MACHINE            │ │ target.fastgate.runner            rust           │ │                                        │
+ │ Processor      72% │ │ test.budget                       1s             │ │                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │ beta.intelligence.enabled         no             │ │                                        │
+ │ 18.8/23.1/32       │ │ cache.default-excludes            yes            │ │                                        │
+ │                    │ │ cache.env-mode                    inherit        │ │                                        │
+ │ Memory         65% │ │ cache.exclude                     none           │ │                                        │
+ │ ━━━━━━━━━━━╸────── │ │ cache.git-ignore                  yes            │ │                                        │
+ │ 18.6/41.3/64.0 GiB │ │ cache.include-ignored             none           │ │                                        │
+ │                    │ │ cache.pass-env                    none           │ │                                        │
+ │ Writes    212 MB/s │ │ cache.strip-session-env           none           │ │                                        │
+ │                    │ │ database.main.description         empty          │ │                                        │
+ │ fastgate slot-3    │ │ database.main.image               postgres:18    │ │                                        │
+ │ ○ this project     │ │ database.main.initdb-args         none           │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy                                                                            ? explain  q quit
@@ -97,19 +97,19 @@
  │                    │ │ cache.exclude                      none             default            │ │                                                          │
  │                    │ │ cache.git-ignore                   yes              default            │ │                                                          │
  │                    │ │ cache.include-ignored              none             default            │ │                                                          │
- │                    │ │ cache.pass-env                     none             default            │ │                                                          │
- │                    │ │ cache.strip-session-env            none             default            │ │                                                          │
- │                    │ │ database.main.description          empty            default            │ │                                                          │
- │ MACHINE            │ │ database.main.image                postgres:18      default            │ │                                                          │
- │ Processor      72% │ │ database.main.initdb-args          none             default            │ │                                                          │
- │ ━━━━━━━━━━╸━━╸──── │ │ database.main.schemas              none             default            │ │                                                          │
- │ 18.8/23.1/32       │ │ database.main.settings             none             default            │ │                                                          │
- │                    │ │ database.main.shards               1                default            │ │                                                          │
- │ Memory         65% │ │ db.idle-stop-minutes               30               default            │ │                                                          │
- │ ━━━━━━━━━━━╸────── │ │ db.max-connections                 400              default            │ │                                                          │
- │ 18.6/41.3/64.0 GiB │ │ db.memory                          3g               default            │ │                                                          │
- │                    │ │ db.tmpfs                           2g               default            │ │                                                          │
- │ Writes    212 MB/s │ │ general.include                    none             default            │ │                                                          │
+ │ MACHINE            │ │ cache.pass-env                     none             default            │ │                                                          │
+ │ Processor      72% │ │ cache.strip-session-env            none             default            │ │                                                          │
+ │ ━━━━━━━━━━╸━━╸──── │ │ database.main.description          empty            default            │ │                                                          │
+ │ 18.8/23.1/32       │ │ database.main.image                postgres:18      default            │ │                                                          │
+ │                    │ │ database.main.initdb-args          none             default            │ │                                                          │
+ │ Memory         65% │ │ database.main.schemas              none             default            │ │                                                          │
+ │ ━━━━━━━━━━━╸────── │ │ database.main.settings             none             default            │ │                                                          │
+ │ 18.6/41.3/64.0 GiB │ │ database.main.shards               1                default            │ │                                                          │
+ │                    │ │ db.idle-stop-minutes               30               default            │ │                                                          │
+ │ Writes    212 MB/s │ │ db.max-connections                 400              default            │ │                                                          │
+ │                    │ │ db.memory                          3g               default            │ │                                                          │
+ │ fastgate slot-3    │ │ db.tmpfs                           2g               default            │ │                                                          │
+ │ ○ this project     │ │ general.include                    none             default            │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy                                                                                                                    ? explain  q quit

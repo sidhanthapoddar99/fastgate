@@ -102,3 +102,31 @@ fn a_field_that_takes_text_keeps_the_mouse_out() {
     assert_eq!(s.app().page, Page::Runs);
     assert!(matches!(s.app().mode, Mode::Finding));
 }
+
+#[test]
+fn the_switch_under_the_machine_shows_only_this_project_and_all_again() {
+    let mut s = Stage::new(story());
+    let switch = entry(&mut s, "this project");
+    let here = s.app().cx().and_then(|cx| cx.facts.here.clone());
+    assert!(here.is_some(), "the story is opened in a project");
+    s.mouse(CLICK, switch);
+    assert_eq!(s.app().scope.project, here);
+    assert!(s.screen(120, 40).contains("● this project"));
+    s.mouse(CLICK, switch);
+    assert_eq!(s.app().scope.project, None);
+}
+
+#[test]
+fn outside_a_project_the_switch_only_says_why() {
+    let mut doc = story();
+    doc.folder = "/tmp/no-project-here".into();
+    doc.config = fastgate_status::Part::Unknown {
+        why: "no fastgate.toml".into(),
+    };
+    let mut s = Stage::new(doc);
+    let switch = entry(&mut s, "this project");
+    s.mouse(CLICK, switch);
+    assert_eq!(s.app().scope.project, None);
+    let said = format!("{:?}", s.app().notice);
+    assert!(said.contains("Open fastgate tui in a project"), "{said}");
+}

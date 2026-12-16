@@ -215,7 +215,7 @@ impl App {
         }
     }
 
-    fn say(&mut self, what: &str) {
+    pub(crate) fn say(&mut self, what: &str) {
         self.notice = Some(Notice::Said(what.to_owned()));
     }
 

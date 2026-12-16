@@ -48,19 +48,19 @@
  │                    │ │                                                  │ │           builds for 1m 18s, and built │
  │                    │ │                                                  │ │           for 1m 05s before.           │
  │                    │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ Try       fastgate times --slowest 20  │
- │                    │ │                                                  │ │           -- fastgate  c copies it     │
- │                    │ │                                                  │ │                                        │
- │ MACHINE            │ │                                                  │ │           Lists its slowest tests,     │
- │ Processor      72% │ │                                                  │ │           with how each one's time     │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           changed.                     │
- │ 18.8/23.1/32       │ │                                                  │ │                                        │
- │                    │ │                                                  │ │                                        │
- │ Memory         65% │ │                                                  │ │                                        │
+ │ MACHINE            │ │                                                  │ │ Try       fastgate times --slowest 20  │
+ │ Processor      72% │ │                                                  │ │           -- fastgate  c copies it     │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
+ │ 18.8/23.1/32       │ │                                                  │ │           Lists its slowest tests,     │
+ │                    │ │                                                  │ │           with how each one's time     │
+ │ Memory         65% │ │                                                  │ │           changed.                     │
  │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
  │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  Enter its times  / find  s sort  c copy  p project                                        ? explain  q quit
@@ -97,9 +97,6 @@
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
  │ MACHINE            │ │                                                                        │ │                                                          │
  │ Processor      72% │ │                                                                        │ │                                                          │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
@@ -110,6 +107,9 @@
  │ 18.6/41.3/64.0 GiB │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │ Writes    212 MB/s │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ fastgate slot-3    │ │                                                                        │ │                                                          │
+ │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter its times  / find  s sort  c copy  p project                                                                                ? explain  q quit
@@ -163,19 +163,19 @@
  │                    │ │                                                  │ │ Add       cache-inputs = "declared"    │
  │                    │ │                                                  │ │           under [target.fastgate] in   │
  │                    │ │                                                  │ │           fastgate.toml                │
- │                    │ │                                                  │ │ Try       fastgate run --cache-shadow  │
- │                    │ │                                                  │ │           --json fastgate  c copies it │
- │                    │ │                                                  │ │ ! Careful Use --no-cache until it has  │
- │ MACHINE            │ │                                                  │ │           agreed over some days of     │
- │ Processor      72% │ │                                                  │ │           real changes.                │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           Without the line any edit    │
- │ 18.8/23.1/32       │ │                                                  │ │           runs the target again. With  │
- │                    │ │                                                  │ │           it, a file that the target   │
- │ Memory         65% │ │                                                  │ │           reads but does not declare   │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │           can change, and the old pass │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │           would still count.           │
- │                    │ │                                                  │ │                                        │
- │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │ MACHINE            │ │                                                  │ │ Try       fastgate run --cache-shadow  │
+ │ Processor      72% │ │                                                  │ │           --json fastgate  c copies it │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ ! Careful Use --no-cache until it has  │
+ │ 18.8/23.1/32       │ │                                                  │ │           agreed over some days of     │
+ │                    │ │                                                  │ │           real changes.                │
+ │ Memory         65% │ │                                                  │ │           Without the line any edit    │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │           runs the target again. With  │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │           it, a file that the target   │
+ │                    │ │                                                  │ │           reads but does not declare   │
+ │ Writes    212 MB/s │ │                                                  │ │           can change, and the old pass │
+ │                    │ │                                                  │ │           would still count.           │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  Enter its times  / find  s sort  c copy  p project                                        ? explain  q quit

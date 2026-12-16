@@ -17,6 +17,8 @@ use ratatui::layout::{Position, Rect};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asks {
     Entry(Entry),
+    /// The switch that shows only the project the view was opened in.
+    ThisProject,
     /// A place among the listed rows.
     Row(usize),
     Wheel {
@@ -38,6 +40,7 @@ impl App {
                 self.act(Act::Explain)
             }
             Some(Asks::Row(row)) => self.click_row(row),
+            Some(Asks::ThisProject) => self.this_project(),
             Some(Asks::Wheel { menu: true, by }) if matches!(self.mode, Mode::Menu) => {
                 self.act(Act::Turn(by))
             }
@@ -78,7 +81,10 @@ impl App {
                 by: -1,
             }),
             MouseEventKind::Down(MouseButton::Left) if on_menu => {
-                menu::entry_at(frame.menu, at.y).map(Asks::Entry)
+                let named = frame.named();
+                let switch =
+                    menu::switch_at(self, frame.menu, named, at).then_some(Asks::ThisProject);
+                switch.or_else(|| menu::entry_at(frame.menu, at.y).map(Asks::Entry))
             }
             MouseEventKind::Down(MouseButton::Left) => self.row_at(at).map(Asks::Row),
             _ => None,
@@ -126,6 +132,20 @@ impl App {
         if let Some(key) = key {
             self.state_mut().choice = Choice::Row { key, at: row };
         }
+        Vec::new()
+    }
+
+    /// Only the project the view was opened in, or all again. Outside a project, why not.
+    fn this_project(&mut self) -> Vec<Effect> {
+        let Some(here) = self.cx().and_then(|cx| cx.facts.here.clone()) else {
+            self.say("Open fastgate tui in a project, a folder with a fastgate.toml that has run, to filter by it.");
+            return Vec::new();
+        };
+        self.scope.project = match self.scope.project.as_ref() == Some(&here) {
+            true => None,
+            false => Some(here),
+        };
+        self.need = crate::app::Need::Person;
         Vec::new()
     }
 

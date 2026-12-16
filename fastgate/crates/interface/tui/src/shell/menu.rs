@@ -1,7 +1,8 @@
 //! The side menu: the pages in three groups with their keys, a count beside a page where something
 //! needs a look, and the machine at its foot.
 
-use super::machine;
+mod here;
+mod machine;
 use crate::app::App;
 use crate::app::mode::Mode;
 use crate::cx::{Cx, Gap};
@@ -110,7 +111,8 @@ fn foot(app: &App, area: Rect, named: bool) -> Option<(Rect, Vec<machine::Shown>
     let y = places(inner).last().map_or(inner.y, |(_, y)| y + 1);
     let cx = app.cx().filter(|_| named && y < inner.bottom())?;
     let left = inner.bottom().saturating_sub(y + 1);
-    let lines = machine::lines(&cx, inner.width, left);
+    let mut lines = machine::lines(&cx, inner.width, left.saturating_sub(here::ROWS));
+    lines.extend(here::lines(app, &cx, inner.width));
     let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
     let foot = Rect::new(
         inner.x,
@@ -121,13 +123,23 @@ fn foot(app: &App, area: Rect, named: bool) -> Option<(Rect, Vec<machine::Shown>
     (height <= left).then_some((foot, lines))
 }
 
-/// What the machine's line under `at` says in words, where the mouse rests on one.
-pub(crate) fn hover_at(app: &App, area: Rect, named: bool, at: Position) -> Option<String> {
+/// The foot's line under `at`.
+fn foot_line(app: &App, area: Rect, named: bool, at: Position) -> Option<machine::Shown> {
     let (foot, lines) = foot(app, area, named)?;
     if !foot.contains(at) {
         return None;
     }
-    lines.into_iter().nth(usize::from(at.y - foot.y))?.says
+    lines.into_iter().nth(usize::from(at.y - foot.y))
+}
+
+/// What the foot's line under `at` says in words, where the mouse rests on one.
+pub(crate) fn hover_at(app: &App, area: Rect, named: bool, at: Position) -> Option<String> {
+    foot_line(app, area, named, at)?.says
+}
+
+/// Whether `at` is on the project switch.
+pub(crate) fn switch_at(app: &App, area: Rect, named: bool, at: Position) -> bool {
+    foot_line(app, area, named, at).is_some_and(|l| l.switch)
 }
 
 /// One entry: the mark and a raised ground when it is open, its name, its count and its key.

@@ -73,19 +73,19 @@
  │                    │ │                   changed while it ran, so its   │ │            it has more to show         │
  │                    │ │                   result is for older code.      │ │ Esc        undo the last thing, else   │
  │                    │ │ Whole time        From the command to its        │ │            back to the menu. It never  │
- │                    │ │                   verdict. ▲ means at least a    │ │            quits                       │
- │                    │ │                   quarter and a second longer    │ │ /          find in the table           │
- │                    │ │                   than usual for the same        │ │ s          sort by the next column, S  │
- │ MACHINE            │ │                   command. The wait in line is   │ │            the other way               │
- │ Processor      72% │ │                   in the number and not in the   │ │ p          one project, or all         │
- │ ━━━━━━━━━━╸━━╸──── │ │                   mark, because it says how busy │ │ t          today, 7 days, 30 days, and │
- │ 18.8/23.1/32       │ │                   the computer was.              │ │            on Analytics 92 days        │
- │                    │ │ Built, tested     Targets run side by side. Each │ │ v          Analytics: the next tab,    │
- │ Memory         65% │ │                   moment counts once: as         │ │            and V the one before        │
- │ ━━━━━━━━━━━╸────── │ │                   building while anything        │ │ m          Analytics: count runs,      │
- │ 18.6/41.3/64.0 GiB │ │                   builds, as testing when only   │ │            tests run, time or          │
- │                    │ │                   tests or checks run.           │ │            processor hours             │
- │ Writes    212 MB/s │ │ Usual time        The middle one: half of the    │ │ b          Analytics: colour the bars  │
+ │ MACHINE            │ │                   verdict. ▲ means at least a    │ │            quits                       │
+ │ Processor      72% │ │                   quarter and a second longer    │ │ /          find in the table           │
+ │ ━━━━━━━━━━╸━━╸──── │ │                   than usual for the same        │ │ s          sort by the next column, S  │
+ │ 18.8/23.1/32       │ │                   command. The wait in line is   │ │            the other way               │
+ │                    │ │                   in the number and not in the   │ │ p          one project, or all         │
+ │ Memory         65% │ │                   mark, because it says how busy │ │ t          today, 7 days, 30 days, and │
+ │ ━━━━━━━━━━━╸────── │ │                   the computer was.              │ │            on Analytics 92 days        │
+ │ 18.6/41.3/64.0 GiB │ │ Built, tested     Targets run side by side. Each │ │ v          Analytics: the next tab,    │
+ │                    │ │                   moment counts once: as         │ │            and V the one before        │
+ │ Writes    212 MB/s │ │                   building while anything        │ │ m          Analytics: count runs,      │
+ │                    │ │                   builds, as testing when only   │ │            tests run, time or          │
+ │ fastgate slot-3    │ │                   tests or checks run.           │ │            processor hours             │
+ │ ○ this project     │ │ Usual time        The middle one: half of the    │ │ b          Analytics: colour the bars  │
  ╰────────────────────╯ │                   runs are faster. A row takes   │ │            by who started them, by     │
 
  Esc close  ↑↓ scroll                                                                                            q quit

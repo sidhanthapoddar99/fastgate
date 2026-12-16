@@ -5,7 +5,6 @@ pub(crate) mod bars;
 mod foot;
 pub(crate) mod help;
 pub(crate) mod layout;
-mod machine;
 pub(crate) mod menu;
 pub(crate) mod opened;
 mod picker;

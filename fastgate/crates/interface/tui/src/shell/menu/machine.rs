@@ -11,27 +11,33 @@ use fastgate_status::{Share, Switch};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// One line of the panel, with what its part says in words when the mouse rests on it.
+/// One line at the foot of the menu, with what it says in words when the mouse rests on it, and
+/// whether a click on it turns the project switch.
 pub(super) struct Shown {
     pub(super) line: Line<'static>,
     pub(super) says: Option<String>,
+    pub(super) switch: bool,
+}
+
+impl Shown {
+    pub(super) fn plain(line: Line<'static>) -> Self {
+        Self {
+            line,
+            says: None,
+            switch: false,
+        }
+    }
 }
 
 /// The lines in `width` cells, the most important first: a short form in fewer than `TALL` rows.
 pub(super) fn lines(cx: &Cx<'_>, width: u16, rows: u16) -> Vec<Shown> {
     let t = cx.theme;
     let head = Span::styled("MACHINE", t.style(Role::Dim).add_modifier(Modifier::BOLD));
-    let mut lines = vec![Shown {
-        line: Line::from(head),
-        says: None,
-    }];
+    let mut lines = vec![Shown::plain(Line::from(head))];
     let short = rows < TALL;
     for part in [processor(cx, width), memory(cx, width), writing(cx, width)] {
         if !short && lines.len() > 1 {
-            lines.push(Shown {
-                line: Line::default(),
-                says: None,
-            });
+            lines.push(Shown::plain(Line::default()));
         }
         let says = Some(part.says);
         let mut of_part = vec![part.head];
@@ -44,6 +50,7 @@ pub(super) fn lines(cx: &Cx<'_>, width: u16, rows: u16) -> Vec<Shown> {
         let shown = of_part.into_iter().map(|line| Shown {
             line,
             says: says.clone(),
+            switch: false,
         });
         lines.extend(shown);
     }
