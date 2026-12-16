@@ -16,6 +16,8 @@ pub(crate) enum Act {
     Stop,
     Page(Page),
     Turn(i8),
+    /// From the menu into the page.
+    Into,
     Move(By),
     Enter,
     Back,
@@ -80,6 +82,7 @@ impl App {
             Act::Stop => return vec![Effect::Stop],
             Act::Page(page) => self.go(page),
             Act::Turn(by) => self.go(self.page.turned(by)),
+            Act::Into => self.step(Step::Into),
             Act::Move(by) => self.shift(by),
             Act::Enter => return self.deeper(),
             Act::Back => self.back(),

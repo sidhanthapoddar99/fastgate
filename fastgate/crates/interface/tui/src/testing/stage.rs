@@ -56,6 +56,9 @@ impl Stage {
             kept: Vec::new(),
         };
         stage.wait(0);
+        // The view starts in the menu. Most tests are about a page, so the stage goes into it; a
+        // test of the menu presses `esc` first.
+        stage.press("enter");
         stage
     }
 

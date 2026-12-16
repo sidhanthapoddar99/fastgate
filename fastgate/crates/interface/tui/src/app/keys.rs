@@ -8,6 +8,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 /// What has the keys, as far as the table cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Where {
+    /// The menu: the arrows go through the pages.
+    Menu,
     Page,
     Opened,
     Help,
@@ -42,6 +44,7 @@ const fn key(
 
 use KeyCode::{BackTab, Char, Down, End, Enter, Esc, Home, Left, PageDown, PageUp, Right, Tab, Up};
 
+const MENU: &[Where] = &[Where::Menu];
 const PAGE: &[Where] = &[Where::Page];
 const OPENED: &[Where] = &[Where::Opened];
 const TYPING: &[Where] = &[Where::Typing];
@@ -57,7 +60,7 @@ const ROWS: &[(KeyCode, Act)] = &[
 
 pub(crate) const TABLE: &[Key] = &[
     key(
-        LISTS,
+        &[Where::Menu, Where::Page, Where::Opened, Where::Help],
         "1 to 8",
         "go to a page",
         &[
@@ -72,16 +75,26 @@ pub(crate) const TABLE: &[Key] = &[
         ],
     ),
     key(
-        PAGE,
-        "Tab",
-        "the next page, and Shift+Tab the one before",
+        MENU,
+        "↑↓",
+        "go through the pages, also j and k, Tab and Shift+Tab",
         &[
+            (Down, Act::Turn(1)),
+            (Up, Act::Turn(-1)),
+            (Char('j'), Act::Turn(1)),
+            (Char('k'), Act::Turn(-1)),
             (Tab, Act::Turn(1)),
-            (Right, Act::Turn(1)),
-            (Char('l'), Act::Turn(1)),
             (BackTab, Act::Turn(-1)),
-            (Left, Act::Turn(-1)),
-            (Char('h'), Act::Turn(-1)),
+        ],
+    ),
+    key(
+        MENU,
+        "Enter",
+        "go into the page, also →",
+        &[
+            (Enter, Act::Into),
+            (Right, Act::Into),
+            (Char('l'), Act::Into),
         ],
     ),
     key(
@@ -127,9 +140,15 @@ pub(crate) const TABLE: &[Key] = &[
     key(OPENED, "Enter", "the log alone", &[(Enter, Act::Enter)]),
     key(TYPING, "Enter", "", &[(Enter, Act::Keep)]),
     key(
-        &[Where::Page, Where::Opened, Where::Help, Where::Typing],
+        &[
+            Where::Menu,
+            Where::Page,
+            Where::Opened,
+            Where::Help,
+            Where::Typing,
+        ],
         "Esc",
-        "undo the last thing. It never quits",
+        "undo the last thing, else back to the menu. It never quits",
         &[(Esc, Act::Back)],
     ),
     key(
@@ -184,14 +203,25 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(BOTH, "c", "copy the command", &[(Char('c'), Act::Copy)]),
     key(
-        BOTH,
+        &[Where::Menu, Where::Page, Where::Opened],
         "r",
         "read everything again",
         &[(Char('r'), Act::Refresh)],
     ),
-    key(LISTS, "?", "this help", &[(Char('?'), Act::Explain)]),
     key(
-        &[Where::Page, Where::Opened, Where::Help, Where::Small],
+        &[Where::Menu, Where::Page, Where::Opened, Where::Help],
+        "?",
+        "this help",
+        &[(Char('?'), Act::Explain)],
+    ),
+    key(
+        &[
+            Where::Menu,
+            Where::Page,
+            Where::Opened,
+            Where::Help,
+            Where::Small,
+        ],
         "q",
         "quit, also Ctrl+C. Ctrl+Z stops it until fg",
         &[(Char('q'), Act::Quit)],
@@ -247,7 +277,13 @@ mod tests {
 
     #[test]
     fn no_key_means_two_things_in_one_place() {
-        for at in [Where::Page, Where::Opened, Where::Help, Where::Typing] {
+        for at in [
+            Where::Menu,
+            Where::Page,
+            Where::Opened,
+            Where::Help,
+            Where::Typing,
+        ] {
             let mut seen: Vec<KeyCode> = Vec::new();
             for (code, _) in TABLE
                 .iter()

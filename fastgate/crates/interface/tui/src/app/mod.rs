@@ -85,7 +85,7 @@ impl App {
     pub(crate) fn new(start: Start) -> Self {
         Self {
             held: None,
-            mode: Mode::Page,
+            mode: Mode::Menu,
             page: Page::Now,
             scope: Scope {
                 project: None,
@@ -152,6 +152,7 @@ impl App {
     pub(crate) fn place(&self) -> Where {
         match self.mode {
             _ if !layout::fits(self.size) => Where::Small,
+            Mode::Menu => Where::Menu,
             Mode::Page => Where::Page,
             Mode::Opened(_) => Where::Opened,
             Mode::Explaining { .. } => Where::Help,

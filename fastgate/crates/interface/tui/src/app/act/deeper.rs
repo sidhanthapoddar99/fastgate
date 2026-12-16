@@ -161,6 +161,7 @@ impl App {
             }
             Mode::Picking(_) | Mode::Opened(_) | Mode::Explaining { .. } => self.step(Step::Close),
             Mode::Page => self.back_on_page(),
+            Mode::Menu => self.say("Nothing to go back to. q quits."),
         }
     }
 
@@ -175,7 +176,7 @@ impl App {
         } else if self.scope.project.take().is_some() {
             self.need = Need::Person;
         } else {
-            self.say("Nothing to go back to. q quits.");
+            self.step(Step::Out);
         }
     }
 

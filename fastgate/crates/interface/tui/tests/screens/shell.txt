@@ -37,15 +37,15 @@
  │ 8 !1  │ │ Stopped runs      5 runs were stopped by someone. The key number │
  │▌?     │ │                   counts only runs that came to a result.        │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Keys, the same on every page ────────────────────────────────────╮
+ │ ·     │ ╭ Keys in the menu, then on every page ────────────────────────────╮
+ │       │ │ ↑↓         go through the pages, also j and k, Tab and Shift+Tab │
+ │       │ │ Enter      go into the page, also →                              │
  │       │ │ 1 to 8     go to a page                                          │
- │       │ │ Tab        the next page, and Shift+Tab the one before           │
  │       │ │ ↑↓         select a row, also j and k                            │
  │       │ │ PgUp PgDn  one screen up or down                                 │
  │       │ │ Home End   the first or the last, also g and G                   │
  │       │ │ Enter      open the selected row, if it has more to show         │
- │       │ │ Esc        undo the last thing. It never quits                   │
- ╰───────╯ │ /          find in the table                                     │
+ ╰───────╯ │ Esc        undo the last thing, else back to the menu. It never  │
 
  Esc close  ↑↓ scroll                                                    q quit
 === the help, 120 by 40 ===
@@ -60,33 +60,33 @@
  │ Disk             5 │ │ Stopped runs      5 runs were stopped by someone. The key number counts only runs that came │
  │ Analytics        6 │ │                   to a result.                                                              │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Improve          7 │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys, the same on every page ──────────╮
- │ Setup         !1 8 │ │ One row is one command, such as one `fastgate    │ │ 1 to 8     go to a page                │
- │▌Help             ? │ │ gate`, newest first. Every bar has the same      │ │ Tab        the next page, and          │
- │                    │ │ length, so it shows what a run spent its time    │ │            Shift+Tab the one before    │
- │ Remote CI        · │ │ on, and the number beside it says how long that  │ │ ↑↓         select a row, also j and k  │
- │ Slop guard       · │ │ was. A run that broke says there what broke.     │ │ PgUp PgDn  one screen up or down       │
- │                    │ │                                                  │ │ Home End   the first or the last, also │
- │                    │ │ Result            ✓ passed, ✗ failed, ! could    │ │            g and G                     │
- │                    │ │                   not run, – someone stopped it. │ │ Enter      open the selected row, if   │
- │                    │ │                   A second ! means that files    │ │            it has more to show         │
- │                    │ │                   changed while it ran, so its   │ │ Esc        undo the last thing. It     │
- │                    │ │                   result is for older code.      │ │            never quits                 │
- │ MACHINE            │ │ Whole time        From the command to its        │ │ /          find in the table           │
- │ Processor      72% │ │                   verdict. ▲ means at least a    │ │ s          sort by the next column, S  │
- │ ━━━━━━━━━━╸━━╸──── │ │                   quarter and a second longer    │ │            the other way               │
- │ 23.1 of 32 threads │ │                   than usual for the same        │ │ p          one project, or all         │
- │ fastgate 18.8      │ │                   command. The wait in line is   │ │ t          today, 7 days, 30 days, and │
- │                    │ │                   in the number and not in the   │ │            on Analytics 92 days        │
- │ Memory         65% │ │                   mark, because it says how busy │ │ v          Analytics: the next tab,    │
- │ ━━━━━━━━━━━╸────── │ │                   the computer was.              │ │            and V the one before        │
- │ 41.3 of 64.0 GiB   │ │ Built, tested     Targets run side by side. Each │ │ m          Analytics: count runs,      │
- │ fastgate 18.6 GiB  │ │                   moment counts once: as         │ │            tests run, time or          │
- │                    │ │                   building while anything        │ │            processor hours             │
- │ Writes    212 MB/s │ │                   builds, as testing when only   │ │ b          Analytics: colour the bars  │
- │ fastgate's part:   │ │                   tests or checks run.           │ │            by who started them, by     │
- │ off in Setup       │ │ Usual time        The middle one: half of the    │ │            project or by result        │
- ╰────────────────────╯ │                   runs are faster. A row takes   │ │ c          copy the command            │
+ │ Improve          7 │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
+ │ Setup         !1 8 │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
+ │▌Help             ? │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
+ │                    │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
+ │ Remote CI        · │ │ on, and the number beside it says how long that  │ │ 1 to 8     go to a page                │
+ │ Slop guard       · │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
+ │                    │ │                                                  │ │ PgUp PgDn  one screen up or down       │
+ │                    │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
+ │                    │ │                   not run, – someone stopped it. │ │            g and G                     │
+ │                    │ │                   A second ! means that files    │ │ Enter      open the selected row, if   │
+ │                    │ │                   changed while it ran, so its   │ │            it has more to show         │
+ │                    │ │                   result is for older code.      │ │ Esc        undo the last thing, else   │
+ │ MACHINE            │ │ Whole time        From the command to its        │ │            back to the menu. It never  │
+ │ Processor      72% │ │                   verdict. ▲ means at least a    │ │            quits                       │
+ │ ━━━━━━━━━━╸━━╸──── │ │                   quarter and a second longer    │ │ /          find in the table           │
+ │ 23.1 of 32 threads │ │                   than usual for the same        │ │ s          sort by the next column, S  │
+ │ fastgate 18.8      │ │                   command. The wait in line is   │ │            the other way               │
+ │                    │ │                   in the number and not in the   │ │ p          one project, or all         │
+ │ Memory         65% │ │                   mark, because it says how busy │ │ t          today, 7 days, 30 days, and │
+ │ ━━━━━━━━━━━╸────── │ │                   the computer was.              │ │            on Analytics 92 days        │
+ │ 41.3 of 64.0 GiB   │ │ Built, tested     Targets run side by side. Each │ │ v          Analytics: the next tab,    │
+ │ fastgate 18.6 GiB  │ │                   moment counts once: as         │ │            and V the one before        │
+ │                    │ │                   building while anything        │ │ m          Analytics: count runs,      │
+ │ Writes    212 MB/s │ │                   builds, as testing when only   │ │            tests run, time or          │
+ │ fastgate's part:   │ │                   tests or checks run.           │ │            processor hours             │
+ │ off in Setup       │ │ Usual time        The middle one: half of the    │ │ b          Analytics: colour the bars  │
+ ╰────────────────────╯ │                   runs are faster. A row takes   │ │            by who started them, by     │
 
  Esc close  ↑↓ scroll                                                                                            q quit
 === a find, 80 by 24 ===

@@ -242,11 +242,14 @@ fn keys_of(t: &Theme, over_run: bool, width: u16) -> (String, Vec<Line<'static>>
     let (place, name) = if over_run {
         (Where::Opened, "Keys in an opened run")
     } else {
-        (Where::Page, "Keys, the same on every page")
+        (Where::Page, "Keys in the menu, then on every page")
     };
-    let all = keys::TABLE
+    // Over a page, the menu's own keys come first: those that only the menu has.
+    let menu = keys::TABLE
         .iter()
-        .filter(|k| k.at.contains(&place) && !k.help.is_empty());
+        .filter(|k| !over_run && k.at.contains(&Where::Menu) && !k.at.contains(&Where::Page));
+    let here = keys::TABLE.iter().filter(|k| k.at.contains(&place));
+    let all = menu.chain(here).filter(|k| !k.help.is_empty());
     let lines = all
         .flat_map(|k| sample(t, vec![Span::styled(k.name, t.bold())], k.help, 11, width))
         .collect();

@@ -264,10 +264,26 @@ fn the_selected_row_and_the_open_page_have_their_colours() {
                 "the row to the box's edge in {}",
                 scheme.name()
             );
+            assert_ne!(
+                buffer[(4, open)].bg,
+                behind,
+                "the open page has only its mark while the page has the keys in {}",
+                scheme.name()
+            );
+        }
+        assert_eq!(
+            Some(buffer[(2, open)].fg),
+            t.style(Role::Dim).fg,
+            "{}",
+            scheme.name()
+        );
+        s.press("esc");
+        let buffer = s.styled(120, 40);
+        if let Some(behind) = t.selected().bg {
             assert_eq!(
                 buffer[(4, open)].bg,
                 behind,
-                "the open page in {}",
+                "the open page has the ground while the menu has the keys in {}",
                 scheme.name()
             );
         }

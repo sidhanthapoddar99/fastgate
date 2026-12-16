@@ -1,6 +1,7 @@
 //! The list: each section of the page in a box of its own, its column heads and its rows. Only
 //! the rows in view are built.
 
+use crate::app::mode::Mode;
 use crate::app::{App, Shown};
 use crate::cx::Cx;
 use crate::fmt;
@@ -31,7 +32,8 @@ pub(super) fn draw(app: &App, cx: &Cx<'_>, body: &Body, buf: &mut Buffer) {
         panel::fill(buf, inner, without_rows(app, cx, shown));
         return;
     }
-    let at = app.position();
+    // While the menu has the keys, the page shows no selection.
+    let at = app.position().filter(|_| !matches!(app.mode, Mode::Menu));
     for boxed in &body.boxes {
         one(app, cx, shown, boxed, at, buf);
     }

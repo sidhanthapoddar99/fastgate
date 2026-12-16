@@ -8,6 +8,7 @@ mod filters;
 mod frame;
 mod late;
 mod logs;
+mod menu;
 mod selection;
 
 use crate::app::{App, Notice};

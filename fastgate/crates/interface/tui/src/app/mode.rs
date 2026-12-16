@@ -1,4 +1,5 @@
-//! What has the keys: the page, a text field, the list of projects, an opened run, or the help.
+//! What has the keys: the menu, the page, a text field, the list of projects, an opened run, or
+//! the help. The menu and the page take turns: Enter goes into the page, Esc comes back out.
 //! No step exists for a document, so a document can neither close nor open anything.
 
 use super::opened::{Opened, Pane};
@@ -10,6 +11,8 @@ pub(crate) struct Illegal;
 
 #[derive(Debug)]
 pub(crate) enum Mode {
+    /// The menu: the arrows go through the pages, and the page shows no selection.
+    Menu,
     Page,
     /// The text is kept with its page.
     Finding,
@@ -19,6 +22,8 @@ pub(crate) enum Mode {
     Explaining {
         /// The run that the help lies over, else it is the page.
         under: Option<Box<Opened>>,
+        /// Whether it was opened from the menu, which then has the keys again.
+        menu: bool,
         top: usize,
     },
 }
@@ -36,6 +41,10 @@ pub(crate) enum Step {
     Close,
     /// To another page.
     Leave,
+    /// From the menu into the page.
+    Into,
+    /// From the page out to the menu.
+    Out,
 }
 
 impl Mode {
@@ -43,10 +52,14 @@ impl Mode {
     pub(crate) fn advance(&mut self, step: Step) -> Result<(), Illegal> {
         let now = std::mem::replace(self, Self::Page);
         let (next, done) = match (now, step) {
+            (Self::Menu, step) => from_menu(step),
             (Self::Page, step) => from_page(step),
             (Self::Finding, Step::EndFind) | (Self::Picking(_), Step::Close) => Ok(Self::Page),
             (Self::FindingInLog(run), Step::EndFind) => Ok(Self::Opened(run)),
             (Self::Opened(run), step) => from_opened(run, step),
+            (Self::Explaining { menu: true, .. }, Step::Leave | Step::Close | Step::Explain) => {
+                Ok(Self::Menu)
+            }
             (Self::Explaining { .. }, Step::Leave) => Ok(Self::Page),
             (Self::Explaining { under, .. }, Step::Close | Step::Explain) => {
                 Ok(under.map_or(Self::Page, Self::Opened))
@@ -81,6 +94,19 @@ impl Mode {
     }
 }
 
+fn from_menu(step: Step) -> Result<Mode, Mode> {
+    match step {
+        Step::Into => Ok(Mode::Page),
+        Step::Explain => Ok(Mode::Explaining {
+            under: None,
+            menu: true,
+            top: 0,
+        }),
+        Step::Leave => Ok(Mode::Menu),
+        _ => Err(Mode::Menu),
+    }
+}
+
 fn from_page(step: Step) -> Result<Mode, Mode> {
     match step {
         Step::StartFind => Ok(Mode::Finding),
@@ -88,9 +114,11 @@ fn from_page(step: Step) -> Result<Mode, Mode> {
         Step::Open(run) => Ok(Mode::Opened(run)),
         Step::Explain => Ok(Mode::Explaining {
             under: None,
+            menu: false,
             top: 0,
         }),
         Step::Leave => Ok(Mode::Page),
+        Step::Out => Ok(Mode::Menu),
         _ => Err(Mode::Page),
     }
 }
@@ -100,6 +128,7 @@ fn from_opened(mut run: Box<Opened>, step: Step) -> Result<Mode, Mode> {
         (Step::StartFind, _) => Ok(Mode::FindingInLog(run)),
         (Step::Explain, _) => Ok(Mode::Explaining {
             under: Some(run),
+            menu: false,
             top: 0,
         }),
         (Step::Leave, _) | (Step::Close, Pane::Whole) => Ok(Mode::Page),
@@ -120,7 +149,7 @@ mod tests {
     use super::*;
     use crate::testing::opened_run;
 
-    const STEPS: [&str; 8] = [
+    const STEPS: [&str; 10] = [
         "start find",
         "end find",
         "pick",
@@ -129,6 +158,8 @@ mod tests {
         "explain",
         "close",
         "leave",
+        "into",
+        "out",
     ];
 
     fn step(name: &str) -> Step {
@@ -140,6 +171,8 @@ mod tests {
             "deeper" => Step::Deeper,
             "explain" => Step::Explain,
             "close" => Step::Close,
+            "into" => Step::Into,
+            "out" => Step::Out,
             _ => Step::Leave,
         }
     }
@@ -151,6 +184,7 @@ mod tests {
             run
         };
         match name {
+            "menu" => Mode::Menu,
             "page" => Mode::Page,
             "finding" => Mode::Finding,
             "picking" => Mode::Picking(Picker::default()),
@@ -159,10 +193,17 @@ mod tests {
             "finding in log" => Mode::FindingInLog(run(Pane::Whole)),
             "help" => Mode::Explaining {
                 under: None,
+                menu: false,
                 top: 3,
+            },
+            "help over menu" => Mode::Explaining {
+                under: None,
+                menu: true,
+                top: 0,
             },
             _ => Mode::Explaining {
                 under: Some(run(Pane::LogOnly)),
+                menu: false,
                 top: 0,
             },
         }
@@ -170,12 +211,14 @@ mod tests {
 
     fn named(mode: &Mode) -> &'static str {
         match mode {
+            Mode::Menu => "menu",
             Mode::Page => "page",
             Mode::Finding => "finding",
             Mode::Picking(_) => "picking",
             Mode::Opened(run) if run.pane == Pane::LogOnly => "log",
             Mode::Opened(_) => "opened",
             Mode::FindingInLog(_) => "finding in log",
+            Mode::Explaining { menu: true, .. } => "help over menu",
             Mode::Explaining { under: None, .. } => "help",
             Mode::Explaining { .. } => "help over log",
         }
@@ -186,11 +229,17 @@ mod tests {
         // In the order of STEPS. Empty: the step is refused and nothing changes.
         let table = [
             (
-                "page",
-                ["finding", "", "picking", "opened", "", "help", "", "page"],
+                "menu",
+                ["", "", "", "", "", "help over menu", "", "menu", "page", ""],
             ),
-            ("finding", ["", "page", "", "", "", "", "", ""]),
-            ("picking", ["", "", "", "", "", "", "page", ""]),
+            (
+                "page",
+                [
+                    "finding", "", "picking", "opened", "", "help", "", "page", "", "menu",
+                ],
+            ),
+            ("finding", ["", "page", "", "", "", "", "", "", "", ""]),
+            ("picking", ["", "", "", "", "", "", "page", "", "", ""]),
             (
                 "opened",
                 [
@@ -202,6 +251,8 @@ mod tests {
                     "help over log",
                     "page",
                     "page",
+                    "",
+                    "",
                 ],
             ),
             (
@@ -215,11 +266,23 @@ mod tests {
                     "help over log",
                     "opened",
                     "page",
+                    "",
+                    "",
                 ],
             ),
-            ("finding in log", ["", "opened", "", "", "", "", "", ""]),
-            ("help", ["", "", "", "", "", "page", "page", "page"]),
-            ("help over log", ["", "", "", "", "", "log", "log", "page"]),
+            (
+                "finding in log",
+                ["", "opened", "", "", "", "", "", "", "", ""],
+            ),
+            ("help", ["", "", "", "", "", "page", "page", "page", "", ""]),
+            (
+                "help over menu",
+                ["", "", "", "", "", "menu", "menu", "menu", "", ""],
+            ),
+            (
+                "help over log",
+                ["", "", "", "", "", "log", "log", "page", "", ""],
+            ),
         ];
         for (from, wants) in table {
             for (name, want) in STEPS.into_iter().zip(wants) {

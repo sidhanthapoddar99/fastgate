@@ -22,6 +22,8 @@ impl App {
             },
             Mode::Opened(_) => self.shift_log(by),
             Mode::Explaining { .. } => self.shift_help(by),
+            // The menu's arrows turn the page; nothing in the page moves.
+            Mode::Menu => {}
         }
     }
 

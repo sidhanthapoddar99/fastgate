@@ -99,6 +99,12 @@ fn hints(app: &App) -> Vec<Hint> {
         ],
         Mode::Opened(run) => of_run(run, at),
         Mode::Page => of_page(app, at),
+        Mode::Menu => vec![
+            at(Act::Turn(1), "pages", 1),
+            at(Act::Into, "go in", 0),
+            at(Act::Explain, "help", 2),
+            at(Act::Quit, "quit", 3),
+        ],
     }
 }
 

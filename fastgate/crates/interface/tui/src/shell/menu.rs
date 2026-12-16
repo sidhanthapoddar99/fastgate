@@ -12,7 +12,6 @@ use crate::widgets::panel::{self, Head};
 use fastgate_status::{Capability, Running, Switch};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 /// An entry of the menu.
@@ -102,13 +101,15 @@ pub(super) fn draw(app: &App, buf: &mut Buffer, area: Rect, named: bool) {
 fn line(app: &App, cx: Option<&Cx<'_>>, entry: Entry, buf: &mut Buffer, row: Rect, named: bool) {
     let t = &app.theme;
     let is_open = entry == open(app);
-    let ground = match is_open {
-        true => t.selected(),
-        false => Style::new(),
-    };
+    // The open entry has the selection's ground while the menu has the keys, and only its mark
+    // while the page has them.
+    let keys_here = matches!(app.mode, Mode::Menu | Mode::Explaining { menu: true, .. });
+    if is_open && keys_here {
+        buf.set_style(row, t.selected());
+    }
     if is_open {
-        buf.set_style(row, ground);
-        buf.set_span(row.x, row.y, &t.span(Role::Accent, "▌"), 1);
+        let mark = if keys_here { Role::Accent } else { Role::Dim };
+        buf.set_span(row.x, row.y, &t.span(mark, "▌"), 1);
     }
     let name_style = match is_open {
         true => t.bold(),
