@@ -242,9 +242,8 @@ impl Store {
     }
 
     /// Whether this is the account's own queue, shared by every run of this user, rather than one
-    /// a test made in a folder of its own. Only Linux's build-folder placement asks.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub(crate) fn is_account_queue(&self) -> bool {
+    /// a test made in a folder of its own.
+    pub fn is_account_queue(&self) -> bool {
         self.account
     }
 
