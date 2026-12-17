@@ -1,0 +1,4 @@
+# The skill's config templates, which a test loads.
+# Paths count from the repository's root.
+[paths]
+plugins/fastgate/skills/fastgate/templates/**

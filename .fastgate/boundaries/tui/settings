@@ -1,0 +1,9 @@
+# The terminal view.
+# Paths count from the repository's root.
+[paths]
+fastgate/crates/interface/tui/**
+
+[settings]
+uses = ["shared", "status", "schemas"]
+env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
+wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']

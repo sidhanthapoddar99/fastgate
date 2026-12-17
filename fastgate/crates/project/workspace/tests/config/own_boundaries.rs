@@ -1,7 +1,10 @@
-//! This repository's own `fastgate.toml` against Cargo's graph. A boundary that leaves out one its
+//! This repository's own config, `fastgate.toml` with its `.fastgate/` folder, against Cargo's graph. A boundary that leaves out one its
 //! crates are built from would let an edit there keep an old pass, and a package no target names
 //! would never be tested.
 
+use fastgate_workspace::config::de::Sourced;
+use fastgate_workspace::config::project::BoundaryDef;
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind, load};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -63,13 +66,20 @@ fn crates(root: &Path) -> BTreeMap<String, Krate> {
     all
 }
 
+/// The project's own files as fastgate reads them, with no global config.
+fn config(root: &Path) -> Loaded {
+    let file = root.join("fastgate.toml");
+    load(&LoadOptions::files_only(Find::File(file))).expect("this repository's config")
+}
+
 /// A boundary and every one it uses, through any chain.
-fn reach(boundaries: &toml::Table, from: &str) -> BTreeSet<String> {
+fn reach(boundaries: &BTreeMap<String, Sourced<BoundaryDef>>, from: &str) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
     let mut left = vec![from.to_owned()];
     while let Some(name) = left.pop() {
         if seen.insert(name.clone()) {
-            left.extend(strings(boundaries[&name].get("uses")));
+            let uses = &boundaries[&name].value.uses;
+            left.extend(uses.iter().map(|used| used.value.clone()));
         }
     }
     seen
@@ -78,15 +88,18 @@ fn reach(boundaries: &toml::Table, from: &str) -> BTreeSet<String> {
 #[test]
 fn our_own_boundaries_follow_the_crates_they_hold() {
     let root = root();
-    let config = table(&root.join("fastgate.toml"));
-    let boundaries = config["boundary"].as_table().expect("boundaries");
+    let config = config(&root);
+    let boundaries = &config.project.boundary;
     let all = crates(&root);
     let mut home: BTreeMap<String, String> = BTreeMap::new();
-    for (target, keys) in config["target"].as_table().expect("targets") {
-        let boundary = keys["boundary"].as_str().expect("a boundary");
-        for package in strings(keys.get("packages")) {
+    for (target, keys) in &config.project.target {
+        let RunKind::Rust(run) = &config.config.runs[target].kind else {
+            continue;
+        };
+        let boundary = &keys.value.boundary.as_ref().expect("a boundary").value;
+        for package in &run.build.packages {
             assert!(
-                all.contains_key(&package),
+                all.contains_key(package),
                 "{target} names {package}, no crate"
             );
             let other = home.insert(package.clone(), boundary.to_owned());
@@ -99,8 +112,9 @@ fn our_own_boundaries_follow_the_crates_they_hold() {
             faults.push(format!("no target tests {name}"));
             continue;
         };
-        let paths = strings(boundaries[boundary].get("paths"));
-        let inside = |glob: &String| {
+        let paths = &boundaries[boundary].value.paths;
+        let inside = |glob: &Sourced<String>| {
+            let glob = &glob.value;
             let folder = glob.strip_suffix("/**").unwrap_or(glob);
             Path::new(&krate.folder).starts_with(folder)
         };
@@ -124,7 +138,7 @@ fn our_own_boundaries_follow_the_crates_they_hold() {
     assert!(all.len() > 10, "read too few crates");
     assert!(
         faults.is_empty(),
-        "fastgate.toml at the root:\n{}",
+        "the boundaries in .fastgate/:\n{}",
         faults.join("\n")
     );
 }

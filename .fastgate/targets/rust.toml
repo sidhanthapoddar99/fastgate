@@ -1,0 +1,94 @@
+# The crates' tests, one target per boundary, all in the workspace at `fastgate/`. A target in this
+# folder runs by name alone unless it sets `selection`, so each one sets it.
+[target.shared-tests]
+boundary = "shared"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate-base", "fastgate-diag"]
+
+[target.project-tests]
+boundary = "project"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate-workspace"]
+
+[target.data-tests]
+boundary = "data"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate-store", "fastgate-analytics"]
+
+[target.machine-tests]
+boundary = "machine"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate-exec", "fastgate-link", "fastgate-queue", "fastgate-schedule"]
+
+[target.engine-tests]
+boundary = "engine"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate-cache", "fastgate-remote", "fastgate-reuse", "fastgate-run"]
+
+[target.status-tests]
+boundary = "status"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate-status"]
+
+[target.checks-tests]
+boundary = "checks"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate-lint", "fastgate-review", "fastgate-slop"]
+
+[target.services-tests]
+boundary = "services"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate-db"]
+
+[target.lang-tests]
+boundary = "lang"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = [
+  "fastgate-lang-cmake", "fastgate-lang-dotnet", "fastgate-lang-go", "fastgate-lang-python",
+  "fastgate-lang-rust", "fastgate-lang-unity", "fastgate-lang-web",
+]
+
+[target.tui-tests]
+boundary = "tui"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate-tui"]
+budget = "3m" # one case draws every page in each size and theme
+
+[target.cli-tests]
+boundary = "cli"
+selection = "default"
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate", "fastgate-ci", "fastgate-hooks"]
+budget = "3m" # one case sweeps every event size, and many build a small project with its own tool

@@ -1,0 +1,11 @@
+# The command. Its own tests drive the whole program, so an edit to any crate reaches them.
+# Paths count from the repository's root.
+[paths]
+fastgate/crates/interface/ci/**
+fastgate/crates/interface/cli/**
+fastgate/crates/interface/hooks/**
+
+[settings]
+uses = ["shared", "project", "data", "machine", "engine", "status", "checks", "services", "lang", "tui", "schemas", "reporters"]
+env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
+wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']

@@ -1,0 +1,4 @@
+# The JSON Schemas that tests and crates of several groups read.
+# Paths count from the repository's root.
+[paths]
+fastgate/schemas/**
