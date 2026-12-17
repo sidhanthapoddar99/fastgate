@@ -418,6 +418,15 @@ fn check_names_two_targets_that_run_the_same_tests_until_one_covers_the_other() 
     );
     assert!(said.contains("covered-by"), "{said}");
     assert_eq!(found(&format!("{AGAIN}covered-by = [\"small\"]\n")), None);
+    // A part runs inside its parent, so the parent is the one that can cover another target.
+    let part = AGAIN.replace("lib/small.sh", "app/one.sh");
+    let said = found(&part).expect("a warning");
+    assert!(
+        said.contains("`again` runs the same tests as `one`, a part of `whole`,"),
+        "{said}"
+    );
+    assert!(said.contains("covered-by = [\\\"whole\\\"]"), "{said}");
+    assert_eq!(found(&format!("{part}covered-by = [\"whole\"]\n")), None);
     assert_eq!(found(&format!("{AGAIN}env = {{ MODE = \"b\" }}\n")), None);
 }
 
