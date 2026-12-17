@@ -648,7 +648,7 @@
           "$ref": "#/$defs/Docs"
         }
       },
-      "description": "`[boundaries]`: settings every boundary inherits. It names no paths; each `[boundary.<name>]`\ndoes, and a setting there wins over the same setting here."
+      "description": "`[boundaries]`: settings every boundary inherits. It names no paths; each boundary's own file,\n`.fastgate/boundaries/<name>.toml`, does, and a setting there wins over the same setting here."
     },
     "Docs": {
       "oneOf": [

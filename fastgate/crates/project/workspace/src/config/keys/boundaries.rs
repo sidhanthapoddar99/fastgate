@@ -1,12 +1,12 @@
-//! `[boundaries]`: the settings every `[boundary.<name>]` inherits unless it sets its own.
+//! `[boundaries]`: the settings every boundary inherits unless it sets its own.
 
 use crate::config::de::Sourced;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `[boundaries]`: settings every boundary inherits. It names no paths; each `[boundary.<name>]`
-/// does, and a setting there wins over the same setting here.
+/// `[boundaries]`: settings every boundary inherits. It names no paths; each boundary's own file,
+/// `.fastgate/boundaries/<name>.toml`, does, and a setting there wins over the same setting here.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
