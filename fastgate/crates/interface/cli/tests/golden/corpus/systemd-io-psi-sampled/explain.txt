@@ -181,6 +181,7 @@ Every error code, its exit code and its title:
   FG4020  3  the plan must run every default target, and there is none
   FG4021  3  an owner exception kept a check unit out of the plan
   FG4022  3  some test inputs could not be determined
+  FG4023  2  two test targets run the same tests
   FG5001  2  FASTGATE_HOME is set but empty
   FG5002  2  no home folder could be found
   FG5003  3  the home needs a newer fastgate

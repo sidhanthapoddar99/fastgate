@@ -285,6 +285,7 @@
         "summary": { "$ref": "#/$defs/check-summary" },
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
         "skipped_units": { "type": "array", "items": { "type": "string" } },
+        "shared_units": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each unit that asked for the same check as another one, with the unit whose run answered for it." },
         "lease": { "type": "string" },
         "threads": { "type": "integer", "minimum": 1 },
         "memory_bytes": { "type": "integer", "minimum": 0 }

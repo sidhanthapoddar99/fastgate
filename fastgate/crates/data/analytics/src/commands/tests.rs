@@ -442,7 +442,7 @@ fn the_build_before_the_means_still_opens_and_writes_a_store_that_has_them() {
         .expect("the older build writes it");
     let reader = Reader::open(&path, older).expect("the older build reads it");
     let schema = reader.schema();
-    assert_eq!((schema.written, schema.oldest), (14, 4));
+    assert_eq!((schema.written, schema.oldest), (15, 4));
     let reader = Reader::open(&path, MIGRATIONS).expect("reader");
     let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
     let [theirs, ours] = read.commands.as_slice() else {
@@ -704,6 +704,7 @@ fn what_was_written_reads_back_whole() {
                 failed: 1,
                 skipped: 0,
                 not_run: 2,
+                overlap: Some(3),
             }),
             cpu: Ok(Busy {
                 cpu: ms(9_000),
@@ -901,4 +902,32 @@ fn a_brief_writers_rows_are_read_at_once_and_copied_by_the_next_writer() {
     keep(&mut open(dir.path()), &command("b", NOON + 1));
     assert!(!log.exists(), "the next writer copied them");
     assert_eq!(one::<i64>(dir.path(), count), 2);
+}
+
+/// A store at schema 14 keeps its case counts, and how many overlapped is unknown.
+#[test]
+fn a_store_without_the_overlap_reads_it_as_unknown() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("store.sqlite");
+    let mut before = Store::open_at(&path, &MIGRATIONS[..14]).expect("before");
+    before
+        .batch(|tx| {
+            tx.execute_batch(&format!(
+                "INSERT INTO command_run (id, project, started_ms, command, worktree, fastgate,
+                   exit, whole_ns) VALUES ('a', 'p', {NOON}, 'run', '/w', '0', 0, 1);
+                 INSERT INTO command_target (command_id, kind, target, status, wall_ns,
+                   passed, failed, skipped, not_run) VALUES ('a', 'test', 't', 'passed', 5, 4, 0, 0, 0);"
+            ))
+        })
+        .expect("rows");
+    let overlap = |migrations| {
+        let reader = Reader::open(&path, migrations).expect("reader");
+        let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
+        let cases = read.commands[0].targets[0].cases.expect("cases");
+        (cases.passed, cases.overlap)
+    };
+    assert_eq!(overlap(MIGRATIONS), (4, None));
+    drop(before);
+    drop(Store::open_at(&path, MIGRATIONS).expect("after"));
+    assert_eq!(overlap(MIGRATIONS), (4, None));
 }

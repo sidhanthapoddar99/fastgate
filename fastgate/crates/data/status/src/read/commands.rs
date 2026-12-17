@@ -154,6 +154,7 @@ fn target(t: &kept::TargetCost) -> TargetCost {
             failed: c.failed,
             skipped: c.skipped,
             not_run: c.not_run,
+            overlap: c.overlap,
         }),
         writes: part(&t.writes, |(bytes, source)| Writes {
             bytes: *bytes,

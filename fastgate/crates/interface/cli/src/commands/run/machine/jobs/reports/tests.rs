@@ -57,6 +57,7 @@ fn reporting(diags: &[&Diagnostic]) -> Packet {
         exit: 0,
         bytes: 0,
         timing: None,
+        untimed: Vec::new(),
     }
 }
 

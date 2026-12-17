@@ -2,7 +2,7 @@
 
 ## 0.3.3
 
-**This release changes where a project's config lives, and a 0.3.2 config no longer loads.** Run `fastgate config migrate` once in each project and commit the files. The live view says what each target of a run does and what a run used.
+**This release changes where a project's config lives, and a 0.3.2 config no longer loads.** Run `fastgate config migrate` once in each project and commit the files. The live view says what each target of a run does and what a run used, and no test runs twice by accident.
 
 - `fastgate.toml` holds only the settings of the whole project. Each boundary has one TOML file, `.fastgate/boundaries/<name>.toml`, named after it: its paths, `uses`, `ignore`, `env`, `wrap` and other settings, and one `[target.<name>]` for each target that tests it. A target there no longer says `boundary`.
 - `.fastgate/.fastignore` holds the paths every boundary leaves out, one per line, with the rules of a `.gitignore` at the project root, `!` included.
@@ -15,12 +15,22 @@
 - In the live view, a setting of a boundary or a target is saved in that boundary's file.
 - 0.3.2 and older cannot read the new files. Update every machine and CI job that tests a project before you convert it. The stored passes of a project start again once, because the config is part of their key.
 
+The live view:
+
 - Details lists every target of a running run with its state (queued, building, running, passed, failed), its time so far and its usual time. The list then says `5 targets`, not `several targets`. Named limits: on macOS and Windows, and for a run of 0.3.2 or older, the view still says `several targets`.
 - Details of a finished run says where its time went, the threads it kept busy on average and the share that stood idle, its memory on average and at most, what it wrote, and each target with its time, what it used and what a reused pass saved. The last runs of the same targets come after that.
 - Details scrolls, with the wheel over it or with `J` and `K`.
 - The mouse over a bar, a target, a last run or the machine's chart says exactly what it shows.
 - A run now keeps two more numbers: the memory each target held on average and the threads the run was given. `fastgate run --json` and `status --json` have them as `average_bytes` and `grant_threads`. Runs from before say `not recorded`, and memory on average is kept on Linux only. 0.3.2 still opens the same store.
 - `status --json` and `queue --json` have `targets` on a running run: the name, the state and the times of each.
+
+No test runs twice by accident:
+
+- `fastgate run <boundary>`, `fastgate run --all` and the full gate's test rung run the parts of a `parts` target once, inside that target. Before, they ran each part a second time on its own. They now also leave out a target whose `covered-by` names one that runs, as `--changed` did. `left_out` names each with `covered by <target>`. A target typed by its name still runs, unless it is a part of one that runs, and `--case` selects as before.
+- When two targets of one run judge the same case, the run says so: `9 cases, 6 overlap`. `run --json` and `status --json` have the number as `cases.overlap`, and the live view shows it for a finished run. Both targets still run, because they can differ in features, variables or services. Named limit: a run still going on shows no overlap.
+- `fastgate check` warns with FG4023 when two test targets have the same runner, folder, tests and settings, and suggests `covered-by`.
+- `fastgate plan --json` has `also_owned` for each path: every other boundary that owns it, with the glob that matched.
+- Two lint, format or typecheck units that ask for the same check over the same files run the tool once, and both report its result. `shared_units` in the JSON names them.
 
 ## 0.3.2
 

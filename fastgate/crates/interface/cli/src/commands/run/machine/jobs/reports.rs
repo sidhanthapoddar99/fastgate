@@ -4,6 +4,8 @@ use super::{Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
 use crate::frame::folder;
 use crate::frame::usage_error::quote;
+use crate::runview::overlap;
+use fastgate_analytics::timings::CaseRow;
 use fastgate_run::session::StopReason;
 use serde_json::{Value, json};
 use std::fs::File;
@@ -15,6 +17,8 @@ pub(super) struct Packet {
     pub(super) exit: u8,
     pub(super) bytes: usize,
     pub(super) timing: Option<(crate::runview::record::Pending, usize)>,
+    /// The case rows of a target whose time is not kept, because some of its parts reused a pass.
+    pub(super) untimed: Vec<CaseRow>,
 }
 
 impl Packet {
@@ -91,7 +95,30 @@ impl Packet {
             exit,
             bytes: report_bytes,
             timing,
+            untimed: Vec::new(),
         })
+    }
+
+    /// The IDs of the cases its runner judged in this run. `None` when its rows do not name all of
+    /// those that the report counts, as when they were too many to keep.
+    fn judged(&self) -> Option<Vec<&str>> {
+        let timed = self.timing.as_ref().map(|(row, _)| row.cases.as_slice());
+        let ids: Vec<_> = timed
+            .unwrap_or(&self.untimed)
+            .iter()
+            .filter(|row| row.attempt == 1 && matches!(row.status.as_str(), "passed" | "failed"))
+            .map(|row| row.case_id.as_str())
+            .collect();
+        let target = &self.worker.document["targets"][0];
+        let number = |value: &Value| value.as_u64().unwrap_or(0);
+        let counted = number(&target["cases"]["passed"]) + number(&target["cases"]["failed"]);
+        let parts = target["parts"].as_array().into_iter().flatten();
+        let reused = match number(&target["reused"]["passed"]) {
+            0 => parts.map(|part| number(&part["reused"]["passed"])).sum(),
+            whole => whole,
+        };
+        let cached = number(&target["cached_by_go"]["cases"]);
+        (ids.len() as u64 + reused + cached >= counted).then_some(ids)
     }
 
     pub(super) fn omit_timings(&mut self, limit: &str) -> Result<(), Failure> {
@@ -249,6 +276,19 @@ impl<'a> Reports<'a> {
         self.packets.push(leaf);
     }
 
+    /// The cases that more than one target judged. Asked before the timings are taken, whose rows
+    /// name the cases.
+    pub(super) fn overlap(&self) -> overlap::Found {
+        let ran = self.packets.iter().filter_map(|packet| {
+            Some(overlap::Ran {
+                target: packet.worker.document["targets"][0]["name"].as_str()?,
+                cases: packet.judged(),
+            })
+        });
+        let loaded = self.work.loaded;
+        overlap::count(&loaded.config.runs, &loaded.root, &ran.collect::<Vec<_>>())
+    }
+
     pub(super) fn take_timings(
         &mut self,
     ) -> impl Iterator<Item = crate::runview::record::Pending> + '_ {
@@ -288,6 +328,7 @@ impl<'a> Reports<'a> {
                 exit: 0,
                 bytes: 0,
                 timing: None,
+                untimed: Vec::new(),
             }
             .with_absence(target, absence, wall),
         );
@@ -303,6 +344,7 @@ impl<'a> Reports<'a> {
         warnings: Vec<Diagnostic>,
         steps: Vec<Value>,
         stop: Option<(&str, StopReason)>,
+        overlap: &overlap::Found,
     ) -> Result<Outcome, Failure> {
         self.normalize_filter_misses()?;
         drop_repeated(&mut self.packets)?;
@@ -324,6 +366,9 @@ impl<'a> Reports<'a> {
             .max(floor)
             .max(fastgate_diag::exit_code(&warnings));
         let mut doc = self.document(dir, steps)?;
+        let (mut targets, mut cases) = (doc["targets"].take(), doc["cases"].take());
+        overlap::note(&mut targets, &mut cases, overlap);
+        (doc["targets"], doc["cases"]) = (targets, cases);
         doc["ok"] = json!(exit == 0);
         doc["exit_code"] = json!(exit);
         self.merge_stop(&mut doc, stop);

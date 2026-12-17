@@ -60,6 +60,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
 | FG2056 | `fastgate check --reads` could not watch every folder | The list may miss files read there. The cause names the first folder or the bound it hit |
 | FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
+| FG4023 | two test targets have the same runner, folder, tests and settings, so a run of both runs each test twice | Put `covered-by = ["<the other target>"]` on one of them, or remove it |
 | FG6016 | on a `pytest` or `cmake` target, a test passed only alone or in the project's order. On any other target this is an error, exit 1 | `07_flaky-and-slow.md` |
 | FG6035 | `share-builds = true`, but the run built in its own folder | Nothing. The result is right |
 | FG6042, warning | a fresh run stored its pass and left ignored files or empty folders that the pass counts, so the next run starts the target again | If no test reads what a run leaves there, add the name it gives to `[cache] exclude`; if the target writes them, declare them in `rewrites`. A run whose new files `rewrites` all declares stores its pass for the files as it left them and warns of nothing. See `04_reuse.md` § Files a run writes |

@@ -8,6 +8,7 @@ use fastgate_workspace::check::Unit;
 use std::sync::Mutex;
 
 /// An individual unit's scope and time limit.
+#[derive(Clone, Copy)]
 pub struct Job<'a> {
     pub unit: &'a Unit,
     pub scope: Scope<'a>,

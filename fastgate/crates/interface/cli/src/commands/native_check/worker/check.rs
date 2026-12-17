@@ -9,13 +9,13 @@ use crate::frame::spec::{Failure, Outcome};
 use fastgate_diag::findings::UnitResult;
 use fastgate_exec::process::capture::Session;
 use fastgate_lint::inputs::receipt::LeftOut;
-use fastgate_lint::{Control, Job, run_jobs};
+use fastgate_lint::{Control, Job, Scope, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::{Loaded, Reuse};
 use fastgate_workspace::git::Repo;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -55,6 +55,9 @@ pub(in crate::commands::native_check) fn check(
         .map(|answers| std::mem::take(&mut answers.units))
         .unwrap_or_default();
     jobs.retain(|job| !given(&answered, job));
+    let twins = twins(&jobs);
+    let selected = jobs.clone();
+    jobs.retain(|job| !twins.contains_key(job.unit.name.as_str()));
     let report = |mut units: Vec<UnitResult>, skipped: &[String], (notes, warnings): Settled| {
         let place = |unit: &UnitResult| {
             let mut picked = pick.units.iter();
@@ -138,9 +141,16 @@ pub(in crate::commands::native_check) fn check(
     // A run that some passes answered says nothing of what the whole selection takes.
     let whole = scheduled.fresh_work && answered.is_empty();
     observed.fresh_work.set(whole);
-    let fresh = scheduled.results;
+    let (mut fresh, mut skipped) = (scheduled.results, scheduled.skipped);
+    for (twin, source) in &twins {
+        if let Some(unit) = fresh.iter().find(|unit| unit.name() == *source) {
+            fresh.push(unit.clone().reported_as(twin));
+        } else if skipped.iter().any(|name| name == source) {
+            skipped.push((*twin).to_owned());
+        }
+    }
     if loaded.config.reuse == Reuse::Nothing {
-        Ground::failed(loaded, &jobs, observed, scope, repo, &fresh);
+        Ground::failed(loaded, &selected, observed, scope, repo, &fresh);
     }
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
@@ -152,8 +162,28 @@ pub(in crate::commands::native_check) fn check(
         ground.look_again(&mut answered);
     }
     let units = [fresh.clone(), shared, answered].concat();
-    let outcome = report(units, &scheduled.skipped, settled).diagnostics(scheduled.warnings);
+    let mut outcome = report(units, &skipped, settled).diagnostics(scheduled.warnings);
+    if !twins.is_empty() {
+        outcome = outcome.field("shared_units", twins);
+    }
     Ok(Checked { outcome, fresh })
+}
+
+/// Each unit that asks for the same check as an earlier one, over the same files and with the same
+/// time limit, and that earlier unit. One run of the tool then answers for both.
+fn twins<'a>(jobs: &[Job<'a>]) -> BTreeMap<&'a str, &'a str> {
+    let same = |one: &Job<'_>, other: &Job<'_>| {
+        let scope = match (one.scope, other.scope) {
+            (Scope::Full, Scope::Full) => true,
+            (Scope::Changed(one), Scope::Changed(other)) => one == other,
+            _ => false,
+        };
+        scope && one.limit == other.limit && one.unit.same_invocation(other.unit)
+    };
+    let first = |at: usize| jobs[..at].iter().find(|job| same(job, &jobs[at]));
+    (0..jobs.len())
+        .filter_map(|at| Some((jobs[at].unit.name.as_str(), first(at)?.unit.name.as_str())))
+        .collect()
 }
 
 /// What the scan leaves out: each name `[cache] exclude` lists, unless Git tracks that path or

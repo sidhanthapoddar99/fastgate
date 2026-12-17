@@ -61,8 +61,9 @@ pub(super) fn render_selection(
     if !batch.results.is_empty() {
         return Err(fault("the receipts do not cover the exact selection"));
     }
+    let overlap = reports.overlap();
     let timing = timings(driver.work, driver.width, reports.take_timings());
-    let mut outcome = reports.finish(dir.path(), warnings, steps, stop)?;
+    let mut outcome = reports.finish(dir.path(), warnings, steps, stop, &overlap)?;
     if batch.interrupted {
         let printed = outcome.supervised_output().expect("the combined report");
         printed.exit = 130;
@@ -294,13 +295,14 @@ fn render(
     };
     // A time that leaves out a part which reused its pass says little about the next fresh run.
     let reused = merged.rows.iter().any(|row| !row["reused"].is_null());
+    let mut untimed = std::mem::take(&mut merged.cases);
     let timing = (!wall.is_zero() && !reused).then(|| {
         (
             record::Pending {
                 id: driver.work.run_id.to_owned(),
                 timing,
                 targets: vec![target_row],
-                cases: std::mem::take(&mut merged.cases),
+                cases: std::mem::take(&mut untimed),
                 memory: None,
             },
             0,
@@ -327,6 +329,7 @@ fn render(
         exit: merged.exit,
         bytes: 0,
         timing,
+        untimed,
     })
 }
 
@@ -550,6 +553,7 @@ mod tests {
             exit,
             bytes: 1,
             timing: None,
+            untimed: Vec::new(),
             worker: JobPacket {
                 document: json!({
                     "targets": [{"parts": [{"status": if missed { "filtered" } else { "passed" }}]}],

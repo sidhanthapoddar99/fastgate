@@ -147,6 +147,10 @@ fn cases(counts: &Value) -> Option<Cases> {
         failed: count("failed")?,
         skipped: count("skipped")?,
         not_run: count("not_run")?.saturating_add(count("unjudged")?),
+        overlap: match counts.get("overlap") {
+            Some(_) => count("overlap"),
+            None => Some(0),
+        },
     })
 }
 

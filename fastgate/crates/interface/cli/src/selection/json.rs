@@ -135,11 +135,14 @@ fn path(t: &PathTrace) -> Value {
         Fate::Unowned => ("unowned", None, None),
         Fate::OutsideRoot => ("outside-root", None, None),
     };
+    let also =
+        |(matched, owner): &(RuleRef, String)| json!({ "owner": owner, "rule": rule(matched) });
     json!({
         "path": t.path,
         "fate": fate,
         "rule": rule_ref.map(rule),
         "owner": owner,
+        "also_owned": t.also_owned.iter().map(also).collect::<Vec<_>>(),
         "readers": t.readers.iter().map(|(name, p)| json!({ "target": name, "pattern": pattern(p) })).collect::<Vec<_>>(),
         "shadowed": t.shadowed.iter().map(rule).collect::<Vec<_>>(),
     })

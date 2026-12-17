@@ -488,6 +488,11 @@
         "skipped": {
           "type": "integer",
           "minimum": 0
+        },
+        "overlap": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "How many of the passed and failed cases an earlier target of the run had judged too: the same case ID from the same runner in the same folder. The other counts include them. Absent when there is none, and null when the case IDs were not kept."
         }
       }
     },

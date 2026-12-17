@@ -200,7 +200,8 @@ exit: Some(0)
                 "passed": 1,
                 "failed": 0,
                 "skipped": 0,
-                "not_run": 0
+                "not_run": 0,
+                "overlap": 0
               },
               "writes": {
                 "state": "read",
