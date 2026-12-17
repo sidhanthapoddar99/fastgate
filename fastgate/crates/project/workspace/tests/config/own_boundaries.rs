@@ -3,7 +3,6 @@
 //! would never be tested.
 
 use fastgate_workspace::config::de::Sourced;
-use fastgate_workspace::config::migrate::convert_test_project;
 use fastgate_workspace::config::project::BoundaryDef;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind, load};
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,15 +66,14 @@ fn crates(root: &Path) -> BTreeMap<String, Krate> {
     all
 }
 
-/// The project's own files as fastgate reads them, with no global config. The release that runs
-/// this repository's tests may still read the older layout, so a copy is converted first.
+/// The project's own files as fastgate reads them, with no global config and without one person's
+/// own files, so a copy is loaded.
 fn config(root: &Path) -> Loaded {
     let copy = tempfile::tempdir().expect("a folder");
     let file = copy.path().join("fastgate.toml");
     std::fs::copy(root.join("fastgate.toml"), &file).expect("fastgate.toml");
     let folder = Path::new(".fastgate");
     copy_tree(&root.join(folder), &copy.path().join(folder));
-    convert_test_project(&file).expect("the current layout");
     load(&LoadOptions::files_only(Find::File(file))).expect("this repository's config")
 }
 

@@ -1,9 +1,0 @@
-# The runners, one crate per language.
-# Paths count from the repository's root.
-[paths]
-fastgate/crates/lang/**
-
-[settings]
-uses = ["shared", "project", "machine", "engine", "checks", "reporters"]
-env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
-wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']

@@ -1,0 +1,17 @@
+# The runners, one crate per language.
+# Paths count from the repository's root.
+paths = [
+    "fastgate/crates/lang/**",
+]
+uses = ["shared", "project", "machine", "engine", "checks", "reporters"]
+env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
+wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']
+
+[target.lang-tests]
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = [
+  "fastgate-lang-cmake", "fastgate-lang-dotnet", "fastgate-lang-go", "fastgate-lang-python",
+  "fastgate-lang-rust", "fastgate-lang-unity", "fastgate-lang-web",
+]
