@@ -287,8 +287,7 @@ impl Report {
 
 fn write(root: &Path, name: &str, text: &str) -> PathBuf {
     let path = root.join(name);
-    fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
-    fs::write(&path, text).expect("fixture file");
+    crate::common::write(root, name, text);
     path
 }
 

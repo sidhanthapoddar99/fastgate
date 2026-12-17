@@ -57,7 +57,6 @@ macro_rules! definitions {
         /// Project paths owned together, with the settings their targets inherit.
         #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
-        #[cfg_attr(feature = "schema", schemars(transform = super::boundaries::pointer_words))]
         #[serde(deny_unknown_fields, rename_all = "kebab-case")]
         pub struct BoundaryDef {
             /// Project-relative globs for the paths of this boundary.

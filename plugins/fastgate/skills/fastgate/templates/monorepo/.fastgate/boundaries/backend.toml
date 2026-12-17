@@ -1,0 +1,24 @@
+paths = [
+    "services/api/**",
+    "schema/**",
+    ".mise.toml",
+    "fastgate.toml",
+    ".fastgate/**",
+]
+ignore = [
+    # Recorded responses no test reads, except the schema they follow.
+    "services/api/tests/recorded/**",
+    "!services/api/tests/recorded/schema.json",
+]
+
+[target.api]
+runner = "pytest"
+cwd = "services/api"
+
+[target.api-ruff]
+runner = "ruff"
+rung = "lint"
+root = "services/api"
+executable = ".venv/bin/ruff"
+version = "0.17.7"
+follows = ["api"]

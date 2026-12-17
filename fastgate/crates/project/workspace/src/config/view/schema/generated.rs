@@ -2,7 +2,7 @@
 //!
 //! `FASTGATE_WRITE_GOLDEN=1` writes the files again after a deliberate change.
 
-use super::part_of;
+use super::{boundary_of, part_of, project_of};
 use crate::config::keys::global::GlobalFile;
 use crate::config::keys::project::ProjectFile;
 use serde_json::Value;
@@ -64,7 +64,12 @@ fn strip_null(v: &mut Value) {
 fn the_committed_schemas_are_what_the_types_generate() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../schemas");
     for (name, now) in [
-        ("fastgate.schema.json", generate_project()),
+        ("fastgate.merged.schema.json", generate_project()),
+        ("fastgate.schema.json", project_of(generate_project())),
+        (
+            "fastgate.boundary.schema.json",
+            boundary_of(generate_project()),
+        ),
         ("fastgate.fragment.schema.json", part_of(generate_project())),
         ("fastgate.global.schema.json", generate_global()),
     ] {

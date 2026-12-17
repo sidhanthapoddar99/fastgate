@@ -228,17 +228,18 @@ fn boundaries() -> Vec<Entry> {
             Layer::Project,
             0,
         )
-        .with_file(".fastgate/boundaries/core/settings:9"),
+        .with_file(".fastgate/boundaries/core.toml:6"),
         at(
             only(web, &project),
             "[\"web/**\", \"package.json\"]",
             Layer::Project,
-            17,
-        ),
+            0,
+        )
+        .with_file(".fastgate/boundaries/web.toml:1"),
         other(
             only(runner, &[Layer::Project, Layer::Local]),
             "\"vitest\"",
-            ".fastgate/targets/web.toml:3",
+            ".fastgate/boundaries/web.toml:7",
         ),
     ]
 }

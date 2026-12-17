@@ -4,10 +4,13 @@ use super::discover::{present, unreadable};
 use super::folder::Part;
 use super::migrate;
 use super::roles;
-use super::{ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, include};
+use super::{
+    ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, boundary_file, include,
+    pattern,
+};
 use crate::config::de::{Sink, Sourced, read};
 use crate::config::tree::source::Source;
-use crate::config::tree::{Node, Value, json_doc, toml_doc};
+use crate::config::tree::{Entry, Node, Value, json_doc, toml_doc};
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
@@ -26,6 +29,8 @@ pub(super) struct Found {
     /// Each `.git` the upward walk found absent.
     pub boundaries: Vec<PathBuf>,
     pub include_globs: Option<include::IncludeGlobs>,
+    /// What the project still holds of the old layout. Nothing else is reported beside it.
+    pub old: Vec<Diagnostic>,
     /// Files' text given in place of what the disk holds, present or not, so a writer can load
     /// what it would write before it writes it.
     pub instead: Vec<(PathBuf, String)>,
@@ -47,6 +52,16 @@ impl Found {
                 self.faults.push(d);
             }
         }
+    }
+
+    /// Adds the given files of the project's folder that the disk does not hold yet to `files`, so
+    /// a writer can load a file it is about to make.
+    fn add_unwritten(&self, root: &Path, files: &mut Vec<PathBuf>) {
+        let new = self.instead.iter().map(|(file, _)| file);
+        let new = new.filter(|file| Part::of(root, file).is_some() && !files.contains(file));
+        let new: Vec<PathBuf> = new.cloned().collect();
+        files.extend(new);
+        files.sort();
     }
 
     fn optional_present(&mut self, file: &Path) -> Option<bool> {
@@ -208,17 +223,31 @@ fn main_and_includes(
         .unwrap_or_default();
     let reads_folder = !folder.is_empty();
     let globs = include::Patterns { named, folder };
-    let (includes, diags, include_globs) = include::resolve(root, file, &globs, home);
+    let (mut includes, diags, include_globs) = include::resolve(root, file, &globs, home);
     found.include_globs = include_globs;
     found.add(diags);
+    if reads_folder {
+        found.add_unwritten(root, &mut includes);
+    }
     let (mut layers, mut own) = (vec![main], Vec::new());
+    let mut targets = BTreeMap::new();
     for inc in includes {
         let part = Part::of(root, &inc).filter(|_| reads_folder);
         let (kind, what) = match part {
             Some(Part::Local) => (LayerKind::Local, "a local file of the project's folder"),
             _ => (LayerKind::Include, "an included file"),
         };
-        let tree = read_toml(root, &inc, found).and_then(|t| part_root(t, &mut found.faults));
+        let tree = match part {
+            Some(Part::Ignored) => read_ignored(root, &inc, found),
+            _ => read_toml(root, &inc, found),
+        };
+        let tree = tree.and_then(|t| part_root(t, &mut found.faults));
+        let tree = match part {
+            Some(Part::Boundary) => tree.and_then(|tree| {
+                boundary_file::placed(&shown(root, &inc), tree, &mut targets, found)
+            }),
+            _ => tree,
+        };
         let Some(mut tree) = tree else {
             continue;
         };
@@ -231,11 +260,57 @@ fn main_and_includes(
                 continue;
             }
             Some(Part::Skips) => super::folder::only_skips(&mut tree, found),
-            Some(Part::Targets) | None => {}
+            Some(Part::Boundary | Part::Ignored) | None => {}
         }
         layers.push(file_layer(kind, &inc, tree));
     }
     (layers, own)
+}
+
+/// The lines of `.fastgate/.fastignore` as the project's ignore list, each glob with the place of its
+/// line. A line that cannot be kept is refused, because leaving it out would count its files.
+fn read_ignored(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
+    found
+        .files
+        .entry(file.to_owned())
+        .or_insert(ConfigFile::Required);
+    let text = found.read_file(file)?;
+    let shown = shown(root, file);
+    let mut items = Vec::new();
+    for (line, number) in text.lines().zip(1..) {
+        let source = Source::File {
+            file: shown.clone(),
+            line: number,
+            column: 1,
+        };
+        match pattern::globs(line) {
+            Ok(globs) => {
+                for glob in globs.into_iter().flatten() {
+                    let mut node = Node::new(Value::String(glob), source.clone());
+                    node.local_index = Some(items.len());
+                    items.push(node);
+                }
+            }
+            Err(why) => {
+                let why = format!("`{line}`: {why}");
+                let diag = Diagnostic::error(&codes::config::IGNORE_LINE, why);
+                found.faults.push(source.place(diag, ""));
+            }
+        }
+    }
+    let top = Source::File {
+        file: shown,
+        line: 1,
+        column: 1,
+    };
+    let mut tree = Node::new(Value::Table(Default::default()), top.clone());
+    let list = Node::new(Value::Array(items), top.clone());
+    let entry = Entry {
+        key_source: top,
+        node: list,
+    };
+    tree.put(&["ignore"], entry);
+    Some(tree)
 }
 
 fn read_json(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {

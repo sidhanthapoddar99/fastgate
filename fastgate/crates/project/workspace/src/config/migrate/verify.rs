@@ -401,7 +401,7 @@ fn mark_leading_comments(
 }
 
 /// `value` without the tables that hold nothing, which set nothing.
-fn without_empty_tables(value: Json) -> Json {
+pub(super) fn without_empty_tables(value: Json) -> Json {
     match value {
         Json::Array(items) => items.into_iter().map(without_empty_tables).collect(),
         Json::Object(map) => map

@@ -1,0 +1,23 @@
+paths = ["frontend/**"]
+uses = ["contract"]
+
+[target.web]
+description = "The frontend's tests"
+runner = "vitest"
+cwd = "frontend"
+
+[target.web-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "frontend"
+executable = "node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["web"]
+
+[target.web-oxlint]
+runner = "oxlint"
+rung = "lint"
+root = "frontend"
+executable = "node_modules/.bin/oxlint"
+version = "1.98.0"
+follows = ["web"]

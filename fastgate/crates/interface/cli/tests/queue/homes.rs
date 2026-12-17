@@ -15,7 +15,7 @@ fn two_homes_share_one_queue_and_one_grant() {
     ];
     let moved = second.dir.path().join("machine-settings");
     std::fs::create_dir(&moved).expect("moved settings");
-    std::fs::write(
+    crate::common::write_test_project(
         moved.join("fastgate.toml"),
         "[defaults]\nbudget = \"20s\"\n[reserve]\ncpu = \"0%\"\n",
     )

@@ -27,7 +27,11 @@ fn each_layer_wins_over_the_one_below() {
     assert_budget(&s, &[], &[], 3, "fastgate.extra.json:1:25");
     std::fs::remove_file(s.project.path().join("fastgate.extra.json")).expect("rm");
     assert_budget(&s, &[], &[], 2, "fastgate.toml:2:10");
-    std::fs::write(s.project.path().join("fastgate.toml"), TARGET).expect("write");
+    fastgate_workspace::config::migrate::write_test_project(
+        s.project.path().join("fastgate.toml"),
+        TARGET,
+    )
+    .expect("write");
     assert_budget(&s, &[], &[], 1, "fastgate.toml:2:10");
     std::fs::remove_file(s.home.path().join("fastgate.toml")).expect("rm");
     assert_budget(&s, &[], &[], 30, "built-in default");
@@ -38,7 +42,7 @@ fn each_layer_wins_over_the_one_below() {
         .into_iter()
         .map(|l| l.kind)
         .collect();
-    assert_eq!(kinds, [LayerKind::Project]);
+    assert_eq!(kinds, [LayerKind::Project, LayerKind::Include]);
 }
 
 #[test]
@@ -87,7 +91,11 @@ fn pass_room_follows_the_project_and_local_layers_with_sources() {
     check(0, "fastgate.local.toml:2:18", &[30, 7]);
     std::fs::remove_file(s.project.path().join("fastgate.local.toml")).unwrap();
     check(30, "fastgate.toml:2:18", &[7]);
-    std::fs::write(s.project.path().join("fastgate.toml"), TARGET).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(
+        s.project.path().join("fastgate.toml"),
+        TARGET,
+    )
+    .unwrap();
     check(7, "fastgate.toml:2:18", &[]);
     std::fs::remove_file(s.home.path().join("fastgate.toml")).unwrap();
     check(512 << 20, "built-in default", &[]);
@@ -155,7 +163,11 @@ fn a_key_the_global_config_does_not_know_is_a_warning_and_a_project_key_an_error
     let global = fastgate_workspace::config::load_global(s.home.path()).expect("loads");
     assert_eq!(global.warnings.len(), 3, "{:?}", global.warnings);
     let project = format!("[cache]\nmax-pass-bytes = 30\n{TARGET}");
-    std::fs::write(s.project.path().join("fastgate.toml"), project).expect("write");
+    fastgate_workspace::config::migrate::write_test_project(
+        s.project.path().join("fastgate.toml"),
+        project,
+    )
+    .expect("write");
     let err = s.load(&[], &[]).expect_err("a project file stays strict");
     assert_eq!(err[0].code.id, "FG2010");
 }

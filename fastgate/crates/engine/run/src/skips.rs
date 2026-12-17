@@ -101,7 +101,7 @@ mod tests {
         text.push_str(
             "[boundary.suite]\npaths = ['**']\n[target.t]\nboundary = 'suite'\nrunner = 'pytest'\n",
         );
-        std::fs::write(&file, text).expect("config");
+        fastgate_workspace::config::migrate::write_test_project(&file, text).expect("config");
         let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("loads");
         loaded.config.runs["t"].clone()
     }

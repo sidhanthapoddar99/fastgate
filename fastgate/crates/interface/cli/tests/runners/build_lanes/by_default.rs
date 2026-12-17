@@ -14,7 +14,8 @@ impl Lab {
     /// A project whose config does not name the setting.
     pub(super) fn silent() -> Option<Self> {
         let lab = Self::new()?;
-        let config = fs::read_to_string(lab.first().join("fastgate.toml")).expect("config");
+        let config =
+            crate::common::project_text(lab.first().join("fastgate.toml")).expect("config");
         let config = config.replace("rust.test.share-builds = true\n", "");
         assert!(!config.contains("share-builds"));
         write(

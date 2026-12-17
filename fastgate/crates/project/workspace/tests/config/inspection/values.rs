@@ -6,10 +6,10 @@ use crate::config::common::*;
 fn a_number_never_passes_a_string_field() {
     for budget in ["30", "9223372036854775808"] {
         let s = Setup::new(
-            &[(
-                "fastgate.toml",
-                &format!("[test]\nbudget = {budget}\n{TARGET}"),
-            )],
+            &[
+                ("fastgate.toml", &format!("[test]\nbudget = {budget}\n")),
+                (LANE, "paths = ['**']\n"),
+            ],
             &[],
         );
         let err = s.load(&[], &[]).expect_err(budget);
@@ -77,15 +77,17 @@ fn a_failed_load_names_the_project_root_once() {
 #[test]
 fn an_empty_command_or_boundary_is_refused_even_when_overridden() {
     let base = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\n";
-    for (bad, good, key) in [
+    for (bad, good, file, key) in [
         (
             "command = [\"\"]\n",
             "{\"target\": {\"t\": {\"command\": [\"x\"]}}}",
+            LANE,
             "target.t.command",
         ),
         (
             "command = [\"x\"]\n[boundary.other]\npaths = []\n",
             "{\"boundary\": {\"other\": {\"paths\": [\"a/**\"]}}}",
+            ".fastgate/boundaries/other.toml",
             "boundary.other.paths",
         ),
     ] {
@@ -111,7 +113,7 @@ fn an_empty_command_or_boundary_is_refused_even_when_overridden() {
                 } else {
                     "FG2013"
                 },
-                Some("fastgate.toml"),
+                Some(file),
                 Some(key)
             ),
             "{err:?}"

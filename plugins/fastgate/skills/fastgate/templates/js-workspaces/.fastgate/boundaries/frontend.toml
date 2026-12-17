@@ -1,0 +1,14 @@
+paths = ["apps/web/**"]
+uses = ["library"]
+
+[target.web]
+runner = "vitest"
+cwd = "apps/web"
+
+[target.web-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "apps/web"
+executable = "../../node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["web"]

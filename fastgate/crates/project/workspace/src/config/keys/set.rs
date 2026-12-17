@@ -182,7 +182,9 @@ fn validate_key(dotted: &str, segments: &[String]) -> fastgate_diag::Result<()> 
     if PROJECT_ONLY_RUST_KEYS.contains(&dotted) {
         return Err(bad_set(
             dotted,
-            &format!("`{dotted}` decides which code is checked; set it in fastgate.toml only"),
+            &format!(
+                "`{dotted}` decides which code is checked; set it in the project's config files only"
+            ),
         ));
     }
     if ALLOWED_KEYS.contains(&dotted) {

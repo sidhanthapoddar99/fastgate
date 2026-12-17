@@ -1,12 +1,12 @@
-//! `[boundaries]`: the settings every `[boundary.<name>]` inherits unless it sets its own.
+//! `[boundaries]`: the settings every boundary inherits unless it sets its own.
 
 use crate::config::de::Sourced;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `[boundaries]`: settings every boundary inherits. It names no paths; each `[boundary.<name>]`
-/// does, and a setting there wins over the same setting here.
+/// `[boundaries]`: settings every boundary inherits. It names no paths; each boundary's own file,
+/// `.fastgate/boundaries/<name>.toml`, does, and a setting there wins over the same setting here.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -29,34 +29,6 @@ pub enum Docs {
     Exclude,
     /// Count documentation like any other file of the boundary.
     Include,
-}
-
-/// The boundary's schema with each key also taking the word that points it at the settings file:
-/// `"fastgate.file"` for a list the file's section holds, `"fastgate.settings"` for any other key.
-#[cfg(feature = "schema")]
-pub(crate) fn pointer_words(schema: &mut schemars::Schema) {
-    use crate::config::load::settings_file::{FILE_WORD, LISTS, SETTINGS_WORD};
-    let Some(properties) = schema
-        .get_mut("properties")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return;
-    };
-    for (key, property) in properties.iter_mut() {
-        let word = if LISTS.contains(&key.as_str()) {
-            FILE_WORD
-        } else {
-            SETTINGS_WORD
-        };
-        let own = std::mem::take(property);
-        let mut wrapped = serde_json::json!({"anyOf": [own.clone(), {"const": word}]});
-        for kept in ["description", "default"] {
-            if let Some(value) = own.get(kept) {
-                wrapped[kept] = value.clone();
-            }
-        }
-        *property = wrapped;
-    }
 }
 
 impl BoundariesSection {

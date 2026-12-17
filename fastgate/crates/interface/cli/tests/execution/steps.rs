@@ -165,16 +165,12 @@ fn a_step_whose_log_cannot_be_made_says_why_in_place_of_pointing_at_it() {
 fn a_failed_prerequisite_blocks_only_its_dependents() {
     let s = Sample::new();
     let config = needing(&s, 7);
-    use std::io::Write;
-    writeln!(
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(&config)
-            .expect("config"),
-        "[target.independent]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]",
+    let independent = format!(
+        "[target.independent]\nrunner = \"command\"\ncommand = [\"touch\", \"{}\"]\n",
         s.dir.path().join("independent.done").display()
-    )
-    .expect("append");
+    );
+    let text = crate::common::project_text(&config).expect("config");
+    crate::common::write_project(&config, text + &independent).expect("append");
     let (doc, out) = s.json(&["run", "--config", &config]);
     assert_eq!(code(&out), 3, "{doc}");
     assert_eq!(

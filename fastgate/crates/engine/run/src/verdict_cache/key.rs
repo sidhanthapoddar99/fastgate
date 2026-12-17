@@ -241,7 +241,11 @@ mod tests {
         )
         .unwrap();
         let cfg = format!("[boundary.suite]\npaths = ['**']\n{cfg}");
-        fs::write(dir.path().join("fastgate.toml"), cfg).unwrap();
+        fastgate_workspace::config::migrate::write_test_project(
+            dir.path().join("fastgate.toml"),
+            cfg,
+        )
+        .unwrap();
         load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap()
     }
 

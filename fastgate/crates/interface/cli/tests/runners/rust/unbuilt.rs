@@ -46,7 +46,7 @@ fn a_project_without_a_lockfile_is_told_how_to_make_one() {
 fn a_package_that_is_not_there_is_named_by_cargo() {
     let sample = project("#[test]\nfn t() {}\n");
     let config = sample.dir.path().join("fastgate.toml");
-    let text = fs::read_to_string(&config).unwrap();
+    let text = crate::common::project_text(&config).unwrap();
     crate::common::write_project(
         &config,
         text.replace("lib = true", "packages = ['fork-fixtur']"),

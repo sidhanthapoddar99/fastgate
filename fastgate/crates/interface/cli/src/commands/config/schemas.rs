@@ -16,6 +16,8 @@ pub(super) fn schema(m: &ArgMatches) -> Outcome {
         fastgate_workspace::config::schema::global()
     } else if m.get_flag("fragment") {
         fastgate_workspace::config::schema::fragment()
+    } else if m.get_flag("boundary") {
+        fastgate_workspace::config::schema::boundary()
     } else {
         fastgate_workspace::config::schema::project()
     };

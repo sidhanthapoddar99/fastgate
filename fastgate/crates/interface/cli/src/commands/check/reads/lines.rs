@@ -2,13 +2,12 @@
 //! is given: a file in the target's own boundary or one it uses goes in that boundary's
 //! `include`, which wins over every filter there and counts a file Git ignores too; any other file
 //! goes in the target's `reads`, which counts it for that one target wherever it lies. A line goes
-//! in the file that already holds its table, and a boundary whose `include` lives in its settings
-//! file gets the paths in that file's `[include]`, one pattern per line.
+//! in the boundary's own file: `include` at its top, and `reads` under the target's table.
 
 use fastgate_run::verdict_cache::Unclaimed;
 use fastgate_workspace::boundary::{Owners, lanes};
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::config::load::settings_file::{FILE_NAME, FOLDER};
+use fastgate_workspace::config::load::boundary_file::path_of;
 use fastgate_workspace::config::project::ProjectFile;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,14 +43,13 @@ pub(super) struct Found {
 pub(super) struct Line {
     #[serde(flatten)]
     pub(super) place: Place,
-    /// The file to add the line to, from the project's folder: the config file that holds the
-    /// table, or the boundary's settings file when its `include` lives there.
+    /// The file to add the line to, from the project's folder.
     pub(super) file: PathBuf,
-    /// The section header the line goes under, without its brackets: the table, or `include`
-    /// in a settings file.
-    pub(super) section: String,
+    /// The header the line goes under, without its brackets; `None` for the top of a boundary's
+    /// file, above its first header.
+    pub(super) section: Option<String>,
     pub(super) paths: Vec<String>,
-    /// The text to add under the section: a TOML key, or one pattern per line.
+    /// The key to add there, as TOML.
     pub(super) line: String,
 }
 
@@ -97,24 +95,17 @@ pub(super) fn lines(loaded: &Loaded, found: &[Found]) -> Vec<Line> {
     }
     let line = |(place, paths): (&Place, BTreeSet<String>)| {
         let paths: Vec<String> = paths.into_iter().collect();
-        match settings_file(loaded, place) {
-            Some(file) => Line {
-                file,
-                section: place.key.to_owned(),
-                line: paths.join("\n"),
-                place: place.clone(),
-                paths,
-            },
-            None => {
-                let quoted: Vec<String> = paths.iter().map(|path| quote(path)).collect();
-                Line {
-                    file: config_file(loaded, place),
-                    section: place.table.clone(),
-                    line: format!("{} = [{}]", place.key, quoted.join(", ")),
-                    place: place.clone(),
-                    paths,
-                }
-            }
+        let quoted: Vec<String> = paths.iter().map(|path| quote(path)).collect();
+        let (file, section) = match place.key {
+            "include" => (path_of(&place.name), None),
+            _ => (target_file(loaded, place), Some(place.table.clone())),
+        };
+        Line {
+            file,
+            section,
+            line: format!("{} = [{}]", place.key, quoted.join(", ")),
+            place: place.clone(),
+            paths,
         }
     };
     let mut lines: Vec<Line> = grouped.into_iter().map(line).collect();
@@ -122,30 +113,13 @@ pub(super) fn lines(loaded: &Loaded, found: &[Found]) -> Vec<Line> {
     lines
 }
 
-/// The boundary's settings file, when the list the place names is read from it.
-fn settings_file(loaded: &Loaded, place: &Place) -> Option<PathBuf> {
-    let file: PathBuf = [FOLDER, &place.name, FILE_NAME].iter().collect();
-    let list = loaded
-        .tree
-        .at(&[table_kind(place), &place.name, place.key])?;
-    (list.source.file() == Some(file.as_path())).then_some(file)
-}
-
-/// The config file that holds the place's table, from the project's folder; the project's own
-/// file when the table is in none yet.
-fn config_file(loaded: &Loaded, place: &Place) -> PathBuf {
-    let table = loaded.tree.at(&[table_kind(place), &place.name]);
+/// The config file that holds the target's table, from the project's folder.
+fn target_file(loaded: &Loaded, place: &Place) -> PathBuf {
+    let table = loaded.tree.at(&["target", &place.name]);
     let file = table.and_then(|table| table.source.file());
     let file = file.unwrap_or(&loaded.file);
     let own = file.strip_prefix(&loaded.root).unwrap_or(file);
     own.to_owned()
-}
-
-fn table_kind(place: &Place) -> &'static str {
-    match place.key {
-        "include" => "boundary",
-        _ => "target",
-    }
 }
 
 /// `name` as a part of a table header: bare when TOML allows it, quoted otherwise.

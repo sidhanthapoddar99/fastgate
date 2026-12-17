@@ -319,7 +319,7 @@ mod tests {
         use fastgate_lang_rust::builds::group::{BuildPool, output_folder, together};
         let dir = tempfile::tempdir().expect("project");
         let path = dir.path().join("fastgate.toml");
-        std::fs::write(
+        fastgate_workspace::config::migrate::write_test_project(
             &path,
             r#"
 [step.prep]

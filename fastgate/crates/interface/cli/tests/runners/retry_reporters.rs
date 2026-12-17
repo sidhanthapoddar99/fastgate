@@ -114,7 +114,7 @@ boundary = 'lane-t'
 }
 
 fn write(fixture: &Sample, relative: &str, content: &str) {
-    fs::write(fixture.dir.path().join(relative), content).unwrap();
+    fixture.write(relative, content);
 }
 
 fn copy_reporter(fixture: &Sample, name: &str) {

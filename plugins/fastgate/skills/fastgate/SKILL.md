@@ -5,7 +5,7 @@ description: Set up, run and read fastgate, the command-line program that runs a
 
 # fastgate
 
-fastgate runs the targets in `fastgate.toml`, each one a test suite, linter or type checker of the project, with the project's own tools. It keeps each pass with everything the target read, so an unchanged target answers in about a tenth of a second, in any worktree. Every run on the machine waits its turn in one queue.
+fastgate runs the targets in the project's config, each one a test suite, linter or type checker of the project, with the project's own tools. It keeps each pass with everything the target read, so an unchanged target answers in about a tenth of a second, in any worktree. Every run on the machine waits its turn in one queue.
 
 ## Before you act
 
@@ -26,7 +26,7 @@ Find your task in the table. Open its file before your first command or edit for
 | Call fastgate from a gate script or CI | `references/09_wiring.md` |
 | fastgate itself crashed, kept a wrong pass or gave an unclear error | `references/11_report.md` |
 
-The templates are `templates/<shape>/fastgate.toml` for the shapes `rust-workspace`, `python`, `js-workspaces`, `go`, `cmake`, `dotnet`, `fullstack` (Rust, PostgreSQL, Redis and a frontend) and `monorepo` (several languages). Each one's top comment names the tree it fits.
+The templates are the folders `templates/<shape>/`, each with a `fastgate.toml` and its `.fastgate/` folder, for the shapes `rust-workspace`, `python`, `js-workspaces`, `go`, `cmake`, `dotnet`, `fullstack` (Rust, PostgreSQL, Redis and a frontend) and `monorepo` (several languages). The top comment of each `fastgate.toml` names the tree it fits.
 
 When this skill and the installed program disagree, follow the program, because it describes its own version:
 
@@ -37,7 +37,7 @@ When this skill and the installed program disagree, follow the program, because 
 
 ## Prove a change
 
-Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target belongs to a named boundary in `fastgate.toml`. Review and commit the declarations before relying on pass reuse. `fastgate run --all` includes opt-in targets. Check side effects before running them.
+Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target stands in the file of the boundary it tests, `.fastgate/boundaries/<name>.toml`. Review and commit the declarations before relying on pass reuse. `fastgate run --all` includes opt-in targets. Check side effects before running them.
 
 Run fastgate on the checkout you edited. From another folder, add `--dir <folder>` or `--worktree <branch>` to any command, because a green for another checkout proves nothing about your change. The verdict line of `run` and `gate` ends with the checkout it tested, so read it before you report.
 

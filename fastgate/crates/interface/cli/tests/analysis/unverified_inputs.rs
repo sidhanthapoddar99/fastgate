@@ -109,7 +109,13 @@ ignore = true
     std::fs::write(root.join("unrelated.md"), "before").expect("tracked file");
     git(
         root,
-        &["add", "fastgate.toml", ".gitignore", "unrelated.md"],
+        &[
+            "add",
+            "fastgate.toml",
+            ".fastgate",
+            ".gitignore",
+            "unrelated.md",
+        ],
     );
     git(root, &["commit", "-qm", "test selection"]);
     std::fs::write(root.join("unrelated.md"), "after").expect("only change Git sees");
@@ -137,7 +143,7 @@ fn clearing_an_external_include_still_selects_its_consumers() {
     );
     crate::common::write_project(root.join("fastgate.toml"), config).expect("project");
     std::fs::write(root.join("note.md"), "before").expect("tracked note");
-    git(root, &["add", "fastgate.toml", "note.md"]);
+    git(root, &["add", "fastgate.toml", ".fastgate", "note.md"]);
     git(root, &["commit", "-qm", "fixed external include"]);
     std::fs::write(include, "").expect("empty include");
     std::fs::write(root.join("note.md"), "after").expect("ignored change");
@@ -184,6 +190,7 @@ ignore = true
         &[
             "add",
             "fastgate.toml",
+            ".fastgate",
             "input.txt",
             "linked.toml",
             "Cargo.toml",
@@ -269,6 +276,7 @@ ignore = true
         &[
             "add",
             "fastgate.toml",
+            ".fastgate",
             "old.txt",
             "new.txt",
             "input.link",
@@ -321,7 +329,14 @@ ignore = true
     symlink("other/branch", &pivot).unwrap();
     git(
         root,
-        &["add", "fastgate.toml", "other", "payload.txt", "pivot"],
+        &[
+            "add",
+            "fastgate.toml",
+            ".fastgate",
+            "other",
+            "payload.txt",
+            "pivot",
+        ],
     );
     git(root, &["commit", "-qm", "track the path through pivot"]);
 
@@ -360,7 +375,12 @@ fn the_projects_folder_widens_a_changed_plan_only_when_it_changes() {
         &crate::common::bounded(target("t") + default),
     );
     write(root, ".fastgate/.gitignore", "local/\n");
-    write(root, ".fastgate/targets/a.toml", &target("a"));
+    let more = target("a").replace("boundary = 'fixture'\n", "");
+    write(
+        root,
+        ".fastgate/boundaries/more.toml",
+        &format!("paths = ['more/**']\n{more}"),
+    );
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "a folder"]);
     let plan = |what: &str, want: &[&str]| {
@@ -375,6 +395,6 @@ fn the_projects_folder_widens_a_changed_plan_only_when_it_changes() {
     write(root, ".fastgate/skip.toml", "# an untracked list\n");
     plan("an untracked file", &["a", "d", "t"]);
     std::fs::remove_file(root.join(".fastgate/skip.toml")).expect("removed");
-    std::fs::remove_file(root.join(".fastgate/targets/a.toml")).expect("removed");
+    std::fs::remove_file(root.join(".fastgate/boundaries/more.toml")).expect("removed");
     plan("a deleted file", &["d", "t"]);
 }

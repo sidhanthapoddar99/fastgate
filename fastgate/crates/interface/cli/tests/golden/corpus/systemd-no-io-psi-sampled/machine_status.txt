@@ -398,7 +398,7 @@ exit: Some(0)
         {
           "key": "boundary.fixture.paths[0]",
           "value": "**",
-          "source": "fastgate.toml:3:10",
+          "source": ".fastgate/boundaries/fixture.toml:1:10",
           "overrides": 0
         },
         {
@@ -656,7 +656,7 @@ exit: Some(0)
         {
           "key": "target.fail.boundary",
           "value": "fixture",
-          "source": "fastgate.toml:10:12",
+          "source": ".fastgate/boundaries/fixture.toml:7:1",
           "overrides": 0
         },
         {
@@ -668,19 +668,19 @@ exit: Some(0)
         {
           "key": "target.fail.command[0]",
           "value": "/bin/sh",
-          "source": "fastgate.toml:12:12",
+          "source": ".fastgate/boundaries/fixture.toml:9:12",
           "overrides": 0
         },
         {
           "key": "target.fail.command[1]",
           "value": "-c",
-          "source": "fastgate.toml:12:23",
+          "source": ".fastgate/boundaries/fixture.toml:9:23",
           "overrides": 0
         },
         {
           "key": "target.fail.command[2]",
           "value": "echo out; echo err >&2; exit 1",
-          "source": "fastgate.toml:12:29",
+          "source": ".fastgate/boundaries/fixture.toml:9:29",
           "overrides": 0
         },
         {
@@ -770,7 +770,7 @@ exit: Some(0)
         {
           "key": "target.fail.runner",
           "value": "command",
-          "source": "fastgate.toml:11:10",
+          "source": ".fastgate/boundaries/fixture.toml:8:10",
           "overrides": 0
         },
         {
@@ -800,7 +800,7 @@ exit: Some(0)
         {
           "key": "target.pass.boundary",
           "value": "fixture",
-          "source": "fastgate.toml:5:12",
+          "source": ".fastgate/boundaries/fixture.toml:3:1",
           "overrides": 0
         },
         {
@@ -812,7 +812,7 @@ exit: Some(0)
         {
           "key": "target.pass.command[0]",
           "value": "true",
-          "source": "fastgate.toml:7:12",
+          "source": ".fastgate/boundaries/fixture.toml:5:12",
           "overrides": 0
         },
         {
@@ -902,7 +902,7 @@ exit: Some(0)
         {
           "key": "target.pass.runner",
           "value": "command",
-          "source": "fastgate.toml:6:10",
+          "source": ".fastgate/boundaries/fixture.toml:4:10",
           "overrides": 0
         },
         {

@@ -19,8 +19,11 @@ fn every_value_set_in_the_sample_names_its_file_and_line() {
         let Source::File { file, line, .. } = &row.source else {
             panic!("{} has no file source: {}", row.key, row.source);
         };
-        assert_eq!(file, Path::new("fastgate.toml"), "{}", row.key);
-        assert!(*line > 1, "{}", row.key);
+        let own = ["boundary.", "target."]
+            .iter()
+            .any(|at| row.key.starts_with(at));
+        assert_eq!(file.starts_with(".fastgate/boundaries"), own, "{}", row.key);
+        assert!(*line > 0, "{}", row.key);
     }
     // Each element of a list is its own row, with its own place.
     let except = rows
@@ -90,7 +93,7 @@ fn the_effective_view_adds_defaults_and_inherited_values() {
 #[test]
 fn an_overridden_value_lists_what_it_overrode() {
     let dir = tempfile::tempdir().expect("temp");
-    std::fs::write(
+    fastgate_workspace::config::migrate::write_test_project(
         dir.path().join("fastgate.toml"),
         "[defaults]\nbudget = \"2s\"\n[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )

@@ -22,6 +22,7 @@ sha2.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+fastgate-workspace = { workspace = true, features = ["test-project"] }
 fastgate-exec = { workspace = true, features = ["test-scratch"] }
 # A test build takes its scratch from the fixture runtime, never the account's.
 fastgate-run = { workspace = true, features = ["test-scratch"] }

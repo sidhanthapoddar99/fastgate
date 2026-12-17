@@ -11,14 +11,12 @@ mod paths;
 use paths::{scan_warnings, uncertain_guide};
 
 fn write(dir: &Path, path: &str, text: &str) {
-    let path = dir.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
+    crate::common::write(dir, path, text);
 }
 
 fn append(dir: &Path, path: &str, text: &str) {
-    let old = fs::read_to_string(dir.join(path)).unwrap();
-    fs::write(dir.join(path), format!("{old}{text}")).unwrap();
+    let old = crate::common::project_text(dir.join(path)).unwrap();
+    write(dir, path, &format!("{old}{text}"));
 }
 
 #[cfg(unix)]

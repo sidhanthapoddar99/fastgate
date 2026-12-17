@@ -28,7 +28,7 @@ pub(super) fn entries(layers: &[load::Layer], places: &Places, in_project: bool)
     let global = schema::global();
     let mut leaves: BTreeMap<Vec<String>, Leaf> = BTreeMap::new();
     if in_project {
-        let project = schema::project();
+        let project = schema::merged();
         for leaf in leaves_of(&project, &names) {
             leaves.insert(leaf.path.clone(), leaf);
         }
@@ -201,7 +201,7 @@ fn leaf(here: &Json, node: &Json, defs: Defs<'_>, path: &[String]) -> Leaf {
 pub(super) fn leaf_at(layer: Layer, path: &[&str]) -> Option<Leaf> {
     let root = match layer {
         Layer::Global => schema::global(),
-        Layer::Project | Layer::Local => schema::project(),
+        Layer::Project | Layer::Local => schema::merged(),
     };
     let defs = root.get("$defs").and_then(Json::as_object);
     let mut here = &root;

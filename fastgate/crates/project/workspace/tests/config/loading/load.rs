@@ -1,7 +1,7 @@
 //! Loading whole project configs from disk: finding the file, the model it builds, and the
 //! file, line and key of every fault.
 
-use crate::config::common::{Setup, every_key_position, write};
+use crate::config::common::{LANE, Setup, every_key_position, write};
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind, show};
 use fastgate_workspace::select::{GroupEdges, Name, RuleAction, RuleOrigin, SelectionKind, Tier};
@@ -27,7 +27,11 @@ fn stale_project_file_names_the_replacement() {
         assert_eq!(fault.location.as_ref().expect("stale path").file, legacy);
         assert!(fault.cause.contains("Rename it to `fastgate.toml`"));
     }
-    std::fs::write(dir.path().join("fastgate.toml"), TARGET_ONLY).expect("new file");
+    fastgate_workspace::config::migrate::write_test_project(
+        dir.path().join("fastgate.toml"),
+        TARGET_ONLY,
+    )
+    .expect("new file");
     assert!(load(Find::Upward(dir.path().join("nested"))).is_ok());
 }
 
@@ -271,8 +275,10 @@ fn rust_targets_take_shared_cargo_selectors_and_reject_foreign_keys() {
 
 #[test]
 fn retired_rust_engines_get_normal_config_diagnostics() {
-    let config = "[test]\nrust-runner = 'cargo-test'\n[target.rust]\nrunner = 'nextest'\n[target.leaf]\nrunner = 'cargo-test'\n[boundary.lane]\npaths=['**']\n";
-    let diagnostics = errors(&[("fastgate.toml", config)]);
+    let config = "[test]\nrust-runner = 'cargo-test'\n";
+    let lane =
+        "paths = ['**']\n[target.rust]\nrunner = 'nextest'\n[target.leaf]\nrunner = 'cargo-test'\n";
+    let diagnostics = errors(&[("fastgate.toml", config), (LANE, lane)]);
     let at = places(&diagnostics);
     assert!(at.iter().any(|(code, _, line, key)| {
         *code == fastgate_diag::codes::config::UNKNOWN_KEY.id
@@ -280,14 +286,14 @@ fn retired_rust_engines_get_normal_config_diagnostics() {
             && key == "test.rust-runner"
     }));
     for (line, key, runner) in [
-        (4, "target.rust.runner", "nextest"),
-        (6, "target.leaf.runner", "cargo-test"),
+        (3, "target.rust.runner", "nextest"),
+        (5, "target.leaf.runner", "cargo-test"),
     ] {
         let diagnostic = diagnostics
             .iter()
             .find(|d| {
                 d.location.as_ref().is_some_and(|at| {
-                    at.file == Path::new("fastgate.toml")
+                    at.file == Path::new(LANE)
                         && at.line == Some(line)
                         && at.key.as_deref() == Some(key)
                 })
@@ -332,7 +338,7 @@ fn explicit_rules_come_in_file_order_then_one_rule_per_boundary() {
     // The sample's `[boundaries]` leaves docs out, and `web` takes them back in.
     let boundary = |name: &str| RuleOrigin::Boundary {
         name: name.into(),
-        ignore: vec![],
+        ignore: vec!["**/*.snap".into(), "**/*.snap/**".into()],
         include: vec![],
         docs: if name == "web" {
             fastgate_workspace::config::keys::boundaries::Docs::Include
@@ -455,61 +461,45 @@ owner = "t"
 
 [group.g]
 description = "no edges"
+"#;
+    let lane = r#"paths = ["**"]
 
 [target.t]
 runner = "command"
 reaches = "u"
-boundary = "lane"
+
 [target.u]
 runner = "command"
 ownz = ["u/**"]
-boundary = "lane"
+
 [target."@bad"]
 runner = "command"
 command = ["x"]
-boundary = "lane"
-[boundary.lane]
-paths = ["**"]
 "#;
     // Every fault comes in one pass: the read faults, then what the merged model shows about the
     // entries that read cleanly. Target `t` did not read cleanly, so its missing command waits.
-    let read = errors(&[("fastgate.toml", text)]);
+    let read = errors(&[("fastgate.toml", text), (LANE, lane)]);
     assert_eq!(
         places(&read),
         [
             ("FG2013", "fastgate.toml".into(), 4, "general.tier".into()),
-            (
-                "FG2011",
-                "fastgate.toml".into(),
-                23,
-                "target.t.reaches".into()
-            ),
-            ("FG2010", "fastgate.toml".into(), 27, "target.u.ownz".into()),
             ("FG2014", "fastgate.toml".into(), 2, "test.budget".into()),
+            ("FG2011", LANE.into(), 5, "target.t.reaches".into()),
+            ("FG2010", LANE.into(), 9, "target.u.ownz".into()),
             ("FG2015", "fastgate.toml".into(), 6, "rule[0]".into()),
             ("FG2015", "fastgate.toml".into(), 9, "rule[1]".into()),
             ("FG2013", "fastgate.toml".into(), 14, "rule[2]".into()),
             ("FG2016", "fastgate.toml".into(), 18, "group.g".into()),
-            (
-                "FG2020",
-                "fastgate.toml".into(),
-                29,
-                "target.\"@bad\"".into()
-            ),
-            (
-                "FG2012",
-                "fastgate.toml".into(),
-                25,
-                "target.u.command".into()
-            ),
+            ("FG2020", LANE.into(), 11, "target.\"@bad\"".into()),
+            ("FG2012", LANE.into(), 7, "target.u.command".into()),
         ]
     );
     // Fixed, target `t` reads cleanly, and its missing command shows.
-    let text = text
-        .replace("tier = \"warm\"", "tier = \"fast\"")
+    let text = text.replace("tier = \"warm\"", "tier = \"fast\"");
+    let lane = lane
         .replace("reaches = \"u\"", "reaches = [\"u\"]")
         .replace("ownz", "reads");
-    let resolved = errors(&[("fastgate.toml", &text)]);
+    let resolved = errors(&[("fastgate.toml", &text), (LANE, &lane)]);
     assert_eq!(
         places(&resolved),
         [
@@ -518,24 +508,9 @@ paths = ["**"]
             ("FG2015", "fastgate.toml".into(), 9, "rule[1]".into()),
             ("FG2013", "fastgate.toml".into(), 14, "rule[2]".into()),
             ("FG2016", "fastgate.toml".into(), 18, "group.g".into()),
-            (
-                "FG2020",
-                "fastgate.toml".into(),
-                29,
-                "target.\"@bad\"".into()
-            ),
-            (
-                "FG2012",
-                "fastgate.toml".into(),
-                21,
-                "target.t.command".into()
-            ),
-            (
-                "FG2012",
-                "fastgate.toml".into(),
-                25,
-                "target.u.command".into()
-            ),
+            ("FG2020", LANE.into(), 11, "target.\"@bad\"".into()),
+            ("FG2012", LANE.into(), 3, "target.t.command".into()),
+            ("FG2012", LANE.into(), 7, "target.u.command".into()),
         ]
     );
 }
@@ -567,9 +542,10 @@ fn the_walk_up_stops_at_the_checkout_root() {
 #[cfg(feature = "schema")]
 #[test]
 fn every_explain_hint_names_a_key_explain_knows() {
-    let text = "[defaults]\ntier = \"warm\"\nbudgte = \"5s\"\n[[rule]]\npaths = \"a\"\nowner = \"t\"\n\
-                [boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\nreaches = 1\n[target.\"web.app\"]\nrunner = \"command\"\nownz = []\n";
-    let diags = errors(&[("fastgate.toml", text)]);
+    let text =
+        "[defaults]\ntier = \"warm\"\nbudgte = \"5s\"\n[[rule]]\npaths = \"a\"\nowner = \"t\"\n";
+    let lane = "paths = ['**']\n[target.t]\nrunner = \"command\"\nreaches = 1\n[target.\"web.app\"]\nrunner = \"command\"\nownz = []\n";
+    let diags = errors(&[("fastgate.toml", text), (LANE, lane)]);
     let hints: Vec<&str> = diags
         .iter()
         .filter_map(|d| d.next.as_deref()?.strip_prefix("fastgate config explain "))
@@ -594,7 +570,7 @@ fn whole_unit_tool_options_are_refused_with_the_unit_and_source() {
     assert!(fault.cause.contains("python-types"));
     assert!(fault.cause.contains("takes no args"));
     let location = fault.location.as_ref().expect("source");
-    assert_eq!(location.line, Some(9));
+    assert_eq!(location.line, Some(8));
     assert!(
         location
             .key
@@ -716,7 +692,7 @@ fn a_data_reader_is_a_package_or_one_test_of_it() {
             panic!("{entry}: {faults:#?}")
         };
         assert!(fault.cause.contains(says), "{entry}: {}", fault.cause);
-        assert_eq!(fault.location.as_ref().unwrap().line, Some(7), "{entry}");
+        assert_eq!(fault.location.as_ref().unwrap().line, Some(6), "{entry}");
     }
 }
 
@@ -759,6 +735,6 @@ fn a_database_a_target_cannot_use_is_refused_at_its_line() {
             panic!("{keys}: {faults:#?}")
         };
         assert!(fault.cause.contains(says), "{keys}: {}", fault.cause);
-        assert_eq!(fault.location.as_ref().unwrap().line, Some(7), "{keys}");
+        assert_eq!(fault.location.as_ref().unwrap().line, Some(6), "{keys}");
     }
 }

@@ -153,7 +153,8 @@ impl Checkout {
             fs::create_dir(root.join(name)).unwrap();
             fs::write(root.join(name).join("lib.rs"), format!("// {name}\n")).unwrap();
         }
-        fs::write(root.join("fastgate.toml"), config).unwrap();
+        fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
+            .unwrap();
         fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
         super::tests::committed_checkout(&root);
         let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();

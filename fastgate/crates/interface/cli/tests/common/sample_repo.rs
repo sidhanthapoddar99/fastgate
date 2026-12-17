@@ -48,7 +48,7 @@ fn publish(base: &Path, published: &Path) {
 }
 
 fn initialize(dir: &Path) {
-    fs::write(dir.join("fastgate.toml"), CONFIG).expect("write config");
+    crate::common::write_test_project(dir.join("fastgate.toml"), CONFIG).expect("write config");
     fs::write(dir.join(".gitignore"), IGNORE).expect("write ignore file");
     super::git(dir, &["init", "-q", "-b", "main"]);
     let settings = dir.join(".fastgate-settings");

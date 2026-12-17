@@ -1,0 +1,7 @@
+paths = [
+    "go.work",
+    "go.work.sum",
+    ".mise.toml",
+    "fastgate.toml",
+    ".fastgate/**",
+]

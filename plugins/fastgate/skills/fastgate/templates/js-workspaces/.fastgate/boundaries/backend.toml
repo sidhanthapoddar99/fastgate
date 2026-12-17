@@ -1,0 +1,14 @@
+paths = ["apps/server/**"]
+uses = ["library"]
+
+[target.server]
+runner = "bun"
+cwd = "apps/server"
+
+[target.server-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "apps/server"
+executable = "../../node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["server"]

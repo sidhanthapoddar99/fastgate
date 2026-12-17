@@ -8,8 +8,8 @@ mod workspace;
 fn fixture(target: &str, cache: &str) -> Fixture {
     let mut fixture = Fixture::in_repo(checkout_fixture(), "", "default", Some("app/**/*.json"));
     let file = &fixture.project.file;
-    let config = fs::read_to_string(file).unwrap();
-    fs::write(
+    let config = &fixture.config;
+    fastgate_workspace::config::migrate::write_test_project(
         file,
         format!(
             "{config}\nreads = [\"app/**/*.rs\", \"app/target/literal.rs\"]\n{target}\n{cache}"

@@ -56,23 +56,29 @@ fn a_retarget_collapsing_two_fixed_includes_selects_both_automatic_targets() {
     crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
-            "[project]\ninclude = [\"a.toml\", \"z.toml\"]\n{TARGETS}\n\
-             [[rule]]\npaths = [\"z.toml\"]\nignore = true\n"
+            "[project]\ninclude = [\"a.toml\", \"z.toml\"]\n{}\n\
+             [step.place]\ncommand = [\"sh\", \"-c\", \"cp ${{FROM:-plain}} value\"]\n\
+             [[rule]]\npaths = [\"z.toml\"]\nignore = true\n",
+            TARGETS.replace(
+                "cat value > proof\"]",
+                "cat value > proof\"]\nneeds = [\"place\"]"
+            )
         ),
     )
     .unwrap();
-    fs::create_dir(root.join("override")).unwrap();
-    fs::write(root.join("value"), "no override").unwrap();
-    fs::write(root.join("override/value"), "override").unwrap();
+    fs::write(root.join(".gitignore"), "/value\n").unwrap();
+    fs::write(root.join("plain"), "no override").unwrap();
+    fs::write(root.join("special"), "override").unwrap();
     fs::write(root.join("a.toml"), "# empty include\n").unwrap();
-    write(root, "b.toml", "[target.consumer]\ncwd = \"override\"\n");
+    let step = "[step.place]\nenv = { FROM = \"special\" }\n";
+    write(root, "b.toml", step);
     let link = root.join("z.toml");
     symlink("b.toml", &link).unwrap();
     commit(root, "two fixed includes");
 
     let (run, out) = sample.json(&["run", "consumer"]);
     assert_eq!(code(&out), 0, "{run}");
-    let old_proof = root.join("override/proof");
+    let old_proof = root.join("proof");
     assert_eq!(fs::read_to_string(&old_proof).unwrap(), "override");
     fs::remove_file(old_proof).unwrap();
 
@@ -197,9 +203,9 @@ fn hidden_index_flags_warn_and_select_every_automatic_target() {
     let root = sample.dir.path();
     let path = "a 'hidden' file";
     let hidden = root.join(path);
-    fs::write(root.join("fastgate.toml"), HIDDEN).unwrap();
+    crate::common::write_test_project(root.join("fastgate.toml"), HIDDEN).unwrap();
     fs::write(&hidden, "good\n").unwrap();
-    git(root, &["add", "--", "fastgate.toml", path]);
+    git(root, &["add", "--", "fastgate.toml", ".fastgate", path]);
     git(root, &["commit", "-qm", "tracked file"]);
     let warned = |doc: &Value, flags: &[&str]| {
         let clear = flags
@@ -269,7 +275,7 @@ fn changed_plan_and_run_refuse_unmerged_paths_even_when_the_link_is_absent() {
         format!("{TARGETS}\n[[rule]]\npaths = [\"pivot\", \"other.txt\"]\nignore = true\n"),
     )
     .unwrap();
-    git(root, &["add", "fastgate.toml"]);
+    git(root, &["add", "fastgate.toml", ".fastgate"]);
     git(
         root,
         &["commit", "-qm", "ignore both conflict paths for selection"],

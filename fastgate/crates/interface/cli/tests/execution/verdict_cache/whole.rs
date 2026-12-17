@@ -375,7 +375,7 @@ fn why_names_the_ignored_folders_and_files_that_a_rust_target_does_not_look_at()
 
     project.write("web/dist/app.js", "two");
     project.reused("nobody named the folder");
-    let config = fs::read_to_string(project.root().join("fastgate.toml")).expect("read");
+    let config = crate::common::project_text(project.root().join("fastgate.toml")).expect("read");
     project.configure(&format!("{config}include-ignored = ['web/dist/**']\n"));
     let report = project.fresh_once("the config names the folder");
     let named = target(&report, "t")["cache"]["unwatched"].to_string();
@@ -389,10 +389,11 @@ fn why_names_the_ignored_folders_and_files_that_a_rust_target_does_not_look_at()
 fn a_new_file_outside_the_projects_folder_keeps_the_pass() {
     let project = Project::command(COMMAND);
     for name in ["fastgate.toml", "note"] {
-        let text = fs::read_to_string(project.root().join(name)).expect("read");
+        let text = crate::common::project_text(project.root().join(name)).expect("read");
         fs::remove_file(project.root().join(name)).expect("removed");
         project.write(&format!("app/{name}"), &text);
     }
+    fs::remove_dir_all(project.root().join(".fastgate")).expect("its boundaries moved too");
     commit(project.root(), "move the project below the checkout root");
     let app = project.root().join("app");
     let runs = |expected: usize, what: &str| {

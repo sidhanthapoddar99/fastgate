@@ -93,7 +93,11 @@ mod tests {
         let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let project = "[general]\nid = \"p\"\n[boundary.all]\npaths = [\"**\"]\n\
             [target.t]\nboundary = \"all\"\nrunner = \"command\"\ncommand = [\"true\"]\n";
-        std::fs::write(root.path().join("fastgate.toml"), project).unwrap();
+        fastgate_workspace::config::migrate::write_test_project(
+            root.path().join("fastgate.toml"),
+            project,
+        )
+        .unwrap();
         std::fs::write(home.path().join("fastgate.toml"), global).unwrap();
         let global = load_global(home.path()).map_err(|_| "line 1 is no TOML".to_owned());
         let options = LoadOptions::files_only(Find::Upward(root.path().into()));

@@ -37,7 +37,7 @@ cwd = "nested"
 fn loaded(rust: &str, targets: &str) -> Loaded {
     let dir = tempfile::tempdir().expect("project");
     std::fs::create_dir(dir.path().join("nested")).expect("nested folder");
-    std::fs::write(
+    fastgate_workspace::config::migrate::write_test_project(
         dir.path().join("fastgate.toml"),
         format!("{BOUNDARY}{rust}{targets}"),
     )

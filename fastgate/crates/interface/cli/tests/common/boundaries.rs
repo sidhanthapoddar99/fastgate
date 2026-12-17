@@ -1,11 +1,43 @@
 //! Test fixtures with one project-wide group of tests. Selection fixtures declare their
-//! narrower boundaries directly. This helper only returns text, so the caller still controls
-//! exactly when a fixture writes and commits its config.
+//! narrower boundaries directly. The caller still controls exactly when a fixture writes and
+//! commits its config.
 
-use std::path::Path;
+use fastgate_workspace::config::migrate;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+
+/// The one-file text each project's config was last written from, by the config's path.
+static WRITTEN: LazyLock<Mutex<HashMap<PathBuf, String>>> = LazyLock::new(Mutex::default);
+
+/// Writes a project's config from one text with its boundaries, targets and ignore list, each into
+/// the file it belongs to.
+pub(crate) fn write_test_project(
+    path: impl AsRef<Path>,
+    text: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    let (path, text) = (path.as_ref(), text.as_ref());
+    migrate::write_test_project(path, text)?;
+    written_from(path, &String::from_utf8_lossy(text));
+    Ok(())
+}
+
+/// Notes the text of a config that was copied from a template instead of written.
+pub(crate) fn written_from(path: &Path, text: &str) {
+    let text = text.to_owned();
+    WRITTEN.lock().unwrap().insert(path.to_owned(), text);
+}
+
+/// The one text the project's config was last written from, so a test can edit it and write it
+/// again. A config this process did not write is read from the disk.
+pub(crate) fn project_text(path: impl AsRef<Path>) -> std::io::Result<String> {
+    let path = path.as_ref();
+    let written = WRITTEN.lock().unwrap().get(path).cloned();
+    written.map_or_else(|| std::fs::read_to_string(path), Ok)
+}
 
 pub(crate) fn write_project(path: impl AsRef<Path>, text: impl AsRef<str>) -> std::io::Result<()> {
-    std::fs::write(path, bounded(text))
+    write_test_project(path, bounded(text))
 }
 
 pub(crate) fn bounded(text: impl AsRef<str>) -> String {

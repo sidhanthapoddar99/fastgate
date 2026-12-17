@@ -8,13 +8,14 @@ fn every_file_is_read_and_checked_whatever_another_holds() {
         &[
             (
                 "fastgate.toml",
-                &format!("[project]\nid = 5\ninclude = [\"parts/*.toml\"]\nbudgte = 1\n{TARGET}"),
+                "[project]\nid = 5\ninclude = [\"parts/*.toml\"]\nbudgte = 1\n",
+            ),
+            (
+                LANE,
+                "paths = ['**']\n[target.u]\nrunner = \"command\"\ncommand = [\"u\"]\nshards = 99999999999999999999\n",
             ),
             ("parts/a.toml", "this is not toml\n"),
-            (
-                "parts/b.toml",
-                "[project]\nid = \"b\"\n[target.u]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"u\"]\nshards = 99999999999999999999\n",
-            ),
+            ("parts/b.toml", "[project]\nid = \"b\"\n"),
             ("parts/c.toml", "[[rule]]\npaths = [\"c/**\"]\n"),
             ("fastgate.extra.json", r#"{"defaults": {"tier": "warm"}}"#),
         ],
@@ -32,7 +33,7 @@ fn every_file_is_read_and_checked_whatever_another_holds() {
         ("FG2011", "fastgate.toml"),       // project.id is not a string
         ("FG2003", "parts/a.toml"),        // not TOML
         ("FG2018", "parts/b.toml"),        // project in an include
-        ("FG2013", "parts/b.toml"),        // a number out of range
+        ("FG2013", LANE),                  // a number out of range
         ("FG2015", "parts/c.toml"),        // a rule with no action
         ("FG2013", "fastgate.extra.json"), // tier warm
     ] {
@@ -85,10 +86,13 @@ fn a_rule_fault_in_one_file_does_not_hide_another_files_rule_at_the_same_index()
 #[test]
 fn an_out_of_range_value_is_reported_once_and_not_as_missing() {
     let s = Setup::new(
-        &[(
-            "fastgate.toml",
-            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 99999999999999999999\ncommand = [\"x\"]\n[target.u]\nboundary='lane'\nrunner = \"command\"\n",
-        )],
+        &[
+            (
+                LANE,
+                "paths = ['**']\n[target.t]\nrunner = 99999999999999999999\ncommand = [\"x\"]\n[target.u]\nrunner = \"command\"\n",
+            ),
+            ("fastgate.toml", ""),
+        ],
         &[],
     );
     let got = faults(&s);

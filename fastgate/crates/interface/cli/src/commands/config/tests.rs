@@ -6,7 +6,7 @@ use fastgate_workspace::config::Find;
 fn config_show_effective_includes_defaults() {
     let dir = tempfile::tempdir().expect("project folder");
     let file = dir.path().join("fastgate.toml");
-    std::fs::write(
+    fastgate_workspace::config::migrate::write_test_project(
         &file,
         "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )

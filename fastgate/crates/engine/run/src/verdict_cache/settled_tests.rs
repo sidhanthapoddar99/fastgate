@@ -106,7 +106,8 @@ impl Checkout {
         let root = dir.path().join("repo");
         fs::create_dir_all(root.join("pkg")).unwrap();
         let config = "[boundary.module]\npaths = ['pkg/**']\n[target.go]\nboundary = 'module'\nrunner = 'go'\n";
-        fs::write(root.join("fastgate.toml"), config).unwrap();
+        fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
+            .unwrap();
         fs::write(root.join("pkg/a.go"), "package pkg\n").unwrap();
         // Only the question stub is run. Give its synthetic Go runner a
         // local executable for the same tool identity checks as a real run.

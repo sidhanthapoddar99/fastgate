@@ -75,7 +75,7 @@ mod plans {
         let text = "[boundary.shared]\npaths=['lib/**']\n[boundary.a]\npaths=['a/**','top.log']\nuses=['shared']\n\
                     [boundary.b]\npaths=['b/**']\n[target.ta]\nboundary='a'\nrunner='go'\n\
                     [target.tb]\nboundary='b'\nrunner='go'\n";
-        std::fs::write(&file, text).unwrap();
+        fastgate_workspace::config::migrate::write_test_project(&file, text).unwrap();
         let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
         let uncovered: Vec<PathBuf> = [
             "proj/a/dist",

@@ -1,30 +1,35 @@
-The config: one fastgate.toml per project
+The config: fastgate.toml, and one file per boundary
 
 fastgate.toml sits at the project root, which is the root of every path in it. fastgate finds it
 by walking up from the current folder.
 
-Project commands require this file. Machine commands run anywhere. Each target names one
-boundary. Paths can overlap. A target inherits settings from its boundary and overrides
-them with its own settings. General settings supply the remaining defaults.
+Project commands require this file. Machine commands run anywhere. It holds the settings of the
+whole project. Each boundary has one TOML file in .fastgate/boundaries/, and the file's name is
+the boundary's name. Its own keys come first, then the targets that test it:
 
-  [boundary.shared]
-  paths = ["packages/ui/**"]
-
-  [boundary.frontend]
-  paths = ["apps/web/**", "apps/admin/**"]
+  # .fastgate/boundaries/frontend.toml
+  paths = [
+      "apps/web/**",
+      "apps/admin/**",
+  ]
   uses = ["shared"]
   runner = "vitest"
   ignore = ["**/generated/**"]
   include = ["apps/web/docs/spec.md"]
 
   [target.web]
-  boundary = "frontend"
   cwd = "apps/web"
 
-Project-level ignore and include apply to all boundaries. A boundary can add its own globs.
-Include wins over ignore. The defaults omit dependency folders, build outputs, caches,
-reports, editor files and documentation. Name extra inputs in the target's reads.
-Use general.include to merge other configuration files. The project can also have a
+Paths of boundaries can overlap. A target inherits settings from its boundary and overrides
+them with its own settings. General settings supply the remaining defaults.
+
+A project of fastgate 0.3.2 or older kept these in fastgate.toml, in settings files and in
+.fastgate/targets/. No command reads that layout. `fastgate config migrate` converts it.
+
+.fastgate/.fastignore names the paths every boundary leaves out, and include in fastgate.toml
+the ones every boundary takes back. A boundary can add its own globs. Include wins over ignore.
+The defaults omit dependency folders, build outputs, caches, reports, editor files and
+documentation. Name extra inputs in the target's reads. Use general.include to merge other configuration files. The project can also have a
 fastgate.extra.json for tool settings and a Git-ignored fastgate.local.toml for this checkout.
 
 Each switch under [warnings] defaults to true. Set project-dir-check to false to turn off
@@ -34,13 +39,16 @@ unwatched-folder and runtime-watch. On Linux, the ignored files a boundary's tes
 read are watched while it runs. Other platforms rely on the project's committed declarations.
 Silencing a warning never grants a pass.
 
-The .fastgate/ folder beside fastgate.toml is optional, and needs no include:
+The .fastgate/ folder beside fastgate.toml needs no include:
 
-  .fastgate/targets/*.toml   more targets, which Git keeps. One that only this folder defines runs
-                             by name alone, unless it sets selection
-  .fastgate/skip.toml        the skip list, and nothing else
-  .fastgate/local/*.toml     one person's own files. Keep them out of Git with .fastgate/.gitignore
-  .fastgate/scripts/         the project's own scripts. fastgate does nothing with them
+  .fastgate/boundaries/*.toml  one boundary each, with the targets that test it
+  .fastgate/.fastignore        paths every boundary leaves out, one per line. The rules are those of
+                               a .gitignore at the project root, and the last matching line decides
+  .fastgate/skip.toml          the skip list, and nothing else
+  .fastgate/reads.toml         inputs of single packages and test files
+  .fastgate/local/*.toml       one person's own files. Keep them out of Git with
+                               .fastgate/.gitignore. A target that only they define runs by name
+  .fastgate/scripts/           the project's own scripts. fastgate does nothing with them
 
 fastgate never writes results there. They go to its home, ~/.fastgate by default, which is never
 read as a project's folder.
@@ -82,7 +90,7 @@ A target with its own output directory and a run borrowing a lease keep Cargo's 
 An unknown key, a wrong type, a missing required key, a bad include, a bad duration, a name that
 refers to nothing, a bad glob and a bad covered-by fail with exit 2 and the place of the bad value,
 in every command that reads the config. `fastgate check` also checks the paths against the files
-Git tracks. The init command writes the first config and the .fastgate/ folder.
+Git tracks. The init command writes the first config, with a file for each boundary.
 
 Related:
   fastgate help selection      how boundaries select targets for a change

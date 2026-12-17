@@ -1,4 +1,4 @@
-use crate::config::common::{Setup, TARGET};
+use crate::config::common::{LANE, Setup, TARGET};
 use fastgate_workspace::config::RunKind;
 
 const HEAD: &str =
@@ -104,8 +104,7 @@ fn an_override_cannot_hide_a_bad_per_file_setting() {
         assert!(
             faults.iter().any(|fault| {
                 fault.location.as_ref().is_some_and(|at| {
-                    at.key.as_deref() == Some(key)
-                        && at.file == std::path::Path::new("fastgate.toml")
+                    at.key.as_deref() == Some(key) && at.file == std::path::Path::new(LANE)
                 })
             }),
             "expected {key} in {faults:?}"

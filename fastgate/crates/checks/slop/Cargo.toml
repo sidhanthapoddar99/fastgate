@@ -10,5 +10,8 @@ publish.workspace = true
 fastgate-diag.workspace = true
 fastgate-workspace.workspace = true
 
+[dev-dependencies]
+fastgate-workspace = { workspace = true, features = ["test-project"] }
+
 [lints]
 workspace = true

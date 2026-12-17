@@ -125,7 +125,8 @@ fn the_list_is_settled_by_the_release_and_the_settings_that_a_key_asks() {
     use std::sync::Mutex;
     let dir = tempfile::tempdir().expect("project");
     let path = dir.path().join("fastgate.toml");
-    std::fs::write(&path, crate::tests::GO_PROJECT).expect("config");
+    fastgate_workspace::config::migrate::write_test_project(&path, crate::tests::GO_PROJECT)
+        .expect("config");
     let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
     let asked = Mutex::new(Vec::new());
     let ask = |query: &ToolQuery| {
@@ -478,7 +479,8 @@ fn the_folders_go_builds_in_are_named_before_the_first_build() {
     use fastgate_workspace::config::{Find, LoadOptions, load};
     let dir = tempfile::tempdir().expect("project");
     let path = dir.path().join("fastgate.toml");
-    std::fs::write(&path, crate::tests::GO_PROJECT).expect("config");
+    fastgate_workspace::config::migrate::write_test_project(&path, crate::tests::GO_PROJECT)
+        .expect("config");
     let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
     let root = loaded.root.clone();
     let module = format!(

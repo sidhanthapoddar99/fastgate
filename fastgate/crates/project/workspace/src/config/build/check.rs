@@ -98,7 +98,8 @@ fn boundaries_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     if let Some(entry) = node.table().and_then(|table| table.entries.get("paths")) {
         let why = format!(
             "`[boundaries]` holds the settings every boundary inherits and takes no `paths`; \
-             put the paths in a `[boundary.<name>]` (see {})",
+             put the paths in a boundary's own file, `{}/<name>.toml` (see {})",
+            crate::config::load::boundary_file::FOLDER,
             codes::SKILL_PAGE
         );
         let diag = Diagnostic::error(&codes::config::BOUNDARY_BAD, why);

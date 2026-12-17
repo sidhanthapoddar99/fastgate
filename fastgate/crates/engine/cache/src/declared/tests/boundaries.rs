@@ -24,7 +24,11 @@ reads = ["data/*.md"]
 fn fixture() -> tempfile::TempDir {
     let repo = crate::test_temp::tempdir();
     git(repo.path(), &["init", "-q"]);
-    fs::write(repo.path().join("fastgate.toml"), CONFIG).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(
+        repo.path().join("fastgate.toml"),
+        CONFIG,
+    )
+    .unwrap();
     for path in [
         "front/main.rs",
         "front/README.md",
@@ -236,7 +240,11 @@ fn later_serial_targets_load_bytes_the_first_boundary_did_not_request() {
     let repo = fixture();
     let root = repo.path();
     let extra = "[target.svc]\nboundary='api'\nrunner='command'\ncommand=['tool']\n";
-    fs::write(root.join("fastgate.toml"), format!("{CONFIG}{extra}")).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(
+        root.join("fastgate.toml"),
+        format!("{CONFIG}{extra}"),
+    )
+    .unwrap();
     let project = project(root);
     let request = request_for_project(&project, &project.root, &[]);
     let first = boundary_look(&request).unwrap();
@@ -271,7 +279,8 @@ fn ignored_folders_stop_at_their_roots_unless_a_file_is_force_included() {
         "[boundary.ui]",
         "[boundary.ui]\nignore=['front/generated/**']\ninclude=['front/dist/keep.js']",
     );
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
+        .unwrap();
     for name in ["dist/keep.js", "dist/omit.js", "generated/data.bin"] {
         let path = root.join("front").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

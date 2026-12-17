@@ -42,10 +42,7 @@ fn includes_merge_in_path_order_and_their_rules_follow_the_project_files() {
     assert_eq!(a.source.file, Path::new("fastgate.d/a.toml"));
     // A rule's key is its place in its own file, not in the joined list.
     assert_eq!(a.source.key.as_deref(), Some("rule[0]"));
-    assert_eq!(
-        l.config.model.targets["u"].source.file,
-        Path::new("fastgate.d/a.toml")
-    );
+    assert_eq!(l.config.model.targets["u"].source.file, Path::new(LANE));
     assert_eq!(l.config.model.rules[2].action, RuleAction::Ignore);
 }
 
@@ -214,7 +211,8 @@ fn an_include_may_not_reach_outside_the_root_through_a_link() {
             .iter()
             .filter(|x| x.kind == LayerKind::Include)
             .count(),
-        1
+        2,
+        "the part and the boundary's file"
     );
 }
 
@@ -324,6 +322,7 @@ fn absolute_includes_merge_in_path_order_with_an_external_source() {
         .iter()
         .filter(|layer| layer.kind == LayerKind::Include)
         .map(|layer| layer.file.clone().expect("include file"))
+        .filter(|file| !file.ends_with(LANE))
         .collect();
     assert_eq!(
         files,

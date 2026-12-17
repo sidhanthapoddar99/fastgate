@@ -41,8 +41,8 @@ fn a_change_every_target_sees_runs_every_target_fresh() {
     fully_reused(&project, &env);
 
     let config = root.join("fastgate.toml");
-    let text = fs::read_to_string(&config).unwrap();
-    fs::write(&config, format!("{text}# edited\n")).unwrap();
+    let text = crate::common::project_text(&config).unwrap();
+    crate::common::write_test_project(&config, format!("{text}# edited\n")).unwrap();
     commit(&root, "the edited project config");
     ran_fresh(&project, &env, &NAMES);
     fully_reused(&project, &env);
@@ -231,9 +231,9 @@ fn a_config_file_made_between_the_two_looks_runs_every_target_fresh() {
     let parts = tools.path().join("parts");
     fs::create_dir(&parts).unwrap();
     let config = root.join("fastgate.toml");
-    let text = fs::read_to_string(&config).unwrap();
+    let text = crate::common::project_text(&config).unwrap();
     let include = format!("[project]\ninclude = ['{}/*.toml']\n", parts.display());
-    fs::write(&config, format!("{include}{text}")).unwrap();
+    crate::common::write_test_project(&config, format!("{include}{text}")).unwrap();
     commit(&root, "the config includes parts");
     let part = parts.join("extra.toml");
     let edit = format!("printf '# made during lookup\\n' > '{}'", part.display());

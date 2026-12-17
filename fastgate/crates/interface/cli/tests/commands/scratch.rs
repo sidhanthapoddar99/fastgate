@@ -113,6 +113,10 @@ fn recover(guard: &str) {
         raw.is_file(),
         "the process died before it could clean its output"
     );
+    // The producer's config shares the folder, so it replaced the sample's boundaries.
+    let own = s.dir.path().join("fastgate.toml");
+    let text = common::project_text(&own).expect("the sample's config");
+    common::write_test_project(&own, text).expect("the sample's config again");
     let next_runtime = tempfile::tempdir_in("/dev/shm").expect("new runtime");
     let out = s.run_env(
         &["run", "--json"],

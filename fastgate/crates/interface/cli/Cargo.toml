@@ -61,6 +61,7 @@ toml.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+fastgate-workspace = { workspace = true, features = ["test-project"] }
 fastgate-db = { workspace = true, features = ["test-fixtures"] }
 # A test build takes its scratch from the fixture runtime, never the account's, and has the fake
 # isolation backend, which renders the reports of every platform's profile on Linux.

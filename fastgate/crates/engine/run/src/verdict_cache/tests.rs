@@ -12,7 +12,9 @@ thread_local! {
     pub(super) static RELOADS: Cell<usize> = const { Cell::new(0) };
 }
 
-const TARGET: &str = "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const FILE: &str = ".fastgate/boundaries/suite.toml";
+const BOUNDARY: &str = "paths = ['**']\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const INCLUDED: &str = "[test]\nbudget = \"40s\"\n";
 
 /// Only verdict fixtures need a real commit. Pure config comparisons use a directory marker.
 pub(super) fn committed_checkout(root: &Path) {
@@ -54,9 +56,10 @@ impl Project {
         write(
             dir.path(),
             "fastgate.toml",
-            "[project]\ninclude = [\"parts/*.toml\"]\n[boundary.suite]\npaths = ['**']\n",
+            "[general]\ninclude = [\"parts/*.toml\"]\n",
         );
-        write(dir.path(), "parts/a.toml", TARGET);
+        write(dir.path(), FILE, BOUNDARY);
+        write(dir.path(), "parts/a.toml", INCLUDED);
         let options = LoadOptions::files_only(Find::Upward(dir.path().to_owned()));
         let loaded = load(&options).unwrap();
         Self {
@@ -95,15 +98,21 @@ fn an_unchanged_config_is_not_parsed_again() {
 #[test]
 fn an_edit_that_changes_nothing_still_matches_after_a_fresh_load() {
     let project = Project::new();
-    project.write("parts/a.toml", &format!("{TARGET}# a note\n"));
+    project.write(FILE, &format!("{BOUNDARY}# a note\n"));
     assert_eq!(project.check(&project.options), (true, true));
 }
 
 #[test]
-fn an_edited_include_does_not_match() {
-    let project = Project::new();
-    project.write("parts/a.toml", &TARGET.replace("true", "false"));
-    assert_eq!(project.check(&project.options), (false, true));
+fn an_edited_include_or_boundary_does_not_match() {
+    for (file, text) in [
+        ("parts/a.toml", INCLUDED.replace("40s", "50s")),
+        (FILE, BOUNDARY.replace("true", "false")),
+        (".fastgate/.fastignore", "*.tmp\n".into()),
+    ] {
+        let project = Project::new();
+        project.write(file, &text);
+        assert_eq!(project.check(&project.options), (false, true), "{file}");
+    }
 }
 
 #[test]
@@ -114,13 +123,15 @@ fn a_new_local_file_does_not_match() {
 }
 
 #[test]
-fn a_new_include_match_does_not_match() {
-    let project = Project::new();
-    project.write(
-        "parts/b.toml",
-        "[target.u]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\n",
-    );
-    assert_eq!(project.check(&project.options), (false, true));
+fn a_new_include_match_or_boundary_does_not_match() {
+    for (file, text) in [
+        ("parts/b.toml", "[test]\nthreads = 3\n"),
+        (".fastgate/boundaries/more.toml", "paths = ['more/**']\n"),
+    ] {
+        let project = Project::new();
+        project.write(file, text);
+        assert_eq!(project.check(&project.options), (false, true), "{file}");
+    }
 }
 
 #[test]
@@ -163,7 +174,11 @@ fn an_external_tree_of_a_parts_target_stops_reuse_for_its_parts() {
         rust("a"),
         rust("b")
     );
-    write(dir.path(), "fastgate.toml", &text);
+    fastgate_workspace::config::migrate::write_test_project(
+        dir.path().join("fastgate.toml"),
+        &text,
+    )
+    .unwrap();
     let options = LoadOptions::files_only(Find::Upward(dir.path().to_owned()));
     let config = load(&options).unwrap().config;
     assert!(reads_external(&config, "a"));

@@ -64,9 +64,9 @@ fn fixture(settings: &str) -> Sample {
         ("app/b.py", "b = 1\n"),
         (".git/info/exclude", ".fastgate-settings/\n"),
     ] {
-        fs::write(root.join(file), text).unwrap();
+        crate::common::write(root, file, text);
     }
-    git(root, &["add", "fastgate.toml", "app"]);
+    git(root, &["add", "fastgate.toml", ".fastgate", "app"]);
     git(root, &["commit", "-qm", "configure mypy"]);
     // Only a change gives a unit work, and an edit as new as the run leaves no cache behind.
     for name in ["app/a.py", "app/b.py"] {

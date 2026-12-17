@@ -13,7 +13,8 @@ use std::time::{Duration, Instant, SystemTime};
 fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    std::fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), CONFIG)
+        .unwrap();
     std::fs::write(root.join("in.txt"), "ok").unwrap();
     committed_checkout(root);
     std::fs::create_dir_all(root.join("proto")).unwrap();
@@ -128,7 +129,8 @@ fn only_the_compilers_own_sources_need_no_stamp() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "x").unwrap();
     }
-    std::fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), CONFIG)
+        .unwrap();
     committed_checkout(&root);
     let mut snap = snapshot_fixture("rustc 1.100.1", &root);
     let rustc = declared_input(&root, prefix.join("bin/rustc"), InputKind::Executable).unwrap();
@@ -171,11 +173,15 @@ mod linked {
             ("repo/one/v.in", "3"),
             ("repo/two/v.in", "4"),
             ("repo/pkg/src/lib.rs", ""),
-            ("repo/fastgate.toml", CONFIG),
         ] {
             std::fs::create_dir_all(base.join(name).parent().unwrap()).unwrap();
             std::fs::write(base.join(name), text).unwrap();
         }
+        fastgate_workspace::config::migrate::write_test_project(
+            base.join("repo/fastgate.toml"),
+            CONFIG,
+        )
+        .unwrap();
         symlink(base.join("home/registry/a"), root.join("away")).unwrap();
         symlink("home/registry/a", root.join("near")).unwrap();
         symlink("two", root.join("current")).unwrap();

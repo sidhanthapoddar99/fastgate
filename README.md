@@ -232,7 +232,7 @@ An agent does not work alone in one checkout anymore. Several share one machine,
 
 - **Reruns that cost almost nothing, even in a new worktree.** Passes travel across checkouts, branches and reverted changes, so every new worktree starts from what already passed. In ruff, that means 0.22 s instead of 46.1 s when nothing changed, 1.9 s instead of 46.2 s after a small edit, and 9.5 s instead of 298 s in a new worktree.
 - **One queue for every agent.** Ten agents can start tests at the same time. One queue shares the machine's cores and memory between all runs, so none of them crashes the others. `fastgate queue why` says what a waiting run waits for.
-- **Suites by name and dated skips.** Slow suites that agents should run only when asked, such as an end-to-end suite, live in `.fastgate/targets/`. `.fastgate/skip.toml` leaves one test out until a date, with a reason, and every run says so (Rust, pytest, CMake and per-file commands).
+- **Suites by name and dated skips.** Slow suites that agents should run only when asked, such as an end-to-end suite, are marked opt-in. `.fastgate/skip.toml` leaves one test out until a date, with a reason, and every run says so (Rust, pytest, CMake and per-file commands).
 - **Tests, lint, type checks and clean databases.** fastgate runs each language with your project's own tool. `fastgate gate` runs lint (rustfmt, Clippy, Ruff, Oxlint), type checks (tsc, mypy and more) and tests for your uncommitted changes in one go. One shared PostgreSQL server gives every test case a clean copy.
 - **Old Rust builds clean themselves up.** Cargo never removes the old incremental builds in `target/`. Once a day, after a run has given its answer, fastgate removes those that no build has used for at least two days, and it always keeps the newest eight of each crate (Linux). In the global config, `[retention] old-builds-after-days` sets the days (0 turns the cleanup off) and `old-builds-keep` the copies kept.
 
@@ -281,7 +281,7 @@ The commands you and your agents use most:
 
 | Command | What it does |
 |---|---|
-| `fastgate init` | Writes `fastgate.toml` from your project, and a `.fastgate/` folder for suites that run by name |
+| `fastgate init` | Writes `fastgate.toml` from your project, and one file for each group of paths with the tests it runs, in `.fastgate/boundaries/` |
 | `fastgate run` | Runs the default test targets that need a fresh pass |
 | `fastgate run --all` | Checks all boundaries, including targets normally run by name |
 | `fastgate run frontend api` | Checks only the named boundaries or targets |
@@ -301,34 +301,41 @@ Every project needs a `fastgate.toml`. Run `fastgate init` to generate a startin
 
 A boundary groups paths and supplies settings to its targets. A target belongs to one boundary. Its own settings override the boundary, which overrides the project defaults. Overlapping paths belong to all matching boundaries. Use `uses` for a one-way dependency. Here an edit to packages/ui selects the browser tests. An edit to apps/web leaves the API alone.
 
+Each boundary is one file in `.fastgate/boundaries/`, named after it, with the targets that test it:
+
 ```toml
-ignore = ["**/*.scratch"]
-
-[boundary.ui]
+# .fastgate/boundaries/ui.toml
 paths = ["packages/ui/**"]
+```
 
-[boundary.frontend]
-paths = ["apps/web/**", "apps/admin/**"]
+```toml
+# .fastgate/boundaries/frontend.toml
+paths = [
+    "apps/web/**",
+    "apps/admin/**",
+]
 uses = ["ui"]
 runner = "bun"
 budget = "30s"
 
-[boundary.backend]
+[target.browser]
+cwd = "apps/web"
+```
+
+```toml
+# .fastgate/boundaries/backend.toml
 paths = ["services/api/**"]
 include = ["services/api/docs/examples.md"]
 
-[target.browser]
-boundary = "frontend"
-cwd = "apps/web"
-
 [target.api]
-boundary = "backend"
 runner = "go"
 cwd = "services/api"
 reads = ["testdata/rates.json"]
 ```
 
-Use `fastgate run --changed main` to check affected boundaries. An unrelated change outside all boundaries adds nothing. By default, documentation, licences and changelogs do not count. Dependency directories, build output, editor files, caches and logs do not count either when Git does not track them; a file Git tracks counts wherever it lies. Set `docs = "include"` under `[boundaries]`, or in one boundary, to count documentation too. A project or boundary can add `ignore` globs. Use `include` to bring an ignored input back. Lockfiles, installed dependency records, programs, settings, compiler inputs and explicit `reads` still count. A boundary with long lists can keep them in `.fastgate/boundaries/<name>/settings`.
+Use `fastgate run --changed main` to check affected boundaries. An unrelated change outside all boundaries adds nothing. By default, documentation, licences and changelogs do not count. Dependency directories, build output, editor files, caches and logs do not count either when Git does not track them; a file Git tracks counts wherever it lies. Set `docs = "include"` under `[boundaries]` in `fastgate.toml`, or in one boundary's file, to count documentation too. `.fastgate/.fastignore` names paths that every boundary leaves out, one per line as in a `.gitignore`, and a boundary can add its own `ignore`. Use `include` to bring an ignored input back. Lockfiles, installed dependency records, programs, settings, compiler inputs and explicit `reads` still count.
+
+A project set up with 0.3.2 or older keeps these in `fastgate.toml`. Run `fastgate config migrate` once to convert it.
 
 **Only declare a file irrelevant when the build and tests never depend on it.** Fastgate checks the project declaration against Git HEAD. A pass rests on two looks at the files a target counts, one before its run and one after, and a counted file that changed in between stores no pass. On Linux, while a test runs fresh, fastgate also watches the files Git ignores that the target does not already count. One that a test opened and that did not change counts by its content from then on, and FG2048 names it. One that a test read and that changed during the run stores no pass, and FG6038 names it. Declare such a file in `include` or `reads`, so that it counts on every system. Files Git tracks are not watched: a test that reads a tracked file outside its boundary, or a tracked doc, names it in `paths`, `include` or `reads`. What could not be watched gives one FG2051 warning, and the pass is still stored. On macOS and Windows the committed declaration stands alone, and FG2052 says so once per project. Rust doctest scans retain known file inputs and warn once with FG4022 if other inputs are uncertain. See [reuse and its limits](plugins/fastgate/skills/fastgate/references/04_reuse.md).
 

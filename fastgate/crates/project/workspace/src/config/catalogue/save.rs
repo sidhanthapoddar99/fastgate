@@ -1,13 +1,13 @@
-//! Changes one setting in one layer's own file. The new text is loaded with the real loader
+//! Changes one setting in the file of the layer that holds it: `fastgate.toml`, a boundary's own
+//! file, the ignore list, or the global or local file. The new text is loaded with the real loader
 //! before anything is written, so a change that fastgate would refuse to start with is refused
 //! here with the loader's own words, and the file is left as it was.
-
-mod pointed;
 
 use super::walk::{self, Leaf};
 use super::{Change, Held, Layer, Places, Saved, held, kind, said};
 use crate::config::edit;
-use crate::config::load::{self, LayerKind, LoadOptions};
+use crate::config::load::folder::{FASTIGNORE, Part};
+use crate::config::load::{self, LayerKind, LoadOptions, boundary_file, fastignore};
 use crate::config::view::key_path;
 use std::path::{Path, PathBuf};
 
@@ -26,8 +26,8 @@ pub fn save(
     let leaf = known(layer, &path, key)?;
     let root = load::find(&options.find).ok().map(|(root, _)| root);
     let places = Places::new(options.home.as_deref(), root.as_deref());
-    let file = places.file(layer).ok_or_else(|| outside(layer))?;
     let loaded = load::load(options).ok();
+    let (file, within) = home_of(loaded.as_ref(), &places, layer, &path)?;
     if layer != Layer::Global {
         elsewhere(loaded.as_ref(), &places, layer, &path)?;
     }
@@ -38,38 +38,85 @@ pub fn save(
         }
         Change::Remove => None,
     };
-    if let Some(settings) = pointed(loaded.as_ref(), &places, &path) {
-        return pointed::save(options, &places, layer, (&leaf, key), &settings, to);
-    }
     let old = current(&file, layer)?;
-    let new = edit::edited_at(&old, &path, to)?;
-    if edit::same_values(&old, &new) {
+    let new = match &within {
+        Within::Keys(path) => edit::edited_at(&old, path, to)?,
+        Within::Lines => fastignore::with_lines(&old, &lines(to.as_ref())?)?,
+    };
+    if old == new || (matches!(within, Within::Keys(_)) && edit::same_values(&old, &new)) {
         let in_force = in_force(options, &places, layer, &leaf)?;
         return Ok(saved(file, false, in_force));
     }
     check(options, layer, &file, &new)?;
     // A write whose folder flush failed has still landed, so it is not tried again.
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
     let _landed =
         fastgate_base::fs::atomic::write(&file, new.as_bytes()).map_err(|d| d.to_string())?;
     let in_force = in_force(options, &places, layer, &leaf)?;
     Ok(saved(file, true, in_force))
 }
 
-/// The settings file a boundary's key is read from, when `fastgate.toml` points it there: the
-/// loader then reads the key from that file's layer.
-fn pointed(loaded: Option<&load::Loaded>, places: &Places, path: &[&str]) -> Option<PathBuf> {
-    let ["boundary", name, _] = path else {
-        return None;
-    };
-    let file = places.settings_file(name)?;
-    let layers = &loaded?.layers;
-    let from = layers
-        .iter()
-        .find(|l| l.file.as_deref() == Some(file.as_path()))?;
-    from.tree.at(path).is_some().then_some(file)
+/// Where in its file a key stands.
+enum Within<'a> {
+    /// The keys that lead to it.
+    Keys(Vec<&'a str>),
+    /// The file is the list itself, one path per line.
+    Lines,
 }
 
-pub(super) fn saved(file: PathBuf, changed: bool, in_force: Option<Held>) -> Saved {
+/// The file that holds `path` for `layer`, and where in it: a boundary's key and a target's are in
+/// the boundary's own file, and the ignore list is a file of its own.
+fn home_of<'a>(
+    loaded: Option<&load::Loaded>,
+    places: &Places,
+    layer: Layer,
+    path: &[&'a str],
+) -> Result<(PathBuf, Within<'a>), String> {
+    let own = || places.file(layer).ok_or_else(|| outside(layer));
+    let root = match (layer, places.root.as_deref()) {
+        (Layer::Project, Some(root)) => root,
+        _ => return Ok((own()?, Within::Keys(path.to_vec()))),
+    };
+    match path {
+        ["boundary", name, rest @ ..] => {
+            let file = root.join(boundary_file::path_of(name));
+            Ok((file, Within::Keys(rest.to_vec())))
+        }
+        ["target", name, ..] => {
+            let holds = |layer: &&load::Layer| {
+                let part = layer.file.as_deref().and_then(|file| places.part(file));
+                part == Some(Part::Boundary) && layer.tree.at(&["target", name]).is_some()
+            };
+            let layers = loaded.map_or(&[][..], |loaded| &loaded.layers);
+            let file = layers.iter().find(holds).and_then(|l| l.file.clone());
+            let file = file.ok_or_else(|| {
+                format!(
+                    "no file in {} defines the target `{name}`; add `[target.{name}]` to the file \
+                     of the boundary it tests",
+                    boundary_file::FOLDER
+                )
+            })?;
+            Ok((file, Within::Keys(path.to_vec())))
+        }
+        ["ignore"] => Ok((root.join(FASTIGNORE), Within::Lines)),
+        _ => Ok((own()?, Within::Keys(path.to_vec()))),
+    }
+}
+
+/// A list's items, one line each; none when the list is taken out.
+fn lines(to: Option<&toml_edit::Value>) -> Result<Vec<String>, String> {
+    let Some(value) = to else {
+        return Ok(Vec::new());
+    };
+    let items = value.as_array().into_iter().flatten();
+    let text = items.map(|item| item.as_str().map(str::to_owned));
+    text.collect::<Option<_>>()
+        .ok_or_else(|| "each path is text".to_owned())
+}
+
+fn saved(file: PathBuf, changed: bool, in_force: Option<Held>) -> Saved {
     Saved {
         file,
         changed,
@@ -106,7 +153,7 @@ fn known(layer: Layer, path: &[&str], key: &str) -> Result<Leaf, String> {
     Ok(leaf)
 }
 
-pub(super) fn outside(layer: Layer) -> String {
+fn outside(layer: Layer) -> String {
     match layer {
         Layer::Global => "fastgate's home could not be found".to_owned(),
         Layer::Project | Layer::Local => {
@@ -147,14 +194,13 @@ fn elsewhere(
 
 /// The file's text, or nothing when it is not there yet. The project's own file must exist,
 /// because it is what makes a folder a project.
-pub(super) fn current(file: &Path, layer: Layer) -> Result<String, String> {
+fn current(file: &Path, layer: Layer) -> Result<String, String> {
+    let required = layer == Layer::Project && file.ends_with(load::PROJECT_FILE);
     match std::fs::read(file) {
         Ok(bytes) => {
             String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8 text", file.display()))
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && layer != Layer::Project => {
-            Ok(String::new())
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !required => Ok(String::new()),
         Err(e) => Err(format!("{} could not be read: {e}", file.display())),
     }
 }
@@ -177,7 +223,7 @@ fn check(options: &LoadOptions, layer: Layer, file: &Path, text: &str) -> Result
 }
 
 /// A refusal in the loader's own words.
-pub(super) fn would_not_start(faults: Vec<fastgate_diag::Diagnostic>) -> String {
+fn would_not_start(faults: Vec<fastgate_diag::Diagnostic>) -> String {
     let words = said(&faults);
     format!(
         "fastgate would not start with this change: {}",
@@ -186,7 +232,7 @@ pub(super) fn would_not_start(faults: Vec<fastgate_diag::Diagnostic>) -> String 
 }
 
 /// What is in force for the leaf's key now, read again from the files.
-pub(super) fn in_force(
+fn in_force(
     options: &LoadOptions,
     places: &Places,
     layer: Layer,

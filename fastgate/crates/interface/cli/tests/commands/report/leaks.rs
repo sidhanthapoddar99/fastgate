@@ -20,7 +20,7 @@ fn the_doctor_part_names_no_other_checkout_and_no_disk() {
     )
     .expect("its config");
     git(&other, &["init", "-q", "-b", "main"]);
-    git(&other, &["add", "fastgate.toml"]);
+    git(&other, &["add", "fastgate.toml", ".fastgate"]);
     git(
         &other,
         &[
@@ -84,7 +84,10 @@ fn the_run_part_holds_no_test_output() {
         "printf '%s' '<testsuite name=\"s\"><testcase name=\"c\"><failure message=\"fgfixture-leaked-output\">\
          fgfixture-leaked-output in detail</failure></testcase></testsuite>' > \"$FASTGATE_JUNIT\"\nexit 1\n",
     );
-    git(s.dir.path(), &["add", "fastgate.toml", "fail.sh"]);
+    git(
+        s.dir.path(),
+        &["add", "fastgate.toml", ".fastgate", "fail.sh"],
+    );
     let path = fake_gh(&s, true);
     let out = s.run_env(&["run"], &[("PATH", &path)]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));

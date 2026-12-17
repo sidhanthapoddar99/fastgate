@@ -73,7 +73,7 @@ fn schema_keys(
 
 #[test]
 fn every_key_of_these_tables_changes_only_speed_or_a_limit() {
-    let schema = schema::project();
+    let schema = schema::merged();
     let mut found = Vec::new();
     for table in ["lint", "format", "typecheck", "typescript", "python", "go"] {
         schema_keys(&schema, &schema["properties"][table], table, &mut found);

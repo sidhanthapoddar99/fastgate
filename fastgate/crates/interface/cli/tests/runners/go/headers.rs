@@ -74,7 +74,7 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
         "{asked:?}"
     );
     // A project can say the same for every run.
-    let config = fs::read_to_string(dir.join("fastgate.toml")).unwrap();
+    let config = crate::common::project_text(dir.join("fastgate.toml")).unwrap();
     let off = format!("[cache]\nreuse = false\n{config}");
     crate::common::write_project(dir.join("fastgate.toml"), off).unwrap();
     let (exit, asked, doc) = go(&[]);

@@ -206,7 +206,7 @@ fn read_only_and_hard_linked_files_refuse_and_write_nothing() {
     let ro_dir = tempfile::tempdir().unwrap();
     fs::create_dir(ro_dir.path().join(".git")).unwrap();
     let ro_cfg = ro_dir.path().join("fastgate.toml");
-    let orig = format!("[defaults]\nbudget = \"5s\"\n{TARGET_T}");
+    let orig = "[defaults]\nbudget = \"5s\"\n".to_owned();
     fs::write(&ro_cfg, &orig).unwrap();
     let mut perms = fs::metadata(&ro_cfg).unwrap().permissions();
     perms.set_readonly(true);
@@ -250,7 +250,7 @@ fn symlinked_project_and_include_files_edit_target_and_name_target_path() {
     let real_inc = dir.path().join("real-inc.toml");
     fs::write(
         &real_main,
-        format!("[project]\ninclude = [\"sub/*.toml\"]\n[defaults]\nbudget = \"5s\"\n{TARGET_T}"),
+        "[project]\ninclude = [\"sub/*.toml\"]\n[defaults]\nbudget = \"5s\"\n",
     )
     .unwrap();
     fs::write(&real_inc, "[rust]\nbuild-once = true\n").unwrap();
@@ -400,10 +400,8 @@ fn the_projects_folder_migrates_and_fastgates_own_home_is_left_alone() {
         fs::create_dir_all(root.join(folder)).unwrap();
     }
     fs::write(root.join("fastgate.toml"), "").unwrap();
-    let files = [".fastgate/targets/a.toml", ".fastgate/local/me.toml"];
-    for file in files {
-        fs::write(root.join(file), old).unwrap();
-    }
+    fs::write(root.join(".fastgate/targets/a.toml"), old).unwrap();
+    fs::write(root.join(".fastgate/local/me.toml"), old).unwrap();
     let which = Find::Upward(root.into());
     let migrate = |home: Option<&Path>| {
         let options = MigrateOptions::default();
@@ -411,8 +409,9 @@ fn the_projects_folder_migrates_and_fastgates_own_home_is_left_alone() {
     };
     assert!(migrate(Some(&root.join(".fastgate"))).is_empty());
     let written = migrate(None);
-    assert_eq!(written.len(), 2, "{written:#?}");
-    for file in files {
+    assert_eq!(written.len(), 3, "{written:#?}");
+    assert!(!root.join(".fastgate/targets").exists());
+    for file in ["fastgate.toml", ".fastgate/local/me.toml"] {
         let text = fs::read_to_string(root.join(file)).unwrap();
         assert!(text.contains("[test]"), "{file}: {text}");
     }

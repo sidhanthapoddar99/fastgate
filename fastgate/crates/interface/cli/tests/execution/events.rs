@@ -304,7 +304,7 @@ command = ["true"]
 "#,
     )
     .unwrap();
-    common::git(root, &["add", "fastgate.toml"]);
+    common::git(root, &["add", "fastgate.toml", ".fastgate"]);
     common::git(root, &["commit", "-qm", "configure the rule"]);
     fs::write(root.join("owned.txt"), "selected").unwrap();
     let (current, out) = sample.json(&["why", "t", "--changed", "HEAD"]);
@@ -468,7 +468,7 @@ command = ["true"]
 "#,
     )
     .unwrap();
-    common::git(root, &["add", "fastgate.toml"]);
+    common::git(root, &["add", "fastgate.toml", ".fastgate"]);
     common::git(root, &["commit", "-qm", "ignore a note"]);
     fs::write(root.join("note.md"), "ignored").unwrap();
     let out = sample.run(&["run", "--events", "--changed", "HEAD"]);

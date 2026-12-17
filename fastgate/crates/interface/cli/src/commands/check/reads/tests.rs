@@ -17,7 +17,7 @@ fn no_observer_is_exit_3_with_the_reason() {
 fn a_target_that_was_not_watched_is_exit_3() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("fastgate.toml");
-    std::fs::write(&file, "[boundary.b]\npaths = ['**']\n[target.t]\nboundary = 'b'\nrunner = 'command'\ncommand = ['true']\n").unwrap();
+    fastgate_workspace::config::migrate::write_test_project(&file, "[boundary.b]\npaths = ['**']\n[target.t]\nboundary = 'b'\nrunner = 'command'\ncommand = ['true']\n").unwrap();
     let options = fastgate_workspace::config::LoadOptions::files_only(
         fastgate_workspace::config::Find::File(file),
     );

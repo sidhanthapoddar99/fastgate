@@ -221,7 +221,7 @@ fn check_names_a_project_that_no_target_covers() {
 
     let hints = |config: &str| {
         let file = dir.path().join(PROJECT_FILE);
-        std::fs::write(&file, config).expect("config");
+        crate::config::migrate::write_test_project(&file, config).expect("config");
         uncovered(
             &found,
             &load(&LoadOptions::files_only(Find::File(file))).expect("loads"),

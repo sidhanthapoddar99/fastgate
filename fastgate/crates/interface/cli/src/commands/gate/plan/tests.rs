@@ -81,8 +81,16 @@ fn fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::create_dir(root.join("project")).unwrap();
-    fs::write(root.join("project/fastgate.toml"), CONFIG).unwrap();
-    fs::write(root.join(".gitignore"), "project/fastgate.toml\n").unwrap();
+    fastgate_workspace::config::migrate::write_test_project(
+        root.join("project/fastgate.toml"),
+        CONFIG,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".gitignore"),
+        "project/fastgate.toml\nproject/.fastgate/\n",
+    )
+    .unwrap();
     fs::write(root.join("project/inside"), "original").unwrap();
     fs::write(root.join("outside"), "outside").unwrap();
     git(root, &["init", "-q", "-b", "main"]);
@@ -128,7 +136,7 @@ fn the_handoff_binding_covers_dirty_files_outside_paths_config_index_and_head() 
             fs::write(path("outside"), "outside edit").unwrap();
             let outside = binding(root, &mode);
             assert_ne!(outside, staged);
-            fs::write(
+            fastgate_workspace::config::migrate::write_test_project(
                 path("project/fastgate.toml"),
                 format!("{CONFIG}# config edit\n"),
             )

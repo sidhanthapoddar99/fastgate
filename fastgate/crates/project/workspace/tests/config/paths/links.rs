@@ -2,6 +2,7 @@
 #![cfg(unix)]
 
 use crate::config::common::*;
+use fastgate_workspace::config::migrate::convert_test_project;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::os::unix::fs::symlink;
 
@@ -68,7 +69,7 @@ fn an_include_glob_does_not_enter_a_linked_folder_and_says_so() {
     assert_eq!(loc.key.as_deref(), Some("general.include[0]"));
 
     // The same link as a fixed folder of the glob is not entered either.
-    std::fs::write(
+    fastgate_workspace::config::migrate::write_test_project(
         s.project.path().join("fastgate.toml"),
         format!("[general]\ninclude = [\"parts/link/*.toml\"]\n{TARGET}"),
     )
@@ -94,6 +95,7 @@ fn linked_project() -> (tempfile::TempDir, std::path::PathBuf) {
             ("real/proj/sub/.keep", ""),
         ],
     );
+    convert_test_project(&dir.path().join("real/proj/fastgate.toml")).expect("boundary files");
     symlink("real", dir.path().join("link")).expect("link");
     let resolved = std::fs::canonicalize(dir.path().join("real/proj")).expect("resolves");
     (dir, resolved)

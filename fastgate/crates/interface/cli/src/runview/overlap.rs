@@ -191,7 +191,7 @@ command = ["make", "other"]
             std::fs::create_dir(dir.path().join(folder)).expect("folder");
         }
         let file = dir.path().join("fastgate.toml");
-        std::fs::write(&file, CONFIG).expect("config");
+        fastgate_workspace::config::migrate::write_test_project(&file, CONFIG).expect("config");
         let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("loads");
         (dir, loaded)
     }

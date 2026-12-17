@@ -95,7 +95,8 @@ pub struct ProjectFile {
     /// Go language and Go test settings.
     #[serde(default)]
     pub go: GoSection,
-    /// Project-relative globs ignored inside every boundary unless force-included.
+    /// The paths every boundary leaves out unless an `include` names them. `.fastgate/.fastignore`
+    /// holds them, one per line, as in a `.gitignore` at the project root.
     #[serde(default)]
     pub ignore: Vec<Sourced<String>>,
     /// Project-relative globs that override the built-in and configured ignore lists.
@@ -104,7 +105,8 @@ pub struct ProjectFile {
     /// Settings every boundary inherits, such as `docs`. It names no paths.
     #[serde(default)]
     pub boundaries: BoundariesSection,
-    /// Named sets of project paths, defaults and dependencies.
+    /// Named sets of project paths, defaults and dependencies. Each has a file of its own,
+    /// `.fastgate/boundaries/<name>.toml`.
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}, "minProperties" = 1)))]
     pub boundary: BTreeMap<String, Sourced<BoundaryDef>>,
     /// Warnings about the starting folder and files outside the declared boundaries.
@@ -117,7 +119,7 @@ pub struct ProjectFile {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub group: BTreeMap<String, Sourced<GroupDef>>,
-    /// The checks fastgate can run, by name.
+    /// The checks fastgate can run, by name. Each stands in the file of the boundary it tests.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub target: BTreeMap<String, Sourced<TargetDef>>,

@@ -128,7 +128,9 @@ pub const NOT_IN_INCLUDE: Code = Code {
     explain: "Each config key belongs to specific files: `general.min-version`, `general.id`, and \
 `general.include` belong only in `fastgate.toml`; `config-dir` and `[share]` belong in `fastgate.toml` \
 or `fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
-all of `[retention]` except `max-pass-bytes`. Targets, rules, steps and groups belong in project files.",
+all of `[retention]` except `max-pass-bytes`. Rules, steps and groups belong in project files, a \
+boundary and its targets in `.fastgate/boundaries/<name>.toml`, and the paths every boundary leaves out in \
+`.fastgate/.fastignore`.",
     next: Some("fastgate help config-files"),
 };
 
@@ -278,10 +280,11 @@ pub const ALL: &[&Code] = &[
     &FORCE_INCLUDE,
     &UNWATCHED_FOLDER,
     &NO_RUNTIME_WATCH,
-    &BOUNDARY_SETTINGS,
-    &SETTINGS_FILE_BAD,
+    &BOUNDARY_FILE,
+    &IGNORE_LINE,
     &READS_UNWATCHED,
     &READS_PARTIAL,
+    &OLD_LAYOUT,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -444,33 +447,45 @@ pub const NO_RUNTIME_WATCH: Code = Code {
     next: Some("fastgate config show"),
 };
 
-pub const BOUNDARY_SETTINGS: Code = Code {
+pub const BOUNDARY_FILE: Code = Code {
     id: "FG2053",
     exit: ExitClass::Usage,
-    title: "a boundary's settings file and fastgate.toml disagree",
-    explain: "A key of `[boundary.<name>]` set to `\"fastgate.file\"` reads its list from the section of \
-the same name in `.fastgate/boundaries/<name>/settings`, and a key set to `\"fastgate.settings\"` reads \
-its value from that file's `[settings]`. fastgate does not start when the two disagree, because a list \
-it quietly ignored could store a wrong pass. The causes: a list or setting given both in the TOML and in \
-the file; a section or setting that no key points at; a pointer with no file, section or line to read; \
-the wrong word for the key, as `\"fastgate.file\"` fits only `paths`, `ignore` and `include`; a pointer \
-outside fastgate.toml and its includes, or in `[boundaries]`; and a folder or file under \
-`.fastgate/boundaries/` that names no declared boundary or is not a `settings` file. Fix: keep each \
-value in one place and make the TOML key point at the file, or remove the stray file.",
-    next: Some("fastgate check"),
+    title: "a boundary's file does not fit",
+    explain: "Each boundary has one TOML file, `.fastgate/boundaries/<name>.toml`, and the file's name is \
+the boundary's name. It holds the boundary's keys, such as `paths`, `uses`, `ignore`, `env` and `wrap`, \
+and one `[target.<name>]` for each target that tests it. fastgate does not start when a boundary is also \
+defined in fastgate.toml; when two files define one target; when a target in the file says `boundary`, \
+which the file's name already says; when the file holds a setting of the whole project, such as \
+`[cache]`; or when the folder holds anything else. Fix: keep each boundary and each target in one file, \
+and set the project's own settings in fastgate.toml.",
+    next: Some("fastgate help config-files"),
 };
 
-pub const SETTINGS_FILE_BAD: Code = Code {
+pub const IGNORE_LINE: Code = Code {
     id: "FG2054",
     exit: ExitClass::Usage,
-    title: "a boundary's settings file cannot be read",
-    explain: "`.fastgate/boundaries/<name>/settings` takes section headers `[paths]`, `[ignore]`, \
-`[include]` and `[settings]`, each at most once; pattern lines in the list sections, as in .gitignore; \
-`key = value` lines in `[settings]`; blank lines and `#` comments. Every path counts from the project \
-root. A line outside a section, an unknown section, a pattern Git would read another way (braces, a \
-backslash escape other than a leading `\\#`, a name starting with `!`), or a plain pattern after a `!` \
-line is refused, with its line. Fix the named line; write every `!` line after the lines it takes back.",
-    next: Some("fastgate check"),
+    title: "a line of .fastgate/.fastignore cannot be read",
+    explain: "`.fastgate/.fastignore` names the paths that every boundary leaves out, one per line, with \
+the rules of a `.gitignore` at the project root: `#` starts a comment, a trailing `/` names a folder, a \
+name without a `/` matches at any depth, and `!` takes back what the lines before it matched. A line \
+that fastgate cannot keep exactly is refused, because a path it quietly counted or left out could store \
+a wrong pass: a name with a backslash in it, a name at the root that starts with `!`, and a line that \
+names nothing. Fix the named line.",
+    next: Some("fastgate help config-files"),
+};
+
+pub const OLD_LAYOUT: Code = Code {
+    id: "FG2057",
+    exit: ExitClass::Usage,
+    title: "the project's config has the layout of fastgate 0.3.2 and older",
+    explain: "From 0.3.3, fastgate.toml holds only the settings of the whole project. Each boundary has a \
+file of its own with the targets that test it, `.fastgate/boundaries/<name>.toml`, and the paths every \
+boundary leaves out are in `.fastgate/.fastignore`. fastgate no longer reads `[boundary.<name>]`, \
+`[target.<name>]` or `ignore` in fastgate.toml and its includes, the files \
+`.fastgate/boundaries/<name>/settings`, or the folder `.fastgate/targets/`. `fastgate config migrate` \
+converts the project in place and keeps the comments; `--dry-run` shows the change first. Commit what it \
+writes.",
+    next: Some("fastgate config migrate --dry-run"),
 };
 
 pub const READS_UNWATCHED: Code = Code {

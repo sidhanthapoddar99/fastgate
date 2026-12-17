@@ -5,7 +5,7 @@
 #![allow(dead_code)]
 
 mod boundaries;
-pub(crate) use boundaries::{bounded, write_project};
+pub(crate) use boundaries::{bounded, project_text, write_project, write_test_project};
 pub(crate) mod build_notes;
 pub(crate) mod cargo;
 pub(crate) mod fixture;
@@ -33,7 +33,10 @@ pub(crate) fn product_version() -> String {
 pub(crate) fn write(root: &Path, name: &str, text: &str) {
     let path = root.join(name);
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("fixture folder");
-    std::fs::write(path, text).expect("fixture file");
+    match path.ends_with("fastgate.toml") {
+        true => write_test_project(path, text).expect("fixture project"),
+        false => std::fs::write(path, text).expect("fixture file"),
+    }
 }
 
 /// Writes the executable file `path`.
@@ -100,7 +103,7 @@ impl Sample {
         let views = Self::tmp_home();
         let sample = Self::private_paths(dir, home, views);
         fixture::configure_home(&sample.home.path().join("fastgate"));
-        std::fs::write(
+        crate::common::write_test_project(
             sample.dir.path().join("fastgate.toml"),
             format!("[project]\nid = \"fixture\"\n{}", bounded(config)),
         )
@@ -164,6 +167,8 @@ impl Sample {
     ) -> Self {
         let sample = Self::private_paths(dir, home, views);
         sample_repo::populate(sample.dir.path());
+        let config = sample.dir.path().join("fastgate.toml");
+        boundaries::written_from(&config, sample_repo::CONFIG);
         sample
     }
 

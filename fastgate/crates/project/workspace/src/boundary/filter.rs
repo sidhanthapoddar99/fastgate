@@ -12,14 +12,13 @@ use globset::{GlobSet, GlobSetBuilder};
 /// The characters that make a glob's name match more than itself.
 const WILD: [char; 5] = ['*', '?', '[', '{', '\\'];
 
-/// A list of globs. An entry that starts with `!` takes back what the entries before it matched;
-/// the check of a list refuses a plain entry after one, so a path matches when a plain entry
-/// matches it and no `!` entry does.
+/// A list of globs. An entry that starts with `!` takes back what the entries before it matched,
+/// and a later plain entry may match it again: the last entry that matches a path decides.
 #[derive(Debug, Clone)]
 struct Patterns {
     set: GlobSet,
-    /// The `!` entries, without their `!`.
-    taken_back: GlobSet,
+    /// With any `!` entry: every entry in order without its `!`, and whether it had one.
+    ordered: Option<(GlobSet, Vec<bool>)>,
     /// Each plain glob up to its first wildcard.
     prefixes: Vec<String>,
     globs: Vec<String>,
@@ -27,30 +26,41 @@ struct Patterns {
 
 impl Patterns {
     fn compile<'a>(globs: impl Iterator<Item = &'a String>) -> Result<Self, String> {
-        let (mut builder, mut back) = (GlobSetBuilder::new(), GlobSetBuilder::new());
-        let (mut prefixes, mut kept) = (Vec::new(), Vec::new());
+        let (mut builder, mut all) = (GlobSetBuilder::new(), GlobSetBuilder::new());
+        let (mut prefixes, mut kept, mut back) = (Vec::new(), Vec::new(), Vec::new());
         for glob in globs {
-            if let Some(taken) = glob.strip_prefix('!') {
-                back.add(project_glob(taken)?);
+            let taken = glob.strip_prefix('!');
+            let compiled = project_glob(taken.unwrap_or(glob))?;
+            all.add(compiled.clone());
+            back.push(taken.is_some());
+            if taken.is_some() {
                 continue;
             }
-            builder.add(project_glob(glob)?);
+            builder.add(compiled);
             let end = glob.find(WILD).unwrap_or(glob.len());
             prefixes.push(glob[..end].to_owned());
             kept.push(glob.clone());
         }
         let set = builder.build().map_err(|why| why.to_string())?;
+        let ordered = match back.contains(&true) {
+            true => Some((all.build().map_err(|why| why.to_string())?, back)),
+            false => None,
+        };
         Ok(Self {
             set,
-            taken_back: back.build().map_err(|why| why.to_string())?,
+            ordered,
             prefixes,
             globs: kept,
         })
     }
 
-    /// Whether a plain entry matches the path and no `!` entry takes it back.
+    /// Whether the last entry that matches the path is a plain one.
     fn matches(&self, path: &str) -> bool {
-        self.set.is_match(path) && (self.taken_back.is_empty() || !self.taken_back.is_match(path))
+        self.set.is_match(path)
+            && self.ordered.as_ref().is_none_or(|(all, back)| {
+                let last = all.matches(path).into_iter().max();
+                last.is_some_and(|at| !back[at])
+            })
     }
 
     /// Whether a glob could match a path below the folder whose names are `folder`. A `*` stays

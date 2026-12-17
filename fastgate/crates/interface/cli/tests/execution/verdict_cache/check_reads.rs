@@ -157,7 +157,7 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("commit these lines in fastgate.toml:\n\n[boundary.front]\ninclude = [\"web/README.md\", \"web/dist/out\"]"),
+        text.contains("commit these lines in .fastgate/boundaries/front.toml:\n\n# at the top of the file, above its first [table]\ninclude = [\"web/README.md\", \"web/dist/out\"]"),
         "{text}"
     );
     assert!(text.contains("another program"), "{text}");
@@ -178,33 +178,22 @@ fn with_docs_included_a_tracked_doc_is_counted_and_not_reported() {
     assert_eq!(named(&doc), expected, "{doc}");
 }
 
-/// A boundary whose `include` its settings file holds gets the line there: the file and its
-/// `[include]` section, one path per line. Committed, it counts the doc.
+/// The line for a boundary goes at the top of its own file, which has no table of its name.
+/// Committed, it counts the doc.
 #[test]
-fn an_include_in_a_settings_file_is_printed_for_that_file() {
+fn an_include_is_printed_for_the_boundarys_own_file() {
     let sample = project("web/README.md");
-    let config = std::fs::read_to_string(sample.dir.path().join("fastgate.toml")).unwrap();
-    let config = config.replace(
-        "[boundary.front]",
-        "[boundary.front]\ninclude = \"fastgate.file\"",
-    );
-    sample.write("fastgate.toml", &config);
-    let settings = ".fastgate/boundaries/front/settings";
-    sample.write(settings, "[include]\nweb/fixtures/\n");
-    commit(sample.dir.path(), "an include in the settings file");
+    let file = ".fastgate/boundaries/front.toml";
     let (doc, exit) = audit(&sample, "ui");
     assert_eq!(exit, 0, "{doc}");
     let lines = doc["reads"]["lines"].as_array().unwrap();
     let [line] = lines.as_slice() else {
         panic!("one line: {doc}");
     };
+    let include = "include = [\"web/README.md\"]";
     assert_eq!(
         (&line["file"], &line["section"], &line["line"]),
-        (
-            &Value::from(settings),
-            &Value::from("include"),
-            &Value::from("web/README.md")
-        ),
+        (&Value::from(file), &Value::Null, &Value::from(include)),
         "{doc}"
     );
     let out = sample
@@ -213,9 +202,12 @@ fn an_include_in_a_settings_file_is_printed_for_that_file() {
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    let wanted = format!("commit these lines in {settings}:\n\n[include]\nweb/README.md\n");
+    let wanted = format!(
+        "commit these lines in {file}:\n\n# at the top of the file, above its first [table]\n{include}\n"
+    );
     assert!(text.contains(&wanted), "{text}");
-    sample.write(settings, "[include]\nweb/fixtures/\nweb/README.md\n");
+    let held = std::fs::read_to_string(sample.dir.path().join(file)).unwrap();
+    sample.write(file, &format!("{include}\n{held}"));
     commit(sample.dir.path(), "the printed line");
     run(&sample, "fresh");
     run(&sample, "reused");
@@ -309,7 +301,7 @@ fn a_tracked_doc_a_test_reads_counts_only_once_its_printed_include_is_committed(
     assert_eq!(line["table"], "boundary.front", "{doc}");
     assert_eq!(line["line"], r#"include = ["web/README.md"]"#, "{doc}");
     let file = sample.dir.path().join("fastgate.toml");
-    let config = std::fs::read_to_string(file).unwrap().replace(
+    let config = crate::common::project_text(file).unwrap().replace(
         "[boundary.front]",
         &format!("[boundary.front]\n{}", line["line"].as_str().unwrap()),
     );

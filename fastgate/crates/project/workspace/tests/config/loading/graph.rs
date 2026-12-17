@@ -5,7 +5,11 @@ use fastgate_workspace::config::{Find, JobId, LoadOptions, Loaded};
 
 fn load(source: &str) -> Result<Loaded, Vec<Diagnostic>> {
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("fastgate.toml"), source).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(
+        root.path().join("fastgate.toml"),
+        source,
+    )
+    .unwrap();
     fastgate_workspace::config::load(&LoadOptions::files_only(Find::Upward(root.path().into())))
 }
 

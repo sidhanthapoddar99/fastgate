@@ -75,7 +75,7 @@ mod tests {
     fn a_configured_twenty_percent_or_zero_remains_explicit() {
         let dir = tempfile::tempdir().unwrap();
         for (value, expected) in [("20%", Amount::Percent(20)), ("0GiB", Amount::Count(0))] {
-            std::fs::write(
+            crate::config::migrate::write_test_project(
                 dir.path().join("fastgate.toml"),
                 format!("[reserve]\nmemory = \"{value}\"\n"),
             )

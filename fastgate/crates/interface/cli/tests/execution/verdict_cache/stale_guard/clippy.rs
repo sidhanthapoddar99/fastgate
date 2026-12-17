@@ -53,7 +53,7 @@ fn host_rustup_home() -> String {
 fn clippy_workspace(mathlib_src: &str, leaf_src: &str) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), CLIPPY_CONFIG).unwrap();
+    crate::common::write_test_project(root.join("fastgate.toml"), CLIPPY_CONFIG).unwrap();
     fs::write(
         root.join("rust-toolchain.toml"),
         "[toolchain]\nchannel = \"1.100.1\"\n",

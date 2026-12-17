@@ -21,8 +21,8 @@ fn stop_notes(doc: &Value) -> String {
 
 fn allow(sample: &Sample, memory: &str) {
     let path = sample.dir.path().join("fastgate.toml");
-    let config = fs::read_to_string(&path).unwrap();
-    fs::write(path, config.replace("384MiB", memory)).unwrap();
+    let config = crate::common::project_text(&path).unwrap();
+    crate::common::write_test_project(path, config.replace("384MiB", memory)).unwrap();
 }
 
 #[test]

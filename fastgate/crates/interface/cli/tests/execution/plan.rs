@@ -250,7 +250,9 @@ fn the_follow_up_for_a_project_below_the_git_root_climbs_out_for_an_outside_path
     let s = project();
     let dir = s.dir.path();
     fs::create_dir_all(dir.join("sub")).expect("a folder");
-    fs::rename(dir.join("fastgate.toml"), dir.join("sub/fastgate.toml")).expect("a move");
+    for part in ["fastgate.toml", ".fastgate"] {
+        fs::rename(dir.join(part), dir.join("sub").join(part)).expect("a move");
+    }
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", "nest"]);
     git(dir, &["branch", "-f", "main"]);
@@ -294,16 +296,16 @@ fn a_plan_names_the_targets_that_run_only_by_name() {
     };
     let parts = "[target.all]\nrunner = 'parts'\nparts = ['piece']\n";
     let main = target("unit", "") + &target("piece", "selection = 'opt-in'\n") + parts;
-    sample.write("fastgate.toml", &crate::common::bounded(main));
     let suites: String = (0..10)
         .map(|n| {
             target(
                 &format!("suite-{n}"),
-                &format!("description = 'Suite {n}'\n"),
+                &format!("selection = 'opt-in'\ndescription = 'Suite {n}'\n"),
             )
         })
         .collect();
-    sample.write(".fastgate/targets/suites.toml", &suites);
+    let whole = crate::common::bounded(main + &suites);
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), whole).unwrap();
     let (doc, out) = sample.json(&["plan"]);
     assert_eq!(code(&out), 0, "{doc:#}");
     common::conforms(&sample, &["plan"], &doc);

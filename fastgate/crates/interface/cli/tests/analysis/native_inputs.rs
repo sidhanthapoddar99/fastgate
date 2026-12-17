@@ -127,7 +127,7 @@ fn owned_shared_files_in_reads_and_follows_reach_a_named_opt_in_unit() {
         let sample = fixture(&format!("selection = \"opt-in\"\n{reads}"));
         let root = sample.dir.path();
         let config = root.join("fastgate.toml");
-        let mut text = fs::read_to_string(&config).unwrap();
+        let mut text = crate::common::project_text(&config).unwrap();
         text.push_str(&format!(
             r#"
 [boundary.lane-shared-tests]
@@ -164,7 +164,7 @@ fn configure_root_variants(root: &Path) {
     use std::fmt::Write;
 
     let path = root.join("fastgate.toml");
-    let original = fs::read_to_string(&path).unwrap();
+    let original = crate::common::project_text(&path).unwrap();
     let (base, units) = original.split_once("[target.app-types]").unwrap();
     let (app, _) = units.split_once("[target.peer-types]").unwrap();
     let mut config = base.to_owned();

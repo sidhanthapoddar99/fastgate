@@ -314,6 +314,7 @@ fn init_sample() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     std::fs::remove_file(root.join("fastgate.toml")).expect("fixture has no gate config yet");
+    std::fs::remove_dir_all(root.join(".fastgate")).expect("nor a boundary");
     std::fs::write(root.join("pyproject.toml"), "[tool.pytest]\n").expect("manifest");
     std::fs::write(root.join("test_a.py"), "\n").expect("test file");
     sample
@@ -323,7 +324,7 @@ fn native_check_sample() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     let file = root.join("fastgate.toml");
-    let config = std::fs::read_to_string(&file).expect("sample config");
+    let config = crate::common::project_text(&file).expect("sample config");
     crate::common::write_project(
         &file,
         config

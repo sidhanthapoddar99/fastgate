@@ -28,7 +28,11 @@ impl Checkout {
     pub(crate) fn write(&self, path: &str, text: &str) {
         let path = self.dir.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+        match path.ends_with("fastgate.toml") {
+            true => fastgate_workspace::config::migrate::write_test_project(path, text),
+            false => fs::write(path, text),
+        }
+        .unwrap();
     }
 
     pub(crate) fn remove(&self, path: &str) {

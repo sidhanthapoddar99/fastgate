@@ -221,7 +221,7 @@ mod tests {
     fn configured(settings: &str) -> (tempfile::TempDir, Loaded, Queue) {
         let fixture = tempfile::tempdir().unwrap();
         let config = fixture.path().join("fastgate.toml");
-        std::fs::write(&config, settings).unwrap();
+        fastgate_workspace::config::migrate::write_test_project(&config, settings).unwrap();
         let loaded =
             fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(config))).unwrap();
         let store = Store::at(&fixture.path().join("queue")).unwrap();

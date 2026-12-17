@@ -7,7 +7,7 @@ use crate::select::{Changes, Outcome, select};
 fn project(text: &str) -> Result<Loaded, Vec<fastgate_diag::Diagnostic>> {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("fastgate.toml");
-    std::fs::write(&file, text).unwrap();
+    crate::config::migrate::write_test_project(&file, text).unwrap();
     load(&LoadOptions::files_only(Find::File(file)))
 }
 
@@ -187,7 +187,9 @@ fn an_unknown_docs_value_and_paths_in_the_global_block_are_refused() {
     let key = refused[0].location.as_ref().and_then(|l| l.key.as_deref());
     assert_eq!(key, Some("boundaries.paths"));
     assert!(
-        refused[0].cause.contains("[boundary.<name>]"),
+        refused[0]
+            .cause
+            .contains("`.fastgate/boundaries/<name>.toml`"),
         "{refused:?}"
     );
 }

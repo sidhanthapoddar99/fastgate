@@ -33,10 +33,14 @@ fastgate looks for a newer release by itself at most once a day, only beside a r
 
 0.3 changes the config, so a project set up under 0.2 needs these steps once:
 
-1. A 0.2 config has no boundaries, so 0.3 stops with FG2047 and names what to add. Declare `[boundary.<name>]` with `paths`, and name one in each test target. `fastgate help config-files` shows the shape, and `02_config.md` § Boundaries, filters and warnings has the rules.
+1. A 0.2 config has no boundaries, so 0.3 stops with FG2047 and names what to add. Give each boundary a file, `.fastgate/boundaries/<name>.toml`, with its `paths` and the targets that test it. `fastgate help config-files` shows the shape, and `02_config.md` § Boundaries, filters and warnings has the rules.
 2. A reads table (`.fastgate/reads.toml`) adds inputs and never narrows a pass inside its boundary. Where 0.2 kept a pass across an edit to a file no test imports, 0.3 runs the tests again. Split the boundary to keep such edits apart.
 3. Run each target twice, with no edit between, and read the warnings. A pass in 0.3 rests on two looks at the files a target counts, so a run that writes a counted file stores no pass. FG6038, FG6042 and FG2048 each print the exact line that settles it: `rewrites`, `[cache] exclude`, `include` or `reads`. Commit the line only after you checked what it claims, as `04_reuse.md` § What counts as a change says, because each line makes fastgate count less or trust a write.
 4. The second run reuses the pass when every line is in place. A project whose tests clash with each other may need a third run, because fastgate learns clashing suites as they collide.
+
+## After an update to 0.3.3
+
+0.3.3 changes where a project's config lives and reads nothing of the older layout: it stops with FG2057 and exit 2. Run `fastgate config migrate` once in the project, then `fastgate check`, and commit the files. `02_config.md` § A project with the older layout says what it does. An older fastgate cannot read the new files, so update every machine and CI job that tests the project first.
 
 ## Build it from a checkout
 

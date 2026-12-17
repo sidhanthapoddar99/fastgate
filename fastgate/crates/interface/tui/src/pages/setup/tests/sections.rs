@@ -114,12 +114,12 @@ fn a_pick_off_the_recommended_one_shows_that_one_dim_in_the_same_column() {
     );
 }
 
-/// The story's settings with a target file of the project, a person's own file, a value set
-/// in the target file and a language's setting.
+/// The story's settings with a boundary's file of the project, a person's own file, a value set
+/// in the boundary's file and a language's setting.
 fn with_files() -> Catalogue {
     let mut catalogue = settings_story();
     let root = catalogue.root.clone().unwrap_or_default();
-    let web = format!("{root}/.fastgate/targets/web.toml");
+    let web = format!("{root}/.fastgate/boundaries/web.toml");
     let threads = catalogue
         .entries
         .iter_mut()
@@ -147,19 +147,22 @@ fn with_files() -> Catalogue {
 fn the_project_s_other_files_are_rows_and_a_value_set_there_names_its_file() {
     let page = |keys: &str| on_with(with_files(), story(), keys, "", (200, 90)).screen(200, 90);
     let (project, local) = (page(PROJECT), page(LOCAL));
-    let file = line(&project, "target file");
+    let files = |page: &str, file: &str| {
+        let at = rows_of(page, &["╭ Files"])[0];
+        page.lines().skip(at).any(|row| row.contains(file))
+    };
     assert!(
-        file.contains(".fastgate/targets/web.toml") && file.contains("2 settings"),
+        files(&project, ".fastgate/boundaries/web.toml"),
         "{project}"
     );
     // A person's own page lists only their own files.
-    assert!(!local.contains("target file"), "{local}");
+    assert!(!files(&local, "boundaries/web.toml"), "{local}");
     assert!(
         line(&local, ".fastgate/local/mine.toml").contains("1 setting"),
         "{local}"
     );
     assert!(
-        line(&project, "threads ").contains(".fastgate/targets/web.toml"),
+        line(&project, "threads ").contains(".fastgate/boundaries/web.toml"),
         "{project}"
     );
     // The project's own shape comes first, and its files last.

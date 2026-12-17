@@ -81,7 +81,7 @@ func TestOutside(t *testing.T) {
         fs::rename(dir.join(part), dir.join("module").join(part)).expect("move");
     }
     write(dir, "go.work", "go 1.24\n\nuse ./module\n");
-    let config = fs::read_to_string(dir.join("fastgate.toml")).expect("config");
+    let config = crate::common::project_text(dir.join("fastgate.toml")).expect("config");
     let config = config.replace("threads = 2", "threads = 2\npackages = ['./module/...']");
     crate::common::write_project(dir.join("fastgate.toml"), config).expect("config");
     write(dir, "shared/data.txt", "good");

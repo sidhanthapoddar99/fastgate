@@ -182,19 +182,19 @@ fn boundary_veto_requires_the_exact_declaration_in_head() {
     let sample = project("web/README.md");
     run(&sample, "fresh");
     let config = sample.dir.path().join("fastgate.toml");
-    let original = std::fs::read_to_string(&config).unwrap();
+    let original = crate::common::project_text(&config).unwrap();
     let with_input = original.replace(
         "[boundary.front]",
         "[boundary.front]\ninclude = ['web/README.md']",
     );
     sample.write("fastgate.toml", &with_input);
     // Even a staged draft cannot authorize a scoped pass.
-    crate::common::git(sample.dir.path(), &["add", "fastgate.toml"]);
+    crate::common::git(sample.dir.path(), &["add", "fastgate.toml", ".fastgate"]);
     for _ in 0..2 {
         let result = run(&sample, "fresh");
         let reason = result["targets"][0]["cache"]["why"].as_str().unwrap();
         assert!(
-            reason.contains("commit") && reason.contains("fastgate.toml"),
+            reason.contains("commit") && reason.contains("boundaries/front.toml"),
             "{result}"
         );
     }
@@ -451,19 +451,20 @@ fn committed_converted_declarations_reuse_until_the_loaded_bytes_change() {
                 ],
             );
         }
-        sample.write(".gitattributes", &format!("fastgate.toml {filter}\n"));
-        let path = root.join("fastgate.toml");
+        let file = ".fastgate/boundaries/front.toml";
+        sample.write(".gitattributes", &format!("{file} {filter}\n"));
+        let path = root.join(file);
         let content = std::fs::read_to_string(&path).unwrap();
-        sample.write("fastgate.toml", &format!("# checked\n{content}"));
+        sample.write(file, &format!("# checked\n{content}"));
         commit(root, "convert on checkout");
         std::fs::remove_file(&path).unwrap();
-        git(root, &["checkout", "HEAD", "--", "fastgate.toml"]);
+        git(root, &["checkout", "HEAD", "--", file]);
         let checked = std::fs::read_to_string(&path).unwrap();
         assert!(checked.contains("\r\n") || checked.contains("# local"));
         run(&sample, "fresh");
         run(&sample, "reused");
-        sample.write("fastgate.toml", &format!("{checked}# changed\n"));
-        git(root, &["add", "fastgate.toml"]);
+        sample.write(file, &format!("{checked}# changed\n"));
+        git(root, &["add", "fastgate.toml", ".fastgate"]);
         for _ in 0..2 {
             let report = run(&sample, "fresh");
             assert!(

@@ -42,8 +42,8 @@ fn a_gate_looks_first_too() {
 fn a_gate_its_passes_answer_whole_sizes_no_request() {
     let project = workspace();
     let config = project.dir.path().join("fastgate.toml");
-    let text = fs::read_to_string(&config).unwrap();
-    fs::write(&config, text + "[share]\ncpu = '99999'\n").unwrap();
+    let text = crate::common::project_text(&config).unwrap();
+    crate::common::write_test_project(&config, text + "[share]\ncpu = '99999'\n").unwrap();
     commit(project.dir.path(), "a share above the machine");
     let env = [("FG_TEST_COLD_MEMORY_MIB", "2048")];
     run_all(&project, &env);

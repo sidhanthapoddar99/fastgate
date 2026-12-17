@@ -20,7 +20,10 @@ fn a_dependency_through_a_package_without_tests_is_followed() {
         ),
     ]);
     let c = targets(&found);
-    assert!(found.config().contains("uses = [\"scope-js-c\"]"), "{c}");
+    assert!(
+        super::whole(&found).contains("uses = [\"scope-js-c\"]"),
+        "{c}"
+    );
 }
 
 #[test]
@@ -118,7 +121,7 @@ fn a_single_target_has_its_own_boundary() {
         ("tool/go.mod", "module tool\n"),
         ("tool/a_test.go", GO_TEST),
     ]);
-    assert!(found.config().contains("paths = [\"tool/**\"]"));
+    assert!(super::whole(&found).contains("paths = [\"tool/**\"]"));
     assert_eq!(
         targets(&found),
         "[target.go-tool]\nrunner = \"go\"\ncwd = \"tool\""

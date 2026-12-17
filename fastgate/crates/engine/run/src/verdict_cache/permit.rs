@@ -61,7 +61,11 @@ mod tests {
         let text = format!(
             "[boundary.suite]\npaths = ['**']\n[target.t]\nboundary = 'suite'\n{body}{rest}"
         );
-        std::fs::write(dir.path().join("fastgate.toml"), text).unwrap();
+        fastgate_workspace::config::migrate::write_test_project(
+            dir.path().join("fastgate.toml"),
+            text,
+        )
+        .unwrap();
         load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap()
     }
 

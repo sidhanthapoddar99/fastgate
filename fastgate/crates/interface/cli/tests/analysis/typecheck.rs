@@ -110,9 +110,12 @@ ignore = true
         ("shared/shapes.py", "value = 1\n"),
         (".git/info/exclude", ".fastgate-settings/\n*.calls\n"),
     ] {
-        fs::write(root.join(file), content).unwrap();
+        crate::common::write(root, file, content);
     }
-    git(root, &["add", "fastgate.toml", "app", "web", "shared"]);
+    git(
+        root,
+        &["add", "fastgate.toml", ".fastgate", "app", "web", "shared"],
+    );
     git(root, &["commit", "-qm", "configure native typechecks"]);
     sample
 }
@@ -152,7 +155,7 @@ if any(statuses) or not held[0]:
     raise SystemExit(1)
 "#).unwrap();
     let config = root.join("fastgate.toml");
-    let mut text = fs::read_to_string(&config).unwrap();
+    let mut text = crate::common::project_text(&config).unwrap();
     let bin = serde_json::to_string(env!("CARGO_BIN_EXE_fastgate")).unwrap();
     let receipts = serde_json::to_string(sample.home.path()).unwrap();
     // The resident allocation can make a child wait for memory. Leave room in
@@ -298,7 +301,7 @@ fn changing_the_literal_extends_file_selects_the_project() {
     let config = root.join("fastgate.toml");
     crate::common::write_project(
         &config,
-        fs::read_to_string(&config)
+        crate::common::project_text(&config)
             .unwrap()
             .replace(r#""web/*.json"]"#, r#""web/*.json", "web/tsconfig.base"]"#),
     )
@@ -323,7 +326,7 @@ fn a_whole_unit_cannot_be_covered_by_a_different_native_check() {
     let sample = fixture();
     let root = sample.dir.path();
     let project = root.join("fastgate.toml");
-    let config = fs::read_to_string(&project).unwrap();
+    let config = crate::common::project_text(&project).unwrap();
     let different = PYTHON.replace(r#"paths = ["pkg"]"#, r#"paths = ["pkg/a.py"]"#);
     let configure = |cover: &str| {
         crate::common::write_project(
@@ -350,7 +353,7 @@ fn a_whole_unit_cannot_be_covered_by_a_different_native_check() {
     assert_eq!(doc["units"][1]["findings"][0]["file"], "app/pkg/b.py");
 
     configure(PYTHON);
-    git(root, &["add", "fastgate.toml"]);
+    git(root, &["add", "fastgate.toml", ".fastgate"]);
     git(root, &["commit", "-qm", "make the cover equivalent"]);
     let (doc, out) = sample.json(&["typecheck"]);
     assert_eq!(code(&out), 1, "{doc}");
@@ -405,7 +408,7 @@ fn an_ignored_source_in_the_given_mypy_directory_can_fail_the_check() {
 fn typecheck_uses_its_whole_unit_memory_estimate_up_to_the_project_cap() {
     let sample = fixture();
     let file = sample.dir.path().join("fastgate.toml");
-    let config = fs::read_to_string(&file).unwrap();
+    let config = crate::common::project_text(&file).unwrap();
     crate::common::write_project(file, format!("{config}\n[share]\nmemory = \"2GiB\"\n")).unwrap();
     let out = sample
         .command()
@@ -599,7 +602,7 @@ fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
         fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
     }
     let config = root.join("fastgate.toml");
-    let text = fs::read_to_string(&config).unwrap().replace(
+    let text = crate::common::project_text(&config).unwrap().replace(
         "launcher = [\"sh\"]\nexecutable = \"./mypy\"",
         &format!("executable = {:?}", tool.to_str().unwrap()),
     );
@@ -802,7 +805,7 @@ fn pth_fixture(root: &Path, interpreter: &str, pth: &str, driver: &str) {
         fs::set_permissions(entry, fs::Permissions::from_mode(0o755)).unwrap();
     }
     let config = root.join("fastgate.toml");
-    let text = fs::read_to_string(&config).unwrap().replace(
+    let text = crate::common::project_text(&config).unwrap().replace(
         "launcher = [\"sh\"]\nexecutable = \"./mypy\"",
         "executable = \"./.venv/bin/mypy\"",
     );

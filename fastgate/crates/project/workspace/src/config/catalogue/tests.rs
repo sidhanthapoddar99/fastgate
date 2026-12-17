@@ -1,6 +1,6 @@
 //! Tests of the catalogue and its writer, on projects written to a temporary folder.
 
-mod pointed;
+mod own_files;
 mod sources;
 
 use super::*;
@@ -22,6 +22,14 @@ boundary = 'core'
 runner = 'pytest'
 ";
 
+/// What `PROJECT` leaves in `fastgate.toml`; the rest is in the boundary's file.
+const GENERAL: &str = "\
+# the tests
+[test]
+fail-fast = false
+budget = '2m'
+";
+
 /// A project folder and a home beside it, each with its files.
 struct Place {
     _dir: TempDir,
@@ -35,12 +43,22 @@ impl Place {
         let (root, home) = (dir.path().join("project"), dir.path().join("home"));
         std::fs::create_dir_all(&root).expect("project");
         std::fs::create_dir_all(&home).expect("home");
-        std::fs::write(root.join(PROJECT_FILE), project).expect("project file");
+        crate::config::migrate::write_test_project(root.join(PROJECT_FILE), project)
+            .expect("project file");
         Self {
             _dir: dir,
             root,
             home,
         }
+    }
+
+    /// The same project with `more.toml` as an include.
+    fn including_more() -> Self {
+        let place = Self::new(PROJECT);
+        let project = format!("[general]\ninclude = ['more.toml']\n{GENERAL}");
+        std::fs::write(place.root.join(PROJECT_FILE), project).expect("project");
+        place.write("more.toml", "[test]\nthreads = 3\n");
+        place
     }
 
     fn write(&self, name: &str, text: &str) -> &Self {
@@ -169,14 +187,12 @@ fn the_value_in_force_comes_first_then_each_one_below_it() {
         ]
     );
     assert_eq!(set[2].value, "\"2m\"");
-    assert!(set[2].file.ends_with("fastgate.toml:7"), "{}", set[2].file);
+    assert!(set[2].file.ends_with("fastgate.toml:4"), "{}", set[2].file);
 }
 
 #[test]
 fn a_value_in_an_included_file_comes_from_another_file() {
-    let project = format!("[general]\ninclude = ['more.toml']\n{PROJECT}");
-    let place = Place::new(&project);
-    place.write("more.toml", "[test]\nthreads = 3\n");
+    let place = Place::including_more();
     let read = place.read();
     let threads = &entry(&read, "test.threads").set[0];
     assert_eq!(
@@ -201,17 +217,16 @@ fn outside_a_project_only_the_machine_settings_are_listed() {
 #[test]
 fn a_key_under_a_name_goes_under_its_table_and_a_new_file_holds_only_it() {
     let place = Place::new(PROJECT);
-    let saved = place.save(Layer::Project, "target.py.timeout", text("5m"));
+    let saved = place.save(
+        Layer::Project,
+        "rust.test.threads",
+        Change::Set(Value::Number(2)),
+    );
     let saved = saved.expect("saved");
     assert!(saved.changed);
-    assert_eq!(saved.in_force.map(|h| h.value), Some("\"5m\"".into()));
-    assert!(
-        place
-            .text(Layer::Project)
-            .contains("runner = 'pytest'\ntimeout = \"5m\"\n"),
-        "{}",
-        place.text(Layer::Project)
-    );
+    assert_eq!(saved.in_force.map(|h| h.value), Some("2".into()));
+    let project = place.text(Layer::Project);
+    assert!(project.ends_with("[rust.test]\nthreads = 2\n"), "{project}");
     let local = place.save(Layer::Local, "target.py.timeout", text("7m"));
     assert_eq!(
         local.expect("saved").in_force.map(|h| h.origin),
@@ -225,13 +240,14 @@ fn a_list_and_a_word_are_written_as_the_schema_takes_them() {
     let place = Place::new(PROJECT);
     let list = Change::Set(Value::List(vec!["docs/**".into()]));
     place
-        .save(Layer::Project, "boundary.core.ignore", list)
+        .save(Layer::Local, "boundary.core.ignore", list)
         .expect("list");
     place
         .save(Layer::Project, "cache.reuse", text("whole"))
         .expect("word");
     let project = place.text(Layer::Project);
-    assert!(project.contains("ignore = [\"docs/**\"]"), "{project}");
+    let local = place.text(Layer::Local);
+    assert!(local.contains("ignore = [\"docs/**\"]"), "{local}");
     assert!(project.contains("reuse = \"whole\""), "{project}");
     place
         .save(Layer::Project, "cache.reuse", text("false"))
@@ -268,14 +284,14 @@ fn a_key_the_file_may_not_hold_is_refused_and_nothing_is_written() {
     assert!(local.is_err());
     let rule = place.save(Layer::Project, "rule", Change::Remove);
     assert!(rule.expect_err("a list of tables").contains("in the file"));
-    assert_eq!(place.text(Layer::Project), PROJECT);
+    assert_eq!(place.text(Layer::Project), GENERAL);
     assert_eq!(place.text(Layer::Local), "");
 }
 
 #[test]
 fn a_change_fastgate_would_not_start_with_is_refused_in_the_loaders_words() {
     let place = Place::new(PROJECT);
-    let saved = place.save(Layer::Project, "target.py.boundary", text("nowhere"));
+    let saved = place.save(Layer::Local, "target.py.boundary", text("nowhere"));
     let why = saved.expect_err("no such boundary");
     assert!(
         why.contains("would not start") && why.contains("FG2047"),
@@ -283,7 +299,7 @@ fn a_change_fastgate_would_not_start_with_is_refused_in_the_loaders_words() {
     );
     let number = place.save(Layer::Project, "test.threads", text("many"));
     assert!(number.is_err());
-    assert_eq!(place.text(Layer::Project), PROJECT);
+    assert_eq!(place.text(Layer::Project), GENERAL);
 }
 
 #[test]
@@ -295,7 +311,7 @@ fn a_save_of_what_the_file_says_writes_nothing_and_comments_stay() {
         Change::Set(Value::Flag(false)),
     );
     assert!(!same.expect("saved").changed);
-    assert_eq!(place.text(Layer::Project), PROJECT);
+    assert_eq!(place.text(Layer::Project), GENERAL);
     place
         .save(
             Layer::Project,
@@ -312,9 +328,7 @@ fn a_save_of_what_the_file_says_writes_nothing_and_comments_stay() {
 
 #[test]
 fn a_key_another_file_of_the_project_sets_is_changed_there() {
-    let project = format!("[general]\ninclude = ['more.toml']\n{PROJECT}");
-    let place = Place::new(&project);
-    place.write("more.toml", "[test]\nthreads = 3\n");
+    let place = Place::including_more();
     let saved = place.save(
         Layer::Project,
         "test.threads",

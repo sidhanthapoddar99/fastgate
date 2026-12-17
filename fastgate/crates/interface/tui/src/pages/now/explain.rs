@@ -111,7 +111,7 @@ fn spare(r: &Running) -> Option<String> {
     (r.charged && little && !r.target.contains(' ')).then(|| {
         format!(
             "It holds {} threads and uses {}. If that is usual, a smaller threads in \
-             [target.{}] of fastgate.toml lets other runs start sooner.",
+             [target.{}] of its boundary's file lets other runs start sooner.",
             r.threads,
             fmt::threads(used),
             r.target

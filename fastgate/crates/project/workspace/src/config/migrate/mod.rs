@@ -1,10 +1,14 @@
-//! `fastgate config migrate`: rewrites config files in place from old key names to new tables,
-//! preserving comments, line endings, BOM, and untouched lines, verifying three invariants before
-//! any write, refusing read-only, hard-linked, or changed-on-disk files, and writing atomically.
+//! `fastgate config migrate`: brings a project's config to today's form in two steps. Old key names
+//! become the new tables in place, preserving comments, line endings, BOM, and untouched lines.
+//! Then boundaries, targets and the ignore list move from the old layout into files of their own.
+//! Both prove their result before any write, refuse read-only, hard-linked, or changed-on-disk
+//! files, and write atomically.
 
 mod cursor;
 mod diff;
 mod emit;
+mod layout;
+mod project;
 mod rewrite;
 mod rules;
 mod scan;
@@ -12,9 +16,12 @@ mod verify;
 
 use crate::config::de::{Sink, read};
 use crate::config::keys::global::GLOBAL_FILE;
+use crate::config::load::folder::{self, Part};
 use crate::config::load::include::Patterns;
 use crate::config::load::migrate::{RENAMES, normalize_standalone, parts};
 use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, config_text, find};
+#[cfg(any(test, feature = "test-project"))]
+use crate::config::load::{FASTIGNORE, boundary_file};
 use crate::config::tree::{json_doc, toml_doc};
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_base::fs::file as fs_file;
@@ -33,9 +40,12 @@ pub const GLOBAL_COEXISTENCE_NOTE: &str = "an older fastgate on this machine wil
 pub struct MigrateOptions {
     pub dry_run: bool,
     pub check: bool,
+    /// The running version, which an older `min-version` becomes when the layout changes, because
+    /// an older fastgate cannot read the new one.
+    pub version: Option<&'static str>,
 }
 
-/// One file that would change (or was rewritten).
+/// One file that would change, or that was rewritten, made or removed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileChange {
     pub path: PathBuf,
@@ -73,6 +83,9 @@ impl MigrateReport {
 /// Migrates the project file, its includes, the files of its `.fastgate/` folder and
 /// `fastgate.local.toml`, reporting any old keys found in `fastgate.extra.json` without rewriting
 /// that JSON file. `home` is fastgate's own home, which is never a project's folder.
+///
+/// The new files are written first and the old ones removed last, so a migration that stops in
+/// between leaves nothing lost: fastgate refuses the half, and a second run finishes it.
 pub fn migrate_project(
     which: &Find,
     home: Option<&Path>,
@@ -82,7 +95,10 @@ pub fn migrate_project(
     let (root, project_file) = find(which).map_err(|d| vec![*d])?;
     let targets = collect_project_files(&root, &project_file, (home, user_home))?;
     let extra_json_old_keys = inspect_extra_json(&root, &project_file.with_file_name(EXTRA_FILE))?;
-    let (files, warnings) = run_migration(&targets, &root, false, opts, |_| {})?;
+    let renamed = plan_renames(&targets, &root, false)?;
+    let folder = !folder::is_home(&root, home, user_home);
+    let planned = project::with_layout(&root, (&targets, renamed), folder, opts.version)?;
+    let (files, warnings) = apply(planned, opts, |_| {})?;
     Ok(MigrateReport {
         files,
         extra_json_old_keys,
@@ -113,11 +129,76 @@ pub fn migrate_global(dir: &Path, opts: MigrateOptions) -> Result<MigrateReport,
     })
 }
 
+/// Converts a test's project in place, so a test may write its whole config in one file. Old key
+/// names stay as the test wrote them. A project that cannot be converted stays as it is, for the
+/// loader to refuse.
+#[cfg(any(test, feature = "test-project"))]
+pub fn convert_test_project(project_file: &Path) -> Result<(), Vec<Diagnostic>> {
+    let (root, project_file) = find(&Find::File(project_file.to_owned())).map_err(|d| vec![*d])?;
+    let (mut files, _) = project_files(&root, &project_file, (None, None))?;
+    // A test may name a missing include or write a broken one, for the loader to refuse.
+    files.retain(|file| {
+        let text = fs::read_to_string(file);
+        text.is_ok_and(|text| text.parse::<toml_edit::DocumentMut>().is_ok())
+    });
+    let planned = project::with_layout(&root, (&files, Vec::new()), true, None)?;
+    for item in planned {
+        project::folder_for(&item.path)?;
+        match item.new_text {
+            Some(text) => fs::write(&item.path, text).map_err(|e| read_err(&item.path, &e))?,
+            None => project::remove(&item.path)?,
+        }
+    }
+    Ok(())
+}
+
+/// Writes a test project's `fastgate.toml`, whose text may hold the whole config. The boundary
+/// files and the ignore list that an earlier call made go first.
+#[cfg(any(test, feature = "test-project"))]
+pub fn write_test_project(file: impl AsRef<Path>, text: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let (file, text) = (file.as_ref(), text.as_ref());
+    let table = std::str::from_utf8(text)
+        .ok()
+        .and_then(|text| toml::from_str(text).ok());
+    let table: toml::Table = table.unwrap_or_default();
+    let whole = ["boundary", "target", "ignore"]
+        .iter()
+        .any(|key| table.contains_key(*key));
+    if whole {
+        let root = file.parent().unwrap_or(Path::new(""));
+        let _ = fs::remove_dir_all(root.join(boundary_file::FOLDER));
+        let _ = fs::remove_file(root.join(FASTIGNORE));
+    }
+    fs::write(file, text)?;
+    if whole {
+        let _ = convert_test_project(file);
+    }
+    Ok(())
+}
+
 fn collect_project_files(
     root: &Path,
     project_file: &Path,
-    (home, user_home): (Option<&Path>, Option<&Path>),
+    homes: (Option<&Path>, Option<&Path>),
 ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
+    let (files, diags) = project_files(root, project_file, homes)?;
+    let errors: Vec<_> = diags
+        .into_iter()
+        .filter(|d| d.severity == fastgate_diag::Severity::Error)
+        .collect();
+    if errors.is_empty() {
+        Ok(files)
+    } else {
+        Err(errors)
+    }
+}
+
+/// The project's files in the order fastgate merges them, and what the include globs report.
+fn project_files(
+    root: &Path,
+    project_file: &Path,
+    (home, user_home): (Option<&Path>, Option<&Path>),
+) -> Result<(Vec<PathBuf>, Vec<Diagnostic>), Vec<Diagnostic>> {
     let main_target = resolve_editable_path(project_file)?;
     let raw = read_regular_file(&main_target)?;
     let shown = shown_path(root, &main_target);
@@ -131,26 +212,28 @@ fn collect_project_files(
             .at(&["general", "include"])
             .and_then(|n| read(n, "general.include", &Sink::default()))
             .unwrap_or_default(),
-        folder: crate::config::load::folder::globs(root, home, user_home),
+        folder: folder::globs(root, home, user_home),
     };
     let (includes, diags, _) =
         crate::config::load::include::resolve(root, project_file, &globs, user_home);
-    let errors: Vec<_> = diags
-        .into_iter()
-        .filter(|d| d.severity == fastgate_diag::Severity::Error)
-        .collect();
-    if !errors.is_empty() {
-        return Err(errors);
-    }
     let mut raw_paths = vec![main_target];
-    for inc in includes {
+    // The files of today's layout have no old keys, and the ignore list is no TOML.
+    let today =
+        |file: &PathBuf| matches!(Part::of(root, file), Some(Part::Boundary | Part::Ignored));
+    let mut parts: Vec<PathBuf> = includes.into_iter().filter(|file| !today(file)).collect();
+    if !folder::is_home(root, home, user_home) {
+        parts.extend(project::old_targets(root)?);
+    }
+    // fastgate merged the parts in this order.
+    parts.sort();
+    for inc in parts {
         raw_paths.push(resolve_editable_path(&inc)?);
     }
     let local = project_file.with_file_name(LOCAL_FILE);
     if fs::symlink_metadata(&local).is_ok() {
         raw_paths.push(resolve_editable_path(&local)?);
     }
-    dedupe_by_file_id(raw_paths)
+    Ok((dedupe_by_file_id(raw_paths)?, diags))
 }
 
 fn dedupe_by_file_id(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
@@ -168,11 +251,25 @@ fn dedupe_by_file_id(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, Vec<Diagnostic
 /// What changed, and a warning for each file whose write may not survive a power cut.
 type Changes = (Vec<FileChange>, Vec<Diagnostic>);
 
+/// One file's change: a file with no old text is made, and one with no new text is removed.
 struct Planned {
     path: PathBuf,
-    old_text: String,
-    new_text: String,
+    old_text: Option<String>,
+    new_text: Option<String>,
     diff: String,
+}
+
+impl Planned {
+    fn new(path: PathBuf, label: &str, old: Option<String>, new: Option<String>) -> Self {
+        let text = |text: &Option<String>| text.clone().unwrap_or_default();
+        let diff = diff::unified(label, &text(&old), &text(&new));
+        Self {
+            path,
+            old_text: old,
+            new_text: new,
+            diff,
+        }
+    }
 }
 
 fn run_migration(
@@ -182,6 +279,15 @@ fn run_migration(
     opts: MigrateOptions,
     before_write: impl FnOnce(&[PathBuf]),
 ) -> Result<Changes, Vec<Diagnostic>> {
+    apply(plan_renames(paths, root, is_global)?, opts, before_write)
+}
+
+/// Each file whose key names are old, with its new text.
+fn plan_renames(
+    paths: &[PathBuf],
+    root: &Path,
+    is_global: bool,
+) -> Result<Vec<Planned>, Vec<Diagnostic>> {
     let mut planned = Vec::new();
     let mut faults = Vec::new();
     for path in paths {
@@ -191,9 +297,18 @@ fn run_migration(
             Err(d) => faults.extend(d),
         }
     }
-    if !faults.is_empty() {
-        return Err(faults);
+    match faults.is_empty() {
+        true => Ok(planned),
+        false => Err(faults),
     }
+}
+
+/// Writes the plan, or only shows it.
+fn apply(
+    planned: Vec<Planned>,
+    opts: MigrateOptions,
+    before_write: impl FnOnce(&[PathBuf]),
+) -> Result<Changes, Vec<Diagnostic>> {
     if opts.dry_run || opts.check {
         let changes = planned
             .into_iter()
@@ -220,13 +335,12 @@ fn plan_one(path: &Path, root: &Path, is_global: bool) -> Result<Option<Planned>
         return Ok(None);
     }
     verify::verify_migration(&old_text, &new_text, is_global, &shown)?;
-    let diff = diff::unified(&label, &old_text, &new_text);
-    Ok(Some(Planned {
-        path: target,
-        old_text,
-        new_text,
-        diff,
-    }))
+    Ok(Some(Planned::new(
+        target,
+        &label,
+        Some(old_text),
+        Some(new_text),
+    )))
 }
 
 fn write_planned_with(
@@ -234,12 +348,20 @@ fn write_planned_with(
     mut write_file: impl FnMut(&Path, &[u8]) -> Result<Written, Vec<Diagnostic>>,
 ) -> Result<Changes, Vec<Diagnostic>> {
     for item in &planned {
-        check_before_write(&item.path, &item.old_text)?;
+        match &item.old_text {
+            Some(text) => check_before_write(&item.path, text)?,
+            None => project::still_free(&item.path)?,
+        }
     }
     let mut changes: Vec<FileChange> = Vec::with_capacity(planned.len());
     let mut warnings = Vec::new();
     for item in planned {
-        match write_file(&item.path, item.new_text.as_bytes()) {
+        let landed = match &item.new_text {
+            Some(text) => project::folder_for(&item.path)
+                .and_then(|()| write_file(&item.path, text.as_bytes())),
+            None => project::remove(&item.path).map(|()| Written::Durable),
+        };
+        match landed {
             Ok(Written::Durable) => {}
             Ok(Written::DurabilityUnknown(e)) => warnings.push(not_durable(&item.path, &e)),
             Err(mut faults) => {

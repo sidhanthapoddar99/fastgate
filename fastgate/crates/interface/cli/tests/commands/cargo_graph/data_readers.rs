@@ -107,7 +107,7 @@ fn a_named_package_runs_with_those_built_from_it_and_a_named_test_without() {
     assert_eq!(reader["path"], "independent/data/x.txt");
     assert_eq!(reader["owner"], "independent");
     assert_eq!(reader["pattern"]["glob"], "independent/data/**");
-    assert_eq!(reader["pattern"]["line"], 8);
+    assert_eq!(reader["pattern"]["line"], 7);
 
     // Another file of the same package has no entry.
     project.commit();
@@ -184,7 +184,7 @@ fn an_entry_that_names_what_is_not_there_stops_the_run_and_the_check() {
             let fault = diagnostics.iter().find(|it| it["code"] == "FG4015");
             let fault = fault.unwrap_or_else(|| panic!("{found}"));
             assert!(fault["cause"].as_str().unwrap().contains(says), "{fault}");
-            assert_eq!(fault["location"]["line"], 8, "{fault}");
+            assert_eq!(fault["location"]["line"], 7, "{fault}");
         }
     }
 }

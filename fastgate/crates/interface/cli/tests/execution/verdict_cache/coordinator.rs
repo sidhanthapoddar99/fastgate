@@ -34,7 +34,7 @@ fn workspace_with(extra: impl Fn(&str) -> String) -> Sample {
             extra(name)
         ));
     }
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
     write_workspace(
         root,
         &[("alpha", "", ""), ("beta", "", ""), ("gamma", "", "")],

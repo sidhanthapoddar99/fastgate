@@ -34,21 +34,21 @@ git ls-files '*compose*.y*ml' '*Dockerfile*' '.devcontainer/*'
 | Data and fixtures | `fixtures/`, `testdata/`, snapshots, golden files; in tests, paths that leave their own folder: `../`, `CARGO_MANIFEST_DIR`, `include_str!`, `__file__`, `__dirname` | `paths`, `uses`, `reads`, `data-readers` and the reads table |
 | Generated files | `build.rs`, `.proto` and OpenAPI generators, `*.gen.*`, `generated/`: tracked, or written by a build or a test | which boundaries need them and whether they need an explicit `include` |
 | What tests read at run time | variables, the network, the home folder, the clock, the checkout's own path | `env`, `[cache] pass-env`, `path-independent`, `cache-inputs = "never"` |
-| Slow or special suites | `#[ignore]`, pytest markers, Go build tags, CTest labels, separate test projects, browser suites | opt-in targets in `.fastgate/targets/`, `tier`, `budget` |
+| Slow or special suites | `#[ignore]`, pytest markers, Go build tags, CTest labels, separate test projects, browser suites | targets with `selection = "opt-in"`, `tier`, `budget` |
 
 Write down every test, lint and typecheck command that CI runs. Step 4 checks the config against that list.
 
 ## 2. Run `fastgate init`
 
 1. Run `fastgate --version`. If it is missing, read `01_install.md` and ask the user before you install it.
-2. Run `fastgate init` in the repository's top folder. In a project that already has a `fastgate.toml`, run `fastgate init --print` instead and compare, because `init` replaces no file. `02_config.md` § `fastgate init` says what it writes and what it leaves to you.
-3. Read every `# Not covered:` line in the file and in its output. Each one is a decision: add a target, or leave the project out and say why in your reply.
+2. Run `fastgate init` in the repository's top folder. In a project that already has a `fastgate.toml`, run `fastgate init --print` instead and compare, because `init` replaces no file. A project that stops with FG2057 has the older layout: run `fastgate config migrate` first. `02_config.md` § `fastgate init` says what it writes and what it leaves to you.
+3. Read every `# Not covered:` line in `fastgate.toml` and in its output. Each one is a decision: add a target, or leave the project out and say why in your reply.
 4. Look at each `command` target that `init` made from a JS `test` script. When the script runs one test tool after steps that build or generate, put those steps in a `[step.<name>]` and run the tool's own runner, because a `command` target judges the whole script as one case.
 5. When `init` gave a JS workspace root one target, decide whether one target per package serves better, in place of the root's. One per package lets a change run only the packages it reaches.
 
 ## 3. Complete the config
 
-Compare the nearest template in `SKILL.md` § Before you act with the survey. Its top comment names the tree it fits. Assign every test target and check unit to a boundary. Include opt-in suites under `.fastgate/targets/` in this review.
+Compare the nearest template in `SKILL.md` § Before you act with the survey. Its top comment names the tree it fits. Assign every test target and check unit to a boundary. Include the opt-in suites in this review.
 
 Map each source tree, lockfile, shared fixture and toolchain file to its consumers. Check the generated paths against that map. An ordinary unclaimed edit selects nothing. See `02_config.md` § Boundaries, filters and warnings for a complete example.
 
@@ -106,7 +106,7 @@ Let each test set up the data it reads, because a step's containers stay up betw
 
 | When | Write | Read |
 |---|---|---|
-| a slow or by-name suite: browser, soak, integration against real services | an opt-in target in `.fastgate/targets/<name>.toml`. An explicit boundary or `run --all` includes it. Give it `tier = "heavy"` and a `budget` | `02_config.md` § The project's `.fastgate/` folder |
+| a slow or by-name suite: browser, soak, integration against real services | a target with `selection = "opt-in"` in its boundary's file. An explicit boundary or `run --all` includes it. Give it `tier = "heavy"` and a `budget` | `02_config.md` § The project's `.fastgate/` folder |
 | a suite that should run on a change but not in the full run | `selection = "affected"` | `02_config.md` § Targets |
 | a case slower than 30 s that cannot be made faster | `budget` on the target | `02_config.md` § Time limits; `07_flaky-and-slow.md` |
 | a target that can hang outside a case | `timeout` | `02_config.md` § Time limits |
@@ -148,7 +148,7 @@ Report the setup as working only when `fastgate gate --all` exits 0, and name th
 
 `SKILL.md` § When you run this skill says what to decide alone, what to name in your reply and what to ask. A setup adds these.
 
-Choose the workspace split, units for tools the project already pins and which suites to define in `.fastgate/targets/`.
+Choose the workspace split, units for tools the project already pins and which suites to make opt-in.
 
 Name these in your reply too, because each one leaves a check out of the usual run:
 

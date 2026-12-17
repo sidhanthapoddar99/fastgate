@@ -133,7 +133,7 @@ fn a_gate_takes_back_the_answer_of_a_test_whose_files_another_rung_wrote() {
     // gate plan stops the rung before it can revoke its earlier answer.
     fs::write(root.join(".gitignore"), "/app/input.txt\n").unwrap();
     let config = format!("[cache]\ninclude-ignored = ['app/input.txt']\n{CONFIG}");
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
     fs::write(root.join("app/input.txt"), "one").unwrap();
     let tool = fs::read_to_string(root.join("app/ruff")).unwrap();
     let writes = "\n[ -e ../.git/writes ] && date +%N > input.txt\n";

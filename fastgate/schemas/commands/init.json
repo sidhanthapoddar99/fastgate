@@ -40,7 +40,20 @@
             "additionalProperties": false
           }
         },
-        "config": {"description": "The text of the config.", "type": "string"},
+        "config": {"description": "The text of fastgate.toml.", "type": "string"},
+        "boundaries": {
+          "description": "The files of the boundaries with their targets, one each.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {"description": "The file, from the project root.", "type": "string"},
+              "text": {"type": "string"}
+            },
+            "required": ["path", "text"],
+            "additionalProperties": false
+          }
+        },
         "hints": {
           "description": "What `fastgate check` advises about the written file.",
           "type": "array",

@@ -78,8 +78,8 @@ fn neon_ignored_build_ancestor_contains_the_command_working_directory() {
     let mut fixture = owned_tree("", "", "");
     let script = "app/build/suite/test.sh";
     write(&fixture, script, "exit 0");
-    let config = fs::read_to_string(&fixture.project.file).unwrap();
-    fs::write(
+    let config = fixture.config.clone();
+    fastgate_workspace::config::migrate::write_test_project(
         &fixture.project.file,
         config.replacen(
             "cache-inputs = \"declared\"",

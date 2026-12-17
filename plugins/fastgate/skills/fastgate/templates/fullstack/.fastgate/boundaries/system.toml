@@ -1,0 +1,20 @@
+# The browser suite starts both halves, including Redis.
+
+paths = [".fastgate/boundaries/system.toml"]
+uses = ["http", "browser"]
+
+# The browser suite, which starts the backend and the frontend itself through the project's own
+# script. It is slow, so it is opt-in:
+#   fastgate run e2e
+# It names no images, so it runs every time, which suits an end-to-end suite. A plain command is
+# one case, so `budget` limits the whole suite.
+[target.e2e]
+description = "The end-to-end suite in a browser"
+runner = "command"
+command = ["bun", "run", "test:e2e"]
+cwd = "frontend"
+needs = ["redis"]
+tier = "heavy"
+budget = "10m"
+timeout = "30m"
+selection = "opt-in"

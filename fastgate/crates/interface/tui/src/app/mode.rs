@@ -27,7 +27,7 @@ pub(crate) struct SettingPage {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FileBox {
     pub(crate) path: String,
-    /// What the file is, such as `target file`, from the row that opened it.
+    /// What the file is, such as `boundary`, from the row that opened it.
     pub(crate) role: String,
     /// `None` until the program answers.
     pub(crate) read: Option<Result<String, String>>,

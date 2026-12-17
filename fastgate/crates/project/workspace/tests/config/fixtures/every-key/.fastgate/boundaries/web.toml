@@ -1,0 +1,33 @@
+paths = ["apps/web/**"]
+docs = "include"
+rewrites = ["apps/web/fixtures/snapshot.json"]
+
+[target.web-frontend]
+runner = "command"
+command = ["./ctl", "test", "web-frontend"]
+selection = "affected"
+covered-by = ["web-browser"]
+
+[target.web-browser]
+runner = "command"
+command = ["./ctl", "test", "web-browser"]
+selection = "opt-in"
+
+[target.web-files]
+runner = "command"
+per-file = { files = ["apps/web/**/*.test.ts"], command = ["bun", "test", "{file}"] }
+selection = "opt-in"
+
+[target.web-types]
+git-ignore = true
+include-ignored = ["fixtures/**"]
+rung = "typecheck"
+runner = "tsc"
+root = "apps/web"
+paths = []
+launcher = ["bun", "run"]
+executable = "./node_modules/.bin/tsc"
+version = "7.0.2"
+project-file = "tsconfig.json"
+args = []
+follows = ["web-frontend"]

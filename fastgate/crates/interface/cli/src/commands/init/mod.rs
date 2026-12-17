@@ -10,7 +10,7 @@ use crate::selection;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, PROJECT_FOLDER};
+use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, PROJECT_FOLDER, folder_is_home};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::init::project_folder::{self, NewFile};
 use fastgate_workspace::init::{self, Found};
@@ -29,11 +29,11 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate init",
-                does: "Write fastgate.toml and the .fastgate/ folder in the current folder, the project's root, and check them",
+                does: "Write fastgate.toml and one .fastgate/boundaries/<name>.toml per boundary in the current folder, the project's root, and check them",
             },
             Example {
                 run: "fastgate init --print",
-                does: "Print the config, name the other files, and write nothing",
+                does: "Print every file it would write, and write nothing",
             },
         ],
         failing: &[Example {
@@ -57,22 +57,23 @@ pub(crate) const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("init")
-        .about("Write the project's first fastgate.toml from its manifests")
+        .about("Write the project's first config from its manifests")
         .long_about(
-            "Write the smallest fastgate.toml that runs the project's tests. Run it at the \
-             project's root. It reads the files git lists and their manifests, for Rust, Go, \
-             pytest, Vitest, Jest, Bun, CMake and .NET, and starts none of their tools. What the \
-             manifests do not prove is left out and named. It also makes the project's .fastgate/ \
-             folder: targets/ for target files that Git keeps, and a .gitignore for local/, which \
+            "Write the smallest config that runs the project's tests. Run it at the project's root. \
+             It reads the files git lists and their manifests, for Rust, Go, pytest, Vitest, Jest, \
+             Bun, CMake and .NET, and starts none of their tools. What the manifests do not prove \
+             is left out and named. fastgate.toml holds the settings of the whole project. Each \
+             boundary gets a file of its own with the targets that test it, \
+             .fastgate/boundaries/<name>.toml. A .gitignore in .fastgate/ leaves out local/, which \
              holds one person's own. An existing file is never replaced, so in a project that has \
-             a fastgate.toml it adds what the folder lacks and nothing else. To change an answer, \
-             edit the file.",
+             a config it adds that .gitignore when it is missing and nothing else. To change an \
+             answer, edit the file.",
         )
         .arg(
             Arg::new("print")
                 .long("print")
                 .action(ArgAction::SetTrue)
-                .help("Print the config to the terminal, name the other files, and write nothing"),
+                .help("Print every file it would write, and write nothing"),
         )
 }
 
@@ -86,10 +87,11 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
     let path = root.join(PROJECT_FILE);
     let print = matches.get_flag("print");
     let kept = present(&path)?;
-    let folder = missing_folder(&root)?;
+    let folder = project_folder::missing(&root)?;
     if kept && !print {
         return add_folder(&root, &path, &folder);
     }
+    room(&root)?;
     let mut files = Repo::open(&root)?.files()?;
     let found = init::scan(&root, &files);
     let outcome = described(&found);
@@ -102,10 +104,11 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
         return Ok(outcome.field("path", Value::Null).diagnostic(nothing));
     }
     let text = found.config();
+    let mut folder = folder;
+    folder.extend(found.boundary_files());
     if print {
-        let text = format!("{text}{}", also(kept, &folder));
         return Ok(with_folder(outcome, kept, &folder)
-            .text(text)
+            .text(printed(kept, &text, &folder))
             .field("path", Value::Null));
     }
     let Some(shown) = path.to_str() else {
@@ -113,12 +116,15 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
         let refused = Diagnostic::error(&codes::config::UNREADABLE, why);
         return Err(refused.at(Location::file(&path)).into());
     };
+    if let Some(file) = project_folder::first_boundary(&root)? {
+        return Err(exists(&root.join(file)));
+    }
     // The config comes last, so of two runs at the same time only the one that writes it passes.
     let mut unflushed = project_folder::make(&root, &folder)?;
     unflushed.extend(project_folder::unflushed(publish(&path, &text)?, &path));
     // The files count as listed from here on, as they will once they are added.
     files.push(PROJECT_FILE.to_owned());
-    files.extend(folder.iter().map(|file| file.path.to_owned()));
+    files.extend(folder.iter().map(|file| file.path.clone()));
     files.sort_unstable();
     files.dedup();
     let loaded =
@@ -126,28 +132,28 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
             .map_err(Failure)?;
     let tree = selection::tree_with_tracked(&loaded, &loaded.compiled, &files);
     let (diagnostics, hints) = check::findings(&loaded, unflushed, tree, &files);
-    let add = match folder.is_empty() {
-        true => format!("git add {PROJECT_FILE}"),
-        false => format!("git add {PROJECT_FILE} {PROJECT_FOLDER}"),
-    };
     Ok(with_folder(outcome, kept, &folder)
         .text(summary(&found, (shown, &folder), &diagnostics, &hints))
         .field("path", shown)
         .field("hints", hints)
         .diagnostics(diagnostics)
-        .next(add)
+        .next(format!("git add {PROJECT_FILE} {PROJECT_FOLDER}"))
         .next("fastgate run"))
 }
 
-/// The files that the project's folder lacks, which none does where it is fastgate's own home.
-fn missing_folder(root: &Path) -> Result<Vec<NewFile>, Failure> {
+/// Refuses a folder whose `.fastgate/` is fastgate's own home, where no boundary can have a file.
+fn room(root: &Path) -> Result<(), Failure> {
     let home = fastgate_store::locate().ok().map(|home| home.path);
     let user_home = std::env::home_dir();
-    Ok(project_folder::missing(
-        root,
-        home.as_deref(),
-        user_home.as_deref(),
-    )?)
+    if !folder_is_home(root, home.as_deref(), user_home.as_deref()) {
+        return Ok(());
+    }
+    let why = format!(
+        "the {PROJECT_FOLDER} folder here is fastgate's own home, so a project's boundaries have no place in it; \
+         keep the project in a folder of its own"
+    );
+    let refused = Diagnostic::error(&codes::config::BAD_VALUE, why);
+    Err(refused.at(Location::file(root)).into())
 }
 
 /// Gives a project that has its config what its folder lacks, and leaves the config alone.
@@ -169,22 +175,27 @@ fn add_folder(root: &Path, config: &Path, folder: &[NewFile]) -> Result<Outcome,
 }
 
 fn with_folder(outcome: Outcome, kept: bool, folder: &[NewFile]) -> Outcome {
-    let paths: Vec<_> = folder.iter().map(|file| file.path).collect();
+    let paths: Vec<_> = folder.iter().map(|file| &file.path).collect();
     outcome.field("kept", kept).field("folder", paths)
 }
 
-/// What `--print` says of the files it does not print: a comment, so its output stays a config.
-fn also(kept: bool, folder: &[NewFile]) -> String {
-    let paths: Vec<_> = folder.iter().map(|file| file.path).collect();
-    let (paths, none) = (paths.join(" and "), paths.is_empty());
-    match (kept, none) {
-        (false, true) => String::new(),
-        (false, false) => format!("\n# `fastgate init` makes {paths} too.\n"),
-        (true, true) => format!("\n# {PROJECT_FILE} exists, so `fastgate init` writes nothing.\n"),
-        (true, false) => format!(
-            "\n# {PROJECT_FILE} exists and stays as it is. `fastgate init` makes {paths}.\n"
+/// Every file that a run without `--print` would write, each below a comment that names it.
+fn printed(kept: bool, config: &str, folder: &[NewFile]) -> String {
+    let mut text = match kept {
+        true => format!(
+            "# {PROJECT_FILE} exists and stays as it is, so `fastgate init` writes no boundary.\n"
         ),
+        false => String::new(),
+    };
+    let config = (PROJECT_FILE, config);
+    let files = folder
+        .iter()
+        .map(|file| (file.path.as_str(), file.text.as_str()));
+    for (path, held) in std::iter::once(config).chain(files) {
+        let gap = if text.is_empty() { "" } else { "\n" };
+        text.push_str(&format!("{gap}# ===== {path} =====\n{held}"));
     }
+    text
 }
 
 /// What was found, as the document's fields.
@@ -192,13 +203,17 @@ fn described(found: &Found) -> Outcome {
     let left_out = |left: &init::LeftOut| json!({ "at": left.at, "why": left.why });
     let left_out: Vec<_> = found.left_out.iter().map(left_out).collect();
     let names: Vec<_> = found.targets.iter().map(|target| &target.name).collect();
+    let files = found.boundary_files();
+    let boundary = |file: &NewFile| json!({ "path": file.path, "text": file.text });
+    let files: Vec<_> = files.iter().map(boundary).collect();
     Outcome::new()
         .field("targets", names)
         .field("left_out", left_out)
         .field("config", found.config())
+        .field("boundaries", files)
 }
 
-/// What a person must know about the file, and cannot see in it.
+/// What a person must know about the files, and cannot see in them.
 const ADVICE: &str = "\
 Review and commit the boundary paths. With `--changed`, edits select the boundaries that
 own those files and any boundaries that use them. Add extra inputs to the target's `reads`.

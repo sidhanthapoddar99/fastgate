@@ -96,7 +96,7 @@ fn a_variable_with_the_checkouts_path_stays_out_unless_it_is_path() {
 fn a_workspace_that_cargo_cannot_tell_apart_stays_out() {
     let Some(lab) = Lab::new() else { return };
     let root = lab.first();
-    let config = fs::read_to_string(root.join("fastgate.toml")).expect("config");
+    let config = crate::common::project_text(root.join("fastgate.toml")).expect("config");
     let extra = r#"
 === extra/Cargo.toml
 package = { name = "extra", version = "0.1.0", edition = "2024" }

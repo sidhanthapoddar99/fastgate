@@ -46,7 +46,12 @@ command = [\"true\"]
     fs::write(dir.path().join("fastgate.local.toml"), orig_local).unwrap();
     fs::write(dir.path().join("fastgate.extra.json"), orig_extra).unwrap();
 
+    // The loader reads only the new layout, so the values to keep come from a project whose old
+    // keys are still there.
+    write_test_project(dir.path().join("fastgate.toml"), orig_main).unwrap();
     let before = load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap();
+    fs::remove_dir_all(dir.path().join(".fastgate")).unwrap();
+    fs::write(dir.path().join("fastgate.toml"), orig_main).unwrap();
 
     // Dry run changes nothing on disk and returns diffs.
     let dry = migrate_project(
@@ -56,10 +61,15 @@ command = [\"true\"]
         MigrateOptions {
             dry_run: true,
             check: false,
+            version: None,
         },
     )
     .unwrap();
-    assert_eq!(dry.files.len(), 3);
+    assert_eq!(
+        dry.files.len(),
+        4,
+        "three rewritten, and the boundary's own"
+    );
     assert!(dry.files.iter().all(|f| !f.written && !f.diff.is_empty()));
     assert_eq!(
         fs::read_to_string(dir.path().join("fastgate.toml")).unwrap(),
@@ -76,7 +86,7 @@ command = [\"true\"]
         MigrateOptions::default(),
     )
     .unwrap();
-    assert_eq!(applied.files.len(), 3);
+    assert_eq!(applied.files.len(), 4);
     assert!(applied.files.iter().all(|f| f.written));
     assert_eq!(
         fs::read_to_string(dir.path().join("fastgate.extra.json")).unwrap(),

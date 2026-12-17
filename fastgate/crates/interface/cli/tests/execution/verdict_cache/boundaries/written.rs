@@ -10,7 +10,7 @@ use serde_json::Value;
 fn ignored_open_during_a_rewrite_cannot_stamp_the_later_bytes() {
     let sample = project("web/input");
     let file = sample.dir.path().join("fastgate.toml");
-    let config = std::fs::read_to_string(file).unwrap().replace(
+    let config = crate::common::project_text(file).unwrap().replace(
         r#"["cat", "web/input"]"#,
         r#"["sh", "-c", "cat web/dist/input && echo later >> web/dist/input"]"#,
     );
@@ -33,7 +33,7 @@ fn excluded_output_can_be_reopened_and_removed_during_the_test() {
     let sample = project("web/input");
     let path = sample.dir.path().join("fastgate.toml");
     let cmd = r#"["sh", "-ec", "echo query > web/data/queries.active && cat web/data/queries.active && rm web/data/queries.active"]"#;
-    let config = std::fs::read_to_string(path)
+    let config = crate::common::project_text(path)
         .unwrap()
         .replace(r#"["cat", "web/input"]"#, cmd);
     sample.write(
@@ -57,7 +57,7 @@ const OUTPUT: &str = "web/types/vendor/test.d.ts";
 fn writes_then_reads(extra: &str) -> Sample {
     let sample = project("web/input");
     let file = sample.dir.path().join("fastgate.toml");
-    let config = std::fs::read_to_string(file)
+    let config = crate::common::project_text(file)
         .unwrap()
         .replace(
             r#"["cat", "web/input"]"#,
@@ -115,7 +115,7 @@ fn an_ignored_file_a_test_writes_over_and_reads_back_needs_an_exclude_or_rewrite
     sample.write("admin/input", "first");
     run(&sample, "reused");
     let file = sample.dir.path().join("fastgate.toml");
-    let config = std::fs::read_to_string(file).unwrap();
+    let config = crate::common::project_text(file).unwrap();
     sample.write(
         "fastgate.toml",
         &format!("[cache]\nexclude = ['{name}']\n{config}"),
@@ -146,7 +146,7 @@ fn an_ignored_file_a_test_writes_over_with_the_same_bytes_keeps_a_declared_pass(
 /// The `front` boundary of [`project`], running `command`, that says it writes `rewrites` again.
 fn rewriting(sample: &Sample, command: &str, rewrites: Option<&str>) {
     let file = sample.dir.path().join("fastgate.toml");
-    let mut config = std::fs::read_to_string(file)
+    let mut config = crate::common::project_text(file)
         .unwrap()
         .replace(r#"["cat", "web/input"]"#, command);
     if let Some(path) = rewrites {

@@ -139,7 +139,7 @@ fn the_boundary_counts(suite: &Suite, probe: &str) {
     suite.write("notes.md", "edited");
     suite.run(&[]).reused(true, "a tracked doc no line names");
     let dir = suite.0.dir.path();
-    let config = fs::read_to_string(dir.join("fastgate.toml")).expect("the config");
+    let config = crate::common::project_text(dir.join("fastgate.toml")).expect("the config");
     let header = "[boundary.fixture]\n";
     assert!(config.contains(header), "{config}");
     let named = format!("{header}include = ['notes.md']\n");

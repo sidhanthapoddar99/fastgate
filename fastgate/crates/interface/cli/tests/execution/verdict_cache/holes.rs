@@ -241,7 +241,8 @@ fn a_file_that_the_config_names_counts_although_git_ignores_it() {
     let inputs = "[step.s]\ncommand = ['true']\ninputs = ['samples/**']\n";
     for (config, steps, linked) in [(reads, "", false), (step, inputs, false), ("", "", true)] {
         let project = Project::rust_in_app(&format!("{RUST}{config}"));
-        let config = fs::read_to_string(project.root().join("fastgate.toml")).expect("read");
+        let config =
+            crate::common::project_text(project.root().join("fastgate.toml")).expect("read");
         if !steps.is_empty() {
             project.configure(&format!("{config}{steps}"));
         }

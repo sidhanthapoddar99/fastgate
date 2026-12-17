@@ -68,17 +68,8 @@ fn root_targets_use_workspace_defaults_after_a_member_query() {
         format!("{CONFIG}\n[target.root-defaults]\nrunner = 'rust'\n"),
     )
     .unwrap();
-    git(
-        dir,
-        &[
-            "commit",
-            "-qm",
-            "root target",
-            "--",
-            "fastgate.toml",
-            "Cargo.toml",
-        ],
-    );
+    git(dir, &["add", "fastgate.toml", ".fastgate", "Cargo.toml"]);
+    git(dir, &["commit", "-qm", "root target"]);
 
     let (plan, exit) = json(&sample, &["plan", "--changed", "HEAD"]);
     assert_eq!(exit, 0, "{plan}");
@@ -230,10 +221,8 @@ fn lint_and_typecheck_plans_use_the_same_cargo_dependency_reach() {
         ),
     )
     .unwrap();
-    git(
-        root,
-        &["commit", "-qm", "checker units", "--", "fastgate.toml"],
-    );
+    git(root, &["add", "fastgate.toml", ".fastgate"]);
+    git(root, &["commit", "-qm", "checker units"]);
     for (rung, name) in [("lint", "consumer-clippy"), ("typecheck", "consumer-types")] {
         let (plan, exit) = json(&sample, &["plan", "--changed", "HEAD", "--rung", rung]);
         assert_eq!(exit, 0, "{plan}");

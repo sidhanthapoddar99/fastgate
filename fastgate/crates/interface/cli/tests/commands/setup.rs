@@ -108,7 +108,7 @@ fn yes_keeps_what_is_set_byte_for_byte_and_writes_no_default() {
     let root = s.home.path().join("fastgate");
     std::fs::create_dir_all(&root).expect("home");
     let seeded = "# my notes\n[reserve]\ncpu = \"3\"\n";
-    std::fs::write(root.join("fastgate.toml"), seeded).expect("seed");
+    crate::common::write_test_project(root.join("fastgate.toml"), seeded).expect("seed");
     let (doc, out) = s.json(&["setup", "--yes"]);
     assert_eq!(code(&out), 0, "{}", crate::common::stderr(&out));
     assert_eq!(doc["asked"], "yes");
@@ -132,7 +132,7 @@ fn yes_keeps_what_is_set_byte_for_byte_and_writes_no_default() {
     };
     assert_eq!(picked, expected, "{cpu}");
     assert_eq!(
-        std::fs::read_to_string(root.join("fastgate.toml")).expect("read"),
+        crate::common::project_text(root.join("fastgate.toml")).expect("read"),
         seeded
     );
     assert!(

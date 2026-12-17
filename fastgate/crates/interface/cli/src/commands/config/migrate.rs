@@ -1,4 +1,4 @@
-//! `fastgate config migrate`: rewrites old config keys into the new sections in place.
+//! `fastgate config migrate`: brings a project's config files to today's layout and key names.
 
 use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Doc, Example, Exit, Failure, Outcome};
@@ -13,11 +13,11 @@ pub(super) const MIGRATE: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate config migrate --dry-run",
-            does: "Show the unified diff of every file that would change, without writing",
+            does: "Show the unified diff of every file that would change, be made or go, without writing",
         },
         Example {
             run: "fastgate config migrate --check",
-            does: "Exit 1 if any project config file still uses old keys, without writing",
+            does: "Exit 1 if the project still has the old layout or old keys, without writing",
         },
         Example {
             run: "fastgate config migrate --global --dry-run",
@@ -37,7 +37,15 @@ pub(super) const MIGRATE: Doc = Doc {
 
 pub(super) fn command() -> Command {
     Command::new("migrate")
-        .about("Rewrite old config keys into the new tables in place, keeping comments")
+        .about("Convert a project's old config layout and old keys in place, keeping comments")
+        .long_about(
+            "Convert a project's config to today's layout. Boundaries and targets in fastgate.toml \
+             and its includes, .fastgate/boundaries/<name>/settings files and the folder \
+             .fastgate/targets/ become one file per boundary, .fastgate/boundaries/<name>.toml, \
+             and the ignore list becomes .fastgate/.fastignore. Old key names become the new ones. \
+             Comments stay. Nothing is written unless the new files set exactly what the old ones \
+             did. Commit the result.",
+        )
         .arg(config_file_arg())
         .arg(
             Arg::new("global")
@@ -66,6 +74,7 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     let opts = MigrateOptions {
         dry_run: m.get_flag("dry-run"),
         check: m.get_flag("check"),
+        version: crate::version::read(),
     };
     let report = if m.get_flag("global") {
         let dir = global_dir(m)?;
@@ -90,7 +99,7 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
             vec![Diagnostic::error(
                 &codes::config::DEPRECATED_KEY,
                 format!(
-                    "{} file(s) still use old config keys; run `fastgate config migrate`",
+                    "{} config file(s) still need converting; run `fastgate config migrate`",
                     report.files.len()
                 ),
             )],
@@ -132,7 +141,7 @@ fn render_text(
 ) -> String {
     let mut text = String::new();
     if report.files.is_empty() {
-        text.push_str("no old config keys found; nothing changed\n");
+        text.push_str("the config has today's layout and keys; nothing changed\n");
     } else {
         for file in &report.files {
             text.push_str(&file.diff);
@@ -140,7 +149,10 @@ fn render_text(
         if opts.dry_run || opts.check {
             text.push_str("dry run: no files were modified\n");
         } else {
-            text.push_str(&format!("migrated {} file(s)\n", report.files.len()));
+            text.push_str(&format!(
+                "migrated {} file(s); run `fastgate check`, then commit them\n",
+                report.files.len()
+            ));
         }
     }
     if !report.extra_json_old_keys.is_empty() {

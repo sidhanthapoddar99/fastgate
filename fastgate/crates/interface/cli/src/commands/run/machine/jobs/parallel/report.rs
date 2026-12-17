@@ -579,7 +579,7 @@ mod tests {
     fn report_batch() -> Batch {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("fastgate.toml");
-        std::fs::write(
+        fastgate_workspace::config::migrate::write_test_project(
             &file,
             "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
         )
@@ -976,7 +976,7 @@ mod tests {
         use fastgate_workspace::config::{Find, LoadOptions, load};
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("fastgate.toml");
-        std::fs::write(
+        fastgate_workspace::config::migrate::write_test_project(
             &file,
             "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
         )

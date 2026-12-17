@@ -9,19 +9,7 @@
 #   README.md                      read by no test
 # Under Microsoft.Testing.Platform, each test project needs xunit v3 or the package
 # Microsoft.Testing.Extensions.TrxReport, else its target is one case judged by its exit code.
-# The integration tests are in `.fastgate/targets/integration.toml`, so they are opt-in.
+# The integration tests are the opt-in target `integration`, so a plain run leaves them out.
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
-
-# `fastgate init` names the solution. Naming one test project instead keeps the slow project out
-# of the run that every change starts.
-[boundary.shop]
-paths = ["Shop.sln", "global.json", "Directory.Build.props", "src/**", "tests/**", "fastgate.toml", ".fastgate/**"]
-
-[target.unit]
-boundary = "shop"
-description = "The unit tests"
-runner = "dotnet"
-project-file = "tests/Shop.UnitTests/Shop.UnitTests.csproj"
-profile = "Release"                    # the configuration CI tests with

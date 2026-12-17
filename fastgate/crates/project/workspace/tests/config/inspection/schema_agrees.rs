@@ -1,14 +1,18 @@
 //! The committed schemas and the loader accept and refuse the same documents: the project schema
 //! for a whole project file, the fragment schema for an included part.
 
+use crate::config::common::every_key_document;
+use fastgate_workspace::config::migrate::convert_test_project;
 use fastgate_workspace::config::{Find, LoadOptions, load, schema};
-use std::path::Path;
 
 const TARGET: &str = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
+/// One person's part, the one that may still name a boundary or a target.
+const LOCAL_PART: &str = ".fastgate/local/part.toml";
+
 #[test]
 fn the_rust_test_profile_schema_and_loader_accept_the_same_values() {
-    let project = schema::project();
+    let project = schema::merged();
     let fragment = schema::fragment();
     let global = schema::global();
     for (setting, allowed) in [
@@ -46,7 +50,7 @@ fn the_rust_test_profile_schema_and_loader_accept_the_same_values() {
 
 #[test]
 fn the_share_builds_schema_and_loader_accept_the_same_values() {
-    let schemas = [schema::project(), schema::fragment(), schema::global()];
+    let schemas = [schema::merged(), schema::fragment(), schema::global()];
     for (value, allowed) in [
         ("'auto'", true),
         ("true", true),
@@ -95,7 +99,7 @@ fn dates_as_text(value: &mut toml::Value) {
 
 #[test]
 fn the_schema_and_loader_agree_on_the_per_file_command_form() {
-    let project = schema::project();
+    let project = schema::merged();
     let fragment = schema::fragment();
     let per_file =
         "per-file = { files = ['spec/**/*.test.ts'], command = ['bun', 'test', '{file}'] }";
@@ -131,10 +135,10 @@ fn the_schema_and_loader_agree_on_the_per_file_command_form() {
         "[boundary.lane]\npaths=['**']\n{fragment_header}boundary='lane'\nrunner = 'go'\n{per_file}"
     );
     assert!(!valid(&project, &text), "project permits a foreign key");
-    let complete = "[project]\ninclude = ['part.toml']\n[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'command'";
+    let complete = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'command'";
     let part = format!("{fragment_header}{per_file}");
     assert!(valid(&fragment, &part));
-    assert!(loads(&[("fastgate.toml", complete), ("part.toml", &part)]));
+    assert!(loads(&[("fastgate.toml", complete), (LOCAL_PART, &part)]));
 }
 
 fn loads(files: &[(&str, &str)]) -> bool {
@@ -144,6 +148,7 @@ fn loads(files: &[(&str, &str)]) -> bool {
         std::fs::create_dir_all(path.parent().expect("fixture folder")).expect("fixture folder");
         std::fs::write(path, text).expect("write");
     }
+    let _ = convert_test_project(&dir.path().join("fastgate.toml"));
     load(&LoadOptions::files_only(Find::File(
         dir.path().join("fastgate.toml"),
     )))
@@ -152,11 +157,8 @@ fn loads(files: &[(&str, &str)]) -> bool {
 
 #[test]
 fn the_project_schema_and_the_loader_agree() {
-    let project = schema::project();
-    let every = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/config/fixtures/every-key/fastgate.toml"),
-    )
-    .expect("sample");
+    let project = schema::merged();
+    let every = every_key_document().to_string();
     let rule = |body: &str| format!("[[rule]]\npaths = [\"a/**\"]\n{body}{TARGET}");
     let cases = [
         (TARGET.to_owned(), true),
@@ -222,7 +224,7 @@ fn the_project_schema_and_the_loader_agree() {
 
 #[test]
 fn the_project_schema_and_loader_expect_literal_cache_directory_names() {
-    let project = schema::project();
+    let project = schema::merged();
     for (name, ok) in [
         (".scratch", true),
         ("folder with spaces", true),
@@ -244,7 +246,7 @@ fn the_project_schema_and_loader_expect_literal_cache_directory_names() {
 
 #[test]
 fn session_environment_names_are_exact_and_cannot_remove_run_controls() {
-    let project = schema::project();
+    let project = schema::merged();
     let fragment = schema::fragment();
     for (name, ok) in [
         ("APP_SESSION_ID", true),
@@ -308,7 +310,6 @@ fn session_environment_names_are_exact_and_cannot_remove_run_controls() {
 #[test]
 fn the_fragment_schema_and_the_loader_agree_on_a_part() {
     let fragment = schema::fragment();
-    let main = format!("[general]\ninclude = [\"part.toml\"]\n{TARGET}");
     let cases = [
         ("[[rule]]\npaths = [\"a\"]\nowner = \"t\"\n", true),
         ("[target.t]\nreaches = []\ndescription = \"x\"\n", true),
@@ -338,7 +339,7 @@ fn the_fragment_schema_and_the_loader_agree_on_a_part() {
     for (part, ok) in cases {
         assert_eq!(valid(&fragment, part), ok, "schema on:\n{part}");
         assert_eq!(
-            loads(&[("fastgate.toml", &main), ("part.toml", part)]),
+            loads(&[("fastgate.toml", TARGET), (LOCAL_PART, part)]),
             ok,
             "loader on:\n{part}"
         );

@@ -1,0 +1,35 @@
+paths = [
+    "backend/**",
+    "rust-toolchain.toml",
+]
+uses = ["contract"]
+
+[target.backend]
+description = "The backend's crates"
+runner = "rust"
+manifest = "backend/Cargo.toml"
+
+# store's database cases, each on a fresh copy of the template database. The run builds the
+# template once from the migrations, and builds it again when an input changes. Each case finds
+# its copy in DATABASE_URL.
+[target.store-db]
+description = "store's database cases"
+runner = "rust"
+manifest = "backend/Cargo.toml"
+packages = ["store"]
+run-ignored = "only"
+database = "app"
+
+[target.backend-clippy]
+runner = "clippy"
+rung = "lint"
+root = "backend"
+version = "0.1.100"
+follows = ["backend"]
+
+[target.backend-rustfmt]
+runner = "rustfmt"
+rung = "format"
+root = "backend"
+version = "1.11.0-stable"
+follows = ["backend"]

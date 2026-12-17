@@ -73,7 +73,11 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     use std::time::Duration;
 
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("fastgate.toml"), CONFIG).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(
+        dir.path().join("fastgate.toml"),
+        CONFIG,
+    )
+    .unwrap();
     std::fs::write(dir.path().join("in.txt"), "hello\n").unwrap();
     super::tests::committed_checkout(dir.path());
 

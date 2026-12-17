@@ -642,6 +642,13 @@ impl<'a> Run<'a> {
         rewrites::rewrites(Path::new(&repo.prefix), files, more, listed)
     }
 
+    /// The file that defines `target`, where its new lines go.
+    fn config_of(&self, target: &str) -> String {
+        let found = self.loaded.config.model.targets.get(target);
+        let file = found.map(|target| target.source.file.display().to_string());
+        file.unwrap_or_else(|| "its config".to_owned())
+    }
+
     /// `why` no pass of `target` is stored, with the `rewrites` line that settles it when the
     /// files it names were put back.
     fn offer_rewrites(
@@ -661,9 +668,11 @@ impl<'a> Run<'a> {
             "them"
         };
         let mut text = format!(
-            "{}. If `{target}` writes {it}, commit these lines in its config:\n[target.{target}]\n\
+            "{}. If `{target}` writes {it}, commit these lines in {}:\n[target.{target}]\n\
              {}\nOnly add this if this target is the only writer of the file during its run",
-            why.0, offer.line
+            why.0,
+            self.config_of(target),
+            offer.line
         );
         if let Some(note) = offer.note {
             text.push_str(&format!(". {note}"));

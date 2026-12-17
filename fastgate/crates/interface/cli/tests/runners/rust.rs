@@ -308,7 +308,7 @@ fn native_runner_cases_share_the_target_scope_and_keep_its_lease() {
         "#,
     );
     let config = sample.dir.path().join("fastgate.toml");
-    let mut body = fs::read_to_string(&config).unwrap();
+    let mut body = crate::common::project_text(&config).unwrap();
     body.push_str(
         r#"
 [target.inner]
@@ -335,7 +335,7 @@ command = ["/bin/sh", "-c", "printf '%s' \"$FASTGATE_LEASE\" > nested-lease"]
 fn native_runner_reports_case_timeout_without_switching_runners() {
     let sample = project("#[test] fn blocked() { loop { std::thread::park(); } }");
     let config = sample.dir.path().join("fastgate.toml");
-    let body = fs::read_to_string(&config).unwrap();
+    let body = crate::common::project_text(&config).unwrap();
     crate::common::write_project(config, body.replace("budget = '30s'", "budget = '100ms'"))
         .unwrap();
     let out = run_output(&sample, &[]);
