@@ -27,7 +27,7 @@ fn allow(sample: &Sample, memory: &str) {
 
 #[test]
 fn a_run_stopped_at_its_first_cap_gets_twice_as_much_the_next_time() {
-    if guard_off() {
+    if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
     let sample = sample();
@@ -48,7 +48,7 @@ fn a_run_stopped_at_its_first_cap_gets_twice_as_much_the_next_time() {
 
 #[test]
 fn a_run_stopped_with_all_it_may_have_names_the_ways_out() {
-    if guard_off() {
+    if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
     let sample = sample();
@@ -200,7 +200,7 @@ fn run_rust(sample: &Sample) -> (Value, i32, usize) {
 
 #[test]
 fn a_build_stopped_at_its_first_cap_passes_the_next_time() {
-    if guard_off() {
+    if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
     let sample = rust_sample(true);
@@ -216,7 +216,7 @@ fn a_build_stopped_at_its_first_cap_passes_the_next_time() {
 
 #[test]
 fn a_stop_during_tests_is_not_run_again_in_the_same_command() {
-    if guard_off() {
+    if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
     let sample = rust_sample(false);

@@ -261,8 +261,11 @@ exec sleep 60"#;
     let mut starter = start(&mut parent);
     assert_eq!(eventually("no nested run", || written(&nested)), "3");
     let placed = written(&placed).expect("the parent's cgroup");
+    // A run that starts these tests has a slice of its own above the parent's.
+    let own = std::fs::read_to_string("/proc/self/cgroup").expect("the test's cgroup");
     let unit = placed
         .split('/')
+        .filter(|part| !own.split('/').any(|above| above.trim_end() == *part))
         .find(|part| part.starts_with("app-") && part.ends_with(".slice"))
         .expect("the parent's slice");
     assert!(active(unit), "{unit}");

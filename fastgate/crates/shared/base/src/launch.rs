@@ -130,7 +130,7 @@ mod wait_tests {
         let status = super::wait_until(&mut quick, Instant::now() + Duration::from_secs(30));
         assert_eq!(status.unwrap().and_then(|s| s.code()), Some(3));
 
-        let mut slow = sh("sleep 30");
+        let mut slow = sh("exec sleep 30");
         let began = Instant::now();
         let status = super::wait_until(&mut slow, began + Duration::from_millis(100));
         assert!(status.unwrap().is_none(), "still running at the deadline");

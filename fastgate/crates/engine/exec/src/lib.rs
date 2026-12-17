@@ -7,6 +7,8 @@ pub mod affinity;
 pub mod capabilities;
 pub mod disk;
 pub mod isolation;
+#[cfg(any(test, feature = "test-scratch"))]
+pub mod outside;
 pub mod process;
 pub mod producer;
 #[cfg(all(test, target_os = "linux"))]
