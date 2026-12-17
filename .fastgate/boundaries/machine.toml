@@ -1,0 +1,17 @@
+# The processes and the queue.
+# Paths count from the repository's root.
+paths = [
+    "fastgate/crates/engine/exec/**",
+    "fastgate/crates/engine/link/**",
+    "fastgate/crates/engine/queue/**",
+    "fastgate/crates/engine/schedule/**",
+]
+uses = ["shared", "data"]
+env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
+wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']
+
+[target.machine-tests]
+runner = "rust"
+manifest = "fastgate/Cargo.toml"
+cwd = "fastgate"
+packages = ["fastgate-exec", "fastgate-link", "fastgate-queue", "fastgate-schedule"]

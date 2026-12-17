@@ -1,9 +1,0 @@
-# The helpers and the diagnostics that every other crate uses.
-# Paths count from the repository's root.
-[paths]
-fastgate/crates/shared/**
-
-[settings]
-uses = ["cargo"]
-env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
-wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']
