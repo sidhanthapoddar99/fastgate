@@ -1,0 +1,9 @@
+# Config, project detection, selection and Git facts.
+# Paths count from the repository's root.
+[paths]
+fastgate/crates/project/**
+
+[settings]
+uses = ["shared", "schemas", "skill"]
+env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
+wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']

@@ -1,0 +1,9 @@
+# Lint, review and slop.
+# Paths count from the repository's root.
+[paths]
+fastgate/crates/checks/**
+
+[settings]
+uses = ["shared", "project", "data", "machine"]
+env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
+wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']

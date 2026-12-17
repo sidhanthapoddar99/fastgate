@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test/test.sh — `ctl test` and `ctl gate test`. The installed fastgate runs each app's suite, so this
 # repo is tested by the last release of the program it builds. The apps are the rows of
-# scripts/gate/_targets.sh, and fastgate.toml says which of their tests an edit reaches.
+# scripts/gate/_targets.sh, and the boundaries in .fastgate/ say which of their tests an edit reaches.
 #
 # --only and --skip run Cargo instead, under the TESTING settings of .env and the gate's memory lid:
 # fastgate has no filter that leaves tests out, and the release workflow, whose shards use these two,
