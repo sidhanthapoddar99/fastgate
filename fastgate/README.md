@@ -13,9 +13,10 @@ cargo build --release          # target/release/fastgate
 
 ## Test it
 
-From the repository root, run `./ctl test fastgate` for the workspace's unit
-tests, integration tests, and doctests. The same Cargo worker runs in the
-gate. Use `./ctl gate lint` for rustfmt and Clippy, and `./ctl gate
+From the repository root, run `fastgate run` for the workspace's unit tests,
+integration tests and doctests. It is the installed fastgate that tests this
+one, and the gate calls it too. Run `fastgate run tui --filter theme::` for the
+tests of one crate group whose names hold a text. Use `./ctl gate lint` for rustfmt and Clippy, and `./ctl gate
 typecheck` for `cargo check`.
 
 ## How it behaves
