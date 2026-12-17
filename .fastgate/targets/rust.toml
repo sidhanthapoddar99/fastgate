@@ -62,7 +62,7 @@ selection = "default"
 runner = "rust"
 manifest = "fastgate/Cargo.toml"
 cwd = "fastgate"
-packages = ["fastgate-db"]
+packages = ["fastgate-db", "fastgate-update"]
 
 [target.lang-tests]
 boundary = "lang"
