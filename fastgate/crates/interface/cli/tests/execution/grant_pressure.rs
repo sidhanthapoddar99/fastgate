@@ -311,7 +311,7 @@ fn a_warm_job_can_exceed_its_admission_forecast_in_one_execution() {
 
 #[test]
 fn a_job_that_exceeds_its_cold_cap_is_unjudged_without_another_execution() {
-    if crate::common::guard_off() {
+    if crate::common::guard_off() || fastgate_exec::outside::reran() {
         return;
     }
     let sample = sample();

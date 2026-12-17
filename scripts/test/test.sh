@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# test/test.sh — `ctl gate test`. Each app's own suite from its own folder, under the TESTING
-# settings of .env. The apps are the rows of scripts/gate/_targets.sh.
+# test/test.sh — `ctl test` and `ctl gate test`. The installed fastgate runs each app's suite, so this
+# repo is tested by the last release of the program it builds. The apps are the rows of
+# scripts/gate/_targets.sh, and fastgate.toml says which of their tests an edit reaches.
+#
+# --only and --skip run Cargo instead, under the TESTING settings of .env and the gate's memory lid:
+# fastgate has no filter that leaves tests out, and the release workflow, whose shards use these two,
+# must judge a release with no help from an earlier one.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/gate/_targets.sh"
@@ -16,23 +21,26 @@ usage() { print_help "gate test" "Run the app test suites." \
 $(gate_target_help test)
 
 Tests by ecosystem and their name filters
-  rust            cargo test for the workspace, including doctests. Filters use a test name substring.
+  rust            fastgate run, including doctests: a target whose files did not change since its
+                  last pass answers from that pass. Filters use a test name substring.
 
-Give one app and one quoted filter after --. A filtered run must show a passing test to succeed.
-With no app, the command takes the ladder lock. Named and changed runs can run alongside the ladder.
+Give one app and one quoted filter after --. A filter that matches no test fails.
+fastgate's own queue shares the machine between runs, so a run never waits for the ladder.
+fastgate run does the same without ctl, and fastgate run --no-cache starts every test again.
 
 Options
   --changed [ref] select suites reached by uncommitted changes, or by changes since ref
   --dry-run       with --changed, list the selected targets
-  --only FILTER   run only the tests whose names hold FILTER, in every test program and doctest of
-                  each suite; give it again to add a filter
+  --only FILTER   with cargo test: run only the tests whose names hold FILTER, in every test program
+                  and doctest of each suite; give it again to add a filter
   --skip FILTER   leave out the tests whose names hold FILTER; give it again to leave out more. The
                   release workflow cuts the test rung into parts with these two
   -q, --quiet     show counts on success and full output on failure
   -h, --help      show this help
 
-The TESTING section of .env sets the cores, the compiler jobs and the memory budget; a value in the
-shell wins over .env. ctl gate --help lists them."; }
+The TESTING section of .env sets the cores, the compiler jobs and the memory budget of --only and
+--skip; a value in the shell wins over .env. ctl gate --help lists them. fastgate takes its share of
+the machine from its own queue: fastgate config show lists what sets it."; }
 
 is_help "${1:-}" && { usage; exit 0; }
 test_args=("$@")
@@ -87,15 +95,32 @@ if (( changed )); then
   say "test targets: ${selected_names[*]:-none}"
   if (( dry || ${#GATE_SELECTED[@]} == 0 )); then exit 0; fi
 fi
-test_settings_init
-if [[ -z ${GATE_LID:-} ]]; then
-  source "$CTL_ROOT/scripts/gate/_lock.sh"
-  gate_lid_reexec "${BASH_SOURCE[0]}" "${test_args[@]}"
+use_cargo=$(( ${#only[@]} + ${#skip[@]} > 0 ))
+if (( use_cargo )); then
+  test_settings_init
+  if [[ -z ${GATE_LID:-} ]]; then
+    source "$CTL_ROOT/scripts/gate/_lock.sh"
+    gate_lid_reexec "${BASH_SOURCE[0]}" "${test_args[@]}"
+  fi
+  if [[ $GATE_LID == bare ]]; then
+    err "the Rust tests need the gate memory lid (systemd-run --user)"
+    exit 3
+  fi
 fi
-if [[ $GATE_LID == bare ]]; then
-  err "the Rust tests need the gate memory lid (systemd-run --user)"
-  exit 3
-fi
+
+FASTGATE_INSTALL='curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh'
+
+# run_fastgate — the suite through the installed fastgate, every case even after a failure. Returns
+# fastgate's own exit code, and 3 when it is not installed, because then nothing ran.
+run_fastgate() {
+  local args=(run --no-fail-fast)
+  if ! command -v fastgate >/dev/null 2>&1; then
+    err "fastgate is not installed, and it runs this repo's tests — install the latest release: $FASTGATE_INSTALL"
+    return 3
+  fi
+  [[ -z $name_filter ]] || args+=("--filter=$name_filter")
+  fastgate "${args[@]}"
+}
 
 # Check the runner's own output because cargo test exits zero for an empty match.
 run_filtered_suite() (
@@ -111,29 +136,35 @@ run_filtered_suite() (
   return "$result"
 )
 
-# run_suite <cargo test command…> — run it, narrowed to the name filter or to --only and --skip.
-# libtest runs a test whose name holds one of the --only filters, or any test when there is none,
-# and leaves out every test whose name holds a --skip filter, in each test program and doctest.
-run_suite() {
+# run_cargo — cargo test narrowed to --only and --skip. libtest runs a test whose name holds one of
+# the --only filters, or any test when there is none, and leaves out every test whose name holds a
+# --skip filter, in each test program and doctest.
+run_cargo() {
   local filter args=()
-  if [[ -n $name_filter ]]; then
-    if [[ $name_filter == -* ]]; then set -- "$@" -- -- "$name_filter"
-    else set -- "$@" "$name_filter"; fi
-  elif (( ${#only[@]} + ${#skip[@]} )); then
-    for filter in ${skip[@]+"${skip[@]}"}; do args+=(--skip "$filter"); done
-    set -- "$@" -- ${only[@]+"${only[@]}"} ${args[@]+"${args[@]}"}
-  else "$@"; return; fi
-  run_filtered_suite '^test result: ok\. [1-9][0-9]* passed;' "$@"
+  for filter in ${skip[@]+"${skip[@]}"}; do args+=(--skip "$filter"); done
+  run_filtered_suite '^test result: ok\. [1-9][0-9]* passed;' \
+    cargo test --workspace --locked --no-fail-fast -- ${only[@]+"${only[@]}"} ${args[@]+"${args[@]}"}
 }
 
 rc=0 ran=0 not_run=()
 for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
   read -r name dir ecosystem <<< "$row"
   case "$ecosystem" in
-    rust)   step "$dir (cargo test)"
-            if ! require_tools cargo; then not_run+=("$name"); continue; fi
-            # The Rust tests create private fixture homes and scratch directories.
-            ( umask 077 && cd "$dir" && run_suite cargo test --workspace --locked --no-fail-fast ) || rc=1 ;;
+    rust)   suite=0
+            if (( use_cargo )); then
+              step "$dir (cargo test)"
+              if ! require_tools cargo; then not_run+=("$name"); continue; fi
+              # The Rust tests create private fixture homes and scratch directories.
+              ( umask 077 && cd "$dir" && run_cargo ) || suite=$?
+            else
+              step "$dir (fastgate run)"
+              run_fastgate || suite=$?
+            fi
+            case $suite in
+              0) ;;
+              3) not_run+=("$name"); continue ;;
+              *) rc=1 ;;
+            esac ;;
     *)      die "scripts/gate/_targets.sh gives $name the ecosystem '$ecosystem'; ctl gate test knows rust only" ;;
   esac
   ran=$(( ran + 1 ))

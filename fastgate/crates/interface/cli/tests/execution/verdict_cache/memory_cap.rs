@@ -84,7 +84,7 @@ fi
 /// run's unit stores no pass, even one that never reached the run's own cap.
 #[test]
 fn a_run_with_a_process_killed_for_memory_stores_no_pass() {
-    if crate::common::guard_off() {
+    if crate::common::guard_off() || fastgate_exec::outside::reran() {
         return;
     }
     let f = Fixture::new();

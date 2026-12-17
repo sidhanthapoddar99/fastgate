@@ -626,9 +626,14 @@ impl BuildMessages {
             .map(|(_, error)| error.clone())
     }
 
-    /// Whether the binaries load Rust's dynamic runtime, which only a rustc call can place.
+    /// Whether the binaries load Rust's dynamic runtime, which only a rustc call can place. The
+    /// test binary of a proc macro's own crate always does; a crate that only uses one does not.
     pub(super) fn needs_runtime(&self, ctx: &RunCtx<'_>) -> bool {
-        self.libraries.need_runtime() || prefers_dynamic(ctx)
+        let of_macro = |artifact: &Artifact| {
+            let kinds = &artifact.target.crate_types;
+            artifact.is_test() && kinds.iter().any(|kind| kind == "proc-macro")
+        };
+        self.libraries.need_runtime() || self.artifacts.iter().any(of_macro) || prefers_dynamic(ctx)
     }
 
     /// The test binaries of every kept artifact, for binaries that need no dynamic runtime.

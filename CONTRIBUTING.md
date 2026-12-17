@@ -23,10 +23,11 @@ mise trust && mise install      # the pinned tools
 cd fastgate && cargo build      # a development build
 ```
 
-Run the tests for what you change, and the full check before a pull request. `ctl` needs Linux or WSL.
+fastgate tests itself, so [install the latest release](README.md) first. Run the tests for what you change, and the full check before a pull request. `ctl` needs Linux or WSL.
 
 ```sh
-WORKTREE_ONLY=0 ./ctl test fastgate -- <part of a test's name>
+fastgate run --filter <part of a test's name>
+fastgate run                    # every test your change reaches
 WORKTREE_ONLY=0 ./ctl gate --all
 ```
 

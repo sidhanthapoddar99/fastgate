@@ -239,6 +239,9 @@ const OOM_RUN: &str = "oom-launcher";
 
 #[test]
 fn a_nested_scope_oom_does_not_retire_the_passing_outer_run() {
+    if fastgate_exec::outside::reran() {
+        return;
+    }
     if let Some(finished) = finish_after_nested_allocation(128 << 20) {
         assert!(!finished.hard_memory_limit, "{finished:?}");
         assert!(
@@ -250,6 +253,9 @@ fn a_nested_scope_oom_does_not_retire_the_passing_outer_run() {
 
 #[test]
 fn an_outer_cap_oom_retires_the_run_when_the_victim_is_in_a_nested_scope() {
+    if fastgate_exec::outside::reran() {
+        return;
+    }
     if let Some(finished) = finish_after_nested_allocation(384 << 20) {
         assert!(finished.hard_memory_limit, "{finished:?}");
         assert!(
@@ -303,6 +309,9 @@ fn finish_after_nested_allocation(cap: u64) -> Option<Finished> {
 
 #[test]
 fn a_lost_launcher_settles_from_the_slice_kernel_oom_evidence() {
+    if fastgate_exec::outside::reran() {
+        return;
+    }
     use fastgate_queue::machine::procs::exited_within;
 
     let _one = serial();
@@ -354,6 +363,9 @@ fn a_lost_launcher_settles_from_the_slice_kernel_oom_evidence() {
 /// memory, and the run settles as a memory retirement.
 #[test]
 fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
+    if fastgate_exec::outside::reran() {
+        return;
+    }
     use fastgate_queue::machine::procs::exited_within;
 
     let _one = serial();

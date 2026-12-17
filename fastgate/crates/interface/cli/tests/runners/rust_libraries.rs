@@ -61,3 +61,23 @@ fn a_test_loads_the_shared_libraries_its_build_made() {
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(target(&doc, "app")["cases"]["passed"], 1, "{doc}");
 }
+
+/// The test binary of a proc macro's own crate loads Rust's shared runtime. Cargo hands the tests
+/// it starts a loader path that holds it, so the path is emptied here.
+#[test]
+fn a_proc_macros_own_tests_find_rusts_runtime() {
+    let sample = workspace(
+        "[target.app]\nrunner = 'rust'\npackages = ['app']\n",
+        &[("app", "#[test] fn it() {}\n")],
+    );
+    let root = sample.dir.path();
+    let path = root.join("app/Cargo.toml");
+    let manifest = fs::read_to_string(&path).expect("manifest");
+    fs::write(&path, format!("{manifest}[lib]\nproc-macro = true\n")).expect("manifest");
+    generate_lockfile(root);
+    let home = sample.home.path().join("fastgate");
+    let no_path = [("LD_LIBRARY_PATH", ""), ("DYLD_FALLBACK_LIBRARY_PATH", "")];
+    let (doc, exit) = fixture::run_json(root, &home, &["run", "app", "--json"], &no_path);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(target(&doc, "app")["cases"]["passed"], 1, "{doc}");
+}
