@@ -242,21 +242,17 @@ fn target(doc: &Value, t: &Value, fails: &[Failure]) -> Ended {
     }
 }
 
-/// `600 cases`, `600 cases, 2 skipped`, or `600 cases, 3 failed` in red.
+/// `600 cases`, `600 cases, 2 skipped, 9 overlap`, or `600 cases, 3 failed` in red.
 fn case_fact(tally: &Value) -> Option<Fact> {
     let selected = tally["selected"].as_u64()? as usize;
+    let overlap = crate::runview::overlap::text(tally);
+    let said = |more: Option<String>| {
+        let all = [cases(selected)].into_iter().chain(more).chain(overlap);
+        all.collect::<Vec<_>>().join(", ")
+    };
     Some(match tally["failed"].as_u64().unwrap_or(0) as usize {
-        0 => Fact::plain(
-            [cases(selected)]
-                .into_iter()
-                .chain(skipped(tally))
-                .collect::<Vec<_>>()
-                .join(", "),
-        ),
-        f => Fact::new(
-            format!("{}, {} failed", cases(selected), count(f)),
-            Tone::Bad,
-        ),
+        0 => Fact::plain(said(skipped(tally))),
+        f => Fact::new(said(Some(format!("{} failed", count(f)))), Tone::Bad),
     })
 }
 

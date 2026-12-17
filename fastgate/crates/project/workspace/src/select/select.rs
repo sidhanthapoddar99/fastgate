@@ -353,21 +353,41 @@ pub(in crate::select) fn split_covered(
     model: &Model,
     picked: BTreeMap<String, Vec<Reason>>,
 ) -> (Vec<Planned>, Vec<Covered>) {
+    split_unless(model, picked, &|_| false)
+}
+
+/// Which of `names` need not run, because a target in their `covered-by` runs too, and which one.
+/// A name that `stays` runs whatever covers it.
+pub fn covered(
+    model: &Model,
+    names: &[String],
+    stays: &dyn Fn(&str) -> bool,
+) -> BTreeMap<String, String> {
+    let picked = names.iter().map(|name| (name.clone(), Vec::new()));
+    let (_, covered) = split_unless(model, picked.collect(), stays);
+    covered.into_iter().map(|c| (c.target.name, c.by)).collect()
+}
+
+fn split_unless(
+    model: &Model,
+    picked: BTreeMap<String, Vec<Reason>>,
+    stays: &dyn Fn(&str) -> bool,
+) -> (Vec<Planned>, Vec<Covered>) {
     fn covering(
         model: &Model,
         name: &str,
         picked: &BTreeMap<String, Vec<Reason>>,
+        stays: &dyn Fn(&str) -> bool,
         memo: &mut HashMap<String, Option<String>>,
     ) -> Option<String> {
         if let Some(known) = memo.get(name) {
             return known.clone();
         }
-        let by = model.targets[name]
-            .covered_by
-            .iter()
-            .map(|n| n.name.as_str())
-            .find(|by| picked.contains_key(*by) && covering(model, by, picked, memo).is_none());
-        let by = by.map(String::from);
+        let names = model.targets[name].covered_by.iter().map(|n| &n.name);
+        let by = names
+            .filter(|by| !stays(name) && picked.contains_key(*by))
+            .find(|by| covering(model, by, picked, stays, memo).is_none())
+            .cloned();
         memo.insert(name.to_string(), by.clone());
         by
     }
@@ -375,7 +395,7 @@ pub(in crate::select) fn split_covered(
     let mut run = Vec::new();
     let mut covered = Vec::new();
     for name in picked.keys() {
-        let by = covering(model, name, &picked, &mut memo);
+        let by = covering(model, name, &picked, stays, &mut memo);
         let target = Planned {
             name: name.clone(),
             reasons: picked[name].clone(),

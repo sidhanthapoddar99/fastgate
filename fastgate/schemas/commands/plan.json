@@ -359,6 +359,7 @@
         "fate",
         "rule",
         "owner",
+        "also_owned",
         "readers",
         "shadowed"
       ],
@@ -390,6 +391,18 @@
             "string",
             "null"
           ]
+        },
+        "also_owned": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["owner", "rule"],
+            "properties": {
+              "owner": { "type": "string" },
+              "rule": { "$ref": "#/$defs/rule" }
+            }
+          },
+          "description": "The other boundaries that own the path, each with the glob that matched. Each selects its own targets too, and a target that several select runs once."
         },
         "readers": {
           "type": "array",

@@ -35,6 +35,7 @@ pub(crate) const SAVED_SCHEMA: u32 = 11;
 pub(crate) const STARTER_SCHEMA: u32 = 12;
 pub(crate) const CASE_SETS_SCHEMA: u32 = 13;
 pub(crate) const MEANS_SCHEMA: u32 = 14;
+pub(crate) const OVERLAP_SCHEMA: u32 = 15;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -107,6 +108,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: MEANS_SCHEMA,
         sql: MEANS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: OVERLAP_SCHEMA,
+        sql: "ALTER TABLE command_target ADD COLUMN overlap INTEGER;",
         oldest_usable: 4,
     },
 ];

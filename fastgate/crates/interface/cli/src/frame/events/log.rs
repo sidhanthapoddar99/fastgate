@@ -259,8 +259,14 @@ fn target_text(t: &Value) -> String {
     let c = &t["cases"];
     let cases = if c.is_object() {
         format!(
-            "{} cases, {} passed, {} failed, {} not run",
-            c["selected"], c["passed"], c["failed"], c["not_run"]
+            "{} cases, {} passed, {} failed, {} not run{}",
+            c["selected"],
+            c["passed"],
+            c["failed"],
+            c["not_run"],
+            crate::runview::overlap::text(c)
+                .map(|said| format!(", {said}"))
+                .unwrap_or_default()
         )
     } else {
         "no case counts".to_owned()

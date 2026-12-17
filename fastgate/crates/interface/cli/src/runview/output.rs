@@ -4,6 +4,7 @@
 
 use super::Picked;
 use super::failures::{self, Failure};
+use super::overlap::{self, Ran};
 use crate::frame::spec::Outcome;
 use fastgate_base::starter::Starter;
 use fastgate_base::time::millis;
@@ -148,12 +149,14 @@ fn fields(
     fails: &[Failure],
     truncated: bool,
 ) -> Vec<(&'static str, Value)> {
-    let targets: Vec<Value> = s
+    let mut targets: Value = s
         .report
         .targets
         .iter()
         .map(|target| target_json(s, target))
         .collect();
+    let mut cases = json!(total);
+    overlap::note(&mut targets, &mut cases, &overlapping(s));
     let (steps, left_out) = steps_and_left_out(s);
     let mut fields = vec![
         ("run_id", json!(s.run_id)),
@@ -168,10 +171,10 @@ fn fields(
             "machine",
             json!({"load_max": s.report.seen.load_max, "over_full": s.report.seen.over_full}),
         ),
-        ("targets", json!(targets)),
+        ("targets", targets),
         ("steps", json!(steps)),
         ("left_out", json!(left_out)),
-        ("cases", json!(total)),
+        ("cases", cases),
         (
             "failures",
             json!(&fails[..fails.len().min(failures::MAX_FAILURES)]),
@@ -185,6 +188,24 @@ fn fields(
         fields.push(("set", json!(s.set_overrides)));
     }
     fields
+}
+
+/// The cases that more than one target of the report judged, without those a tool answered from a
+/// result it had saved.
+fn overlapping(s: &Shown<'_>) -> overlap::Found {
+    let judged = |row: &&fastgate_run::verdict::Judged| {
+        matches!(row.status, CaseStatus::Passed | CaseStatus::Failed)
+            && row.result.replayed == fastgate_run::Replay::No
+    };
+    let ran = s.report.targets.iter().map(|target| Ran {
+        target: &target.name,
+        cases: Some(
+            (target.cases.iter().filter(judged))
+                .map(|row| row.result.id.0.as_str())
+                .collect(),
+        ),
+    });
+    overlap::count(s.runs, s.root, &ran.collect::<Vec<_>>())
 }
 
 /// The steps that ran, and the targets left out, each with why.

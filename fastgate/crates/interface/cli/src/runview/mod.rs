@@ -9,6 +9,7 @@ pub(crate) mod cache;
 pub(crate) mod cached;
 pub(crate) mod cap;
 pub(crate) mod costs;
+pub(crate) mod covered;
 pub(crate) mod explain;
 pub(crate) mod failure_output;
 pub(crate) mod failures;
@@ -16,6 +17,7 @@ pub(crate) mod faults;
 pub(crate) mod model;
 pub(crate) mod order;
 pub(crate) mod output;
+pub(crate) mod overlap;
 pub(crate) mod phases;
 pub(crate) mod progress;
 pub(crate) mod record;
@@ -391,18 +393,26 @@ pub(crate) fn pick(
         .get_many::<String>("targets")
         .map(|v| v.cloned().collect())
         .unwrap_or_default();
+    // A case has another ID under a target with parts than in the part itself, so the choice of
+    // one case leaves every target that may hold it.
+    let one_case = m.get_one::<String>("case").is_some();
     if m.get_flag("all") {
-        let mut picked = named(
-            loaded,
-            &loaded.config.runs.keys().cloned().collect::<Vec<_>>(),
-        )?;
+        let all: Vec<_> = loaded.config.runs.keys().cloned().collect();
+        let mut picked = named(loaded, &all)?;
         picked.header = "every test target in every boundary".into();
+        if !one_case {
+            covered::leave_out(loaded, &mut picked, &[]);
+        }
         return Ok(picked);
     }
     let changed = m.get_one::<String>("changed").map(String::as_str);
     if !names.is_empty() {
         let _span = fastgate_base::trace::span("selection");
-        return boundaries::explicit(loaded, opened, &names, changed);
+        let mut picked = boundaries::explicit(loaded, opened, &names, changed)?;
+        if !one_case {
+            covered::leave_out(loaded, &mut picked, &names);
+        }
+        return Ok(picked);
     }
     choose(loaded, opened, changed)
 }

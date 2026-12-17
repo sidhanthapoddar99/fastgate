@@ -238,3 +238,19 @@ fn where_it_built_is_said_only_for_a_target_that_built() {
         &["built on disk: no RAM budget is set"],
     );
 }
+
+#[test]
+fn cases_that_two_targets_judged_are_said_to_overlap() {
+    let overlap = |count| {
+        let doc = friday(|run| {
+            let cases = run.targets.iter_mut().find_map(|t| t.cases.as_mut());
+            cases.expect("a target with cases").overlap = count;
+        });
+        opened(doc, FULL, None).screen(120, 40)
+    };
+    says(&overlap(Some(6)), &[", 6 overlap"]);
+    for none in [None, Some(0)] {
+        let screen = overlap(none);
+        assert!(!screen.contains("overlap"), "{screen}");
+    }
+}

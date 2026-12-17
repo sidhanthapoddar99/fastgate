@@ -53,6 +53,7 @@ The fields of `run` in detail:
 | `failures[]` | `target`, `case`, `why`, `cause`, `location`, `rerun` and `log` of each failed case |
 | `next_action` | the next move, when there is one. `kind` is `fix` (with `location`), `rerun` (with `command`), `wait` or `setup` |
 | `targets[]` | each target's `name`, `status`, `cases`, `log`, and `cache.why` for why it was reused or ran |
+| `cases.overlap`, for the run and for each target | how many of the passed and failed cases an earlier target of the run had judged too: the same ID, runner and folder. The other counts include them. Absent when there is none, null when fastgate did not keep the case IDs |
 
 In a gate, the `details` of the test rung hold the fields of `run`. `verdict` and `next_action` are there only when the rung did not pass. Measurements such as `phases` and `effective_width` can be null. For a split target, `effective_width` counts the CPU time of the parts that ran. A reused part adds no work. If every part reused its pass or a part ran without a CPU reading, the target’s width is unknown.
 

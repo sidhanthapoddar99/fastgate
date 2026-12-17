@@ -280,3 +280,172 @@ fn a_literal_include_warns_even_before_the_file_is_added_to_git() {
         "{doc}"
     );
 }
+
+const OVERLAP: &str = r#"
+[boundary.app]
+paths = ["app/**", "lib/**"]
+
+[boundary.lib]
+paths = ["lib/**"]
+
+[target.whole]
+boundary = "app"
+runner = "parts"
+parts = ["one", "two"]
+
+[target.one]
+boundary = "app"
+selection = "opt-in"
+runner = "command"
+command = ["sh", "app/one.sh"]
+
+[target.two]
+boundary = "app"
+selection = "opt-in"
+runner = "command"
+command = ["sh", "app/two.sh"]
+
+[target.small]
+boundary = "lib"
+runner = "command"
+command = ["sh", "lib/small.sh"]
+covered-by = ["whole"]
+"#;
+
+/// Two boundaries that both own `lib/`, a target with parts, and one that it covers.
+fn overlap(more: &str) -> Sample {
+    let sample = Sample::new();
+    sample.write("fastgate.toml", &format!("{OVERLAP}{more}"));
+    for name in ["app/one.sh", "app/two.sh", "lib/small.sh"] {
+        sample.write(name, "exit 0\n");
+    }
+    commit(sample.dir.path(), "two boundaries that overlap");
+    sample
+}
+
+fn left_out<'a>(doc: &'a Value, name: &str) -> &'a str {
+    let mut rows = doc["left_out"].as_array().unwrap().iter();
+    let row = rows.find(|row| row["target"] == name);
+    row.unwrap_or_else(|| panic!("{name} ran: {doc}"))["why"]
+        .as_str()
+        .unwrap()
+}
+
+#[test]
+fn a_boundary_and_all_run_each_part_once_and_leave_out_what_another_target_covers() {
+    let sample = overlap("");
+    for args in [&["run", "--all"][..], &["run", "app", "lib"]] {
+        let doc = selected(&sample, args, &["whole"]);
+        for name in ["one", "two", "small"] {
+            assert_eq!(left_out(&doc, name), "covered by whole", "{args:?}: {doc}");
+        }
+        assert_eq!(doc["cases"]["selected"], 2, "{doc}");
+    }
+    selected(&sample, &["run", "lib"], &["small"]);
+}
+
+#[test]
+fn a_target_typed_by_name_runs_unless_it_is_a_part_of_one_that_runs() {
+    let sample = overlap("");
+    selected(&sample, &["run", "app", "small"], &["small", "whole"]);
+    selected(&sample, &["run", "one", "whole"], &["whole"]);
+    selected(&sample, &["run", "one"], &["one"]);
+}
+
+#[test]
+fn a_changed_boundary_runs_each_part_once() {
+    let sample = overlap("");
+    sample.write("app/one.sh", "true\n");
+    let args = ["run", "app", "--changed", "HEAD"];
+    let doc = selected(&sample, &args, &["whole"]);
+    assert_eq!(left_out(&doc, "one"), "covered by whole", "{doc}");
+}
+
+#[test]
+fn one_case_is_looked_for_in_the_part_and_in_the_target_that_holds_it() {
+    let sample = overlap("");
+    let ran = |case: &str| {
+        let (doc, out) = sample.json(&["run", "app", "--case", case]);
+        assert_eq!(code(&out), 0, "{case}: {doc}");
+        assert_eq!(doc["cases"]["selected"], 1, "{case}: {doc}");
+        let rows = doc["targets"].as_array().unwrap().clone();
+        let hit = rows.iter().find(|row| row["cases"]["selected"] == 1);
+        hit.unwrap()["name"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(ran("one"), "one");
+    assert_eq!(ran("one::one"), "whole");
+}
+
+const AGAIN: &str = r#"
+[target.again]
+boundary = "lib"
+runner = "command"
+command = ["sh", "lib/small.sh"]
+"#;
+
+#[test]
+fn a_case_that_two_targets_judge_is_counted_as_overlap() {
+    let sample = overlap(AGAIN);
+    let doc = selected(&sample, &["run", "lib", "--no-cache"], &["again", "small"]);
+    assert_eq!(doc["cases"]["selected"], 2, "{doc}");
+    assert_eq!(doc["cases"]["overlap"], 1, "{doc}");
+    let rows = doc["targets"].as_array().unwrap();
+    let of = |name: &str| &rows.iter().find(|row| row["name"] == name).unwrap()["cases"];
+    assert!(of("again").get("overlap").is_none(), "{doc}");
+    assert_eq!(of("small")["overlap"], 1, "{doc}");
+    let out = sample.run(&["run", "lib", "--no-cache", "--agent"]);
+    let said = crate::common::stdout(&out);
+    assert!(said.contains("2 cases, 1 overlap"), "{said}");
+    // A pass that is reused judges nothing, so nothing is judged twice.
+    selected(&sample, &["run", "lib"], &["again", "small"]);
+    let doc = selected(&sample, &["run", "lib"], &["again", "small"]);
+    assert!(doc["cases"].get("overlap").is_none(), "{doc}");
+}
+
+#[test]
+fn check_names_two_targets_that_run_the_same_tests_until_one_covers_the_other() {
+    let found = |more: &str| {
+        let sample = overlap(more);
+        let (doc, out) = sample.json(&["check"]);
+        assert_eq!(code(&out), 0, "{doc}");
+        warning(&doc, "FG4023").then(|| doc.to_string())
+    };
+    assert_eq!(found(""), None);
+    let said = found(AGAIN).expect("a warning");
+    assert!(
+        said.contains("`small` runs the same tests as `again`"),
+        "{said}"
+    );
+    assert!(said.contains("covered-by"), "{said}");
+    assert_eq!(found(&format!("{AGAIN}covered-by = [\"small\"]\n")), None);
+    // A part runs inside its parent, so the parent is the one that can cover another target.
+    let part = AGAIN.replace("lib/small.sh", "app/one.sh");
+    let said = found(&part).expect("a warning");
+    assert!(
+        said.contains("`again` runs the same tests as `one`, a part of `whole`,"),
+        "{said}"
+    );
+    assert!(said.contains("covered-by = [\\\"whole\\\"]"), "{said}");
+    assert_eq!(found(&format!("{part}covered-by = [\"whole\"]\n")), None);
+    assert_eq!(found(&format!("{AGAIN}env = {{ MODE = \"b\" }}\n")), None);
+}
+
+#[test]
+fn a_plan_names_every_boundary_that_owns_a_path() {
+    let sample = overlap("");
+    let (doc, out) = sample.json(&["plan", "--explain", "lib/small.sh"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let path = &doc["paths"][0];
+    let owners = [&path["owner"], &path["also_owned"][0]["owner"]];
+    assert!(
+        owners.contains(&&Value::from("app")) && owners.contains(&&Value::from("lib")),
+        "{doc}"
+    );
+    assert_eq!(path["also_owned"][0]["rule"]["glob"], "lib/**", "{doc}");
+    let (doc, _) = sample.json(&["plan", "--explain", "app/one.sh"]);
+    assert_eq!(
+        doc["paths"][0]["also_owned"],
+        serde_json::json!([]),
+        "{doc}"
+    );
+}

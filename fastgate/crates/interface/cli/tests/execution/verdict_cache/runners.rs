@@ -193,18 +193,30 @@ fn parts_that_run_side_by_side_reuse_their_passes_too() {
 }
 
 #[test]
-fn a_target_that_one_run_starts_alone_and_as_a_part_stores_no_pass() {
-    let project = Project::new(PARTS);
+fn a_target_that_one_run_starts_in_two_targets_stores_no_pass() {
+    let both = "[target.u]\nboundary = 'scripts'\nrunner = 'parts'\nparts = ['a']\n";
+    let project = Project::new(&format!("{PARTS}{both}"));
     let invoke = |names: &[&str]| {
         let args = [&["run", "--cache", "--json"][..], names].concat();
         assert_json_exit(&project.0.invoke(&args, "one"), 0)
     };
-    invoke(&["t", "a"]);
+    let report = invoke(&["t", "u"]);
     assert_eq!(project.ran("a"), 2);
+    assert_eq!(report["cases"]["overlap"], 1, "{report}");
     let report = invoke(&["a"]);
     assert_eq!(project.ran("a"), 3, "{report}");
     let report = invoke(&["a"]);
     assert_eq!(project.ran("a"), 3, "{report}");
+}
+
+#[test]
+fn a_target_named_beside_the_one_it_is_a_part_of_runs_once_and_keeps_its_pass() {
+    let project = Project::new(PARTS);
+    for _ in 0..2 {
+        let args = ["run", "--cache", "--json", "t", "a"];
+        let report = assert_json_exit(&project.0.invoke(&args, "one"), 0);
+        assert_eq!(project.ran("a"), 1, "{report}");
+    }
 }
 
 #[test]

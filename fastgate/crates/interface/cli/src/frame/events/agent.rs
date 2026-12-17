@@ -350,10 +350,10 @@ fn verdict_line(doc: &Value) -> String {
     } else {
         parts.push(targets(n("selected")));
     }
-    parts.push(match failed_cases {
-        0 => cases(selected),
-        f => format!("{}, {} failed", cases(selected), count(f)),
-    });
+    let failed = (failed_cases > 0).then(|| format!("{} failed", count(failed_cases)));
+    let said = [cases(selected)].into_iter().chain(failed);
+    let said = said.chain(crate::runview::overlap::text(tally));
+    parts.push(said.collect::<Vec<_>>().join(", "));
     parts.extend(skipped(tally));
     parts.extend(crate::runview::cached::text(
         doc["targets"].as_array().into_iter().flatten(),

@@ -37,6 +37,7 @@ pub(super) fn cost(project: &str, run: &str, ran: &Ran) -> TargetCost {
             failed,
             skipped,
             not_run: 0,
+            overlap: None,
         }),
         writes: Part::Read(Writes {
             bytes: tenths * 100_000_000,

@@ -30,6 +30,7 @@ pub(crate) fn missing_program(run: &mut CommandRun) {
         failed: 0,
         skipped: 0,
         not_run: 0,
+        overlap: None,
     });
     let failure = &mut run.failures[0];
     (failure.target, failure.status) = ("broken".into(), "not_run".into());

@@ -79,7 +79,13 @@ fn tests(cx: &Cx<'_>, run: &CommandRun, _: usize) -> Told {
         (missing, "", "not counted", Role::Dim),
     ];
     let passed = format!("{} passed", fmt::number(sum(|c| c.passed)));
-    (Line::raw(passed), Line::from(others_in_words(cx, &others)))
+    let mut context = others_in_words(cx, &others);
+    // Two targets that hold the same tests ran them twice, and the sum counts them twice.
+    let overlap = sum(|c| c.overlap.unwrap_or(0));
+    if overlap > 0 {
+        context.push(Span::raw(format!(", {} overlap", fmt::number(overlap))));
+    }
+    (Line::raw(passed), Line::from(context))
 }
 
 /// The tests that did not pass, each kind that there is with its count.

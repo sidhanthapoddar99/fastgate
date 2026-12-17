@@ -182,7 +182,9 @@ impl Inputs {
         if let Mode::Test(names) = mode
             && !names.is_empty()
         {
-            return runview::named(loaded, names);
+            let mut picked = runview::named(loaded, names)?;
+            runview::covered::leave_out(loaded, &mut picked, names);
+            return Ok(picked);
         }
         let names: Vec<_> = runview::automatic_tests(loaded).cloned().collect();
         if names.is_empty() {
@@ -202,7 +204,9 @@ impl Inputs {
             )?;
             Ok(runview::from_changed(loaded, made))
         } else {
-            runview::named(loaded, &names)
+            let mut picked = runview::named(loaded, &names)?;
+            runview::covered::leave_out(loaded, &mut picked, &[]);
+            Ok(picked)
         }
     }
 

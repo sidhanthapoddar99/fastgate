@@ -210,6 +210,7 @@ fn cases(cases: &CaseCounts) -> String {
         (cases.failed, "failed"),
         (cases.skipped, "skipped"),
         (cases.not_run, "not run"),
+        (cases.overlap.unwrap_or(0), "overlap"),
     ];
     let said = kinds.iter().filter(|(n, _)| *n > 0);
     let said: Vec<String> = said
