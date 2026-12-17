@@ -34,6 +34,7 @@ pub(crate) const ASKED_SCHEMA: u32 = 10;
 pub(crate) const SAVED_SCHEMA: u32 = 11;
 pub(crate) const STARTER_SCHEMA: u32 = 12;
 pub(crate) const CASE_SETS_SCHEMA: u32 = 13;
+pub(crate) const MEANS_SCHEMA: u32 = 14;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -101,6 +102,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: CASE_SETS_SCHEMA,
         sql: CASE_SETS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: MEANS_SCHEMA,
+        sql: MEANS,
         oldest_usable: 4,
     },
 ];
@@ -413,6 +419,12 @@ CREATE TRIGGER case_set_of_a_pruned_target AFTER DELETE ON target_run BEGIN
 END;
 DROP INDEX IF EXISTS keyed_case_run_by_key;
 DROP INDEX IF EXISTS case_run_by_case;
+";
+
+/// Step 14 keeps the threads a command was granted and the memory each target held on average.
+const MEANS: &str = "
+ALTER TABLE command_run ADD COLUMN grant_threads INTEGER;
+ALTER TABLE command_target ADD COLUMN average_bytes INTEGER;
 ";
 
 /// The two numbers of a store.

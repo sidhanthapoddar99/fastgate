@@ -5,7 +5,7 @@ mod world;
 use super::*;
 use crate::testing::story;
 use fastgate_status::Part;
-use ratatui::crossterm::event::KeyCode;
+use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::sync::atomic::Ordering;
 use world::{Hands, key, play, pressed, real};
 
@@ -180,4 +180,32 @@ fn a_key_acts_on_the_row_that_was_drawn_not_on_one_that_came_with_it() {
     let played = play(NEVER, copies, real);
     let drawn = "cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all";
     assert_eq!(played.sent, [osc52(drawn)]);
+}
+
+#[test]
+fn of_mouse_moves_in_a_row_only_the_last_is_answered() {
+    let at = |kind, column| {
+        Mail::Said(Msg::Mouse(MouseEvent {
+            kind,
+            column,
+            row: 1,
+            modifiers: KeyModifiers::NONE,
+        }))
+    };
+    let (moved, down) = (
+        MouseEventKind::Moved,
+        MouseEventKind::Down(MouseButton::Left),
+    );
+    let mails = vec![
+        at(moved, 1),
+        at(moved, 2),
+        at(down, 2),
+        at(moved, 3),
+        at(moved, 4),
+    ];
+    let kept = last_moves(mails).into_iter().map(|mail| match mail {
+        Mail::Said(Msg::Mouse(event)) => event.column,
+        _ => panic!("only the mouse was sent"),
+    });
+    assert_eq!(kept.collect::<Vec<_>>(), [2, 2, 4]);
 }

@@ -20,7 +20,7 @@ fn tests(r: &CommandRun) -> Vec<&str> {
         .collect()
 }
 
-/// `gate`, the only target, `api and 2 more` when they were asked for by name, or `3 targets`.
+/// `gate`, the only target, or `3 targets`: a detail names them.
 pub(crate) fn run_name(r: &CommandRun) -> String {
     let args = r.args.as_deref().unwrap_or_default();
     let tests = tests(r);
@@ -32,10 +32,7 @@ pub(crate) fn run_name(r: &CommandRun) -> String {
             _ => r.command.clone(),
         },
         [one] => (*one).to_owned(),
-        all => match args.iter().find(|a| all.contains(&a.as_str())) {
-            Some(first) => format!("{first} and {} more", all.len() - 1),
-            None => format!("{} targets", all.len()),
-        },
+        all => format!("{} targets", all.len()),
     }
 }
 

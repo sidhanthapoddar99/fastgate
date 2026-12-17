@@ -59,7 +59,7 @@ fn flowing(screen: &str) -> Vec<String> {
             if columns.len() <= at {
                 columns.resize(at + 1, Vec::new());
             }
-            columns[at].push(part.trim_start_matches('▌'));
+            columns[at].push(part.trim_start_matches('▌').trim_end_matches('▐'));
         }
     }
     let joined = columns.iter().map(|c| c.join(" "));
@@ -130,7 +130,7 @@ fn a_run_that_reused_everything_wrote_nothing_that_could_be_measured() {
     // The row says it where it has the columns, else the detail beside it does.
     match row.contains("passed") {
         true => assert!(row.contains("—    6 of 6"), "{row}"),
-        false => says(&screen, &["Wrote —", "Reused 6 of 6"]),
+        false => says(&screen, &["Reused 6 of 6", "all reused"]),
     }
 }
 
@@ -196,7 +196,7 @@ fn a_run_of_no_time_draws() {
     fits(&doc, "2 enter");
     let screen = screen(doc, FULL, "");
     says(&screen, &["0ms"]);
-    assert_eq!(screen.matches('█').count(), 1, "only the legend\n{screen}");
+    assert!(!screen.contains('█'), "no bar and no sign of one\n{screen}");
 }
 
 #[test]

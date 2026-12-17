@@ -7,6 +7,8 @@ use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::silent;
 use crate::pages::opened::{fault, words};
+use crate::pages::ran;
+use crate::pages::said::Said;
 use crate::pages::which::{self, Which};
 use crate::pages::{Copied, Detail, Room};
 use crate::say;
@@ -36,6 +38,23 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
     judged.extend(why(cx, run, room.width));
     let lines = which::first(facts, judged, room.rows);
     let again = Copied::run(run, None).lines(cx, ("Run it again", NAME), room.width);
+    if room.scrolls() {
+        // The bar, its signs and what the run wrote stand below in full. One that was stopped
+        // kept none of its parts, so it has only the short form.
+        let reused = match silent(run) {
+            Some(_) => beside,
+            None => super::row::told_reused(cx, run),
+        };
+        let mut said = Said::default();
+        said.add(lines.into_iter().chain(reused).chain(again));
+        said.join(ran::did(cx, run, (room.width, NAME)));
+        return Detail {
+            title: Line::raw("Details"),
+            right: result(cx, run),
+            lines: said.lines,
+            hints: said.hints,
+        };
+    }
     // The list's bars have their signs here, last, so they give way first.
     let signs = match super::row::set(cx, false) {
         Set::Few => Vec::new(),
@@ -54,6 +73,7 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
         title: Line::raw("Details"),
         right: result(cx, run),
         lines: lines.take(usize::from(room.rows)).collect(),
+        hints: Vec::new(),
     }
 }
 

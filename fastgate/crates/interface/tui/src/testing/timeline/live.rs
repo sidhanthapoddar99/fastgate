@@ -140,6 +140,7 @@ fn started(
         charged: true,
         parent_project: None,
         claim: false,
+        targets: None,
         note: None,
     }
 }

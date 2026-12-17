@@ -147,6 +147,7 @@ pub(in crate::pages::analytics) fn graph(
         )),
         right: key,
         lines,
+        hints: Vec::new(),
     })
 }
 

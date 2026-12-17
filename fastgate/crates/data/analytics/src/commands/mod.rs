@@ -66,6 +66,8 @@ pub struct Command {
     pub edited: Option<String>,
     /// The memory it was granted, which its targets share.
     pub grant_bytes: Option<u64>,
+    /// The threads it was granted, which its targets share.
+    pub grant_threads: Option<u32>,
     pub targets: Vec<TargetCost>,
     pub reused: Vec<Reused>,
     pub failures: Vec<Failed>,
@@ -90,6 +92,8 @@ pub struct TargetCost {
     /// Where its build outputs went and why, when it keeps any.
     pub placement: Option<(String, Option<String>)>,
     pub peak_bytes: Option<u64>,
+    /// The memory it held on average while it ran.
+    pub average_bytes: Option<u64>,
     pub log: Option<String>,
 }
 

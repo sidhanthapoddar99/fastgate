@@ -2,6 +2,7 @@
 //! listed was settled when the state changed.
 
 pub(crate) mod bars;
+pub(crate) mod detail;
 mod foot;
 pub(crate) mod help;
 pub(crate) mod layout;
@@ -13,7 +14,7 @@ pub(crate) mod table;
 use crate::app::mode::Mode;
 use crate::app::{App, Shown};
 use crate::cx::Cx;
-use crate::pages::{Detail, Room};
+use crate::pages::Detail;
 use crate::theme::{Role, Theme};
 use crate::widgets;
 use crate::widgets::panel::{self, Head};
@@ -83,6 +84,9 @@ fn frame(app: &App, buf: &mut Buffer) {
     }
     foot::keys(app, buf, frame.keys);
     foot::notice(app, buf, frame.notice);
+    if let Some((at, tip)) = app.tipped() {
+        over::tip::draw(t, buf, at, &tip);
+    }
 }
 
 fn body(app: &App, cx: &Cx<'_>, buf: &mut Buffer) {
@@ -119,9 +123,8 @@ fn parts(app: &App, cx: &Cx<'_>, shown: &Shown, body: &Body, buf: &mut Buffer) {
         boxed(cx.theme, buf, body.graph, graph);
     }
     table::draw(app, cx, body, buf);
-    if let Some(at) = app.selected().filter(|_| body.detail.height > 0) {
-        let make = |room| shown.model.detail(cx, at, room);
-        spilled(cx.theme, buf, body.detail, make);
+    if let Some(laid) = detail::Laid::of(app, cx, body.detail) {
+        laid.draw(cx.theme, buf);
     }
     if body.below.height > 0
         && let Some(below) = shown.model.below(cx, inner_room(body.below))
@@ -139,54 +142,6 @@ pub(crate) fn boxed(t: &Theme, buf: &mut Buffer, area: Rect, detail: Detail) {
     };
     let inner = panel::draw(t, buf, area, &head);
     panel::fill(buf, inner, detail.lines);
-}
-
-/// A detail whose head may be longer than the top edge of its box. Then the head stands inside,
-/// as the box's first lines, and the page is asked again for the rows that are left, so that no
-/// word of it is cut. The edge keeps a word that says what the box is.
-pub(crate) fn spilled(t: &Theme, buf: &mut Buffer, area: Rect, make: impl Fn(Room) -> Detail) {
-    let room = inner_room(area);
-    let detail = make(room);
-    let head = Head {
-        title: detail.title.clone(),
-        note: detail.right.clone(),
-        focused: false,
-    };
-    let (title_fits, note_fits) = panel::on_edge(&head, area.width);
-    if note_fits {
-        return boxed(t, buf, area, detail);
-    }
-    let mut inside = Vec::new();
-    if !title_fits {
-        let words = crate::widgets::plain(&detail.title.spans);
-        let lines = crate::widgets::wrapped(t, Role::Text, &words, room.width);
-        inside.extend(lines.into_iter().map(|line| line.patch_style(t.bold())));
-    }
-    // A note that fits its line keeps its own colours, such as a project's dot.
-    match detail.right.width() {
-        0 => {}
-        width if width <= usize::from(room.width) => inside.push(detail.right.clone()),
-        _ => {
-            let note = crate::widgets::plain(&detail.right.spans);
-            inside.extend(crate::widgets::wrapped(t, Role::Dim, &note, room.width));
-        }
-    }
-    let left = room
-        .rows
-        .saturating_sub(u16::try_from(inside.len()).unwrap_or(u16::MAX));
-    let detail = make(Room { rows: left, ..room });
-    let title = match title_fits {
-        true => detail.title,
-        false => Line::raw("Selected"),
-    };
-    let head = Head {
-        title,
-        note: Line::default(),
-        focused: false,
-    };
-    let inner = panel::draw(t, buf, area, &head);
-    inside.extend(detail.lines);
-    panel::fill(buf, inner, inside);
 }
 
 /// Lines from the top of the area, one column free at its right edge when they are moved in.

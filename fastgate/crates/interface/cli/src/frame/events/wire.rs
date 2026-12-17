@@ -2,6 +2,7 @@
 
 use super::{Line, Mode, emit};
 use fastgate_base::sync::lock;
+use fastgate_queue::store::Board;
 use serde_json::{Value, json};
 use std::{
     io::{self, Write},
@@ -75,6 +76,13 @@ impl Ticker {
         let mut state = lock(&self.state);
         super::observe::tick(&mut state, self.mode, self.started, now)
     }
+
+    /// Writes what the targets do now. A write that fails only leaves the file as it was.
+    fn show(&self, board: Option<&Board>) {
+        let Some(board) = board else { return };
+        let targets = lock(&self.state).progress.shown();
+        let _ = targets.map(|targets| board.write(&targets));
+    }
 }
 
 const TICK: Duration = Duration::from_secs(1);
@@ -86,6 +94,8 @@ pub(super) fn write_live(receive: &mpsc::Receiver<Line>, ticker: &Ticker) -> Wri
         log_fault: None,
     };
     let mut writable = true;
+    // Dropped, and so removed, when the run's lines end.
+    let mut board = None;
     // The live view draws on its own clock, ten times a second; the log's progress and the
     // agent's heartbeat keep their own once-a-second and once-a-minute limits.
     let mut screen = (ticker.mode == Mode::Live).then(super::live::Screen::new);
@@ -107,7 +117,11 @@ pub(super) fn write_live(receive: &mpsc::Receiver<Line>, ticker: &Ticker) -> Wri
             next_tick = now + every;
         }
         for line in lines {
-            write_one(line, &mut written, &mut writable);
+            match line {
+                Line::Board(new) => ticker.show(Some(board.insert(new))),
+                Line::Targets => ticker.show(board.as_ref()),
+                line => write_one(line, &mut written, &mut writable),
+            }
         }
     }
     if let Some(screen) = screen.as_mut() {
@@ -118,7 +132,7 @@ pub(super) fn write_live(receive: &mpsc::Receiver<Line>, ticker: &Ticker) -> Wri
 
 fn write_one(line: Line, written: &mut Written, writable: &mut bool) {
     let result = match line {
-        Line::End => return,
+        Line::End | Line::Board(_) | Line::Targets => return,
         Line::Event(mut event) => {
             event["seq"] = json!(written.seq);
             written.seq += 1;

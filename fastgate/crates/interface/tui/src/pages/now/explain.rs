@@ -43,9 +43,6 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The name of a run that has more than one target.
-const SEVERAL: &str = "several targets";
-
 type Said = Vec<(String, String)>;
 
 pub(super) fn row(cx: &Cx<'_>, row: Option<Row<'_>>) -> Said {
@@ -69,9 +66,11 @@ fn running(q: &QueueView, r: &Running, said: &mut Said) {
     let mut add = |name: &str, text: String| said.push((name.into(), text));
     match (live::left(r, 0), r.usual_ms) {
         // The queue keeps the time of one target at a time.
-        (Left::Unknown, None) if r.target == SEVERAL => add(
+        (Left::Unknown, None) if live::is_several(r) => add(
             "Left",
-            "It has several targets, so no usual time is kept for it.".into(),
+            "It has several targets, so no usual time is kept for it. Details has the usual time \
+             of each target."
+                .into(),
         ),
         (Left::Unknown, None) => add(
             "Left",

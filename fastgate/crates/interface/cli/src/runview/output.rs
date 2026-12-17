@@ -237,6 +237,7 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
         "tool": t.tool,
         "wall_ms": ms(t.wall),
         "peak_bytes": t.peak_bytes,
+        "average_bytes": t.average.map(|held| held.bytes()),
         "peak_scope": t.peak_scope,
         "write_bytes": t.writes.ok().map(|used| used.bytes),
         "write_source": t.writes.map_or("unknown", |used| used.source),

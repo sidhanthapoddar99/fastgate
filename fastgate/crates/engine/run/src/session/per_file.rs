@@ -52,7 +52,8 @@ pub(super) fn execute(
     watch.begin_window();
     let reading = group.reader();
     let read = || busy::Sample::from(reading());
-    let (mut batch, measured) = busy::watched(&read, || {
+    let memory = group.memory_reader();
+    let (mut batch, used) = busy::watched(&read, &memory, || {
         let _run = fastgate_base::trace::target_span("command_run", target.name);
         group.collect(&selection, &log, progress)
     });
@@ -76,7 +77,7 @@ pub(super) fn execute(
     };
     let samples = Samples {
         peak,
-        busy: measured,
+        used,
         wall: started.elapsed(),
     };
     let report = report(req, target, (verdict, list), batch, samples, log);
@@ -262,7 +263,7 @@ fn stop(
 
 struct Samples {
     peak: Option<u64>,
-    busy: Option<busy::Busy>,
+    used: busy::Used,
     wall: Duration,
 }
 
@@ -301,7 +302,8 @@ fn report(
         peak_scope: super::peak_scope(samples.peak),
         build_placement: crate::placement::Placement::Disk("no managed build directory".into()),
         writes: batch.writes.unwrap_or(Err("no file started")),
-        busy: samples.busy,
+        average: samples.used.memory,
+        busy: samples.used.busy,
         phases: Default::default(),
         log,
         parts: Vec::new(),

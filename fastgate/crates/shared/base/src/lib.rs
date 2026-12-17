@@ -28,6 +28,7 @@ pub mod pipe;
 #[cfg(target_os = "linux")]
 pub mod proc;
 pub mod process;
+pub mod progress;
 pub mod random;
 #[cfg(target_os = "linux")]
 pub mod reaper;

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.3
+
+The live view says what each target of a run does and what a run used. No config change.
+
+- Details lists every target of a running run with its state (queued, building, running, passed, failed), its time so far and its usual time. The list then says `5 targets`, not `several targets`. Named limits: on macOS and Windows, and for a run of 0.3.2 or older, the view still says `several targets`.
+- Details of a finished run says where its time went, the threads it kept busy on average and the share that stood idle, its memory on average and at most, what it wrote, and each target with its time, what it used and what a reused pass saved. The last runs of the same targets come after that.
+- Details scrolls, with the wheel over it or with `J` and `K`.
+- The mouse over a bar, a target, a last run or the machine's chart says exactly what it shows.
+- A run now keeps two more numbers: the memory each target held on average and the threads the run was given. `fastgate run --json` and `status --json` have them as `average_bytes` and `grant_threads`. Runs from before say `not recorded`, and memory on average is kept on Linux only. 0.3.2 still opens the same store.
+- `status --json` and `queue --json` have `targets` on a running run: the name, the state and the times of each.
+
 ## 0.3.2
 
 The live view and setup, rebuilt, and fastgate updates itself. 0.3.1 was never released; its changes ship here. No config change: a 0.3.0 config loads as it is.

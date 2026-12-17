@@ -161,6 +161,10 @@ impl PageModel for Now {
         vec![Line::raw(columns::nothing(cx)), Line::from(start)]
     }
 
+    fn tells_all(&self) -> bool {
+        true
+    }
+
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
         match self.at(cx, at) {
             Some(Row::Run(r)) => row::run::detail(cx, r, room),
@@ -178,6 +182,7 @@ impl PageModel for Now {
             title: Line::raw("Last finished"),
             right: Line::default(),
             lines: unread(cx, &gap),
+            hints: Vec::new(),
         })
     }
 

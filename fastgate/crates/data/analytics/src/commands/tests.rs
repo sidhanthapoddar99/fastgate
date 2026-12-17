@@ -41,6 +41,7 @@ fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
         phases: Ok(Phases::default()),
         placement: None,
         peak_bytes: None,
+        average_bytes: None,
         log: None,
     }
 }
@@ -65,6 +66,7 @@ fn command(id: &str, started_ms: i64) -> Command {
         edited: None,
         saved_ms: Some(NOON - 12_000),
         grant_bytes: None,
+        grant_threads: None,
         targets: Vec::new(),
         reused: Vec::new(),
         failures: Vec::new(),
@@ -409,8 +411,78 @@ fn a_store_that_only_the_build_before_wrote_is_read_whole() {
         panic!("{:?}", read.commands);
     };
     assert_eq!((&command.args, &command.edited), (&None, &None));
-    assert_eq!(command.grant_bytes, None);
+    assert_eq!((command.grant_bytes, command.grant_threads), (None, None));
+    assert_eq!(command.targets[0].average_bytes, None);
     assert_eq!(command.started_by, Starter::Unknown);
+}
+
+/// A build at schema 13 shares the home with this one until it is updated.
+#[test]
+fn the_build_before_the_means_still_opens_and_writes_a_store_that_has_them() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("store.sqlite");
+    let mut c = command("a", NOON - 5_000);
+    c.grant_threads = Some(24);
+    c.targets = vec![TargetCost {
+        average_bytes: Some(4),
+        ..cost("api", Ok(5))
+    }];
+    keep(&mut open(dir.path()), &c);
+    let older = &MIGRATIONS[..13];
+    let mut before = Store::open_at(&path, older).expect("the older build opens it");
+    before
+        .batch(|tx| {
+            tx.execute_batch(&format!(
+                "INSERT INTO command_run (id, project, started_ms, command, worktree, fastgate,
+                   exit, whole_ns, grant_bytes) VALUES ('b', 'p', {NOON}, 'run', '/w', '0', 0, 1, 2);
+                 INSERT INTO command_target (command_id, kind, target, status, wall_ns, peak_bytes)
+                   VALUES ('b', 'test', 't', 'passed', 5, 9);"
+            ))
+        })
+        .expect("the older build writes it");
+    let reader = Reader::open(&path, older).expect("the older build reads it");
+    let schema = reader.schema();
+    assert_eq!((schema.written, schema.oldest), (14, 4));
+    let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+    let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
+    let [theirs, ours] = read.commands.as_slice() else {
+        panic!("{:?}", read.commands);
+    };
+    assert_eq!(ours, &c);
+    assert_eq!((theirs.grant_bytes, theirs.grant_threads), (Some(2), None));
+    assert_eq!(theirs.targets[0].peak_bytes, Some(9));
+    assert_eq!(theirs.targets[0].average_bytes, None);
+}
+
+/// A store at schema 13 that no command of this build has written yet reads whole.
+#[test]
+fn a_store_without_the_means_reads_them_as_unknown() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("store.sqlite");
+    let mut before = Store::open_at(&path, &MIGRATIONS[..13]).expect("before");
+    before
+        .batch(|tx| {
+            tx.execute_batch(&format!(
+                "INSERT INTO command_run (id, project, started_ms, command, worktree, fastgate,
+                   exit, whole_ns, grant_bytes) VALUES ('a', 'p', {NOON}, 'run', '/w', '0', 0, 1, 2);
+                 INSERT INTO command_target (command_id, kind, target, status, wall_ns, peak_bytes)
+                   VALUES ('a', 'test', 't', 'passed', 5, 9);"
+            ))
+        })
+        .expect("rows");
+    let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+    let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
+    let [command] = read.commands.as_slice() else {
+        panic!("{:?}", read.commands);
+    };
+    assert_eq!(
+        (command.grant_bytes, command.grant_threads),
+        (Some(2), None)
+    );
+    let [target] = command.targets.as_slice() else {
+        panic!("{:?}", command.targets);
+    };
+    assert_eq!((target.peak_bytes, target.average_bytes), (Some(9), None));
 }
 
 #[test]
@@ -615,6 +687,7 @@ fn what_was_written_reads_back_whole() {
     c.args = Some(vec!["--set".into(), "a = \"b c\"".into()]);
     c.edited = Some("Files changed.".into());
     c.grant_bytes = Some(1 << 33);
+    c.grant_threads = Some(24);
     c.started_by = Starter::from_parts(Some("agent"), Some("Codex".into()), Some("1f".into()));
     c.exit = 1;
     c.parts = Ok(Parts {
@@ -642,6 +715,7 @@ fn what_was_written_reads_back_whole() {
             }),
             placement: Some(("disk".into(), Some("no budget".into()))),
             peak_bytes: Some(7),
+            average_bytes: Some(4),
             log: Some("/l".into()),
             ..cost("api", Ok(5))
         },

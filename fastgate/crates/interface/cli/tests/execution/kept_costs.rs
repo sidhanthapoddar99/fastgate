@@ -245,12 +245,14 @@ fn a_run_keeps_how_it_was_asked_for_and_the_memory_it_got() {
         rows(&sample, asked),
         [r#"["t","--agent","--budget","50s"]"#]
     );
-    let granted = "SELECT '' || (grant_bytes > 0) FROM command_run ORDER BY rowid DESC LIMIT 1";
-    assert_eq!(rows(&sample, granted), ["1"]);
+    let granted = "SELECT (grant_bytes > 0) || '|' || (grant_threads > 0) FROM command_run
+         ORDER BY rowid DESC LIMIT 1";
+    assert_eq!(rows(&sample, granted), ["1|1"]);
     let doc = sample.json(&["status", "--machine"]).0;
     let run = &doc["status"]["commands"]["runs"][0];
     assert_eq!(run["args"][1], "--agent", "{run}");
     assert!(run["grant_bytes"].is_u64(), "{run}");
+    assert!(run["grant_threads"].is_u64(), "{run}");
     sample.run_env(&["run", "t", "--filter", secret], &env);
     assert_eq!(rows(&sample, asked), [r#"["t","--filter","[redacted]"]"#]);
 }
@@ -311,7 +313,7 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
     assert_eq!(
         rows(
             &sample,
-            "SELECT DISTINCT args || '|' || (grant_bytes > 0) FROM command_run"
+            "SELECT DISTINCT args || '|' || (grant_bytes > 0 AND grant_threads > 0) FROM command_run"
         ),
         [r#"["--all","--json","--json"]|1"#],
         "as they were given, and the fixture adds one of its own"

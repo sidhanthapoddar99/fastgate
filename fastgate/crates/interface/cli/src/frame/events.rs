@@ -26,6 +26,7 @@ use crate::runview::{
 };
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::cli as code};
+use fastgate_queue::store::Board;
 use fastgate_workspace::git::Place;
 use serde_json::{Value, json};
 use std::{
@@ -103,6 +104,10 @@ enum Line {
     /// A line in the run's log.
     Log(String),
     OpenLog(Box<log::LogFile>),
+    /// The file that shows the run's targets to the queue's readers, which starts here.
+    Board(Board),
+    /// A target's state changed since that file was written.
+    Targets,
     End,
 }
 
@@ -286,10 +291,10 @@ impl Live {
         self.lock().origin = Some(origin);
     }
 
-    /// The memory the run was granted, once it was.
-    pub(crate) fn granted(&self, bytes: u64) {
+    /// The memory and the threads the run was granted, once it was.
+    pub(crate) fn granted(&self, memory: u64, threads: u32) {
         if let Some(origin) = &mut self.lock().origin {
-            origin.grant_bytes = Some(bytes);
+            origin.granted(memory, threads);
         }
     }
 
@@ -359,10 +364,11 @@ impl Live {
         self.enqueue(Line::Event(record));
     }
 
-    fn enqueue(&self, line: Line) {
-        if let Some(output) = &self.output {
-            let _ = output.try_send(line);
-        }
+    /// Whether the writer will see `line`.
+    fn enqueue(&self, line: Line) -> bool {
+        self.output
+            .as_ref()
+            .is_some_and(|output| output.try_send(line).is_ok())
     }
 
     fn elapsed_ms(&self) -> u64 {

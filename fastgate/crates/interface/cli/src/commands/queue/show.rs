@@ -298,6 +298,7 @@ mod tests {
             machine_charge: true,
             parent_project: None,
             claim: false,
+            targets: None,
             group_uncertainty: None,
             launch_uncertainty: None,
             disk_start_block: None,

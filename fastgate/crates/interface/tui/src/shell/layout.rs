@@ -297,6 +297,16 @@ impl Body {
     }
 }
 
+/// The marked part of a scroll bar of `room` cells beside `whole` lines: its length, and its
+/// start where the first line in view is `top`, at most `last`.
+pub(crate) fn thumb(whole: usize, (top, last): (usize, usize), room: u16) -> (u16, u16) {
+    let height = usize::from(room);
+    let long = (height * height / whole.max(1)).clamp(1, height.max(1));
+    let above = (height.saturating_sub(long) * top).checked_div(last);
+    let cells = |n: usize| u16::try_from(n).unwrap_or(room);
+    (cells(long), cells(above.unwrap_or(0)))
+}
+
 /// The room of the lines inside a box of this area.
 pub(crate) fn inner_room(area: Rect) -> Room {
     Room {

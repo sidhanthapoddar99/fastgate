@@ -3,11 +3,13 @@
 
 use crate::cx::Cx;
 use crate::fmt;
+use crate::pages::said::{Hint, Tip};
 use crate::pages::{Detail, Room};
 use crate::theme::Role;
 use crate::widgets::chart::{Axes, Layers, Stack, framed, time_axis};
 use fastgate_status::{Machine, Point};
 use ratatui::text::{Line, Span};
+use std::ops::Range;
 
 /// Fewer columns than this show no course, so then there is no box.
 const ENOUGH: usize = 10;
@@ -47,6 +49,7 @@ pub(super) fn boxed(cx: &Cx<'_>, room: Room) -> Option<Detail> {
     let before = usize::from(span.cells).saturating_sub(span.columns());
     let before = u16::try_from(before).unwrap_or(0);
     let mut lines = Vec::new();
+    let mut hints = Vec::new();
     for chart in &mut charts {
         chart.axes.names = vec![
             Line::from(Span::styled(chart.name, t.bold())),
@@ -54,6 +57,8 @@ pub(super) fn boxed(cx: &Cx<'_>, room: Room) -> Option<Detail> {
         ];
         chart.axes.names_width = NAMES;
         let columns = span.stacks(points, chart);
+        let place = (lines.len()..lines.len() + usize::from(each), NAMES + before);
+        hints.extend(tips(&span, chart, &columns, place));
         let layers = Layers {
             part: t.own(),
             rest: t.style(Role::Measure),
@@ -93,7 +98,42 @@ pub(super) fn boxed(cx: &Cx<'_>, room: Room) -> Option<Detail> {
         title: Line::raw(title),
         right: legend,
         lines,
+        hints,
     })
+}
+
+/// What each column of a chart says: when it was, all of the machine's use and fastgate's part.
+/// `first`: the cell of the first column.
+fn tips(
+    span: &Stretch,
+    chart: &Chart,
+    columns: &[Option<Stack>],
+    (lines, first): (Range<usize>, u16),
+) -> Vec<Hint> {
+    let tip = |(at, column): (usize, &Option<Stack>)| {
+        let cell = first + u16::try_from(at).ok()?;
+        let ago = span.step_ms * (columns.len() - 1 - at) as u64;
+        let when = match ago {
+            0 => "now".to_owned(),
+            ms => format!("{} ago", fmt::took(ms)),
+        };
+        let tip = Tip::new(format!("{}, {when}", chart.name));
+        let tip = match column {
+            Some(column) => {
+                let says = |v: f64| format!("{}, {}", (chart.amount)(v), (chart.say)(v, chart.top));
+                tip.fact("In use", says(column.all))
+                    .fact("fastgate", says(column.part))
+                    .fact("Others", says(column.all - column.part))
+            }
+            None => tip.fact("In use", "not read at that moment"),
+        };
+        Some(Hint {
+            lines: lines.clone(),
+            cells: cell..cell + 1,
+            tip,
+        })
+    };
+    columns.iter().enumerate().filter_map(tip).collect()
 }
 
 /// The time that the strips cover, cut into equal steps of whole seconds. A step begins at a
@@ -172,6 +212,8 @@ struct Chart {
     own: Value,
     /// The value now, in words.
     say: fn(f64, f64) -> String,
+    /// A value with its unit.
+    amount: fn(f64) -> String,
 }
 
 impl Chart {
@@ -199,6 +241,7 @@ fn charts(m: &Machine) -> [Chart; 2] {
             all: Box::new(|p| p.busy_threads),
             own: Box::new(|p| p.fastgate_cpu),
             say: percent,
+            amount: |n| format!("{} threads", fmt::threads(n)),
         },
         Chart {
             name: "Memory",
@@ -207,6 +250,7 @@ fn charts(m: &Machine) -> [Chart; 2] {
             all: Box::new(move |p| Some(total.saturating_sub(p.memory_available?) as f64)),
             own: Box::new(|p| p.fastgate_memory.map(|n| n as f64)),
             say: percent,
+            amount: |n| fmt::gib(n as u64),
         },
     ]
 }

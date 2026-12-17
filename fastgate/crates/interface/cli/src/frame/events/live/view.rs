@@ -5,8 +5,9 @@
 use super::super::agent::{self, busy_text, cases, headline, place, skipped, targets};
 use crate::runview::failures::{self, Failure};
 use crate::runview::model::human::{count, millis};
-use crate::runview::model::{QueueSnapshot, Snapshot, State, TargetSnapshot};
+use crate::runview::model::{QueueSnapshot, Snapshot, TargetSnapshot};
 use crate::runview::{rows, verdict::single_line};
+use fastgate_base::progress::State;
 use fastgate_base::{format, time};
 use fastgate_tui::run::{Bar, Board, Ended, Fact, Mark, Said, Summary, Tone};
 use serde_json::Value;

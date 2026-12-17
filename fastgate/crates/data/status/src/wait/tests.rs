@@ -44,6 +44,7 @@ pub(crate) fn holder(target: &str, usual_ms: Option<u64>, claim: bool) -> Runnin
         charged: true,
         parent_project: None,
         claim,
+        targets: None,
         note: None,
     }
 }

@@ -44,6 +44,8 @@ pub(crate) struct PageState {
     pub(crate) choice: Choice,
     /// The first visible row of the table.
     pub(crate) top: usize,
+    /// The row whose detail was scrolled, and by how many lines. Another row starts at its top.
+    pub(crate) read: Option<(RowKey, usize)>,
     /// 0: the page's own order. Else one more than the place in its sorts.
     pub(crate) sort: usize,
     pub(crate) find: String,

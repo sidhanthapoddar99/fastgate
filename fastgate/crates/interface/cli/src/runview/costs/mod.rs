@@ -36,6 +36,8 @@ pub(crate) struct Origin {
     pub args: Option<Vec<String>>,
     /// The memory it was granted, once it was.
     pub grant_bytes: Option<u64>,
+    /// The threads it was granted, once it was.
+    pub grant_threads: Option<u32>,
     /// The targets it was to run.
     pub picked: Vec<String>,
     /// When its newest uncommitted file was saved.
@@ -57,9 +59,15 @@ impl Origin {
             filter: None,
             args: None,
             grant_bytes: None,
+            grant_threads: None,
             picked: Vec::new(),
             saved: LastSave::default(),
         })
+    }
+
+    /// What the queue granted the command: `memory` bytes and `threads`.
+    pub(crate) fn granted(&mut self, memory: u64, threads: u32) {
+        (self.grant_bytes, self.grant_threads) = (Some(memory), Some(threads));
     }
 }
 
@@ -228,6 +236,7 @@ pub(crate) fn of(
             wait_kind,
             edited: asked::edited(doc, tests),
             grant_bytes: origin.grant_bytes,
+            grant_threads: origin.grant_threads,
             failures: failures::all(name, doc, tests, rungs, exit),
             targets,
             reused,

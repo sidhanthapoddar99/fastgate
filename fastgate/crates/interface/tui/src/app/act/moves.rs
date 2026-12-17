@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::app::mode::Mode;
 use crate::app::trail::Choice;
 use crate::pages::opened;
+use crate::shell::detail::Laid;
 use crate::shell::opened::Plan;
 use crate::shell::{help, layout};
 
@@ -67,6 +68,27 @@ impl App {
         if let Some(key) = key {
             self.state_mut().choice = Choice::Row { key, at };
         }
+    }
+
+    /// Scrolls the selected row's detail, from the keys.
+    pub(super) fn read_detail(&mut self, by: i8) {
+        let laid = self.cx().and_then(|cx| {
+            let body = layout::Body::of(self).filter(|body| body.sheet.is_none())?;
+            Laid::of(self, &cx, body.detail)
+        });
+        match laid {
+            Some(laid) if laid.last_top() > 0 => {
+                self.read_on(&laid, by);
+            }
+            _ => self.say("The details are all in view."),
+        }
+    }
+
+    /// So many lines of the detail further, up to its last screen.
+    pub(super) fn read_on(&mut self, laid: &Laid, by: i8) -> bool {
+        let top = moved(laid.top, laid.last_top() + 1, 1, By::Rows(by));
+        self.state_mut().read = Some((laid.key.clone(), top));
+        true
     }
 
     /// Turns a page that scrolls as a whole by so many lines, the selection with it once its row

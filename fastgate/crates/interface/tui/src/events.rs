@@ -5,7 +5,7 @@
 mod threads;
 
 use crate::app::log::{Log, MOST};
-use crate::app::{App, Clock, Effect, Msg};
+use crate::app::{App, Clock, Effect, Msg, is_move};
 use crate::copy::osc52;
 use crate::screen::Screen;
 use crate::updates::UpgradeMove;
@@ -245,6 +245,19 @@ pub(crate) fn turn(
     }
 }
 
+/// Of mouse moves in a row only the last says where the mouse is, and a fast hand sends many.
+fn last_moves(keys: Vec<Mail>) -> Vec<Mail> {
+    let moves = |mail: &Mail| matches!(mail, Mail::Said(msg) if is_move(msg));
+    let mut kept: Vec<Mail> = Vec::with_capacity(keys.len());
+    for mail in keys {
+        if moves(&mail) && kept.last().is_some_and(moves) {
+            kept.pop();
+        }
+        kept.push(mail);
+    }
+    kept
+}
+
 /// Takes the message that woke the loop and all that wait behind it. `true`: the person quits.
 fn act(
     app: &mut App,
@@ -257,7 +270,7 @@ fn act(
     // A person pressed the key while the old numbers were on the screen, so it acts on them.
     let (keys, rest): (Vec<Mail>, Vec<Mail>) =
         mail.partition(|m| matches!(m, Mail::Said(Msg::Key(_) | Msg::Mouse(_))));
-    let mut mails = keys.into_iter().chain(rest);
+    let mut mails = last_moves(keys).into_iter().chain(rest);
     while let Some(mail) = mails.next() {
         let Some(msg) = links.message(mail)? else {
             continue;

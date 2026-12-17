@@ -151,22 +151,40 @@ impl TempRun {
     }
 }
 
+/// The folder for the run folders of the queue whose identity is `queue`, to read in. Nothing is
+/// made.
+pub(crate) fn existing_root(queue: &str) -> io::Result<PathBuf> {
+    let (base, parent) = open_root(false)?;
+    let name = queue_folder(queue)?;
+    check_private(&tree::subdir(&parent, OsStr::new(&name))?)?;
+    Ok(base.join(name))
+}
+
 /// The folder that holds every run's temporary folders: the one the user names, or the first of
 /// `usual` that lies in RAM.
 fn base(named: Option<OsString>, usual: &[&str]) -> PathBuf {
     if let Some(named) = named {
         return named.into();
     }
-    let in_ram = |folder: &&&str| {
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let folder = fs::open(**folder, flags, Mode::empty());
-        folder.is_ok_and(|folder| is_tmpfs(&folder).unwrap_or(false))
-    };
-    PathBuf::from(usual.iter().find(in_ram).unwrap_or(&usual[0]))
+    let first = usual.iter().find(|folder| in_ram(Path::new(folder)));
+    PathBuf::from(first.unwrap_or(&usual[0]))
+}
+
+fn in_ram(folder: &Path) -> bool {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let folder = fs::open(folder, flags, Mode::empty());
+    folder.is_ok_and(|folder| is_tmpfs(&folder).unwrap_or(false))
+}
+
+/// The base the user names. A test build's private queue in RAM keeps it beside itself, so what
+/// the test's runs leave there goes with the queue.
+fn named_base() -> Option<OsString> {
+    let private = || crate::store::private_runtime().filter(|folder| in_ram(Path::new(folder)));
+    std::env::var_os(TMPFS_DIR_ENV).or_else(private)
 }
 
 fn open_root(create: bool) -> io::Result<(PathBuf, OwnedFd)> {
-    let base = base(std::env::var_os(TMPFS_DIR_ENV), &USUAL);
+    let base = base(named_base(), &USUAL);
     let invalid = || {
         io::Error::other(format!(
             "{} must be a private or sticky tmpfs directory. Set {TMPFS_DIR_ENV} to one",

@@ -499,6 +499,7 @@
     ],
     "edited": "2 files changed while it ran, so this result is for older code.",
     "grant_bytes": 12884901888,
+    "grant_threads": 24,
     "targets": [
      {
       "kind": "test",
@@ -532,6 +533,7 @@
       "placement": "disk",
       "placement_reason": "no RAM budget is set",
       "peak_bytes": 11811160064,
+      "average_bytes": 7086696038,
       "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
      },
      {
@@ -564,6 +566,7 @@
       "placement": null,
       "placement_reason": null,
       "peak_bytes": 6442450944,
+      "average_bytes": 3865470566,
       "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/web.log"
      },
      {

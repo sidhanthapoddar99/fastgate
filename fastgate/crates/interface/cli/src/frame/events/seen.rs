@@ -3,7 +3,7 @@
 //! lines. It is an observation only: the settled report alone decides the verdict.
 
 use crate::runview::failures::Failure;
-use crate::runview::model::State;
+use fastgate_base::progress::State;
 use fastgate_run::driver::{CaseEvent, Event};
 use fastgate_run::{Reported, TargetStatus};
 use serde::{Deserialize, Serialize};

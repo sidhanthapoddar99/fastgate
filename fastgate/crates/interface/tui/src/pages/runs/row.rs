@@ -97,6 +97,9 @@ pub(super) enum Set {
     Few,
 }
 
+/// What the column of the bars is called, in a small list and in a wide one.
+pub(super) const BARS: [&str; 2] = ["· ░ ▓ █ ▒", "Where the time went"];
+
 /// The cells a bar needs to say anything, and its head of five signs to be whole.
 const BAR: u16 = 9;
 
@@ -151,7 +154,7 @@ fn of(set: Set, old: bool) -> Vec<Column> {
             Column::left("What ran", 9),
             // One for the mark of a slow run.
             Column::right("Time ", 8),
-            Column::rest("· ░ ▓ █ ▒"),
+            Column::rest(BARS[0]),
             Column::right("Wrote", 8),
         ],
         Set::Full | Set::Wide => full(set == Set::Wide, old),
@@ -173,7 +176,7 @@ fn full(wide: bool, old: bool) -> Vec<Column> {
             // One for the mark of a slow run.
             Column::right("Time ", 8)
         },
-        Column::rest("Where the time went"),
+        Column::rest(BARS[1]),
         Column::right("Wrote", 8),
         Column::right("Reused", 8),
     ];

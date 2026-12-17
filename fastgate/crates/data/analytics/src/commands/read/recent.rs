@@ -2,7 +2,7 @@
 
 use super::{duration, lines, measured, parts, unsigned};
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost};
-use crate::store::{ASKED_SCHEMA, SAVED_SCHEMA, STARTER_SCHEMA};
+use crate::store::{ASKED_SCHEMA, MEANS_SCHEMA, SAVED_SCHEMA, STARTER_SCHEMA};
 use fastgate_base::starter::Starter;
 use rusqlite::{Connection, Row, params};
 
@@ -21,7 +21,7 @@ pub(super) fn recent(
     let mut statement = conn.prepare(&format!(
         "SELECT id, project, started_ms, command, worktree, commit_id, filter, fastgate, exit,
            whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
-           wait_reason, {}, {}, {}
+           wait_reason, {}, {}, {}, {}
          FROM command_run WHERE started_ms < ?2 ORDER BY started_ms DESC, id DESC LIMIT ?1",
         newest(
             ASKED_SCHEMA,
@@ -34,18 +34,20 @@ pub(super) fn recent(
             "started_by, agent, agent_session",
             "NULL, NULL, NULL"
         ),
+        newest(MEANS_SCHEMA, "grant_threads", "NULL"),
     ))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut out = statement
         .query_map(params![limit, before_ms], command)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut targets = conn.prepare(
+    let mut targets = conn.prepare(&format!(
         "SELECT kind, target, status, start_ns, end_ns, wall_ns, write_bytes, write_source,
            write_reason, cpu_ns, waiting_ns, cpu_reason, build_ns, test_ns, lock_wait_ns,
            phases_reason, placement, placement_reason, peak_bytes, log, passed, failed, skipped,
-           not_run
+           not_run, {}
          FROM command_target WHERE command_id = ?1 ORDER BY start_ns, target",
-    )?;
+        newest(MEANS_SCHEMA, "average_bytes", "NULL"),
+    ))?;
     let mut reused = conn.prepare(
         "SELECT target, origin, saved_ns FROM command_reused WHERE command_id = ?1 ORDER BY target",
     )?;
@@ -102,6 +104,7 @@ fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
         wait_kind: row.get(18)?,
         edited: row.get(19)?,
         grant_bytes: row.get::<_, Option<i64>>(20)?.map(unsigned),
+        grant_threads: row.get(25)?,
         targets: Vec::new(),
         reused: Vec::new(),
         failures: Vec::new(),
@@ -149,6 +152,7 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
             .map(|name| Ok::<_, rusqlite::Error>((name, row.get(17)?)))
             .transpose()?,
         peak_bytes: row.get::<_, Option<i64>>(18)?.map(unsigned),
+        average_bytes: row.get::<_, Option<i64>>(24)?.map(unsigned),
         log: row.get(19)?,
     })
 }

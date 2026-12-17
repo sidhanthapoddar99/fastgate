@@ -1,0 +1,152 @@
+//! What each target of a running run does now: its state, the time so far and, where its last
+//! runs say it, the time it usually takes.
+
+use super::{head, names_width, padded};
+use crate::cx::Cx;
+use crate::fmt;
+use crate::pages::said::{Said, Tip};
+use crate::theme::Role;
+use crate::widgets::bar;
+use fastgate_base::progress::{State, Target};
+use ratatui::text::{Line, Span};
+
+/// The order they are listed in: what needs a look, what goes on, what comes, what is over.
+const ORDER: [State; 6] = [
+    State::Failed,
+    State::NotRun,
+    State::Running,
+    State::Building,
+    State::Queued,
+    State::Passed,
+];
+
+/// Every target of a run of several, at `now_ms`.
+pub(crate) fn doing(cx: &Cx<'_>, targets: &[Target], now_ms: u64, width: u16) -> Said {
+    let mut said = Said::default();
+    let title = fmt::count(targets.len() as u64, "target", "targets");
+    said.add(head(cx, title, counts(targets), width));
+    let names = names_width(targets.iter().map(|t| t.name.as_str()), width);
+    let says: Vec<String> = targets.iter().map(|t| says(t, now_ms)).collect();
+    let words = says.iter().map(|s| fmt::cells(s)).max().unwrap_or(0);
+    let cells = usize::from(width).saturating_sub(names + words + 4);
+    // One scale for all of them, so the longest bar is the one that the run waits for.
+    let most = targets
+        .iter()
+        .map(|t| spent(t, now_ms).max(t.usual_ms.unwrap_or(0)));
+    let most = most.max().unwrap_or(0).max(1);
+    let mut rows: Vec<(&Target, String)> = targets.iter().zip(says).collect();
+    rows.sort_by_key(|(t, _)| (place(t.state), reused(t)));
+    for (target, says) in rows {
+        let t = cx.theme;
+        let (sign, role) = sign(target.state);
+        let mut line = Line::from(vec![
+            t.span(role, sign),
+            Span::raw(" "),
+            Span::raw(padded(&target.name, names)),
+            Span::raw(" "),
+        ]);
+        let measured = (spent(target, now_ms), target.usual_ms);
+        line.spans.extend(match reused(target) {
+            true => vec![Span::raw(" ".repeat(cells))],
+            false => bar::marked(t, role, measured, most, cells),
+        });
+        line.push_span(t.span(Role::Dim, format!(" {says:>words$}")));
+        said.told(line, tip(target, now_ms));
+    }
+    said
+}
+
+/// How long it has gone on, or took.
+fn spent(target: &Target, now_ms: u64) -> u64 {
+    let started = target.started_ms;
+    started.map_or(0, |at| target.ended_ms.unwrap_or(now_ms).saturating_sub(at))
+}
+
+/// It ended and never started, so an earlier pass answered for it.
+fn reused(target: &Target) -> bool {
+    target.state == State::Passed && target.started_ms.is_none()
+}
+
+fn place(state: State) -> usize {
+    ORDER
+        .iter()
+        .position(|s| *s == state)
+        .unwrap_or(ORDER.len())
+}
+
+fn sign(state: State) -> (&'static str, Role) {
+    match state {
+        State::Failed => ("✗", Role::Bad),
+        State::NotRun => ("!", Role::Warn),
+        State::Running => ("▶", Role::Info),
+        State::Building => ("▷", Role::Info),
+        State::Queued => ("·", Role::Dim),
+        State::Passed => ("✓", Role::Ok),
+    }
+}
+
+/// `3 running, 2 queued, 6 passed`.
+fn counts(targets: &[Target]) -> String {
+    let some = ORDER.iter().filter_map(|state| {
+        let n = targets.iter().filter(|t| t.state == *state).count();
+        (n > 0).then(|| format!("{n} {}", state.name()))
+    });
+    some.collect::<Vec<_>>().join(", ")
+}
+
+/// The state and its time: `building 12s of ~40s`, `passed in 8s`, `queued, ~40s`.
+fn says(target: &Target, now_ms: u64) -> String {
+    let word = target.state.name();
+    // Parts of a second only flicker while it goes on.
+    let spent = fmt::took(match target.state.ended() {
+        true => spent(target, now_ms),
+        false => whole_seconds(spent(target, now_ms)),
+    });
+    let usual = target
+        .usual_ms
+        .map(|ms| format!("~{}", fmt::took(whole_seconds(ms))));
+    match (target.state, usual) {
+        _ if reused(target) => "reused".to_owned(),
+        (State::Queued, Some(usual)) => format!("{word}, {usual}"),
+        (State::Queued, None) => word.to_owned(),
+        (State::Building | State::Running, Some(usual)) => format!("{word} {spent} of {usual}"),
+        (State::Building | State::Running, None) => format!("{word} {spent}"),
+        (State::NotRun, _) if target.started_ms.is_none() => word.to_owned(),
+        _ => format!("{word} in {spent}"),
+    }
+}
+
+fn whole_seconds(ms: u64) -> u64 {
+    if ms < 1000 { ms } else { ms / 1000 * 1000 }
+}
+
+fn tip(target: &Target, now_ms: u64) -> Tip {
+    let means = match target.state {
+        _ if reused(target) => "Nothing it reads has changed since it last passed.",
+        State::Queued => "It starts when the run has room for it.",
+        State::Building => "It builds, or its first test has not ended yet.",
+        State::Running => "Its tests run.",
+        State::Passed => "Every test passed.",
+        State::Failed => "A test failed. The run says more when it ends.",
+        State::NotRun => "It could not run, or an earlier failure stopped it.",
+    };
+    let word = if reused(target) {
+        "reused"
+    } else {
+        target.state.name()
+    };
+    let time = target.started_ms.map(|_| fmt::took(spent(target, now_ms)));
+    let time_name = if target.ended_ms.is_some() {
+        "Took"
+    } else {
+        "So far"
+    };
+    let tests = target
+        .tests
+        .map(|n| format!("{} in its last full run", fmt::number(n)));
+    Tip::new(format!("{} {} {word}", sign(target.state).0, target.name))
+        .fact("Now", means)
+        .maybe(time_name, time)
+        .maybe("Usually", target.usual_ms.map(fmt::took))
+        .maybe("Tests", tests)
+}

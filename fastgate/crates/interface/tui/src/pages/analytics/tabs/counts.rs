@@ -78,6 +78,7 @@ pub(in crate::pages::analytics) fn graph(
         title: Line::raw(title),
         right: key(cx, data, look),
         lines,
+        hints: Vec::new(),
     })
 }
 

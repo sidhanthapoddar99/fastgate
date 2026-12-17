@@ -5,13 +5,16 @@ use super::wait::{NAME, block};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::run_worked;
-use crate::pages::now::say;
+use crate::pages::now::{live, say};
+use crate::pages::ran;
+use crate::pages::said::Said;
 use crate::pages::which::{self, Which};
 use crate::pages::{Detail, Room};
 use crate::say::{fitting, list};
 use crate::theme::Role;
 use crate::widgets::bar::bar;
 use crate::widgets::{label, told, wrapped};
+use fastgate_base::progress::{State, Target};
 use fastgate_status::outcome;
 use fastgate_status::{CommandRun, Commands, QueueView, Running, TargetCost};
 use ratatui::text::{Line, Span};
@@ -29,20 +32,74 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
         by: &r.started_by,
     };
     let facts = which::lines(cx, &which, (room.width, NAME));
-    let mut lines = which::first(facts, live(cx, r, room), room.rows);
-    let left = usize::from(room.rows).saturating_sub(lines.len());
-    let of = super::history::target(&r.project, &r.target);
-    lines.extend(super::history::lines(cx, &r.target, &of, room.width, left));
-    lines.truncate(usize::from(room.rows));
+    let mut said = Said::default();
+    let now = doing(cx, r, room);
+    match several(r) {
+        // What each target does is what a person opens it for, so it gives way last.
+        Some(targets) if !room.scrolls() => {
+            said.add(targets_first(cx, targets, (facts, now), room));
+        }
+        targets => {
+            said.add(which::first(facts, now, room.rows));
+            if let Some(targets) = targets {
+                said.join(ran::doing(cx, targets, cx.now_ms, room.width));
+            }
+        }
+    }
+    let left = usize::from(room.rows).saturating_sub(said.lines.len());
+    let names = several(r).map(names_of);
+    let last = match &names {
+        Some(names) => {
+            let of = super::history::same(&r.project, names);
+            super::history::lines(cx, "the same targets", &of, room.width, left)
+        }
+        None => {
+            let of = super::history::target(&r.project, &r.target);
+            super::history::lines(cx, &r.target, &of, room.width, left)
+        }
+    };
+    said.join(last);
+    said.lines.truncate(usize::from(room.rows));
     Detail {
         title: Line::raw("Details"),
         right: progress(cx, r),
-        lines,
+        lines: said.lines,
+        hints: said.hints,
     }
 }
 
+/// The targets of a run of more than one that says what each of them does.
+fn several(r: &Running) -> Option<&[Target]> {
+    r.targets.as_deref().filter(|targets| targets.len() > 1)
+}
+
+fn names_of(targets: &[Target]) -> Vec<&str> {
+    let mut names: Vec<&str> = targets.iter().map(|t| t.name.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+/// A box with few rows: what the run uses, then as many targets as fit, what needs a look first.
+fn targets_first(
+    cx: &Cx<'_>,
+    targets: &[Target],
+    (facts, now): (Vec<Line<'static>>, Vec<Line<'static>>),
+    room: Room,
+) -> Vec<Line<'static>> {
+    let listed = ran::doing(cx, targets, cx.now_ms, room.width).lines;
+    // Its first line is empty, to stand apart from lines above it.
+    let mut lines: Vec<_> = listed.into_iter().skip(1).collect();
+    let used = now.len().min(usize::from(room.rows / 3));
+    lines.truncate(usize::from(room.rows).saturating_sub(used));
+    now.into_iter()
+        .take(used)
+        .chain(lines)
+        .chain(facts)
+        .collect()
+}
+
 /// What it does now: what holds the queue, what is wrong, what it uses, and whom it holds up.
-fn live(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
+fn doing(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     let Ok(q) = cx.queue() else {
         return Vec::new();
     };
@@ -50,6 +107,7 @@ fn live(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     lines.extend(trouble(cx, r, room));
     lines.extend(uses(cx, r, room.width));
     let said = [
+        does(r),
         waited_for(cx, q, r),
         inside(cx, r),
         last_runs(cx, r),
@@ -61,11 +119,28 @@ fn live(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     lines
 }
 
+/// What the only target of the run does now, or that nothing says it of several.
+fn does(r: &Running) -> Fact {
+    if live::is_untold(r) {
+        let text = "not told by the fastgate of this run, or on this system";
+        return Some(("Targets", text.to_owned()));
+    }
+    let [target] = r.targets.as_deref()? else {
+        return None;
+    };
+    let text = match target.state {
+        State::Building => "building, or its first test has not ended yet",
+        State::Running => "running its tests",
+        _ => return None,
+    };
+    Some(("Does", text.to_owned()))
+}
+
 /// A line's name and its words, which wrap under it in a narrow detail.
-type Said = Option<(&'static str, String)>;
+type Fact = Option<(&'static str, String)>;
 
 /// What sets it apart from a full run, which needs no word.
-fn kind(_: &Cx<'_>, r: &Running) -> Said {
+fn kind(_: &Cx<'_>, r: &Running) -> Fact {
     let mut said = Vec::new();
     if r.class == "edit" {
         said.push("a quick run of a few tests, which goes ahead of full runs".to_owned());
@@ -94,6 +169,8 @@ fn progress(cx: &Cx<'_>, r: &Running) -> Line<'static> {
             (Role::Warn, text)
         }
         Some(usual) => (Role::Dim, format!("{ran} of {}", say::about(usual))),
+        // The usual time is kept for one target at a time.
+        None if live::is_several(r) => (Role::Dim, format!("running {ran}")),
         None => (Role::Dim, format!("running {ran}, no usual time yet")),
     };
     Line::from(t.span(role, text))
@@ -180,7 +257,7 @@ fn uses(cx: &Cx<'_>, r: &Running, width: u16) -> Vec<Line<'static>> {
 const SHORTEST: u16 = 8;
 
 /// The waiting runs that could start if this one gave back what it holds.
-fn waited_for(cx: &Cx<'_>, q: &QueueView, r: &Running) -> Said {
+fn waited_for(cx: &Cx<'_>, q: &QueueView, r: &Running) -> Fact {
     let waits = q.waiting.iter().filter(|w| w.holding.contains(&r.run));
     let names: Vec<String> = waits.map(|w| say::waiting(cx, w)).collect();
     (!names.is_empty()).then(|| ("Holds up", list(&names)))
@@ -207,7 +284,7 @@ fn before(c: &Commands, r: &Running) -> Vec<(i64, u64)> {
 }
 
 /// What is normal for it, in one line.
-fn last_runs(cx: &Cx<'_>, r: &Running) -> Said {
+fn last_runs(cx: &Cx<'_>, r: &Running) -> Fact {
     let runs = before(cx.commands().ok()?, r);
     let (newest, _) = runs.first()?;
     let when = cx.facts.time.when(*newest);
@@ -223,7 +300,7 @@ fn last_runs(cx: &Cx<'_>, r: &Running) -> Said {
 }
 
 /// A run inside another run's room takes none of its own.
-fn inside(cx: &Cx<'_>, r: &Running) -> Said {
+fn inside(cx: &Cx<'_>, r: &Running) -> Fact {
     let parent = r.parent_project.as_ref().filter(|_| !r.charged)?;
     let name = cx.facts.names.project(parent);
     let text = format!("a run of {name}, so it takes no room of its own");

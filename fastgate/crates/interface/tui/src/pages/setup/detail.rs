@@ -81,6 +81,7 @@ pub(super) fn folded(cx: &Cx<'_>, abilities: &[Ability], room: Room) -> Detail {
             (room.width, NAME),
             room.rows.into(),
         ),
+        hints: Vec::new(),
     }
 }
 

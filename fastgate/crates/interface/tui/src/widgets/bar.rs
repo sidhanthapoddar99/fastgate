@@ -102,6 +102,28 @@ pub(crate) fn against(
     ])
 }
 
+/// A time on the scale of `most`, with `│` where the usual one ends. Any time shows.
+pub(crate) fn marked(
+    t: &Theme,
+    role: Role,
+    (ms, usual_ms): (u64, Option<u64>),
+    most: u64,
+    cells: usize,
+) -> Vec<Span<'static>> {
+    let filled = |ms: u64| ((ms as f64 / most.max(1) as f64) * cells as f64).round() as usize;
+    let length = match ms {
+        0 => 0,
+        ms => filled(ms).clamp(1, cells.max(1)),
+    };
+    let mark = usual_ms.map(filled).filter(|at| *at < cells);
+    let cell = |at: usize| match (at < length, mark == Some(at)) {
+        (_, true) => t.span(Role::Text, "│"),
+        (true, false) => t.span(role, LINE),
+        (false, false) => Span::styled(RAIL, t.track()),
+    };
+    (0..cells).map(cell).collect()
+}
+
 /// Whole cells per part by largest remainder. They add up to `cells`, and 1 % or more gets a
 /// cell, which the widest part gives. All 0 when there is nothing to split.
 pub(crate) fn allot(parts: &[u64], cells: u16) -> Vec<u16> {

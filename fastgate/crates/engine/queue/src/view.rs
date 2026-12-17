@@ -5,6 +5,7 @@ use crate::admit::plan_observed;
 use crate::machine::procs;
 use crate::store::{CpuWindow, Damaged, Liveness, liveness};
 use fastgate_base::RunId;
+use fastgate_base::progress::Target;
 use fastgate_base::starter::Starter;
 use fastgate_base::time::now_ms;
 use fastgate_schedule::model::Machine;
@@ -89,6 +90,9 @@ pub struct Running {
     /// run it is part of counts its use. It is not in the queue's JSON.
     #[serde(skip)]
     pub claim: bool,
+    /// What each of its targets does now, when the run says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub targets: Option<Vec<Target>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_uncertainty: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,6 +122,7 @@ impl Running {
             machine_charge: true,
             parent_project: None,
             claim: false,
+            targets: None,
             disk_start_block: None,
             group_uncertainty: None,
             launch_uncertainty: None,
@@ -256,10 +261,14 @@ impl Queue {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
         let now = now_ms();
-        let running: Vec<Running> = scan
+        let mut running: Vec<Running> = scan
             .charged_leases()
             .map(|l| running(&self.store, l, now, &disk, &scan.leases))
             .collect();
+        let boards = self.store.boards(running.iter().map(|r| &r.run));
+        for (run, targets) in running.iter_mut().zip(boards) {
+            run.targets = targets;
+        }
         let mut waiting = planned_waiting(
             &plan,
             |run| tickets.iter().find(|ticket| &ticket.run == run),

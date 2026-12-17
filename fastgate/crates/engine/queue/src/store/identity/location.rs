@@ -20,7 +20,7 @@ fn known_switch(enabled: bool, env: impl Fn(&str) -> Option<std::ffi::OsString>)
     )))
 }
 
-pub(in crate::store) fn private_runtime() -> Option<std::ffi::OsString> {
+pub(crate) fn private_runtime() -> Option<std::ffi::OsString> {
     fixture_runtime(cfg!(feature = "test-queue"), |name| std::env::var_os(name))
 }
 

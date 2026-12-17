@@ -462,6 +462,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 session::run_redactor(&loaded.config, filter.as_ref()),
             ),
             grant_bytes: None,
+            grant_threads: None,
             picked: picked.targets.clone(),
             saved: last_save(ctx, opened),
         });
@@ -517,7 +518,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         match lease {
             Some(lease) => {
                 if let Some(live) = ctx.live {
-                    live.granted(lease.memory());
+                    live.granted(lease.memory(), lease.threads());
                 }
                 let checkout = {
                     let _verify = fastgate_base::trace::span("worker_verify");

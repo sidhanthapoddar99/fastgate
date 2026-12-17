@@ -80,6 +80,12 @@ impl<'a, 'r> Group<'a, 'r> {
         }
     }
 
+    /// A reader of the memory the target's slice holds, for the same thread.
+    pub(super) fn memory_reader(&self) -> impl Fn() -> Option<u64> + Sync + '_ {
+        let slice = self.slice.as_ref();
+        move || slice?.memory_bytes()
+    }
+
     /// The target's peak: its slice's, else its home's, else the largest one case measured.
     pub(super) fn peak(&self, cases: Option<u64>) -> Option<u64> {
         match (&self.slice, &self.home) {

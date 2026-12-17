@@ -157,7 +157,7 @@ fn merge(
     stop: &mut Stopped,
 ) {
     primary.peak_bytes = primary.peak_bytes.max(around.peak_bytes);
-    primary.busy = crate::process::busy::both(primary.busy, around.busy);
+    primary.used = primary.used.and(around.used);
     let mut around = around.verdict;
     let accounted: BTreeMap<_, _> = around
         .cases

@@ -50,7 +50,7 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, w: &Waiting, room: Room) -> Det
     lines.extend(copied);
     let left = rows.saturating_sub(lines.len());
     let of = super::history::target(&w.project, &w.target);
-    lines.extend(super::history::lines(cx, &w.target, &of, room.width, left));
+    lines.extend(super::history::lines(cx, &w.target, &of, room.width, left).lines);
     lines.truncate(rows);
     let title = format!("{} {}", say::waiting(cx, w), standing(w));
     let by = starter::by(&w.started_by).map(|by| format!("started {by}"));

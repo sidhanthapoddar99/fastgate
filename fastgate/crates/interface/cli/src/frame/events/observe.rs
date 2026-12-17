@@ -5,6 +5,8 @@
 use super::seen::Seen;
 use super::{Line, Live, Mode, State, agent, log};
 use crate::runview::model::{Model, Planned, Snapshot};
+use fastgate_base::progress::Target;
+use fastgate_queue::store::Board;
 use fastgate_status::wait::QueueWait;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -36,6 +38,10 @@ pub(super) struct Progress {
     /// The live view's finished phases, in order: what was selected, and how long the run waited.
     pub(super) phases: Vec<fastgate_tui::run::Said>,
     theme: Option<fastgate_tui::Scheme>,
+    /// Whether the writer has a file that shows the targets to the queue's readers, and whether a
+    /// change waits for it.
+    shares: bool,
+    untold: bool,
     /// When the run was first seen waiting for the queue.
     queued_at: Option<Instant>,
 }
@@ -54,6 +60,13 @@ impl Progress {
     /// The model now, once the run has planned.
     pub(super) fn snapshot(&self, now: Instant) -> Option<Snapshot> {
         self.model.as_ref().map(|m| m.snapshot(now))
+    }
+
+    /// What each target does now, for the writer's file, which is then up to date.
+    pub(super) fn shown(&mut self) -> Option<Vec<Target>> {
+        self.untold = false;
+        let now = (Instant::now(), fastgate_base::time::now_ms());
+        self.model.as_ref().map(|m| m.shown(now))
     }
 
     /// The live view's theme: the saved one, or violet.
@@ -260,9 +273,19 @@ impl Live {
         }
     }
 
-    fn update(&self, state: &mut State, f: impl FnOnce(&mut Model)) {
-        if let Some(model) = state.progress.model.as_mut() {
-            f(model);
+    /// `f` says whether a target's state changed, which the queue's readers see too.
+    fn update(&self, state: &mut State, f: impl FnOnce(&mut Model) -> bool) {
+        let changed = state.progress.model.as_mut().is_some_and(f);
+        if changed && state.progress.shares && !state.progress.untold {
+            state.progress.untold = self.enqueue(Line::Targets);
+        }
+    }
+
+    /// From now on the writer keeps `board` at what each target does.
+    pub(crate) fn share(&self, board: Board) {
+        let mut state = self.lock();
+        if state.progress.model.is_some() {
+            state.progress.shares = self.enqueue(Line::Board(board));
         }
     }
 

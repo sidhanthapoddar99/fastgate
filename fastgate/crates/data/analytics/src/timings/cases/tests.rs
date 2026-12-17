@@ -229,7 +229,8 @@ fn an_older_build_still_opens_reads_and_writes_the_store() {
     record_as_older(&place.path, &run("old", 2), &cases_of(2), 5);
     let reader = Reader::open(&place.path, older_steps()).expect("the older build reads");
     let found = reader.schema();
-    assert_eq!((found.written, found.oldest), (CASE_SETS_SCHEMA, 4));
+    let newest = MIGRATIONS.last().expect("a step").version;
+    assert_eq!((found.written, found.oldest), (newest, 4));
     let stats = target_stats(&reader, "p", "t").expect("stats");
     assert_eq!(stats.map(|s| s.runs), Some(2), "it counts both runs");
 }

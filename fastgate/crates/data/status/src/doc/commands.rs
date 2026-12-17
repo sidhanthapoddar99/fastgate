@@ -70,6 +70,9 @@ pub struct CommandRun {
     /// The memory the command was granted, which its targets share.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_bytes: Option<u64>,
+    /// The threads the command was granted, which its targets share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_threads: Option<u32>,
     pub targets: Vec<TargetCost>,
     pub reused: Vec<ReusedPass>,
     pub failures: Vec<CommandFailure>,
@@ -105,6 +108,9 @@ pub struct TargetCost {
     pub placement: Option<String>,
     pub placement_reason: Option<String>,
     pub peak_bytes: Option<u64>,
+    /// The memory it held on average while it ran, when it was measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub average_bytes: Option<u64>,
     pub log: Option<String>,
 }
 

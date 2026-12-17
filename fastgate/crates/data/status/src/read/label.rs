@@ -5,7 +5,10 @@
 //! for a claim on a run's outputs. A label of any other form, such as `typecheck`, is shown as it
 //! is, so a form this does not know is never renamed into something it is not.
 
+use fastgate_base::progress::Target;
 use fastgate_workspace::config::SuiteTool;
+
+const SEVERAL: &str = "run:targets";
 
 /// What a queue label names.
 #[derive(Debug, PartialEq, Eq)]
@@ -19,7 +22,7 @@ pub(crate) struct Named {
 pub(crate) fn named(label: &str) -> Named {
     let target = label.strip_prefix("run:target:").map(without_runner);
     let shown = match (label, target) {
-        ("run:targets", _) => "several targets",
+        (SEVERAL, _) => "several targets",
         ("run:outputs", _) => "outputs of a run",
         (_, Some(target)) if !target.is_empty() => {
             return Named {
@@ -33,6 +36,16 @@ pub(crate) fn named(label: &str) -> Named {
         shown: shown.to_owned(),
         timed: None,
     }
+}
+
+/// The name of a run that holds a lease. One of several targets that says which they are has
+/// their number.
+pub(crate) fn of_run(label: &str, targets: Option<&[Target]>) -> Named {
+    let mut named = named(label);
+    if let (SEVERAL, Some(targets)) = (label, targets) {
+        named.shown = format!("{} targets", targets.len());
+    }
+    named
 }
 
 fn without_runner(target: &str) -> &str {
@@ -69,6 +82,23 @@ mod tests {
     fn several_targets_and_a_claim_on_outputs_take_no_usual_time() {
         assert_eq!(shown("run:targets"), ("several targets".into(), None));
         assert_eq!(shown("run:outputs"), ("outputs of a run".into(), None));
+    }
+
+    #[test]
+    fn a_run_that_says_its_targets_has_their_number() {
+        let target = |name: &str| Target {
+            name: name.into(),
+            state: fastgate_base::progress::State::Queued,
+            started_ms: None,
+            ended_ms: None,
+            usual_ms: None,
+            tests: None,
+        };
+        let two = [target("api"), target("web")];
+        let shown = |label: &str, targets| of_run(label, targets).shown;
+        assert_eq!(shown("run:targets", Some(&two)), "2 targets");
+        assert_eq!(shown("run:targets", None), "several targets");
+        assert_eq!(shown("run:target:api", Some(&two[..1])), "api");
     }
 
     #[test]

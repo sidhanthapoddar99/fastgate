@@ -61,6 +61,7 @@ pub(crate) fn fault(cx: &Cx<'_>, opened: &Opened, width: u16) -> Detail {
         title,
         right: note,
         lines,
+        hints: Vec::new(),
     }
 }
 
@@ -106,6 +107,7 @@ pub(crate) fn log(cx: &Cx<'_>, opened: &Opened, room: Room) -> Detail {
         title,
         right: place,
         lines: view.lines,
+        hints: Vec::new(),
     }
 }
 

@@ -20,6 +20,10 @@ impl Slice {
         match *self {}
     }
 
+    pub fn memory_bytes(&self) -> Option<u64> {
+        match *self {}
+    }
+
     pub fn case(&self, _index: usize, _deadline: std::time::Instant) -> Result<Slice, String> {
         match *self {}
     }

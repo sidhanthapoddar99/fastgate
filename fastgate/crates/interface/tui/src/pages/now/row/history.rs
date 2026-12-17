@@ -4,8 +4,9 @@
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::{outcome, run_name};
+use crate::pages::said::{Said, Tip};
 use crate::theme::Role;
-use crate::widgets::ends;
+use crate::widgets::{bar, ends};
 use fastgate_status::CommandRun;
 use ratatui::text::{Line, Span};
 
@@ -33,6 +34,20 @@ pub(in crate::pages::now) fn target<'a>(
     }
 }
 
+/// The runs of the same targets, reused ones counted too, by their whole time. `names` in order.
+pub(in crate::pages::now) fn same<'a>(
+    project: &'a str,
+    names: &'a [&'a str],
+) -> impl Fn(&CommandRun) -> Option<(u64, &str)> + 'a {
+    move |run| {
+        let ran = run.targets.iter().map(|t| t.target.as_str());
+        let reused = run.reused.iter().map(|t| t.target.as_str());
+        let mut theirs: Vec<&str> = ran.chain(reused).collect();
+        theirs.sort_unstable();
+        (run.project == project && theirs == names).then_some((run.whole_ms, run.result.as_str()))
+    }
+}
+
 /// The runs of the same command, by their whole time.
 pub(in crate::pages::now) fn command(
     like: &CommandRun,
@@ -51,9 +66,10 @@ pub(in crate::pages::now) fn lines(
     of: Of<'_>,
     width: u16,
     rows: usize,
-) -> Vec<Line<'static>> {
+) -> Said {
+    let mut said = Said::default();
     if rows < LEAST {
-        return Vec::new();
+        return said;
     }
     let runs: Vec<(&CommandRun, u64, &str)> = cx
         .runs()
@@ -62,7 +78,7 @@ pub(in crate::pages::now) fn lines(
         .take((rows - 2).min(MOST))
         .collect();
     if runs.len() < 2 {
-        return Vec::new();
+        return said;
     }
     let t = cx.theme;
     let usual = usual(&runs);
@@ -80,11 +96,29 @@ pub(in crate::pages::now) fn lines(
         width,
     );
     let cells = usize::from(width).saturating_sub(WHEN + 2 + 2 + TOOK + 1);
-    let mut lines = vec![Line::default(), head];
+    said.add([Line::default(), head]);
     for (run, ms, status) in runs {
-        lines.push(bar_line(cx, (run, ms, status), (usual, most), cells));
+        let line = bar_line(cx, (run, ms, status), (usual, most), cells);
+        said.told(line, tip(cx, (run, ms, status), usual));
     }
-    lines
+    said
+}
+
+fn tip(cx: &Cx<'_>, (run, ms, status): (&CommandRun, u64, &str), usual: Option<u64>) -> Tip {
+    let (sign, word, _) = outcome(status);
+    let moment = crate::say::moment(&cx.facts.time, run.started_ms);
+    let against = usual.map(|usual| match ms >= usual {
+        true => format!("{}, {} more", fmt::took(usual), fmt::took(ms - usual)),
+        false => format!("{}, {} less", fmt::took(usual), fmt::took(usual - ms)),
+    });
+    Tip::new(format!("{sign} {word}, {moment}"))
+        .fact("Took", fmt::took(ms))
+        .maybe("Usually", against)
+        .fact("Worktree", cx.facts.names.worktree(&run.worktree))
+        .maybe(
+            "Commit",
+            run.commit.as_deref().map(|c| crate::fmt::fit(c, 12)),
+        )
 }
 
 /// The middle time of the runs that passed. `None` with fewer than three.
@@ -109,18 +143,7 @@ fn bar_line(
 ) -> Line<'static> {
     let t = cx.theme;
     let (sign, _, role) = outcome(status);
-    let filled = |ms: u64| ((ms as f64 / most as f64) * cells as f64).round() as usize;
-    let length = filled(ms).clamp(1, cells.max(1));
-    let mark = usual.map(filled).filter(|at| *at < cells);
-    let mut bar = Vec::new();
-    for at in 0..cells {
-        let span = match (at < length, mark == Some(at)) {
-            (_, true) => t.span(Role::Text, "│"),
-            (true, false) => t.span(role, "━"),
-            (false, false) => Span::styled("─", t.track()),
-        };
-        bar.push(span);
-    }
+    let bar = bar::marked(t, role, (ms.max(1), usual), most, cells);
     let when = cx.facts.time.when(run.started_ms);
     let mut line = Line::from(vec![
         t.span(Role::Dim, format!("{when:<WHEN$}")),

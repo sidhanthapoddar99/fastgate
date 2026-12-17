@@ -10,6 +10,7 @@ use crate::app::mode::{Mode, Step};
 use crate::app::{App, Effect, Notice};
 use crate::model::look::Tab;
 use crate::shell::bars::filter::{self, Chip};
+use crate::shell::detail::Laid;
 use crate::shell::layout::{Body, Frame, Piece};
 use crate::shell::menu::{self, Entry};
 use crate::widgets::panel;
@@ -42,7 +43,10 @@ impl App {
         if matches!(self.mode, Mode::Setting(_)) {
             return self.popup_mouse(event);
         }
+        let at = Position::new(event.column, event.row);
+        self.mouse_at = Some(at);
         match self.asks(event) {
+            Some(Asks::Wheel { menu: false, by }) if self.read_at(at, 3 * by) => Vec::new(),
             Some(Asks::Entry(Entry::Page(page))) => self.click_page(page),
             Some(Asks::Entry(Entry::Help)) if !matches!(self.mode, Mode::Explaining { .. }) => {
                 self.act(Act::Explain)
@@ -62,6 +66,11 @@ impl App {
     pub(crate) fn hover(&mut self, event: MouseEvent) {
         let at = Position::new(event.column, event.row);
         let frame = Frame::of(self.size);
+        self.mouse_at = Some(at);
+        let tip = crate::shell::over::tip::at(self, at);
+        // The box follows the mouse along one thing, so it is drawn again at each of its moves.
+        self.dirty |= tip.is_some() || self.tip.is_some();
+        self.tip = tip;
         let says = crate::shell::layout::fits(self.size)
             .then(|| menu::hover_at(self, frame.menu, frame.named(), at))
             .flatten();
@@ -169,6 +178,13 @@ impl App {
         };
         self.need = crate::app::Need::Person;
         Vec::new()
+    }
+
+    /// Scrolls the detail under the mouse. `false` where none is, or all of it is in view.
+    fn read_at(&mut self, at: Position, by: i8) -> bool {
+        let open = matches!(self.mode, Mode::Menu | Mode::Page);
+        let laid = Laid::under(self, at).filter(|laid| open && laid.last_top() > 0);
+        laid.is_some_and(|laid| self.read_on(&laid, by))
     }
 
     /// Rows move one at a time; a log, the help or a page that scrolls as a whole moves three
