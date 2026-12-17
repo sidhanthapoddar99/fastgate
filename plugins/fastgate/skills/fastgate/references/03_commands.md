@@ -53,6 +53,8 @@ Runs targets and judges each case against its time limit. A case with no result 
 | run unchanged targets too | `--no-cache` (`04_reuse.md` says what is reused) |
 | see Go's build-cache settings | `--why` |
 
+- A boundary name and `--all` leave out a target that another one in the run covers: a part of a `parts` target, and a target whose `covered-by` names one that runs. A target typed by its name runs, unless it is a part of one that runs. `--case` also looks in the parts themselves.
+- `9 cases, 6 overlap` says that six of the nine had already been judged by an earlier target of the same run. `fastgate check` names two targets that run the same tests (FG4023).
 - A boundary name expands to its direct test targets. A shared boundary with no test target cannot run by name. Use `--changed` to follow a change through its users.
 - A filter that matches nothing exits 2.
 - After a failure fastgate starts no new work, apart from the other cases in the failing case's module.

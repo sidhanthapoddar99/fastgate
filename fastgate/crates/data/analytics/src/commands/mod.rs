@@ -104,6 +104,9 @@ pub struct Cases {
     pub skipped: u32,
     /// Not run or not judged.
     pub not_run: u32,
+    /// How many of the passed and failed ones an earlier target of the command had judged too.
+    /// `None`: not recorded.
+    pub overlap: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

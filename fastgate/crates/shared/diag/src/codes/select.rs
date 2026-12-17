@@ -170,6 +170,17 @@ change the test result or the rules for reusing a pass.",
     next: Some("fastgate check"),
 };
 
+pub const SAME_TESTS: Code = Code {
+    id: "FG4023",
+    exit: ExitClass::Usage,
+    title: "two test targets run the same tests",
+    explain: "The targets have the same runner, folder, tests and settings, so a run that takes both \
+runs every test twice. fastgate never leaves one out by itself. Name the other target in \
+`covered-by`, so it runs only when the covering target does not, or remove it. The warning never \
+changes the exit code.",
+    next: Some("fastgate help selection"),
+};
+
 pub const ALL: &[&Code] = &[
     &BAD_GLOB,
     &UNKNOWN_NAME,
@@ -186,4 +197,5 @@ pub const ALL: &[&Code] = &[
     &NO_DEFAULT_TARGETS,
     &EXCLUDED_CHECK_TRIGGER,
     &TEST_INPUTS_UNKNOWN,
+    &SAME_TESTS,
 ];

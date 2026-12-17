@@ -128,9 +128,9 @@ fn insert_target(tx: &Transaction<'_>, id: &str, t: &TargetCost) -> rusqlite::Re
         "INSERT INTO command_target (command_id, target, status, wall_ns, write_bytes,
            write_source, write_reason, cpu_ns, waiting_ns, cpu_reason, build_ns, test_ns,
            lock_wait_ns, phases_reason, placement, placement_reason, peak_bytes, log, kind,
-           start_ns, end_ns, passed, failed, skipped, not_run, average_bytes)
+           start_ns, end_ns, passed, failed, skipped, not_run, average_bytes, overlap)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-           ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+           ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
     )?
     .execute(params![
         id,
@@ -159,6 +159,7 @@ fn insert_target(tx: &Transaction<'_>, id: &str, t: &TargetCost) -> rusqlite::Re
         t.cases.map(|c| c.skipped),
         t.cases.map(|c| c.not_run),
         t.average_bytes.map(clamp),
+        t.cases.and_then(|c| c.overlap),
     ])?;
     Ok(())
 }

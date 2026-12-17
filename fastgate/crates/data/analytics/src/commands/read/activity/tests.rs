@@ -107,6 +107,7 @@ fn measured(target: &str) -> TargetCost {
             failed: 1,
             skipped: 2,
             not_run: 0,
+            overlap: Some(0),
         }),
         writes: Ok((10, "cgroup".into())),
         cpu: Ok(Busy {

@@ -32,6 +32,18 @@ printf '%s\n' "$out"
 exit "$exit_code"
 "#;
 
+/// The stand-in for Ruff that lists only the files it is asked about.
+fn listing_only_its_paths() -> String {
+    let ruff = RUFF.replace(
+        r#"case "$*" in *--show-files*) printf '%s\n' a.py b.py; exit 0 ;; esac"#,
+        r#"case "$*" in *--show-files*)
+for f in "$@"; do case "$f" in a.py|b.py) printf '%s\n' "$f" ;; esac; done
+exit 0 ;; esac"#,
+    );
+    assert_ne!(ruff, RUFF);
+    ruff
+}
+
 fn fixture() -> Sample {
     configure(Sample::new())
 }
@@ -298,14 +310,7 @@ fn coverage_only_suppresses_a_fallback_with_an_equivalent_full_check() {
         .unwrap();
     };
     configure(operands);
-    let native = RUFF.replace(
-        r#"case "$*" in *--show-files*) printf '%s\n' a.py b.py; exit 0 ;; esac"#,
-        r#"case "$*" in *--show-files*)
-for f in "$@"; do case "$f" in a.py|b.py) printf '%s\n' "$f" ;; esac; done
-exit 0 ;; esac"#,
-    );
-    assert_ne!(native, RUFF);
-    fs::write(root.join("app/ruff"), native).unwrap();
+    fs::write(root.join("app/ruff"), listing_only_its_paths()).unwrap();
     let trigger = root.join("trigger.txt");
     fs::write(&trigger, "old\n").unwrap();
     git(root, &["add", "fastgate.toml", "app/ruff", "trigger.txt"]);
@@ -905,4 +910,56 @@ fn a_stably_unreadable_scan_leaf_gives_the_lint_no_verdict() {
         assert!(doc.to_string().contains("Git ignores"), "{doc}");
         assert!(doc.to_string().contains(target.to_str().unwrap()), "{doc}");
     }
+}
+
+#[test]
+fn two_units_that_ask_for_the_same_check_run_it_once_and_both_report_it() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let project = root.join("fastgate.toml");
+    let config = fs::read_to_string(&project).unwrap();
+    let (_, operands) = config.split_once("[target.python]\n").unwrap();
+    fs::write(root.join("app/ruff"), listing_only_its_paths()).unwrap();
+    git(root, &["add", "app/ruff"]);
+    let calls = || {
+        let log = fs::read_to_string(root.join(".git/calls.log")).unwrap_or_default();
+        log.lines().filter(|line| line.contains("a.py")).count()
+    };
+    let lint = |more: &str, exit: i32| {
+        fs::write(&project, format!("{config}{more}")).unwrap();
+        git(root, &["add", "fastgate.toml"]);
+        git(root, &["commit", "-qm", "configure", "--allow-empty"]);
+        fs::write(root.join("app/a.py"), "edited\n").unwrap();
+        fs::write(
+            root.join("app/b.py"),
+            if exit == 0 { "bad\n" } else { "bad edit\n" },
+        )
+        .unwrap();
+        let before = calls();
+        let (doc, out) = sample.json(&["lint"]);
+        assert_eq!(code(&out), exit, "{doc}");
+        common::conforms(&sample, &["lint"], &doc);
+        fs::write(root.join("app/a.py"), "original\n").unwrap();
+        fs::write(root.join("app/b.py"), "bad\n").unwrap();
+        (doc, calls() - before)
+    };
+    let (doc, alone) = lint("", 0);
+    assert!(doc.get("shared_units").is_none() && alone > 0, "{doc}");
+
+    let again = format!("\n[target.python-again]\n{operands}");
+    for exit in [0, 1] {
+        let (doc, both) = lint(&again, exit);
+        assert_eq!(both, alone, "{doc}");
+        assert_eq!(doc["shared_units"]["python-again"], "python", "{doc}");
+        let units = doc["units"].as_array().unwrap();
+        let names: Vec<_> = units.iter().map(|unit| &unit["name"]).collect();
+        assert_eq!(names, ["python", "python-again"], "{doc}");
+        assert_eq!(units[0]["status"], units[1]["status"], "{doc}");
+        assert_eq!(units[0]["findings"], units[1]["findings"], "{doc}");
+    }
+
+    let narrower = again.replace("paths = [\"a.py\", \"b.py\"]", "paths = [\"a.py\"]");
+    assert_ne!(narrower, again);
+    let (doc, both) = lint(&narrower, 0);
+    assert!(doc.get("shared_units").is_none() && both > alone, "{doc}");
 }

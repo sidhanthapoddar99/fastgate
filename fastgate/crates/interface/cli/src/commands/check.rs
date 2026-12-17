@@ -3,6 +3,7 @@
 
 mod declared;
 mod reads;
+mod same;
 mod unnamed;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
@@ -156,6 +157,7 @@ pub(super) fn findings(
         diagnostics.extend(fastgate_lang_rust::cargo::readers::check(loaded, tracked));
     }
     reads_table(loaded, git_ok, tracked, &mut diagnostics);
+    diagnostics.extend(same::warnings(loaded));
     let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
