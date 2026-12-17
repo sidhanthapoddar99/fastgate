@@ -1,5 +1,6 @@
 //! The queue as a view shows it: what runs, what waits and why, and the budget they share.
 
+use fastgate_base::progress::Target;
 use fastgate_base::starter::Starter;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -82,6 +83,10 @@ pub struct Running {
     /// A claim, such as on a run's outputs: no threads, memory or slice of its own, because the
     /// run it is part of counts its use. It is listed, but it is not a run.
     pub claim: bool,
+    /// What each of its targets does now. `None` for a run that does not say: one of an earlier
+    /// fastgate, or one on a machine with no RAM folder for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<Vec<Target>>,
     /// Anything that stops it starting new work or that cannot be verified.
     pub note: Option<String>,
 }

@@ -149,6 +149,12 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(
         PAGE,
+        "J K",
+        "scroll the details, also the wheel over them",
+        &[(Char('J'), Act::Read(5)), (Char('K'), Act::Read(-5))],
+    ),
+    key(
+        PAGE,
         "Enter",
         "open the selected row, if it has more to show",
         &[(Enter, Act::Enter)],

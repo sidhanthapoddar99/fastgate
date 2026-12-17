@@ -1,0 +1,163 @@
+//! The detail of the selected row in its box. A page that says more than the box holds gives all
+//! of it, and the box shows a window of it that scrolls. Drawing, the wheel and the mouse over a
+//! line all ask this one place, so they agree on what stands where.
+
+use super::layout::{Body, inner_room};
+use crate::app::App;
+use crate::cx::Cx;
+use crate::pages::said::{self, Hint, Tip};
+use crate::pages::{Detail, PageModel, Room, RowKey};
+use crate::theme::{Role, Theme};
+use crate::widgets::panel::{self, Head};
+use crate::widgets::{plain, wrapped};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect};
+use ratatui::text::Line;
+
+/// A box of fewer rows shows the page's most important lines, not a window to scroll.
+const SCROLLS: u16 = 12;
+
+/// The detail laid out: its box, every line of it and the first one in view.
+pub(crate) struct Laid {
+    area: Rect,
+    head: Head,
+    lines: Vec<Line<'static>>,
+    hints: Vec<Hint>,
+    pub(crate) top: usize,
+    /// The row it tells of.
+    pub(crate) key: RowKey,
+}
+
+impl Laid {
+    /// `None` without a selected row or without room for its detail.
+    pub(crate) fn of(app: &App, cx: &Cx<'_>, area: Rect) -> Option<Self> {
+        let shown = app.shown.as_ref()?;
+        let at = app.selected().filter(|_| area.height > 0)?;
+        let key = shown.fixed.items.get(at)?.key.clone();
+        let mut room = inner_room(area);
+        if shown.model.tells_all() && room.rows >= SCROLLS {
+            room.rows = Room::ALL;
+        }
+        let made = spilled(cx.theme, &*shown.model, (cx, at), (room, area.width));
+        let (head, lines, hints) = made;
+        let mut laid = Self {
+            area,
+            head,
+            lines,
+            hints,
+            top: 0,
+            key,
+        };
+        laid.top = match &app.state().read {
+            Some((key, top)) if *key == laid.key => (*top).min(laid.last_top()),
+            _ => 0,
+        };
+        Some(laid)
+    }
+
+    /// The same for the mouse, which is asked for before anything is drawn.
+    pub(crate) fn under(app: &App, at: Position) -> Option<Self> {
+        let body = Body::of(app).filter(|body| body.sheet.is_none())?;
+        let cx = app.cx().filter(|_| body.detail.contains(at))?;
+        Self::of(app, &cx, body.detail)
+    }
+
+    fn rows(&self) -> usize {
+        usize::from(inner_room(self.area).rows)
+    }
+
+    /// The furthest it scrolls, where its last line stands at the foot of the box.
+    pub(crate) fn last_top(&self) -> usize {
+        self.lines.len().saturating_sub(self.rows())
+    }
+
+    /// What the line under the mouse says, and the place it says it of.
+    pub(crate) fn tip(&self, at: Position) -> Option<&Tip> {
+        tip_in(self.area, (&self.hints, self.top), at)
+    }
+
+    pub(crate) fn draw(self, t: &Theme, buf: &mut Buffer) {
+        let (area, top, last) = (self.area, self.top, self.last_top());
+        let (all, rows) = (self.lines.len(), self.rows());
+        let inner = panel::draw(t, buf, area, &self.head);
+        panel::fill(buf, inner, self.lines.into_iter().skip(top));
+        if last == 0 || inner.height == 0 {
+            return;
+        }
+        let (length, start) = super::layout::thumb(all, (top, last), inner.height);
+        for y in inner.y + start..inner.y + start + length {
+            buf.set_span(area.right() - 1, y, &t.span(Role::Dim, "▐"), 1);
+        }
+        let hidden = all - top - rows;
+        let text = match hidden {
+            0 => " K or the wheel goes back up ".to_owned(),
+            n => format!(" ↓ {n} below, J or the wheel "),
+        };
+        let width = u16::try_from(crate::fmt::cells(&text)).unwrap_or(u16::MAX);
+        if width + 4 <= area.width {
+            let x = area.right() - 2 - width;
+            buf.set_span(x, area.bottom() - 1, &t.span(Role::Dim, text), width);
+        }
+    }
+}
+
+/// The tip of a box's line at this place on the screen; `top` lines of the box are scrolled away.
+pub(crate) fn tip_in(area: Rect, (hints, top): (&[Hint], usize), at: Position) -> Option<&Tip> {
+    let inner = panel::inner(area);
+    if !inner.contains(at) {
+        return None;
+    }
+    let (line, cell) = (usize::from(at.y - inner.y) + top, at.x - inner.x);
+    let found = hints
+        .iter()
+        .find(|h| h.lines.contains(&line) && h.cells.contains(&cell))?;
+    Some(&found.tip)
+}
+
+/// A detail whose head may be longer than the top edge of its box. Then the head stands inside,
+/// as the box's first lines, and the page is asked again for the rows that are left, so that no
+/// word of it is cut. The edge keeps a word that says what the box is.
+fn spilled(
+    t: &Theme,
+    model: &dyn PageModel,
+    (cx, at): (&Cx<'_>, usize),
+    (room, width): (Room, u16),
+) -> (Head, Vec<Line<'static>>, Vec<Hint>) {
+    let detail = model.detail(cx, at, room);
+    let head = Head {
+        title: detail.title.clone(),
+        note: detail.right.clone(),
+        focused: false,
+    };
+    let (title_fits, note_fits) = panel::on_edge(&head, width);
+    if note_fits {
+        return (head, detail.lines, detail.hints);
+    }
+    let mut inside = headed(t, &detail, title_fits, room.width);
+    let taken = u16::try_from(inside.len()).unwrap_or(u16::MAX);
+    let rows = room.rows.saturating_sub(taken);
+    let detail = model.detail(cx, at, Room { rows, ..room });
+    let title = match title_fits {
+        true => detail.title,
+        false => Line::raw("Selected"),
+    };
+    let hints = said::moved(detail.hints, inside.len()).collect();
+    inside.extend(detail.lines);
+    (Head::new(title), inside, hints)
+}
+
+/// The head's words that the edge has no room for, as lines.
+fn headed(t: &Theme, detail: &Detail, title_fits: bool, width: u16) -> Vec<Line<'static>> {
+    let mut inside = Vec::new();
+    if !title_fits {
+        let lines = wrapped(t, Role::Text, &plain(&detail.title.spans), width);
+        inside.extend(lines.into_iter().map(|line| line.patch_style(t.bold())));
+    }
+    // A note that fits its line keeps its own colours, such as a project's dot.
+    match detail.right.width() {
+        0 => {}
+        cells if cells <= usize::from(width) => inside.push(detail.right.clone()),
+        _ => inside.extend(wrapped(t, Role::Dim, &plain(&detail.right.spans), width)),
+    }
+    inside
+}

@@ -99,7 +99,7 @@ pub(crate) fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>, a
         .running
         .iter()
         .map(|r| {
-            let named = super::label::named(&r.target);
+            let named = super::label::of_run(&r.target, r.targets.as_deref());
             let usual_ms = named.timed.as_deref().and_then(|t| usual(&r.project, t));
             running(r, named.shown, usual_ms)
         })
@@ -195,6 +195,7 @@ fn running(r: &fastgate_queue::view::Running, target: String, usual_ms: Option<u
         charged: r.machine_charge,
         parent_project: r.parent_project.clone(),
         claim: r.claim,
+        targets: r.targets.clone(),
         note: (!note.is_empty()).then(|| note.join("; ")),
     }
 }
@@ -357,6 +358,7 @@ mod tests {
             charged: true,
             parent_project: None,
             claim: false,
+            targets: None,
             note: None,
         }
     }

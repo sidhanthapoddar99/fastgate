@@ -16,6 +16,7 @@ fn origin(home: &Path) -> Origin {
         filter: None,
         args: Some(vec!["api".into()]),
         grant_bytes: Some(1 << 30),
+        grant_threads: Some(8),
         picked: vec!["api".into()],
         saved: LastSave::default(),
     }
@@ -50,7 +51,7 @@ fn target(name: &str, status: &str) -> Value {
         "name": name, "status": status, "wall_ms": 100.0, "log": "/l",
         "write_bytes": 4096, "write_source": "io.stat", "write_reason": null,
         "build_placement": "disk", "build_placement_reason": "no budget",
-        "cpu_ms": 250, "waiting_ms": 3, "peak_bytes": 9,
+        "cpu_ms": 250, "waiting_ms": 3, "peak_bytes": 9, "average_bytes": 6,
         "phases": {"build_ms": 60, "build_cpu_ms": null, "test_ms": 40, "lock_wait_ms": null},
         "cases": {"selected": 5, "passed": 2, "failed": 1, "not_run": 1, "unjudged": 1, "skipped": 0},
     })
@@ -88,10 +89,12 @@ fn a_report_gives_each_target_its_costs_and_the_parts_fill_the_whole_time() {
     assert_eq!(command.wait_kind.as_deref(), Some("memory"));
     assert_eq!(command.args.as_deref(), Some(&["api".to_owned()][..]));
     assert_eq!(command.grant_bytes, Some(1 << 30));
+    assert_eq!(command.grant_threads, Some(8));
     let [api] = command.targets.as_slice() else {
         panic!("a reused pass is no run: {:?}", command.targets);
     };
     assert_eq!(api.writes, Ok((4096, "io.stat".into())));
+    assert_eq!((api.peak_bytes, api.average_bytes), (Some(9), Some(6)));
     let ms = Duration::from_millis;
     assert_eq!(api.span, Some((ms(50), ms(150))), "on the report's clock");
     assert_eq!(api.cases.expect("cases").not_run, 2);

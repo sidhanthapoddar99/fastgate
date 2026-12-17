@@ -6,39 +6,11 @@
 
 pub(crate) mod human;
 
+use fastgate_base::progress::{State, Target as Shown};
 use fastgate_base::time::millis;
 use fastgate_status::wait::QueueWait;
 use serde::Serialize;
 use std::time::{Duration, Instant};
-
-/// A target's display state. The final report determines whether the target passed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum State {
-    Queued,
-    Building,
-    Running,
-    Passed,
-    Failed,
-    NotRun,
-}
-
-impl State {
-    pub(crate) fn ended(self) -> bool {
-        matches!(self, Self::Passed | Self::Failed | Self::NotRun)
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Queued => "queued",
-            Self::Building => "building",
-            Self::Running => "running",
-            Self::Passed => "passed",
-            Self::Failed => "failed",
-            Self::NotRun => "not run",
-        }
-    }
-}
 
 /// What a run expects of one target before it starts, from the timings store.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +31,12 @@ struct Target {
     started: Option<Instant>,
     first_case: Option<Instant>,
     ended: Option<Instant>,
+}
+
+impl Target {
+    fn becomes(&mut self, state: State) -> bool {
+        std::mem::replace(&mut self.state, state) != state
+    }
 }
 
 /// The model of one run.
@@ -104,30 +82,31 @@ impl Model {
         self.queue = wait.map(|wait| (wait, now));
     }
 
-    pub(crate) fn start(&mut self, name: &str, now: Instant) {
+    /// Whether the target's state changed, as [`Model::case`] and [`Model::end`] say too.
+    pub(crate) fn start(&mut self, name: &str, now: Instant) -> bool {
         self.queue = None;
-        if let Some(t) = self.target(name) {
-            t.state = State::Building;
+        self.target(name).is_some_and(|t| {
             t.started.get_or_insert(now);
-        }
+            t.becomes(State::Building)
+        })
     }
 
-    pub(crate) fn case(&mut self, name: &str, failed: bool, now: Instant) {
+    pub(crate) fn case(&mut self, name: &str, failed: bool, now: Instant) -> bool {
         self.queue = None;
-        if let Some(t) = self.target(name) {
+        self.target(name).is_some_and(|t| {
             t.started.get_or_insert(now);
             t.first_case.get_or_insert(now);
-            t.state = State::Running;
             t.done += 1;
             t.failed += usize::from(failed);
-        }
+            t.becomes(State::Running)
+        })
     }
 
-    pub(crate) fn end(&mut self, name: &str, state: State, now: Instant) {
-        if let Some(t) = self.target(name) {
-            t.state = state;
+    pub(crate) fn end(&mut self, name: &str, state: State, now: Instant) -> bool {
+        self.target(name).is_some_and(|t| {
             t.ended.get_or_insert(now);
-        }
+            t.becomes(state)
+        })
     }
 
     fn target(&mut self, name: &str) -> Option<&mut Target> {
@@ -193,6 +172,22 @@ impl Model {
 
     pub(crate) fn wait(&self) -> Option<&QueueWait> {
         self.queue.as_ref().map(|(wait, _)| wait)
+    }
+
+    /// The targets as other programs see them, with moments on the clock that read `now_ms` at
+    /// `now`. A target that ended without starting answered from its stored pass.
+    pub(crate) fn shown(&self, (now, now_ms): (Instant, u64)) -> Vec<Shown> {
+        let origin = now_ms.saturating_sub(millis(now.saturating_duration_since(self.origin)));
+        let at = |t: Instant| origin + millis(t.saturating_duration_since(self.origin));
+        let targets = self.targets.iter().map(|t| Shown {
+            name: t.plan.name.clone(),
+            state: t.state,
+            started_ms: t.started.map(at),
+            ended_ms: t.ended.map(at),
+            usual_ms: t.plan.median.map(millis),
+            tests: t.plan.cases.and_then(|n| u64::try_from(n).ok()),
+        });
+        targets.collect()
     }
 
     pub(crate) fn snapshot(&self, now: Instant) -> Snapshot {

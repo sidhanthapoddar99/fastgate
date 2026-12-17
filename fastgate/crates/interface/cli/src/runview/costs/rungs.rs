@@ -50,6 +50,7 @@ fn cost(rung: &Rung<'_>, stages: &Stages) -> TargetCost {
         }),
         placement: None,
         peak_bytes: None,
+        average_bytes: None,
         log: None,
     }
 }

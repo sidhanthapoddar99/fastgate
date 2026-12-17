@@ -17,14 +17,16 @@ use crate::copy::Takes;
 use crate::cx::{Cx, Facts};
 use crate::model::totals::{Range, Scope};
 use crate::pages::Page;
+use crate::pages::said::Tip;
 use crate::shell::layout;
 use crate::theme::Theme;
 use fastgate_status::{Commands, Status};
 use keys::Where;
 use log::{Log, LogMove};
-pub(crate) use message::{Clock, Effect, Msg, Notice};
+pub(crate) use message::{Clock, Effect, Msg, Notice, is_move};
 use mode::Mode;
 use ratatui::crossterm::event::KeyEvent;
+use ratatui::layout::Position;
 pub(crate) use shown::Shown;
 use std::collections::BTreeSet;
 use trail::{PageState, Place};
@@ -82,6 +84,9 @@ pub(crate) struct App {
     pub(crate) catalogue: crate::cx::Catalogued,
     pub(crate) agents: crate::cx::Agents,
     pub(crate) upgrade: crate::updates::Upgrade,
+    /// Where the mouse is, until a key is pressed, and what stood under it when it came there.
+    mouse_at: Option<Position>,
+    tip: Option<Tip>,
     need: Need,
     dirty: bool,
 }
@@ -112,6 +117,8 @@ impl App {
             catalogue: crate::cx::Catalogued::NotAsked,
             agents: crate::cx::Agents::NotAsked,
             upgrade: crate::updates::Upgrade::NotAsked,
+            mouse_at: None,
+            tip: None,
             need: Need::Nothing,
             dirty: true,
         }
@@ -174,6 +181,7 @@ impl App {
 
     fn key(&mut self, key: KeyEvent) -> Vec<Effect> {
         self.notice = None;
+        self.mouse_at = None;
         keys::act(self.place(), key).map_or_else(Vec::new, |act| self.act(act))
     }
 
@@ -270,6 +278,12 @@ impl App {
             page,
             wide,
         })
+    }
+
+    /// What the place under the mouse says now, and that place.
+    pub(crate) fn tipped(&self) -> Option<(Position, Tip)> {
+        let at = self.mouse_at?;
+        Some((at, crate::shell::over::tip::at(self, at)?))
     }
 
     /// How old a late document is.

@@ -11,7 +11,7 @@ use crate::theme::{Role, Theme};
 use crate::widgets::filled;
 use crate::widgets::panel::{self, Head, count};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
@@ -91,6 +91,28 @@ fn one(
             inner.width,
         );
     }
+}
+
+/// The listed row at this place of the screen and the name of the column it lies in.
+pub(super) fn cell_at(shown: &Shown, body: &Body, at: Position) -> Option<(usize, &'static str)> {
+    let boxed = body.boxes.iter().find(|b| b.area.contains(at))?;
+    let inner = panel::inner(boxed.area);
+    if !inner.contains(at) {
+        return None;
+    }
+    let Piece::Row(row) = *boxed.lines.get(usize::from(at.y - inner.y))? else {
+        return None;
+    };
+    let columns = &shown.sections.get(boxed.group)?.columns;
+    let (widths, gap) = (widths(columns, inner.width), gap(inner.width));
+    let mut x = inner.x;
+    for (column, width) in columns.iter().zip(widths) {
+        if (x..x + width).contains(&at.x) {
+            return Some((row, column.name));
+        }
+        x += width + gap;
+    }
+    None
 }
 
 /// The page's own note, or how many rows are in view when not all of them are.

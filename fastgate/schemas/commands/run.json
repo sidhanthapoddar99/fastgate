@@ -583,6 +583,14 @@
           "minimum": 0,
           "description": "The peak memory of the target's whole process tree, from its cgroup slice."
         },
+        "average_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The memory the target's cgroup slice held on average while it ran, page cache included, read about once a second. null when no cgroup measured it, as on macOS and Windows, or when the target's parts ran side by side."
+        },
         "peak_scope": {
           "enum": [
             "cgroup slice",

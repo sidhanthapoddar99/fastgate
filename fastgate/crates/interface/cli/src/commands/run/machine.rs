@@ -568,7 +568,11 @@ pub(super) fn launch(
         (asked, interrupt, lane, admitted.map_err(queue_fault)?)
     };
     if let Some(live) = ctx.live {
-        live.granted(lease.memory());
+        live.granted(lease.memory(), lease.threads());
+        // Only a view reads it, so a run goes on without it.
+        if let Ok(board) = queue.store.board(lease.run()) {
+            live.share(board);
+        }
     }
     let answered = work.answered.cloned().unwrap_or_default();
     look::tell(ctx, work, &answered);

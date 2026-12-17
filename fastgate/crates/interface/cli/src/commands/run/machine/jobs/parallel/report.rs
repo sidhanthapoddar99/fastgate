@@ -218,7 +218,7 @@ fn render(
         "targets": [{
             "name": target, "status": status, "tool": null, "cases": counts,
             "wall_ms": wall.as_secs_f64() * 1000.0, "log": log,
-            "peak_bytes": null, "peak_scope": "none",
+            "peak_bytes": null, "average_bytes": null, "peak_scope": "none",
             "write_bytes": null, "write_source": "unknown",
             "write_reason": "parallel parts have separate write counters",
             "build_placement": merged.placement().0,

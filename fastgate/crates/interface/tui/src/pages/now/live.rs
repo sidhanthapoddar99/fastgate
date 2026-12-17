@@ -21,6 +21,19 @@ pub(super) enum Left {
     Unknown,
 }
 
+/// What a run of more than one target is called when its fastgate does not say which they are.
+const UNTOLD: &str = "several targets";
+
+/// Whether the run has more than one target, so that its label is no name of one.
+pub(super) fn is_several(r: &Running) -> bool {
+    r.target == UNTOLD || r.targets.as_ref().is_some_and(|all| all.len() > 1)
+}
+
+/// Whether nothing says what the targets of the run are, or do.
+pub(super) fn is_untold(r: &Running) -> bool {
+    r.target == UNTOLD
+}
+
 pub(super) fn left(r: &Running, gone: u64) -> Left {
     let Some(usual) = r.usual_ms.filter(|u| *u > 0 && r.holder_alive) else {
         return Left::Unknown;

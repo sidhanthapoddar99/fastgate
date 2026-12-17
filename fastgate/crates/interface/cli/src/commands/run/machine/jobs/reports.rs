@@ -159,7 +159,7 @@ impl Packet {
     fn with_absence(mut self, target: &str, absence: Absence, wall: Duration) -> Self {
         let row = json!({
             "name": target, "status": "not_run", "tool": null, "wall_ms": wall.as_secs_f64() * 1000.0,
-            "peak_bytes": null, "peak_scope": "none", "write_bytes": null,
+            "peak_bytes": null, "average_bytes": null, "peak_scope": "none", "write_bytes": null,
             "write_source": "unknown", "write_reason": "no verified execution",
             "build_placement": null, "build_placement_reason": null,
             "log": null, "cases": null, "state": absence.state(),

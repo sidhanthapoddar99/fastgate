@@ -54,6 +54,7 @@ pub(super) fn cost(project: &str, run: &str, ran: &Ran) -> TargetCost {
         placement: (*built > 0).then(|| "disk".into()),
         placement_reason: (*built > 0).then(|| "no RAM budget is set".into()),
         peak_bytes: Some((peak * GIB as f64) as u64),
+        average_bytes: Some((peak * 0.6 * GIB as f64) as u64),
         log: Some(log_of(project, run, target)),
     }
 }
@@ -95,6 +96,7 @@ pub(super) fn run(
         started_by: starter(slot),
         edited: None,
         grant_bytes: Some(24 * GIB),
+        grant_threads: Some(24),
         targets,
         reused: Vec::new(),
         failures: Vec::new(),

@@ -9,7 +9,9 @@ pub(crate) mod improve;
 mod integrations;
 mod now;
 pub(crate) mod opened;
+mod ran;
 mod runs;
+pub(crate) mod said;
 mod setup;
 mod soon;
 mod speed;
@@ -20,6 +22,7 @@ use crate::cx::{Cx, Gap};
 use crate::theme::Role;
 use crate::widgets::gap;
 use ratatui::text::Line;
+use said::{Hint, Tip};
 
 /// The pages in the order of their digits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,6 +203,15 @@ pub(crate) trait PageModel {
     /// The end of "… 5 more". Empty, or such as ", all passing now".
     fn more(&self, _cx: &Cx<'_>, _hidden: &[usize]) -> String {
         String::new()
+    }
+    /// Whether the detail says everything in a box it can scroll in, given [`Room::ALL`] rows.
+    /// In any other box it says what is most important first, in the rows there are.
+    fn tells_all(&self) -> bool {
+        false
+    }
+    /// What this row says of itself where the mouse is over one of its columns.
+    fn tip(&self, _cx: &Cx<'_>, _at: usize, _column: &str) -> Option<Tip> {
+        None
     }
     /// At most `room.rows` lines, most important first. The title is not counted.
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail;
@@ -431,12 +443,24 @@ pub(crate) struct Room {
     pub(crate) rows: u16,
 }
 
+impl Room {
+    /// The rows of a box that scrolls: more than any page fills.
+    pub(crate) const ALL: u16 = 10_000;
+
+    /// Whether the box scrolls, so that nothing has to give way.
+    pub(crate) fn scrolls(self) -> bool {
+        self.rows > Self::ALL / 2
+    }
+}
+
 /// A box of lines: `title` on its top edge, `right` at the right of it.
 #[derive(Default)]
 pub(crate) struct Detail {
     pub(crate) title: Line<'static>,
     pub(crate) right: Line<'static>,
     pub(crate) lines: Vec<Line<'static>>,
+    /// What the mouse reads in them.
+    pub(crate) hints: Vec<Hint>,
 }
 
 impl Detail {
@@ -450,6 +474,7 @@ impl Detail {
             title: Line::raw(title.into()),
             right: Line::from(cx.theme.span(Role::Dim, right)),
             lines,
+            hints: Vec::new(),
         }
     }
 }

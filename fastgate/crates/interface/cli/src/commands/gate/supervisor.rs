@@ -189,6 +189,7 @@ fn supervise(
             fastgate_run::session::run_redactor(&inputs.loaded.config, None),
         ),
         grant_bytes: None,
+        grant_threads: None,
         picked: Vec::new(),
         saved: runview::costs::LastSave::look(Some(&inputs.repo)),
     });
@@ -313,7 +314,7 @@ impl Coordinator<'_, '_> {
         let mut lease = admitted?;
         report.lease = Some(id.to_string());
         if let Some(origin) = &mut report.origin {
-            origin.grant_bytes = Some(lease.memory());
+            origin.granted(lease.memory(), lease.threads());
         }
         let plan = crate::frame::WorkerPlan::Gate { binding, answered };
         launch_worker(&mut lease, &plan, timeout, interrupt, report)

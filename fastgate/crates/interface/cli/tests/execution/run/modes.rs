@@ -279,6 +279,23 @@ fn the_log_folder_comes_from_config_and_config_show_says_where() {
 }
 
 #[test]
+fn a_target_says_the_memory_it_held_on_average_where_a_cgroup_measures_it() {
+    let target = "[target.t]\nrunner = \"command\"\ncommand = [\"sleep\", \"0.5\"]\n";
+    let s = Sample::new();
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), target).expect("write");
+    let (doc, out) = s.json(&["run", "t"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let target = &doc["targets"][0];
+    if target["peak_scope"] != "cgroup slice" {
+        assert!(target["average_bytes"].is_null(), "{target}");
+        return;
+    }
+    let average = target["average_bytes"].as_u64().expect("an average");
+    let peak = target["peak_bytes"].as_u64().expect("a peak");
+    assert!(average > 0 && average <= peak, "{average} of {peak}");
+}
+
+#[test]
 fn out_of_area_log_settings_are_refused_before_work_starts() {
     let target = "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ran\"]\n";
     let s = Sample::new();

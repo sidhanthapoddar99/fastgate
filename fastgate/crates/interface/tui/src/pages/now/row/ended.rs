@@ -7,6 +7,8 @@ use crate::fmt;
 use crate::model::runs::{outcome, run_name, run_usual, run_waited, run_worked};
 use crate::model::speed::{Change, change};
 use crate::pages::opened::fault;
+use crate::pages::ran;
+use crate::pages::said::Said;
 use crate::pages::which::{self, Which};
 use crate::pages::{Copied, Detail, Room};
 use crate::say::cause;
@@ -26,21 +28,21 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> 
         by: &r.started_by,
     };
     let facts = which::lines(cx, &which, (room.width, NAME));
-    let mut lines = which::first(facts, judged(cx, r, room), room.rows);
-    let left = usize::from(room.rows).saturating_sub(lines.len());
+    let mut said = Said::default();
+    said.add(which::first(facts, judged(cx, r, room), room.rows));
+    if room.scrolls() {
+        said.join(ran::did(cx, r, (room.width, NAME)));
+    }
+    let left = usize::from(room.rows).saturating_sub(said.lines.len());
     let of = super::history::command(r);
-    lines.extend(super::history::lines(
-        cx,
-        &run_name(r),
-        &of,
-        room.width,
-        left,
-    ));
-    lines.truncate(usize::from(room.rows));
+    let last = super::history::lines(cx, &run_name(r), &of, room.width, left);
+    said.join(last);
+    said.lines.truncate(usize::from(room.rows));
     Detail {
         title: Line::raw("Details"),
         right: Line::from(cx.theme.span(role, format!("{sign} {word}"))),
-        lines,
+        lines: said.lines,
+        hints: said.hints,
     }
 }
 

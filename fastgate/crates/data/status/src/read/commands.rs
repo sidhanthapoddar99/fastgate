@@ -99,6 +99,7 @@ fn run(c: &kept::Command) -> CommandRun {
         started_by: c.started_by.clone(),
         edited: c.edited.clone(),
         grant_bytes: c.grant_bytes,
+        grant_threads: c.grant_threads,
         targets: c.targets.iter().map(target).collect(),
         reused: c
             .reused
@@ -170,6 +171,7 @@ fn target(t: &kept::TargetCost) -> TargetCost {
         placement: t.placement.as_ref().map(|(name, _)| name.clone()),
         placement_reason: t.placement.as_ref().and_then(|(_, why)| why.clone()),
         peak_bytes: t.peak_bytes,
+        average_bytes: t.average_bytes,
         log: t.log.clone(),
     }
 }

@@ -182,7 +182,7 @@ fn reused(c: &Commands, r: &Reused) -> CommandRun {
         tested_ms: 0,
         finished_ms: r.took - r.took * 4 / 5,
     });
-    run.grant_bytes = None;
+    (run.grant_bytes, run.grant_threads) = (None, None);
     run.targets.clear();
     run.reused = vec![ReusedPass {
         target: r.target.into(),

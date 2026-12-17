@@ -41,6 +41,7 @@ pub(super) fn of(
         title: Line::raw(title),
         right: place,
         lines: fitted(parts, room.rows.into()),
+        hints: Vec::new(),
     }
 }
 

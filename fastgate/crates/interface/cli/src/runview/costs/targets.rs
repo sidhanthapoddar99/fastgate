@@ -35,6 +35,7 @@ pub(super) fn stopped(picked: &[String], parts: Option<&Parts>) -> Option<Target
         phases: Err(STOPPED.into()),
         placement: None,
         peak_bytes: None,
+        average_bytes: None,
         log: None,
     })
 }
@@ -83,6 +84,7 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
             (name.to_owned(), reason.map(str::to_owned))
         }),
         peak_bytes: target["peak_bytes"].as_u64(),
+        average_bytes: target["average_bytes"].as_u64(),
         log: text(&target["log"]),
     })
 }

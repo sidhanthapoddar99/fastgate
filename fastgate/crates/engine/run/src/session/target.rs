@@ -271,7 +271,8 @@ pub(super) fn run(
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,
-        busy: pass.busy,
+        average: pass.used.memory,
+        busy: pass.used.busy,
         phases: launcher.phases(),
         writes: launcher.writes(),
         build_placement: placement,
@@ -326,7 +327,8 @@ pub(super) struct Pass {
     compiled_inputs: Option<crate::contract::CompiledInputs>,
     skip_list: SkipList,
     pub peak_bytes: Option<u64>,
-    pub busy: Option<crate::process::busy::Busy>,
+    /// The CPU and the memory its processes used.
+    pub used: crate::process::busy::Used,
     build: Build,
 }
 
@@ -341,8 +343,8 @@ pub(super) fn judged(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Pass {
     watch.begin_window();
-    let read = ctx.launcher.sampler();
-    let ((driven, finished), busy) = crate::process::busy::watched(&read, || {
+    let (read, memory) = (ctx.launcher.sampler(), ctx.launcher.memory_reader());
+    let ((driven, finished), used) = crate::process::busy::watched(&read, &memory, || {
         let driven = drive(ctx, languages, filter, schedule, phase, progress);
         (driven, ctx.launcher.finish())
     });
@@ -395,7 +397,7 @@ pub(super) fn judged(
         compiled_inputs: driven.compiled_inputs,
         skip_list: driven.skip_list,
         peak_bytes: finished.peak_bytes,
-        busy,
+        used,
         build: match evidence.selection {
             Listing::Unbuilt(_) => Build::Failed,
             _ if evidence

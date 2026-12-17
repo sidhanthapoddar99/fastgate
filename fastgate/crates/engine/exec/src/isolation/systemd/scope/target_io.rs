@@ -42,6 +42,14 @@ impl Slice {
             .flatten()
     }
 
+    /// The memory the slice's processes hold now, in bytes, page cache included as in the peak.
+    /// `None` too while the slice has no cgroup.
+    pub fn memory_bytes(&self) -> Option<u64> {
+        self.counter("memory.current", Instant::now() + PROBE_LIMIT)
+            .ok()
+            .flatten()
+    }
+
     /// Whether the pinned slice is empty or has already been collected.
     pub fn retired(&self) -> Result<bool, String> {
         self.retired_until(Instant::now() + PROBE_LIMIT)

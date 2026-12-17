@@ -27,6 +27,7 @@
 //! v1/output/<run>.log    a `--json` run's command output, kept a week
 //! ```
 
+mod board;
 mod cpu;
 mod entries;
 mod files;
@@ -44,13 +45,15 @@ pub(crate) use open::{open_lock, read_small};
 mod reclaim;
 mod retention;
 
+pub use board::Board;
 pub use cpu::CpuWindow;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub(crate) use fastgate_exec::isolation::handle::Presence;
 pub use files::{LeaseFile, TicketFile};
 pub use identity::Admission;
 pub use identity::boot_id;
-use identity::{private_runtime, queue_path};
+pub(crate) use identity::private_runtime;
+use identity::queue_path;
 pub(crate) use launch::{AttachedTree, LaunchMove, illegal, stop_recorded};
 pub use launch::{LaunchPhase, LaunchRecord, Stage};
 #[cfg(test)]

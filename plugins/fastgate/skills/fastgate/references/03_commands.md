@@ -111,7 +111,7 @@ Both exit 0 when no change needed a check.
 
 - `fastgate last` exits 0 also when the run it shows had failed, so read its verdict line.
 - It exits 3 when a newer run still runs or was killed. The first line says so, and the report below it is the older one.
-- Bare `fastgate`, or `fastgate tui`, opens the live view in a terminal. Without a terminal it prints the help and exits 2 (FG1006). The live view shows runs as they happen, a Details section for the selected run, analytics, the machine, and the Settings section (`02_config.md` § Where the config lives). It takes the mouse: a click selects a page or a row, and the wheel scrolls. Hold Shift to select text in it.
+- Bare `fastgate`, or `fastgate tui`, opens the live view in a terminal. Without a terminal it prints the help and exits 2 (FG1006). The live view shows runs as they happen, a Details section for the selected run (each target with its state or time, and the threads, memory and disk writes the run used), analytics, the machine, and the Settings section (`02_config.md` § Where the config lives). It takes the mouse: a click selects a page or a row, the wheel scrolls, also Details, and resting on a bar or a target says what it shows. Hold Shift to select text in it.
 
 ## Updating fastgate
 

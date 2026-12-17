@@ -164,3 +164,35 @@ fn a_queue_wait_counts_down_and_ends_when_the_run_starts() {
     assert!(model.wait().is_none(), "a started run no longer waits");
     assert_eq!(model.finish_in(at(42)), Some(secs(10)));
 }
+
+/// What a live view reads of each target, in Unix milliseconds.
+#[test]
+fn the_targets_are_shown_with_their_states_and_their_moments() {
+    let origin = Instant::now();
+    let at = |n| origin + secs(n);
+    let plan = [("a", Some(60)), ("b", None), ("c", None)];
+    let plan = plan.map(|(name, median)| planned(name, median, Some(10)));
+    let mut model = Model::new(origin, plan.into());
+    assert!(model.start("a", at(1)), "it left the queue");
+    assert!(model.case("a", false, at(2)), "its first test ended");
+    assert!(
+        !model.case("a", false, at(3)),
+        "the second changes no state, so nothing is written for it"
+    );
+    assert!(model.end("b", State::Passed, at(4)), "a reused pass");
+    let shown = model.shown((at(5), 1_000_000));
+    let said: Vec<_> = shown
+        .iter()
+        .map(|t| (t.name.as_str(), t.state, t.started_ms, t.usual_ms))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("a", State::Running, Some(996_000), Some(60_000)),
+            ("b", State::Passed, None, None),
+            ("c", State::Queued, None, None),
+        ]
+    );
+    assert_eq!(shown[1].ended_ms, Some(999_000));
+    assert_eq!(shown[0].tests, Some(10));
+}

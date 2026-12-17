@@ -9,6 +9,7 @@ mod tiles;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::totals::{Range, outcomes};
+use crate::pages::said::Tip;
 use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, Section, Sort, Tile};
 use crate::say;
 use crate::theme::Role;
@@ -127,6 +128,16 @@ impl PageModel for Runs {
     fn more(&self, _: &Cx<'_>, _: &[usize]) -> String {
         self.cut()
             .map_or_else(String::new, |cut| format!(", {cut}"))
+    }
+
+    fn tells_all(&self) -> bool {
+        true
+    }
+
+    /// The bar of a row, part by part.
+    fn tip(&self, cx: &Cx<'_>, at: usize, column: &str) -> Option<Tip> {
+        let run = self.run(cx, at).filter(|_| row::BARS.contains(&column))?;
+        crate::pages::ran::whole(run)
     }
 
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {

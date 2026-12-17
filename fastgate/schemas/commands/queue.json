@@ -263,6 +263,22 @@
         "launch_uncertainty": {
           "type": "string"
         },
+        "targets": {
+          "type": "array",
+          "description": "What each target of the run does now. Absent when the run's fastgate does not say it.",
+          "items": {
+            "type": "object",
+            "required": ["name", "state"],
+            "properties": {
+              "name": {"type": "string"},
+              "state": {"enum": ["queued", "building", "running", "passed", "failed", "not_run"]},
+              "started_ms": {"type": "integer", "minimum": 0, "description": "When its first work began, in Unix milliseconds. A target that ended without one was reused."},
+              "ended_ms": {"type": "integer", "minimum": 0},
+              "usual_ms": {"type": "integer", "minimum": 0},
+              "tests": {"type": "integer", "minimum": 0}
+            }
+          }
+        },
         "holder_alive": {
           "type": "boolean"
         }

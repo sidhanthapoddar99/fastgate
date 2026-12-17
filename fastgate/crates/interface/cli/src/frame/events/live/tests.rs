@@ -1,6 +1,7 @@
 use super::view::{board, selected, summary, waited};
 use crate::runview::failures::Failure;
-use crate::runview::model::{Model, Planned, State};
+use crate::runview::model::{Model, Planned};
+use fastgate_base::progress::State;
 use fastgate_status::wait::{Holder, QueueWait};
 use fastgate_tui::run::{self, Line};
 use fastgate_tui::{Scheme, Theme};

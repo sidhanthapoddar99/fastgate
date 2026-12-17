@@ -116,6 +116,7 @@
         "placement": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "placement_reason": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "peak_bytes": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "average_bytes": {"type": "integer", "minimum": 0, "description": "The memory it held on average while it ran. Absent when it was not measured."},
         "log": {"oneOf": [{"type": "string"}, {"type": "null"}]}
       }
     },
@@ -200,6 +201,7 @@
         "args": {"type": "array", "items": {"type": "string"}},
         "edited": {"type": "string"},
         "grant_bytes": {"type": "integer", "minimum": 0},
+        "grant_threads": {"type": "integer", "minimum": 0},
         "targets": {"type": "array", "items": {"$ref": "#/$defs/command_target"}},
         "reused": {
           "type": "array",
@@ -215,7 +217,7 @@
         },
         "failures": {"type": "array", "items": {"$ref": "#/$defs/command_failure"}}
       },
-      "description": "One command, such as one gate. wait_kind is what it waited for most, args are the arguments after run or gate, edited says that files changed while it ran, and grant_bytes is the memory that its targets shared. Each is absent when it was not recorded. worktree_gone is there only when that folder is gone."
+      "description": "One command, such as one gate. wait_kind is what it waited for most, args are the arguments after run or gate, edited says that files changed while it ran, and grant_bytes and grant_threads are the memory and the threads that its targets shared. Each is absent when it was not recorded. worktree_gone is there only when that folder is gone."
     },
     "failure_cause": {
       "type": "object",
@@ -970,6 +972,22 @@
               "type": "null"
             }
           ]
+        },
+        "targets": {
+          "type": "array",
+          "description": "What each target of the run does now. Absent when the run's fastgate does not say it.",
+          "items": {
+            "type": "object",
+            "required": ["name", "state"],
+            "properties": {
+              "name": {"type": "string"},
+              "state": {"enum": ["queued", "building", "running", "passed", "failed", "not_run"]},
+              "started_ms": {"type": "integer", "minimum": 0, "description": "When its first work began, in Unix milliseconds. A target that ended without one was reused."},
+              "ended_ms": {"type": "integer", "minimum": 0},
+              "usual_ms": {"type": "integer", "minimum": 0},
+              "tests": {"type": "integer", "minimum": 0}
+            }
+          }
         },
         "claim": {
           "type": "boolean"

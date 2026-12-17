@@ -87,6 +87,7 @@ fn command(id: &str, started_ms: i64) -> Command {
         wait_kind: None,
         edited: None,
         grant_bytes: None,
+        grant_threads: None,
         targets: Vec::new(),
         reused: Vec::new(),
         failures: Vec::new(),
@@ -115,6 +116,7 @@ fn measured(target: &str) -> TargetCost {
         phases: Ok(Phases::default()),
         placement: None,
         peak_bytes: Some(500),
+        average_bytes: Some(300),
         log: None,
     }
 }
@@ -127,6 +129,7 @@ fn unmeasured(target: &str) -> TargetCost {
         cases: None,
         cpu: Err("no cgroup measured it".into()),
         peak_bytes: None,
+        average_bytes: None,
         ..measured(target)
     }
 }

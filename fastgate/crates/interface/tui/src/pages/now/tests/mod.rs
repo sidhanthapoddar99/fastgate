@@ -40,8 +40,12 @@ pub(super) fn told(screen: &str, name: &str) -> String {
         Some((row, text[..at].chars().count()))
     });
     let (row, col) = found.unwrap_or_else(|| panic!("no {name:?} in\n{screen}"));
-    let part =
-        |l: &Vec<char>| -> String { l.iter().skip(col).take_while(|c| **c != '│').collect() };
+    let part = |l: &Vec<char>| -> String {
+        l.iter()
+            .skip(col)
+            .take_while(|c| !"│▐".contains(**c))
+            .collect()
+    };
     let mut said = part(&lines[row]).trim_end().to_owned();
     for l in &lines[row + 1..] {
         let next = part(l);

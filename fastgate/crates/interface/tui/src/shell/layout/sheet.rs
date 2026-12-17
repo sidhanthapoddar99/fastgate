@@ -2,7 +2,7 @@
 //! sheet, taller than the window when it must be, and the window shows a part of it. The sheet's
 //! places start where the window does, so a sheet that fits is drawn as it is laid out.
 
-use super::{Body, Boxed, EDGES, Piece, TILE, groups, window};
+use super::{Body, Boxed, EDGES, Piece, TILE, groups, thumb, window};
 use crate::app::{App, Shown};
 use ratatui::layout::{Position, Rect};
 
@@ -34,15 +34,18 @@ impl Sheet {
     /// The marked part of the scroll bar beside the window: how much of the sheet is in view, and
     /// where. `None` when all of it is.
     pub(crate) fn thumb(&self) -> Option<Rect> {
-        let (height, most) = (u32::from(self.window.height), u32::from(self.most()));
+        let (height, most) = (self.window.height, self.most());
         if most == 0 || height == 0 {
             return None;
         }
-        let long = (height * height / u32::from(self.whole)).max(1);
-        let above = (height - long) * u32::from(self.top) / most;
-        let cells = |n: u32| u16::try_from(n).unwrap_or(0);
-        let y = self.window.y + cells(above);
-        Some(Rect::new(self.window.right(), y, 1, cells(long)))
+        let at = (self.top.into(), most.into());
+        let (long, above) = thumb(self.whole.into(), at, height);
+        Some(Rect::new(
+            self.window.right(),
+            self.window.y + above,
+            1,
+            long,
+        ))
     }
 }
 

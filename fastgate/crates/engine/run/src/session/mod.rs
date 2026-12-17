@@ -114,6 +114,8 @@ pub struct TargetReport {
     pub compiled_inputs: Option<crate::contract::CompiledInputs>,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
+    /// The memory its processes held on average, when a cgroup measured it.
+    pub average: Option<crate::process::busy::memory::Average>,
     pub build_placement: crate::placement::Placement,
     pub writes: Result<fastgate_exec::process::writes::Usage, &'static str>,
     /// What the peak covers, as this host measures it, or `none` when nothing measured it.
@@ -158,6 +160,7 @@ impl TargetReport {
             compiled_inputs: None,
             wall: Duration::ZERO,
             peak_bytes: None,
+            average: None,
             build_placement: crate::placement::Placement::Disk(why.into()),
             writes: Err(why),
             peak_scope: "none",

@@ -26,6 +26,8 @@ pub(crate) enum Act {
     /// From the menu into the page.
     Into,
     Move(By),
+    /// The selected row's detail, so many lines further.
+    Read(i8),
     Enter,
     Back,
     Explain,
@@ -99,6 +101,7 @@ impl App {
             Act::Turn(by) => self.go(self.page.turned(by)),
             Act::Into => self.step(Step::Into),
             Act::Move(by) => self.shift(by),
+            Act::Read(by) => self.read_detail(by),
             Act::Enter => return self.deeper(),
             Act::Back => self.back(),
             Act::Explain => self.step(Step::Explain),

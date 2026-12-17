@@ -45,7 +45,7 @@ fn earlier(cx: &Cx<'_>, project: &str, label: &str) -> Enter {
             row: None,
         };
     }
-    // `several targets` is no name of a target.
+    // `several targets` and `3 targets` are no name of a target.
     let why = (!target.contains(' ')).then(|| {
         let project = cx.facts.names.project(project);
         format!("No finished run of {target} is listed. These are the other runs of {project}.")
