@@ -109,7 +109,7 @@ fn a_run_from_another_folder_is_the_run_after_cd() {
 #[test]
 fn a_relative_path_counts_from_the_new_folder() {
     let p = Places::new();
-    fs::write(p.repo.join("deep/fastgate.toml"), CONFIG).unwrap();
+    crate::common::write_test_project(p.repo.join("deep/fastgate.toml"), CONFIG).unwrap();
     fs::write(p.repo.join("deep/note.txt"), "good\n").unwrap();
     let args = ["run", "--dir", "../my repo", "--config"];
     let doc = p.json(&p.away, &[&args[..], &["deep/fastgate.toml"]].concat(), 0);

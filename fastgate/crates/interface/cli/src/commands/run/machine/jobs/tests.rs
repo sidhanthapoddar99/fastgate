@@ -28,7 +28,7 @@ fn jobs_left(steps: &str, one: &str, two: &str, left: &[&str]) -> Result<usize, 
         + &target("two", two)
         + &target("three", "")
         + steps;
-    std::fs::write(&file, text).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(&file, text).unwrap();
     let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("a valid config");
     let named = |names: &[&str]| {
         let names: Vec<String> = names.iter().map(|name| (*name).into()).collect();

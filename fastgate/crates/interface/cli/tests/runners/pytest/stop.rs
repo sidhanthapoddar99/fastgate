@@ -81,7 +81,8 @@ fn a_red_case_ends_the_other_groups_and_names_what_did_not_run() {
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_target_that_never_stops_early_runs_every_case() {
     let suite = passed("", &[]);
-    let config = fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("a config");
+    let config =
+        crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("a config");
     suite.write(
         "fastgate.toml",
         &crate::common::bounded(format!("[test]\nfail-fast = false\n{config}")),
@@ -154,7 +155,8 @@ fn hidden(option: &str) -> Suite {
             &heavy(3, "def test_c():\n    assert 1 == 2\n"),
         ),
     ]);
-    let config = fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("a config");
+    let config =
+        crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("a config");
     suite.write(
         "fastgate.toml",
         &crate::common::bounded(config.replace("threads = 3", "threads = 2")),

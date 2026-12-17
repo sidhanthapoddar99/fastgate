@@ -14,7 +14,7 @@ fn the_suggested_line_loads_and_sets_its_key() {
         );
         let text = fastgate_tui::suggested_config(target)
             + "runner = \"rust\"\nboundary = 'fixture'\n[boundary.fixture]\npaths = ['**']\n";
-        std::fs::write(dir.path().join("fastgate.toml"), &text).expect("write");
+        crate::common::write_test_project(dir.path().join("fastgate.toml"), &text).expect("write");
         let show = ["config", "show", "--json"];
         let out = common::fastgate(dir.path(), home.path(), &show, &[]);
         let said = String::from_utf8_lossy(&out.stderr);
@@ -25,8 +25,11 @@ fn the_suggested_line_loads_and_sets_its_key() {
         let rows = doc["values"].as_array().expect("values");
         let row = rows.iter().find(|row| row["key"] == key.as_str());
         let row = row.unwrap_or_else(|| panic!("no {key} in {rows:?}"));
-        assert_eq!(row["source"]["file"], "fastgate.toml", "{row}");
-        assert_eq!(row["source"]["line"], 2, "{row}");
+        assert_eq!(
+            row["source"]["file"], ".fastgate/boundaries/fixture.toml",
+            "{row}"
+        );
+        assert_eq!(row["source"]["line"], 4, "{row}");
         assert_eq!(row["value"], "declared", "{row}");
     }
 }

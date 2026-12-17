@@ -127,7 +127,7 @@ runner = 'go'
     fn only_source(config: &str, inside: &[&str], outside: &[&str]) -> bool {
         let dir = tempfile::tempdir().expect("project");
         let path = dir.path().join("fastgate.toml");
-        std::fs::write(&path, config).expect("config");
+        fastgate_workspace::config::migrate::write_test_project(&path, config).expect("config");
         let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
         let owned = |paths: &[&str]| paths.iter().map(|&path| path.into()).collect();
         let changes = Changes {

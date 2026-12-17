@@ -29,7 +29,9 @@ fn rewrites(tree: &Node, faults: &mut Vec<Diagnostic>) {
 fn boundary_paths(tree: &Node, faults: &mut Vec<Diagnostic>) {
     for key in ["include", "ignore"] {
         if let Some(node) = tree.at(&[key]) {
-            no_taking_back(node, key, faults);
+            if key == "include" {
+                no_taking_back(node, key, faults);
+            }
             list(node, key, Kind::Glob, faults);
         }
     }
@@ -54,8 +56,9 @@ fn boundary_paths(tree: &Node, faults: &mut Vec<Diagnostic>) {
     }
 }
 
-/// The project's own `include` and `ignore` join every boundary's lists ahead of them, so a `!`
-/// entry there could stand before a plain one; such an entry goes in a boundary's list.
+/// The project's own `include` joins every boundary's list ahead of it, so a `!` entry there could
+/// stand before a plain one; such an entry goes in a boundary's list. The lines of
+/// `.fastgate/.fastignore` keep their order, so a `!` line may stand anywhere in them.
 fn no_taking_back(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
     each_glob(
         node,

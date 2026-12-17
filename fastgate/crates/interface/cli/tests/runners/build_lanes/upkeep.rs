@@ -213,7 +213,7 @@ fn a_run_removes_the_lanes_that_no_run_took_for_a_month_but_the_held_one() {
 #[test]
 fn a_run_of_doctests_alone_fills_a_lane() {
     let Some(lab) = Lab::new() else { return };
-    let config = fs::read_to_string(lab.first().join("fastgate.toml")).expect("config");
+    let config = crate::common::project_text(lab.first().join("fastgate.toml")).expect("config");
     let config = config.replace("\"app\"],", "\"app\"], doc = true,");
     write(
         lab.first(),

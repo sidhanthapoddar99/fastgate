@@ -146,7 +146,8 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
         ));
         fs::write(root.join(format!("own_{i}.txt")), format!("own {i}\n")).unwrap();
     }
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
+        .unwrap();
     fs::write(root.join("shared.sh"), "exit 0\n").unwrap();
     fs::write(root.join("common.txt"), "common\n").unwrap();
     fs::write(root.join("Cargo.lock"), "# lock\n").unwrap();

@@ -52,7 +52,7 @@ fn modules_that_can_write_a_report_are_asked_for_one() {
 #[test]
 fn modules_that_pick_one_file_name_keep_their_reports_apart() {
     let project = project("", r#","xunit.v3.core/2.0.0":{}"#);
-    let config = std::fs::read_to_string(project.sample.dir.path().join("fastgate.toml"));
+    let config = crate::common::project_text(project.sample.dir.path().join("fastgate.toml"));
     let theirs = "env = { AfterMicrosoftNETSdkTargets = '/their.targets', ";
     let config = config.unwrap().replace("env = { ", theirs);
     project

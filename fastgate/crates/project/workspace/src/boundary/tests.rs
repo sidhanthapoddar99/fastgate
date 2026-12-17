@@ -5,7 +5,7 @@ use std::time::Duration;
 fn project(text: &str) -> Result<Loaded, Vec<fastgate_diag::Diagnostic>> {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("fastgate.toml");
-    std::fs::write(&file, text).unwrap();
+    crate::config::migrate::write_test_project(&file, text).unwrap();
     load(&LoadOptions::files_only(Find::File(file)))
 }
 

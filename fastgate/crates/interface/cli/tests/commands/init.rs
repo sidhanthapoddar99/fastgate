@@ -26,6 +26,7 @@ fn shop() -> Sample {
 fn fresh() -> Sample {
     let sample = Sample::new();
     fs::remove_file(sample.dir.path().join(PROJECT_FILE)).unwrap();
+    let _ = fs::remove_dir_all(sample.dir.path().join(".fastgate"));
     sample
 }
 
@@ -34,30 +35,24 @@ fn config(sample: &Sample) -> Option<String> {
 }
 
 const WRITTEN: &str =
-    "# Written by `fastgate init`. Paths are relative to this file. `fastgate check` measures it.
+    "# Written by `fastgate init`: the settings of the whole project. Each boundary and its targets
+# are in .fastgate/boundaries/<name>.toml. `fastgate check` measures them.
 
 # Settings every boundary inherits. Docs such as Markdown, docs/ and README do not count as inputs.
 [boundaries]
 docs = \"exclude\"
 
-[boundary.scope-go]
-paths = [\"*\", \"Game/**\"]
-
-[boundary.scope-js-web-ui]
-paths = [\"web/ui/**\"]
-
-[target.go]
-boundary = \"scope-go\"
-runner = \"go\"
-
-[target.js-web-ui]
-boundary = \"scope-js-web-ui\"
-runner = \"command\"
-cwd = \"web/ui\"
-command = [\"pnpm\", \"run\", \"test\"]
-
 # Not covered: Game: a Unity project; a `command` target can hold its batch-mode line.
 ";
+
+const GO: &str = "paths = [\n    \"*\",\n    \"Game/**\",\n]\n\n[target.go]\nrunner = \"go\"\n";
+const JS: &str = "paths = [\"web/ui/**\"]\n\n[target.js-web-ui]\nrunner = \"command\"\ncwd = \"web/ui\"\ncommand = [\"pnpm\", \"run\", \"test\"]\n";
+const GO_FILE: &str = ".fastgate/boundaries/scope-go.toml";
+const JS_FILE: &str = ".fastgate/boundaries/scope-js-web-ui.toml";
+
+fn held(sample: &Sample, file: &str) -> String {
+    fs::read_to_string(sample.dir.path().join(file)).unwrap_or_default()
+}
 
 #[test]
 fn init_writes_the_smallest_config_and_checks_it_clean() {
@@ -65,13 +60,16 @@ fn init_writes_the_smallest_config_and_checks_it_clean() {
     let out = sample.run(&["init"]);
     assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
     assert_eq!(config(&sample).as_deref(), Some(WRITTEN));
+    assert_eq!(held(&sample, GO_FILE), GO);
+    assert_eq!(held(&sample, JS_FILE), JS);
     let said = stdout(&out);
     for line in [
         "  go from go.mod",
         "left out: Game: a Unity project; a `command` target can hold its batch-mode line",
         "check: no errors",
         "Wrote .fastgate/.gitignore",
-        "Wrote .fastgate/targets/example.toml",
+        "Wrote .fastgate/boundaries/scope-go.toml",
+        "Wrote .fastgate/boundaries/scope-js-web-ui.toml",
         "next: git add fastgate.toml .fastgate",
         "next: fastgate run",
     ] {
@@ -105,10 +103,12 @@ fn the_document_holds_what_was_left_out() {
     assert_eq!(doc["targets"], json!(["go", "js-web-ui"]));
     assert_eq!(doc["left_out"][0]["at"], "Game");
     assert_eq!(doc["config"], WRITTEN);
+    let files = json!([{"path": GO_FILE, "text": GO}, {"path": JS_FILE, "text": JS}]);
+    assert_eq!(doc["boundaries"], files);
     assert!(doc["path"].as_str().unwrap().ends_with(PROJECT_FILE));
     assert_eq!(
         (&doc["kept"], &doc["folder"]),
-        (&json!(false), &json!(FOLDER))
+        (&json!(false), &json!([IGNORE, GO_FILE, JS_FILE]))
     );
 }
 
@@ -116,9 +116,12 @@ fn the_document_holds_what_was_left_out() {
 fn print_shows_the_same_text_and_writes_no_file() {
     let sample = shop();
     let out = sample.run(&["init", "--print"]);
-    let more =
-        "\n# `fastgate init` makes .fastgate/.gitignore and .fastgate/targets/example.toml too.\n";
-    assert_eq!((code(&out), stdout(&out)), (0, format!("{WRITTEN}{more}")));
+    let files = [(IGNORE, "local/\n"), (GO_FILE, GO), (JS_FILE, JS)];
+    let mut shown = format!("# ===== {PROJECT_FILE} =====\n{WRITTEN}");
+    for (path, text) in files {
+        shown.push_str(&format!("\n# ===== {path} =====\n{text}"));
+    }
+    assert_eq!((code(&out), stdout(&out)), (0, shown));
     assert_eq!(config(&sample), None);
     assert!(!sample.dir.path().join(".fastgate").exists());
     let (doc, _) = sample.json(&["init", "--print"]);
@@ -129,37 +132,36 @@ fn print_shows_the_same_text_and_writes_no_file() {
     );
 }
 
-const FOLDER: [&str; 2] = [".fastgate/.gitignore", ".fastgate/targets/example.toml"];
+const IGNORE: &str = ".fastgate/.gitignore";
 
 /// A project from before the folder gets it, and one that has everything is refused as ever.
 #[test]
 fn init_adds_the_folder_to_a_project_and_never_replaces_a_file() {
     let sample = Sample::new();
     let before = config(&sample);
-    let out = sample.run(&["init", "--print"]);
-    let print = stdout(&out);
+    let print = stdout(&sample.run(&["init", "--print"]));
     assert!(
         print.is_empty() || print.contains("exists and stays as it is"),
         "{print}"
     );
-    assert!(!sample.dir.path().join(".fastgate").exists());
+    assert_eq!(held(&sample, IGNORE), "");
 
-    sample.write(".fastgate/.gitignore", "mine\n");
-    let (doc, out) = sample.json(&["init"]);
-    assert_eq!(code(&out), 0, "{doc:#}");
-    conforms(&sample, &["init"], &doc);
-    assert_eq!((&doc["path"], &doc["kept"]), (&Value::Null, &json!(true)));
-    assert_eq!(doc["folder"], json!([FOLDER[1]]));
-    assert_eq!(config(&sample), before);
-    let ignore = sample.dir.path().join(FOLDER[0]);
-    assert_eq!(fs::read_to_string(&ignore).unwrap(), "mine\n");
-
+    sample.write(IGNORE, "mine\n");
     let out = sample.run(&["init"]);
     assert_eq!(code(&out), 2);
     assert!(stderr(&out).contains("already exists"));
     assert_eq!(config(&sample), before);
+    assert_eq!(held(&sample, IGNORE), "mine\n");
 
-    fs::remove_file(ignore).unwrap();
+    fs::remove_file(sample.dir.path().join(IGNORE)).unwrap();
+    let (doc, out) = sample.json(&["init"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    conforms(&sample, &["init"], &doc);
+    assert_eq!((&doc["path"], &doc["kept"]), (&Value::Null, &json!(true)));
+    assert_eq!(doc["folder"], json!([IGNORE]));
+    assert_eq!(config(&sample), before);
+
+    fs::remove_file(sample.dir.path().join(IGNORE)).unwrap();
     let out = sample.run(&["init"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     let said = stdout(&out);
@@ -185,7 +187,7 @@ fn what_init_makes_ignores_the_private_folder() {
         "{doc:#}"
     );
 
-    fs::remove_file(sample.dir.path().join(FOLDER[0])).unwrap();
+    fs::remove_file(sample.dir.path().join(IGNORE)).unwrap();
     let (doc, _) = sample.json(&["check"]);
     assert!(
         warned(&doc) && doc.to_string().contains("does not ignore"),
@@ -220,18 +222,29 @@ fn two_init_invocations_allow_exactly_one_writer() {
     assert_eq!(config(&sample).as_deref(), Some(WRITTEN));
 }
 
+/// A boundary's file that is there without its `fastgate.toml` is somebody's work, so init leaves
+/// it and writes nothing.
+#[test]
+fn init_refuses_a_folder_that_has_a_boundary_already() {
+    let sample = shop();
+    sample.write(GO_FILE, "paths = ['mine/**']\n");
+    let out = sample.run(&["init"]);
+    assert_eq!(code(&out), 2);
+    let said = stderr(&out);
+    assert!(said.contains("scope-go.toml already exists"), "{said}");
+    assert_eq!(config(&sample), None);
+    assert_eq!(held(&sample, GO_FILE), "paths = ['mine/**']\n");
+}
+
 /// The project's own folder, there before init, empty or with a file Git tracks, is fastgate's
 /// config and no project folder, so no lane names it.
 #[test]
 fn init_gives_the_project_folder_no_lane_whatever_it_holds() {
     for tracked in [false, true] {
         let sample = shop();
-        fs::create_dir_all(sample.dir.path().join(".fastgate/targets")).unwrap();
+        fs::create_dir_all(sample.dir.path().join(".fastgate/scripts")).unwrap();
         if tracked {
-            sample.write(
-                ".fastgate/boundaries/scope-go/settings",
-                "# Notes on the Go lane.\n",
-            );
+            sample.write(".fastgate/scripts/notes.txt", "Notes on the Go lane.\n");
             git(sample.dir.path(), &["add", "-A"]);
         }
         let out = sample.run(&["init"]);

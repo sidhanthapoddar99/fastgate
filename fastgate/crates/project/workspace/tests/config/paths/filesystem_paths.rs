@@ -1,6 +1,6 @@
 //! Literal runner paths, external roots and step globs resolve separately from selection.
 
-use crate::config::common::{Setup, TARGET, write};
+use crate::config::common::{LANE, Setup, TARGET, write};
 use fastgate_workspace::config::RunKind;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
@@ -32,7 +32,11 @@ fn a_runner_path_can_leave_the_project_only_through_a_declared_external_root() {
         "\n[external.workspace]\nroot = {:?}\ntargets = [\"t\"]\n",
         external.path().to_str().unwrap()
     );
-    std::fs::write(&project_file, configured + &declaration).expect("declare root");
+    fastgate_workspace::config::migrate::write_test_project(
+        &project_file,
+        configured + &declaration,
+    )
+    .expect("declare root");
     let loaded = p.load(&[], &[]).expect("declared root");
     let target = &loaded.config.runs["t"];
     assert_eq!(target.cwd.as_deref(), Some(external.path()));
@@ -99,10 +103,13 @@ fn step_paths_keep_internal_globs_relative_and_shared_globs_absolute() {
 #[test]
 fn a_literal_relative_path_can_name_an_external_file_directly() {
     let p = Setup::new(
-        &[(
-            "sub/fastgate.toml",
-            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n",
-        )],
+        &[
+            (
+                "sub/.fastgate/boundaries/lane.toml",
+                "paths = ['**']\n[target.t]\nrunner = \"rust\"\nmanifest = \"../Cargo.toml\"\n",
+            ),
+            ("sub/fastgate.toml", ""),
+        ],
         &[],
     );
     write(p.project.path(), &[("Cargo.toml", "[workspace]\n")]);
@@ -156,7 +163,11 @@ fn a_step_glob_cannot_hide_an_undeclared_outward_link() {
         "\n[external.generated]\nroot = {:?}\ntargets = [\"t\"]\n",
         outside.path().to_str().unwrap()
     );
-    std::fs::write(root.join("fastgate.toml"), config + &declaration).expect("declared root");
+    fastgate_workspace::config::migrate::write_test_project(
+        root.join("fastgate.toml"),
+        config + &declaration,
+    )
+    .expect("declared root");
     p.load(&[], &[])
         .expect("the wildcard may use the declared external root");
 }
@@ -164,10 +175,13 @@ fn a_step_glob_cannot_hide_an_undeclared_outward_link() {
 #[test]
 fn a_step_output_can_name_a_sibling_folder_relative_to_the_project() {
     let p = Setup::new(
-        &[(
-            "sub/fastgate.toml",
-            "[boundary.lane]\npaths=['**']\n[step.prep]\ncommand = [\"true\"]\noutputs = [\"../generated/*\"]\n",
-        )],
+        &[
+            (
+                "sub/fastgate.toml",
+                "[step.prep]\ncommand = [\"true\"]\noutputs = [\"../generated/*\"]\n",
+            ),
+            ("sub/.fastgate/boundaries/lane.toml", "paths = ['**']\n"),
+        ],
         &[],
     );
     let options = fastgate_workspace::config::LoadOptions::files_only(
@@ -208,7 +222,11 @@ fn the_default_manifest_resolves_links_using_the_same_boundary_as_an_explicit_ma
         "{target}\n[external.workspace]\nroot = {:?}\ntargets = [\"t\"]\n",
         external.path().to_str().unwrap()
     );
-    std::fs::write(root.join("fastgate.toml"), declaration).expect("declared manifest root");
+    fastgate_workspace::config::migrate::write_test_project(
+        root.join("fastgate.toml"),
+        declaration,
+    )
+    .expect("declared manifest root");
     let loaded = p.load(&[], &[]).expect("approved external manifest");
     let RunKind::Rust(settings) = &loaded.config.runs["t"].kind else {
         panic!("expected Rust");
@@ -241,9 +259,13 @@ fn a_higher_config_layer_cannot_hide_invalid_path_spellings() {
         "step.setup.outputs[0]",
         "external.shared.root",
     ] {
+        let file = match key.starts_with("target.") {
+            true => LANE,
+            false => "fastgate.toml",
+        };
         assert!(
             faults.iter().any(|d| d.location.as_ref().is_some_and(|at| {
-                at.file == std::path::Path::new("fastgate.toml") && at.key.as_deref() == Some(key)
+                at.file == std::path::Path::new(file) && at.key.as_deref() == Some(key)
             })),
             "missing {key} in {faults:?}"
         );

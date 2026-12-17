@@ -1,4 +1,4 @@
-use crate::config::common::{Setup, TARGET};
+use crate::config::common::{LANE, Setup, TARGET};
 
 #[test]
 fn a_pass_serves_every_checkout_unless_the_target_says_otherwise() {
@@ -14,7 +14,7 @@ fn a_pass_serves_every_checkout_unless_the_target_says_otherwise() {
         .find(|row| row.key == "target.t.path-independent")
         .expect("the loaded declaration is visible");
     assert_eq!(declaration.value, true);
-    assert_eq!(declaration.source.to_string(), "fastgate.toml:7:20");
+    assert_eq!(declaration.source.to_string(), format!("{LANE}:6:20"));
 }
 
 #[test]

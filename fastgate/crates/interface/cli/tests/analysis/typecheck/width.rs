@@ -196,7 +196,7 @@ fn tool_witness(parent: &Sample, lease: &str, phase: &str) -> Value {
 fn configure_child(child: &Sample, source_files: usize) {
     let root = child.dir.path();
     let config = root.join("fastgate.toml");
-    let text = fs::read_to_string(&config).unwrap();
+    let text = crate::common::project_text(&config).unwrap();
     crate::common::write_project(
         config,
         format!("{text}\n[share]\nmemory = '768MiB'\ncpu = '4'\n"),

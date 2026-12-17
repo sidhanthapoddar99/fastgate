@@ -31,34 +31,6 @@ pub enum Docs {
     Include,
 }
 
-/// The boundary's schema with each key also taking the word that points it at the settings file:
-/// `"fastgate.file"` for a list the file's section holds, `"fastgate.settings"` for any other key.
-#[cfg(feature = "schema")]
-pub(crate) fn pointer_words(schema: &mut schemars::Schema) {
-    use crate::config::load::settings_file::{FILE_WORD, LISTS, SETTINGS_WORD};
-    let Some(properties) = schema
-        .get_mut("properties")
-        .and_then(serde_json::Value::as_object_mut)
-    else {
-        return;
-    };
-    for (key, property) in properties.iter_mut() {
-        let word = if LISTS.contains(&key.as_str()) {
-            FILE_WORD
-        } else {
-            SETTINGS_WORD
-        };
-        let own = std::mem::take(property);
-        let mut wrapped = serde_json::json!({"anyOf": [own.clone(), {"const": word}]});
-        for kept in ["description", "default"] {
-            if let Some(value) = own.get(kept) {
-                wrapped[kept] = value.clone();
-            }
-        }
-        *property = wrapped;
-    }
-}
-
 impl BoundariesSection {
     /// The docs setting of a boundary that sets `own`: its own, else this block's, else `exclude`.
     pub fn docs(&self, own: Option<&Sourced<Docs>>) -> Docs {

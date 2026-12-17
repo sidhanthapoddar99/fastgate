@@ -1364,7 +1364,7 @@ mod disk_paths_tests {
         let volume = tempfile::tempdir_in("/dev/shm").expect("step output");
         let declared = volume.path().join("declared-output");
         let path = checkout.path().join("fastgate.toml");
-        std::fs::write(
+        fastgate_workspace::config::migrate::write_test_project(
             &path,
             format!(
                 r#"

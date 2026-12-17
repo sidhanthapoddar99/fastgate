@@ -2,7 +2,8 @@
 
 use super::kind::toml_text;
 use super::{Held, Kind, Origin, Places};
-use crate::config::load::{self, LayerKind, settings_file};
+use crate::config::load::folder::Part;
+use crate::config::load::{self, LayerKind, fastignore};
 use crate::config::tree::Node;
 use crate::config::tree::source::Source;
 use serde_json::Value as Json;
@@ -26,25 +27,21 @@ pub(super) fn values(
         .collect()
 }
 
-/// A boundary's list as its settings file writes it, one pattern per line, when the value comes
-/// from that file. The loader turns each line into globs; a person edits the lines.
+/// The ignore list as `.fastgate/.fastignore` writes it, one path per line. The loader turns each
+/// line into globs; a person edits the lines.
 fn written(layer: &load::Layer, places: &Places, path: &[&str]) -> Option<String> {
-    let ["boundary", _, key] = path else {
-        return None;
-    };
     let file = layer.file.as_deref()?;
-    places.boundary_of(file)?;
-    if !settings_file::LISTS.contains(key) {
+    if path != ["ignore"] || places.part(file) != Some(Part::Ignored) {
         return None;
     }
     let text = std::fs::read_to_string(file).ok()?;
-    let lines = settings_file::write::lines_of(&text, key)?;
-    let items: Vec<Json> = lines.into_iter().map(Json::String).collect();
+    let items = fastignore::lines_of(&text).into_iter().map(Json::String);
+    let items: Vec<Json> = items.collect();
     Some(toml_text(&Json::Array(items)))
 }
 
-/// Where a layer's value comes from: one of the three files a person edits, another file, a
-/// variable or a flag.
+/// Where a layer's value comes from: a file a person edits here, another file, a variable or a
+/// flag.
 fn origin(layer: &load::Layer, places: &Places, source: &Source) -> Origin {
     match (&layer.kind, source) {
         (LayerKind::Env, Source::Env { var }) => Origin::Env(var.clone()),

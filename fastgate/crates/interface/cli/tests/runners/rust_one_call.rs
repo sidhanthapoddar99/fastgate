@@ -213,7 +213,7 @@ fn a_broken_featured_member_leaves_the_others_green_through_their_own_builds() {
 fn a_target_without_features_never_runs_on_another_targets_features_of_its_package() {
     let sample = workspace("");
     let root = sample.dir.path();
-    let config = fs::read_to_string(root.join("fastgate.toml")).expect("config");
+    let config = crate::common::project_text(root.join("fastgate.toml")).expect("config");
     crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
@@ -335,7 +335,7 @@ const SOLO: &str =
 fn cached() -> Sample {
     let sample = workspace("cache-inputs = 'declared'\n");
     let root = sample.dir.path();
-    let config = fs::read_to_string(root.join("fastgate.toml")).expect("config");
+    let config = crate::common::project_text(root.join("fastgate.toml")).expect("config");
     crate::common::write_project(
         root.join("fastgate.toml"),
         format!("[rust]\none-target = 'alone'\n{config}{SOLO}cache-inputs = 'declared'\n"),

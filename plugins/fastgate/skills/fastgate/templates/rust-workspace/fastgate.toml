@@ -9,71 +9,9 @@
 #   crates/cli/           the binary; tests/e2e.rs is slow and its tests carry #[ignore]
 #   tools/bench/          a workspace of its own, with its own Cargo.lock
 #   docs/, README.md      read by no test
-# The slow suite is in `.fastgate/targets/slow.toml`, so it is opt-in.
+# The slow suite is the opt-in target `cli-e2e`, so a plain run leaves it out.
 # Set each `version` to what `cargo clippy --version` and `rustfmt --version` print for the
 # release in rust-toolchain.toml.
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
-
-[boundary.toolchain]
-paths = ["rust-toolchain.toml", "fastgate.toml", ".fastgate/**"]
-
-[boundary.crates]
-paths = ["Cargo.toml", "Cargo.lock", "crates/**"]
-# Keep any crate README used by include_str! in a doctest.
-include = ["crates/*/README.md"]
-uses = ["toolchain"]
-
-[boundary.benchmark]
-paths = ["tools/bench/**"]
-uses = ["toolchain"]
-
-[target.rust]
-boundary = "crates"
-description = "Every crate of the workspace"
-runner = "rust"
-
-# formatter's `corpus` test reads parser's fixtures, so an edit there also runs that one test.
-# The table promises that every other file of a crate is read only by that crate and the crates
-# built from it. A reader you miss is left out of runs over a change.
-[target.rust.data-readers]
-"crates/parser/fixtures/**" = ["formatter --test corpus"]
-
-# A separate target enables the feature for this crate in the same boundary.
-[target.model-simd]
-boundary = "crates"
-description = "model's tests again, with its simd feature on"
-runner = "rust"
-packages = ["model"]
-features = ["simd"]
-
-# The nested workspace has its own boundary and manifest.
-[target.bench]
-boundary = "benchmark"
-runner = "rust"
-manifest = "tools/bench/Cargo.toml"
-
-# Clippy at the project root checks every crate of the top workspace. The nested workspace needs a
-# unit of its own, with `root`.
-[target.rust-clippy]
-boundary = "crates"
-runner = "clippy"
-rung = "lint"
-version = "0.1.100"
-follows = ["rust"]
-
-[target.bench-clippy]
-boundary = "benchmark"
-runner = "clippy"
-rung = "lint"
-root = "tools/bench"
-version = "0.1.100"
-follows = ["bench"]
-
-[target.rust-rustfmt]
-boundary = "crates"
-runner = "rustfmt"
-rung = "format"
-version = "1.11.0-stable"
-follows = ["rust", "bench"]

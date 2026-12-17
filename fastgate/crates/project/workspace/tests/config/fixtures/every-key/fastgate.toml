@@ -1,8 +1,6 @@
 # A project config that sets every key fastgate.toml takes, but for the keys of the test tools in
 # ../suite-keys.toml. Tests read it; keep it complete.
 config-dir = "machine"
-
-ignore = []
 include = []
 
 [warnings]
@@ -19,22 +17,8 @@ runtime-watch = true
 [boundaries]
 docs = "exclude"
 
-[boundary.api]
-paths = ["apps/platform-api/**", "apps/agent-gateway/**", "Cargo.*", "src/**"]
-uses = ["protocol"]
-ignore = []
-include = []
-
-[boundary.protocol]
-paths = ["apps/packages/agent-protocol/**"]
-
-[boundary.web]
-paths = ["apps/web/**"]
-docs = "include"
-rewrites = ["apps/web/fixtures/snapshot.json"]
-
 [general]
-min-version = "0.1.0"
+min-version = "0.3.2"
 id = "sample"
 include = []
 show-insights = true
@@ -166,66 +150,6 @@ description = "the Cargo workspace files every Rust crate reads"
 [group.web-editor]
 selects = ["web-frontend"]
 
-[target.platform-api]
-boundary = "api"
-cwd = "."
-rung = "test"
-runner = "command"
-cache-inputs = "declared"
-path-independent = true
-container-images = ["postgres:17", "registry.example/db@sha256:0f"]
-command = ["./ctl", "test", "platform-api"]
-selection = "default"
-tier = "heavy"
-reaches = ["agent-protocol"]
-reads = ["apps/packages/web-shared/api/fixtures/project-events.json"]
-rewrites = ["apps/platform-api/tests/fixtures/state.json"]
-covered-by = []
-description = "the API's integration suite"
-junit = true
-budget = "2m"
-timeout = "20m"
-wrap = ["scripts/common/memory-scope.sh", "--"]
-env = { API_TEST_JOBS = "4" }
-needs = ["stage-registry"]
-
-[target.agent-protocol]
-boundary = "protocol"
-runner = "command"
-command = ["./ctl", "test", "agent-protocol"]
-
-[target.web-frontend]
-boundary = "web"
-runner = "command"
-command = ["./ctl", "test", "web-frontend"]
-selection = "affected"
-covered-by = ["web-browser"]
-
-[target.web-browser]
-boundary = "web"
-runner = "command"
-command = ["./ctl", "test", "web-browser"]
-selection = "opt-in"
-
-[target.web-files]
-boundary = "web"
-runner = "command"
-per-file = { files = ["apps/web/**/*.test.ts"], command = ["bun", "test", "{file}"] }
-selection = "opt-in"
-
-[target.gateway-crates]
-boundary = "api"
-runner = "rust"
-manifest = "apps/agent-gateway/Cargo.toml"
-packages = ["agent-gateway"]
-features = ["portable"]
-filter = "measure"
-case-wrap = ["fastgate", "wrap-db"]
-run-ignored = "default"
-data-readers = { "apps/agent-gateway/fixtures/**" = ["agent-gateway --test replay"] }
-target-dir = "apps/agent-gateway/target"
-selection = "opt-in"
-
 [step.stage-registry]
 command = ["bun", "apps/build/build-registry.ts", "build"]
 inputs = ["apps/packages/documents/**"]
@@ -235,50 +159,9 @@ wrap = ["scripts/common/memory-scope.sh", "--"]
 env = { BUILD_JOBS = "8" }
 description = "stages the engine registry the service tests read"
 
-[target.cargo]
-boundary = "api"
-runner = "rust"
-lib = true
-bins = true
-tests = true
-test = ["integration"]
-doc = false
-profile = "verification-native"
-threads = 4
-selection = "opt-in"
-database = "document"
-
-[target.go-tests]
-boundary = "api"
-runner = "go"
-trimpath = false
-selection = "opt-in"
-
-[target.mixed]
-boundary = "api"
-runner = "parts"
-parts = ["cargo", "gateway-crates"]
-needs = ["stage-registry"]
-selection = "opt-in"
-
 [share]
 cpu = "50%"
 memory = "32GiB"
-
-[target.web-types]
-boundary = "web"
-git-ignore = true
-include-ignored = ["fixtures/**"]
-rung = "typecheck"
-runner = "tsc"
-root = "apps/web"
-paths = []
-launcher = ["bun", "run"]
-executable = "./node_modules/.bin/tsc"
-version = "7.0.2"
-project-file = "tsconfig.json"
-args = []
-follows = ["web-frontend"]
 
 [log]
 enabled = true

@@ -191,7 +191,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("project");
         let file = dir.path().join("fastgate.toml");
         let text = format!("[boundary.suite]\npaths=['t/**']\n{text}");
-        std::fs::write(&file, text).expect("config");
+        crate::config::migrate::write_test_project(&file, text).expect("config");
         load(&LoadOptions::files_only(Find::File(file)))
     }
 

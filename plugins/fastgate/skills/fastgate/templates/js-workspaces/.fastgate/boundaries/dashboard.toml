@@ -1,0 +1,14 @@
+paths = ["apps/admin/**"]
+uses = ["library"]
+
+[target.admin]
+runner = "jest"
+cwd = "apps/admin"
+
+[target.admin-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "apps/admin"
+executable = "../../node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["admin"]

@@ -129,9 +129,7 @@ impl Project {
     }
 
     fn write(&self, file: &str, text: &str) {
-        let path = self.root().join(file);
-        fs::create_dir_all(path.parent().expect("a folder")).unwrap();
-        fs::write(path, text).unwrap();
+        crate::common::write(self.root(), file, text);
     }
 
     fn run(&self, args: &[&str]) -> std::process::Output {
@@ -229,7 +227,7 @@ fn an_unchanged_check_is_answered_by_its_last_pass_and_says_so() {
 fn a_switch_that_turns_reuse_off_runs_the_tool() {
     let project = Project::new();
     project.settled("ts", "reuse is on");
-    let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
+    let config = crate::common::project_text(project.root().join("fastgate.toml")).unwrap();
     project.write(
         "fastgate.toml",
         &crate::common::bounded(format!("[cache]\nreuse = false\n{config}")),
@@ -317,7 +315,7 @@ fn no_cache_runs_each_unit_fresh_and_a_finding_takes_its_pass() {
         assert_eq!(no_cache(unit), 0);
         project.reused(unit, "a clean fresh check says nothing against the pass");
     }
-    let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
+    let config = crate::common::project_text(project.root().join("fastgate.toml")).unwrap();
     for cached in ["# two\n", "[python.typecheck.mypy]\nincremental = true\n"] {
         project.write(
             "fastgate.toml",

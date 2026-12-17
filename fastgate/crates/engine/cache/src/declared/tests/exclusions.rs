@@ -42,10 +42,11 @@ fn a_tracked_build_directory_is_keyed_beside_an_ignored_build_directory() {
 fn every_ignored_dependency_store_refuses_the_key() {
     for git_ignore in [false, true] {
         let mut fixture = owned_tree("", "", "");
-        let config = fs::read_to_string(&fixture.project.file).unwrap();
+        let config = fixture.config.clone();
         let setting = format!("git-ignore = {git_ignore}");
         let config = config.replace("git-ignore = false", &setting);
-        fs::write(&fixture.project.file, config).unwrap();
+        fastgate_workspace::config::migrate::write_test_project(&fixture.project.file, config)
+            .unwrap();
         let root = fixture.project.root.clone();
         fixture.project = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
         write(&fixture, ".git/info/exclude", "node_modules\n.venv\nvenv\n");

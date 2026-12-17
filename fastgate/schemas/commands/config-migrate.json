@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate config migrate --json",
-  "description": "Rewrite old config keys into the new sections in place, keeping comments.",
+  "description": "Convert a project's old config layout and old keys in place, keeping comments.",
   "allOf": [
     {
       "$ref": "envelope.json"
@@ -14,7 +14,7 @@
         },
         "changed": {
           "type": "boolean",
-          "description": "Whether any file had old keys to rewrite."
+          "description": "Whether any file needed converting."
         },
         "dry_run": {
           "type": "boolean",

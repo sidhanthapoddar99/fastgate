@@ -4,7 +4,7 @@
 //! that global, include, extra JSON, or local files may set. Each key carries its own allowed file
 //! roles, enforced before lenient filtering and before merging.
 
-use super::{Found, LOCAL_FILE, LayerKind, PROJECT_FILE};
+use super::{FASTIGNORE, Found, LOCAL_FILE, LayerKind, PROJECT_FILE};
 use crate::config::keys::global::{GLOBAL_KEYS, MACHINE_KEYS};
 use crate::config::keys::project::PROJECT_KEYS;
 use crate::config::tree::Node;
@@ -59,6 +59,9 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     }
     for key in MAIN_ONLY_GENERAL_KEYS {
         refuse(key, PROJECT_FILE);
+    }
+    if matches!(kind, LayerKind::Extra | LayerKind::Local) {
+        refuse("ignore", FASTIGNORE);
     }
     if *kind != LayerKind::Include {
         for key in PROJECT_ONLY_RUST_KEYS {

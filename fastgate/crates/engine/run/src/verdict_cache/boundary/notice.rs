@@ -36,7 +36,8 @@ impl Run<'_> {
         if let Some(offer) = self.rewrites_line([path], 0) {
             text.push_str(&format!(
                 " If `{target}` is the only program that writes it during its run, commit these \
-                 lines in its config:\n[target.{target}]\n{}\n",
+                 lines in {}:\n[target.{target}]\n{}\n",
+                self.config_of(target),
                 offer.line
             ));
             if let Some(note) = offer.note {

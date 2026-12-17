@@ -81,7 +81,7 @@ pub(super) fn rust_reason(name: &str) -> Option<&'static str> {
         "lints" | "clippy" | "allow" | "warn" | "deny" | "forbid" => Some(
             "lint levels and rules belong to the project; set them in Cargo.toml or clippy.toml",
         ),
-        "run-ignored" => Some("it changes which tests count; set it on a target in fastgate.toml"),
+        "run-ignored" => Some("it changes which tests count; set it on a target"),
         _ => None,
     }
 }

@@ -82,12 +82,12 @@ const SCHEMA: Doc = Doc {
             does: "The JSON Schema of fastgate.toml, for an editor",
         },
         Example {
-            run: "fastgate config schema --global",
-            does: "The JSON Schema of the global fastgate.toml",
+            run: "fastgate config schema --boundary",
+            does: "The JSON Schema of a boundary's file, .fastgate/boundaries/<name>.toml",
         },
         Example {
-            run: "fastgate config schema --fragment",
-            does: "The JSON Schema of an included file or fastgate.extra.json",
+            run: "fastgate config schema --global",
+            does: "The JSON Schema of the global fastgate.toml",
         },
     ],
     failing: &[Example {
@@ -188,7 +188,16 @@ fn explain_command() -> Command {
 
 fn schema_command() -> Command {
     Command::new("schema")
-        .about("Print the JSON Schema of fastgate.toml, or of the global config")
+        .about(
+            "Print the JSON Schema of one of the project's config files, or of the global config",
+        )
+        .arg(
+            Arg::new("boundary")
+                .long("boundary")
+                .action(ArgAction::SetTrue)
+                .conflicts_with_all(["global", "fragment"])
+                .help("The schema of a boundary's file, .fastgate/boundaries/<name>.toml"),
+        )
         .arg(
             Arg::new("global")
                 .long("global")

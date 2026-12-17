@@ -37,7 +37,16 @@ fn project(test: &str) -> Sample {
     crate::common::write_project(dir.join("fastgate.toml"), CONFIG).expect("config");
     write(dir, "go.mod", "module example.test/fixture\n\ngo 1.24\n");
     fs::write(dir.join("fixture_test.go"), test).expect("test");
-    git(dir, &["add", "fastgate.toml", "go.mod", "fixture_test.go"]);
+    git(
+        dir,
+        &[
+            "add",
+            "fastgate.toml",
+            ".fastgate",
+            "go.mod",
+            "fixture_test.go",
+        ],
+    );
     git(dir, &["commit", "-qm", "Go fixture"]);
     sample
 }

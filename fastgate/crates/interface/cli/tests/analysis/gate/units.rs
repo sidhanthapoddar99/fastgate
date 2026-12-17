@@ -81,7 +81,7 @@ fn a_clean_tree_is_green_and_a_config_with_no_rung_to_run_is_not() {
     }
     let sample = with_units(&[]);
     let root = sample.dir.path();
-    let config = fs::read_to_string(root.join("fastgate.toml")).unwrap();
+    let config = crate::common::project_text(root.join("fastgate.toml")).unwrap();
     let config = config.replace(
         "[target.app-tests]",
         "[target.app-tests]\nselection = 'opt-in'",

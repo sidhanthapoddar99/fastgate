@@ -289,8 +289,9 @@ fn a_removal_takes_every_item_and_leaves_the_project_files() {
     let a = Account::new();
     open_home(&a.user.join(".fastgate"));
     let project = a.user.join("project");
-    std::fs::create_dir_all(project.join(".fastgate/targets")).expect("project");
-    std::fs::write(project.join("fastgate.toml"), "").expect("config");
+    std::fs::create_dir_all(project.join(".fastgate/boundaries")).expect("project");
+    fastgate_workspace::config::migrate::write_test_project(project.join("fastgate.toml"), "")
+        .expect("config");
     let mut plan = Plan::find(&a.sources(None), false).expect("plan");
 
     assert!(remove(&mut plan).is_empty());
@@ -298,7 +299,7 @@ fn a_removal_takes_every_item_and_leaves_the_project_files() {
     assert!(plan.items.iter().all(|i| i.removed && !i.path.exists()));
     assert!(!a.program.exists());
     assert!(project.join("fastgate.toml").exists());
-    assert!(project.join(".fastgate/targets").exists());
+    assert!(project.join(".fastgate/boundaries").exists());
     let shown = text(&plan, Done::Removed, 0);
     assert!(shown.contains("fastgate is uninstalled."), "{shown}");
     assert!(shown.contains("fastgate.toml and .fastgate/"), "{shown}");

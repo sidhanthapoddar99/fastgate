@@ -1,0 +1,15 @@
+paths = ["packages/shared/**"]
+uses = ["workspace"]
+
+[target.shared]
+runner = "vitest"
+cwd = "packages/shared"
+
+# One tsc unit per tsconfig.json. `root` is the unit's folder, and `executable` is relative to it.
+[target.shared-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "packages/shared"
+executable = "../../node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["shared"]

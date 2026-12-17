@@ -19,6 +19,9 @@ path = "tests/main.rs"
 [features]
 default = ["schema"]
 schema = ["dep:schemars"]
+# Lets a test write a whole project in one fastgate.toml, which is converted to a file per boundary.
+# Only test builds turn it on.
+test-project = []
 
 [dependencies]
 fastgate-base.workspace = true
@@ -36,6 +39,7 @@ toml_edit.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+fastgate-workspace = { workspace = true, features = ["test-project"] }
 jsonschema.workspace = true
 regex.workspace = true
 

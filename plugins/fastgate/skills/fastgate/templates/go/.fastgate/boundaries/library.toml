@@ -1,0 +1,8 @@
+paths = ["shared/**"]
+uses = ["workspace"]
+
+# A change in shared reaches the modules that import it.
+[target.shared]
+runner = "go"
+cwd = "shared"
+reaches = ["api", "worker"]

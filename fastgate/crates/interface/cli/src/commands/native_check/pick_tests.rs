@@ -88,7 +88,7 @@ fn fallback_fixture() -> (tempfile::TempDir, Loaded, Repo) {
     let package = root.join("package");
     fs::create_dir_all(package.join("app")).unwrap();
     let path = package.join("fastgate.toml");
-    fs::write(
+    fastgate_workspace::config::migrate::write_test_project(
         &path,
         r#"[boundary.fixture]
 paths = ['app/*.py']

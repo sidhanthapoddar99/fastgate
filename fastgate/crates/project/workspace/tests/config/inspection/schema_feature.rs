@@ -54,6 +54,8 @@ fn requested(doc: &toml::Table) -> Vec<String> {
                 .map(str::to_owned),
         );
     }
+    // A test helper, which builds no schema.
+    out.retain(|feature| feature != "test-project");
     out
 }
 

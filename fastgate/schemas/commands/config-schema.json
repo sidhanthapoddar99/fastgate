@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate config schema --json",
-  "description": "The JSON Schema of fastgate.toml, or with --global of the global config.",
+  "description": "The JSON Schema of fastgate.toml; with --boundary of a boundary's file, with --fragment of a part, or with --global of the global config.",
   "allOf": [
     {
       "$ref": "envelope.json"

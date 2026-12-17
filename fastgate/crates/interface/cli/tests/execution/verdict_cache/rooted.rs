@@ -57,7 +57,7 @@ fn a_child_gets_the_checkouts_path_and_two_worktrees_share_the_pass() {
 fn another_text_that_gives_the_same_value_is_another_key() {
     let f = fixture();
     f.prime();
-    let config = fs::read_to_string(f.root().join("fastgate.toml")).unwrap();
+    let config = crate::common::project_text(f.root().join("fastgate.toml")).unwrap();
     let root = fastgate_base::path::canonical(f.root()).unwrap();
     let before = f.count();
     f.configure(&config.replace("-I{root}/x", &format!("-I{}/y", root.display())));

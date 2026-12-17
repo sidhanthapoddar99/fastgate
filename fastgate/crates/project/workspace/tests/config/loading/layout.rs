@@ -35,8 +35,11 @@ fn old_style_and_new_style_give_identical_effective_config_and_one_warning_per_o
     let l_old = s.load(&[], &[]).expect("old loads");
     let g_old = fastgate_workspace::config::load_global(s.home.path()).expect("old global");
 
-    std::fs::write(s.project.path().join("fastgate.toml"), &new_project)
-        .expect("write new project");
+    fastgate_workspace::config::migrate::write_test_project(
+        s.project.path().join("fastgate.toml"),
+        &new_project,
+    )
+    .expect("write new project");
     std::fs::write(s.home.path().join("fastgate.toml"), new_global).expect("write new global");
     let l_new = s.load(&[], &[]).expect("new loads");
     let g_new = fastgate_workspace::config::load_global(s.home.path()).expect("new global");

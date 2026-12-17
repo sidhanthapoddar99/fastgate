@@ -38,7 +38,11 @@ command = ['true']
 
 fn project() -> (Config, [String; 3]) {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("fastgate.toml"), PROJECT).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(
+        dir.path().join("fastgate.toml"),
+        PROJECT,
+    )
+    .unwrap();
     let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
     let loaded = fastgate_workspace::config::load(&options).expect("the fixture config is valid");
     let chosen = ["assemble", "consumer", "peer"].map(str::to_owned);

@@ -174,16 +174,10 @@ impl Fixture {
 /// Commit only the sample's tracked contract, keeping pending input edits out of HEAD.
 fn commit_config(root: &Path, text: &str) {
     crate::common::write_project(root.join("fastgate.toml"), text).unwrap();
-    crate::common::git(
-        root,
-        &[
-            "commit",
-            "-qm",
-            "Set the test boundary",
-            "--",
-            "fastgate.toml",
-        ],
-    );
+    let files = ["--", "fastgate.toml", ".fastgate"];
+    crate::common::git(root, &[&["add"], &files[..]].concat());
+    let commit = ["commit", "-qm", "Set the test boundary"];
+    crate::common::git(root, &[&commit[..], &files].concat());
 }
 
 fn passed(out: Output) -> Value {

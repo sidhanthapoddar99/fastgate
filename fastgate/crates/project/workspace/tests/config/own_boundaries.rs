@@ -3,6 +3,7 @@
 //! would never be tested.
 
 use fastgate_workspace::config::de::Sourced;
+use fastgate_workspace::config::migrate::convert_test_project;
 use fastgate_workspace::config::project::BoundaryDef;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind, load};
 use std::collections::{BTreeMap, BTreeSet};
@@ -66,10 +67,30 @@ fn crates(root: &Path) -> BTreeMap<String, Krate> {
     all
 }
 
-/// The project's own files as fastgate reads them, with no global config.
+/// The project's own files as fastgate reads them, with no global config. The release that runs
+/// this repository's tests may still read the older layout, so a copy is converted first.
 fn config(root: &Path) -> Loaded {
-    let file = root.join("fastgate.toml");
+    let copy = tempfile::tempdir().expect("a folder");
+    let file = copy.path().join("fastgate.toml");
+    std::fs::copy(root.join("fastgate.toml"), &file).expect("fastgate.toml");
+    let folder = Path::new(".fastgate");
+    copy_tree(&root.join(folder), &copy.path().join(folder));
+    convert_test_project(&file).expect("the current layout");
     load(&LoadOptions::files_only(Find::File(file))).expect("this repository's config")
+}
+
+/// Copies a config folder, without one person's own files.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("a folder");
+    for entry in std::fs::read_dir(from).expect("the config folder") {
+        let entry = entry.expect("an entry");
+        let to = to.join(entry.file_name());
+        match entry.path().is_dir() {
+            true if entry.file_name() == "local" => {}
+            true => copy_tree(&entry.path(), &to),
+            false => drop(std::fs::copy(entry.path(), to).expect("a config file")),
+        }
+    }
 }
 
 /// A boundary and every one it uses, through any chain.

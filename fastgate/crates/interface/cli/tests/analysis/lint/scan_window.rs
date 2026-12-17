@@ -28,11 +28,11 @@ fn two_units_and_an_unreadable_file() -> Sample {
     let sample = an_unreadable_file();
     let root = sample.dir.path();
     let config = root.join("fastgate.toml");
-    let units = fs::read_to_string(&config).unwrap();
+    let units = crate::common::project_text(&config).unwrap();
     let first = units.find("[target.python]").expect("the fixture's unit");
     let second = units[first..].replace("[target.python]", "[target.python-again]");
     crate::common::write_project(&config, format!("{units}{second}")).unwrap();
-    git(root, &["add", "fastgate.toml"]);
+    git(root, &["add", "fastgate.toml", ".fastgate"]);
     git(
         root,
         &["commit", "-qm", "a second unit over the same launch"],
@@ -147,10 +147,10 @@ fn ruff_that(sample: &Sample, step: &str) {
 fn declare(sample: &Sample, name: &str) {
     let root = sample.dir.path();
     let config = root.join("fastgate.toml");
-    let text = fs::read_to_string(&config).unwrap();
+    let text = crate::common::project_text(&config).unwrap();
     let text = format!("{text}[cache]\nexclude = [\"{name}\"]\n");
     crate::common::write_project(&config, text).unwrap();
-    git(root, &["add", "fastgate.toml"]);
+    git(root, &["add", "fastgate.toml", ".fastgate"]);
     git(root, &["commit", "-qm", "leave a name out of the keys"]);
 }
 

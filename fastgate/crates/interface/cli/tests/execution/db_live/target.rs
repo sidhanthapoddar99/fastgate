@@ -90,9 +90,9 @@ impl Project {
     /// Replaces `from` by `to` in the project's config.
     fn configure(&self, from: &str, to: &str) {
         let file = dir_of(self).join("fastgate.toml");
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = crate::common::project_text(&file).unwrap();
         assert!(text.contains(from), "{text}");
-        std::fs::write(&file, text.replace(from, to)).unwrap();
+        crate::common::write_test_project(&file, text.replace(from, to)).unwrap();
     }
 
     fn home(&self) -> PathBuf {
@@ -299,7 +299,7 @@ fn the_pass_of_a_narrowed_run_rests_on_the_database_too() {
     commit(dir_of(&project), "two crates");
     let edit = || {
         let file = dir_of(&project).join("one/src/lib.rs");
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = crate::common::project_text(&file).unwrap();
         std::fs::write(file, format!("{text}// edited\n")).unwrap();
     };
     let narrowed = || {
@@ -472,7 +472,7 @@ fn a_small_server_makes_cases_wait_and_fails_none() {
         .collect();
     project.write("src/lib.rs", &format!("{SOURCE}{cases}"));
     let file = project.home().join("fastgate.toml");
-    let limits = std::fs::read_to_string(&file).unwrap() + "max-connections = 30\n";
+    let limits = crate::common::project_text(&file).unwrap() + "max-connections = 30\n";
     std::fs::write(file, limits).unwrap();
     let report = project.run(0);
     assert_eq!(target(&report, "db")["cases"]["passed"], 8, "{report}");

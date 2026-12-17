@@ -1,0 +1,6 @@
+paths = ["worker/**"]
+uses = ["library"]
+
+[target.worker]
+runner = "go"
+cwd = "worker"

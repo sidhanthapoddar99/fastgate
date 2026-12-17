@@ -213,7 +213,8 @@ impl Project {
     /// Checks what the last [`PROBE`] read for each variable, `None` for one that was unset.
     #[track_caller]
     pub(super) fn assert_seen(&self, expected: &[(&str, Option<&str>)]) {
-        let config = fs::read_to_string(self.sample.dir.path().join("fastgate.toml")).unwrap();
+        let config =
+            crate::common::project_text(self.sample.dir.path().join("fastgate.toml")).unwrap();
         for (name, value) in expected {
             assert_eq!(self.seen(name).as_deref(), *value, "{name} with {config}");
         }

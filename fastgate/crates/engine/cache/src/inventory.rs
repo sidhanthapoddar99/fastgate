@@ -73,13 +73,13 @@ pub(crate) mod tests {
         pub(crate) static MAPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
     use fastgate_workspace::config::{Find, LoadOptions, load};
-    use std::fs;
 
     #[test]
     fn owners_readers_and_covered_units_share_the_selection_rules() {
         let dir = tempfile::tempdir().expect("fixture");
         let root = dir.path();
-        fs::write(root.join("fastgate.toml"), CONFIG).expect("config");
+        fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), CONFIG)
+            .expect("config");
         let loaded = load(&LoadOptions::files_only(Find::Upward(root.into()))).expect("loaded");
         let units = BTreeSet::from(["api", "base"]);
         let git = [
@@ -111,7 +111,7 @@ pub(crate) mod tests {
     fn a_declared_native_check_maps_without_a_default_test_runner() {
         let dir = tempfile::tempdir().expect("fixture");
         let root = dir.path();
-        fs::write(
+        fastgate_workspace::config::migrate::write_test_project(
             root.join("fastgate.toml"),
             r#"
 [boundary.suite]

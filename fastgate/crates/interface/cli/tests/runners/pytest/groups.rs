@@ -68,7 +68,8 @@ fn a_crash_fails_its_case_and_the_other_files_still_run() {
 fn a_case_past_three_budgets_ends_its_process_and_no_other_file() {
     let slow = "import time\n\ndef test_hangs(): time.sleep(60)\n";
     let suite = Suite::with("", &[("test_a.py", slow), ("test_b.py", PASS)]);
-    let config = std::fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("config");
+    let config =
+        crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("config");
     suite.write(
         "fastgate.toml",
         &crate::common::bounded(config.replace("'5s'", "'500ms'")),

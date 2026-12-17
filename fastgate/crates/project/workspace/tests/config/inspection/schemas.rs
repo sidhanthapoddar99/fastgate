@@ -1,6 +1,7 @@
 //! The committed schema no longer offers a dropped key, and the sample config sets every key the
 //! types allow.
 
+use crate::config::common::every_key_document;
 use std::path::Path;
 
 fn committed(name: &str) -> serde_json::Value {
@@ -30,7 +31,6 @@ fn the_global_schema_no_longer_offers_the_dropped_sweep_key() {
 
 /// Every key path a schema allows, with `<name>` for any name and `[]` for any element.
 fn schema_keys(v: &serde_json::Value, defs: &serde_json::Value, at: &str, out: &mut Vec<String>) {
-    let v = pointed(v);
     let v = match v.get("$ref").and_then(|r| r.as_str()) {
         Some(r) => &defs[r.trim_start_matches("#/$defs/")],
         None => v,
@@ -51,20 +51,6 @@ fn schema_keys(v: &serde_json::Value, defs: &serde_json::Value, at: &str, out: &
     }
     if let Some(items) = v.get("items") {
         schema_keys(items, defs, &format!("{at}[]"), out);
-    }
-}
-
-/// A boundary key's own schema, without the word that points it at the boundary's settings file.
-fn pointed(v: &serde_json::Value) -> &serde_json::Value {
-    let word = |c: &serde_json::Value| {
-        matches!(
-            c["const"].as_str(),
-            Some("fastgate.file" | "fastgate.settings")
-        )
-    };
-    match v["anyOf"].as_array().map(Vec::as_slice) {
-        Some([own, other]) if word(other) => own,
-        _ => v,
     }
 }
 
@@ -104,16 +90,13 @@ fn toml_keys(v: &toml::Value, at: &str, named: bool, out: &mut Vec<String>) {
 
 #[test]
 fn the_two_samples_set_every_key() {
-    let schema = fastgate_workspace::config::schema::project();
+    let schema = fastgate_workspace::config::schema::merged();
     let mut allowed = Vec::new();
     schema_keys(&schema, &schema["$defs"], "", &mut allowed);
     let mut set = Vec::new();
-    for text in [
-        include_str!("../fixtures/every-key/fastgate.toml"),
-        include_str!("../fixtures/suite-keys.toml"),
-    ] {
-        let sample: toml::Value = toml::from_str(text).expect("TOML");
-        toml_keys(&sample, "", false, &mut set);
+    let suites = include_str!("../fixtures/suite-keys.toml");
+    for sample in [every_key_document(), suites.parse().expect("TOML")] {
+        toml_keys(&sample.into(), "", false, &mut set);
     }
     assert!(allowed.len() > 25, "the schema walk found only {allowed:?}");
     assert!(
@@ -127,7 +110,7 @@ fn the_two_samples_set_every_key() {
             return false;
         };
         let field = path.split('.').next().expect("a boundary field");
-        let inherited = pointed(&schema["$defs"]["BoundaryDef"]["properties"][field]);
+        let inherited = &schema["$defs"]["BoundaryDef"]["properties"][field];
         let target = &schema["$defs"]["TargetDef"]["properties"][field];
         !target.is_null() && inherited == target && set.contains(&format!("target.<name>.{path}"))
     };
@@ -143,7 +126,7 @@ fn the_sample_of_every_suite_key_fits_the_schema() {
     let sample = include_str!("../fixtures/suite-keys.toml");
     let sample: toml::Value = toml::from_str(sample).expect("TOML");
     let sample = serde_json::to_value(sample).expect("JSON");
-    let schema = fastgate_workspace::config::schema::project();
+    let schema = fastgate_workspace::config::schema::merged();
     let validator = jsonschema::validator_for(&schema).expect("schema");
     assert!(validator.is_valid(&sample));
 }

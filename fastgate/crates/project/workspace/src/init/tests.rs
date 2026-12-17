@@ -49,28 +49,41 @@ fn given(files: &[(&str, &str)], built: &dyn Fn(Runner) -> bool) -> Found {
 fn check(root: &Path, found: &Found, files: &[(&str, &str)]) -> Loaded {
     let file = root.join(PROJECT_FILE);
     fs::write(&file, found.config()).expect("config");
+    super::project_folder::make(root, &found.boundary_files()).expect("boundaries");
     let loaded = load(&LoadOptions::files_only(Find::File(file)));
-    let loaded = loaded.unwrap_or_else(|faults| panic!("{}{faults:#?}", found.config()));
+    let loaded = loaded.unwrap_or_else(|faults| panic!("{}{faults:#?}", whole(found)));
     let said = crate::select::check_tree(&loaded.compiled, &names(files));
     assert!(
         loaded.warnings.is_empty() && said.is_empty(),
         "{}{said:#?}",
-        found.config()
+        whole(found)
     );
     loaded
 }
 
-/// Check target settings separately from their boundary declarations.
+/// Every written file, one after the other.
+fn whole(found: &Found) -> String {
+    let files = found.boundary_files();
+    let texts = files.iter().map(|file| file.text.as_str());
+    found.config() + &texts.collect::<String>()
+}
+
+/// The tables of the targets, in the targets' own order, without what their boundaries say.
 fn targets(found: &Found) -> String {
-    let text = found.config();
-    let lines: Vec<_> = text
-        .lines()
-        .skip_while(|line| !line.starts_with("[target."))
-        .filter(|line| {
-            !line.starts_with("boundary = ") && !line.starts_with('#') && !line.is_empty()
-        })
-        .collect();
-    lines.join("\n")
+    let files = found.boundary_files();
+    let tables = files
+        .iter()
+        .flat_map(|file| file.text.split("\n\n").skip(1));
+    let tables: Vec<_> = tables.map(str::trim_end).collect();
+    let table = |target: &super::Target| {
+        let header = format!("[target.{}]\n", target.name);
+        let found = tables.iter().find(|table| table.starts_with(&header));
+        found
+            .copied()
+            .unwrap_or_else(|| panic!("no {header} in {tables:?}"))
+    };
+    let all: Vec<_> = found.targets.iter().map(table).collect();
+    all.join("\n")
 }
 
 fn left(found: &Found) -> Vec<String> {
@@ -249,7 +262,7 @@ fn the_list_the_loader_refuses_by_decides_what_is_written() {
             "[boundary.app]\npaths=['**']\n[target.t]\nboundary='app'\nrunner = {:?}\n",
             runner.name()
         );
-        fs::write(&file, text).expect("config");
+        crate::config::migrate::write_test_project(&file, text).expect("config");
         let loads = load(&LoadOptions::files_only(Find::File(file.clone()))).is_ok();
         assert_eq!(
             loads,

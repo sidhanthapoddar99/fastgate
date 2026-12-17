@@ -1,5 +1,5 @@
-//! The project's config files besides the three a person edits by key: includes, the files of
-//! `.fastgate/`, boundary settings files and `fastgate.extra.json`. They come from the layers
+//! The project's config files besides each layer's own: includes, the files of `.fastgate/` and
+//! `fastgate.extra.json`. They come from the layers
 //! the loader already read, so no file is read again.
 
 use super::{Layer, Places};
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 pub struct Source {
     /// Absolute.
     pub file: PathBuf,
-    /// What it is: `include`, `target file`, `skip list`, `boundary settings`, `extra JSON` or
+    /// What it is: `include`, `boundary`, `ignore list`, `skip list`, `extra JSON` or
     /// `local file`.
     pub role: &'static str,
     /// Project for the committed files, Local for a person's own.
@@ -62,12 +62,9 @@ pub(super) fn sources(layers: &[load::Layer], places: &Places) -> Vec<Source> {
 
 /// What `file` is and whose, or `None` for a layer that is not a project's file.
 fn role(layer: &load::Layer, file: &Path, places: &Places) -> Option<(&'static str, Layer)> {
-    if places.boundary_of(file).is_some() {
-        return Some(("boundary settings", Layer::Project));
-    }
-    let part = places.root.as_deref().and_then(|root| Part::of(root, file));
-    match (&layer.kind, part) {
-        (_, Some(Part::Targets)) => Some(("target file", Layer::Project)),
+    match (&layer.kind, places.part(file)) {
+        (_, Some(Part::Boundary)) => Some(("boundary", Layer::Project)),
+        (_, Some(Part::Ignored)) => Some(("ignore list", Layer::Project)),
         (_, Some(Part::Skips)) => Some(("skip list", Layer::Project)),
         (_, Some(Part::Local)) | (LayerKind::Local, None) => Some(("local file", Layer::Local)),
         (LayerKind::Extra, None) => Some(("extra JSON", Layer::Project)),

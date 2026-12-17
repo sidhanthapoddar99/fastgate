@@ -118,7 +118,7 @@ fn database_sample() -> (Sample, Fixture) {
         format!("{DISK_RESERVE}[db]\nmemory = \"512m\"\ntmpfs = \"256m\"\n"),
     )
     .unwrap();
-    let config = std::fs::read_to_string(s.dir.path().join("fastgate.toml")).expect("read");
+    let config = crate::common::project_text(s.dir.path().join("fastgate.toml")).expect("read");
     crate::common::write_project(s.dir.path().join("fastgate.toml"), config + DATABASE)
         .expect("write");
     std::fs::write(s.dir.path().join("m.sql"), "-- the template's input").expect("write");
@@ -145,8 +145,8 @@ fn a_killed_starter_leaves_template_setup_in_the_admitted_tree() {
     let host = docker_host();
     let dir = sample.dir.path();
     let config = dir.join("fastgate.toml");
-    let text = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(
+    let text = crate::common::project_text(&config).unwrap();
+    crate::common::write_test_project(
         &config,
         text.replace("[\"sh\", \"-c\", \"true\"]", "[\"sh\", \"prepare.sh\"]"),
     )
@@ -352,8 +352,9 @@ fn a_tracked_database_run_retires_alone_and_the_parent_can_cancel_the_next_one()
         done
     "#;
     let config = s.dir.path().join("fastgate.toml");
-    let text = std::fs::read_to_string(&config).expect("configuration");
-    std::fs::write(config, text.replace("512MiB", "2GiB")).expect("room for the parent");
+    let text = crate::common::project_text(&config).expect("configuration");
+    crate::common::write_test_project(config, text.replace("512MiB", "2GiB"))
+        .expect("room for the parent");
     let parent = RunId::new("parent-db").expect("parent id");
     let dir = s.dir.path();
     let mut command = s.command();

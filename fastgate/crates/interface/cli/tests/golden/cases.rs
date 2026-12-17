@@ -38,7 +38,7 @@ fn with_targets(sample: Sample) -> Sample {
 
 fn with_config(sample: Sample, config: &str) -> Sample {
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), config).expect("fixture config");
+    crate::common::write_test_project(root.join("fastgate.toml"), config).expect("fixture config");
     git(root, &["commit", "-qam", "two targets"]);
     sample
 }

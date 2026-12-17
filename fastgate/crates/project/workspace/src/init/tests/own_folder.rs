@@ -4,12 +4,8 @@
 use super::{GO_TEST, all_built};
 
 /// What a half-finished init, or a person, may have left in the folder before init runs.
-const OWN: [(&str, &str); 3] = [
+const OWN: [(&str, &str); 2] = [
     (".fastgate/.gitignore", "local/\n"),
-    (
-        ".fastgate/targets/example.toml",
-        include_str!("../example.toml"),
-    ),
     (".fastgate/reads.toml", ""),
 ];
 

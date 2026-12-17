@@ -1,7 +1,7 @@
 //! Every setting fastgate reads, for a person who changes them one at a time: what each does,
 //! what it may hold, the files that may hold it, and its value in each place that sets it. The
 //! keys come from the committed JSON Schemas at runtime, so a key a new version adds is listed
-//! without a change here. [`save`] changes one setting in one layer's own file.
+//! without a change here. [`save`] changes one setting in the one file that holds it.
 
 mod held;
 mod kind;
@@ -15,7 +15,8 @@ pub use save::save;
 pub use sources::Source;
 
 use crate::config::keys::global::GLOBAL_FILE;
-use crate::config::load::{self, LOCAL_FILE, LoadOptions, PROJECT_FILE, settings_file};
+use crate::config::load::folder::Part;
+use crate::config::load::{self, LOCAL_FILE, LoadOptions, PROJECT_FILE};
 use std::path::{Path, PathBuf};
 
 /// A place a person keeps settings in, each with its own file.
@@ -23,7 +24,7 @@ use std::path::{Path, PathBuf};
 pub enum Layer {
     /// `fastgate.toml` in fastgate's home: every project on this machine.
     Global,
-    /// The project's `fastgate.toml`.
+    /// The project's `fastgate.toml`, its boundaries' files and its ignore list.
     Project,
     /// `fastgate.local.toml` beside it, for this checkout alone.
     Local,
@@ -267,10 +268,10 @@ impl Places {
         each.flatten().collect()
     }
 
-    /// The layer whose own file this is; `None` for any other file. A boundary's settings file
-    /// is the project's own: `fastgate.toml` points at it, and its values are the project's.
+    /// The layer whose own file this is; `None` for any other file. A boundary's file and the
+    /// ignore list are the project's own: they hold the project's values, each in one place.
     fn layer_of(&self, file: &Path) -> Option<Layer> {
-        if self.boundary_of(file).is_some() {
+        if matches!(self.part(file), Some(Part::Boundary | Part::Ignored)) {
             return Some(Layer::Project);
         }
         Layer::ALL
@@ -278,15 +279,8 @@ impl Places {
             .find(|l| self.file(*l).as_deref() == Some(file))
     }
 
-    /// The settings file of boundary `name`, whether or not it exists.
-    fn settings_file(&self, name: &str) -> Option<PathBuf> {
-        let folder = self.root.as_ref()?.join(settings_file::FOLDER);
-        Some(folder.join(name).join(settings_file::FILE_NAME))
-    }
-
-    /// The boundary whose settings file this is.
-    fn boundary_of(&self, file: &Path) -> Option<String> {
-        let name = file.parent()?.file_name()?.to_str()?;
-        (self.settings_file(name).as_deref() == Some(file)).then(|| name.to_owned())
+    /// Which file of the project's `.fastgate/` folder this is.
+    fn part(&self, file: &Path) -> Option<Part> {
+        Part::of(self.root.as_deref()?, file)
     }
 }

@@ -1,0 +1,52 @@
+paths = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/**",
+]
+# Keep any crate README used by include_str! in a doctest.
+include = ["crates/*/README.md"]
+uses = ["toolchain"]
+
+[target.rust]
+description = "Every crate of the workspace"
+runner = "rust"
+
+# formatter's `corpus` test reads parser's fixtures, so an edit there also runs that one test.
+# The table promises that every other file of a crate is read only by that crate and the crates
+# built from it. A reader you miss is left out of runs over a change.
+[target.rust.data-readers]
+"crates/parser/fixtures/**" = ["formatter --test corpus"]
+
+# A separate target enables the feature for this crate in the same boundary.
+[target.model-simd]
+description = "model's tests again, with its simd feature on"
+runner = "rust"
+packages = ["model"]
+features = ["simd"]
+
+# Clippy at the project root checks every crate of the top workspace. The nested workspace needs a
+# unit of its own, with `root`.
+[target.rust-clippy]
+runner = "clippy"
+rung = "lint"
+version = "0.1.100"
+follows = ["rust"]
+
+[target.rust-rustfmt]
+runner = "rustfmt"
+rung = "format"
+version = "1.11.0-stable"
+follows = ["rust", "bench"]
+
+# The slow end-to-end tests of cli. They carry #[ignore], so plain `cargo test` and the target
+# `rust` skip them. The target is opt-in, so it runs by name:
+#   fastgate run cli-e2e
+[target.cli-e2e]
+description = "cli's end-to-end tests"
+runner = "rust"
+packages = ["cli"]
+test = ["e2e"]
+run-ignored = "only"
+tier = "heavy"     # a heavy target names its own limit for one case
+budget = "5m"
+selection = "opt-in"

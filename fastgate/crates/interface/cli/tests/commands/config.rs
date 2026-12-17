@@ -21,9 +21,7 @@ impl Project {
             home: tempfile::tempdir().expect("temp"),
         };
         for (name, text) in files {
-            let path = p.dir.path().join(name);
-            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-            std::fs::write(path, text).expect("write");
+            crate::common::write(p.dir.path(), name, text);
         }
         // A project is a checkout, because check measures the rules against the files git tracks.
         p.git(&["init", "-q"]);
@@ -85,7 +83,7 @@ fn check_exits_0_on_a_clean_config_and_2_on_errors() {
 
     let bad = Project::new(&[(
         "fastgate.toml",
-        "[target.t]\nrunner = \"command\"\nboundry = []\n",
+        "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\nboundry = []\n",
     )]);
     let out = bad.run(&["check"], &[]);
     assert_eq!(out.status.code(), Some(2));
@@ -95,7 +93,7 @@ fn check_exits_0_on_a_clean_config_and_2_on_errors() {
         "{err}"
     );
     assert!(
-        err.contains("  --> fastgate.toml:3:1 (target.t.boundry)"),
+        err.contains("  --> .fastgate/boundaries/fixture.toml:5:1 (target.t.boundry)"),
         "{err}"
     );
     assert!(err.contains("did you mean `boundary`?"), "{err}");
@@ -104,7 +102,7 @@ fn check_exits_0_on_a_clean_config_and_2_on_errors() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(doc["ok"], false);
     assert_eq!(doc["diagnostics"][0]["code"], "FG2010");
-    assert_eq!(doc["diagnostics"][0]["location"]["line"], 3);
+    assert_eq!(doc["diagnostics"][0]["location"]["line"], 5);
 }
 
 #[test]
@@ -244,7 +242,7 @@ fn config_show_names_the_source_of_every_value_in_every_layer() {
         .iter()
         .map(|f| f["layer"].clone())
         .collect();
-    assert_eq!(layers, ["global", "project", "extra"]);
+    assert_eq!(layers, ["global", "project", "include", "extra"]);
 }
 
 #[test]
@@ -322,7 +320,7 @@ fn a_path_json_cannot_hold_is_an_error_not_a_panic() {
     let p = Project::new(&[]);
     let dir = p.dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xff"));
     std::fs::create_dir(&dir).expect("mkdir");
-    std::fs::write(dir.join("fastgate.toml"), TARGET).expect("write");
+    crate::common::write_test_project(dir.join("fastgate.toml"), TARGET).expect("write");
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_fastgate"))
             .args(args)
@@ -746,6 +744,13 @@ fn a_set_override_reaches_a_runs_workers_and_its_report() {
 
 const OLD_KEYS: &str = "# keep me\n[project]\nid = \"demo\"\n[defaults]\nbudget = \"15s\"\nfail_fast = false\n[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
+/// A project that still has its whole config in `fastgate.toml`.
+fn old_project() -> Project {
+    let project = Project::new(&[]);
+    std::fs::write(project.dir.path().join("fastgate.toml"), OLD_KEYS).expect("the old config");
+    project
+}
+
 /// Runs `config migrate` with `flags` and returns its document, its exit code and the file after it.
 fn migrate(project: &Project, flags: &[&str]) -> (serde_json::Value, Option<i32>, String) {
     let args = [&["config", "migrate", "--json"], flags].concat();
@@ -757,7 +762,7 @@ fn migrate(project: &Project, flags: &[&str]) -> (serde_json::Value, Option<i32>
 
 #[test]
 fn config_migrate_shows_the_change_and_writes_nothing_when_asked_to() {
-    let project = Project::new(&[("fastgate.toml", OLD_KEYS)]);
+    let project = old_project();
     let (dry, code, text) = migrate(&project, &["--dry-run"]);
     assert_eq!((code, text.as_str()), (Some(0), OLD_KEYS), "{dry}");
     assert_eq!(
@@ -773,7 +778,7 @@ fn config_migrate_shows_the_change_and_writes_nothing_when_asked_to() {
 
 #[test]
 fn config_migrate_rewrites_in_place_keeps_comments_and_then_has_nothing_to_do() {
-    let project = Project::new(&[("fastgate.toml", OLD_KEYS)]);
+    let project = old_project();
     let (applied, code, text) = migrate(&project, &[]);
     assert_eq!(code, Some(0), "{applied}");
     assert_eq!(applied["files"][0]["written"], true);
@@ -789,7 +794,7 @@ fn config_migrate_rewrites_in_place_keeps_comments_and_then_has_nothing_to_do() 
 #[test]
 fn config_migrate_warns_when_a_power_cut_may_undo_a_write_that_landed() {
     use std::os::unix::fs::PermissionsExt;
-    let project = Project::new(&[("fastgate.toml", OLD_KEYS)]);
+    let project = old_project();
     let mode = |bits| {
         let mode = std::fs::Permissions::from_mode(bits);
         std::fs::set_permissions(project.dir.path(), mode).expect("chmod");

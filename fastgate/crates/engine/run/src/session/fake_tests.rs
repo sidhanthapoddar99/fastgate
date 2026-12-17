@@ -95,7 +95,8 @@ fn run_in(
     file_cases: Option<&BTreeMap<String, crate::command::per_file::Plan>>,
 ) -> Report {
     let text = format!("[boundary.suite]\npaths = ['**']\n{config}");
-    std::fs::write(root.join("fastgate.toml"), text).expect("the config");
+    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), text)
+        .expect("the config");
     let config =
         fastgate_workspace::config::load(&LoadOptions::files_only(Find::Upward(root.into())))
             .expect("the fixture config is valid")

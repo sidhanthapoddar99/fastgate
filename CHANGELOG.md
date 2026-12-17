@@ -2,7 +2,18 @@
 
 ## 0.3.3
 
-The live view says what each target of a run does and what a run used. No config change.
+**This release changes where a project's config lives, and a 0.3.2 config no longer loads.** Run `fastgate config migrate` once in each project and commit the files. The live view says what each target of a run does and what a run used.
+
+- `fastgate.toml` holds only the settings of the whole project. Each boundary has one TOML file, `.fastgate/boundaries/<name>.toml`, named after it: its paths, `uses`, `ignore`, `env`, `wrap` and other settings, and one `[target.<name>]` for each target that tests it. A target there no longer says `boundary`.
+- `.fastgate/.fastignore` holds the paths every boundary leaves out, one per line, with the rules of a `.gitignore` at the project root, `!` included.
+- Gone, with no support left: `[boundary.<name>]`, `[target.<name>]` and `ignore` in `fastgate.toml` and its includes, `.fastgate/boundaries/<name>/settings` with the words `fastgate.file` and `fastgate.settings`, and `.fastgate/targets/`. A project that still has one stops with exit 2 and FG2057, which names `fastgate config migrate`.
+- `fastgate config migrate` converts a project in place, also one with settings files and a targets folder. It keeps every comment, and writes nothing unless the new files set exactly what the old ones set. `--dry-run` shows the change first. A target of the old `.fastgate/targets/` gets `selection = "opt-in"`, which it had without saying so.
+- fastgate does not start when a boundary or a target is defined twice, and names both places.
+- `fastgate init` writes one file per boundary. `fastgate init --print` prints them all, and `init --json` has them as `boundaries`.
+- `fastgate config schema --boundary` prints the JSON Schema of a boundary's file. `fastgate config schema` now covers `fastgate.toml` alone.
+- `fastgate check --reads` prints its lines for the boundary's own file. In `--json`, a line's `section` is empty when the line goes at the top of that file.
+- In the live view, a setting of a boundary or a target is saved in that boundary's file.
+- 0.3.2 and older cannot read the new files. Update every machine and CI job that tests a project before you convert it. The stored passes of a project start again once, because the config is part of their key.
 
 - Details lists every target of a running run with its state (queued, building, running, passed, failed), its time so far and its usual time. The list then says `5 targets`, not `several targets`. Named limits: on macOS and Windows, and for a run of 0.3.2 or older, the view still says `several targets`.
 - Details of a finished run says where its time went, the threads it kept busy on average and the share that stood idle, its memory on average and at most, what it wrote, and each target with its time, what it used and what a reused pass saved. The last runs of the same targets come after that.

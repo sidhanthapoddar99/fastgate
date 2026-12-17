@@ -202,7 +202,15 @@ fn javascript_coverage_normalizes_the_checker_root() {
     ] {
         crate::common::write_project(root.join("fastgate.toml"), javascript_config(r, file))
             .unwrap();
-        git(root, &["add", "fastgate.toml", "app/tsconfig.scripts.json"]);
+        git(
+            root,
+            &[
+                "add",
+                "fastgate.toml",
+                ".fastgate",
+                "app/tsconfig.scripts.json",
+            ],
+        );
         git(root, &["commit", "-qm", "scope a JavaScript project"]);
         fs::write(
             root.join("app/unchecked.js"),
@@ -271,6 +279,7 @@ project-file = "tsconfig.opt-in.json"
             &[
                 "add",
                 "fastgate.toml",
+                ".fastgate",
                 "apps/web",
                 ":!apps/web/vite.config.js",
                 "scripts/tsconfig.json",

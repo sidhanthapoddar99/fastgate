@@ -91,8 +91,8 @@ On macOS and Windows, fastgate relies on the committed declarations without watc
 A file that changes during a run stores no pass, even when it ends with the bytes it started with, because another program can write it and put it back while a test reads it. Repetition proves nothing: that looks the same on every run. When the target itself writes a file again on each run, such as a test of a file watcher that edits a fixture and puts it back, say so in the committed config:
 
 ```toml
+# in the file of the boundary it tests
 [target.watcher]
-boundary = "app"
 runner = "command"
 command = ["sh", "test.sh"]
 rewrites = ["data/input.txt"]
@@ -109,12 +109,11 @@ rewrites = ["data/input.txt"]
 Choose the fix that describes the dependency. A shared fixture belongs in a boundary's `paths`. For a default-ignored input inside those paths, use `include`. For a single consumer, use `reads` even outside the boundary. Disabling `warnings.ignored-read` hides the diagnostic. The same inputs and checks still apply.
 
 ```toml
-[boundary.billing]
+# .fastgate/boundaries/billing.toml
 paths = ["billing/**"]
 include = ["billing/docs/tax-example.md"]
 
 [target.invoices]
-boundary = "billing"
 runner = "pytest"
 cwd = "billing"
 reads = ["fixtures/vat.csv"]
@@ -266,7 +265,7 @@ The committed boundary remains the project’s promise. Use `02_config.md` § Wh
 
 ### pytest, Bun, Vitest and Jest
 
-For native test targets, use the target names from `fastgate.toml`. The example covers the pytest target `api` and the Bun, Vitest or Jest target `ui`.
+For native test targets, use the target names from the project's config. The example covers the pytest target `api` and the Bun, Vitest or Jest target `ui`.
 
 ```toml
 # .fastgate/reads.toml
@@ -304,14 +303,16 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 A database in Docker gives the same result each time when it starts empty from the same image. fastgate cannot tell from a script whether that is so. You say it, by naming the images:
 
 ```toml
+# fastgate.toml
 [step.stack]
 command = ["docker", "compose", "--file", "compose.test.yaml", "up", "--detach", "--wait"]
+```
 
-[boundary.backend]
+```toml
+# .fastgate/boundaries/backend.toml
 paths = ["src/**", "tests/**", "pyproject.toml", "compose.test.yaml"]
 
 [target.api]
-boundary = "backend"
 runner = "pytest"
 needs = ["stack"]
 container-images = ["postgres:17", "redis:8"]

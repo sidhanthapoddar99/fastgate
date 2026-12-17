@@ -4,7 +4,7 @@ use std::{mem::MaybeUninit, os::unix::fs::symlink};
 
 fn project(config: &str, ignored: &str) -> Fixture {
     let mut fixture = Fixture::in_repo(checkout_fixture(), "", "default", None);
-    fs::write(&fixture.project.file, config).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(&fixture.project.file, config).unwrap();
     fs::write(fixture.project.root.join(".gitignore"), ignored).unwrap();
     fixture.project = load(&LoadOptions::files_only(Find::Upward(
         fixture.project.root.clone(),

@@ -15,9 +15,7 @@ fn reads_ok(path: &str) -> String {
 }
 
 fn write(dir: &Path, path: &str, text: &str) {
-    let path = dir.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
+    crate::common::write(dir, path, text);
 }
 
 fn ignore(dir: &Path, line: &str) {

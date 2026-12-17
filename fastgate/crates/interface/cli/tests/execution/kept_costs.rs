@@ -200,7 +200,7 @@ fn a_run_with_a_broken_config_is_kept_under_the_project_it_had() {
     assert!(
         causes.len() == 1
             && causes[0].starts_with("not_run|")
-            && causes[0].contains("fastgate.toml:10")
+            && causes[0].contains(".fastgate/boundaries/fixture.toml:6")
             && causes[0].contains("colour"),
         "{causes:?}"
     );

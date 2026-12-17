@@ -12,20 +12,6 @@ docs = \"exclude\"
 [general]
 include = [\"ci/fastgate.ci.toml\"]
 
-[boundary.fastgate]
-paths = [\"crates/**\", \"Cargo.toml\", \"Cargo.lock\"]
-
-[boundary.core]
-paths = \"fastgate.file\"
-ignore = \"fastgate.file\"
-
-[boundary.web]
-paths = [\"web/**\", \"package.json\"]
-
-[target.fastgate]
-boundary = \"fastgate\"
-runner = \"cargo\"
-
 [test]
 budget = \"6m\"
 
@@ -66,9 +52,13 @@ const INCLUDE: &str = "\
 retries = 1
 ";
 
-const TARGET: &str = "\
+const WEB: &str = "\
+paths = [
+    \"web/**\",
+    \"package.json\",
+]
+
 [target.web]
-boundary = \"web\"
 runner = \"vitest\"
 ";
 
@@ -80,14 +70,16 @@ reason = \"flaky on the CI machine\"
 until = 2027-03-01
 ";
 
-const SETTINGS: &str = "\
-# The settings of boundary core. fastgate.toml points here for the keys it marks.
-[paths]
-crates/core/**
-Cargo.toml
+const CORE: &str = "\
+# The crates everything else is built from.
+paths = [
+    \"crates/core/**\",
+    \"Cargo.toml\",
+]
+ignore = [\"src/gen/**\"]
 
-[ignore]
-src/gen/**
+[target.fastgate]
+runner = \"cargo\"
 ";
 
 const MINE: &str = "\
@@ -105,11 +97,11 @@ const OTHERS: [(&str, &str, Layer, &[&str], &str); 5] = [
         INCLUDE,
     ),
     (
-        ".fastgate/targets/web.toml",
-        "target file",
+        ".fastgate/boundaries/web.toml",
+        "boundary",
         Layer::Project,
-        &["target.web.boundary", "target.web.runner"],
-        TARGET,
+        &["boundary.web.paths", "target.web.runner"],
+        WEB,
     ),
     (
         ".fastgate/skip.toml",
@@ -119,11 +111,15 @@ const OTHERS: [(&str, &str, Layer, &[&str], &str); 5] = [
         SKIPS,
     ),
     (
-        ".fastgate/boundaries/core/settings",
-        "boundary settings",
+        ".fastgate/boundaries/core.toml",
+        "boundary",
         Layer::Project,
-        &["boundary.core.paths", "boundary.core.ignore"],
-        SETTINGS,
+        &[
+            "boundary.core.paths",
+            "boundary.core.ignore",
+            "target.fastgate.runner",
+        ],
+        CORE,
     ),
     (
         ".fastgate/local/mine.toml",

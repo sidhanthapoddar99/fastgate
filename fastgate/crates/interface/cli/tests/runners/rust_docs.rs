@@ -97,11 +97,7 @@ fn doctest_only_uses_stable_rustdoc_and_applies_the_cli_filter() {
 fn workspace() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    let write = |path: &str, text: &str| {
-        let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    };
+    let write = |path: &str, text: &str| crate::common::write(root, path, text);
     let names = ["a", "b", "quiet", "shared"];
     let mut lock = "version = 4\n".to_owned();
     for name in names {
@@ -220,11 +216,10 @@ fn a_failing_doctest_hides_no_other_package() {
 }
 
 /// Adds `text` to the file at `path` of `sample`.
-fn add(sample: &Sample, path: &str, text: &str) {
-    let path = sample.dir.path().join(path);
-    let whole = fs::read_to_string(&path).unwrap_or_default();
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, whole + text).unwrap();
+fn add(sample: &Sample, name: &str, text: &str) {
+    let path = sample.dir.path().join(name);
+    let whole = crate::common::project_text(&path).unwrap_or_default();
+    sample.write(name, &(whole + text));
 }
 
 /// What says that a target's doctests did not run.

@@ -184,7 +184,7 @@ fn home_prune_uses_the_last_run_override_and_forgets_it_when_removed() {
     let pass = ordinary.join(format!("pass-{}.json", "c".repeat(64)));
     fs::write(&pass, b"1234567").unwrap();
     let path = f.sample.dir.path().join("fastgate.toml");
-    let base = fs::read_to_string(&path).unwrap();
+    let base = crate::common::project_text(&path).unwrap();
     let run = || {
         let out = f.sample.run(&["run", "--no-cache"]);
         assert_eq!(code(&out), 0, "{out:?}");
@@ -200,7 +200,8 @@ fn home_prune_uses_the_last_run_override_and_forgets_it_when_removed() {
         doc["projects"]["retention"]["passes"].as_u64().unwrap()
     };
 
-    fs::write(&path, format!("{base}\n[retention]\nmax-pass-bytes = 7\n")).unwrap();
+    let limited = format!("{base}\n[retention]\nmax-pass-bytes = 7\n");
+    crate::common::write_test_project(&path, limited).unwrap();
     run();
     assert_eq!(preview(), 0);
     f.sample
@@ -208,7 +209,7 @@ fn home_prune_uses_the_last_run_override_and_forgets_it_when_removed() {
     run();
     assert_eq!(preview(), 1);
     fs::remove_file(f.sample.dir.path().join("fastgate.local.toml")).unwrap();
-    fs::write(&path, base).unwrap();
+    crate::common::write_test_project(&path, base).unwrap();
     run();
     assert_eq!(preview(), 1);
     fs::write(

@@ -38,7 +38,7 @@ fn a_write_cap_off_linux_is_refused_with_its_pinned_words() {
     let base = tempfile::tempdir().expect("test directory");
     let project = base.path().join("project");
     std::fs::create_dir(&project).expect("project folder");
-    std::fs::write(
+    fastgate_workspace::config::migrate::write_test_project(
         project.join("fastgate.toml"),
         "[project]\nid = \"fixture\"\n[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )

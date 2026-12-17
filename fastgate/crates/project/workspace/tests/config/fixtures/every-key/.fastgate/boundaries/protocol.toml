@@ -1,0 +1,5 @@
+paths = ["apps/packages/agent-protocol/**"]
+
+[target.agent-protocol]
+runner = "command"
+command = ["./ctl", "test", "agent-protocol"]

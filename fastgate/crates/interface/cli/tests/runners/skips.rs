@@ -182,7 +182,7 @@ fn rust_leaves_out_the_test_by_its_whole_name() {
          mod b { pub mod a { #[test] fn slow() {} } }\n",
     );
     let root = sample.dir.path();
-    let config = fs::read_to_string(root.join("fastgate.toml")).expect("config");
+    let config = crate::common::project_text(root.join("fastgate.toml")).expect("config");
     let skip = entry("fork-fixture a::slow", "2999-01-01");
     sample.write(
         "fastgate.toml",

@@ -22,7 +22,7 @@ fn committed_file_is_the_project_blob_in_head_even_with_pending_edits() {
         "fastgate.toml".to_owned(),
         "absent".to_owned(),
     ];
-    fs::write(project.join("fastgate.toml"), "other\n").unwrap();
+    crate::config::migrate::write_test_project(project.join("fastgate.toml"), "other\n").unwrap();
     git(dir.path(), &["init", "-q"]);
     fs::write(&table, "old\n").unwrap();
     let repo = Repo::open_with(&project, &Inherited::default()).unwrap();

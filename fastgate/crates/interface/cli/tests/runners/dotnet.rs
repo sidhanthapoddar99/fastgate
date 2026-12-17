@@ -156,7 +156,7 @@ impl Project {
     /// Rewrites the project's config with `from` replaced by `to`.
     fn configure(&self, from: &str, to: &str) {
         let file = self.sample.dir.path().join("fastgate.toml");
-        let config = std::fs::read_to_string(file).expect("a config");
+        let config = crate::common::project_text(file).expect("a config");
         assert!(config.contains(from), "{config}");
         self.sample.write(
             "fastgate.toml",
@@ -244,7 +244,7 @@ fn a_compiler_server_that_nothing_could_stop_is_not_started() {
     let project = Project::new("");
     std::fs::remove_dir_all(project.bin.path().join("sdk/8.0.100/Roslyn")).unwrap();
     project.reports("one", A, &[("Adds", "Passed")]);
-    let config = std::fs::read_to_string(project.sample.dir.path().join("fastgate.toml"));
+    let config = crate::common::project_text(project.sample.dir.path().join("fastgate.toml"));
     let own = "env = { DOTNET_PROCESSOR_COUNT = '7', ";
     let config = config.unwrap().replace("env = { ", own);
     project

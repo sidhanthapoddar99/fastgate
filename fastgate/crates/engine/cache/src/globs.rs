@@ -96,7 +96,11 @@ pub(crate) mod tests {
         std::fs::create_dir(dir.path().join(".git")).expect("a checkout");
         let text =
             format!("[boundary.suite]\npaths=['**']\n[cache]\ninclude-ignored = {globs:?}\n");
-        std::fs::write(dir.path().join("fastgate.toml"), text).expect("written");
+        fastgate_workspace::config::migrate::write_test_project(
+            dir.path().join("fastgate.toml"),
+            text,
+        )
+        .expect("written");
         let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
         let loaded = load(&options).expect("a config");
         let named = loaded.project.cache.include_ignored.iter();

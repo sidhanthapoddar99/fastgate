@@ -35,7 +35,11 @@ fn the_settings_selector_resolves_every_direct_source_in_order() {
     assert_folder(&[], &[], 2, "fastgate.local.toml:1:");
     std::fs::remove_file(s.project.path().join("fastgate.local.toml")).expect("remove local");
     assert_folder(&[], &[], 1, "fastgate.toml:1:");
-    std::fs::write(s.project.path().join("fastgate.toml"), TARGET).expect("project");
+    fastgate_workspace::config::migrate::write_test_project(
+        s.project.path().join("fastgate.toml"),
+        TARGET,
+    )
+    .expect("project");
     assert_folder(&[], &[], 5, "built-in default");
 }
 

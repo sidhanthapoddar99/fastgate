@@ -127,8 +127,8 @@ pub struct Catalogue {
     /// Each layer's file, whether or not it exists yet.
     pub files: Vec<(Layer, String)>,
     pub entries: Vec<Entry>,
-    /// The project's other config files: includes, `.fastgate/targets/*.toml`, `.fastgate/skip.toml`,
-    /// boundary settings files, `fastgate.extra.json` and `.fastgate/local/*.toml`.
+    /// The project's other config files: includes, `.fastgate/boundaries/*.toml`,
+    /// `.fastgate/.fastignore`, `.fastgate/skip.toml`, `fastgate.extra.json` and `.fastgate/local/*.toml`.
     pub sources: Vec<Source>,
     /// Why some layer could not be read; its settings are then missing, never guessed.
     pub problems: Vec<String>,
@@ -182,7 +182,7 @@ pub(crate) fn inside<'a>(root: Option<&str>, file: &'a str) -> Option<&'a str> {
 pub struct Source {
     /// Absolute.
     pub file: String,
-    /// What it is, in a few words: `target file`, `boundary settings`, `include`, `skip list`,
+    /// What it is, in a few words: `boundary`, `ignore list`, `include`, `skip list`,
     /// `extra JSON`, `local file`.
     pub role: String,
     /// The layer it belongs to: Project for committed files, Local for a person's own.

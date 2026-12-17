@@ -25,6 +25,8 @@ enum Lookup {
 struct Fixture {
     _repo: tempfile::TempDir,
     project: fastgate_workspace::config::Loaded,
+    /// The one text the project's config files were written from.
+    config: String,
     passed: RefCell<Option<(String, Vec<InputStamp>)>>,
 }
 
@@ -57,7 +59,11 @@ cache-inputs = "declared"
 command = ["/bin/sh", "test.sh"]
 "#
         );
-        fs::write(root.join("fastgate.toml"), config).unwrap();
+        fastgate_workspace::config::migrate::write_test_project(
+            root.join("fastgate.toml"),
+            &config,
+        )
+        .unwrap();
         fs::write(root.join("unit.sh"), "exit 0\n").unwrap();
         fs::write(root.join("test.sh"), "exit 0\n").unwrap();
         fs::write(root.join("owned-by-t.txt"), "stable\n").unwrap();
@@ -69,6 +75,7 @@ command = ["/bin/sh", "test.sh"]
         Self {
             _repo: repo,
             project,
+            config,
             passed: RefCell::new(None),
         }
     }
@@ -254,14 +261,16 @@ fn owned_tree(except: &str, reads: &str, later: &str) -> Fixture {
     let root = &fixture.project.root;
     let config = format!(
         "{}\nreads = [{reads}]\n\n[[rule]]\npaths = [\"app/**\"]\nexcept = [{except}]\nowner = \"t\"\n{later}",
-        fs::read_to_string(&fixture.project.file).unwrap()
+        fixture.config
     );
     let config = if config.contains("[cache]") {
         config.replacen("[cache]", "[cache]\ngit-ignore = false", 1)
     } else {
         format!("{config}\n[cache]\ngit-ignore = false\n")
     };
-    fs::write(&fixture.project.file, config).unwrap();
+    fastgate_workspace::config::migrate::write_test_project(&fixture.project.file, &config)
+        .unwrap();
+    fixture.config = config;
     fs::write(root.join(".git/info/exclude"), "/app/\n/dependency/\n").unwrap();
     fs::create_dir_all(root.join("app/node_modules-copy")).unwrap();
     fs::write(root.join("app/node_modules-copy/source.txt"), "before").unwrap();

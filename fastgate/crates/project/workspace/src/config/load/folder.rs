@@ -1,9 +1,9 @@
-//! The project's own `.fastgate/` folder, which people write and Git keeps: `targets/*.toml` and
-//! `skip.toml` belong to the project, and `local/*.toml` to one person. fastgate reads nothing
-//! else in it.
+//! The project's own `.fastgate/` folder, which people write and Git keeps: `boundaries/*.toml`,
+//! `.fastignore` and `skip.toml` belong to the project, and `local/*.toml` to one person. The reads
+//! table is read by the runs that use it.
 
 use super::layers::Found;
-use super::{Layer, LayerKind};
+use super::{Layer, LayerKind, boundary_file};
 use crate::config::de::Sourced;
 use crate::config::tree::source::Source;
 use crate::config::tree::{Entry, Node, Value};
@@ -23,14 +23,20 @@ pub fn in_project_folder(path: &str) -> bool {
 /// The folder's part that each person keeps out of Git.
 pub const LOCAL_FOLDER: &str = ".fastgate/local";
 
-const TARGETS: &str = ".fastgate/targets/*.toml";
+/// The paths every boundary leaves out, one per line as in a `.gitignore`.
+pub const FASTIGNORE: &str = ".fastgate/.fastignore";
+
+const BOUNDARIES: &str = ".fastgate/boundaries/*.toml";
 const SKIPS: &str = ".fastgate/skip.toml";
 const LOCALS: &str = ".fastgate/local/*.toml";
 
 /// Which part of the folder a config file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::config) enum Part {
-    Targets,
+    /// One boundary with its targets.
+    Boundary,
+    /// The paths every boundary leaves out.
+    Ignored,
     Skips,
     Local,
 }
@@ -42,10 +48,12 @@ impl Part {
         let parent = inside.parent()?;
         if inside == Path::new(SKIPS) {
             Some(Self::Skips)
+        } else if inside == Path::new(FASTIGNORE) {
+            Some(Self::Ignored)
         } else if parent == Path::new(LOCAL_FOLDER) {
             Some(Self::Local)
         } else {
-            (parent == Path::new(".fastgate/targets")).then_some(Self::Targets)
+            boundary_file::name_of(inside).map(|_| Self::Boundary)
         }
     }
 }
@@ -60,7 +68,7 @@ pub(in crate::config) fn globs(
     if is_home(root, home, user_home) {
         return Vec::new();
     }
-    [TARGETS, SKIPS, LOCALS]
+    [BOUNDARIES, FASTIGNORE, SKIPS, LOCALS]
         .map(|glob| Sourced {
             key: PROJECT_FOLDER.into(),
             ..Sourced::default_value(glob.to_owned())
@@ -103,12 +111,12 @@ pub(super) fn only_skips(tree: &mut Node, found: &mut Found) {
     }
 }
 
-/// Makes each target that only the folder defines `opt-in`, unless one of its files sets
+/// Makes each target that only a person's local files define `opt-in`, unless one of them sets
 /// `selection`. The value has the place of the target, which is why it is so.
 pub(super) fn opt_in(root: &Path, layers: &mut [Layer]) {
     let inside = |layer: &Layer| {
         let file = layer.file.as_deref();
-        file.is_some_and(|file| Part::of(root, file).is_some())
+        file.is_some_and(|file| Part::of(root, file) == Some(Part::Local))
     };
     let defines = |layer: &Layer, name: &str| {
         !matches!(layer.kind, LayerKind::Global | LayerKind::Reserve)

@@ -103,7 +103,13 @@ impl Fixture {
         for (name, text) in FILES {
             let path = root.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
+            match name {
+                "fastgate.toml" => {
+                    fastgate_workspace::config::migrate::write_test_project(path, text)
+                }
+                _ => fs::write(path, text),
+            }
+            .unwrap();
         }
         git(&root, &["init", "-q"]);
         git(&root, &["add", "--", "."]);

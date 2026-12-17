@@ -50,7 +50,7 @@ fn a_build_folder_that_holds_a_tracked_file_keeps_the_pass_too() {
     let dir = project.sample.dir.path();
     project.sample.write("A/bin/tool.txt", "one");
     project.configure("[cache]", "include = ['A/bin/tool.txt']\n[cache]");
-    git(dir, &["add", "fastgate.toml"]);
+    git(dir, &["add", "fastgate.toml", ".fastgate"]);
     git(dir, &["add", "-f", "A/bin/tool.txt"]);
     git(dir, &["commit", "-qm", "a tool"]);
     assert!(!reused(&project, dir));

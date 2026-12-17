@@ -1,0 +1,23 @@
+paths = [
+    "package.json",
+    "bun.lock",
+    "tsconfig.base.json",
+    ".oxlintrc.json",
+    "fastgate.toml",
+    ".fastgate/**",
+]
+
+# Lint and format units at the project root check the changed files of every package.
+[target.oxlint]
+runner = "oxlint"
+rung = "lint"
+executable = "node_modules/.bin/oxlint"
+version = "1.98.0"
+follows = ["shared", "web", "server", "admin"]
+
+[target.oxfmt]
+runner = "oxfmt"
+rung = "format"
+executable = "node_modules/.bin/oxfmt"
+version = "0.83.0"
+follows = ["shared", "web", "server", "admin"]

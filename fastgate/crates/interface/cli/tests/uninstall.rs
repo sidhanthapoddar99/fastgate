@@ -105,8 +105,12 @@ fn lay_out(t: &Installed) -> Layout {
     let home = t.at("home/.fastgate");
     assert!(home.join("VERSION").is_file());
     let project = t.at("home/project");
-    std::fs::create_dir_all(project.join(".fastgate/targets")).expect("project");
-    std::fs::write(project.join("fastgate.toml"), "[project]\nid = \"p\"\n").expect("config");
+    std::fs::create_dir_all(project.join(".fastgate/boundaries")).expect("project");
+    fastgate_workspace::config::migrate::write_test_project(
+        project.join("fastgate.toml"),
+        "[project]\nid = \"p\"\n",
+    )
+    .expect("config");
     std::fs::create_dir_all(t.at("runtime/fastgate/queue")).expect("queue folder");
     let scratch = [
         t.at("scratch/fastgate/scratch"),
@@ -181,7 +185,7 @@ fn what_is_not_fastgates_stays(t: &Installed, l: &Layout) {
         l.project.join("fastgate.toml").is_file(),
         "a project's files stay"
     );
-    assert!(l.project.join(".fastgate/targets").is_dir());
+    assert!(l.project.join(".fastgate/boundaries").is_dir());
     assert!(t.at("other/fastgate").is_file(), "another copy stays");
     assert!(t.at("home").is_dir(), "the account's home stays");
 }

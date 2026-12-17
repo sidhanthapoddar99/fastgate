@@ -3,21 +3,28 @@
 //! variables and flags. Each layer is a tree with the source of every value; the layers merge
 //! into one tree, and the typed config is read from that.
 
+pub mod boundary_file;
 mod discover;
+pub mod fastignore;
 pub(in crate::config) mod folder;
 pub(in crate::config) mod include;
 mod inherit;
 mod layers;
+#[cfg(test)]
+mod layout_tests;
 mod lenient;
 mod machine;
 pub(in crate::config) mod migrate;
+pub(in crate::config) mod old_layout;
 pub(in crate::config) mod path;
+pub(in crate::config) mod pattern;
 pub mod process;
 pub(in crate::config) mod roles;
-pub mod settings_file;
 
 pub use discover::find;
-pub use folder::{LOCAL_FOLDER, PROJECT_FOLDER, in_project_folder, is_home as folder_is_home};
+pub use folder::{
+    FASTIGNORE, LOCAL_FOLDER, PROJECT_FOLDER, in_project_folder, is_home as folder_is_home,
+};
 pub use include::IncludeGlobs;
 pub(in crate::config) use layers::config_text;
 #[cfg(feature = "schema")]
@@ -320,7 +327,7 @@ pub fn load_instead(
 }
 
 /// Loads the project config with each file's text given in place of the disk's, for a change
-/// that writes more than one file, such as a boundary's settings file and the pointer to it.
+/// that writes more than one file.
 pub fn load_given(
     options: &LoadOptions,
     given: Vec<(PathBuf, String)>,
@@ -351,10 +358,17 @@ fn load_found(options: &LoadOptions, mut found: Found) -> Result<Loaded, Vec<Dia
         folder_globs,
     } = gather(options, &root, &file, user_home.as_deref(), &mut found)
         .map_err(|d| with_root(vec![*d], &root))?;
+    if !found.old.is_empty() {
+        return Err(with_root(found.old, &root));
+    }
     let mut warnings = found.warnings;
-    let (tree, project, config, setting_sources) =
-        check_and_resolve(&layers, &root, user_home.as_deref(), found.faults)
-            .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
+    let (tree, project, config, setting_sources) = check_and_resolve(
+        (&layers, !folder_globs.is_empty()),
+        &root,
+        user_home.as_deref(),
+        found.faults,
+    )
+    .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
     warnings.extend(with_root(
         crate::config::build::skips::over(&config.runs),
         &root,
@@ -501,11 +515,7 @@ fn gather(
         user_home,
         found,
     ));
-    // The boundaries' settings files belong to the project's folder, which fastgate's own home
-    // never is.
-    if !globs.is_empty() {
-        settings_file::apply(root, &mut layers, found);
-    }
+    found.old = old_layout::refusals(root, &layers, !globs.is_empty());
     let includes = layers
         .iter()
         .filter(|layer| layer.kind == LayerKind::Include)
@@ -520,7 +530,8 @@ fn gather(
         );
     }
     layers.extend([Some(env), flags].into_iter().flatten());
-    layers.retain(|l| !l.tree.is_empty_table());
+    // The project file stands for all its parts, so it stays even when every setting is in them.
+    layers.retain(|l| l.kind == LayerKind::Project || !l.tree.is_empty_table());
     Ok(Gathered {
         layers,
         machine_folder: folder,
@@ -572,7 +583,7 @@ type Resolved = (
 /// another; a fault the whole shows about a key that already has a fault is left out, because
 /// it follows from that fault. Every fault comes back once.
 fn check_and_resolve(
-    layers: &[Layer],
+    (layers, in_folder): (&[Layer], bool),
     root: &Path,
     user_home: Option<&Path>,
     mut faults: Vec<Diagnostic>,
@@ -593,8 +604,12 @@ fn check_and_resolve(
     if project.boundary.is_empty() && faults.is_empty() {
         let error = Diagnostic::error(
             &fastgate_diag::codes::config::BOUNDARY_BAD,
-            "define at least one `[boundary.<name>]` with `paths` in fastgate.toml",
+            "the project has no boundary; write each one's `paths` in `.fastgate/boundaries/<name>.toml`",
         );
+        let error = match in_folder {
+            true => error,
+            false => error.note(old_layout::home_note()),
+        };
         let root = layers.iter().find(|layer| layer.kind == LayerKind::Project);
         faults.push(match root {
             Some(layer) => layer.tree.source.place(error, "boundary"),

@@ -1,0 +1,30 @@
+# Both applications read the schema. Each boundary can include the same paths.
+
+paths = [
+    "apps/web/**",
+    "schema/**",
+    ".mise.toml",
+    "fastgate.toml",
+    ".fastgate/**",
+]
+
+[target.web]
+runner = "bun"
+cwd = "apps/web"
+
+# `root` is the unit's working folder, and `executable` is relative to it.
+[target.web-oxlint]
+runner = "oxlint"
+rung = "lint"
+root = "apps/web"
+executable = "node_modules/.bin/oxlint"
+version = "1.98.0"
+follows = ["web"]
+
+[target.web-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "apps/web"
+executable = "node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["web"]

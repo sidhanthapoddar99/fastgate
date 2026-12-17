@@ -204,7 +204,7 @@ fn an_independently_charged_child_keeps_its_parent_bounded_cap() {
     assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
     seed_peak(&sample);
     let path = sample.dir.path().join("fastgate.toml");
-    let config = fs::read_to_string(&path)
+    let config = crate::common::project_text(&path)
         .unwrap()
         .replace("1024MiB", "640MiB");
     let bin = env!("CARGO_BIN_EXE_fastgate");

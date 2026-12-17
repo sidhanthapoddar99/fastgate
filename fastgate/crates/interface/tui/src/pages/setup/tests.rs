@@ -406,13 +406,13 @@ fn a_value_from_another_file_of_the_project_is_named_by_it() {
         value: "6".into(),
         from: From::Other,
         file: format!(
-            "{}/.fastgate/targets/web.toml:2",
+            "{}/.fastgate/boundaries/web.toml:2",
             catalogue.root.clone().unwrap_or_default()
         ),
     }];
     let screen = on_with(catalogue, story(), IN_FORCE, "", (200, 50)).screen(200, 50);
     assert!(
-        line(&screen, "threads ").contains(".fastgate/targets/web.toml"),
+        line(&screen, "threads ").contains(".fastgate/boundaries/web.to"),
         "{screen}"
     );
 }

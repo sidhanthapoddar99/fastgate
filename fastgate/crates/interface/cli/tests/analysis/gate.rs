@@ -85,7 +85,7 @@ fn configure(sample: Sample) -> Sample {
         ("app/tsconfig.json", "{}\n"),
         ("verdict.txt", "pass\n"),
     ] {
-        fs::write(root.join(path), value).unwrap();
+        crate::common::write(root, path, value);
     }
     commit(root, "configure gate ladder");
     sample
@@ -168,7 +168,7 @@ fn a_test_failure_blocks_check_but_overlapping_boundaries_pass() {
     assert_eq!(statuses(&doc), ["passed", "passed", "failed", "not-run"]);
     fs::write(root.join("verdict.txt"), "pass\n").unwrap();
     let path = root.join("fastgate.toml");
-    let config = fs::read_to_string(&path).unwrap();
+    let config = crate::common::project_text(&path).unwrap();
     crate::common::write_project(path, format!("{config}\n[boundary.lane-overlap]\npaths = ['app/a.ts']\n[target.overlap]\nrunner = 'command'\ncommand = ['true']\nboundary = 'lane-overlap'\n")).unwrap();
     let doc = gate(&sample, &["--all"], 0);
     assert_eq!(statuses(&doc), ["passed"; 4]);

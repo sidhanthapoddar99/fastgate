@@ -172,7 +172,11 @@ fn text(report: &Report<'_>) -> String {
                 line.file.display()
             ));
         }
-        text.push_str(&format!("\n[{}]\n{}\n", line.section, line.line));
+        let header = match &line.section {
+            Some(section) => format!("[{section}]"),
+            None => "# at the top of the file, above its first [table]".to_owned(),
+        };
+        text.push_str(&format!("\n{header}\n{}\n", line.line));
     }
     text.push_str(&format!(
         "\na file another program opened while `{target}` ran shows up here too, because the \

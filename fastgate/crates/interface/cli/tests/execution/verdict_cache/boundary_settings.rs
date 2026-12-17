@@ -1,10 +1,11 @@
-//! Boundary settings in complete runs: whether docs count, and a boundary's settings file, which
-//! keys a pass like `fastgate.toml` and must be committed before a scoped pass is stored.
+//! Boundary settings in complete runs: whether docs count, and a boundary's own file and the ignore
+//! list, which key a pass like `fastgate.toml` and must be committed before a scoped pass is stored.
 
 use crate::common::{Sample, commit, document};
 use serde_json::Value;
 
-const SETTINGS: &str = ".fastgate/boundaries/front/settings";
+const FRONT: &str = ".fastgate/boundaries/front.toml";
+const IGNORED: &str = ".fastgate/.fastignore";
 
 /// One target that reads `web/input`, in a boundary whose extra lines are `front`.
 fn project(front: &str) -> Sample {
@@ -53,48 +54,56 @@ fn a_doc_edit_keeps_the_pass_only_where_docs_are_excluded() {
 #[test]
 fn the_global_block_decides_for_a_boundary_that_sets_nothing() {
     let sample = project("");
-    let config = sample.dir.path().join("fastgate.toml");
-    let text = std::fs::read_to_string(&config).unwrap();
-    sample.write(
-        "fastgate.toml",
-        &format!("[boundaries]\ndocs = \"include\"\n{text}"),
-    );
+    sample.write("fastgate.toml", "[boundaries]\ndocs = \"include\"\n");
     commit(sample.dir.path(), "docs counted everywhere");
     run(&sample, "fresh");
     sample.write("web/README.md", "second");
     run(&sample, "fresh");
 }
 
-/// An uncommitted settings file never authorizes a scoped pass, and once committed its lines
-/// decide what counts, as the same lines in `fastgate.toml` would.
-#[test]
-fn a_settings_file_must_be_committed_before_its_lines_decide_a_pass() {
-    let sample = project("ignore = \"fastgate.file\"");
-    sample.write(SETTINGS, "[ignore]\nweb/gen/\n");
-    commit(sample.dir.path(), "settings file");
-    run(&sample, "fresh");
+/// `file` holding `first` counts no generated file, and holding `second` counts one. Uncommitted,
+/// it never authorizes a scoped pass; once committed, its lines decide what counts.
+fn decides_once_committed(sample: &Sample, file: &str, [first, second]: [&str; 2]) {
+    sample.write(file, first);
+    commit(sample.dir.path(), "leave the generated files out");
+    run(sample, "fresh");
     sample.write("web/gen/out.txt", "second");
-    run(&sample, "reused");
+    run(sample, "reused");
 
-    sample.write(SETTINGS, "[ignore]\nweb/gen/\n!web/gen/out.txt\n");
-    crate::common::git(sample.dir.path(), &["add", "--", SETTINGS]);
+    sample.write(file, second);
+    crate::common::git(sample.dir.path(), &["add", "--", file]);
     for _ in 0..2 {
-        let doc = run(&sample, "fresh");
+        let doc = run(sample, "fresh");
         let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
-        assert!(why.contains("commit") && why.contains(SETTINGS), "{doc}");
+        assert!(why.contains("commit") && why.contains(file), "{doc}");
     }
     commit(sample.dir.path(), "count the generated file");
-    run(&sample, "fresh");
-    run(&sample, "reused");
+    run(sample, "fresh");
+    run(sample, "reused");
     sample.write("web/gen/out.txt", "third");
-    run(&sample, "fresh");
+    run(sample, "fresh");
 }
 
 #[test]
-fn a_stray_settings_file_stops_the_run_with_its_code() {
+fn a_boundarys_file_must_be_committed_before_its_lines_decide_a_pass() {
     let sample = project("");
-    sample.write(".fastgate/boundaries/back/settings", "[paths]\napi/\n");
-    commit(sample.dir.path(), "stray");
+    let held = std::fs::read_to_string(sample.dir.path().join(FRONT)).unwrap();
+    let with = |ignore: &str| format!("ignore = [{ignore}]\n{held}");
+    let texts = [
+        with("'web/gen/**'"),
+        with("'web/gen/**', '!web/gen/out.txt'"),
+    ];
+    decides_once_committed(&sample, FRONT, [&texts[0], &texts[1]]);
+}
+
+#[test]
+fn the_ignore_list_must_be_committed_before_its_lines_decide_a_pass() {
+    let texts = ["web/gen/\n", "web/gen/\n!/web/gen/out.txt\n"];
+    decides_once_committed(&project(""), IGNORED, texts);
+}
+
+/// A run that stops on the config, with the one code it names.
+fn stops(sample: &Sample, code: &str) -> String {
     let out = sample
         .kept_command()
         .args(["run", "--json", "--cache", "ui"])
@@ -102,11 +111,24 @@ fn a_stray_settings_file_stops_the_run_with_its_code() {
         .unwrap();
     let (doc, exit) = document(&out);
     assert_eq!(exit, 2, "{doc}");
-    let codes: Vec<_> = doc["diagnostics"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|d| d["code"].as_str().unwrap_or_default().to_owned())
-        .collect();
-    assert!(codes.iter().any(|code| code == "FG2053"), "{doc}");
+    let found = doc["diagnostics"].as_array().unwrap();
+    let found = found.iter().find(|d| d["code"] == code);
+    let found = found.unwrap_or_else(|| panic!("no {code}: {doc}"));
+    found.to_string()
+}
+
+#[test]
+fn a_stray_file_among_the_boundaries_stops_the_run_with_its_code() {
+    let sample = project("");
+    sample.write(".fastgate/boundaries/back.txt", "paths = ['api/**']\n");
+    commit(sample.dir.path(), "stray");
+    assert!(stops(&sample, "FG2053").contains("back.txt"));
+}
+
+#[test]
+fn a_project_of_the_older_layout_is_told_how_to_convert_it() {
+    let sample = project("");
+    sample.write(".fastgate/boundaries/back/settings", "[paths]\napi/\n");
+    commit(sample.dir.path(), "an older layout");
+    assert!(stops(&sample, "FG2057").contains("fastgate config migrate"));
 }

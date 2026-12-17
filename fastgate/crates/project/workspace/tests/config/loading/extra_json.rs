@@ -120,7 +120,7 @@ fn a_name_keeps_the_file_that_wrote_it() {
     );
     let l = s.load(&[], &[]).expect("loads");
     let t = &l.config.model.targets["t"];
-    assert_eq!(t.source.file, Path::new("fastgate.toml"));
+    assert_eq!(t.source.file, Path::new(LANE));
     for name in [&t.reaches[0], &t.covered_by[0]] {
         assert_eq!(
             name.source.file,

@@ -39,7 +39,7 @@ fn rust_discovery_and_cases_get_a_separate_memory_limit_from_cargo_jobs() {
         r#"std::fs::write(".git/case-threads", std::env::var("RUST_TEST_THREADS").unwrap()).unwrap();"#,
     );
     let root = sample.dir.path();
-    let mut config = fs::read_to_string(root.join("fastgate.toml")).unwrap();
+    let mut config = crate::common::project_text(root.join("fastgate.toml")).unwrap();
     config.push_str("\n[target.a-wide.env]\nCARGO_BUILD_JOBS = '64'\n");
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     fs::write(

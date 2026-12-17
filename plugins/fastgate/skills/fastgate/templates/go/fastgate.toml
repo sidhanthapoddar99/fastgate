@@ -8,41 +8,8 @@
 #   testdata/          files that api's store tests read
 #   README.md          read by no test
 # `.fastgate/reads.toml` says what api's tests read outside their package. The tests behind the
-# integration build tag are in `.fastgate/targets/integration.toml`, so they are opt-in.
+# integration build tag are the opt-in target `api-integration`, so a plain run leaves them out.
 # fastgate has no Go lint unit. Run `go vet` or golangci-lint from the project's own gate script.
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
-
-[boundary.workspace]
-paths = ["go.work", "go.work.sum", ".mise.toml", "fastgate.toml", ".fastgate/**"]
-
-[boundary.library]
-paths = ["shared/**"]
-uses = ["workspace"]
-
-# Only the API's store tests read the top-level fixtures.
-[boundary.http]
-paths = ["api/**", "testdata/**"]
-uses = ["library"]
-
-[boundary.jobs]
-paths = ["worker/**"]
-uses = ["library"]
-
-[target.api]
-boundary = "http"
-runner = "go"
-cwd = "api"
-
-[target.worker]
-boundary = "jobs"
-runner = "go"
-cwd = "worker"
-
-# A change in shared reaches the modules that import it.
-[target.shared]
-boundary = "library"
-runner = "go"
-cwd = "shared"
-reaches = ["api", "worker"]

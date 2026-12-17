@@ -127,7 +127,8 @@ fn a_file_that_fails_only_beside_the_check_is_kept_with_no_other() {
         ("test_b.py", NEEDS),
         ("test_c.py", "def test_c(): pass\n"),
     ]);
-    let keys = std::fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("config");
+    let keys =
+        crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("config");
     suite.write(
         "fastgate.toml",
         &crate::common::bounded(keys.replace("budget = '5s'", "budget = '20s'")),
