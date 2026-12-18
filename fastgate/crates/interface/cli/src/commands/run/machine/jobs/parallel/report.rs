@@ -602,6 +602,7 @@ mod tests {
             spans: BTreeMap::new(),
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
+            build_pools: BTreeMap::new(),
             pools: Default::default(),
             folders: super::super::super::folders::Folders::new(
                 Folder::claim(&root.path().join("run")).unwrap(),
