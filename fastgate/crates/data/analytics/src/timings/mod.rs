@@ -5,6 +5,9 @@
 //! [`KEEP_RUNS`] runs. Readers ask for one target's history with [`target_stats`] and for its cases
 //! with [`case_stats`]; a store that holds no timings yet gives an empty history, never an error.
 
+/// The order is part of the stored format. Unknown statuses are written out in full.
+pub const PACKED_CASE_STATUSES: [&str; 4] = ["passed", "failed", "not_run", "unjudged"];
+
 mod cases;
 mod count;
 pub mod insights;

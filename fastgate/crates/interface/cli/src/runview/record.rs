@@ -355,23 +355,13 @@ fn attempts(target: &str, c: &fastgate_run::verdict::Judged) -> Vec<CaseRow> {
         .earlier
         .iter()
         .enumerate()
-        .map(|(i, d)| row(i + 1, "failed", *d))
+        .map(|(i, d)| row(i + 1, fastgate_run::CaseStatus::Failed.name(), *d))
         .collect();
-    let mut final_row = row(rows.len() + 1, status_name(c.status), c.result.duration);
+    let mut final_row = row(rows.len() + 1, c.status.name(), c.result.duration);
     final_row.cpu = c.result.cpu;
     final_row.peak_bytes = c.result.peak_bytes;
     rows.push(final_row);
     rows
-}
-
-fn status_name(s: fastgate_run::CaseStatus) -> &'static str {
-    use fastgate_run::CaseStatus as S;
-    match s {
-        S::Passed => "passed",
-        S::Failed => "failed",
-        S::NotRun => "not_run",
-        S::Unjudged => "unjudged",
-    }
 }
 
 fn path_text(p: &Path) -> String {
@@ -436,6 +426,14 @@ mod tests {
             .into_iter()
             .map(|run| (run.id, run.started_ms))
             .collect()
+    }
+
+    #[test]
+    fn the_stored_case_codes_match_the_verdict_words_in_order() {
+        assert_eq!(
+            CaseStatus::ALL.map(CaseStatus::name),
+            fastgate_analytics::timings::PACKED_CASE_STATUSES
+        );
     }
 
     #[test]
