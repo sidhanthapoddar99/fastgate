@@ -118,6 +118,12 @@ pub struct Scan {
 }
 
 impl Scan {
+    pub(crate) fn registered(&self, id: &fastgate_schedule::model::Registration) -> Option<&Live> {
+        self.leases
+            .iter()
+            .find(|live| live.lease.ticket.registration() == *id)
+    }
+
     /// A returned child still owns a gated launcher, but its parent's active lease pays
     /// for that tree. If the parent disappears the orphan remains charged to the machine.
     pub(crate) fn is_returned(&self, live: &Live) -> bool {

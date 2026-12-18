@@ -180,12 +180,7 @@ impl Queue {
             return Ok(());
         };
         let lease = verify(&self.store, &parent.registration, &parent.dir)?;
-        let why = if request.ask.threads_min > lease.grant.threads {
-            format!(
-                "it needs {} threads but the enclosing grant holds {}",
-                request.ask.threads_min, lease.grant.threads
-            )
-        } else if request.ask.memory > lease.grant.memory {
+        let why = if request.ask.memory > lease.grant.memory {
             format!(
                 "it needs {} but the enclosing grant holds {}",
                 fastgate_base::format::bytes(request.ask.memory),
