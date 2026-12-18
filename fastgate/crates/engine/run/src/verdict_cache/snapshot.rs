@@ -20,7 +20,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -56,8 +56,11 @@ pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
-    pub(super) inputs: RunInputs,
-    pub(super) facts: Vec<(String, String)>,
+    // Once a snapshot is built its inputs and facts must stay fixed for its cached digests.
+    inputs: RunInputs,
+    facts: Facts,
+    digest: OnceLock<String>,
+    toolchain: OnceLock<String>,
     /// What the target's run may write, which counts for nothing. A walk below the checkout asks
     /// [`Outputs::prune`] of each folder before it enters it, with no file read, and
     /// [`fastgate_cache::outputs::tagged`] of a folder whose listing shows a cache tag. Shared
@@ -66,6 +69,38 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn new(
+        warning: Option<String>,
+        files: Arc<Files>,
+        inputs: RunInputs,
+        facts: Facts,
+        outputs: Outputs,
+    ) -> Self {
+        Self {
+            warning,
+            files,
+            inputs,
+            facts,
+            outputs: Arc::new(outputs),
+            digest: OnceLock::new(),
+            toolchain: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn inputs(&self) -> &RunInputs {
+        &self.inputs
+    }
+
+    pub(super) fn facts(&self) -> &[(String, String)] {
+        &self.facts
+    }
+
+    #[cfg(test)]
+    pub(super) fn include(&mut self, stamp: fastgate_cache::input::InputStamp) {
+        self.digest.take();
+        self.inputs.include([stamp]);
+    }
+
     /// Only a fresh execution may produce new ignored outputs. A hit must confirm all inputs.
     pub(super) fn verify_unchanged(
         &self,
@@ -93,19 +128,28 @@ impl Snapshot {
     /// Two SHA-256 hex digests joined by `:`, covering (1) every stamp with its filesystem
     /// observation and the non-compiler facts, and (2) the compiler and Cargo version facts, so a
     /// change to only the compiler is never reported as a file change.
-    pub(super) fn digest(&self) -> String {
-        format!("{}:{}", self.inputs_digest(), self.toolchain_digest())
+    pub(super) fn digest(&self) -> &str {
+        self.digest.get_or_init(|| {
+            let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-inputs-v2\0");
+            self.inputs.feed_verdict_state(&mut hash);
+            let inputs = self.with_facts(hash, false);
+            format!("{inputs}:{}", self.toolchain_digest())
+        })
     }
 
-    pub(super) fn inputs_digest(&self) -> String {
-        let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-inputs-v2\0");
-        self.inputs.feed_verdict_state(&mut hash);
-        self.with_facts(hash, false)
+    pub(super) fn inputs_digest(&self) -> &str {
+        self.digest()
+            .split_once(':')
+            .expect("the two joined digests")
+            .0
     }
 
-    pub(super) fn toolchain_digest(&self) -> String {
-        let hash = Sha256::new_with_prefix(b"fastgate-snapshot-toolchain-v1\0");
-        self.with_facts(hash, true)
+    // The after-snapshot only needs this part, so checking it never hashes the files.
+    pub(super) fn toolchain_digest(&self) -> &str {
+        self.toolchain.get_or_init(|| {
+            let hash = Sha256::new_with_prefix(b"fastgate-snapshot-toolchain-v1\0");
+            self.with_facts(hash, true)
+        })
     }
 
     /// The digest of `hash` with the compiler and Cargo facts, or with every other one, added.
@@ -308,13 +352,7 @@ impl Reader<'_> {
         if check.is_none() {
             inputs.scope_to_boundary(&request, target, &outputs)?;
         }
-        Ok(Snapshot {
-            warning,
-            files: moment,
-            inputs,
-            facts,
-            outputs: Arc::new(outputs),
-        })
+        Ok(Snapshot::new(warning, moment, inputs, facts, outputs))
     }
 
     /// What the words of the target's commands add to its inputs: the packages of each Python they

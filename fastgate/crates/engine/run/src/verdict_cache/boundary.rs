@@ -142,7 +142,7 @@ impl Run<'_> {
             return self.plan_audit(pending);
         }
         let before = &pending.before;
-        let Some(whole) = before.inputs.whole() else {
+        let Some(whole) = before.inputs().whole() else {
             return;
         };
         let prefix = &self.place.repo.prefix;
@@ -174,13 +174,13 @@ impl Run<'_> {
         target: &TargetReport,
         pending: &'p Pending,
     ) -> Result<Claims<'p>, String> {
-        let stamps = pending.before.inputs.stamps().iter();
+        let stamps = pending.before.inputs().stamps().iter();
         Ok(Claims {
             compiled: compiled(&self.loaded.root, target)?,
             stamped: stamps
                 .map(|stamp| stamp.path_from(&self.loaded.root))
                 .collect(),
-            whole: pending.before.inputs.whole(),
+            whole: pending.before.inputs().whole(),
             top: pending.before.files.root(),
             learned: &pending.learned,
         })
@@ -209,7 +209,7 @@ impl Run<'_> {
         if observed.stable.is_empty() && observed.changed.is_empty() {
             return None;
         }
-        let whole = pending.before.inputs.whole()?;
+        let whole = pending.before.inputs().whole()?;
         let claims = match self.claims(target, pending) {
             Ok(claims) => claims,
             Err(why) => return Some(format!("{why}, so no pass is stored")),

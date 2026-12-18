@@ -80,7 +80,7 @@ impl<'a> Run<'a> {
     /// hold.
     pub(super) fn read_beside(&self, name: &str, before: &Snapshot) -> Option<String> {
         let (check, clean) = (self.checked.get(name)?, self.clean.get(name)?);
-        let whole = before.inputs.whole()?;
+        let whole = before.inputs().whole()?;
         let root = before.files.root();
         let home = check.inputs.python.as_ref();
         let left_out = |path: &Path| {
