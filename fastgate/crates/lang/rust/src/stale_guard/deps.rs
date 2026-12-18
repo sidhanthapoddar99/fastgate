@@ -5,7 +5,7 @@
 //! without emptying the dependent's hash file, because Cargo sees the dependency's newer output
 //! on the next call and rebuilds the dependent itself. So does a unit that another build made since
 //! the call began. Only a unit whose own inputs did not match has its fingerprint hash file emptied.
-//! At most three Cargo calls run before failing with the remaining units named.
+//! After [`MAX_CALLS`] the guard fails with the remaining units named.
 
 pub(super) mod cargo_lock;
 
@@ -17,6 +17,7 @@ use cargo_lock::{empty_hash_file, remove_fingerprint};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const MAX_FINGERPRINT_JSON_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_CALLS: usize = 4;
@@ -25,8 +26,7 @@ pub(crate) const MAX_CALLS: usize = 4;
 pub(crate) enum NextAction {
     /// Every fresh unit and its dependencies were verified cleanly; record what was compiled.
     Done,
-    /// Caller must acquire the build folder's exclusive retry lock, then call
-    /// [`Session::prepare_retry`] with `reset_units` before running Cargo again.
+    /// [`Session::next_call`] must prepare the stale units under the retry lock.
     Retry { reset_units: bool },
 }
 
@@ -230,15 +230,40 @@ impl Session {
         })
     }
 
+    /// Returns true when another Cargo call is needed and its inputs are ready.
+    /// The first call releases Cargo's lock before we take the retry lock. Keep that lock
+    /// across all retries so concurrent builds cannot keep emptying each other's units.
+    /// The lock order is `retry.lock`, then `folder.lock`, then `.cargo-lock`.
+    pub(crate) fn next_call<L, E>(
+        &mut self,
+        call: usize,
+        held: &mut Option<L>,
+        take: impl FnOnce(&Self) -> Result<Option<L>, E>,
+        deadline: impl FnOnce() -> Instant,
+        fail: impl Fn(String) -> E,
+        note: impl FnOnce(&str),
+    ) -> Result<bool, E> {
+        let NextAction::Retry { reset_units } = self.end_call(call).map_err(&fail)? else {
+            return Ok(false);
+        };
+        if held.is_none() {
+            *held = take(self)?;
+        }
+        if let Some(message) = self.prepare_retry(reset_units, deadline()).map_err(fail)? {
+            note(&message);
+        }
+        Ok(true)
+    }
+
     /// Runs under the build folder's exclusive retry lock before launching the retry Cargo call.
     /// For calls 2–3, empties ONLY units whose own inputs failed verification; for the final
     /// fallback call (call 4), acquires Cargo's own exclusive build lock(s), removes the named
     /// units' fingerprint folders and `.rec` files, and releases Cargo's lock before returning.
     /// If Cargo's lock cannot be had before `deadline`, skips the removal and returns a note.
-    pub(crate) fn prepare_retry(
+    pub(super) fn prepare_retry(
         &mut self,
         reset_units: bool,
-        deadline: std::time::Instant,
+        deadline: Instant,
     ) -> Result<Option<String>, String> {
         let prepared = self.empty_units(reset_units, deadline);
         prepared.inspect_err(|_| self.record())
@@ -247,7 +272,7 @@ impl Session {
     fn empty_units(
         &mut self,
         reset_units: bool,
-        deadline: std::time::Instant,
+        deadline: Instant,
     ) -> Result<Option<String>, String> {
         let mut emptied = BTreeSet::new();
         let mut to_reset = std::mem::take(&mut self.pending_reset_units);
@@ -289,7 +314,7 @@ impl Session {
         &mut self,
         mut units: Vec<UnitLocation>,
         emptied: &mut BTreeSet<PathBuf>,
-        deadline: std::time::Instant,
+        deadline: Instant,
     ) -> Result<Option<String>, String> {
         let mut folders = Vec::new();
         for loc in &mut units {

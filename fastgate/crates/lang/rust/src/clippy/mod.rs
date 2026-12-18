@@ -130,7 +130,7 @@ fn guarded_clippy(
     fastgate_exec::process::capture::Output,
     Option<StaleBuildGuard>,
 )> {
-    use crate::stale_guard::{MAX_CALLS, NextAction, Session};
+    use crate::stale_guard::{MAX_CALLS, Session};
 
     let compiler = clippy_compiler(unit, ctx, launch);
     let mut guard = Session::begin_for_clippy(workspace, Path::new(target_dir));
@@ -141,20 +141,22 @@ fn guarded_clippy(
     let mut retry_lock = None;
     for call_num in 1..=MAX_CALLS {
         guard.observe_output(out.stdout.as_bytes());
-        match guard.end_call(call_num).map_err(failed)? {
-            NextAction::Done => break,
-            NextAction::Retry { reset_units } => {
-                if retry_lock.is_none() {
-                    let lock = guard.take_retry_lock(Instant::now() + ctx.limit);
-                    retry_lock = Some(lock.map_err(failed)?);
-                }
-                let lock_deadline = Instant::now() + Duration::from_secs(30);
-                guard
-                    .prepare_retry(reset_units, lock_deadline)
-                    .map_err(failed)?;
-                out = call()?;
-            }
+        if !guard.next_call(
+            call_num,
+            &mut retry_lock,
+            |session| {
+                session
+                    .take_retry_lock(Instant::now() + ctx.limit)
+                    .map(Some)
+                    .map_err(failed)
+            },
+            || Instant::now() + Duration::from_secs(30),
+            failed,
+            |_| {},
+        )? {
+            break;
         }
+        out = call()?;
     }
     guard.record();
     drop(retry_lock);

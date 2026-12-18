@@ -5,7 +5,7 @@
 //! package root, and `rustc -vV`) match disk now, and every dependency in its fingerprint JSON
 //! was also fresh in the same call. Any unit whose own inputs mismatch has its fingerprint hash
 //! file emptied; any fresh dependent of a compiled unit simply runs Cargo again without emptying
-//! (up to three calls total).
+//! (up to [`MAX_CALLS`] calls total).
 
 mod deps;
 mod discover;
