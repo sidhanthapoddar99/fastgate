@@ -348,3 +348,43 @@ fn opening_an_ordinary_checkout_uses_one_git_query() {
         },
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn git_probes_local_names_only_when_it_inherits_git_variables() {
+    if std::env::var_os(CHILD).is_some() {
+        fastgate_workspace::git::command(Path::new(".")).expect("git command");
+        return;
+    }
+    let bin = tempfile::tempdir().unwrap();
+    recording_git(bin.path());
+    let log = bin.path().join("calls.log");
+    let mut path = bin.path().as_os_str().to_owned();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    for inherited in [false, true] {
+        fs::write(&log, "").unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .env_clear()
+            .env("HOME", bin.path())
+            .env("PATH", &path)
+            .env(CHILD, "1")
+            .env("FG_GIT_LOG", &log);
+        if inherited {
+            child.env("GIT_TRACE", "0");
+        }
+        let name = "git::worktree::git_probes_local_names_only_when_it_inherits_git_variables";
+        let out = child.args([name, "--exact"]).output().unwrap();
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+            "{out:?}"
+        );
+        let expected = if inherited {
+            "rev-parse --local-env-vars\n"
+        } else {
+            ""
+        };
+        assert_eq!(fs::read_to_string(&log).unwrap(), expected);
+    }
+}

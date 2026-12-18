@@ -31,6 +31,15 @@ pub(super) struct Ran {
 fn local_vars() -> fastgate_diag::Result<&'static [String]> {
     static VARS: OnceLock<Result<Vec<String>, String>> = OnceLock::new();
     let vars = VARS.get_or_init(|| {
+        // Nothing repository-local can be inherited without a Git variable. Check the
+        // original name bytes so a non-Unicode hook variable still triggers the probe.
+        if !std::env::vars_os().any(|(key, _)| {
+            key.as_encoded_bytes()
+                .get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"GIT_"))
+        }) {
+            return Ok(Vec::new());
+        }
         let out = launch::output(
             Command::new(fastgate_base::executable::program("git"))
                 .args(["rev-parse", "--local-env-vars"])
@@ -201,6 +210,23 @@ mod tests {
 
     #[test]
     fn every_repository_local_variable_is_removed() {
+        // The process-wide probe only runs when there is something to remove.
+        if std::env::var_os("FG_GIT_HOOK_TEST").is_none() {
+            let out = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "git::run::tests::every_repository_local_variable_is_removed",
+                    "--exact",
+                ])
+                .env("FG_GIT_HOOK_TEST", "1")
+                .env("GIT_DIR", "other")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+                "{out:?}"
+            );
+            return;
+        }
         let c = command(Path::new(".")).expect("git lists its variables");
         let removed: Vec<String> = c
             .get_envs()
