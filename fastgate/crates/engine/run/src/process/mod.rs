@@ -679,6 +679,11 @@ mod pins;
 /// Windows reads a variable's name without regard to case, so there the launcher finds a
 /// configured name in any spelling, with fastgate's own environment shut out too; elsewhere only
 /// the exact name counts.
+/// Whether the run's lease supplies a fresh temporary folder even for identical runs.
+pub(crate) fn metered_tmpdir() -> bool {
+    std::env::var_os(fastgate_base::env::TEMP_CONTROL_ENV).is_some()
+}
+
 #[cfg(test)]
 #[test]
 fn a_configured_name_is_found_as_the_platform_compares_names() {
@@ -735,9 +740,4 @@ mod log_tests {
         assert_eq!(faults.len(), 1, "{faults:?}");
         assert_eq!(faults[0].exit_code(), 3);
     }
-}
-
-/// Whether the run's lease supplies a fresh temporary folder even for identical runs.
-pub(crate) fn metered_tmpdir() -> bool {
-    std::env::var_os(fastgate_base::env::TEMP_CONTROL_ENV).is_some()
 }

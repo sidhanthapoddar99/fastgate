@@ -4,7 +4,7 @@
 
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 const KEY: &str = "GOTMPDIR";
@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn a_folder_a_person_set_wins() {
-        let shared = || Ok(PathBuf::from("/unused"));
+        let shared = || Ok(std::path::PathBuf::from("/unused"));
         let own = BTreeMap::from([(KEY.to_owned(), "/mine".to_owned())]);
         let mut env = own.clone();
         apply(&own, &mut env, &shared).expect("theirs");
