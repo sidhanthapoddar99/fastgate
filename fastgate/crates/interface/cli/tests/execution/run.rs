@@ -1065,3 +1065,64 @@ timeout = "30s"
     assert_eq!(ledger.state(&run).unwrap(), None);
     assert!(!ledger.root().join(format!("job-{run}.json")).exists());
 }
+
+#[test]
+fn in_run_queue_separates_waiting_for_threads_from_idle_cpu() {
+    let s = crate::queue::sample();
+    let config = ["first", "second"]
+        .map(|name| {
+            format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\nthreads = 16\n")
+        })
+        .concat();
+    common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+    let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
+    assert_eq!(code(&out), 0, "{doc}");
+    common::conforms(&s, &["run"], &doc);
+    let targets = doc["targets"].as_array().unwrap();
+    assert_eq!(targets.len(), 2);
+    let mut starts = Vec::new();
+    for target in targets {
+        assert_eq!(target["idle_ms"], target["waiting_ms"], "{target}");
+        let delay = target["in_run_queue_ms"].as_u64().expect("start delay");
+        starts.push((delay, &target["in_run_queue_reason"]));
+    }
+    starts.sort_by_key(|(delay, _)| *delay);
+    assert_eq!(starts[0].1, "setup", "{doc}");
+    assert_eq!(starts[1].1, "threads", "{doc}");
+    let log = std::fs::read_to_string(doc["log"]["path"].as_str().unwrap()).unwrap();
+    assert!(
+        log.contains("in-run queue") && log.contains("threads"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_narrow_tail_returns_unused_threads_before_the_last_suite_starts() {
+    let s = crate::queue::sample();
+    std::fs::create_dir_all(s.runtime().join("fastgate")).unwrap();
+    let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
+    let config = format!(
+        r#"
+[share]
+cpu = "8"
+
+[target.first]
+runner = "command"
+command = ["true"]
+threads = 8
+
+[target.tail]
+runner = "command"
+command = ["sh", "-c", 'cat "$1/$FASTGATE_LEASE.run" > charge', "sh", {}]
+threads = 2
+"#,
+        toml_string(store.root().join("leases").to_str().unwrap())
+    );
+    common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+    let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let record: Value =
+        serde_json::from_slice(&std::fs::read(s.dir.path().join("charge")).unwrap()).unwrap();
+    assert_eq!(record["remaining_threads"], 2, "{record}");
+    assert_eq!(doc["cases"]["passed"], 2);
+}

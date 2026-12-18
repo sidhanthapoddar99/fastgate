@@ -245,6 +245,30 @@ mod tests {
         q
     }
 
+    #[test]
+    fn a_short_run_can_use_returned_threads_but_not_the_memory() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut queue = queue(dir.path(), 0);
+        queue.application = super::super::Application::Run;
+        let admit = |run, threads, memory| {
+            queue.admit(
+                Request::fixture(run, threads, memory),
+                Wait::No,
+                &mut |_| {},
+            )
+        };
+        let long = admit("long", 8, 32 * GIB).expect("full width");
+        assert!(admit("early", 1, GIB).is_err());
+        long.narrow(2).expect("return 6 threads");
+        long.narrow(4).expect("cannot widen the charge");
+        assert!(admit("too-wide", 7, GIB).is_err());
+        assert!(admit("too-big", 1, 40 * GIB).is_err());
+        let short = admit("short", 6, GIB).expect("use the returned width");
+        assert_eq!(short.threads(), 6);
+        assert_eq!(long.threads(), 8, "the original grant stays intact");
+        assert!(admit("extra", 1, GIB).is_err());
+    }
+
     fn request(run: &str, threads: u32, dir: &Path) -> Request {
         crate::ticket::fixture(RunId::new(run).expect("id"), dir, "p", "t", threads, GIB)
     }

@@ -1,4 +1,4 @@
-//! Which ready targets start first when the run has more of them than threads. The one that takes
+//! Which ready targets start first when their minimum widths exceed the grant. The one that takes
 //! longest goes first, because a long test that starts last keeps the whole run waiting for it alone.
 
 use super::{Batch, Driver};
@@ -17,7 +17,17 @@ impl Driver<'_, '_> {
     /// The order is only a help, so a history that cannot be read gives no time and stops nothing.
     pub(super) fn least_times(&self, graph: &Graph<RunId>) -> BTreeMap<String, Duration> {
         let waiting = |id: &&JobId| graph.state(id) == Some(State::Ready);
-        if !self.parallel || graph.nodes().filter(waiting).count() <= self.width as usize {
+        if !self.parallel
+            || !contended(
+                self.width,
+                graph.nodes().filter(waiting).map(|id| {
+                    fastgate_run::width::leaf_width(
+                        &self.work.loaded.config.runs[id.run_name()].kind,
+                    )
+                    .0
+                }),
+            )
+        {
             return BTreeMap::new();
         }
         let Ok(Some(reader)) = timings::open_reader(self.home) else {
@@ -51,4 +61,49 @@ pub(super) fn longest_first(batch: &Batch) -> Vec<&JobId> {
         Reverse(least.copied().unwrap_or(Duration::MAX))
     });
     ready
+}
+
+fn contended(width: u32, mut demand: impl Iterator<Item = u32>) -> bool {
+    demand.try_fold(width, u32::checked_sub).is_none()
+}
+
+#[test]
+fn order_by_duration_when_threads_not_job_count_exceed_capacity() {
+    assert!(contended(8, [4, 5].into_iter()));
+    assert!(!contended(8, [4, 4].into_iter()));
+    assert!(contended(u32::MAX, [u32::MAX, 1].into_iter()));
+}
+
+/// The earliest expected release among the jobs already running. Jobs chosen
+/// in this wave are longest first, so a shorter one can finish alongside them.
+/// An unknown or overdue active job may release its threads immediately.
+pub(super) fn window(batch: &Batch) -> Duration {
+    let now = std::time::Instant::now();
+    batch
+        .active
+        .keys()
+        .map(|id| {
+            let Some(time) = batch.least.get(id.names().0) else {
+                return Duration::ZERO;
+            };
+            time.saturating_sub(now.saturating_duration_since(batch.spans[id].start))
+        })
+        .min()
+        .unwrap_or(Duration::MAX)
+}
+
+/// Unknown targets sort first. If the first chosen job has no measurement,
+/// it could finish immediately, just like a running job with no history.
+pub(super) fn fits(duration: Duration, lead: Option<&Duration>, active: Duration) -> bool {
+    !duration.is_zero() && lead.is_some_and(|time| duration <= active.min(*time))
+}
+
+#[test]
+fn backfill_respects_an_unknown_first_wave_and_the_active_deadline() {
+    let candidate = Duration::from_secs(50);
+    let known = Duration::from_secs(60);
+    assert!(!fits(candidate, None, Duration::MAX));
+    assert!(fits(candidate, Some(&known), Duration::MAX));
+    assert!(!fits(candidate, Some(&known), Duration::from_secs(49)));
+    assert!(!fits(Duration::ZERO, Some(&known), Duration::ZERO));
 }

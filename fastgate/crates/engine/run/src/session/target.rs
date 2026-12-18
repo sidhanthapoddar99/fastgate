@@ -271,6 +271,7 @@ pub(super) fn run(
         shared_build: pass.shared_build,
         binaries: pass.binaries,
         stale_guard: pass.stale_guard,
+        in_run_queue_ms: None,
         compiled_inputs: pass.compiled_inputs,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),

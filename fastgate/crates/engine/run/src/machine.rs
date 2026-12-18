@@ -28,6 +28,10 @@ pub type WorkCheck = Arc<
 
 /// A held share. The run drops it only after its process trees retire.
 pub trait Share {
+    /// Unix milliseconds when this run received its own grant, when known.
+    fn granted_at_ms(&self) -> Option<u64> {
+        None
+    }
     /// How many test processes the run may start at once.
     fn width(&self) -> u32;
     /// The verified memory limit of a native gate's target allocation, in bytes.

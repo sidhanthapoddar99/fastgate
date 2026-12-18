@@ -5,7 +5,7 @@ use rustix::fs::{XattrFlags, setxattr};
 use std::fs;
 
 fn kills(dir: &Path, count: u64) {
-    let text = format!("low 0\nhigh 0\nmax 3\noom 1\noom_kill {count}\n");
+    let text = format!("low 0\nhigh 0\nmax 3\noom 0\noom_kill {count}\n");
     fs::write(dir.join(EVENTS), text).expect("fixture counters");
 }
 
@@ -269,6 +269,28 @@ fn a_dropped_scope_whose_marks_could_not_be_read_fails_the_last_check() {
     forget(&[scope]);
     let why = marked_below(&slice).expect_err("an unread mark rules out no kill");
     assert!(why.contains("user.oomd_ooms could not be read"), "{why}");
+}
+
+/// A child with a tighter limit can run out of memory and exit cleanly. After the child is
+/// collected only the slice's hierarchical counter still records its refused allocation.
+#[test]
+fn a_child_oom_without_a_kill_keeps_the_pass_out_of_the_store() {
+    let root = tempfile::tempdir_in("/dev/shm").expect("fixture with user xattrs");
+    let lease = root.path();
+    let events = lease.join(EVENTS);
+    let local = "max 0\noom 0\noom_kill 0\n";
+    fs::write(lease.join("memory.events.local"), local).expect("no local event");
+    kills(lease, 0);
+    assert_eq!(memory_kills_below(lease), Ok(None), "reclaim alone");
+
+    fs::write(&events, "max 3\noom 1\noom_kill 0\n").expect("a child ran out of memory");
+    let why = memory_kills_below(lease)
+        .expect("readable")
+        .expect("a child OOM prevents reuse");
+    assert!(why.contains("OOM") && !why.contains("killed"), "{why}");
+
+    fs::write(&events, "max 3\noom_kill 0\n").expect("missing count");
+    assert!(memory_kills_below(lease).is_err());
 }
 
 /// systemd-oomd marks only the cgroup it kills, and the kernel counts nothing for it, so the run's

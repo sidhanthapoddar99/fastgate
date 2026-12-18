@@ -1,5 +1,6 @@
 //! Dispatch the ready graph using the enclosing lease's CPU width.
 
+mod charge;
 mod order;
 mod report;
 mod reused;
@@ -14,6 +15,7 @@ use crate::frame::LogDirectory;
 use crate::frame::worker::BuildFolder;
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
+use fastgate_exec::process::capture::locks;
 use fastgate_lang_rust::builds::group::{BuildPool, together};
 use fastgate_run::session::{
     StopReason,
@@ -66,6 +68,13 @@ impl Settled {
 
 const MAX_TRACE_STAGES: usize = 16_384;
 
+struct JobSpan {
+    probe: Option<locks::Probe>,
+    start: Instant,
+    end: Option<Instant>,
+    reason: &'static str,
+}
+
 struct Batch {
     graph: Graph<RunId>,
     steps: Vec<Value>,
@@ -85,7 +94,7 @@ struct Batch {
     report_bytes: usize,
     timing_bytes: usize,
     trace_stages: usize,
-    spans: BTreeMap<JobId, (Instant, Option<Instant>)>,
+    spans: BTreeMap<JobId, JobSpan>,
     interrupted: bool,
     /// The targets the run's reuse decision drew for a verification sample, whose workers run
     /// them fresh to compare with their matching passes.
@@ -106,6 +115,7 @@ struct Batch {
 }
 
 enum WorkerEvent {
+    Command(JobId, locks::Probe),
     CaseFailed(JobId, RunId),
     /// A leaf's result, and why its processes could not be shown retired when they could not.
     Finished(JobId, RunId, Settled, Option<String>),
@@ -183,9 +193,11 @@ impl Driver<'_, '_> {
     }
 
     fn drive(&self, batch: &mut Batch, logs: LogDirectory) -> Result<(), Failure> {
+        let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
         thread::scope(|scope| {
             let (send, receive) = mpsc::channel();
+            let mut charge = charge::Charge::new(self.width);
             let result = (|| {
                 loop {
                     for event in receive.try_iter() {
@@ -200,6 +212,7 @@ impl Driver<'_, '_> {
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .is_none()
                     {
+                        charge.update(self, batch)?;
                         self.start_ready(batch, logs, |id, job| {
                             let send = send.clone();
                             let abort = &abort;
@@ -228,6 +241,13 @@ impl Driver<'_, '_> {
                         })?;
                     }
                     self.lend_spare(batch);
+                    if Instant::now() >= next_sample {
+                        let probes = batch.active.keys().filter_map(|id| {
+                            Some((id.names().0, batch.spans.get(id)?.probe.as_ref()?))
+                        });
+                        locks::sample(&self.capture, probes);
+                        next_sample = Instant::now() + locks::INTERVAL;
+                    }
                     if batch.active.is_empty() {
                         batch.interrupted = interrupted;
                         return Ok(());
@@ -271,6 +291,13 @@ impl Driver<'_, '_> {
                 batch.folders.join(id, key, runs[id].as_str(), *threads);
             }
         }
+        // All pending leaves compete in the first plan. Later waves waited for width
+        // or for the single supervisor on a host without parallel retirement.
+        let reason = match (batch.spans.is_empty(), self.parallel) {
+            (true, _) => "setup",
+            (false, true) => "threads",
+            (false, false) => "serial",
+        };
         let result = batch.graph.submit_ready_where(
             |id| ready.contains_key(id),
             |id| {
@@ -328,7 +355,15 @@ impl Driver<'_, '_> {
                 batch.shares.insert(id.clone(), share(funded, step)?);
                 launched?;
                 batch.active.insert(id.clone(), run.clone());
-                batch.spans.insert(id.clone(), (Instant::now(), None));
+                batch.spans.insert(
+                    id.clone(),
+                    JobSpan {
+                        probe: Default::default(),
+                        start: Instant::now(),
+                        end: None,
+                        reason,
+                    },
+                );
                 Ok::<_, Failure>(run)
             },
         );
@@ -366,6 +401,17 @@ impl Driver<'_, '_> {
             return Ok(BTreeMap::new());
         }
         let active = batch.held();
+        let window = std::cell::OnceCell::new();
+        let backfill = |id: &JobId, first: Option<&JobId>| {
+            // A Rust case time is a lower bound, not an estimate of the whole target.
+            !matches!(
+                self.work.loaded.config.runs[id.run_name()].kind,
+                RunKind::Rust(_)
+            ) && batch.least.get(id.names().0).is_some_and(|time| {
+                let lead = first.map_or(Some(&Duration::MAX), |job| batch.least.get(job.names().0));
+                order::fits(*time, lead, *window.get_or_init(|| order::window(batch)))
+            })
+        };
         let ready = ready.into_iter().map(|id| {
             let name = id.run_name();
             Ok((id.clone(), name, &self.work.loaded.config.runs[name].kind))
@@ -381,11 +427,16 @@ impl Driver<'_, '_> {
                 batch.folders.running(key) || others.iter().any(|other| folder(other) == Some(key))
             })
         };
-        fastgate_run::width::split(self.width, &active, self.parallel, ready, pooled)
+        fastgate_run::width::split(self.width, &active, self.parallel, ready, pooled, backfill)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
         match event {
+            WorkerEvent::Command(id, probe) => {
+                if let Some(span) = batch.spans.get_mut(&id) {
+                    span.probe = Some(probe);
+                }
+            }
             WorkerEvent::CaseFailed(id, run) => {
                 if batch.graph.stopped().is_none() {
                     batch
@@ -395,7 +446,7 @@ impl Driver<'_, '_> {
                 }
             }
             WorkerEvent::Finished(id, run, result, unretired) => {
-                let result = batch.retain_report(result);
+                let mut result = batch.retain_report(result);
                 if batch.active.remove(&id).as_ref() != Some(&run) {
                     return Err(fault("the report did not name an active worker"));
                 }
@@ -408,8 +459,20 @@ impl Driver<'_, '_> {
                 if stopped.is_some() {
                     self.trigger(&run);
                 }
-                if let Some((_, end)) = batch.spans.get_mut(&id) {
-                    *end = Some(Instant::now());
+                if let Some(span) = batch.spans.get_mut(&id) {
+                    span.end = Some(Instant::now());
+                    if let Some(lock) = span.probe.take().and_then(locks::Probe::into_report)
+                        && let Settled::Judged(packet) = &mut result
+                        && packet.has_target()
+                    {
+                        packet.worker.document["targets"][0]["file_lock"] = lock;
+                    }
+                    if let Settled::Judged(packet) = &mut result
+                        && packet.worker.document["targets"][0]["in_run_queue_ms"].is_u64()
+                    {
+                        packet.worker.document["targets"][0]["in_run_queue_reason"] =
+                            span.reason.into();
+                    }
                 }
                 batch.results.insert(id, result);
             }
@@ -485,6 +548,15 @@ impl Driver<'_, '_> {
                 verified_exec = true;
                 if birth.is_none() {
                     birth = fastgate_link::birth_of(pid);
+                    if let Some(tick) = birth
+                        && matches!(
+                            self.work.loaded.config.runs[id.run_name()].kind,
+                            RunKind::Command { .. }
+                        )
+                        && let Some(probe) = locks::Probe::new(&self.capture, pid, tick)
+                    {
+                        let _ = send.send(WorkerEvent::Command(id.clone(), probe));
+                    }
                 }
                 if let Some(tick) = birth {
                     channel.read(pid, tick);

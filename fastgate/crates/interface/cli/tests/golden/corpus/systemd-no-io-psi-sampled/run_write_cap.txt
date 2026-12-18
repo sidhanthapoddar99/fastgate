@@ -2,7 +2,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache --write-cap 107374182
 exit: Some(0)
 --- stdout
 fastgate run: 1 target · about 1 case · about <dur>
-fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · waiting <share>% · in .<project-name> (main)
+fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · idle <share>% · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -48,6 +48,8 @@ exit: Some(0)
         "unjudged": 0,
         "skipped": 0
       },
+      "in_run_queue_ms": <live>,
+      "in_run_queue_reason": "setup",
       "settings": {
         "build": {},
         "run": {
@@ -66,6 +68,7 @@ exit: Some(0)
         }
       },
       "cpu_ms": <live>,
+      "idle_ms": <live>,
       "waiting_ms": <live>,
       "effective_width": <live>,
       "waiting_share": <live>,

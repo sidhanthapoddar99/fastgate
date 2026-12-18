@@ -683,10 +683,35 @@
           "minimum": 0,
           "description": "The CPU time the target's processes used, every core summed: its cgroup's cpu.stat, plus the CPU each native case's process tree used, which runs outside that cgroup. null when no cgroup measured it or a case's CPU could not be read."
         },
+        "file_lock": {
+          "type": "object",
+          "description": "A sampled Linux lock wait after low CPU use. The holder PID is the kernel record, which can outlive the process. A target is named only for a live holder in a verified worker slice. No duration is inferred.",
+          "required": ["device_inode", "waiter_pid", "holder_pid", "holder_target"],
+          "properties": {
+            "device_inode": { "type": "string" },
+            "waiter_pid": { "type": "integer", "minimum": 1 },
+            "holder_pid": { "type": "integer", "minimum": 1 },
+            "holder_target": { "type": ["string", "null"] }
+          }
+        },
+        "in_run_queue_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "From the run's grant to the start of this target, including worker setup. Excludes machine admission and the target's wall time. Absent for reused targets and when the run has no grant time of its own."
+        },
+        "in_run_queue_reason": {
+          "enum": ["setup", "threads", "serial"],
+          "description": "The first group starts after setup. Later groups waited for threads or serial execution. The reason describes dispatch, not every millisecond of the interval."
+        },
+        "idle_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Lower bound on time with no measured CPU activity after this target started. It can include lock waits. Null when unmeasured."
+        },
         "waiting_ms": {
           "type": ["integer", "null"],
           "minimum": 0,
-          "description": "At least this long no process of the target used a CPU, from its cgroup's cpu.stat read every 100 ms; a sample in which a native case ran never counts. null when no cgroup measured it."
+          "description": "Compatibility alias for idle_ms. At least this long no process of the target used a CPU, from its cgroup's cpu.stat read every 100 ms; a sample in which a native case ran never counts. null when no cgroup measured it."
         },
         "effective_width": {
           "type": ["number", "null"],

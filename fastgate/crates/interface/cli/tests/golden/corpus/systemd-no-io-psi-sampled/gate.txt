@@ -185,6 +185,7 @@ exit: Some(0)
               }
             },
             "cpu_ms": <live>,
+            "idle_ms": <live>,
             "waiting_ms": <live>,
             "effective_width": <live>,
             "waiting_share": <live>,
@@ -454,6 +455,7 @@ exit: Some(0)
               }
             },
             "cpu_ms": null,
+            "idle_ms": null,
             "waiting_ms": null,
             "effective_width": null,
             "waiting_share": null,
@@ -716,6 +718,7 @@ exit: Some(1)
               }
             },
             "cpu_ms": <live>,
+            "idle_ms": <live>,
             "waiting_ms": <live>,
             "effective_width": <live>,
             "waiting_share": <live>,

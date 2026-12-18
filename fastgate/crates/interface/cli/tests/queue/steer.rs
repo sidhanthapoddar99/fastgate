@@ -157,3 +157,43 @@ fn project_cancel_and_why_report_an_unreadable_published_ticket() {
     let mark = s.runtime().join("fastgate/queue/v5/cancel/full.json");
     assert!(mark.is_file(), "the verified match was marked");
 }
+
+#[test]
+fn queue_why_tracks_a_granted_launch_waiting_for_resources() {
+    use fastgate_queue::{Probe, Queue, Store, store::Stage};
+    use fastgate_schedule::{Limits, Machine, Request, Wait};
+    let s = sample();
+    std::fs::create_dir_all(s.runtime().join("fastgate")).unwrap();
+    let store = Store::at(&s.runtime().join("fastgate/queue")).expect("private queue");
+    let mut q = Queue::new(store, Limits::fixture(0));
+    q.probe = Probe::Fixed(Machine::fixed(4, 8 << 30, 8 << 30));
+    q.scopes = false;
+    let lease = q
+        .admit(Request::fixture("held", 1, 64 << 20), Wait::No, &mut |_| {})
+        .expect("grant");
+    let mut record = q.store.launch_record(lease.run()).unwrap().unwrap();
+    let name = "held+fixture.ack";
+    record.stage = Stage::Launching;
+    record.ack = Some(name.into());
+    let path = q.store.lease_path(lease.run()).with_extension("run");
+    std::fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let ack = q.store.root().join("launch").join(name);
+    let boot = fastgate_queue::store::boot_id().unwrap();
+    let seq = lease.record().ticket.seq;
+    let receipt = format!("owner {boot} {seq} {name}\nauthorized\nready\nwaiting-memory\n");
+    std::fs::write(&ack, &receipt).unwrap();
+    for args in [&["queue", "why"][..], &["queue", "why", "held"]] {
+        let (doc, out) = s.json(args);
+        assert_eq!(code(&out), 0, "{}", stderr(&out));
+        conforms(&s, &["queue", "why"], &doc);
+        assert_eq!(doc["why"][0]["state"], "waiting", "{doc}");
+        assert_eq!(doc["why"][0]["running"]["run"], "held", "{doc}");
+        assert!(stdout(&s.run(args)).contains("held waits"));
+    }
+    std::fs::write(ack, format!("{receipt}authorizing\nstarted 7 12\n")).unwrap();
+    assert_eq!(s.json(&["queue", "why"]).0["why"], serde_json::json!([]));
+    assert_eq!(
+        s.json(&["queue", "why", "held"]).0["why"][0]["state"],
+        "running"
+    );
+}

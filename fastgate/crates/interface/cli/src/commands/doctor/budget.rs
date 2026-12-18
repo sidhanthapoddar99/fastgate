@@ -88,16 +88,11 @@ impl Report {
         self.retained_per_checkout_bytes = Some(retained);
         self.active_grant_bytes = Some(grant);
         self.source = Some(source);
-        let ancestor_room = machine::cgroup::own()
-            .map_err(|d| d.cause)?
-            .ancestors()
-            .try_fold(u64::MAX, |room, path| {
-                machine::cgroup::memory(path)
-                    .map(|cap| cap.map_or(room, |limit| room.min(limit.room())))
-                    .map_err(|d| d.cause)
-            })?;
         let room = builds::memory_room(store.as_ref(), limits, &seen).map_err(|d| d.cause)?;
-        let room = room.min(ancestor_room);
+        let (total, room) = usable_memory(seen.memory_total, room)?;
+        if proposal_limit(total) == 0 {
+            return Err("RAM builds are not recommended below 32 GB of usable memory".into());
+        }
         let reused = if source == "recent guarded runs" {
             inventory.occupied_bytes
         } else {
@@ -109,11 +104,13 @@ impl Report {
             grant,
             reused,
             &inventory,
+            total,
             room,
         )
-        .ok_or(
-            "the measured cache and one active build do not fit the current tmpfs and memory room",
-        )?;
+        .ok_or_else(|| format!(
+            "the cache and one active build exceed the {} recommendation or available tmpfs and RAM",
+            bytes(proposal_limit(total))
+        ))?;
         self.proposed_checkouts = count;
         self.proposed_bytes = Some(bytes);
         self.config = Some(format!("[ram]\nbudget = \"{}GiB\"", bytes / GIB));
@@ -192,20 +189,40 @@ fn growth(peak: u64) -> Option<u64> {
     Some(peak.checked_add(peak.div_ceil(4))?.max(FIRST_GRANT))
 }
 
+fn usable_memory(mut total: u64, mut room: u64) -> Result<(u64, u64), String> {
+    for path in machine::cgroup::own().map_err(|d| d.cause)?.ancestors() {
+        if let Some(limit) = machine::cgroup::memory(path).map_err(|d| d.cause)? {
+            total = total.min(limit.max);
+            room = room.min(limit.room());
+        }
+    }
+    Ok((total, room))
+}
+
+/// Machine classes are in GB, recommended budgets in GiB. Explicit settings still win.
+fn proposal_limit(total: u64) -> u64 {
+    match total / 1_000_000_000 {
+        0..32 => 0,
+        32..64 => 6 * GIB,
+        64..128 => 16 * GIB,
+        _ => 32 * GIB,
+    }
+}
+
 fn propose(
     requested: u32,
     retained: u64,
     grant: u64,
     reused: u64,
     inventory: &Inventory,
+    total: u64,
     room: u64,
 ) -> Option<(u32, u64)> {
     // Current resident tmpfs pages already reduced MemAvailable. Only new bytes need room.
     let new_room = inventory.tmpfs_free_bytes.min(room).checked_sub(grant)?;
-    let max_rounded = u64::MAX - u64::MAX % GIB;
     let held_room = new_room
         .saturating_add(reused)
-        .min(max_rounded.checked_sub(grant)?);
+        .min(proposal_limit(total).checked_sub(grant)?);
     let limit = held_room.checked_div(retained).unwrap_or(u64::MAX);
     let count = u32::try_from(u64::from(requested).min(limit)).ok()?;
     let desired = retained * u64::from(count) + grant;
@@ -224,15 +241,32 @@ mod tests {
             ..Inventory::default()
         };
         assert_eq!(
-            propose(3, 2 * GIB, 4 * GIB, GIB, &view, 7 * GIB),
+            propose(3, 2 * GIB, 4 * GIB, GIB, &view, 64 * GIB, 7 * GIB),
             Some((2, 8 * GIB))
         );
         view.tmpfs_free_bytes = 4 * GIB;
-        assert_eq!(propose(2, 2 * GIB, 4 * GIB, GIB, &view, 16 * GIB), None);
+        assert_eq!(
+            propose(2, 2 * GIB, 4 * GIB, GIB, &view, 64 * GIB, 16 * GIB),
+            None
+        );
         view.tmpfs_free_bytes = 100 * GIB;
         assert_eq!(
-            propose(u32::MAX, GIB, GIB, 0, &view, 101 * GIB),
-            Some((99, 100 * GIB))
+            propose(u32::MAX, GIB, GIB, 0, &view, 128 * GIB, 101 * GIB),
+            Some((31, 32 * GIB))
         );
+    }
+
+    #[test]
+    fn retained_data_still_counts_toward_the_machine_limit() {
+        let view = Inventory {
+            tmpfs_free_bytes: 4 * GIB,
+            ..Inventory::default()
+        };
+        let offer = |gib: u64| propose(50, GIB, 4 * GIB, 40 * GIB, &view, gib * GIB, 4 * GIB);
+        assert_eq!(offer(8), None);
+        assert_eq!(offer(16), None);
+        assert_eq!(offer(32), Some((2, 6 * GIB)));
+        assert_eq!(offer(64), Some((12, 16 * GIB)));
+        assert_eq!(offer(123), Some((28, 32 * GIB)));
     }
 }

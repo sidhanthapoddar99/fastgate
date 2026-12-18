@@ -32,7 +32,7 @@ impl Children {
         let mut children = Self::default();
         for live in leases {
             let lease = &live.lease;
-            children.insert(&lease.ticket, lease.grant.threads, lease.grant.memory);
+            children.insert(&lease.ticket, live.charged_threads(), lease.grant.memory);
         }
         for live in leases {
             let lease = &live.lease;
