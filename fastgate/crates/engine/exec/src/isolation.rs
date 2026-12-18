@@ -99,9 +99,8 @@ pub fn killed_for_memory(cause: &str) -> bool {
     cause.contains(KILLED_FOR_MEMORY)
 }
 
-/// Why no pass of the run whose unit is the slice at `slice` may be stored, if a process anywhere
-/// below the slice was killed for memory, by the kernel or by systemd-oomd. An error where that
-/// cannot be read, and on a host whose runs have no slice.
+/// Why an OOM event or memory kill anywhere under `slice` prevents storing a pass. An error
+/// where the evidence cannot be read, and on a host whose runs have no slice.
 pub fn slice_memory_kills(slice: &std::path::Path) -> Result<Option<String>, String> {
     #[cfg(target_os = "linux")]
     return systemd::scope_kills::memory_kills_below(slice);

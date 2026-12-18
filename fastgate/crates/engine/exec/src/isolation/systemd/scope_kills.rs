@@ -391,9 +391,12 @@ fn read(fd: &Arc<OwnedFd>) -> io::Result<Option<u64>> {
 /// The OOM kills counted in and below the cgroup `group` opens, read inside the caller's bounded
 /// read. A count that cannot be read, or a cgroup that is gone, is an error.
 pub(crate) fn kills_now(group: &OwnedFd) -> io::Result<u64> {
-    let events = cgroup::retirement_file_now(group, EVENTS)?
-        .ok_or_else(|| io::Error::other("the cgroup was removed"))?;
-    oom_kills(&events)
+    oom_kills(&events_now(group)?)
+}
+
+fn events_now(group: &OwnedFd) -> io::Result<String> {
+    cgroup::retirement_file_now(group, EVENTS)?
+        .ok_or_else(|| io::Error::other("the cgroup was removed"))
 }
 
 pub(crate) fn oom_kills(events: &str) -> io::Result<u64> {

@@ -1,8 +1,9 @@
-//! The check at the end of a run that nothing below its unit was killed for memory, and the
-//! mount setting it relies on: a slice's `memory.events` counts the kills of every cgroup below it.
+//! Before storing a pass, check for OOMs and kills throughout the run's tree. The slice's
+//! hierarchical counters outlive even a child cgroup collected before the check.
 
-use super::{LEFT, Left, SCOPES, kills_now, oomd_marked, pin, unreadable};
+use super::{LEFT, Left, SCOPES, events_now, oom_kills, oomd_marked, pin, unreadable};
 use crate::isolation::systemd::cgroup;
+use fastgate_base::kernel_files;
 use fastgate_base::sync::lock;
 use rustix::fd::OwnedFd;
 use rustix::fs::{Dir, FileType, Mode, OFlags, openat};
@@ -15,7 +16,7 @@ use std::sync::OnceLock;
 const TREE_LIMIT: usize = 4096;
 
 /// Why no pass of a run whose unit is the slice at `dir` may be stored, if a process anywhere
-/// below the slice was killed for memory: the kernel's count over the whole tree, the marks
+/// below the slice ran out of memory: the kernel's counts over the whole tree, the marks
 /// systemd-oomd left on the slice or on any cgroup still below it, and the marks this process's
 /// watch saw on scopes below it, which outlive those scopes. systemd-oomd marks only the cgroup it
 /// kills, so the slice's own marks alone would miss a scope it killed. An error where any of them
@@ -23,14 +24,25 @@ const TREE_LIMIT: usize = 4096;
 pub(crate) fn memory_kills_below(dir: &Path) -> Result<Option<String>, String> {
     counts_below()?;
     let root = pin(dir)?;
-    let kills = {
-        let root = root.try_clone().map_err(|e| unreadable(dir, &e))?;
-        fastgate_base::bounded_io::with_deadline(move || kills_now(&root))
-            .map_err(|e| unreadable(dir, &e))?
-    };
+    let pin = root.try_clone().map_err(|e| unreadable(dir, &e))?;
+    let (kills, oom) = fastgate_base::bounded_io::with_deadline(move || {
+        let events = events_now(&pin)?;
+        let oom = kernel_files::keyed(&events, "oom")
+            .ok_or_else(|| io::Error::other("missing or invalid oom counter"))?;
+        Ok((oom_kills(&events)?, oom))
+    })
+    .map_err(|e| unreadable(dir, &e))?;
     if kills > 0 {
         return Ok(Some(format!(
             "the kernel killed {kills} process(es) for memory under {}",
+            dir.display()
+        )));
+    }
+    // A nested job judges its own cap. Its caller can handle an allocation failure, but a
+    // passing exit cannot prove that the same work would have passed with enough memory.
+    if oom > 0 {
+        return Ok(Some(format!(
+            "the kernel recorded {oom} OOM event(s) under {}",
             dir.display()
         )));
     }
