@@ -35,6 +35,7 @@ pub(super) enum Found {
 
 pub(super) struct Packages {
     pub all: Vec<Package>,
+    by_folder: HashMap<String, usize>,
     /// The `paths` of each tsconfig by its folder: a pattern, and the places it stands for.
     aliases: Vec<(String, Vec<(String, String)>)>,
     /// The text of each config that gives names a new meaning.
@@ -45,6 +46,7 @@ pub(super) struct Packages {
 impl Packages {
     pub(super) fn new(sources: &Sources<'_>, paths: &Paths, configs: &BTreeSet<usize>) -> Self {
         let stems = Stems::new(paths);
+        let mut by_folder = HashMap::new();
         let (mut all, mut aliases, mut remaps) = (Vec::new(), Vec::new(), Vec::new());
         for (at, (path, bytes)) in sources.files.iter().enumerate() {
             let Some(text) = bytes.map(String::from_utf8_lossy) else {
@@ -59,6 +61,7 @@ impl Packages {
                 });
             }
             if manifest {
+                by_folder.insert(folder(path).to_owned(), all.len());
                 all.push(Package::new(folder(path), relaxed(&text)));
             } else if path.ends_with(".json") {
                 aliases.extend(aliases_of(folder(path), &relaxed(&text)));
@@ -71,6 +74,7 @@ impl Packages {
         });
         Self {
             all,
+            by_folder,
             aliases,
             remaps,
             stems,
@@ -79,7 +83,7 @@ impl Packages {
 
     /// The nearest package that holds the file.
     pub(super) fn of(&self, path: &str) -> Option<usize> {
-        upward(folder(path)).find_map(|above| self.all.iter().position(|one| one.folder == above))
+        upward(folder(path)).find_map(|above| self.by_folder.get(above).copied())
     }
 
     /// The packages with this name. A fixture can have the name of a real one.
@@ -293,4 +297,18 @@ pub(super) fn closure(packages: &Packages, at: usize) -> BTreeSet<usize> {
         }
     }
     found
+}
+
+#[test]
+fn a_file_belongs_to_the_nearest_package_including_the_root() {
+    let mut sources = Sources::default();
+    for path in ["package.json", "ui/package.json", "ui/lib/package.json"] {
+        sources.files.insert(path.into(), Some(b"{}"));
+    }
+    let paths = Paths::new(&sources);
+    let packages = Packages::new(&sources, &paths, &BTreeSet::new());
+    let owner = |name| packages.all[packages.of(name).unwrap()].folder.as_str();
+    assert_eq!(owner("ui/lib/src/a.ts"), "ui/lib");
+    assert_eq!(owner("ui/library/a.ts"), "ui");
+    assert_eq!(owner("other/file.ts"), "");
 }
