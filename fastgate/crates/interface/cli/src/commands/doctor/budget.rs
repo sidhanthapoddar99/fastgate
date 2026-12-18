@@ -90,6 +90,9 @@ impl Report {
         self.source = Some(source);
         let room = builds::memory_room(store.as_ref(), limits, &seen).map_err(|d| d.cause)?;
         let (total, room) = usable_memory(seen.memory_total, room)?;
+        if proposal_limit(total) == 0 {
+            return Err("RAM builds are not recommended below 32 GB of usable memory".into());
+        }
         let reused = if source == "recent guarded runs" {
             inventory.occupied_bytes
         } else {
