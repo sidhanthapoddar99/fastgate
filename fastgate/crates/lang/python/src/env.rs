@@ -154,8 +154,7 @@ impl<'a> Search<'a> {
     /// test that checkout's code.
     fn active(&self) -> Option<Python> {
         let own = |env: &PathBuf| {
-            let mut above = env.ancestors().skip(1);
-            let checkout = above.find(|folder| folder.join(".git").exists());
+            let checkout = env.parent().and_then(fastgate_workspace::git::checkout_top);
             checkout.is_none_or(|checkout| self.root.starts_with(checkout))
         };
         let envs = ["VIRTUAL_ENV", "CONDA_PREFIX"]
