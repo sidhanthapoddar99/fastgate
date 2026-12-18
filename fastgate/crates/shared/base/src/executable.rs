@@ -102,6 +102,12 @@ pub fn candidates<'a>(
         })
 }
 
+/// The first executable candidate for `name` on the target's search path, from its working
+/// folder. Look again each time so a changed program can change a pass key.
+pub fn which(cwd: &Path, search: &OsStr, name: &str) -> Option<PathBuf> {
+    candidates(cwd, search, name).find(|path| is_executable(path))
+}
+
 /// Whether `search` has an entry that leads from the folder a program starts in, such as `bin`,
 /// `.` or an empty one, so the same name can find another program from another folder.
 pub fn relative_entry(search: &OsStr) -> bool {
@@ -146,6 +152,17 @@ mod tests {
         fs::set_permissions(dirs[3].join("tool"), fs::Permissions::from_mode(0o755)).unwrap();
         symlink("/bin/sh", dirs[4].join("tool")).unwrap();
         (std::env::join_paths(&dirs).unwrap(), dirs[3].join("tool"))
+    }
+
+    #[test]
+    fn which_takes_the_first_candidate_that_can_run() {
+        let root = tempfile::tempdir().unwrap();
+        let cwd = root.path();
+        let (path, echo) = search(cwd);
+        assert_eq!(which(cwd, &path, "tool"), Some(echo.clone()));
+        assert_eq!(which(cwd, OsStr::new("d2:d3:d4"), "tool"), Some(echo));
+        assert_eq!(which(cwd, &path, "d4/tool"), Some(cwd.join("d4/tool")));
+        assert_eq!(which(cwd, &path, "d2/tool"), None);
     }
 
     #[test]

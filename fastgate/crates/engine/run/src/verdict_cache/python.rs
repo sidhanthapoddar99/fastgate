@@ -5,7 +5,6 @@
 use super::reach::Reach;
 use super::self_selecting::base;
 use crate::language::ToolQuery;
-use fastgate_base::executable::{candidates, is_executable};
 use fastgate_base::fs::regular;
 use fastgate_base::hex;
 use fastgate_cache::Unkeyable;
@@ -140,8 +139,8 @@ impl Place<'_> {
     /// Finds the Python that runs `program`: the one it is, the one whose environment holds it, or
     /// the one that the first line of its script names.
     fn trace(&self, program: &str, found: &mut Found, depth: u8) -> Result<(), Unkeyable> {
-        let mut places = candidates(self.cwd, self.search, program);
-        let Some(mut path) = places.find(|path| is_executable(path)) else {
+        let Some(mut path) = fastgate_base::executable::which(self.cwd, self.search, program)
+        else {
             return Ok(());
         };
         let shim = path

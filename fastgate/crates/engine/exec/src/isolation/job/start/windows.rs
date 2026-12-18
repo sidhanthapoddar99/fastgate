@@ -137,14 +137,12 @@ fn resolve(plan: &Plan<'_>, inherit: bool) -> io::Result<std::path::PathBuf> {
         }
     };
     let name = text(plan.program, "program")?;
-    fastgate_base::executable::candidates(&cwd, &search, name)
-        .find(|path| fastgate_base::executable::is_executable(path))
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("{name} is not on the PATH the tool runs with"),
-            )
-        })
+    fastgate_base::executable::which(&cwd, &search, name).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{name} is not on the PATH the tool runs with"),
+        )
+    })
 }
 
 /// Starts `plan` in `job`, suspended, with its standard input at its end and its output on two
