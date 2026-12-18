@@ -21,6 +21,7 @@ use fastgate_queue::launch::{Role, StartWait};
 use fastgate_queue::{Ended, Lease, Queue};
 use fastgate_run::contract::Filter;
 use fastgate_run::machine::{Machine, Share};
+use fastgate_run::session::graph::Graph;
 use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::{Ask, Class, Request, Wait};
 use fastgate_store::{Home, ProjectId};
@@ -422,12 +423,50 @@ pub(super) fn coordinate(
     Ok(None)
 }
 
-fn graph(work: &Work<'_>) -> Option<fastgate_run::session::graph::Graph<RunId>> {
-    if work.write_cap.is_some() {
-        return None;
+fn graph(work: &Work<'_>) -> Option<Graph<RunId>> {
+    work.write_cap
+        .is_none()
+        .then(|| selected_graph(work).ok())
+        .flatten()
+}
+
+/// Keep the reason for serial work so the starter can report it without selecting again.
+fn selected_graph(work: &Work<'_>) -> Result<Graph<RunId>, Option<String>> {
+    let graph = jobs::select(work).map_err(Some)?;
+    let parallel = work.write_cap.is_none()
+        && (graph.nodes().count() > 1 || jobs::verify_serial_recipe(work).is_err());
+    parallel.then_some(graph).ok_or(None)
+}
+
+/// Select once, preserving any reason that must be reported for a serial run.
+fn launch_graph(
+    work: &Work<'_>,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<Option<Graph<RunId>>, Failure> {
+    match selected_graph(work) {
+        Ok(graph) => Ok(Some(graph)),
+        Err(reason) => {
+            // An uncapped single leaf already proved its recipe in selected_graph.
+            if reason.is_some() || work.write_cap.is_some() {
+                jobs::verify_serial_recipe(work)?;
+            }
+            if let Some(why) = reason {
+                warnings.push(Diagnostic::warning(
+                    &fastgate_diag::codes::run::SERIAL_PARTS,
+                    why,
+                ));
+            }
+            Ok(None)
+        }
     }
-    let graph = jobs::select(work).ok()?;
-    (graph.nodes().count() > 1 || jobs::verify_serial_recipe(work).is_err()).then_some(graph)
+}
+
+fn launch_role(work: &Work<'_>, graph: Option<Graph<RunId>>) -> Role {
+    match work.write_cap {
+        Some(bytes) => Role::WriteCapped(bytes),
+        None if graph.is_some() => Role::Coordinator,
+        None => Role::Command,
+    }
 }
 
 pub(super) fn launch(
@@ -465,16 +504,9 @@ pub(super) fn launch(
         answered: Some(&answered),
         ..*work
     };
-    let graph = graph(work);
+    let graph = launch_graph(work, &mut warnings)?;
     let mut scoped = queue.clone();
     if graph.is_none() {
-        jobs::verify_serial_recipe(work)?;
-        if let Err(why) = jobs::select(work) {
-            warnings.push(Diagnostic::warning(
-                &fastgate_diag::codes::run::SERIAL_PARTS,
-                why,
-            ));
-        }
         if let Some(live) = ctx.live {
             live.serial();
         }
@@ -503,6 +535,7 @@ pub(super) fn launch(
         let (threads, memory) = queue.stable_capacity(&request)?;
         (request.ask).fund_leaves(graph.nodes().count(), threads, memory);
     }
+    let role = launch_role(work, graph);
     let history = forecast::load(queue, work, &mut request)?;
     warnings.extend(
         queue
@@ -599,7 +632,13 @@ pub(super) fn launch(
     let mut peaks = vec![None; work.picked.targets.len()];
     fastgate_base::trace::record_worker_process();
     let finished = match supervised(
-        ctx, &mut lease, &output, work, &plan, &interrupt, &mut peaks,
+        ctx,
+        &mut lease,
+        &output,
+        work,
+        (&plan, role),
+        &interrupt,
+        &mut peaks,
     )? {
         Supervised::Ended(finished, interrupted) => (finished, interrupted),
         Supervised::Interrupted(fault) => {
@@ -869,7 +908,7 @@ fn supervised(
     lease: &mut Lease,
     output: &File,
     work: &Work<'_>,
-    plan: &crate::frame::WorkerPlan,
+    (plan, role): (&crate::frame::WorkerPlan, Role),
     interrupt: &fastgate_queue::launch::Interrupt,
     peaks: &mut [Option<u64>],
 ) -> Result<Supervised, Failure> {
@@ -889,11 +928,6 @@ fn supervised(
         .map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
-    let role = match work.write_cap {
-        Some(bytes) => Role::WriteCapped(bytes),
-        None if graph(work).is_some() => Role::Coordinator,
-        None => Role::Command,
-    };
     let finished = lease.run_to_end(
         &args,
         StartWait::For(timeout),
