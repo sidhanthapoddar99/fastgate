@@ -55,10 +55,22 @@ pub(super) fn root(store: &Store) -> io::Result<PathBuf> {
         Err(e) => return Err(e),
     }
     let fd = tree::catalog_dir(&root)?;
-    if !is_tmpfs(&rx::fstatfs(&fd)?) {
+    check_root(&rx::fstatfs(&fd)?)?;
+    Ok(root)
+}
+
+fn check_root(fs: &rx::StatFs) -> io::Result<()> {
+    if !is_tmpfs(fs) {
         return Err(io::Error::other("the RAM build root is not on tmpfs"));
     }
-    Ok(root)
+    // tmpfs can run out of file slots while it still has bytes free. An unlimited mount
+    // reports zero total inodes, so it needs no reserve.
+    if fs.f_ffree < fs.f_files.div_ceil(5) {
+        return Err(io::Error::other(
+            "tmpfs has fewer than 20% of its inodes free",
+        ));
+    }
+    Ok(())
 }
 
 fn private(path: &Path) -> io::Result<fs::Metadata> {
@@ -336,6 +348,20 @@ pub(super) fn take_walks() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ram_builds_leave_a_fifth_of_the_inodes_free() {
+        let mut fs = rx::statfs("/dev/shm").expect("fixture tmpfs");
+        fs.f_files = 100;
+        fs.f_ffree = 20;
+        check_root(&fs).expect("exactly a fifth free");
+        fs.f_files = 101;
+        let error = check_root(&fs).expect_err("less than a fifth free");
+        assert!(error.to_string().contains("inodes"));
+        fs.f_files = 0;
+        fs.f_ffree = 0;
+        check_root(&fs).expect("no inode limit");
+    }
 
     #[test]
     fn the_accounts_folder_goes_to_the_first_mount_that_is_tmpfs() {
