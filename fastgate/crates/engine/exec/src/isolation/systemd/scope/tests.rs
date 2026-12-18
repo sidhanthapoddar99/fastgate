@@ -614,9 +614,17 @@ fn normal_runner_shutdown_leaves_a_replacement_at_the_same_name_intact() {
     owned
         .0
         .stop_with(client::default_deadline(), |object, group| {
+            let original = owned.0.pin.as_deref().expect("bound pin");
+            assert!(std::ptr::eq(group, original), "stop uses the original pin");
             replace_at_dispatch(&owned.0, object, group, &mut replacement)
         })
         .expect("the original cgroup retired");
+    owned
+        .0
+        .stop_with(client::default_deadline(), |_, _| {
+            panic!("an unlinked pin needs no Stop")
+        })
+        .expect("the original is gone even while the name is in use");
     replacement
         .expect("replaced after observing ownership")
         .assert_survives();

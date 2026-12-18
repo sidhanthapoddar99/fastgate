@@ -220,6 +220,11 @@ impl RunSlice {
         deadline: Instant,
         stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
     ) -> Result<(), String> {
+        // A confirmed start bound this pin to this invocation. An interrupted start must
+        // still prove ownership through the manager before it can stop anything.
+        if let (Some(pin), Some(invocation)) = (&self.pin, self.claim.invocation()) {
+            return self.claim.stop_bound(pin, invocation, deadline, stop);
+        }
         self.claim
             .recover(&self.dir, deadline, stop)
             .map_err(|fault| fault.why)
