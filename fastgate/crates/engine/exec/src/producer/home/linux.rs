@@ -167,7 +167,12 @@ impl LinuxHome {
             check(WorkPhase::Preflight, deadline, &mut || Ok(()))?;
         }
         let fault = |e: &std::io::Error| {
-            Diagnostic::error(&code::CANNOT_START, not_started(&words[0], e)).boxed()
+            let program = if self.slice.is_some() {
+                "systemd-run"
+            } else {
+                &words[0]
+            };
+            Diagnostic::error(&code::CANNOT_START, not_started(program, e)).boxed()
         };
         if let Some(slice) = &self.slice {
             slice

@@ -2,8 +2,8 @@
 //! producers start, retire or report shows here first:
 //!
 //! - the words and settings each kind of start composes, in `pins/<io>.txt`, one file per answer
-//!   of "does the manager delegate `io`", because that answer adds a scope property. Every value
-//!   is a fixture value, so nothing live needs masking;
+//!   of "does the manager delegate `io`", because that answer adds a scope property. Only
+//!   the path of the manager's helper depends on the host and is masked;
 //! - the fault texts, in `pins/texts.txt`;
 //! - the order of the calls a start makes, on the real `systemd` and `group` units, each in a
 //!   fresh process of this test binary, since retirement there touches every child of the process.
@@ -58,12 +58,7 @@ fn render(out: &mut String, title: &str, launcher: &Launcher) {
     let env = launcher.child_env(&extra);
     match launcher.command_line(&argv, env) {
         Ok(args) => {
-            for word in &args.words {
-                for line in word.lines() {
-                    let _ = writeln!(out, "| {line}");
-                }
-                out.push_str("--\n");
-            }
+            fastgate_exec::snapshot::startup_words(out, &args.words);
             let _ = writeln!(out, "marker {}", args.marker.display());
             for (name, value) in &args.environment {
                 let _ = writeln!(out, "env {name}={value}");

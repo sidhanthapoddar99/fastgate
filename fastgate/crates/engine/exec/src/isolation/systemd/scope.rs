@@ -308,7 +308,9 @@ impl Slice {
             |p| format!("/{}", p.to_string_lossy()),
         );
         let mut args = vec![
-            "systemd-run".into(),
+            fastgate_base::executable::program("systemd-run")
+                .into_string()
+                .unwrap_or_else(|_| "systemd-run".into()),
             "--user".into(),
             "--scope".into(),
             "--quiet".into(),
