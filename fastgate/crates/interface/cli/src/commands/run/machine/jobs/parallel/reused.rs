@@ -71,37 +71,23 @@ impl Work<'_> {
         args: &clap::ArgMatches,
         decide: impl FnOnce(Option<verdict_cache::Run<'_>>, &Config, &Languages<'_>) -> T,
     ) -> T {
-        let folder = |share| home.cache_dir(share, self.project).map(|(path, _)| path);
-        let go_cache = || folder(fastgate_store::CacheShare::Go);
-        let go_temp = || folder(fastgate_store::CacheShare::GoTemp);
-        let go = fastgate_lang_go::Go::new(&go_cache, &go_temp, false);
-        let cmake_builds = || folder(fastgate_store::CacheShare::Cmake);
-        let cmake = fastgate_lang_cmake::Cmake::new(&cmake_builds);
-        let jest_cache = || folder(fastgate_store::CacheShare::Jest);
-        let web = fastgate_lang_web::Web::new(&jest_cache, false);
-        let databases = crate::commands::db::Databases::new(self.loaded, home, None);
-        let notes = || folder(fastgate_store::CacheShare::Builds);
-        let rust = fastgate_lang_rust::language::Rust::new()
-            .with_databases(&databases)
-            .with_notes(&notes);
-        let pytest = || folder(fastgate_store::CacheShare::Pytest);
-        let python = fastgate_lang_python::Python::new(&pytest);
-        let languages = crate::languages::run(&go, &python, &web, &cmake, &rust);
-        let at = reuse::At {
-            home,
-            project: self.project,
-            run_id: self.run_id,
-            dir,
-            checkout: self.checkout,
-        };
-        let keyed = reuse::Keyed::new(
-            self.loaded,
-            self.selection,
-            &self.picked.rust_scopes,
-            &languages,
-            at,
-        );
-        decide(keyed.verdicts(args), &keyed.planned.config, &languages)
+        crate::languages::of_project((self.loaded, home, self.project), None, |languages| {
+            let at = reuse::At {
+                home,
+                project: self.project,
+                run_id: self.run_id,
+                dir,
+                checkout: self.checkout,
+            };
+            let keyed = reuse::Keyed::new(
+                self.loaded,
+                self.selection,
+                &self.picked.rust_scopes,
+                languages,
+                at,
+            );
+            decide(keyed.verdicts(args), &keyed.planned.config, languages)
+        })
     }
 }
 

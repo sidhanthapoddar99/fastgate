@@ -5,18 +5,60 @@ use fastgate_lang_cmake::Cmake;
 use fastgate_lang_dotnet::Dotnet;
 use fastgate_lang_go::Go;
 use fastgate_lang_python::Python;
+use fastgate_lang_rust::jobs::Funding;
 use fastgate_lang_rust::language::Rust;
 use fastgate_lang_unity::Unity;
 use fastgate_lang_web::Web;
+use fastgate_queue::Lease;
 use fastgate_run::language::Languages;
+use fastgate_store::{CacheShare, Home, ProjectId};
+use fastgate_workspace::config::Loaded;
 
 /// The language lint registers, which builds no tests.
 static LINT: Rust = Rust::new();
 
+/// Only a worker starts targets. These settings control how they run, and no pass key reads them.
+pub(crate) struct Running<'a> {
+    pub(crate) fresh: bool,
+    pub(crate) only_go_source: bool,
+    pub(crate) funding: Option<Funding>,
+    pub(crate) lease: &'a Lease,
+}
+
+/// Give a lookup or worker the same languages. They borrow the lazy cache folders for the
+/// duration of `use_languages`, so a lookup opens only the folders it needs.
+pub(crate) fn of_project<T>(
+    (loaded, home, project): (&Loaded, &Home, &ProjectId),
+    running: Option<Running<'_>>,
+    use_languages: impl FnOnce(&Languages<'_>) -> T,
+) -> T {
+    let fresh = running.as_ref().is_some_and(|run| run.fresh);
+    let only_go_source = running.as_ref().is_some_and(|run| run.only_go_source);
+    let lease = running.as_ref().map(|run| run.lease);
+    let funding = running.and_then(|run| run.funding);
+
+    let folder = |share| home.cache_dir(share, project).map(|(path, _)| path);
+    let go_cache = || folder(CacheShare::Go);
+    let go_temp = || folder(CacheShare::GoTemp);
+    let go = Go::new(&go_cache, &go_temp, fresh).over_change(only_go_source);
+    let cmake_builds = || folder(CacheShare::Cmake);
+    let cmake = Cmake::new(&cmake_builds);
+    let jest_cache = || folder(CacheShare::Jest);
+    let web = Web::new(&jest_cache, fresh);
+    let databases = crate::commands::db::Databases::new(loaded, home, lease);
+    let notes = || folder(CacheShare::Builds);
+    let rust = Rust::with_funding(funding)
+        .with_databases(&databases)
+        .with_notes(&notes);
+    let pytest = || folder(CacheShare::Pytest);
+    let python = Python::new(&pytest);
+    use_languages(&run(&go, &python, &web, &cmake, &rust))
+}
+
 /// The languages a run dispatches to, and the crate that places their build outputs. `go` holds
 /// the run's project's shared Go build cache, `python` where its test times are kept, `web` its
 /// Jest cache, `cmake` its folder of CMake builds, and `rust` how widely a Rust group build may run.
-pub(crate) fn run<'a>(
+fn run<'a>(
     go: &'a Go<'a>,
     python: &'a Python<'a>,
     web: &'a Web<'a>,

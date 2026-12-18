@@ -934,6 +934,12 @@ struct Started<'a> {
     fresh: bool,
 }
 
+type TargetResults = (
+    Report,
+    Option<record::Pending>,
+    fastgate_run::verdict_cache::Finished,
+);
+
 /// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
 /// and the store only serves later runs, so a history that cannot be read or written is a
 /// warning, and the run goes on.
@@ -944,14 +950,31 @@ fn targets(
     guard: Guard,
     progress: &mut Progress,
     diags: &mut Vec<Diagnostic>,
-) -> Result<
-    (
-        Report,
-        Option<record::Pending>,
-        fastgate_run::verdict_cache::Finished,
-    ),
-    Failure,
-> {
+) -> Result<TargetResults, Failure> {
+    // A build the coordinator funds with its pool's threads runs as wide as the pool funds it.
+    let funding = run
+        .job
+        .and_then(|job| job.funding(&run.loaded.config, run.machine.gate_memory()));
+    let running = crate::languages::Running {
+        fresh: run.fresh,
+        only_go_source: picked.only_go_source,
+        funding,
+        lease: run.machine.lease(),
+    };
+    let project = (run.loaded, run.home, run.project);
+    crate::languages::of_project(project, Some(running), |languages| {
+        run_targets(run, picked, (filter, guard), progress, diags, languages)
+    })
+}
+
+fn run_targets(
+    run: &Started<'_>,
+    picked: &Picked,
+    (filter, guard): (Option<&Filter>, Guard),
+    progress: &mut Progress,
+    diags: &mut Vec<Diagnostic>,
+    languages: &fastgate_run::language::Languages<'_>,
+) -> Result<TargetResults, Failure> {
     let warn = |d: Box<Diagnostic>| Diagnostic {
         severity: fastgate_diag::Severity::Warning,
         ..*d
@@ -973,28 +996,6 @@ fn targets(
     let part = run.job.and_then(|job| job.part.as_ref());
     let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
-    let folder = |share| run.home.cache_dir(share, run.project).map(|(path, _)| path);
-    let go_cache = || folder(fastgate_store::CacheShare::Go);
-    let go_temp = || folder(fastgate_store::CacheShare::GoTemp);
-    let go = fastgate_lang_go::Go::new(&go_cache, &go_temp, run.fresh)
-        .over_change(picked.only_go_source);
-    let cmake_builds = || folder(fastgate_store::CacheShare::Cmake);
-    let cmake = fastgate_lang_cmake::Cmake::new(&cmake_builds);
-    let jest_cache = || folder(fastgate_store::CacheShare::Jest);
-    let web = fastgate_lang_web::Web::new(&jest_cache, run.fresh);
-    // A build the coordinator funds with its pool's threads runs as wide as the pool funds it.
-    let funding = run
-        .job
-        .and_then(|job| job.funding(&run.loaded.config, run.machine.gate_memory()));
-    let lease = Some(run.machine.lease());
-    let databases = super::db::Databases::new(run.loaded, run.home, lease);
-    let notes = || folder(fastgate_store::CacheShare::Builds);
-    let rust = fastgate_lang_rust::language::Rust::with_funding(funding)
-        .with_databases(&databases)
-        .with_notes(&notes);
-    let pytest = || folder(fastgate_store::CacheShare::Pytest);
-    let python = fastgate_lang_python::Python::new(&pytest);
-    let languages = crate::languages::run(&go, &python, &web, &cmake, &rust);
     // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
     // reused pass is keyed by that plan, so the verdict cache reads the planned config too.
     let selection = run.job.map_or(run.selection, |job| &job.selection);
@@ -1005,7 +1006,7 @@ fn targets(
         dir: run.run_dir,
         checkout: run.checkout,
     };
-    let keyed = reuse::Keyed::new(run.loaded, selection, &picked.rust_scopes, &languages, at);
+    let keyed = reuse::Keyed::new(run.loaded, selection, &picked.rust_scopes, languages, at);
     let config = &keyed.planned.config;
     let req = Request {
         root: &run.loaded.root,
@@ -1014,7 +1015,7 @@ fn targets(
         part,
         file_cases: Some(&file_cases),
         scoped: &keyed.scoped,
-        languages: &languages,
+        languages,
         dir: run.run_dir,
         invocation_folder: run.invocation_folder,
         run_id: run.run_id,
@@ -1095,7 +1096,7 @@ fn targets(
         (&mut report, &mut finished.notes),
     )?;
     if run.job.is_none() {
-        let place = (run.loaded.root.as_path(), config, &languages);
+        let place = (run.loaded.root.as_path(), config, languages);
         let since = machine::again::since(Some(&run.answered), run.run_id);
         let look = |leaves| {
             machine::again::moved(
@@ -1107,7 +1108,7 @@ fn targets(
         };
         machine::again::check(config, (&mut report, &mut finished.notes), look);
     }
-    let place = (run.loaded.root.as_path(), config, &languages);
+    let place = (run.loaded.root.as_path(), config, languages);
     let asked = run.verdicts.is_some() && filter.is_none();
     machine::again::failed(
         &report,

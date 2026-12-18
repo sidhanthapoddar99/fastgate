@@ -60,6 +60,28 @@ fn edit(project: &Sample, name: &str, comment: &str) {
     fs::write(source(project.dir.path(), name), text).unwrap();
 }
 
+/// The starter has no lease or funding. A shadow run sends the same targets to workers
+/// with both, so their keys must find the very passes the starter used.
+#[test]
+fn the_first_look_and_the_workers_match_the_same_pass_for_each_target() {
+    let project = workspace();
+    run_all(&project, &[]);
+    let before = tickets(&project);
+    let lookup = super::fully_reused(&project, &[]);
+    assert_eq!(tickets(&project), before, "{lookup}");
+
+    let ran = executions(&project).len();
+    let (exit, workers) = super::run_in_shell(&project, &["--cache-shadow"], &[]);
+    assert_eq!(exit, 0, "{workers}");
+    assert_only_ran(&workers, &executions(&project)[ran..], &NAMES);
+    for name in NAMES {
+        let reused = &target(&lookup, name)["reused"];
+        let shadow = &target(&workers, name)["shadow"];
+        assert_eq!(shadow["would_reuse"], true, "{name}: {workers}");
+        assert_eq!(shadow["origin"], reused["origin"], "{name}: {workers}");
+    }
+}
+
 #[test]
 fn a_fully_reused_run_ends_while_another_run_holds_the_machine() {
     let project = workspace();
