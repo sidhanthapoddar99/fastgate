@@ -142,10 +142,18 @@ fn call(what: impl Into<String>) {
     lock(&CALLS).push(what.into());
 }
 
-fn hold(dir: &Path, _: Option<Instant>) -> Result<fastgate_exec::isolation::UnitCheck, String> {
+fn hold(
+    dir: &Path,
+    _: Option<Instant>,
+    command: Option<(&Slice, u32)>,
+) -> Result<fastgate_exec::isolation::UnitCheck, String> {
     let kind = if dir.extension().is_some_and(|ext| ext == "scope") {
+        let (slice, pid) = command.expect("a gated command");
+        assert_eq!(dir.parent(), Some(slice.dir()));
+        assert_ne!(pid, 0);
         "scope"
     } else {
+        assert!(command.is_none());
         "slice"
     };
     call(format!("hold {kind}"));

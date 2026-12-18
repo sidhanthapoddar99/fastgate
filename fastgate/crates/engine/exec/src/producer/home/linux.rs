@@ -213,7 +213,10 @@ impl LinuxHome {
             .map_err(std::io::Error::other)?;
         if let Some(hold) = hold {
             let parent = scope.parent().expect("verified producer slice");
-            let units = [hold(parent, deadline), hold(&scope, deadline)];
+            let units = [
+                hold(parent, deadline, None),
+                hold(&scope, deadline, Some((slice, pid))),
+            ];
             for unit in units {
                 lock(&self.checks).push(unit.map_err(std::io::Error::other)?);
             }

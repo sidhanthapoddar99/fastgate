@@ -2,7 +2,11 @@ use super::*;
 use crate::isolation::spec::{Level, UnitSpec};
 use std::time::Duration;
 
-fn no_evidence(_: &Path, _: Option<Instant>) -> Result<UnitCheck, String> {
+fn no_evidence(
+    _: &Path,
+    _: Option<Instant>,
+    _: Option<(&Slice, u32)>,
+) -> Result<UnitCheck, String> {
     Ok(Box::new(|| Ok(())))
 }
 
