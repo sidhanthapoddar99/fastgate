@@ -4,9 +4,13 @@
 //! `--reads-audit` makes the run a read audit for `fastgate check --reads`: it reuses nothing,
 //! keeps nothing, and leaves what it found in the folder it names.
 
+use super::{Checkout, Folder, Home, ProjectId};
 use crate::selection::reuses_nothing;
 use clap::{Arg, ArgAction, ArgMatches};
-use fastgate_workspace::config::Config;
+use fastgate_lang_rust::cargo::{Scopes, scoped_runs};
+use fastgate_run::{language::Languages, verdict_cache};
+use fastgate_workspace::config::{Config, Loaded, Run};
+use std::{borrow::Cow, collections::BTreeMap};
 
 /// The run's reuse flags.
 pub(super) fn args() -> [Arg; 4] {
@@ -61,4 +65,61 @@ pub(super) fn shadow(m: &ArgMatches) -> bool {
 /// target's key counts.
 pub(super) fn asked(m: &ArgMatches, config: &Config) -> bool {
     looks_only(m) || !reuses_nothing(m, config)
+}
+
+/// Where the run looks for passes and records its results.
+pub(super) struct At<'a> {
+    pub(super) home: &'a Home,
+    pub(super) project: &'a ProjectId,
+    pub(super) run_id: &'a str,
+    pub(super) dir: &'a Folder,
+    pub(super) checkout: &'a Checkout,
+}
+
+/// A stored pass is keyed by the Cargo plan of the whole selection. The starter, coordinator
+/// and each worker must agree on that plan and on the narrower runs chosen for a change.
+pub(super) struct Keyed<'a> {
+    pub(super) planned: Cow<'a, Loaded>,
+    pub(super) scoped: BTreeMap<String, Run>,
+    languages: &'a Languages<'a>,
+    at: At<'a>,
+}
+
+impl<'a> Keyed<'a> {
+    pub(super) fn new(
+        loaded: &'a Loaded,
+        selection: &[String],
+        scopes: &Scopes,
+        languages: &'a Languages<'a>,
+        at: At<'a>,
+    ) -> Self {
+        let planned = fastgate_lang_rust::builds::group::loaded_for_run(loaded, selection);
+        let scoped = scoped_runs(&planned.config.runs, scopes);
+        Self {
+            planned,
+            scoped,
+            languages,
+            at,
+        }
+    }
+
+    pub(super) fn verdicts<'v>(&'v self, args: &'v ArgMatches) -> Option<verdict_cache::Run<'v>> {
+        let scope = verdict_cache::Scope {
+            loaded: &self.planned,
+            scoped: &self.scoped,
+            home: self.at.home,
+            project: self.at.project,
+            run_id: self.at.run_id,
+            dir: self.at.dir,
+            languages: self.languages,
+            shadow: shadow(args),
+            repo: self.at.checkout.repo().ok()?.clone(),
+        };
+        let reload = Box::new(move || {
+            crate::commands::load_args::load_options(args)
+                .ok()
+                .map(|(options, _)| options)
+        });
+        verdict_cache::Run::new(scope, reload)
+    }
 }

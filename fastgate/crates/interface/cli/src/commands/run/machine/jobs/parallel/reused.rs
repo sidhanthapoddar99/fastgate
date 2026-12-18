@@ -9,8 +9,8 @@
 use super::super::super::again;
 use super::super::{Failure, Home, Work, fault, reports};
 use super::{Batch, Driver, Settled};
-use crate::commands::run::leaf_evidence;
 use crate::commands::run::machine::look::reused_run;
+use crate::commands::run::{leaf_evidence, reuse};
 use crate::frame::events::seen::{Ended, Seen};
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -42,7 +42,7 @@ impl Driver<'_, '_> {
         if self.interrupt.requested() {
             return Ok(());
         }
-        let (home, looks_only) = (self.home, crate::commands::run::reuse::looks_only(args));
+        let (home, looks_only) = (self.home, reuse::looks_only(args));
         type Verdicts<'a> = verdict_cache::Run<'a>;
         let decide =
             |verdicts: Option<Verdicts<'_>>, planned: &_, languages: &Languages<'_>| match verdicts
@@ -71,7 +71,6 @@ impl Work<'_> {
         args: &clap::ArgMatches,
         decide: impl FnOnce(Option<verdict_cache::Run<'_>>, &Config, &Languages<'_>) -> T,
     ) -> T {
-        let shadow = crate::commands::run::reuse::shadow(args);
         let folder = |share| home.cache_dir(share, self.project).map(|(path, _)| path);
         let go_cache = || folder(fastgate_store::CacheShare::Go);
         let go_temp = || folder(fastgate_store::CacheShare::GoTemp);
@@ -88,32 +87,21 @@ impl Work<'_> {
         let pytest = || folder(fastgate_store::CacheShare::Pytest);
         let python = fastgate_lang_python::Python::new(&pytest);
         let languages = crate::languages::run(&go, &python, &web, &cmake, &rust);
-        // A reused pass is keyed by the run's Cargo plan, which a worker reads from the whole
-        // selection too, so a pass built with a group and one built alone never share a key.
-        let planned =
-            fastgate_lang_rust::builds::group::loaded_for_run(self.loaded, self.selection);
-        let scopes = &self.picked.rust_scopes;
-        let scoped = fastgate_lang_rust::cargo::scoped_runs(&planned.config.runs, scopes);
-        let reload = Box::new(move || {
-            crate::commands::load_args::load_options(args)
-                .ok()
-                .map(|(options, _)| options)
-        });
-        let verdicts = self.checkout.repo().ok().and_then(|repo| {
-            let scope = verdict_cache::Scope {
-                loaded: &planned,
-                scoped: &scoped,
-                home,
-                project: self.project,
-                run_id: self.run_id,
-                dir,
-                languages: &languages,
-                shadow,
-                repo: repo.clone(),
-            };
-            verdict_cache::Run::new(scope, reload)
-        });
-        decide(verdicts, &planned.config, &languages)
+        let at = reuse::At {
+            home,
+            project: self.project,
+            run_id: self.run_id,
+            dir,
+            checkout: self.checkout,
+        };
+        let keyed = reuse::Keyed::new(
+            self.loaded,
+            self.selection,
+            &self.picked.rust_scopes,
+            &languages,
+            at,
+        );
+        decide(keyed.verdicts(args), &keyed.planned.config, &languages)
     }
 }
 

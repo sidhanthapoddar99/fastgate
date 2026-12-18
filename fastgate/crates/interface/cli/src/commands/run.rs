@@ -973,12 +973,6 @@ fn targets(
     let part = run.job.and_then(|job| job.part.as_ref());
     let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
-    // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
-    // reused pass is keyed by that plan, so the verdict cache reads the planned config too.
-    let selection = run.job.map_or(run.selection, |job| &job.selection);
-    let planned = fastgate_lang_rust::builds::group::loaded_for_run(run.loaded, selection);
-    let config = &planned.config;
-    let scoped = fastgate_lang_rust::cargo::scoped_runs(&config.runs, &picked.rust_scopes);
     let folder = |share| run.home.cache_dir(share, run.project).map(|(path, _)| path);
     let go_cache = || folder(fastgate_store::CacheShare::Go);
     let go_temp = || folder(fastgate_store::CacheShare::GoTemp);
@@ -1001,13 +995,25 @@ fn targets(
     let pytest = || folder(fastgate_store::CacheShare::Pytest);
     let python = fastgate_lang_python::Python::new(&pytest);
     let languages = crate::languages::run(&go, &python, &web, &cmake, &rust);
+    // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
+    // reused pass is keyed by that plan, so the verdict cache reads the planned config too.
+    let selection = run.job.map_or(run.selection, |job| &job.selection);
+    let at = reuse::At {
+        home: run.home,
+        project: run.project,
+        run_id: run.run_id,
+        dir: run.run_dir,
+        checkout: run.checkout,
+    };
+    let keyed = reuse::Keyed::new(run.loaded, selection, &picked.rust_scopes, &languages, at);
+    let config = &keyed.planned.config;
     let req = Request {
         root: &run.loaded.root,
         config,
         targets: &picked.targets,
         part,
         file_cases: Some(&file_cases),
-        scoped: &scoped,
+        scoped: &keyed.scoped,
         languages: &languages,
         dir: run.run_dir,
         invocation_folder: run.invocation_folder,
@@ -1031,29 +1037,7 @@ fn targets(
             .job
             .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
     };
-    let decisions = |look: bool| {
-        let args = look.then_some(run.args)?;
-        let repo = run.checkout.repo().ok()?.clone();
-        let scope = fastgate_run::verdict_cache::Scope {
-            loaded: &planned,
-            scoped: &scoped,
-            home: run.home,
-            project: run.project,
-            run_id: run.run_id,
-            dir: run.run_dir,
-            languages: &languages,
-            shadow: reuse::shadow(args),
-            repo,
-        };
-        fastgate_run::verdict_cache::Run::new(
-            scope,
-            Box::new(move || {
-                crate::commands::load_args::load_options(args)
-                    .ok()
-                    .map(|(options, _)| options)
-            }),
-        )
-    };
+    let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
     let mut verdicts = decisions(run.verdicts.is_some());
     let audit = reuse::audit(run.args);
     if let Some(verdicts) = verdicts.as_mut().filter(|_| audit.is_some()) {
