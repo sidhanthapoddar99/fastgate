@@ -5,6 +5,7 @@
 #[cfg(target_os = "linux")]
 use crate::capabilities::Readings;
 use crate::capabilities::{Declared, PeakKind};
+use fastgate_base::kernel_files;
 
 /// The Linux host readings. With `scopes` false the manager is not asked and reads as unable to
 /// make scopes, as for a queue that runs without them.
@@ -67,7 +68,9 @@ pub fn pressure(resource: &str, line: &str, seen: &mut bool) -> Result<Option<f6
     match std::fs::read_to_string(format!("/proc/pressure/{resource}")) {
         Ok(text) => {
             *seen = true;
-            avg10(&text, line).map(Some).ok_or(Unreadable)
+            kernel_files::pressure_avg10(&text, line)
+                .map(Some)
+                .ok_or(Unreadable)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && !*seen => Ok(None),
         Err(_) => Err(Unreadable),
@@ -78,49 +81,42 @@ pub fn pressure(resource: &str, line: &str, seen: &mut bool) -> Result<Option<f6
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unreadable;
 
-/// The `avg10` field of the pressure line that starts with `line`, when it is a percentage.
-pub fn avg10(text: &str, line: &str) -> Option<f64> {
-    let value: f64 = text
-        .lines()
-        .find(|l| l.starts_with(line))?
-        .split_whitespace()
-        .find_map(|f| f.strip_prefix("avg10="))?
-        .parse()
-        .ok()?;
-    (0.0..=100.0).contains(&value).then_some(value)
-}
-
 /// The one-minute load average, when it can be read.
 pub fn loadavg() -> Option<f64> {
-    let value: f64 = std::fs::read_to_string("/proc/loadavg")
-        .ok()?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()?;
-    (value.is_finite() && value >= 0.0).then_some(value)
+    let text = std::fs::read_to_string("/proc/loadavg").ok()?;
+    kernel_files::load1(&text).filter(|load| load.is_finite() && *load >= 0.0)
 }
 
 /// The share of the machine's memory that is available, when it can be read.
 pub fn available_memory_share() -> Option<f64> {
-    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let field = |name: &str| -> Option<f64> {
-        text.lines()
-            .find(|l| l.starts_with(name))?
-            .split_whitespace()
-            .nth(1)?
-            .parse()
-            .ok()
-    };
-    let (available, total) = (field("MemAvailable:")?, field("MemTotal:")?);
-    let share = available / total;
-    (total.is_finite() && total > 0.0 && (0.0..=1.0).contains(&share)).then_some(share)
+    memory_share(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+fn memory_share(text: &str) -> Option<f64> {
+    let available = kernel_files::meminfo(text, "MemAvailable")?;
+    let total = kernel_files::meminfo(text, "MemTotal")?;
+    (total > 0 && available <= total).then(|| available as f64 / total as f64)
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::capabilities::{Enforcement, Kind, Probed};
+
+    #[test]
+    fn memory_without_its_kb_unit_is_unread() {
+        assert_eq!(
+            memory_share("MemTotal: 100 kB\nMemAvailable: 50 kB\n"),
+            Some(0.5)
+        );
+        assert_eq!(
+            memory_share("MemTotal: 100 MB\nMemAvailable: 50 MB\n"),
+            None
+        );
+        assert_eq!(memory_share("MemTotal: 100 kB\nMemAvailable: 50\n"), None);
+        assert_eq!(memory_share("MemTotal: 0 kB\nMemAvailable: 0 kB\n"), None);
+        assert_eq!(memory_share("MemTotal: 20 kB\nMemAvailable: 50 kB\n"), None);
+    }
 
     #[test]
     fn this_host_declares_what_its_manager_says() {

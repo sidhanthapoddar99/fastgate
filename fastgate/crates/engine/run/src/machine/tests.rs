@@ -1,10 +1,12 @@
 use super::*;
+use fastgate_base::kernel_files::pressure_avg10;
 
 #[test]
 fn pressure_reads_avg10_and_any_full_signal_makes_the_machine_over_full() {
     let text = "some avg10=61.20 avg60=3.00 avg300=1.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
-    assert_eq!(host::avg10(text, "some"), Some(61.2));
-    assert_eq!(host::avg10(text, "full"), Some(0.0));
+    assert_eq!(pressure_avg10(text, "some"), Some(61.2));
+    assert_eq!(pressure_avg10(text, "full"), Some(0.0));
+    assert_eq!(pressure_avg10("someone avg10=9.00\n", "some"), None);
     assert!(
         over_full(Some(0.2), Some(0.5), Some(61.2), Some(0.0)),
         "a CPU burst the load average has not seen"
