@@ -73,3 +73,21 @@ fn order_by_duration_when_threads_not_job_count_exceed_capacity() {
     assert!(!contended(8, [4, 4].into_iter()));
     assert!(contended(u32::MAX, [u32::MAX, 1].into_iter()));
 }
+
+/// The earliest expected release among the jobs already running. Jobs chosen
+/// in this wave are longest first, so a shorter one can finish alongside them.
+/// An unknown or overdue active job may release its threads immediately.
+pub(super) fn window(batch: &Batch) -> Duration {
+    let now = std::time::Instant::now();
+    batch
+        .active
+        .keys()
+        .map(|id| {
+            let Some(time) = batch.least.get(id.names().0) else {
+                return Duration::ZERO;
+            };
+            time.saturating_sub(now.saturating_duration_since(batch.spans[id].start))
+        })
+        .min()
+        .unwrap_or(Duration::MAX)
+}

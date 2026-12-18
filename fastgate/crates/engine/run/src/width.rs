@@ -50,7 +50,7 @@ struct Leaf<Id> {
 ///
 /// `width` is the lease's whole width and `active` holds the widths of the leaves already
 /// running. Each ready leaf, in order, first takes its minimum while the spare width holds it;
-/// the first one that does not fit stops the walk. Then the spare width fills the chosen leaves
+/// after a miss only jobs that fit the backfill window may pass. Spare width fills the chosen leaves
 /// up to their maximums, in the same order. Without `parallel`, at most one leaf runs at a time.
 ///
 /// A capped Rust target builds on its own width, so it starts at one thread only when `pooled`
@@ -62,6 +62,7 @@ pub fn split<'a, Id, E>(
     parallel: bool,
     ready: impl IntoIterator<Item = Result<(Id, &'a str, &'a RunKind), E>>,
     pooled: impl Fn(&Id, &[&Id]) -> bool,
+    backfill: impl Fn(&Id) -> bool,
 ) -> Result<BTreeMap<Id, u32>, E>
 where
     Id: Ord + Clone,
@@ -75,7 +76,9 @@ where
     let mut seen = Vec::new();
     let mut alone = std::collections::BTreeSet::new();
     loop {
-        let (chosen, left) = walk(width, spare, parallel, &mut ready, &mut seen, &alone)?;
+        let (chosen, left) = walk(
+            width, spare, parallel, &mut ready, &mut seen, &alone, &backfill,
+        )?;
         let lonely: Vec<usize> = chosen
             .iter()
             .copied()
@@ -99,7 +102,7 @@ where
 
 /// The leaves the walk chooses, by their place in `seen`, and the width they leave spare. A leaf in
 /// `alone` takes its cap, within the lease, as its minimum. Leaves come from `ready` only as the
-/// walk first reaches them, so a later walk, which stops no later, reads none again.
+/// walk first reaches them, so a later walk reads none again.
 fn walk<'a, Id, E>(
     width: u32,
     mut spare: u32,
@@ -107,12 +110,17 @@ fn walk<'a, Id, E>(
     ready: &mut impl Iterator<Item = Result<(Id, &'a str, &'a RunKind), E>>,
     seen: &mut Vec<Leaf<Id>>,
     alone: &std::collections::BTreeSet<usize>,
+    backfill: &impl Fn(&Id) -> bool,
 ) -> Result<(Vec<usize>, u32), E>
 where
     E: From<TooWide>,
 {
     let mut chosen = Vec::new();
+    let mut blocked = false;
     for at in 0.. {
+        if spare == 0 {
+            break;
+        }
         if at == seen.len() {
             let Some(leaf) = ready.next() else {
                 break;
@@ -142,7 +150,11 @@ where
             leaf.min
         };
         if min > spare {
-            break;
+            blocked = true;
+            continue;
+        }
+        if blocked && !backfill(&leaf.id) {
+            continue;
         }
         spare -= min;
         chosen.push(at);

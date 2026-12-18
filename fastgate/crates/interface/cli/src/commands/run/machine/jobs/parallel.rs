@@ -386,6 +386,17 @@ impl Driver<'_, '_> {
             return Ok(BTreeMap::new());
         }
         let active = batch.held();
+        let window = std::cell::OnceCell::new();
+        let backfill = |id: &JobId| {
+            // A Rust case time is a lower bound, not an estimate of the whole target.
+            !matches!(
+                self.work.loaded.config.runs[id.run_name()].kind,
+                RunKind::Rust(_)
+            ) && batch
+                .least
+                .get(id.names().0)
+                .is_some_and(|time| *time <= *window.get_or_init(|| order::window(batch)))
+        };
         let ready = ready.into_iter().map(|id| {
             let name = id.run_name();
             Ok((id.clone(), name, &self.work.loaded.config.runs[name].kind))
@@ -401,7 +412,7 @@ impl Driver<'_, '_> {
                 batch.folders.running(key) || others.iter().any(|other| folder(other) == Some(key))
             })
         };
-        fastgate_run::width::split(self.width, &active, self.parallel, ready, pooled)
+        fastgate_run::width::split(self.width, &active, self.parallel, ready, pooled, backfill)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {

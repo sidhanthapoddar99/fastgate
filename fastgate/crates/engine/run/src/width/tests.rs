@@ -73,6 +73,7 @@ fn pooled(
                 running.contains(&key) || others.iter().any(|other| folder(other) == Some(key))
             })
         },
+        |_| false,
     )
 }
 
@@ -228,4 +229,23 @@ fn a_capped_rust_target_starts_at_one_only_beside_a_leaf_of_its_folder() {
         BTreeMap::from([("a", 1), ("b", 7)]),
         "an uncapped target needs no cap"
     );
+}
+
+#[test]
+fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
+    let ready = [
+        ("big", command(Some(6))),
+        ("late", command(Some(2))),
+        ("quick", command(Some(2))),
+        ("extra", command(Some(2))),
+    ];
+    let chosen: Result<_, TooWide> = split(
+        8,
+        &[5],
+        true,
+        ready.iter().map(|(name, kind)| Ok((*name, *name, kind))),
+        |_, _| false,
+        |name| matches!(*name, "quick" | "extra"),
+    );
+    assert_eq!(chosen.unwrap(), BTreeMap::from([("quick", 2)]));
 }
