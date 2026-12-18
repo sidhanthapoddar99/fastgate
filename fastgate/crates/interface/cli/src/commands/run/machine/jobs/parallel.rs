@@ -1,6 +1,7 @@
 //! Dispatch the ready graph using the enclosing lease's CPU width.
 
 mod charge;
+use fastgate_exec::process::capture::locks;
 mod order;
 mod report;
 mod reused;
@@ -68,6 +69,7 @@ impl Settled {
 const MAX_TRACE_STAGES: usize = 16_384;
 
 struct JobSpan {
+    probe: Option<locks::Probe>,
     start: Instant,
     end: Option<Instant>,
     reason: &'static str,
@@ -113,6 +115,7 @@ struct Batch {
 }
 
 enum WorkerEvent {
+    Command(JobId, locks::Probe),
     CaseFailed(JobId, RunId),
     /// A leaf's result, and why its processes could not be shown retired when they could not.
     Finished(JobId, RunId, Settled, Option<String>),
@@ -190,6 +193,7 @@ impl Driver<'_, '_> {
     }
 
     fn drive(&self, batch: &mut Batch, logs: LogDirectory) -> Result<(), Failure> {
+        let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
         thread::scope(|scope| {
             let (send, receive) = mpsc::channel();
@@ -237,6 +241,13 @@ impl Driver<'_, '_> {
                         })?;
                     }
                     self.lend_spare(batch);
+                    if Instant::now() >= next_sample {
+                        let probes = batch.active.keys().filter_map(|id| {
+                            Some((id.names().0, batch.spans.get(id)?.probe.as_ref()?))
+                        });
+                        locks::sample(&self.capture, probes);
+                        next_sample = Instant::now() + locks::INTERVAL;
+                    }
                     if batch.active.is_empty() {
                         batch.interrupted = interrupted;
                         return Ok(());
@@ -347,6 +358,7 @@ impl Driver<'_, '_> {
                 batch.spans.insert(
                     id.clone(),
                     JobSpan {
+                        probe: Default::default(),
                         start: Instant::now(),
                         end: None,
                         reason,
@@ -420,6 +432,11 @@ impl Driver<'_, '_> {
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
         match event {
+            WorkerEvent::Command(id, probe) => {
+                if let Some(span) = batch.spans.get_mut(&id) {
+                    span.probe = Some(probe);
+                }
+            }
             WorkerEvent::CaseFailed(id, run) => {
                 if batch.graph.stopped().is_none() {
                     batch
@@ -444,6 +461,12 @@ impl Driver<'_, '_> {
                 }
                 if let Some(span) = batch.spans.get_mut(&id) {
                     span.end = Some(Instant::now());
+                    if let Some(lock) = span.probe.take().and_then(locks::Probe::into_report)
+                        && let Settled::Judged(packet) = &mut result
+                        && packet.has_target()
+                    {
+                        packet.worker.document["targets"][0]["file_lock"] = lock;
+                    }
                     if let Settled::Judged(packet) = &mut result
                         && packet.worker.document["targets"][0]["in_run_queue_ms"].is_u64()
                     {
@@ -525,6 +548,15 @@ impl Driver<'_, '_> {
                 verified_exec = true;
                 if birth.is_none() {
                     birth = fastgate_link::birth_of(pid);
+                    if let Some(tick) = birth
+                        && matches!(
+                            self.work.loaded.config.runs[id.run_name()].kind,
+                            RunKind::Command { .. }
+                        )
+                        && let Some(probe) = locks::Probe::new(&self.capture, pid, tick)
+                    {
+                        let _ = send.send(WorkerEvent::Command(id.clone(), probe));
+                    }
                 }
                 if let Some(tick) = birth {
                     channel.read(pid, tick);

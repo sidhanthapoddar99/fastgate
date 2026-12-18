@@ -206,3 +206,19 @@ fn the_runs_own_place_is_never_past_the_last_one() {
     };
     assert_eq!(place(&wait), "2nd of 2");
 }
+
+#[test]
+fn observed_file_lock_names_verified_processes_and_never_guesses_a_duration() {
+    let mut target = json!({"file_lock": {
+        "device_inode": "08:03:144", "waiter_pid": 93, "holder_pid": 99, "holder_target": "api"
+    }});
+    assert_eq!(
+        busy_text(&target, None),
+        "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, target api)"
+    );
+    target["file_lock"]["holder_target"] = Value::Null;
+    assert_eq!(
+        busy_text(&target, None),
+        "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, target unknown)"
+    );
+}

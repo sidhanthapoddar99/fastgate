@@ -349,6 +349,13 @@ fn reused_whole(rows: &[Value]) -> Option<Value> {
 /// started gave no report, because the sum would leave that part's time out.
 fn measured(target: &mut Value, merged: &Merge, wall: Duration) {
     crate::runview::output::busy_fields(target, merged.cpu(), None, wall.as_secs_f64() * 1000.0);
+    if let Some(lock) = merged
+        .packets
+        .iter()
+        .find_map(|p| p.worker.document["targets"][0].get("file_lock"))
+    {
+        target["file_lock"] = lock.clone();
+    }
     // A split target starts when its first fresh part starts.
     if !merged.incomplete
         && let Some((delay, part)) = merged

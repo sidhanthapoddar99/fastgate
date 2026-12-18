@@ -66,6 +66,11 @@ fn oom_killed() -> String {
 pub(super) static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
 
 impl Session {
+    /// The verified root of this session's independent worker slices, when scoped.
+    pub(super) fn capture_root(&self) -> Option<&Path> {
+        self.slice.as_ref().map(|slice| slice.dir.as_path())
+    }
+
     pub fn new() -> Result<Self, Failed> {
         tree::with_parallel_children(|| Self::prepare(Placement::Independent))
             .map_err(Failed::Start)?

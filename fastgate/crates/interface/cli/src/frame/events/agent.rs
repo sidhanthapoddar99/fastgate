@@ -396,6 +396,9 @@ pub(super) fn busy_text(measured: &Value, of: Option<u64>) -> String {
     {
         text.push_str(&format!(" · Cargo lock {}", millis(Some(ms))));
     }
+    if let Some(lock) = file_lock(&measured["file_lock"]) {
+        text.push_str(&lock);
+    }
     if let Some((ms, why)) = delay(measured) {
         text.push_str(&format!(" · in-run queue {} ({why})", millis(Some(ms))));
     } else if let Some((ms, why, name)) = rows(measured, "targets")
@@ -412,6 +415,16 @@ pub(super) fn busy_text(measured: &Value, of: Option<u64>) -> String {
         ));
     }
     text
+}
+
+fn file_lock(lock: &Value) -> Option<String> {
+    let file = lock["device_inode"].as_str()?;
+    let waiter = lock["waiter_pid"].as_u64()?;
+    let holder = lock["holder_pid"].as_u64()?;
+    let target = single_line(lock["holder_target"].as_str().unwrap_or("unknown"));
+    Some(format!(
+        " · file lock {file} (waiter PID {waiter}, holder PID {holder}, target {target})"
+    ))
 }
 
 fn delay(target: &Value) -> Option<(u64, &str)> {

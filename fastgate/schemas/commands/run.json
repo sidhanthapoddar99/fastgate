@@ -683,6 +683,17 @@
           "minimum": 0,
           "description": "The CPU time the target's processes used, every core summed: its cgroup's cpu.stat, plus the CPU each native case's process tree used, which runs outside that cgroup. null when no cgroup measured it or a case's CPU could not be read."
         },
+        "file_lock": {
+          "type": "object",
+          "description": "A sampled Linux lock wait after low CPU use. The holder PID is the kernel record, which can outlive the process. A target is named only for a live holder in a verified worker slice. No duration is inferred.",
+          "required": ["device_inode", "waiter_pid", "holder_pid", "holder_target"],
+          "properties": {
+            "device_inode": { "type": "string" },
+            "waiter_pid": { "type": "integer", "minimum": 1 },
+            "holder_pid": { "type": "integer", "minimum": 1 },
+            "holder_target": { "type": ["string", "null"] }
+          }
+        },
         "in_run_queue_ms": {
           "type": "integer",
           "minimum": 0,
