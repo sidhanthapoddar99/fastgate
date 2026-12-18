@@ -696,7 +696,27 @@ fn launch(
     let replay = cache.as_deref().is_none_or(|cache| cache.replays(t.name));
     let watch = (stage.watch, programs.as_ref(), replay);
     let started = target::In { compiler, ..*t };
-    let leaf = target::run(req, &started, watch, stage.progress, stage.phase, strict);
+    // Parts may follow their parent's steps or another part. Even the target's own steps
+    // run between lookup and launch, and can change a tool's answer.
+    let probes = cache
+        .as_deref()
+        .filter(|_| {
+            req.targets.len() == 1
+                && t.part.is_none()
+                && t.run.needs.is_empty()
+                && t.run.wrap.is_empty()
+                && t.run.kind.suite().is_some()
+        })
+        .and_then(|cache| cache.probes(t.name));
+    let leaf = target::run(
+        req,
+        &started,
+        watch,
+        stage.progress,
+        stage.phase,
+        strict,
+        probes,
+    );
     if let Some(cache) = cache {
         cache.target_ends(t.name);
     }

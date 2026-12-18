@@ -30,6 +30,7 @@ pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
+pub(crate) use tools::Probes;
 pub use tools::{SharedMetadata, run as ask_tool};
 
 use crate::language::Languages;

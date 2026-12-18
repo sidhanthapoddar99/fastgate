@@ -675,3 +675,36 @@ fn many_targets_sharing_one_tool_query_run_the_tool_once() {
         "shared tool query must execute once across all targets"
     );
 }
+
+#[test]
+fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() {
+    let checkout = Checkout::new(vec!["t".into()], |_| "shared.txt");
+    let lang = StubRust {
+        asks_a_tool: true,
+        ..StubRust::default()
+    };
+    let languages = Languages::new().with(&lang);
+    let dir = checkout.claim("probe-run");
+    let mut run = checkout.run(&checkout.home, &dir, &languages);
+    let query = ToolQuery::new("git", ["--version"], &checkout.loaded.root);
+    let env = &checkout.env;
+    assert!(run.probes("t").is_none());
+    run.decide_all(&checkout.asked(&checkout.names));
+    let probes = run.probes("t").expect("a pending target");
+    assert!(
+        probes
+            .get(&query, env)
+            .is_some_and(|version| version.contains("git version"))
+    );
+    assert!(run.probes("other").is_none());
+    let mut different = env.clone();
+    different.insert("VIRTUAL_ENV".into(), "/other".into());
+    assert!(probes.get(&query, &different).is_none());
+    let other = ToolQuery::new("git", ["--version"], checkout.dir.path());
+    assert!(probes.get(&other, env).is_none());
+    let other = ToolQuery::new("git", ["status"], &checkout.loaded.root);
+    assert!(probes.get(&other, env).is_none());
+    run.commands_ran();
+    assert!(run.probes("t").unwrap().get(&query, env).is_none());
+    assert_eq!(run.answers.calls(), 1, "a lookup starts no tool");
+}
