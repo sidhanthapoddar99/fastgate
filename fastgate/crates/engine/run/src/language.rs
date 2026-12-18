@@ -10,6 +10,9 @@ use fastgate_workspace::config::Run;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// A folder of the project in fastgate's home, made when first asked for.
+pub type Folder<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
+
 /// The memory one test process of a language needs, and what a message calls that process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaseMemory {

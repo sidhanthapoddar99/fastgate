@@ -17,10 +17,9 @@ use fastgate_workspace::config::{Run, Suite, SuiteTool};
 use fastgate_workspace::imports::python::is_test_file;
 use runner::PytestRunner;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// A folder of the project in fastgate's home, made when first asked for.
-pub type Folder<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
+use fastgate_run::language::Folder;
 
 /// The language of a Python project's tests.
 pub struct Python<'a> {

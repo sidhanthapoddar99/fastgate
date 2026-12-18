@@ -26,10 +26,9 @@ use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::language::{Ask, Language, PassInputs};
 use fastgate_workspace::config::{Run, SuiteTool};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// The project's folder of CMake builds in fastgate's home, made when first asked for.
-pub type Builds<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
+use fastgate_run::language::Folder as Builds;
 
 /// The language of a C or C++ project's tests.
 pub struct Cmake<'a> {

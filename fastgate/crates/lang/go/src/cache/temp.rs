@@ -16,7 +16,7 @@ const LEFT: Duration = Duration::from_secs(24 * 60 * 60);
 pub(crate) fn apply(
     own: &BTreeMap<String, String>,
     env: &mut BTreeMap<String, String>,
-    shared: &dyn Fn() -> fastgate_diag::Result<PathBuf>,
+    shared: fastgate_run::language::Folder<'_>,
 ) -> fastgate_diag::Result<()> {
     let set = match own.get(KEY) {
         Some(value) => !value.is_empty(),

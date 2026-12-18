@@ -12,10 +12,9 @@ use fastgate_run::language::{Ask, Language, PassInputs};
 use fastgate_workspace::config::{Run, Suite, SuiteTool};
 use runner::WebRunner;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// A folder of the project in fastgate's home, made when first asked for.
-pub type Folder<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
+use fastgate_run::language::Folder;
 
 /// The language of a TypeScript or JavaScript project's tests.
 pub struct Web<'a> {
