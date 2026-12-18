@@ -736,3 +736,8 @@ mod log_tests {
         assert_eq!(faults[0].exit_code(), 3);
     }
 }
+
+/// Whether the run's lease supplies a fresh temporary folder even for identical runs.
+pub(crate) fn metered_tmpdir() -> bool {
+    std::env::var_os(fastgate_base::env::TEMP_CONTROL_ENV).is_some()
+}

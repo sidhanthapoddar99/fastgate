@@ -108,7 +108,7 @@ fn one(
             Err(d) => return failed(log, d.cause.clone()),
         }
     }
-    if std::env::var_os("FG_TEMP_CONTROL").is_none() {
+    if !crate::process::metered_tmpdir() {
         env.insert(
             "TMPDIR".into(),
             req.scratch.staging().to_string_lossy().into_owned(),
