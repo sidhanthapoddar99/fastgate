@@ -1,7 +1,6 @@
 //! Dispatch the ready graph using the enclosing lease's CPU width.
 
 mod charge;
-use fastgate_exec::process::capture::locks;
 mod order;
 mod report;
 mod reused;
@@ -16,6 +15,7 @@ use crate::frame::LogDirectory;
 use crate::frame::worker::BuildFolder;
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
+use fastgate_exec::process::capture::locks;
 use fastgate_lang_rust::builds::group::{BuildPool, together};
 use fastgate_run::session::{
     StopReason,
@@ -402,15 +402,15 @@ impl Driver<'_, '_> {
         }
         let active = batch.held();
         let window = std::cell::OnceCell::new();
-        let backfill = |id: &JobId| {
+        let backfill = |id: &JobId, first: Option<&JobId>| {
             // A Rust case time is a lower bound, not an estimate of the whole target.
             !matches!(
                 self.work.loaded.config.runs[id.run_name()].kind,
                 RunKind::Rust(_)
-            ) && batch
-                .least
-                .get(id.names().0)
-                .is_some_and(|time| *time <= *window.get_or_init(|| order::window(batch)))
+            ) && batch.least.get(id.names().0).is_some_and(|time| {
+                let lead = first.map_or(Some(&Duration::MAX), |job| batch.least.get(job.names().0));
+                order::fits(*time, lead, *window.get_or_init(|| order::window(batch)))
+            })
         };
         let ready = ready.into_iter().map(|id| {
             let name = id.run_name();

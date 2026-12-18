@@ -53,6 +53,7 @@ struct Leaf<Id> {
 /// after a miss only jobs that fit the backfill window may pass. Spare width fills the chosen leaves
 /// up to their maximums, in the same order. Without `parallel`, at most one leaf runs at a time.
 ///
+/// The backfill predicate sees the candidate and the first job chosen in this walk.
 /// A capped Rust target builds on its own width, so it starts at one thread only when `pooled`
 /// says another leaf funds its builds: one of the other leaves chosen with it, or one that already
 /// runs. Otherwise its cap is its minimum, and the walk runs again without it at one thread.
@@ -62,7 +63,7 @@ pub fn split<'a, Id, E>(
     parallel: bool,
     ready: impl IntoIterator<Item = Result<(Id, &'a str, &'a RunKind), E>>,
     pooled: impl Fn(&Id, &[&Id]) -> bool,
-    backfill: impl Fn(&Id) -> bool,
+    backfill: impl Fn(&Id, Option<&Id>) -> bool,
 ) -> Result<BTreeMap<Id, u32>, E>
 where
     Id: Ord + Clone,
@@ -110,12 +111,12 @@ fn walk<'a, Id, E>(
     ready: &mut impl Iterator<Item = Result<(Id, &'a str, &'a RunKind), E>>,
     seen: &mut Vec<Leaf<Id>>,
     alone: &std::collections::BTreeSet<usize>,
-    backfill: &impl Fn(&Id) -> bool,
+    backfill: &impl Fn(&Id, Option<&Id>) -> bool,
 ) -> Result<(Vec<usize>, u32), E>
 where
     E: From<TooWide>,
 {
-    let mut chosen = Vec::new();
+    let mut chosen = Vec::<usize>::new();
     let mut blocked = false;
     for at in 0.. {
         if spare == 0 {
@@ -153,7 +154,7 @@ where
             blocked = true;
             continue;
         }
-        if blocked && !backfill(&leaf.id) {
+        if blocked && !backfill(&leaf.id, chosen.first().map(|&index| &seen[index].id)) {
             continue;
         }
         spare -= min;

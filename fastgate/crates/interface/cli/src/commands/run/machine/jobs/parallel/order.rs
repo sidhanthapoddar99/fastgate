@@ -91,3 +91,19 @@ pub(super) fn window(batch: &Batch) -> Duration {
         .min()
         .unwrap_or(Duration::MAX)
 }
+
+/// Unknown targets sort first. If the first chosen job has no measurement,
+/// it could finish immediately, just like a running job with no history.
+pub(super) fn fits(duration: Duration, lead: Option<&Duration>, active: Duration) -> bool {
+    !duration.is_zero() && lead.is_some_and(|time| duration <= active.min(*time))
+}
+
+#[test]
+fn backfill_respects_an_unknown_first_wave_and_the_active_deadline() {
+    let candidate = Duration::from_secs(50);
+    let known = Duration::from_secs(60);
+    assert!(!fits(candidate, None, Duration::MAX));
+    assert!(fits(candidate, Some(&known), Duration::MAX));
+    assert!(!fits(candidate, Some(&known), Duration::from_secs(49)));
+    assert!(!fits(Duration::ZERO, Some(&known), Duration::ZERO));
+}
