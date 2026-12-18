@@ -8,9 +8,7 @@
 //! `helper` test, which does what `FG_HELPER` says. The hooks and the case find their marks folder
 //! through `FG_MARKS`, a variable of the database's cases.
 
-use crate::common;
-
-use crate::common::{Home, connect};
+use crate::common::{self, Home, IMAGE, connect};
 use fastgate_db::gc::Stop;
 use fastgate_db::lease::By;
 use fastgate_db::records::{self, RunRow};
@@ -21,8 +19,6 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-const IMAGE: &str = "postgres:19.0-alpine";
 
 static HOME: std::sync::OnceLock<Home> = std::sync::OnceLock::new();
 
@@ -35,17 +31,6 @@ fn db_dir() -> PathBuf {
 }
 
 fn database(name: &str, helper: &str, root: &Path, marks: &Path) -> Database {
-    let me = std::env::current_exe()
-        .expect("this test binary")
-        .display()
-        .to_string();
-    let helper_cmd = vec![
-        me,
-        "live::helper".into(),
-        "--exact".into(),
-        "--ignored".into(),
-        "--nocapture".into(),
-    ];
     Database {
         project_id: "live-fixture".into(),
         name: name.into(),
@@ -61,7 +46,7 @@ fn database(name: &str, helper: &str, root: &Path, marks: &Path) -> Database {
         },
         schemas: vec!["test_template_a".into()],
         inputs: vec!["migrations/*.sql".into()],
-        build: helper_cmd,
+        build: common::helper_command("live::helper"),
         build_env: BTreeMap::from([("FG_HELPER".into(), helper.into())]),
         env: BTreeMap::from([
             ("FG_HELPER".into(), "case".into()),
@@ -154,11 +139,9 @@ fn live_broker() {
 }
 
 /// The case's program and arguments, and the exit it is to give, which it reads from `marks`.
-fn helper_args(marks: &Path, exit: &str) -> (OsString, Vec<OsString>) {
+fn case_command(marks: &Path, exit: &str) -> (OsString, [OsString; 4]) {
     let program = std::env::current_exe().expect("exe").into_os_string();
-    let args = ["live::helper", "--exact", "--ignored", "--nocapture"]
-        .map(OsString::from)
-        .to_vec();
+    let args = common::helper_args("live::helper");
     std::fs::write(marks.join("exit"), exit).expect("write");
     (program, args)
 }
@@ -184,7 +167,7 @@ fn an_idle_server(db: &Database) -> PathBuf {
 fn cases_run_on_fresh_copies(session: &Session, marks: &Path) {
     let run_file = &session.opened.run_file;
     for expected in ["0", "101", "0"] {
-        let (program, args) = helper_args(marks, expected);
+        let (program, args) = case_command(marks, expected);
         let ended = common::wrap(run_file, &program, &args).expect("the case ran");
         let code = fastgate_db::child::shell_code(&ended.status);
         assert_eq!(code.to_string(), expected, "{:?}", ended.record);

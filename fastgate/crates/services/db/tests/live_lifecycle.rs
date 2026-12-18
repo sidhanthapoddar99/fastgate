@@ -8,10 +8,7 @@
 //! own marks folder, which the hooks and the case find through `FG_MARKS`, a variable of the
 //! database's cases.
 
-use crate::common;
-
-use crate::common::{Home, connect};
-use fastgate_db::server::Spec;
+use crate::common::{self, Home, connect, helper_args, me};
 use fastgate_db::test_fixture::copies;
 use fastgate_db::test_fixture::{Starter, wait_until};
 use fastgate_db::wire::Conn;
@@ -22,7 +19,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const IMAGE: &str = "postgres:19.0-alpine";
+const HELPER: &str = "live_lifecycle::helper";
 
 static HOME: std::sync::OnceLock<Home> = std::sync::OnceLock::new();
 
@@ -34,21 +31,6 @@ fn db_dir() -> PathBuf {
     home().db_dir()
 }
 
-fn me() -> String {
-    std::env::current_exe().expect("exe").display().to_string()
-}
-
-fn helper_args() -> Vec<OsString> {
-    [
-        "live_lifecycle::helper",
-        "--exact",
-        "--ignored",
-        "--nocapture",
-    ]
-    .map(OsString::from)
-    .to_vec()
-}
-
 fn database(root: &Path, marks: &Path) -> Database {
     let hook = |script: String| Hook {
         command: vec!["sh".into(), "-c".into(), script],
@@ -58,20 +40,10 @@ fn database(root: &Path, marks: &Path) -> Database {
         project_id: "lifecycle-fixture".into(),
         name: "life".into(),
         project_root: root.to_owned(),
-        server: Spec {
-            image: IMAGE.into(),
-            initdb_args: vec!["--no-data-checksums".into()],
-            settings: vec![],
-            shards: 1,
-            max_connections: 50,
-            memory: "512m".into(),
-            tmpfs: "256m".into(),
-        },
+        server: common::spec(),
         schemas: vec!["test_life".into()],
         inputs: vec!["migrations/*.sql".into()],
-        build: std::iter::once(me())
-            .chain(helper_args().iter().map(|a| a.to_string_lossy().into()))
-            .collect(),
+        build: common::helper_command(HELPER),
         build_env: BTreeMap::from([("FG_HELPER".into(), "build".into())]),
         env: BTreeMap::from([
             ("FG_HELPER".into(), "case".into()),
@@ -233,8 +205,8 @@ fn a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root: &Path) {
     let (marks, db) = scenario(root);
     let session = common::open(&db_dir(), &db).expect("opens");
     std::fs::write(marks.join("fail-once"), "").expect("fail once");
-    let ended =
-        common::wrap(&session.opened.run_file, &me().into(), &helper_args()).expect("the case ran");
+    let ended = common::wrap(&session.opened.run_file, &me().into(), &helper_args(HELPER))
+        .expect("the case ran");
     assert_eq!(ended.status.code(), Some(0), "the test's result stands");
     assert_eq!(ended.record.status, "passed");
     assert!(ended.record.cleanup.is_some(), "{:?}", ended.record);
@@ -254,8 +226,8 @@ fn a_cleanup_that_keeps_failing_remains_available_to_gc(root: &Path) {
     let (marks, db) = scenario(root);
     let session = common::open(&db_dir(), &db).expect("opens");
     std::fs::write(marks.join("fail-always"), "").expect("fail always");
-    let ended =
-        common::wrap(&session.opened.run_file, &me().into(), &helper_args()).expect("the case ran");
+    let ended = common::wrap(&session.opened.run_file, &me().into(), &helper_args(HELPER))
+        .expect("the case ran");
     let rf = session.file.clone();
     let closed = session.close();
     assert_eq!(
@@ -417,7 +389,7 @@ fn start_held_wrapper(marks: &Path, run_file: &Path) -> Starter {
     std::fs::write(marks.join("hold"), "").expect("hold");
     let mut command = std::process::Command::new(me());
     command
-        .args(helper_args())
+        .args(helper_args(HELPER))
         .env("FG_HELPER", "wrapper")
         .env("FG_RUN_FILE", run_file);
     let mut wrapper = Starter::spawn(&mut command, marks);
@@ -496,7 +468,7 @@ fn helper() {
         Ok("wrapper") => {
             let run_file = PathBuf::from(std::env::var("FG_RUN_FILE").expect("run file"));
             let ended =
-                wrap::wrap_scoped(&run_file, &me().into(), &helper_args()).expect("wrapped");
+                wrap::wrap_scoped(&run_file, &me().into(), &helper_args(HELPER)).expect("wrapped");
             std::process::exit(ended.status.code().unwrap_or(1));
         }
         _ => {}

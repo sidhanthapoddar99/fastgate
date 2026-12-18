@@ -10,6 +10,9 @@ use fastgate_workspace::config::Run;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// A folder of the project in fastgate's home, made when first asked for.
+pub type Folder<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
+
 /// The memory one test process of a language needs, and what a message calls that process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaseMemory {
@@ -24,6 +27,21 @@ pub struct ToolQuery {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
+}
+
+impl ToolQuery {
+    /// Own a complete question so the same program, arguments and folder can key its answer.
+    pub fn new(
+        program: impl Into<String>,
+        args: impl IntoIterator<Item = impl Into<String>>,
+        cwd: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            program: program.into(),
+            args: args.into_iter().map(Into::into).collect(),
+            cwd: cwd.into(),
+        }
+    }
 }
 
 /// A question whose answer settles the answer of another one together with the checkout's files,

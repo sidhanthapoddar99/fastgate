@@ -7,13 +7,11 @@
 //! note whose token is not the build folder's is no note, so `cargo clean`, which removes the
 //! token with the build, ends every note of that build. Each note is a hint for speed alone.
 
+use fastgate_run::language::Folder;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-
-/// Where the home's folder for the notes of every build folder is, made when first asked for.
-pub type Share<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
 
 /// The file in a build folder's guard folder that holds the build folder's generation token.
 const TOKEN: &str = "generation";
@@ -23,7 +21,7 @@ const OF: &str = "build";
 
 /// The notes of the build folders one run builds in, each token read once.
 pub struct Builds<'a> {
-    share: Option<Share<'a>>,
+    share: Option<Folder<'a>>,
     /// The notes of each build folder asked about, `None` for one with no token.
     known: Mutex<BTreeMap<PathBuf, Option<Arc<Notes>>>>,
 }
@@ -44,7 +42,7 @@ impl<'a> Builds<'a> {
     }
 
     /// The notes kept in the home folder that `share` gives.
-    pub fn new(share: Share<'a>) -> Self {
+    pub fn new(share: Folder<'a>) -> Self {
         Self {
             share: Some(share),
             known: Mutex::default(),
@@ -85,7 +83,7 @@ pub(crate) struct Notes {
 }
 
 impl Notes {
-    fn open(share: Share<'_>, build: &Path, make: bool) -> Option<Self> {
+    fn open(share: Folder<'_>, build: &Path, make: bool) -> Option<Self> {
         let build = fastgate_base::path::canonical(build).ok()?;
         let token = match token(&build) {
             Some(token) => token,

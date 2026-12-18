@@ -148,8 +148,7 @@ fn hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
 
 fn resolve_tool(query: &ToolQuery, launched: &BTreeMap<String, String>) -> Option<ToolIdentity> {
     let path = launched.get("PATH").map(OsStr::new).unwrap_or_default();
-    let found_path = fastgate_base::executable::candidates(&query.cwd, path, &query.program)
-        .find(|candidate| fastgate_base::executable::is_executable(candidate))?;
+    let found_path = fastgate_base::executable::which(&query.cwd, path, &query.program)?;
     let found_meta = std::fs::symlink_metadata(&found_path).ok()?;
     let found_identity = Identity::from_path(&found_path, &found_meta).ok()?;
     let resolved_path = fastgate_base::path::canonical(&found_path).ok()?;
@@ -432,6 +431,23 @@ mod tests {
                 let asked = answers.ask(&self.query, &effective(&self.env), &self.env);
                 asked.expect("the fake Cargo answers")
             }
+        }
+
+        #[test]
+        fn the_shared_answer_names_the_cargo_that_ran_past_a_non_executable_file() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let mut cargo = FakeCargo::new(root);
+            fs::write(root.join("cargo"), "not executable").unwrap();
+            let bin = root.join("bin");
+            let path = std::env::join_paths([root, &bin]).unwrap();
+            cargo.env.insert("PATH".into(), path.into_string().unwrap());
+
+            let mut coordinator = Answers::new(test_keys(&root.join("home")));
+            coordinator.record_shared();
+            assert_eq!(cargo.ask(&coordinator), cargo.answer);
+            let shared = coordinator.export_shared();
+            assert_eq!(shared.entries[0].cargo.found_path, bin.join("cargo"));
         }
 
         #[test]

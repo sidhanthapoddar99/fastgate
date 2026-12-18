@@ -1,0 +1,321 @@
+//! Admit and supervise the targets left after the starter's stored-pass lookup.
+
+use super::{
+    Ctx, Diagnostic, Ended, Failure, File, Graph, Home, Lease, Outcome, Queue, Request, Role,
+    RunId, Settled, StartWait, Supervised, Work, WorkerPlan, builds, code, fault, finish, forecast,
+    interrupted_outcome, jobs, keep_timings, launch_graph, launch_role, look, output_fault,
+    queue_fault, request, serial_width, supervised, with_handoff_waits,
+};
+use crate::commands::run::disks;
+use fastgate_lang_rust::builds::lane::Held;
+use fastgate_queue::{Finished, history::WorkloadHistory, launch::Interrupt};
+use fastgate_schedule::Wait;
+use std::ops::ControlFlow::{self, Break, Continue};
+use std::time::Instant;
+
+struct Starter<'a> {
+    ctx: &'a Ctx<'a>,
+    home: &'a Home,
+    queue: &'a Queue,
+    work: &'a Work<'a>,
+}
+
+type BuildLane = Option<Result<Held, String>>;
+
+/// Keep all three guards through reporting. Release the lease before the lane and interrupt handler.
+struct Grant {
+    lease: Lease,
+    lane: BuildLane,
+    interrupt: Interrupt,
+    asked: Request,
+}
+
+pub(super) fn run(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    queue: &Queue,
+    work: &Work<'_>,
+    mut warnings: Vec<Diagnostic>,
+) -> Result<Outcome, Failure> {
+    let graph = launch_graph(work, &mut warnings)?;
+    let queue = scoped_queue(ctx, queue, work, graph.is_some())?;
+    let starter = Starter {
+        ctx,
+        home,
+        work,
+        queue: &queue,
+    };
+    let (request, role, history) = starter.size(graph, &mut warnings)?;
+    let mut grant = match starter.admit(request, &mut warnings)? {
+        Break(outcome) => return Ok(outcome),
+        Continue(grant) => grant,
+    };
+    starter.supervise(&mut grant, role, history, warnings)
+}
+
+fn scoped_queue(
+    ctx: &Ctx<'_>,
+    queue: &Queue,
+    work: &Work<'_>,
+    parallel: bool,
+) -> Result<Queue, Failure> {
+    let mut scoped = queue.clone();
+    let outputs = || disks::selection(work.loaded, &work.picked.targets);
+    if !parallel {
+        if let Some(live) = ctx.live {
+            live.serial();
+        }
+        scoped.disk_paths.extend(outputs()?);
+        return Ok(scoped);
+    }
+    scoped.disk_paths.push(work.loaded.root.clone());
+    let mut selected = scoped.clone();
+    selected.disk_paths.extend(outputs()?);
+    let checkout = work.checkout.folder(work.loaded)?;
+    if let Some(policy) = selected.disk_policy(&checkout)?
+        && let Some(reason) = fastgate_queue::disk::blocked(&policy)
+    {
+        return Err(fault(fastgate_schedule::reason::reason_text(&reason)));
+    }
+    Ok(scoped)
+}
+
+impl Starter<'_> {
+    fn size(
+        &self,
+        graph: Option<Graph<RunId>>,
+        warnings: &mut Vec<Diagnostic>,
+    ) -> Result<(Request, Role, Option<WorkloadHistory>), Failure> {
+        let (work, queue) = (self.work, self.queue);
+        let _sizing = fastgate_base::trace::span("queue_sizing");
+        let mut request = request(queue, work, warnings)?;
+        serial_width(work, &mut request.ask);
+        if let Some(graph) = &graph {
+            request.ask.threads_max = jobs::max_width(work, graph).max(request.ask.threads_min);
+            let (threads, memory) = queue.stable_capacity(&request)?;
+            (request.ask).fund_leaves(graph.nodes().count(), threads, memory);
+        }
+        let role = launch_role(work, graph);
+        let history = forecast::load(queue, work, &mut request)?;
+        let fitted = queue
+            .fit_default_memory(&mut request)
+            .map_err(queue_fault)?;
+        warnings.extend(fitted);
+        Ok((request, role, history))
+    }
+
+    fn admit(
+        &self,
+        request: Request,
+        warnings: &mut Vec<Diagnostic>,
+    ) -> Result<ControlFlow<Outcome, Grant>, Failure> {
+        let (ctx, queue, work) = (self.ctx, self.queue, self.work);
+        let _admit = fastgate_base::trace::span("queue_admission");
+        if queue
+            .disk_policy(&request.worktree)?
+            .is_some_and(|p| fastgate_queue::disk::needs_reclamation(&p))
+        {
+            fastgate_exec::scratch::Scratch::sweep_only(warnings);
+        }
+        let asked = request.clone();
+        let target = self.target();
+        let (interrupt, limit, lane) = self.take_lane(&request, target)?;
+        // The wait for a lane ended, so the run must not join the queue either.
+        if interrupt.requested() {
+            return Ok(cancelled(ctx, warnings));
+        }
+        // The queue could only say that the time is over, not what took it.
+        if let Some(Err(why)) = &lane
+            && Instant::now() >= limit
+        {
+            return Err(fault(format!("the run could not start in time: {why}")));
+        }
+        let mut observe = |verdict: &fastgate_schedule::schedule::Verdict| {
+            ctx.admission.observe_in(queue, &asked.run, target, verdict)
+        };
+        let admitted = queue.admit_observed(request, Wait::Until(limit), &interrupt, &mut observe);
+        if interrupt.requested() {
+            return Ok(cancelled(ctx, warnings));
+        }
+        if let Some(Err(why)) = &lane {
+            warnings.extend(builds::not_shared(&work.loaded.config, why));
+        }
+        let lease = admitted.map_err(queue_fault)?;
+        Ok(Continue(Grant {
+            lease,
+            lane,
+            interrupt,
+            asked,
+        }))
+    }
+
+    fn target(&self) -> &str {
+        match self.work.picked.targets.as_slice() {
+            [target] => target,
+            _ => "run:targets",
+        }
+    }
+
+    fn take_lane(
+        &self,
+        request: &Request,
+        target: &str,
+    ) -> Result<(Interrupt, Instant, BuildLane), Failure> {
+        let (ctx, home, queue, work) = (self.ctx, self.home, self.queue, self.work);
+        let timeout =
+            fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
+        let interrupt = Interrupt::catch().map_err(output_fault)?;
+        // The target's timeout covers the wait for a lane and the one in the queue together.
+        let limit = StartWait::deadline_after(timeout)?;
+        // The run takes its lane first, because it must know where it builds before it asks for
+        // memory, and because cores that it held in a wait for a lane would be missing in the lane.
+        let shares = builds::shares(&work.loaded.config, &work.picked.targets, work.checkout);
+        let mut waits = |reason| {
+            ctx.admission.observe_lane(&request.run, target, reason);
+            !interrupt.requested()
+        };
+        let asks = (request.ask.threads_min, limit);
+        let lane = shares.then(|| builds::take_lane((home, queue), work, asks, &mut waits));
+
+        Ok((interrupt, limit, lane))
+    }
+
+    fn plan(&self, grant: &Grant) -> Result<(WorkerPlan, File), Failure> {
+        let (ctx, queue, work, lease) = (self.ctx, self.queue, self.work, &grant.lease);
+        if let Some(live) = ctx.live {
+            live.granted(lease.memory(), lease.threads());
+            // Only a view reads it, so a run goes on without it.
+            if let Ok(board) = queue.store.board(lease.run()) {
+                live.share(board);
+            }
+        }
+        let answered = work.answered.cloned().unwrap_or_default();
+        look::tell(ctx, work, &answered);
+
+        let _setup = fastgate_base::trace::span("run_setup");
+        let plan = WorkerPlan::Run {
+            targets: work.selection.to_vec(),
+            coordinator: None,
+            lane: grant.lane.as_ref().map(|lane| {
+                lane.as_ref()
+                    .map(|held| held.lane.clone())
+                    .map_err(Clone::clone)
+            }),
+            answered,
+        };
+        let output =
+            crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
+                .bind(&plan)
+                .and_then(|recipe| recipe.report(c"fastgate-report"))
+                .map_err(output_fault)?
+                .into_file();
+        Ok((plan, output))
+    }
+
+    fn supervise(
+        &self,
+        grant: &mut Grant,
+        role: Role,
+        history: Option<WorkloadHistory>,
+        mut warnings: Vec<Diagnostic>,
+    ) -> Result<Outcome, Failure> {
+        let (ctx, work) = (self.ctx, self.work);
+        let (plan, output) = self.plan(grant)?;
+        let mut peaks = vec![None; work.picked.targets.len()];
+        fastgate_base::trace::record_worker_process();
+        let finished = match supervised(
+            ctx,
+            &mut grant.lease,
+            &output,
+            work,
+            (&plan, role),
+            &grant.interrupt,
+            &mut peaks,
+        )? {
+            Supervised::Ended(finished, interrupted) => (finished, interrupted),
+            Supervised::Interrupted(fault) => {
+                warnings.push(*fault);
+                return Ok(interrupted_outcome(ctx, &warnings));
+            }
+        };
+        self.conclude(grant, history, finished, output, peaks, warnings)
+    }
+
+    fn conclude(
+        &self,
+        grant: &Grant,
+        history: Option<WorkloadHistory>,
+        finished: (Box<Finished>, bool),
+        output: File,
+        peaks: Vec<Option<u64>>,
+        mut warnings: Vec<Diagnostic>,
+    ) -> Result<Outcome, Failure> {
+        if matches!(finished.0.ended, Ended::Retired(_)) {
+            let _retire = fastgate_base::trace::span("scope_retire");
+            fastgate_exec::scratch::Scratch::sweep_only(&mut warnings);
+        }
+        let next_ask = forecast::after_stop(
+            self.queue,
+            &grant.asked,
+            history.as_ref(),
+            &finished.0,
+            grant.lease.memory(),
+        );
+        let settled = finish(
+            self.ctx,
+            output,
+            (&finished.0, finished.1),
+            warnings,
+            self.work.picked.targets.iter().zip(peaks),
+            next_ask,
+        )?;
+        self.report(&grant.lease, history, *finished.0, settled)
+    }
+
+    fn report(
+        &self,
+        lease: &Lease,
+        history: Option<WorkloadHistory>,
+        finished: Finished,
+        Settled {
+            outcome,
+            mut timings,
+            judged,
+        }: Settled,
+    ) -> Result<Outcome, Failure> {
+        let (ctx, home, work) = (self.ctx, self.home, self.work);
+        let _report = fastgate_base::trace::span("report");
+        if !work.audit {
+            forecast::record(history, &finished, judged);
+        }
+        if let Some(timing) = &mut timings
+            && let [target] = work.picked.targets.as_slice()
+        {
+            timing.memory = crate::commands::insights::memory_sample(
+                target,
+                fastgate_analytics::insights::UnitKind::Test,
+                lease.memory(),
+                &finished,
+            );
+        }
+        let waits = finished.handoff_wait.map(|mut wait| {
+            let redactor = fastgate_run::session::run_redactor(&work.loaded.config, work.filter);
+            wait.reason = redactor.apply(&wait.reason);
+            (lease.run().clone(), wait)
+        });
+        let outcome = with_handoff_waits(ctx, outcome, waits.into_iter().collect())?;
+        if !work.audit {
+            keep_timings(ctx, home, work, &outcome, timings.into_iter().collect());
+        }
+        builds::expire_lanes(home);
+        Ok(outcome)
+    }
+}
+
+fn cancelled(ctx: &Ctx<'_>, warnings: &mut Vec<Diagnostic>) -> ControlFlow<Outcome, Grant> {
+    warnings.push(Diagnostic::error(
+        &code::CANCELLED,
+        "the run was interrupted before it started",
+    ));
+    Break(interrupted_outcome(ctx, warnings))
+}

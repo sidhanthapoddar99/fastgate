@@ -24,7 +24,8 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
         return Err("the target is not a Go target".into());
     };
     let cwd = run.cwd.as_deref().unwrap_or(root);
-    let question = |program: &str, args: &[&str]| ask(&query(cwd, program, args));
+    let question =
+        |program: &str, args: &[&str]| ask(&ToolQuery::new(program, args.iter().copied(), cwd));
     let list: Vec<_> = listed::args(&go.packages, listed::FILES).collect();
     // Each answer takes Go's start, so the three are asked at the same moment.
     let (version, settings, printed) = std::thread::scope(|threads| {
@@ -175,15 +176,6 @@ fn compilers(
     found
 }
 
-/// The question `program` with `args`, asked from `cwd`.
-fn query(cwd: &Path, program: &str, args: &[&str]) -> ToolQuery {
-    ToolQuery {
-        program: program.into(),
-        args: args.iter().map(|&arg| arg.into()).collect(),
-        cwd: cwd.to_owned(),
-    }
-}
-
 /// What settles Go's list of packages beside the checkout's files: Go's release and its settings,
 /// which hold the platform, the build tags, the module mode and the files that name the modules.
 /// The settings count as the key holds them, because one names a new temporary folder each time.
@@ -194,12 +186,12 @@ pub(crate) fn settled_by(asked: &ToolQuery) -> Vec<Settles> {
         return Vec::new();
     }
     let release = Settles {
-        query: query(&asked.cwd, "go", &VERSION),
+        query: ToolQuery::new("go", VERSION, &asked.cwd),
         counted: str::to_owned,
         rests_on: |_| Some(Vec::new()),
     };
     let settings = Settles {
-        query: query(&asked.cwd, "go", &SETTINGS),
+        query: ToolQuery::new("go", SETTINGS, &asked.cwd),
         counted: counted_settings,
         rests_on: module_files,
     };

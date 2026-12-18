@@ -15,7 +15,8 @@ fn without_session(cmd: &mut std::process::Command) {
         let locale = name
             .to_str()
             .is_some_and(fastgate_base::env::is_locale_name);
-        if locale
+        if name.as_encoded_bytes().starts_with(b"GIT_")
+            || locale
             || fastgate_workspace::config::session_environment::strips(&name, &value, &[], &[])
         {
             cmd.env_remove(name);
@@ -220,7 +221,7 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
     );
     // Includes the boundary warning inventory, HEAD declaration checks
     // and ignored directory listings for this multi-worker cold run.
-    assert_eq!(counts["git_processes"].as_u64(), Some(40), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(35), "{counts:?}");
     assert!(
         counts["child_processes"].as_u64().unwrap_or(0) >= 10,
         "{counts:?}"
@@ -261,7 +262,7 @@ fn assert_reused_run(reused: &Value) {
         Some(1 + workers),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(11), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(10), "{counts:?}");
     assert_eq!(counts["list_calls"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(counts["case_temp_dirs"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(
@@ -295,7 +296,7 @@ fn assert_changed_lane(fixture: &Fixture) {
     assert_eq!(changed["targets"][0]["name"], "alpha", "{changed}");
     let counts = &changed["counts"];
     assert_eq!(counts["input_snapshots"].as_u64(), Some(3), "{counts}");
-    assert_eq!(counts["git_processes"].as_u64(), Some(31), "{counts}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(29), "{counts}");
 }
 
 #[test]

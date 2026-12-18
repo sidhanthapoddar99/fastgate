@@ -28,7 +28,7 @@ pub(crate) fn find_manager(
     own: Option<&str>,
     uid: Option<u32>,
 ) -> Result<PathBuf, String> {
-    if let Some(path) = own.and_then(|t| t.lines().find_map(|l| l.strip_prefix("0::"))) {
+    if let Some(path) = own.and_then(fastgate_base::kernel_files::cgroup_path) {
         let mut base = root.to_path_buf();
         for part in path.split('/').filter(|p| !p.is_empty()) {
             base.push(part);

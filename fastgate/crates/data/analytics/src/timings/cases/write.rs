@@ -117,7 +117,12 @@ fn insert_set(
             .filter_map(|a| a.duration_ns)
             .max()
             .map(crate::timings::clamp),
-        count(attempts.iter().filter(|a| a.status == "failed").count()),
+        count(
+            attempts
+                .iter()
+                .filter(|a| a.status == crate::outcome::FAILED)
+                .count()
+        ),
         pack(&attempts),
     ])?;
     Ok(())

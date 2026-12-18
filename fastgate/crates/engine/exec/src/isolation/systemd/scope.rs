@@ -434,17 +434,14 @@ pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize, parts: usize
     std::iter::once(index.to_string())
         .chain((0..parts).map(|part| format!("{index}p{part}")))
         .filter_map(|suffix| {
-            read_number(&root.join(target_unit(&unit, &suffix)).join("memory.peak"))
+            let path = root.join(target_unit(&unit, &suffix)).join("memory.peak");
+            fastgate_base::kernel_files::count(&std::fs::read_to_string(path).ok()?)
         })
         .max()
 }
 
 fn missing(dir: &Path) -> bool {
     matches!(std::fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-}
-
-fn read_number(path: &Path) -> Option<u64> {
-    std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
 #[cfg(test)]

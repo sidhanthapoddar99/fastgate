@@ -50,7 +50,7 @@ impl Source {
     pub(crate) fn apply(
         self,
         env: &mut BTreeMap<String, String>,
-        shared: &dyn Fn() -> fastgate_diag::Result<PathBuf>,
+        shared: fastgate_run::language::Folder<'_>,
     ) -> fastgate_diag::Result<()> {
         if let Self::Shared = self {
             let path = shared()?.into_os_string().into_string().map_err(|_| {

@@ -1,6 +1,7 @@
 //! What a page may read: the document, what was worked out from it once, and the choices of the
 //! person in front of it. A page never reads a clock, a file or the terminal.
 
+use crate::model::causes;
 use crate::model::names::Names;
 use crate::model::time::Time;
 use crate::model::totals::Scope;
@@ -10,6 +11,7 @@ use fastgate_status::{
     Builds, CaseLists, CommandRun, Commands, ConfigView, Disks, Machine, Part, ProjectInsights,
     QueueView, Share, Status,
 };
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 /// What `fastgate setup` offers on this machine, as the program read it for the view.
@@ -144,6 +146,8 @@ pub(crate) struct Cx<'a> {
 
 /// Worked out once per document.
 pub(crate) struct Facts {
+    /// The Errors badge for each project filter the menu has shown.
+    failing: RefCell<BTreeMap<Option<String>, usize>>,
     pub(crate) names: Names,
     pub(crate) time: Time,
     /// The project of the folder in view.
@@ -161,6 +165,7 @@ impl Facts {
     ) -> Self {
         let names = Names::of(doc, home);
         Self {
+            failing: RefCell::default(),
             here: names.here(&doc.folder),
             time: Time::of(doc),
             names,
@@ -230,6 +235,20 @@ impl<'a> Cx<'a> {
 
     pub(crate) fn commands(&self) -> Result<&'a Commands, Gap> {
         maybe(self.doc.commands.as_ref())
+    }
+
+    /// Group causes only when the menu needs their count. Failures still open count in
+    /// every time range, so only the project filter matters within one document.
+    pub(crate) fn failing(&self) -> Result<usize, Gap> {
+        let commands = self.commands()?;
+        let mut counts = self.facts.failing.borrow_mut();
+        if let Some(&count) = counts.get(&self.scope.project) {
+            return Ok(count);
+        }
+        let mine = commands.causes.iter().filter(|c| self.shows(&c.project));
+        let count = causes::failing(&causes::cause_rows(mine));
+        counts.insert(self.scope.project.clone(), count);
+        Ok(count)
     }
 
     /// The listed runs, newest first. None while they are not read.

@@ -9,7 +9,7 @@ mod report;
 use crate::Folder;
 
 use chosen::Chosen;
-use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_diag::Diagnostic;
 use fastgate_run::contract::{
     Capabilities, Executed, Filter, Grain, Listing, ResultSink, RunCtx, Runner,
 };
@@ -124,10 +124,5 @@ impl Start<'_> {
 }
 
 fn stopped(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {
-    Diagnostic::error(
-        &code::CANNOT_START,
-        format!("target `{}`: {why}", ctx.target),
-    )
-    .next_from_cause()
-    .boxed()
+    ctx.cannot_start(why).next_from_cause().boxed()
 }

@@ -2,7 +2,7 @@
 
 use super::Launcher;
 use crate::language::ToolQuery;
-use crate::verdict_cache::ask_tool;
+use crate::verdict_cache::{Probes, ask_tool};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -15,7 +15,17 @@ impl Launcher {
     /// target's guard, whose log and error keep what the program said.
     pub fn ask_plainly(&self, argv: &[String], cap: Duration) -> Option<String> {
         let (program, args) = argv.split_first()?;
-        if !self.wrap.is_empty() {
+        let query = ToolQuery::new(program, args, &self.root);
+        self.ask_with(&query, cap, None)
+    }
+
+    pub(crate) fn ask_with(
+        &self,
+        query: &ToolQuery,
+        cap: Duration,
+        probes: Option<&Probes<'_>>,
+    ) -> Option<String> {
+        if !self.wrap.is_empty() || query.cwd != self.root {
             return None;
         }
         let text = |(name, value): (std::ffi::OsString, std::ffi::OsString)| {
@@ -26,12 +36,10 @@ impl Launcher {
             .into_iter()
             .map(text)
             .collect();
-        let query = ToolQuery {
-            program: program.clone(),
-            args: args.to_vec(),
-            cwd: self.root.clone(),
-        };
-        ask_tool(&query, &env?, cap).ok()
+        let env = env?;
+        probes
+            .and_then(|seen| seen.get(query, &env))
+            .or_else(|| ask_tool(query, &env, cap).ok())
     }
 }
 

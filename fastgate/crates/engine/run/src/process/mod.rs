@@ -676,6 +676,11 @@ fn line_text(line: &str) -> &str {
 #[cfg(all(test, target_os = "linux"))]
 mod pins;
 
+/// Whether the run's lease supplies a fresh temporary folder even for identical runs.
+pub(crate) fn metered_tmpdir() -> bool {
+    std::env::var_os(fastgate_base::env::TEMP_CONTROL_ENV).is_some()
+}
+
 /// Windows reads a variable's name without regard to case, so there the launcher finds a
 /// configured name in any spelling, with fastgate's own environment shut out too; elsewhere only
 /// the exact name counts.

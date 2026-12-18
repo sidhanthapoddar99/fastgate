@@ -257,25 +257,20 @@ impl PytestRunner<'_> {
 }
 
 fn missing(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {
-    Diagnostic::error(
-        &code::CANNOT_START,
-        format!("target `{}`: {why}", ctx.target),
-    )
-    .next_from_cause()
-    .boxed()
+    ctx.cannot_start(why).next_from_cause().boxed()
 }
 
 /// What the tool printed. A question that a plain child cannot answer is asked under the target's
 /// guard, whose log keeps what the program said.
 fn ask(ctx: &RunCtx<'_>, query: &ToolQuery) -> Result<String, String> {
+    if let Some(printed) = ctx.ask_initial(query) {
+        return Ok(printed);
+    }
     let argv: Vec<_> = [&query.program]
         .into_iter()
         .chain(&query.args)
         .cloned()
         .collect();
-    if let Some(printed) = ctx.launcher.ask_plainly(&argv, ctx.run.timeout) {
-        return Ok(printed);
-    }
     let mut said = String::new();
     let ended = ctx.launcher.run(&argv, &[], ctx.target_cap(), &mut |line| {
         said.push_str(line);

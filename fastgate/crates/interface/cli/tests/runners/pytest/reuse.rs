@@ -178,4 +178,66 @@ fn settings_above_the_checkout_count_until_it_has_its_own() {
         .reused(true, "nobody reads those above now");
 }
 
+/// Record the launch order outside the checkout. The interpreter speaks the reporter
+/// protocol so a successful run reaches the after-run lookup.
+#[cfg(unix)]
+fn poetry_fixture(root: &Path) {
+    use crate::common::write_script;
+    fs::create_dir_all(root.join("venv/bin")).unwrap();
+    write(
+        root,
+        "venv/pyvenv.cfg",
+        "include-system-site-packages = false\n",
+    );
+    write_script(
+        &root.join("poetry"),
+        r#"#!/bin/sh
+[ "$#" = 3 ] || exit 2
+echo "$*" >> "${0%/*}/calls"
+echo "${0%/*}/venv/bin/python"
+"#,
+    );
+    write_script(
+        &root.join("venv/bin/python"),
+        r#"#!/bin/sh
+[ "$VIRTUAL_ENV/bin/python" = "$0" ] || exit 2
+echo pytest >> "$VIRTUAL_ENV/../calls"
+cat > "$FASTGATE_EVENTS" <<'END'
+{"t":"start","v":1,"tool":"pytest","version":"9","root":"/"}
+{"t":"case","file":"test_a.py","name":"test_a","outcome":"passed","ms":1,"attempts":1}
+{"t":"end","lines":2,"left":0}
+END
+"#,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn poetry_is_asked_once_before_pytest_and_again_before_storing_the_pass() {
+    for mode in ["inherit", "strict"] {
+        let tools = tempfile::tempdir().unwrap();
+        let root = tools.path();
+        poetry_fixture(root);
+        let keys = format!("threads = 1\n[cache]\nenv-mode = '{mode}'\n");
+        let suite = Suite::of(
+            &keys,
+            &[("poetry.lock", ""), ("test_a.py", "def test_a(): pass\n")],
+        );
+        let path = format!("{}:/usr/bin:/bin", root.display());
+        let env = [
+            ("PATH", Path::new(&path)),
+            ("UV_PROJECT_ENVIRONMENT", Path::new("")),
+        ];
+        let args = ["run", "py", "--json", "--no-fail-fast"];
+        let ran = suite.launch_with(suite.0.dir.path(), &args, &env);
+        ran.reused(false, mode);
+        ran.cases(1, &[]).says("a verified pass was stored");
+        let calls = fs::read_to_string(root.join("calls")).unwrap();
+        assert_eq!(
+            calls, "env info --executable\npytest\nenv info --executable\n",
+            "{mode}"
+        );
+    }
+}
+
 mod reads_table;

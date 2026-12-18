@@ -6,7 +6,6 @@ use crate::changes::{Stamp, now};
 use crate::folder::Record;
 use crate::project::{found, start};
 use crate::sharing;
-use fastgate_diag::codes::run as code;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
@@ -232,7 +231,7 @@ impl Builder<'_> {
         if !first.is_empty() {
             why = format!("{why}: {}", launcher.redact(&first));
         }
-        Err(self.diagnostic(&code::CANNOT_START, why).boxed())
+        Err(self.ctx.cannot_start(&why).boxed())
     }
 }
 

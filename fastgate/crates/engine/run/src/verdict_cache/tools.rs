@@ -58,6 +58,37 @@ pub(super) struct Answers {
     run_delay: Duration,
 }
 
+/// Successful questions in the phase that keyed this target. Borrowing the phase prevents
+/// the runner from holding onto its answers when the run starts another one.
+pub(crate) struct Probes<'a> {
+    answers: &'a Answers,
+    effective: &'a [(OsString, OsString)],
+    launched: &'a BTreeMap<String, String>,
+}
+
+impl super::Run<'_> {
+    pub(crate) fn probes(&self, target: &str) -> Option<Probes<'_>> {
+        let pending = self.pending.get(target)?;
+        Some(Probes {
+            answers: &self.answers,
+            effective: &pending.environment,
+            launched: &pending.launched,
+        })
+    }
+}
+
+impl Probes<'_> {
+    /// A pass can leave out volatile variables. A tool must see exactly what it saw before.
+    pub(crate) fn get(&self, query: &ToolQuery, env: &BTreeMap<String, String>) -> Option<String> {
+        if env != self.launched {
+            return None;
+        }
+        let asked = (query.clone(), self.effective.to_vec());
+        let local = self.answers.local.lock().ok()?;
+        local.get(&asked)?.get()?.as_ref().ok().cloned()
+    }
+}
+
 impl Answers {
     pub(super) fn new(keys: CaseKeys) -> Self {
         Self {

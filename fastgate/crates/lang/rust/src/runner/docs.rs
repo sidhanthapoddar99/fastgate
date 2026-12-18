@@ -300,26 +300,24 @@ fn run_call(
             break;
         }
         guard.observe_output(&captured.stdout);
-        match guard.end_call(call_num).map_err(not_run)? {
-            NextAction::Done => break,
-            NextAction::Retry { reset_units } => {
-                if retry_lock.is_none() {
-                    let lock_path = guard.retry_lock_path();
-                    retry_lock =
-                        super::shared::wait_for(ctx, &lock_path, None, None, step.deadline)?;
-                }
-                let prepared = guard.prepare_retry(reset_units, step.deadline);
-                if let Some(note) = prepared.map_err(not_run)? {
-                    ctx.launcher.note(&note);
-                }
-                let (argv, environment) = invocation(settings, ctx, call, step);
-                let began = Instant::now();
-                captured = run_doc_once(ctx, call, &argv, &environment, step.deadline, None)?;
-                took = began.elapsed();
-                let frozen = ctx.launcher.freeze();
-                retirement = retired(ctx, call, captured.end.killed, frozen);
-            }
+        if !guard.next_call(
+            call_num,
+            &mut retry_lock,
+            |session| {
+                super::shared::wait_for(ctx, &session.retry_lock_path(), None, None, step.deadline)
+            },
+            || step.deadline,
+            not_run,
+            |note| ctx.launcher.note(note),
+        )? {
+            break;
         }
+        let (argv, environment) = invocation(settings, ctx, call, step);
+        let began = Instant::now();
+        captured = run_doc_once(ctx, call, &argv, &environment, step.deadline, None)?;
+        took = began.elapsed();
+        let frozen = ctx.launcher.freeze();
+        retirement = retired(ctx, call, captured.end.killed, frozen);
     }
     guard.record();
     drop(retry_lock);

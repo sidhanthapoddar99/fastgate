@@ -1,6 +1,6 @@
 //! Pure parsers for the kernel's text files: `/proc/meminfo`, `/proc/loadavg`, `/proc/stat`, the
-//! pressure files and the cgroup files. Each returns `None` for text it does not understand, and
-//! the caller turns that into an error naming the file.
+//! pressure files and the cgroup files. Callers that name the parse error use the fallible
+//! count readers directly. The others take `None` for unreadable input.
 
 /// A field of `/proc/meminfo`, such as `MemAvailable`, in bytes.
 pub fn meminfo(text: &str, field: &str) -> Option<u64> {
@@ -93,25 +93,33 @@ pub fn limit(text: &str) -> Option<Option<u64>> {
 
 /// A plain byte count, such as `memory.current` or `memory.peak`.
 pub fn count(text: &str) -> Option<u64> {
-    text.trim().parse().ok()
+    parse_count(text).ok()
+}
+
+/// A counter with the integer parser's diagnostic for an invalid value.
+pub fn parse_count(text: &str) -> Result<u64, String> {
+    text.trim().parse::<u64>().map_err(|e| e.to_string())
 }
 
 /// `usage_usec` from a cgroup's `cpu.stat`, in microseconds.
 pub fn cpu_usage_usec(text: &str) -> Option<u64> {
-    text.lines()
-        .find_map(|l| l.strip_prefix("usage_usec "))?
-        .trim()
-        .parse()
-        .ok()
+    parse_cpu_usage_usec(text).ok()
+}
+
+/// Distinguish a missing CPU counter from a malformed one.
+pub fn parse_cpu_usage_usec(text: &str) -> Result<u64, String> {
+    let value = field(text, "usage_usec").ok_or_else(|| "no `usage_usec` line".to_owned())?;
+    parse_count(value)
 }
 
 /// A `<name> <value>` field of a flat keyed file such as `memory.stat`.
 pub fn keyed(text: &str, name: &str) -> Option<u64> {
+    count(field(text, name)?)
+}
+
+fn field<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     text.lines()
-        .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '))?
-        .trim()
-        .parse()
-        .ok()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '))
 }
 
 #[cfg(test)]
@@ -135,6 +143,18 @@ mod tests {
         assert_eq!(pressure_avg10(psi, "full"), Some(12.25));
         assert_eq!(load1("3.21 2.00 1.00 2/1234 99"), Some(3.21));
         assert_eq!(load1(""), None);
+    }
+
+    #[test]
+    fn keyed_and_count_read_their_number() {
+        assert_eq!(keyed("oom 1\noom_kill 3\n", "oom_kill"), Some(3));
+        assert_eq!(keyed("oom_kill_x 1\n", "oom_kill"), None);
+        assert_eq!(count("42\n"), Some(42));
+        assert_eq!(
+            parse_cpu_usage_usec("user_usec 1\n").unwrap_err(),
+            "no `usage_usec` line"
+        );
+        assert_eq!(parse_cpu_usage_usec("usage_usec bad\n"), parse_count("bad"));
     }
 
     #[test]

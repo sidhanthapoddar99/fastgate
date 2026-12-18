@@ -163,7 +163,7 @@ pub(super) fn effective_environment(
     environment: &BTreeMap<String, String>,
     own: &BTreeMap<String, String>,
 ) -> Vec<(OsString, OsString)> {
-    effective_environment_with(environment, own, metered_tmpdir())
+    effective_environment_with(environment, own, crate::process::metered_tmpdir())
 }
 
 /// `environment` as the key of `target` holds it: a variable whose config text names `{root}` keeps
@@ -194,12 +194,7 @@ pub(super) fn written_environment(
 /// Whether `name` is excluded from [`effective_environment`] so a build script watching it with
 /// `rerun-if-env-changed` cannot safely reuse a cached pass.
 pub(super) fn env_is_unkeyed(name: &str, own: &BTreeMap<String, String>) -> bool {
-    !env_kept_in_key(name, own, metered_tmpdir())
-}
-
-/// Whether the run's lease supplies a fresh temporary folder even for identical runs.
-fn metered_tmpdir() -> bool {
-    std::env::var_os(TEMP_CONTROL_ENV).is_some()
+    !env_kept_in_key(name, own, crate::process::metered_tmpdir())
 }
 
 fn env_kept_in_key(name: &str, own: &BTreeMap<String, String>, metered_tmpdir: bool) -> bool {

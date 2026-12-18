@@ -298,11 +298,7 @@ fn no_tests(ctx: &RunCtx<'_>, dir: &std::path::Path) -> Diagnostic {
 }
 
 fn fault(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {
-    Diagnostic::error(
-        &code::CANNOT_START,
-        format!("target `{}`: {why}", ctx.target),
-    )
-    .boxed()
+    ctx.cannot_start(why).boxed()
 }
 
 /// What CTest printed for `argv` as a supervised child, or why it could not list the tests.

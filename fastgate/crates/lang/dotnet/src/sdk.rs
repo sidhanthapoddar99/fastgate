@@ -1,6 +1,6 @@
 //! Where the .NET SDK is installed.
 
-use fastgate_base::executable::{candidates, is_executable};
+use fastgate_base::executable::which;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ pub(crate) fn installed(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Option<(PathBuf, PathBuf)> {
     let search = env("PATH").unwrap_or_default();
-    let found = candidates(cwd, OsStr::new(&search), "dotnet").find(|path| is_executable(path))?;
+    let found = which(cwd, OsStr::new(&search), "dotnet")?;
     let program = fastgate_base::path::canonical(found).ok()?;
     let root = program.parent()?.to_owned();
     root.join("sdk").is_dir().then_some((program, root))

@@ -80,6 +80,7 @@ pub struct RunCtx<'a> {
     pub placement: Option<&'a crate::placement::Placement>,
     /// Whether a shared build record should carry the builder's compiler version answer.
     pub builder_compiler: BuilderCompiler<'a>,
+    pub(crate) probes: Option<crate::verdict_cache::Probes<'a>>,
     /// Work the runner leaves for after the target's report is made.
     pub afterwards: &'a Afterwards,
     /// What the runner may do with each test program's own pass, `None` when the run reuses no
@@ -153,6 +154,22 @@ impl Afterwards {
 }
 
 impl RunCtx<'_> {
+    /// Ask a tool before the first workload, taking its answer from the target's lookup
+    /// only when the question and the whole environment are the same.
+    pub fn ask_initial(&self, query: &crate::language::ToolQuery) -> Option<String> {
+        self.launcher
+            .ask_with(query, self.run.timeout, self.probes.as_ref())
+    }
+
+    /// Report why this target could not start. The runner decides whether the cause
+    /// includes a command that the user can run next.
+    pub fn cannot_start(&self, why: &str) -> fastgate_diag::Diagnostic {
+        fastgate_diag::Diagnostic::error(
+            &fastgate_diag::codes::run::CANNOT_START,
+            format!("target `{}`: {why}", self.target),
+        )
+    }
+
     /// The hard cap of one case: three times its budget, never past the target's timeout, and the
     /// timeout itself with no budget, so no case runs without a limit.
     pub fn case_cap(&self) -> Option<Duration> {

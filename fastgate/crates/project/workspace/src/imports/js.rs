@@ -93,8 +93,11 @@ pub fn scan(sources: &Sources<'_>, told: bool) -> Reach {
         side,
     };
     for (at, (path, bytes)) in sources.files.iter().enumerate() {
+        if file_name(path) == "package.json" {
+            scan.jest(at);
+            continue;
+        }
         match bytes.map(String::from_utf8_lossy) {
-            Some(text) if file_name(path) == "package.json" => scan.jest(at, &text),
             // A declaration file leaves no code.
             Some(_) if path.ends_with(".d.ts") => {}
             Some(text) if is_code(path) || configs.contains(&at) => {

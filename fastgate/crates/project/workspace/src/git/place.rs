@@ -42,9 +42,13 @@ impl fmt::Display for Place {
 /// The nearest folder at `root` or above it that holds a `.git` file or folder.
 pub fn top(root: &Path) -> Option<PathBuf> {
     let root = fastgate_base::path::canonical(root).unwrap_or_else(|_| root.to_path_buf());
-    root.ancestors()
-        .find(|dir| dir.join(".git").exists())
-        .map(Path::to_path_buf)
+    checkout_top(&root).map(Path::to_path_buf)
+}
+
+/// Walk the given path as spelled. A dangling link is not an existing Git marker.
+/// Config discovery has a stricter boundary and stops even at a broken link.
+pub fn checkout_top(start: &Path) -> Option<&Path> {
+    start.ancestors().find(|dir| dir.join(".git").exists())
 }
 
 /// The branch `HEAD` names. A linked worktree's `.git` is a file that says where its `HEAD` is.

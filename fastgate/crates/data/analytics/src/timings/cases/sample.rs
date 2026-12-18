@@ -37,7 +37,7 @@ pub(in crate::timings) fn passed_first_attempts(
         return older(reader, run, target, most);
     };
     let attempts = unpack(&packed).ok_or_else(|| damaged(run, target))?;
-    let passed = |a: &&Attempt<'_>| a.attempt == 1 && a.status == "passed";
+    let passed = |a: &&Attempt<'_>| a.attempt == 1 && a.status == crate::outcome::PASSED;
     if attempts.iter().filter(passed).count() > most {
         return Ok(None);
     }

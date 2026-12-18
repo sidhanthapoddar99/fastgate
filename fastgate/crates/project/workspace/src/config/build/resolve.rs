@@ -46,7 +46,7 @@ pub struct Config {
     /// `[log]`: whether every run writes its log, and the folder that keeps it.
     pub log: Log,
     /// Everything selection needs.
-    pub model: Model,
+    pub model: std::sync::Arc<Model>,
     /// What each target runs, by target name.
     pub runs: BTreeMap<String, Run>,
     /// The executable leaves and their prepare dependencies.
@@ -240,7 +240,7 @@ pub fn resolve(
             budget,
             fail_fast: resolver.fail_fast(),
             log,
-            model,
+            model: model.into(),
             graph: RunGraph::compile(&runs),
             runs,
             checks,

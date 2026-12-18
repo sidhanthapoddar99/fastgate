@@ -159,11 +159,7 @@ pub(super) fn which<'a>(
     (effective, launched): (&'a [(OsString, OsString)], &'a BTreeMap<String, String>),
 ) -> Box<Which<'a>> {
     Box::new(move |manager, name| {
-        let query = ToolQuery {
-            program: manager.to_string_lossy().into_owned(),
-            args: vec!["which".into(), name.into()],
-            cwd: cwd.to_owned(),
-        };
+        let query = ToolQuery::new(manager.to_string_lossy(), ["which", name], cwd);
         match answers.ask(&query, effective, launched) {
             Ok(path) => Ok(Some(path)),
             Err(why) if why.ends_with(NO_ANSWER) => Ok(None),

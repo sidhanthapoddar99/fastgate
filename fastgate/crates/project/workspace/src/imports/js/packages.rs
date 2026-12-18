@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 
 mod manifest;
 
-pub(super) use manifest::{relaxed, texts};
+use manifest::{relaxed, texts};
 
 /// The endings that Node, TypeScript and the bundlers try after a path without one.
 pub(super) const ENDINGS: [&str; 14] = [
@@ -35,6 +35,9 @@ pub(super) enum Found {
 
 pub(super) struct Packages {
     pub all: Vec<Package>,
+    by_folder: HashMap<String, usize>,
+    /// Text values from the Jest settings of each manifest that has any.
+    pub(super) jest: HashMap<usize, Vec<String>>,
     /// The `paths` of each tsconfig by its folder: a pattern, and the places it stands for.
     aliases: Vec<(String, Vec<(String, String)>)>,
     /// The text of each config that gives names a new meaning.
@@ -45,23 +48,33 @@ pub(super) struct Packages {
 impl Packages {
     pub(super) fn new(sources: &Sources<'_>, paths: &Paths, configs: &BTreeSet<usize>) -> Self {
         let stems = Stems::new(paths);
+        let mut by_folder = HashMap::new();
+        let mut jest = HashMap::new();
         let (mut all, mut aliases, mut remaps) = (Vec::new(), Vec::new(), Vec::new());
         for (at, (path, bytes)) in sources.files.iter().enumerate() {
             let Some(text) = bytes.map(String::from_utf8_lossy) else {
                 continue;
             };
-            let manifest = file_name(path) == "package.json";
-            if configs.contains(&at) {
-                // In a `package.json` only Jest's part gives names a meaning.
-                remaps.push(match manifest {
-                    true => relaxed(&text)["jest"].to_string(),
-                    false => text.to_string(),
-                });
-            }
-            if manifest {
-                all.push(Package::new(folder(path), relaxed(&text)));
-            } else if path.ends_with(".json") {
-                aliases.extend(aliases_of(folder(path), &relaxed(&text)));
+            if file_name(path) == "package.json" {
+                let json = relaxed(&text);
+                let mut names = Vec::new();
+                texts(&json["jest"], &mut names);
+                if !names.is_empty() {
+                    jest.insert(at, names);
+                }
+                if configs.contains(&at) {
+                    remaps.push(json["jest"].to_string());
+                }
+                let dir = folder(path);
+                by_folder.insert(dir.to_owned(), all.len());
+                all.push(Package::new(dir, json));
+            } else {
+                if configs.contains(&at) {
+                    remaps.push(text.to_string());
+                }
+                if path.ends_with(".json") {
+                    aliases.extend(aliases_of(folder(path), &relaxed(&text)));
+                }
             }
         }
         remaps.retain(|text| {
@@ -71,6 +84,8 @@ impl Packages {
         });
         Self {
             all,
+            by_folder,
+            jest,
             aliases,
             remaps,
             stems,
@@ -79,7 +94,7 @@ impl Packages {
 
     /// The nearest package that holds the file.
     pub(super) fn of(&self, path: &str) -> Option<usize> {
-        upward(folder(path)).find_map(|above| self.all.iter().position(|one| one.folder == above))
+        upward(folder(path)).find_map(|above| self.by_folder.get(above).copied())
     }
 
     /// The packages with this name. A fixture can have the name of a real one.
@@ -293,4 +308,18 @@ pub(super) fn closure(packages: &Packages, at: usize) -> BTreeSet<usize> {
         }
     }
     found
+}
+
+#[test]
+fn a_file_belongs_to_the_nearest_package_including_the_root() {
+    let mut sources = Sources::default();
+    for path in ["package.json", "ui/package.json", "ui/lib/package.json"] {
+        sources.files.insert(path.into(), Some(b"{}"));
+    }
+    let paths = Paths::new(&sources);
+    let packages = Packages::new(&sources, &paths, &BTreeSet::new());
+    let owner = |name| packages.all[packages.of(name).unwrap()].folder.as_str();
+    assert_eq!(owner("ui/lib/src/a.ts"), "ui/lib");
+    assert_eq!(owner("ui/library/a.ts"), "ui");
+    assert_eq!(owner("other/file.ts"), "");
 }

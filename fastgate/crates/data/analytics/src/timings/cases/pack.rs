@@ -11,8 +11,7 @@ use std::time::Duration;
 
 const FORMAT: u8 = 1;
 
-/// The statuses that take no room of their own. Any other is written out after the flags.
-const STATUSES: [&str; 4] = ["passed", "failed", "not_run", "unjudged"];
+use crate::timings::PACKED_CASE_STATUSES as STATUSES;
 const WRITTEN_OUT: u8 = 7;
 const STATUS: u8 = 0b0000_0111;
 const LATER_ATTEMPT: u8 = 0b0000_1000;

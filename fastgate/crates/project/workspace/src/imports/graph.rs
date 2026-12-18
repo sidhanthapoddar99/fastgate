@@ -3,6 +3,7 @@
 use super::Paths;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fmt;
+use std::sync::OnceLock;
 
 /// Why one file leads to another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,12 +162,41 @@ pub struct Reach {
     paths: Paths,
     graph: Graph,
     code: Vec<bool>,
-    tests: BTreeMap<String, Reached>,
-    always: Reached,
+    tests: BTreeMap<String, Starts>,
+    always: Starts,
+}
+
+/// Ordering needs only the starting nodes. Walk forward only for a test whose inputs are read.
+struct Starts {
+    start: Vec<usize>,
+    unknown: Option<Wide>,
+    reached: OnceLock<Reached>,
+}
+
+impl Starts {
+    fn new<'a>(paths: &Paths, names: impl Iterator<Item = &'a String>) -> Self {
+        let mut unknown = None;
+        let mut start = Vec::new();
+        for path in names {
+            if let Some(at) = paths.at(path) {
+                start.push(at);
+            } else if unknown.is_none() {
+                unknown = Some(Wide {
+                    file: path.clone(),
+                    line: 0,
+                    why: "the file is not known",
+                });
+            }
+        }
+        Self {
+            start,
+            unknown,
+            reached: OnceLock::new(),
+        }
+    }
 }
 
 struct Reached {
-    start: Vec<usize>,
     /// One bit per file.
     files: Vec<u64>,
     wide: Option<Wide>,
@@ -182,36 +212,25 @@ impl Reach {
         graph: Graph,
         code: Vec<bool>,
     ) -> Self {
-        let mut reach = Self {
-            always: Reached {
-                start: Vec::new(),
-                files: Vec::new(),
-                wide: None,
-                built: Vec::new(),
-            },
-            tests: BTreeMap::new(),
+        let roots = |test: &String| {
+            let names = std::iter::once(test).chain(always);
+            (test.clone(), Starts::new(&paths, names))
+        };
+        Self {
+            always: Starts::new(&paths, always.iter()),
+            tests: tests.iter().map(roots).collect(),
             paths,
             graph,
             code,
-        };
-        reach.always = reach.reached(always.iter().collect());
-        for test in tests {
-            let starts = std::iter::once(test).chain(always).collect();
-            reach.tests.insert(test.clone(), reach.reached(starts));
         }
-        reach
     }
 
-    fn reached(&self, starts: Vec<&String>) -> Reached {
-        let at = |path: &&String| self.paths.at(path);
-        let unknown = starts.iter().find(|path| at(path).is_none());
-        let unknown = unknown.map(|path| Wide {
-            file: (*path).clone(),
-            line: 0,
-            why: "the file is not known",
-        });
-        let start: Vec<usize> = starts.iter().filter_map(at).collect();
-        let found = self.graph.walk(&start);
+    fn reached<'a>(&self, starts: &'a Starts) -> &'a Reached {
+        starts.reached.get_or_init(|| self.walk(starts))
+    }
+
+    fn walk(&self, starts: &Starts) -> Reached {
+        let found = self.graph.walk(&starts.start);
         let hit = |node: &usize| found[*node].is_some();
         let mut wide = self.graph.wide.iter().filter(|(node, _)| hit(node));
         let wide = wide.next().map(|(node, (line, why))| Wide {
@@ -219,7 +238,7 @@ impl Reach {
             line: *line,
             why,
         });
-        let wide = unknown.or(wide);
+        let wide = starts.unknown.clone().or(wide);
         let mut files = vec![0; self.code.len().div_ceil(64)];
         for at in (0..self.code.len()).filter(|at| self.code[*at] && hit(at)) {
             files[at / 64] |= 1 << (at % 64);
@@ -231,7 +250,6 @@ impl Reach {
             .filter(|(node, _)| hit(node))
             .map(|(_, out)| out.clone());
         Reached {
-            start,
             files,
             wide,
             built: built.collect(),
@@ -241,7 +259,7 @@ impl Reach {
     /// The code files that a change to which must run the test again. A test that no scan knows,
     /// or that is wide, gets all of them.
     pub fn files(&self, test: &str) -> impl Iterator<Item = &str> {
-        let reached = self.tests.get(test);
+        let reached = self.tests.get(test).map(|starts| self.reached(starts));
         let bits = reached
             .filter(|reached| reached.wide.is_none())
             .map(|reached| &reached.files);
@@ -250,11 +268,11 @@ impl Reach {
 
     /// The files that every test loads. They belong to all tests, also when one test names them.
     pub fn everywhere(&self) -> impl Iterator<Item = &str> {
-        self.among((self.always.wide.is_none()).then_some(&self.always.files))
+        let all = self.reached(&self.always);
+        self.among((all.wide.is_none()).then_some(&all.files))
     }
 
-    fn among(&self, bits: Option<&Vec<u64>>) -> impl Iterator<Item = &str> {
-        let bits = bits.cloned();
+    fn among<'a>(&'a self, bits: Option<&'a Vec<u64>>) -> impl Iterator<Item = &'a str> {
         let taken = move |at: usize| {
             bits.as_ref()
                 .is_none_or(|bits| bits[at / 64] >> (at % 64) & 1 == 1)
@@ -269,12 +287,14 @@ impl Reach {
 
     /// Why the test reaches everything, when it does.
     pub fn wide(&self, test: &str) -> Option<&Wide> {
-        self.tests.get(test)?.wide.as_ref()
+        self.reached(self.tests.get(test)?).wide.as_ref()
     }
 
     /// Build outputs the test loads. Git ignores them, so their content joins the test's key.
     pub fn built(&self, test: &str) -> &[String] {
-        self.tests.get(test).map_or(&[], |reached| &reached.built)
+        self.tests
+            .get(test)
+            .map_or(&[], |starts| &self.reached(starts).built)
     }
 
     /// A shortest way from a test to a file, for the person who asks why the test ran.
@@ -303,7 +323,7 @@ impl Reach {
         let known = |file: &&str| self.paths.at(file);
         let ends: Vec<usize> = changed.iter().filter_map(known).collect();
         let far = self.graph.steps_to(&ends);
-        let fewest = |reached: &Reached| reached.start.iter().filter_map(|at| far[*at]).min();
+        let fewest = |roots: &Starts| roots.start.iter().filter_map(|at| far[*at]).min();
         let tests = self.tests.iter();
         let tests = tests.filter_map(|(test, reached)| Some((test.clone(), fewest(reached)?)));
         tests.collect()
@@ -319,4 +339,24 @@ fn back(found: &[Option<(usize, Edge)>], mut at: usize) -> Option<Vec<(usize, Ed
         at = from;
     }
     found[at].map(|_| edges)
+}
+
+#[test]
+fn ordering_never_builds_a_file_set_for_each_test() {
+    let mut sources = super::Sources::default();
+    for test in ["a.py", "b.py"] {
+        sources.tests.insert(test.into());
+        sources.files.insert(test.into(), Some(b""));
+    }
+    let reach = super::python::scan(&sources);
+    assert_eq!(reach.steps(&["b.py"])["b.py"], 0);
+    assert!(
+        reach
+            .tests
+            .values()
+            .all(|test| test.reached.get().is_none())
+    );
+    assert!(reach.files("a.py").any(|path| path == "a.py"));
+    assert!(reach.tests["a.py"].reached.get().is_some());
+    assert!(reach.tests["b.py"].reached.get().is_none());
 }

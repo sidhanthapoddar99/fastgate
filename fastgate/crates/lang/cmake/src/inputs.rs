@@ -29,11 +29,11 @@ pub(crate) fn of(
         fact("build type", project.build_type.unwrap_or_default()),
     ];
     let version = |program: &Path| {
-        ask(&ToolQuery {
-            program: program.display().to_string(),
-            args: vec!["--version".into()],
-            cwd: cwd.to_owned(),
-        })
+        ask(&ToolQuery::new(
+            program.display().to_string(),
+            ["--version"],
+            cwd,
+        ))
     };
     facts.push(fact("cmake", version(Path::new("cmake"))?));
     facts.push(generator(project, cwd, &get, &version)?);

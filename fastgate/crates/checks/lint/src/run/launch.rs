@@ -4,6 +4,7 @@ mod executable;
 
 use super::{Ctx, Watch, invoke};
 use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
+use crate::language::{self, Toolchain};
 use crate::tools::{self, js::packages};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::owned::WorkPhase;
@@ -23,11 +24,12 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
-    pub(super) fn take(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Self> {
-        let entries = Entries::resolve(unit, ctx.root).map_err(|_| {
-            if let Some(Err(why)) = crate::language::toolchain(unit, ctx.root) {
-                return why;
-            }
+    pub(super) fn take(
+        unit: &Unit,
+        ctx: &Ctx<'_>,
+        toolchain: Option<&dyn Toolchain>,
+    ) -> invoke::Result<Self> {
+        let entries = Entries::resolve(unit, ctx.root, toolchain).map_err(|_| {
             invoke::error(
                 &code::TOOL_MISSING,
                 format!(
@@ -40,13 +42,18 @@ impl Inputs {
             let cwd = unit.cwd(ctx.root);
             // Library callers without a foreground scanner retain their package file receipts.
             let standalone = ctx.control.receipts.is_none();
-            let paths = InputPaths::collect(&entries, unit, &cwd, ctx.root, standalone)?;
+            let collect = |pin: Option<&dyn Toolchain>| {
+                InputPaths::collect(&entries, unit, &cwd, ctx.root, standalone, pin)
+            };
+            let paths = collect(toolchain)?;
             let receipt = FileReceipt::take_paths(
                 paths.files.iter().map(String::as_str),
                 paths.dirs.iter().map(String::as_str),
                 paths.missing.iter().map(String::as_str),
             )?;
-            if paths != InputPaths::collect(&entries, unit, &cwd, ctx.root, standalone)? {
+            // A pin changed while the receipt was being taken must invalidate the launch.
+            let current = language::toolchain(unit, ctx.root).map_err(|_| invalid())?;
+            if paths != collect(current.as_deref())? {
                 return Err(invalid());
             }
             receipt.verify()?;
@@ -62,9 +69,10 @@ impl Inputs {
     }
 
     fn verify(&self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
-        if self.entries != Entries::resolve(unit, ctx.root).map_err(|_| changed(unit))?
-            || self.receipt.verify().is_err()
-        {
+        let current = language::toolchain(unit, ctx.root).map_err(|_| changed(unit))?;
+        let entries =
+            Entries::resolve(unit, ctx.root, current.as_deref()).map_err(|_| changed(unit))?;
+        if self.entries != entries || self.receipt.verify().is_err() {
             return Err(changed(unit));
         }
         Ok(())
@@ -180,6 +188,7 @@ impl InputPaths {
         cwd: &Path,
         root: &Path,
         standalone: bool,
+        toolchain: Option<&dyn Toolchain>,
     ) -> io::Result<Self> {
         let mut paths = Self::default();
         let bun = if let Some(launcher) = &entries.launcher {
@@ -200,8 +209,7 @@ impl InputPaths {
             let tool = unit.executable.as_deref().unwrap_or(unit.tool.executable());
             packages::bun_inputs(cwd, root, tool, &mut paths)?;
         }
-        if let Some(toolchain) = crate::language::toolchain(unit, root) {
-            let toolchain = toolchain.map_err(|_| invalid())?;
+        if let Some(toolchain) = toolchain {
             for file in toolchain.files(unit.tool) {
                 paths
                     .files
@@ -231,9 +239,11 @@ impl InputPaths {
 /// The programs that `unit` starts, the launcher first, and the files that their start reads. The
 /// packages of a checkout count by what was installed, so only those elsewhere are listed.
 pub(super) fn starts(unit: &Unit, root: &Path) -> io::Result<(Vec<PathBuf>, BTreeSet<String>)> {
-    let entries = Entries::resolve(unit, root)?;
+    let toolchain = language::toolchain(unit, root).map_err(|_| invalid())?;
+    let pin = toolchain.as_deref();
+    let entries = Entries::resolve(unit, root, pin)?;
     let away = !fastgate_base::path::canonical(&entries.tool)?.starts_with(root);
-    let paths = InputPaths::collect(&entries, unit, &unit.cwd(root), root, away)?;
+    let paths = InputPaths::collect(&entries, unit, &unit.cwd(root), root, away, pin)?;
     let programs = entries.launcher.into_iter().chain([entries.tool]);
     Ok((programs.collect(), paths.files))
 }
@@ -245,7 +255,7 @@ struct Entries {
 }
 
 impl Entries {
-    fn resolve(unit: &Unit, root: &Path) -> io::Result<Self> {
+    fn resolve(unit: &Unit, root: &Path, toolchain: Option<&dyn Toolchain>) -> io::Result<Self> {
         let cwd = unit.cwd(root);
         let launcher = unit
             .launcher
@@ -270,14 +280,9 @@ impl Entries {
                     .find(|p| p.is_file())
             })
         };
-        let pinned = unit
-            .executable
-            .is_none()
-            .then(|| crate::language::toolchain(unit, root))
-            .flatten()
-            .map(|toolchain| toolchain.map(|toolchain| toolchain.program(unit.tool)))
-            .transpose()
-            .map_err(|_| invalid())?;
+        let pinned = toolchain
+            .filter(|_| unit.executable.is_none())
+            .map(|toolchain| toolchain.program(unit.tool));
         let tool = match pinned.or(installed) {
             Some(path) => path,
             None => program(&cwd, name, launcher.is_none())?,

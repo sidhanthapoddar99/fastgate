@@ -1,7 +1,7 @@
 //! The Python a target's tests run with. Files alone decide it, except that poetry is asked where
 //! it put its environment. Nothing here installs a package or starts `uv run`, which may.
 
-use fastgate_base::executable::{candidates, is_executable};
+use fastgate_base::executable::{is_executable, which};
 use fastgate_run::language::ToolQuery;
 use fastgate_workspace::config::{Run, Suite};
 use std::path::{Path, PathBuf};
@@ -38,10 +38,14 @@ pub(crate) struct Search<'a> {
 
 impl Python {
     fn at(program: PathBuf) -> Option<Self> {
+        is_executable(&program).then(|| Self::found(program))
+    }
+
+    fn found(program: PathBuf) -> Self {
         let env = program.parent().and_then(Path::parent);
         let env = env.filter(|env| env.join("pyvenv.cfg").is_file());
         let env = env.map(Path::to_owned);
-        is_executable(&program).then_some(Self { program, env })
+        Self { program, env }
     }
 
     fn of(env: &Path) -> Option<Self> {
@@ -99,10 +103,10 @@ impl<'a> Search<'a> {
             return Err(format!("`{lock}` {why}. Run `{install}`"));
         }
         let path = (self.var)("PATH").unwrap_or_default();
-        let mut found = ["python3", "python"]
+        let found = ["python3", "python"]
             .into_iter()
-            .flat_map(|name| candidates(self.cwd, path.as_ref(), name));
-        found.find_map(Python::at).ok_or_else(|| {
+            .find_map(|name| which(self.cwd, path.as_ref(), name));
+        found.map(Python::found).ok_or_else(|| {
             "the project has no Python environment and PATH has no Python. Make one with \
              `python3 -m venv .venv`, or name it with `executable`"
                 .to_owned()
@@ -143,19 +147,14 @@ impl<'a> Search<'a> {
     }
 
     fn poetry(&self) -> ToolQuery {
-        ToolQuery {
-            program: "poetry".to_owned(),
-            args: ["env", "info", "--executable"].map(str::to_owned).to_vec(),
-            cwd: self.cwd.to_owned(),
-        }
+        ToolQuery::new("poetry", ["env", "info", "--executable"], self.cwd)
     }
 
     /// The environment the shell has active, unless it is another checkout's. Its packages would
     /// test that checkout's code.
     fn active(&self) -> Option<Python> {
         let own = |env: &PathBuf| {
-            let mut above = env.ancestors().skip(1);
-            let checkout = above.find(|folder| folder.join(".git").exists());
+            let checkout = env.parent().and_then(fastgate_workspace::git::checkout_top);
             checkout.is_none_or(|checkout| self.root.starts_with(checkout))
         };
         let envs = ["VIRTUAL_ENV", "CONDA_PREFIX"]

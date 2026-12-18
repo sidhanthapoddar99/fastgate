@@ -71,11 +71,7 @@ pub(super) fn graph(ask: &Ask<'_>, cwd: &Path, manifest: &Path) -> Result<Metada
         offline: true,
         resolve: true,
     };
-    let query = ToolQuery {
-        program: "cargo".into(),
-        args: query.args(&manifest.to_string_lossy()),
-        cwd: cwd.to_owned(),
-    };
+    let query = ToolQuery::new("cargo", query.args(&manifest.to_string_lossy()), cwd);
     let text = ask(&query).map_err(|why| format!("Cargo did not list every package ({why})"))?;
     let graph: Metadata = serde_json::from_str(&text)
         .map_err(|_| "Cargo's list of every package could not be read".to_owned())?;

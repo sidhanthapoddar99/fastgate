@@ -428,7 +428,7 @@ pub(super) fn guarded_build(
     followed_live: bool,
     deadline: Instant,
 ) -> fastgate_diag::Result<GuardedBuild> {
-    use crate::stale_guard::{MAX_CALLS, NextAction, Session};
+    use crate::stale_guard::{MAX_CALLS, Session};
     use std::sync::{Arc, Mutex, PoisonError};
 
     // Acquire Call 1's funding lock BEFORE probing `rustc -vV` or taking Step 1's snapshot so a
@@ -527,23 +527,17 @@ pub(super) fn guarded_build(
                 observed_inputs: None,
             });
         }
-        let next = guard().end_call(call_num);
-        let reset_units = match next.map_err(|why| incomplete(ctx, why))? {
-            NextAction::Done => break,
-            NextAction::Retry { reset_units } => reset_units,
-        };
-        // Hold one exclusive retry lock per build folder strictly around emptying/resetting and
-        // retry Cargo calls so concurrent builds never empty each other's units in turns. Call 1
-        // never takes this lock and releases Cargo's lock before reaching here, so lock order is
-        // strictly `retry.lock -> folder.lock -> .cargo-lock` (no cycle possible).
-        if retry_lock.is_none() {
-            let path = guard().retry_lock_path();
-            retry_lock = super::shared::hold(ctx, &path, member, None, deadline)?;
-        }
-        // Bound first, because a lock taken in the statement itself would be held to its end.
-        let prepared = guard().prepare_retry(reset_units, deadline);
-        if let Some(note) = prepared.map_err(|why| incomplete(ctx, why))? {
-            ctx.launcher.note(&note);
+        // Release the session mutex before the exit hook needs it again.
+        let again = guard().next_call(
+            call_num,
+            &mut retry_lock,
+            |session| super::shared::hold(ctx, &session.retry_lock_path(), member, None, deadline),
+            || deadline,
+            |why| incomplete(ctx, why),
+            |note| ctx.launcher.note(note),
+        )?;
+        if !again {
+            break;
         }
         captured = run_funded_build(
             ctx,

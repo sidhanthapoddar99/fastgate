@@ -133,6 +133,8 @@ pub(crate) fn all() -> impl Iterator<Item = &'static dyn Language> {
 }
 
 /// The pinned toolchain of the unit's tool, when a language owns it.
-pub(crate) fn toolchain(unit: &Unit, root: &Path) -> Option<invoke::Result<Box<dyn Toolchain>>> {
-    of(unit.tool).map(|language| language.toolchain(unit, root))
+pub(crate) fn toolchain(unit: &Unit, root: &Path) -> invoke::Result<Option<Box<dyn Toolchain>>> {
+    of(unit.tool)
+        .map(|language| language.toolchain(unit, root))
+        .transpose()
 }

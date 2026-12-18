@@ -35,7 +35,7 @@ enum Bin {
 
 /// `cwd` and each folder above it, up to the top of the checkout.
 pub(crate) fn folders<'a>(root: &'a Path, cwd: &'a Path) -> impl Iterator<Item = &'a Path> {
-    let top = (root.ancestors().find(|at| at.join(".git").exists())).unwrap_or(root);
+    let top = fastgate_workspace::git::checkout_top(root).unwrap_or(root);
     cwd.ancestors().take_while(move |at| at.starts_with(top))
 }
 

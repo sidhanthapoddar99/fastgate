@@ -143,6 +143,7 @@ pub(super) fn run(
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
     isolated_env: Option<BTreeMap<String, String>>,
+    probes: Option<crate::verdict_cache::Probes<'_>>,
 ) -> Leaf {
     let scoped_target = In {
         run: req.scoped.get(t.name).unwrap_or(t.run),
@@ -179,7 +180,7 @@ pub(super) fn run(
     let part_order = t.part.map(|part| part_case_order(req, part.parent, t.name));
     let afterwards = crate::contract::Afterwards::default();
     let left_out = crate::skips::left_out(t.run, t.filter);
-    let ctx = RunCtx {
+    let mut ctx = RunCtx {
         root: req.root,
         target: t.name,
         run: t.run,
@@ -194,6 +195,7 @@ pub(super) fn run(
         invocation: req.invocation,
         placement: Some(&placement),
         builder_compiler: t.compiler,
+        probes,
         afterwards: &afterwards,
         programs,
         replay,
@@ -221,6 +223,8 @@ pub(super) fn run(
         phase,
         &mut note,
     );
+    // A neighbourhood replay follows commands that could have changed the tool.
+    ctx.probes = None;
     if req.fail_fast {
         if pass.first_failed.is_some()
             && let Some(close) = req.close_on_failure

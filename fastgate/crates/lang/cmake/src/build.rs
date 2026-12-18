@@ -433,7 +433,7 @@ impl Builder<'_> {
     }
 
     fn fault(&self, why: String) -> Stop {
-        Stop::Fault(self.diagnostic(&code::CANNOT_START, why).boxed())
+        Stop::Fault(self.ctx.cannot_start(&why).boxed())
     }
 
     fn diagnostic(&self, code: &'static fastgate_diag::Code, why: String) -> Diagnostic {

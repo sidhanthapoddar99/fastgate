@@ -29,13 +29,18 @@ impl Launcher {
             env.push((fastgate_base::env::SLICE_ENV.to_owned(), name.to_owned()));
         }
         if self.queue_controls_tmpdir() {
-            env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));
+            env.retain(|(name, _)| {
+                !matches!(
+                    name.as_str(),
+                    "TMPDIR" | fastgate_base::env::TEMP_CONTROL_ENV
+                )
+            });
         }
         env
     }
 
     pub(super) fn queue_controls_tmpdir(&self) -> bool {
-        self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some()
+        self.work_check.is_some() && super::metered_tmpdir()
     }
 
     /// The whole command line, the guard's marker, and the settings to start it with. Under a

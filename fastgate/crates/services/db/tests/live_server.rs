@@ -5,12 +5,10 @@
 //! It uses a home of its own under the build's temporary folder, apart from the other live tests,
 //! and stops its server at the end, even after a panic.
 
-use crate::common;
-
-use crate::common::Home;
+use crate::common::{self, Home, IMAGE, spec};
 use fastgate_db::gc::Stop;
 use fastgate_db::ident;
-use fastgate_db::server::{self, Spec};
+use fastgate_db::server;
 use fastgate_db::wire::Conn;
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -18,8 +16,6 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-
-const IMAGE: &str = "postgres:19.0-alpine";
 
 static HOME: std::sync::OnceLock<Home> = std::sync::OnceLock::new();
 
@@ -29,18 +25,6 @@ fn home() -> &'static Home {
 
 fn db_dir() -> PathBuf {
     home().db_dir()
-}
-
-fn spec() -> Spec {
-    Spec {
-        image: IMAGE.into(),
-        initdb_args: vec!["--no-data-checksums".into()],
-        settings: vec![],
-        shards: 1,
-        max_connections: 50,
-        memory: "512m".into(),
-        tmpfs: "256m".into(),
-    }
 }
 
 fn docker(args: &[&str]) -> (bool, String) {

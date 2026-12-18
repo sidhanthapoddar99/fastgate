@@ -1,7 +1,7 @@
 //! What the target says of its project, and what its configure call reads beside the project's own
 //! files: the tools, the settings files and the environment.
 
-use fastgate_base::executable::{candidates, is_executable};
+use fastgate_base::executable::which;
 use fastgate_run::process::Launcher;
 use fastgate_workspace::config::{Run, Suite, SuiteTool};
 use serde_json::Value;
@@ -193,9 +193,9 @@ pub(crate) fn found(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Option<PathBuf> {
     let search = env("PATH").unwrap_or_default();
-    names.iter().find_map(|name| {
-        candidates(cwd, OsStr::new(&search), name).find(|path| is_executable(path))
-    })
+    names
+        .iter()
+        .find_map(|name| which(cwd, OsStr::new(&search), name))
 }
 
 /// The compiler a configure call that starts in `cwd` takes for one row of [`COMPILERS`]: the one

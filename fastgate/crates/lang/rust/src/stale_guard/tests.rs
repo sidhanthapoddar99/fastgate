@@ -304,6 +304,46 @@ fn unit(
 }
 
 #[test]
+fn next_call_takes_the_retry_lock_once_and_only_to_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path();
+    let out = ws.join("target");
+    let loc = unit(&out, ("a", "lib-a"), library("a"), 1, &[]);
+    let hash = loc.hash_file().unwrap();
+    let mut session = Session::begin(&no_packages(ws), (&out, &out), "", true);
+    let mut held = None;
+    let mut takes = 0;
+    let mut next = |session: &mut Session, call, lock: &mut Option<()>| {
+        session
+            .next_call(
+                call,
+                lock,
+                |_| {
+                    takes += 1;
+                    Ok(Some(()))
+                },
+                std::time::Instant::now,
+                std::convert::identity,
+                |note| panic!("{note}"),
+            )
+            .unwrap()
+    };
+
+    for call in 1..=2 {
+        fs::write(&hash, "0123456789abcdef").unwrap();
+        session
+            .call_untrusted
+            .insert(loc.unit_key.clone(), loc.clone());
+        assert!(next(&mut session, call, &mut held));
+        assert!(held.is_some());
+        assert!(fs::read(&hash).unwrap().is_empty());
+    }
+    assert!(!next(&mut session, 3, &mut held));
+    assert!(!next(&mut session, 1, &mut None));
+    assert_eq!(takes, 1);
+}
+
+#[test]
 fn a_unit_is_stale_by_the_hash_or_name_of_a_library_or_by_its_own_packages_script() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path();

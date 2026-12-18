@@ -43,11 +43,7 @@ pub fn inputs(
         offline: true,
         resolve: false,
     };
-    let query = ToolQuery {
-        program: "cargo".into(),
-        args: metadata.args(&manifest.to_string_lossy()),
-        cwd: cwd.clone(),
-    };
+    let query = ToolQuery::new("cargo", metadata.args(&manifest.to_string_lossy()), &cwd);
     let compiler = env
         .get("RUSTC")
         .or_else(|| env.get("CARGO_BUILD_RUSTC"))
@@ -390,11 +386,7 @@ fn programs(config: &toml::Value) -> Vec<Vec<&str>> {
 
 /// What a tool says about its own version, with its build's commit when it gives one.
 fn version(ask: &Ask<'_>, program: &str, cwd: &Path) -> Result<String, String> {
-    let report = ask(&ToolQuery {
-        program: program.to_owned(),
-        args: vec!["-vV".to_owned()],
-        cwd: cwd.to_owned(),
-    })?;
+    let report = ask(&ToolQuery::new(program, ["-vV"], cwd))?;
     if report.trim().is_empty() {
         return Err(format!("{program} gave no version report"));
     }

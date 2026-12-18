@@ -21,10 +21,9 @@ use fastgate_workspace::config::{Config, Run, RunKind};
 use fastgate_workspace::select::Changes;
 use runner::GoRunner;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// A folder of the project in fastgate's home, made when first asked for.
-pub type Folder<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
+use fastgate_run::language::Folder;
 
 /// The Go language, registered by the CLI with the folders of the run's project.
 pub struct Go<'a> {

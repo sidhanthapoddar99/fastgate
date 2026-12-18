@@ -3,6 +3,7 @@
 use super::{RunSlice, Slice, SliceClaim, StartFailure};
 use crate::isolation::systemd::{cgroup, scope_kills};
 use fastgate_base::deadline::MonotonicDeadline;
+use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
 use std::io;
@@ -170,20 +171,15 @@ impl Slice {
     /// microseconds. `None` while the slice has no cgroup: before its first child, or once the
     /// cgroup was collected.
     pub fn cpu_usec(&self) -> io::Result<Option<u64>> {
-        self.read("cpu.stat", Instant::now() + PROBE_LIMIT, |text| {
-            text.lines()
-                .find_map(|line| line.strip_prefix("usage_usec "))
-                .ok_or_else(|| "no `usage_usec` line".to_owned())?
-                .trim()
-                .parse()
-                .map_err(|e| format!("{e}"))
-        })
+        self.read(
+            "cpu.stat",
+            Instant::now() + PROBE_LIMIT,
+            kernel_files::parse_cpu_usage_usec,
+        )
     }
 
     fn counter(&self, key: &'static str, deadline: Instant) -> io::Result<Option<u64>> {
-        self.read(key, deadline, |text| {
-            text.trim().parse().map_err(|e| format!("{e}"))
-        })
+        self.read(key, deadline, kernel_files::parse_count)
     }
 
     /// One file of the slice's cgroup, parsed by `parse`. `None` while the cgroup does not exist.

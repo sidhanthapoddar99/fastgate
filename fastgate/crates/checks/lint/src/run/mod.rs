@@ -42,6 +42,8 @@ pub use report_budget::ReportBudget;
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
 pub struct Control<'a> {
+    /// The invoking command's open home, shared by units that need a build folder.
+    pub home: Option<&'a fastgate_store::Home>,
     pub project: Option<&'a fastgate_store::ProjectId>,
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
@@ -150,7 +152,8 @@ fn checked(
     let watched = Watch::start(unit, ctx, &paths)?;
     let scope = watched.scope(unit.tool, scope);
     let mut result = result.clone();
-    let launch = launch::Inputs::take(unit, ctx)?;
+    let toolchain = crate::language::toolchain(unit, ctx.root)?;
+    let launch = launch::Inputs::take(unit, ctx, toolchain.as_deref())?;
     let cache = unit
         .incremental
         .then(|| crate::tools::take_cache(unit, ctx, &watched, &mut argv))
@@ -164,7 +167,7 @@ fn checked(
             },
             ..*ctx
         };
-        match invoke::version(unit, &guarded, &launch) {
+        match invoke::version(unit, &guarded, &launch, toolchain.as_deref()) {
             Err(d) => Err(d),
             Ok(version) => {
                 result.version = Some(version);
