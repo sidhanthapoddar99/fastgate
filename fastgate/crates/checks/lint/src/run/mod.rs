@@ -42,6 +42,8 @@ pub use report_budget::ReportBudget;
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
 pub struct Control<'a> {
+    /// The invoking command's open home, shared by units that need a build folder.
+    pub home: Option<&'a fastgate_store::Home>,
     pub project: Option<&'a fastgate_store::ProjectId>,
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,

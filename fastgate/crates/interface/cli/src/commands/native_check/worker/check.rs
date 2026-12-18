@@ -110,6 +110,7 @@ pub(in crate::commands::native_check) fn check(
         threads,
         &report_budget,
         Control {
+            home: Some(home),
             project: Some(project),
             inherit_affinity: lease.is_child_allocation(),
             session: Some(&session),
