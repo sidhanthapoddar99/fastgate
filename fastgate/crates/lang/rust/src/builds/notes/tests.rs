@@ -27,7 +27,7 @@ impl Fixture {
 }
 
 /// The home's notes as a new run finds them.
-fn of(share: &(dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync)) -> Builds<'_> {
+fn of(share: fastgate_run::language::Folder<'_>) -> Builds<'_> {
     Builds::new(share)
 }
 
