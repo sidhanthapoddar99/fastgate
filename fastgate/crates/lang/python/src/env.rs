@@ -147,11 +147,7 @@ impl<'a> Search<'a> {
     }
 
     fn poetry(&self) -> ToolQuery {
-        ToolQuery {
-            program: "poetry".to_owned(),
-            args: ["env", "info", "--executable"].map(str::to_owned).to_vec(),
-            cwd: self.cwd.to_owned(),
-        }
+        ToolQuery::new("poetry", ["env", "info", "--executable"], self.cwd)
     }
 
     /// The environment the shell has active, unless it is another checkout's. Its packages would

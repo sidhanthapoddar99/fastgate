@@ -24,11 +24,11 @@ pub(crate) fn inputs(
     }
     let mut version = |program: &str| {
         let mut words = suite.launcher.iter().cloned().chain([program.to_owned()]);
-        let query = ToolQuery {
-            program: words.next().expect("the program at least"),
-            args: words.chain(["--version".to_owned()]).collect(),
-            cwd: cwd.to_owned(),
-        };
+        let query = ToolQuery::new(
+            words.next().expect("the program at least"),
+            words.chain(["--version".to_owned()]),
+            cwd,
+        );
         let said = ask(&query)?;
         inputs
             .facts

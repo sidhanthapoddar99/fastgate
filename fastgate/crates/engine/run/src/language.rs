@@ -29,6 +29,21 @@ pub struct ToolQuery {
     pub cwd: PathBuf,
 }
 
+impl ToolQuery {
+    /// Own a complete question so the same program, arguments and folder can key its answer.
+    pub fn new(
+        program: impl Into<String>,
+        args: impl IntoIterator<Item = impl Into<String>>,
+        cwd: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            program: program.into(),
+            args: args.into_iter().map(Into::into).collect(),
+            cwd: cwd.into(),
+        }
+    }
+}
+
 /// A question whose answer settles the answer of another one together with the checkout's files,
 /// and the part of its answer that does, such as settings without one that names a new temporary
 /// folder each time.

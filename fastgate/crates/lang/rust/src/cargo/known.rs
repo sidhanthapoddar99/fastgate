@@ -237,11 +237,7 @@ fn prune(folder: &Path, kept: &Path) {
 /// toolchain behind it changes, so Cargo says it itself. A toolchain that is not installed is no
 /// answer. A value that is not text is left out, as every question leaves it out.
 fn version(cwd: &Path, env: BTreeMap<String, OsString>, limit: Duration) -> Option<String> {
-    let query = ToolQuery {
-        program: "cargo".into(),
-        args: vec!["-vV".into()],
-        cwd: cwd.to_owned(),
-    };
+    let query = ToolQuery::new("cargo", ["-vV"], cwd);
     let env: BTreeMap<String, String> = env
         .into_iter()
         .filter_map(|(name, value)| Some((name, value.into_string().ok()?)))

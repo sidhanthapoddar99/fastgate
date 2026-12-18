@@ -157,7 +157,7 @@ fn the_list_is_settled_by_the_release_and_the_settings_that_a_key_asks() {
 /// A setting that names a new temporary folder each time does not count, and every other does.
 #[test]
 fn the_settings_count_as_the_key_holds_them() {
-    let list = query(Path::new("/w"), "go", &["list"]);
+    let list = ToolQuery::new("go", ["list"], "/w");
     let settings = &settled_by(&list)[1];
     assert_eq!(settings.query.args, SETTINGS);
     let printed = |flags: &str, os: &str| {
@@ -178,7 +178,7 @@ fn the_settings_count_as_the_key_holds_them() {
 /// The files that name the main modules are those that the list rests on, wherever they lie.
 #[test]
 fn the_list_rests_on_the_files_that_name_the_modules() {
-    let list = query(Path::new("/w"), "go", &["list"]);
+    let list = ToolQuery::new("go", ["list"], "/w");
     let [release, settings] = &settled_by(&list)[..] else {
         panic!("two questions settle the list");
     };

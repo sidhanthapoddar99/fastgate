@@ -26,11 +26,7 @@ impl Launcher {
             .into_iter()
             .map(text)
             .collect();
-        let query = ToolQuery {
-            program: program.clone(),
-            args: args.to_vec(),
-            cwd: self.root.clone(),
-        };
+        let query = ToolQuery::new(program, args, &self.root);
         ask_tool(&query, &env?, cap).ok()
     }
 }

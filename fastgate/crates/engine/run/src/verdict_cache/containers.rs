@@ -97,11 +97,7 @@ pub(super) fn images(
     let engines = if engines.is_empty() { &plain } else { engines };
     for engine in engines {
         let words = ["image", "inspect", "--format", "{{.Id}}"];
-        let query = ToolQuery {
-            program: (*engine).into(),
-            args: words.iter().chain(names).map(|&w| w.into()).collect(),
-            cwd: cwd.to_owned(),
-        };
+        let query = ToolQuery::new(*engine, words.iter().chain(names).copied(), cwd);
         let refused = |why: &str| {
             Unkeyable(format!(
                 "the target runs, because the images in `container-images` are not all known: {why}"

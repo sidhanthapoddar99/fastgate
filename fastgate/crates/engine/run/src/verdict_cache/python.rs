@@ -86,11 +86,7 @@ fn kept(
             )));
         }
         if let Some((keeper, args)) = KEEPERS.iter().find(|(keeper, _)| *keeper == name) {
-            let query = ToolQuery {
-                program: (*keeper).into(),
-                args: args.iter().map(|&arg| arg.into()).collect(),
-                cwd: cwd.to_owned(),
-            };
+            let query = ToolQuery::new(*keeper, args.iter().copied(), cwd);
             let said = ask(&query).map_err(Unkeyable)?;
             environments.insert(PathBuf::from(said.trim()));
         }
