@@ -1,0 +1,245 @@
+//! Select the run, start its logs, then either hand off to the queue or run here.
+
+mod open;
+mod report;
+mod role;
+
+use super::{
+    Checkout, Prepared, Stream, filter_of, head_of, last_save, log_flag, machine, max_output,
+    new_run_id, prepare_stream, refuse_write_cap, rerun_of, reuse,
+};
+use crate::commands::cache::old_builds::AfterAnswer;
+use crate::frame::WorkerPlan;
+use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::runview::{self, Picked};
+use clap::ArgMatches;
+use fastgate_exec::process::guard::Guard;
+use fastgate_run::contract::Filter;
+use fastgate_run::session;
+use fastgate_run::verdict_cache::Answered;
+use fastgate_store::{Home, ProjectId, logs::Activity};
+use fastgate_workspace::config::Loaded;
+use role::Role;
+use std::ops::ControlFlow;
+use std::time::SystemTime;
+
+pub(super) fn execute(
+    ctx: &Ctx,
+    args: &ArgMatches,
+    (guard, loaded): &Prepared,
+) -> Result<Outcome, Failure> {
+    let write_cap = args.get_one::<u64>("write-cap").copied();
+    if write_cap.is_some() {
+        refuse_write_cap(*guard)?;
+    }
+    crate::frame::worker::receive_known(ctx, fastgate_link::report::SEAL);
+    let checkout = Checkout::new(&loaded.root);
+    let mut selected = select(ctx, args, loaded, &checkout)?;
+    let begun = begin(ctx, args, loaded, &checkout, &mut selected)?;
+    let selection = selected.picked.targets.clone();
+    // Keep the full selection for reporting when the starter settled some targets.
+    let answered = selected.role.plan().map(WorkerPlan::answered);
+    if let Some(answered) = &answered {
+        selected.picked.targets = answered.left(&selection);
+    }
+    let (tracked, nothing) = (selected.tracked.take(), selected.nothing.take());
+    let plan = Plan {
+        ctx,
+        args,
+        guard: *guard,
+        home: &begun.home,
+        role: selected.role,
+        max_output: selected.max_output,
+        work: selected.work(
+            loaded,
+            &checkout,
+            &begun,
+            &selection,
+            answered.as_ref(),
+            (args, write_cap),
+        ),
+    };
+    match plan.open_machine(nothing, tracked)? {
+        ControlFlow::Break(outcome) => Ok(outcome),
+        ControlFlow::Continue(ready) => plan.start(ready),
+    }
+}
+
+struct Selected<'a> {
+    picked: Picked,
+    role: Role<'a>,
+    tracked: Option<Vec<String>>,
+    filter: Option<Filter>,
+    rerun: String,
+    fail_fast: bool,
+    max_output: usize,
+    nothing: Option<runview::EmptyPlan>,
+}
+
+fn select<'a>(
+    ctx: &'a Ctx,
+    args: &ArgMatches,
+    loaded: &Loaded,
+    checkout: &Checkout,
+) -> Result<Selected<'a>, Failure> {
+    runview::keep_cargo_answers(loaded, || Ok(checkout.repo()?.common_dir()?));
+    let mut picked = runview::pick(loaded, checkout, args)?;
+    let tracked = picked.tracked.take();
+    let filter = filter_of(args);
+    if filter.is_some() {
+        // An explicit case can live outside the default affected crate or test executable.
+        picked.rust_scopes.clear();
+        picked.only_go_source = false;
+    }
+    let role = Role::select(ctx.run_worker.as_ref(), &mut picked.targets)?;
+    Ok(Selected {
+        role,
+        tracked,
+        filter,
+        rerun: rerun_of(args),
+        fail_fast: !args.get_flag("no-fail-fast") && loaded.config.fail_fast,
+        max_output: max_output(args),
+        nothing: runview::nothing_to_run(&picked),
+        picked,
+    })
+}
+
+/// Keep the log activity alive until the lease and the report folders are dropped.
+struct Begun {
+    _logs: Activity,
+    home: Home,
+    project: ProjectId,
+    started: SystemTime,
+    fresh_id: String,
+    commit: Option<String>,
+}
+
+fn begin(
+    ctx: &Ctx,
+    args: &ArgMatches,
+    loaded: &Loaded,
+    checkout: &Checkout,
+    selected: &mut Selected<'_>,
+) -> Result<Begun, Failure> {
+    let project = {
+        let _span = fastgate_base::trace::span("change_detection");
+        runview::project_id_with(loaded, || Ok(checkout.repo()?.common_dir()?))?
+    };
+    let (home, logs, started, fresh_id) = setup(ctx, args, loaded, &project, selected)?;
+    let commit = {
+        let _span = fastgate_base::trace::span("change_detection");
+        // The coordinator names the commit for every target worker.
+        selected
+            .role
+            .job()
+            .is_none()
+            .then(|| head_of(checkout))
+            .flatten()
+    };
+    let begun = Begun {
+        _logs: logs,
+        home,
+        project,
+        started,
+        fresh_id,
+        commit,
+    };
+    origin(ctx, loaded, checkout, selected, &begun);
+    Ok(begun)
+}
+
+fn origin(ctx: &Ctx, loaded: &Loaded, checkout: &Checkout, selected: &Selected<'_>, begun: &Begun) {
+    if let Some(live) = ctx.live {
+        let filter = selected.filter.as_ref();
+        live.origin(runview::costs::Origin {
+            home: begun.home.clone(),
+            project: Some(begun.project.clone()),
+            root: loaded.root.clone(),
+            commit: begun.commit.clone(),
+            filter: filter.map(|filter| session::kept_filter(&loaded.config, filter)),
+            args: runview::costs::own_args("run", session::run_redactor(&loaded.config, filter)),
+            grant_bytes: None,
+            grant_threads: None,
+            picked: selected.picked.targets.clone(),
+            saved: last_save(ctx, checkout),
+        });
+    }
+}
+
+fn setup(
+    ctx: &Ctx,
+    args: &ArgMatches,
+    loaded: &Loaded,
+    project: &ProjectId,
+    selected: &mut Selected<'_>,
+) -> Result<(Home, Activity, SystemTime, String), Failure> {
+    let _setup = fastgate_base::trace::span("run_setup");
+    let home = Home::open(&fastgate_store::locate()?)?;
+    let picked = &mut selected.picked;
+    if !selected.role.is_worker() {
+        let worktree = runview::canonical_worktree(&loaded.root)?;
+        picked
+            .warnings
+            .extend(crate::commands::cache::record_limit(&home, project, loaded));
+        AfterAnswer::leave(ctx, loaded, &picked.targets, (&home, project));
+        runview::started::Started::now("run").keep(&home, project, &worktree);
+    }
+    let logs = runview::managed_logs(loaded, &home, log_flag(args))?;
+    let started = SystemTime::now();
+    let run_id = new_run_id(started);
+    prepare_stream(
+        ctx,
+        Stream {
+            loaded,
+            home: &home,
+            project,
+            run_id: &run_id,
+            picked,
+            filter: selected.filter.as_ref(),
+            log: log_flag(args),
+        },
+    );
+    Ok((home, logs, started, run_id))
+}
+
+struct Plan<'a> {
+    ctx: &'a Ctx<'a>,
+    args: &'a ArgMatches,
+    home: &'a Home,
+    role: Role<'a>,
+    guard: Guard,
+    max_output: usize,
+    work: machine::Work<'a>,
+}
+
+impl Selected<'_> {
+    fn work<'a>(
+        &'a self,
+        loaded: &'a Loaded,
+        checkout: &'a Checkout,
+        begun: &'a Begun,
+        selection: &'a [String],
+        answered: Option<&'a Answered>,
+        (args, write_cap): (&'a ArgMatches, Option<u64>),
+    ) -> machine::Work<'a> {
+        machine::Work {
+            loaded,
+            project: &begun.project,
+            picked: &self.picked,
+            selection,
+            answered,
+            filter: self.filter.as_ref(),
+            run_id: &begun.fresh_id,
+            started: begun.started,
+            commit: begun.commit.as_deref(),
+            rerun: &self.rerun,
+            fail_fast: self.fail_fast,
+            explain_cache: args.get_flag("why"),
+            worker_command: None,
+            write_cap,
+            checkout,
+            reuse: reuse::asked(args, &loaded.config).then_some(args),
+            audit: false,
+        }
+    }
+}

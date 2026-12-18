@@ -4,12 +4,10 @@
 use super::load_args::{
     self, BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args, set_arg,
 };
-use crate::commands::cache::old_builds::AfterAnswer;
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
-use crate::runview::output::{self, Shown};
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
 use clap::{Arg, ArgAction, ArgMatches, Command};
@@ -22,6 +20,7 @@ use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 pub(super) mod audit;
 mod disks;
+mod execute;
 mod gate;
 mod machine;
 mod reuse;
@@ -263,94 +262,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .expect("the frame prepared the run")
         .as_ref()
         .map_err(|failure| Failure(failure.0.clone()))?;
-    execute(ctx, m, prepared)
-}
-
-fn verify_worker_selection(
-    ctx: &Ctx,
-    selected: &mut Vec<String>,
-    target_job: Option<&crate::frame::worker::TargetJob>,
-) -> Result<(), Failure> {
-    if ctx
-        .run_worker
-        .as_ref()
-        .is_some_and(|plan| !plan.matches_run_selection(selected))
-    {
-        return Err(Diagnostic::error(
-            &code::CANNOT_START,
-            "selected targets changed while the run waited",
-        )
-        .into());
-    }
-    if let Some(job) = target_job {
-        selected.retain(|name| name == &job.target);
-    }
-    Ok(())
-}
-
-fn verify_worker_recipe(
-    worker: Option<&crate::frame::WorkerPlan>,
-    job: Option<&crate::frame::worker::TargetJob>,
-    loaded: &Loaded,
-    limits: &fastgate_schedule::model::Limits,
-    lease: &fastgate_queue::Lease,
-    rust_scopes: &std::collections::BTreeMap<String, fastgate_workspace::config::RustScope>,
-) -> Result<(), Failure> {
-    let mut recipe = crate::frame::worker::Recipe::new(loaded, limits, rust_scopes);
-    if let Some(job) = job {
-        if !job.coordinator.is_parent()
-            || lease.registration() != job.registration
-            || !(1..=lease.threads()).contains(&job.threads)
-            || job
-                .build_threads
-                .is_some_and(|wide| !(job.threads..=lease.threads()).contains(&wide))
-            || job.build_threads.is_some() && job.funding(&loaded.config, None).is_none()
-        {
-            return Err(machine::unleased());
-        }
-        let configured = loaded.config.runs.get(&job.target);
-        let leaf = job.part.as_ref().unwrap_or(&job.target);
-        let valid = match (configured.map(|run| &run.kind), &job.part) {
-            (Some(fastgate_workspace::config::RunKind::Parts(parts)), Some(part)) => {
-                parts.contains(part)
-            }
-            (Some(fastgate_workspace::config::RunKind::Parts(_)), None) | (_, Some(_)) => false,
-            (Some(_), None) => true,
-            (None, _) => false,
-        };
-        if !valid
-            || loaded
-                .config
-                .runs
-                .get(leaf)
-                .and_then(|run| run.kind.command_width())
-                .is_some_and(|width| width != job.threads)
-        {
-            return Err(machine::fault(
-                "the worker could not verify its assigned target and width",
-            ));
-        }
-        recipe = recipe.bind(job).map_err(machine::output_fault)?;
-    } else if let Some(plan) = worker {
-        if let crate::frame::WorkerPlan::Run {
-            coordinator: Some(coordinator),
-            ..
-        } = plan
-            && !coordinator.is_parent()
-        {
-            return Err(machine::unleased());
-        }
-        recipe = recipe.bind(plan).map_err(machine::output_fault)?;
-    }
-    if worker.is_some() {
-        recipe.verify_report().map_err(|_| {
-            Diagnostic::error(
-                &code::CANNOT_START,
-                "the job could not verify the coordinator's execution recipe",
-            )
-        })?;
-    }
-    Ok(())
+    execute::execute(ctx, m, prepared)
 }
 
 /// Refuses a write cap on a host that has no way to hold one.
@@ -381,328 +293,6 @@ fn run_warnings(
     crate::selection::boundaries::warnings_with(loaded, &picked.targets, tracked, || {
         opened.repo()?.tracked()
     })
-}
-
-fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
-    let guard = *guard;
-    let write_cap = m.get_one::<u64>("write-cap").copied();
-    if write_cap.is_some() {
-        refuse_write_cap(guard)?;
-    }
-    crate::frame::worker::receive_known(ctx, fastgate_link::report::SEAL);
-    let opened = &Checkout::new(&loaded.root);
-    runview::keep_cargo_answers(loaded, || Ok(opened.repo()?.common_dir()?));
-    let mut picked = runview::pick(loaded, opened, m)?;
-    let tracked = picked.tracked.take();
-    let filter = filter_of(m);
-    if filter.is_some() {
-        // An explicit case can live outside the default affected crate or test executable.
-        picked.rust_scopes.clear();
-        picked.only_go_source = false;
-    }
-    let target_job = ctx
-        .run_worker
-        .as_ref()
-        .and_then(crate::frame::WorkerPlan::target);
-    verify_worker_selection(ctx, &mut picked.targets, target_job)?;
-    let rerun = rerun_of(m);
-    let fail_fast = !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
-    let max_output = max_output(m);
-    let nothing = runview::nothing_to_run(&picked);
-    let project = {
-        let _span = fastgate_base::trace::span("change_detection");
-        runview::project_id_with(loaded, || Ok(opened.repo()?.common_dir()?))?
-    };
-    let (home, _logs, started, mut run_id) = {
-        let _setup = fastgate_base::trace::span("run_setup");
-        let home = Home::open(&fastgate_store::locate()?)?;
-        if ctx.run_worker.is_none() {
-            let worktree = runview::canonical_worktree(&loaded.root)?;
-            picked
-                .warnings
-                .extend(super::cache::record_limit(&home, &project, loaded));
-            AfterAnswer::leave(ctx, loaded, &picked.targets, (&home, &project));
-            runview::started::Started::now("run").keep(&home, &project, &worktree);
-        }
-        let logs = runview::managed_logs(loaded, &home, log_flag(m))?;
-        let started = SystemTime::now();
-        let run_id = new_run_id(started);
-        prepare_stream(
-            ctx,
-            Stream {
-                loaded,
-                home: &home,
-                project: &project,
-                run_id: &run_id,
-                picked: &picked,
-                filter: filter.as_ref(),
-                log: log_flag(m),
-            },
-        );
-        (home, logs, started, run_id)
-    };
-    let home = &home;
-    let commit = {
-        let _span = fastgate_base::trace::span("change_detection");
-        // A target worker's history row goes to its coordinator, which names the commit it read
-        // before any target started.
-        target_job.is_none().then(|| head_of(opened)).flatten()
-    };
-    if let Some(live) = ctx.live {
-        live.origin(runview::costs::Origin {
-            home: home.clone(),
-            project: Some(project.clone()),
-            root: loaded.root.clone(),
-            commit: commit.clone(),
-            filter: filter
-                .as_ref()
-                .map(|filter| session::kept_filter(&loaded.config, filter)),
-            args: runview::costs::own_args(
-                "run",
-                session::run_redactor(&loaded.config, filter.as_ref()),
-            ),
-            grant_bytes: None,
-            grant_threads: None,
-            picked: picked.targets.clone(),
-            saved: last_save(ctx, opened),
-        });
-    }
-    let selection = picked.targets.clone();
-    // This worker runs what the run's starter left over, and only reports the rest.
-    let answered = (ctx.run_worker.as_ref()).map(crate::frame::WorkerPlan::answered);
-    if let Some(answered) = &answered {
-        picked.targets = answered.left(&selection);
-    }
-    let picked = &picked;
-    let reused = reuse::asked(m, &loaded.config).then_some(m);
-    let work = |run_id| machine::Work {
-        loaded,
-        project: &project,
-        picked,
-        selection: &selection,
-        answered: answered.as_ref(),
-        filter: filter.as_ref(),
-        run_id,
-        started,
-        commit: commit.as_deref(),
-        rerun: &rerun,
-        fail_fast,
-        explain_cache: m.get_flag("why"),
-        worker_command: None,
-        write_cap,
-        checkout: opened,
-        reuse: reused,
-        audit: false,
-    };
-    let machine = if nothing.is_none() {
-        let (mut queue, warnings, lease) = {
-            let _setup = fastgate_base::trace::span("run_setup");
-            let (mut queue, mut warnings) = super::queue::open_for(home)?;
-            warnings.retain(|w| !loaded.warnings.contains(w));
-            queue.disk_paths.extend(disks::logs(loaded, log_flag(m)));
-            let delegated = target_job.is_some()
-                || matches!(
-                    ctx.run_worker.as_ref(),
-                    Some(crate::frame::WorkerPlan::Run {
-                        coordinator: Some(_),
-                        ..
-                    }),
-                );
-            let lease = if delegated {
-                queue.enclosing()?
-            } else {
-                queue.enclosing_for_run(ctx.run_worker.is_some())?
-            };
-            (queue, warnings, lease)
-        };
-        match lease {
-            Some(lease) => {
-                if let Some(live) = ctx.live {
-                    live.granted(lease.memory(), lease.threads());
-                }
-                let checkout = {
-                    let _verify = fastgate_base::trace::span("worker_verify");
-                    if ctx.run_worker.is_some() {
-                        machine::stop_on_cancel(&lease)?;
-                    }
-                    if write_cap.is_some() && ctx.run_worker.is_none() {
-                        return Err(Diagnostic::error(
-                            &code::CANNOT_START,
-                            "a write cap requires a new run lease",
-                        )
-                        .into());
-                    }
-                    verify_worker_recipe(
-                        ctx.run_worker.as_ref(),
-                        target_job,
-                        loaded,
-                        &queue.limits,
-                        &lease,
-                        &picked.rust_scopes,
-                    )?;
-                    machine::verify_scope(
-                        &queue,
-                        &lease,
-                        (loaded, opened),
-                        &project,
-                        &picked.targets,
-                        target_job.is_some(),
-                    )?
-                };
-                if let Some(job) = target_job {
-                    run_id = job.run.to_string();
-                } else if let Some(crate::frame::WorkerPlan::Run { coordinator, .. }) =
-                    &ctx.run_worker
-                {
-                    run_id = coordinator
-                        .as_ref()
-                        .map_or_else(|| lease.run(), |coordinator| &coordinator.run)
-                        .to_string();
-                    let work = work(&run_id);
-                    if let Some(outcome) = machine::coordinate(ctx, home, &queue, &lease, &work)? {
-                        return Ok(outcome);
-                    }
-                    fastgate_base::trace::set_role(fastgate_base::trace::ProcessRole::Worker);
-                }
-                let outputs = target_job.map_or_else(
-                    || disks::selection(loaded, &picked.targets),
-                    |job| disks::job(loaded, job),
-                )?;
-                queue.disk_paths.extend(outputs);
-                let width = target_job.map(|job| job.threads).or_else(|| {
-                    let [target] = picked.targets.as_slice() else {
-                        return None;
-                    };
-                    loaded.config.runs[target].kind.command_width()
-                });
-                let worker = ctx.run_worker.as_ref();
-                let lease = queue.retain_outputs(lease, &checkout)?;
-                let mut reserved = machine::Reserved::new(lease, guard, worker.is_some(), width)?;
-                reserved.place_builds(
-                    (target_job, worker),
-                    home.root(),
-                    (loaded, opened),
-                    &picked.targets,
-                );
-                Some(reserved)
-            }
-            None if ctx.run_worker.is_some() => return Err(machine::unleased()),
-            None => {
-                let _hold = {
-                    let _setup = fastgate_base::trace::span("run_setup");
-                    checkout::hold(opened)?
-                };
-                return machine::launch(ctx, home, &queue, warnings, &work(&run_id), tracked);
-            }
-        }
-    } else {
-        None
-    };
-    let (run_dir, coordinator_dir) = report_directory(home, &project, &run_id, target_job)?;
-    let mut diags = loaded.warnings.clone();
-    diags.extend(picked.warnings.iter().cloned());
-    diags.extend(run_warnings(
-        ctx,
-        opened,
-        loaded,
-        picked,
-        tracked.as_deref(),
-    )?);
-    diags.extend(home.warnings().iter().cloned());
-    let mut scratch_warnings = Vec::new();
-    use fastgate_exec::scratch::Scratch;
-    let (report, timing, verdicts) = match (nothing, machine.as_ref()) {
-        (Some(why), _) => {
-            Scratch::sweep_only(&mut scratch_warnings);
-            (
-                runview::early(picked, why, &mut diags),
-                None,
-                Default::default(),
-            )
-        }
-        (None, Some(machine)) => {
-            let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
-            machine.register_scratch(scratch.path())?;
-            let run = Started {
-                loaded,
-                home,
-                project: &project,
-                run_id: &run_id,
-                started,
-                run_dir: &run_dir,
-                invocation_folder: coordinator_dir.as_ref().unwrap_or(&run_dir),
-                scratch: &scratch,
-                machine,
-                checkout: opened,
-                job: target_job,
-                fail_fast,
-                commit: commit.as_deref(),
-                verdicts: reused,
-                args: m,
-                selection: &selection,
-                drawn: answered.is_some(),
-                answered: answered.unwrap_or_default(),
-                // A read audit has every tool run its tests, so none answers from its own cache.
-                fresh: crate::selection::reuses_nothing(m, &loaded.config)
-                    || reuse::audit(m).is_some(),
-            };
-            let mut progress = Progress::new(ctx, &run_id, &rerun);
-            targets(
-                &run,
-                picked,
-                filter.as_ref(),
-                guard,
-                &mut progress,
-                &mut diags,
-            )?
-        }
-        (None, None) => return Err(machine::unleased()),
-    };
-    count_run_folder(&run_dir, target_job);
-    if !scratch_warnings.is_empty() {
-        mask_scratch_warnings(&mut scratch_warnings, loaded, filter.as_ref());
-    }
-    diags.extend(scratch_warnings);
-    diags.extend(report.diagnostics.iter().cloned());
-    diags.extend(
-        report
-            .targets
-            .iter()
-            .flat_map(|t| t.diagnostics.iter().cloned()),
-    );
-    if target_job.is_none() && !verdicts.stale_shared_build.is_empty() {
-        diags.push(stale_shared_warning(&verdicts.stale_shared_build));
-    }
-    let set_overrides = loaded.options.set_args();
-    let shown = Shown {
-        verdict_notes: &verdicts.notes,
-        shadow: &verdicts.shadow,
-        explain_cache: m.get_flag("why"),
-        runs: &loaded.config.runs,
-        setting_sources: &loaded.setting_sources,
-        set_overrides: &set_overrides,
-        picked,
-        root: &loaded.root,
-        report: &report,
-        run_id: &run_id,
-        run_dir: run_dir.path(),
-        max_output,
-        rerun: &rerun,
-    };
-    let outcome = output::outcome(&shown)
-        .field("root", &loaded.root)
-        .diagnostics(diags)
-        .exit(worst(&report));
-    let stale_shared = merge_stale_shared(&verdicts.stale_shared_build);
-    let outcome = worker_evidence(outcome, target_job, &report, stale_shared);
-    Ok(with_timings(
-        ctx,
-        home,
-        &project,
-        &loaded.root,
-        outcome,
-        timing,
-    ))
 }
 
 /// Counts what the run left in its own folder toward the log area's next prune. Only the run that
@@ -906,30 +496,14 @@ pub(super) fn worst(report: &Report) -> Exit {
 
 /// What a run that has started holds.
 struct Started<'a> {
-    loaded: &'a Loaded,
+    work: machine::Work<'a>,
     home: &'a Home,
-    project: &'a ProjectId,
-    run_id: &'a str,
-    started: SystemTime,
     run_dir: &'a Folder,
     invocation_folder: &'a Folder,
     scratch: &'a fastgate_exec::scratch::Scratch,
     machine: &'a machine::Reserved,
-    /// The project's Git checkout, opened once for the whole command.
-    checkout: &'a Checkout,
     job: Option<&'a crate::frame::TargetJob>,
-    fail_fast: bool,
-    commit: Option<&'a str>,
-    /// Which targets may reuse a pass, and the arguments that load the config again to confirm
-    /// it did not change under the run; `None` when none may.
-    verdicts: Option<&'a ArgMatches>,
     args: &'a ArgMatches,
-    /// Every target of the run, also those that its starter settled.
-    selection: &'a [String],
-    /// What the run's starter settled before it asked the queue.
-    answered: fastgate_run::verdict_cache::Answered,
-    /// Whether the run's starter drew already which stored pass the run checks.
-    drawn: bool,
     /// Whether the run reuses nothing.
     fresh: bool,
 }
@@ -945,36 +519,36 @@ type TargetResults = (
 /// warning, and the run goes on.
 fn targets(
     run: &Started<'_>,
-    picked: &Picked,
-    filter: Option<&Filter>,
     guard: Guard,
     progress: &mut Progress,
     diags: &mut Vec<Diagnostic>,
 ) -> Result<TargetResults, Failure> {
+    let work = &run.work;
     // A build the coordinator funds with its pool's threads runs as wide as the pool funds it.
     let funding = run
         .job
-        .and_then(|job| job.funding(&run.loaded.config, run.machine.gate_memory()));
+        .and_then(|job| job.funding(&work.loaded.config, run.machine.gate_memory()));
     let running = crate::languages::Running {
         fresh: run.fresh,
-        only_go_source: picked.only_go_source,
+        only_go_source: work.picked.only_go_source,
         funding,
         lease: run.machine.lease(),
     };
-    let project = (run.loaded, run.home, run.project);
+    let project = (work.loaded, run.home, work.project);
     crate::languages::of_project(project, Some(running), |languages| {
-        run_targets(run, picked, (filter, guard), progress, diags, languages)
+        run_targets(run, guard, progress, diags, languages)
     })
 }
 
 fn run_targets(
     run: &Started<'_>,
-    picked: &Picked,
-    (filter, guard): (Option<&Filter>, Guard),
+    guard: Guard,
     progress: &mut Progress,
     diags: &mut Vec<Diagnostic>,
     languages: &fastgate_run::language::Languages<'_>,
 ) -> Result<TargetResults, Failure> {
+    let work = &run.work;
+    let (picked, filter) = (work.picked, work.filter);
     let warn = |d: Box<Diagnostic>| Diagnostic {
         severity: fastgate_diag::Severity::Warning,
         ..*d
@@ -982,7 +556,7 @@ fn run_targets(
     let keys = run.home.case_keys().map_err(|d| diags.push(warn(d))).ok();
     let priorities = runview::order::priorities(
         run.home,
-        (run.project, &run.loaded.root),
+        (work.project, &work.loaded.root),
         &picked.targets,
         keys.as_ref(),
     )
@@ -994,22 +568,22 @@ fn run_targets(
     let close = || progress.borrow_mut().case_failed();
 
     let part = run.job.and_then(|job| job.part.as_ref());
-    let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
+    let file_cases = per_file::for_run(work.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
     // reused pass is keyed by that plan, so the verdict cache reads the planned config too.
-    let selection = run.job.map_or(run.selection, |job| &job.selection);
+    let selection = run.job.map_or(work.selection, |job| &job.selection);
     let at = reuse::At {
         home: run.home,
-        project: run.project,
-        run_id: run.run_id,
+        project: work.project,
+        run_id: work.run_id,
         dir: run.run_dir,
-        checkout: run.checkout,
+        checkout: work.checkout,
     };
-    let keyed = reuse::Keyed::new(run.loaded, selection, &picked.rust_scopes, languages, at);
+    let keyed = reuse::Keyed::new(work.loaded, selection, &picked.rust_scopes, languages, at);
     let config = &keyed.planned.config;
     let req = Request {
-        root: &run.loaded.root,
+        root: &work.loaded.root,
         config,
         targets: &picked.targets,
         part,
@@ -1018,11 +592,11 @@ fn run_targets(
         languages,
         dir: run.run_dir,
         invocation_folder: run.invocation_folder,
-        run_id: run.run_id,
+        run_id: work.run_id,
         // A worker's own run ID names its job alone; its coordinator's names the whole run.
         invocation: run
             .job
-            .map_or(run.run_id, |job| job.coordinator.run.as_str()),
+            .map_or(work.run_id, |job| job.coordinator.run.as_str()),
         filter,
         priorities: &priorities,
         changed: &picked.changed,
@@ -1033,19 +607,19 @@ fn run_targets(
         shares_passes: run.job.is_some_and(|job| job.started_at.is_some()),
         queue_job: run.job.is_some(),
         guard,
-        fail_fast: run.fail_fast,
+        fail_fast: work.fail_fast,
         close_on_failure: run
             .job
             .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
     };
     let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
-    let mut verdicts = decisions(run.verdicts.is_some());
+    let mut verdicts = decisions(work.reuse.is_some());
     let audit = reuse::audit(run.args);
     if let Some(verdicts) = verdicts.as_mut().filter(|_| audit.is_some()) {
         verdicts.audit_reads();
     }
-    if let Some(verdicts) = verdicts.as_mut().filter(|_| run.drawn) {
-        verdicts.sample(&run.answered.sampled);
+    if let (Some(verdicts), Some(answered)) = (verdicts.as_mut(), work.answered) {
+        verdicts.sample(&answered.sampled);
     }
     if let Some(verdicts) = verdicts.as_mut()
         && let Some(job) = run.job
@@ -1089,27 +663,29 @@ fn run_targets(
     {
         diags.extend(machine::builds::settle(cache, report.exit() == 0));
     }
+    let empty = Default::default();
+    let answered = work.answered.unwrap_or(&empty);
     machine::look::merge(
-        &run.answered,
-        run.selection,
+        answered,
+        work.selection,
         run.run_dir,
         (&mut report, &mut finished.notes),
     )?;
     if run.job.is_none() {
-        let place = (run.loaded.root.as_path(), config, languages);
-        let since = machine::again::since(Some(&run.answered), run.run_id);
+        let place = (work.loaded.root.as_path(), config, languages);
+        let since = machine::again::since(Some(answered), work.run_id);
         let look = |leaves| {
             machine::again::moved(
                 leaves,
                 &run.machine.lease().env(),
                 place,
-                (decisions(run.verdicts.is_some()), since),
+                (decisions(work.reuse.is_some()), since),
             )
         };
         machine::again::check(config, (&mut report, &mut finished.notes), look);
     }
-    let place = (run.loaded.root.as_path(), config, languages);
-    let asked = run.verdicts.is_some() && filter.is_none();
+    let place = (work.loaded.root.as_path(), config, languages);
+    let asked = work.reuse.is_some() && filter.is_none();
     machine::again::failed(
         &report,
         &run.machine.lease().env(),
@@ -1122,8 +698,8 @@ fn run_targets(
         None
     } else {
         Some(timing_row(
-            run.run_id,
-            (run.commit, run.started),
+            work.run_id,
+            (work.commit, work.started),
             &report,
             picked,
         ))

@@ -1,0 +1,159 @@
+//! Keep the run's folders and reservation until the report and worker evidence are complete.
+
+use super::super::{
+    Started, TargetResults, count_run_folder, machine, mask_scratch_warnings, merge_stale_shared,
+    report_directory, reuse, run_warnings, stale_shared_warning, targets, with_timings,
+    worker_evidence, worst,
+};
+use super::{Plan, open::Ready};
+use crate::frame::spec::{Failure, Outcome};
+use crate::runview::{
+    self,
+    output::{self, Shown},
+    progress::Progress,
+};
+use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_diag::Diagnostic;
+use fastgate_exec::scratch::Scratch;
+
+impl Plan<'_> {
+    pub(super) fn start(&self, ready: Ready<'_>) -> Result<Outcome, Failure> {
+        let work = &self.work;
+        let loaded = work.loaded;
+        let (run_dir, coordinator_dir) =
+            report_directory(self.home, work.project, &ready.id, self.role.job())?;
+        let mut diags = self.warnings(ready.tracked.as_deref())?;
+        let mut scratch_warnings = Vec::new();
+        let results = match (ready.nothing, ready.machine.as_ref()) {
+            (Some(why), _) => {
+                Scratch::sweep_only(&mut scratch_warnings);
+                (
+                    runview::early(work.picked, why, &mut diags),
+                    None,
+                    Default::default(),
+                )
+            }
+            (None, Some(machine)) => self.run_targets(
+                &ready.id,
+                machine,
+                (&run_dir, coordinator_dir.as_ref().unwrap_or(&run_dir)),
+                &mut scratch_warnings,
+                &mut diags,
+            )?,
+            (None, None) => return Err(machine::unleased()),
+        };
+        count_run_folder(&run_dir, self.role.job());
+        if !scratch_warnings.is_empty() {
+            mask_scratch_warnings(&mut scratch_warnings, loaded, work.filter);
+        }
+        diags.extend(scratch_warnings);
+        Ok(self.answer(&ready.id, &run_dir, results, diags))
+    }
+
+    fn warnings(&self, tracked: Option<&[String]>) -> Result<Vec<Diagnostic>, Failure> {
+        let work = &self.work;
+        let mut diags = work.loaded.warnings.clone();
+        diags.extend(work.picked.warnings.iter().cloned());
+        diags.extend(run_warnings(
+            self.ctx,
+            work.checkout,
+            work.loaded,
+            work.picked,
+            tracked,
+        )?);
+        diags.extend(self.home.warnings().iter().cloned());
+        Ok(diags)
+    }
+
+    fn run_targets(
+        &self,
+        run_id: &str,
+        machine: &machine::Reserved,
+        (run_dir, invocation_folder): (&Folder, &Folder),
+        scratch_warnings: &mut Vec<Diagnostic>,
+        diags: &mut Vec<Diagnostic>,
+    ) -> Result<TargetResults, Failure> {
+        let work = &self.work;
+        let scratch = Scratch::start(self.home.root(), run_id, scratch_warnings)?;
+        machine.register_scratch(scratch.path())?;
+        let run = Started {
+            work: machine::Work {
+                run_id,
+                ..self.work
+            },
+            home: self.home,
+            run_dir,
+            invocation_folder,
+            scratch: &scratch,
+            machine,
+            job: self.role.job(),
+            args: self.args,
+            // A read audit has every tool run its tests, so none answers from its own cache.
+            fresh: crate::selection::reuses_nothing(self.args, &work.loaded.config)
+                || reuse::audit(self.args).is_some(),
+        };
+        let mut progress = Progress::new(self.ctx, run_id, work.rerun);
+        targets(&run, self.guard, &mut progress, diags)
+    }
+
+    fn append_results(
+        &self,
+        diags: &mut Vec<Diagnostic>,
+        report: &fastgate_run::session::Report,
+        verdicts: &fastgate_run::verdict_cache::Finished,
+    ) {
+        diags.extend(report.diagnostics.iter().cloned());
+        diags.extend(
+            report
+                .targets
+                .iter()
+                .flat_map(|t| t.diagnostics.iter().cloned()),
+        );
+        if self.role.job().is_none() && !verdicts.stale_shared_build.is_empty() {
+            diags.push(stale_shared_warning(&verdicts.stale_shared_build));
+        }
+    }
+
+    fn answer(
+        &self,
+        run_id: &str,
+        run_dir: &Folder,
+        (report, timing, verdicts): TargetResults,
+        mut diags: Vec<Diagnostic>,
+    ) -> Outcome {
+        let work = &self.work;
+        let loaded = work.loaded;
+        let job = self.role.job();
+        self.append_results(&mut diags, &report, &verdicts);
+        let set_overrides = loaded.options.set_args();
+        let shown = Shown {
+            verdict_notes: &verdicts.notes,
+            shadow: &verdicts.shadow,
+            explain_cache: work.explain_cache,
+            runs: &loaded.config.runs,
+            setting_sources: &loaded.setting_sources,
+            set_overrides: &set_overrides,
+            picked: work.picked,
+            root: &loaded.root,
+            report: &report,
+            run_id,
+            run_dir: run_dir.path(),
+            max_output: self.max_output,
+            rerun: work.rerun,
+        };
+        let outcome = output::outcome(&shown)
+            .field("root", &loaded.root)
+            .diagnostics(diags)
+            .exit(worst(&report));
+        let stale_shared = merge_stale_shared(&verdicts.stale_shared_build);
+        let outcome = worker_evidence(outcome, job, &report, stale_shared);
+        with_timings(
+            self.ctx,
+            self.home,
+            work.project,
+            &loaded.root,
+            outcome,
+            timing,
+        )
+    }
+}
