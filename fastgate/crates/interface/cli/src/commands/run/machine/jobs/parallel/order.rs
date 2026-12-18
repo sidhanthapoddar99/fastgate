@@ -1,4 +1,4 @@
-//! Which ready targets start first when the run has more of them than threads. The one that takes
+//! Which ready targets start first when their minimum widths exceed the grant. The one that takes
 //! longest goes first, because a long test that starts last keeps the whole run waiting for it alone.
 
 use super::{Batch, Driver};
@@ -17,7 +17,17 @@ impl Driver<'_, '_> {
     /// The order is only a help, so a history that cannot be read gives no time and stops nothing.
     pub(super) fn least_times(&self, graph: &Graph<RunId>) -> BTreeMap<String, Duration> {
         let waiting = |id: &&JobId| graph.state(id) == Some(State::Ready);
-        if !self.parallel || graph.nodes().filter(waiting).count() <= self.width as usize {
+        if !self.parallel
+            || !contended(
+                self.width,
+                graph.nodes().filter(waiting).map(|id| {
+                    fastgate_run::width::leaf_width(
+                        &self.work.loaded.config.runs[id.run_name()].kind,
+                    )
+                    .0
+                }),
+            )
+        {
             return BTreeMap::new();
         }
         let Ok(Some(reader)) = timings::open_reader(self.home) else {
@@ -51,4 +61,15 @@ pub(super) fn longest_first(batch: &Batch) -> Vec<&JobId> {
         Reverse(least.copied().unwrap_or(Duration::MAX))
     });
     ready
+}
+
+fn contended(width: u32, mut demand: impl Iterator<Item = u32>) -> bool {
+    demand.try_fold(width, u32::checked_sub).is_none()
+}
+
+#[test]
+fn order_by_duration_when_threads_not_job_count_exceed_capacity() {
+    assert!(contended(8, [4, 5].into_iter()));
+    assert!(!contended(8, [4, 4].into_iter()));
+    assert!(contended(u32::MAX, [u32::MAX, 1].into_iter()));
 }
