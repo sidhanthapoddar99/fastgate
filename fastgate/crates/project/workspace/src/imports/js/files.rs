@@ -1,6 +1,6 @@
 //! The rules for the lines of one file.
 
-use super::packages::{Found, relaxed, texts};
+use super::packages::Found;
 use super::text::{computed, imports};
 use super::{Scan, Why, is_code};
 use crate::imports::{calls, folder, join, lines, quoted};
@@ -47,12 +47,12 @@ fn is_comment(line: &str) -> bool {
 }
 
 impl Scan {
-    pub(super) fn jest(&mut self, at: usize, text: &str) {
-        let mut named = Vec::new();
-        texts(&relaxed(text)["jest"], &mut named);
-        named.iter().for_each(|text| {
-            self.name(at, text, 0);
-        });
+    pub(super) fn jest(&mut self, at: usize) {
+        if let Some(names) = self.packages.jest.remove(&at) {
+            for name in names {
+                self.name(at, &name, 0);
+            }
+        }
     }
 
     pub(super) fn file(&mut self, at: usize, text: &str, test: bool) {
