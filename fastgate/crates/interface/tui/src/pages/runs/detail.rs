@@ -82,7 +82,7 @@ fn took(cx: &Cx<'_>, row: &Row, run: &CommandRun, width: u16) -> Vec<Line<'stati
     let t = cx.theme;
     let took = fmt::took(run.whole_ms);
     // A stopped run with no usual time has nothing to be held against, and says nothing of it.
-    let time = match run.result == "interrupted" && row.usual_ms.is_none() {
+    let time = match run.result == fastgate_status::outcome::INTERRUPTED && row.usual_ms.is_none() {
         true => took,
         false => format!("{took}, {}", say::usual::against(run, row.usual_ms)),
     };
@@ -98,7 +98,7 @@ fn result(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
     let (role, text) = match fault::broke(run) {
         Some(broke) if run.result == "not_run" => (Role::Warn, format!("! {broke}")),
         Some(broke) => (Role::Bad, format!("✗ {broke}")),
-        None if run.result == "interrupted" => (
+        None if run.result == fastgate_status::outcome::INTERRUPTED => (
             Role::Dim,
             format!("– stopped after {}", fmt::took(run.whole_ms)),
         ),

@@ -116,7 +116,7 @@ fn times(t: &Theme, cost: &TargetCost) -> Vec<Vec<Span<'static>>> {
             Span::raw(format!(" {word} {}", fmt::took(ms))),
         ]
     };
-    if cost.status == "interrupted" && cost.phases.read().is_none() {
+    if cost.status == fastgate_status::outcome::INTERRUPTED && cost.phases.read().is_none() {
         let text = format!("ran {}, then was stopped", fmt::took(cost.wall_ms));
         return vec![vec![Span::raw(text)]];
     }

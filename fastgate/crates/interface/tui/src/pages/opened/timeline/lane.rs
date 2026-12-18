@@ -13,7 +13,7 @@ const NO_PARTS: &str = "╌";
 fn place(cost: &TargetCost, whole: u64) -> Option<(u64, u64)> {
     match (cost.start_ms, cost.end_ms) {
         (Some(start), Some(end)) => Some((start, end)),
-        _ if cost.status == "interrupted" && cost.wall_ms > 0 => {
+        _ if cost.status == fastgate_status::outcome::INTERRUPTED && cost.wall_ms > 0 => {
             Some((whole.checked_sub(cost.wall_ms)?, whole))
         }
         _ => None,
