@@ -91,7 +91,7 @@ impl Run<'_> {
             return None;
         }
         let top = self.place.repo.top.clone();
-        let whole = pending.before.inputs.whole();
+        let whole = pending.before.inputs().whole();
         let uncovered = whole.map_or(&[][..], |whole| whole.uncovered());
         for (path, was) in &pending.learned.before {
             let now = revision(&top, path);
@@ -141,7 +141,7 @@ impl Run<'_> {
     /// its reach. All paths are relative to the checkout's top, with forward slashes.
     fn record_of(&self, opened: BTreeMap<String, Identity>, after: &Snapshot) -> Learned {
         let top = &self.place.repo.top;
-        let whole = after.inputs.whole();
+        let whole = after.inputs().whole();
         let named = whole.map_or(&[][..], |whole| whole.named_ignored());
         let room = BOUND.files.saturating_sub(opened.len());
         let named = named.iter().take(room);

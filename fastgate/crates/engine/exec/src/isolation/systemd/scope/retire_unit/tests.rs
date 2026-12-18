@@ -337,3 +337,42 @@ Job=813
         &format!("{inactive}Job=\n").replace("ControlGroupId=0", "ControlGroupId=90")
     ));
 }
+
+#[test]
+fn a_live_runner_needs_manager_kill_only_when_the_pin_cannot_signal_or_prove_unlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = std::fs::File::open(dir.path()).unwrap().into();
+    let control = dir.path().join("cgroup.kill");
+    let invoked = "/org/freedesktop/systemd1/unit/fixture";
+    let deadline = client::default_deadline();
+    let stop = || {
+        let calls = std::cell::RefCell::new(Vec::new());
+        stop_runner_with(
+            invoked,
+            &pin,
+            deadline,
+            |object, end| {
+                assert_eq!(object, invoked);
+                assert!(end < deadline);
+                calls.borrow_mut().push("Kill");
+                KillAttempt::Addressed
+            },
+            |object, end| {
+                assert_eq!((object, end), (invoked, deadline));
+                calls.borrow_mut().push("Stop");
+                Ok(())
+            },
+        )
+        .unwrap();
+        calls.into_inner()
+    };
+    assert_eq!(stop(), ["Kill", "Stop"], "missing control file");
+    std::fs::write(&control, "").unwrap();
+    assert_eq!(stop(), ["Stop"]);
+    assert_eq!(std::fs::read(&control).unwrap(), b"1");
+    std::fs::remove_file(&control).unwrap();
+    std::fs::create_dir(&control).unwrap();
+    assert_eq!(stop(), ["Kill", "Stop"], "cannot write control file");
+    dir.close().unwrap();
+    assert!(stop().is_empty(), "original pin is unlinked");
+}

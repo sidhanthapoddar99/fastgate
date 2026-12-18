@@ -243,6 +243,7 @@ impl Started {
         let failed_scope = retired
             .as_mut()
             .and_then(|retired| retired.failed_scope.take());
+        let slice_retired = retired.is_some();
         let (ended, memory) = self.verdict(retired, ack.as_ref(), status)?;
         let a = self.store.admission_for_start(deadline)?;
         let record = self.store.registered_launch(&self.registration)?;
@@ -262,6 +263,11 @@ impl Started {
                 self.store.finish_unstarted(&a, &self.registration, ack)?;
             } else {
                 self.store.end_launch(&a, &self.registration, ack)?;
+                // The starter may have published its claim after the launcher attached.
+                // Clear that late claim only after the pinned slice is proved gone.
+                if slice_retired {
+                    self.store.confirm_monitor(&a, ack)?;
+                }
             }
         }
         drop(a);
@@ -907,6 +913,14 @@ mod tests {
         store
             .write_launch(&admission, &registration.run, &record)
             .expect("publish owner");
+        let name = ack_name(&ack_path);
+        let (claim, _) = store
+            .monitor_update(&registration, name, &slice, owner.clone())
+            .unwrap();
+        store
+            .claim_monitor(&admission, &registration, name, &slice, owner.clone())
+            .unwrap();
+        assert!(claim.is_file());
         drop(admission);
 
         owner
@@ -934,6 +948,7 @@ mod tests {
                 &|| false,
             )
             .expect("the verified terminal receipt keeps the original verdict");
+        assert!(!claim.exists(), "retirement clears the late monitor claim");
         assert_eq!(finished.ended, Ended::Exited(ExitStatus::from_raw(0)));
     }
 

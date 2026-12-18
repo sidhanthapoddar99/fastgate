@@ -120,7 +120,10 @@ fn create_call(slice: &Slice, bytes: u64, weight: u32, high: MemoryHigh) -> Stri
 }
 
 fn scope_call(command: &Command) -> String {
-    let mut text = format!("program: {}\n", command.get_program().to_string_lossy());
+    let mut text = format!(
+        "program: {}\n",
+        crate::snapshot::manager_program(command.get_program())
+    );
     for word in command.get_args() {
         let word = word.to_string_lossy();
         if word.starts_with("--setenv=XDG_RUNTIME_DIR=") {

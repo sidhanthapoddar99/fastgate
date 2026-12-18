@@ -163,7 +163,7 @@ impl Run<'_> {
         let reach = Reach::of(&self.loaded.project, &self.place.repo.prefix, name);
         let uncovered = pending
             .before
-            .inputs
+            .inputs()
             .whole()
             .map_or(&[][..], |w| w.uncovered());
         let watched = |relative: &Path| {

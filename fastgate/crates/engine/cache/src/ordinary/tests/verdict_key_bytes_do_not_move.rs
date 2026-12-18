@@ -156,10 +156,12 @@ fn after_a_failure() {
     let store = &fixture.store;
     let failed = pinned_key(store, b"");
     let mut key = pinned_key(store, b"{\"build\":{}}");
-    store.since_failure(&mut key, &failed);
+    store.since_failure([&mut key], &failed);
     assert_eq!(key.selector, SELECTOR, "no failure is remembered yet");
     store.remember_failure(&failed, "run-1");
-    store.since_failure(&mut key, &failed);
+    let mut other = failed.clone();
+    store.since_failure([&mut key, &mut other], &failed);
+    assert_eq!(other.selector, format!("{PLAIN_SELECTOR} since run-1"));
     assert_eq!(key.selector, format!("{SELECTOR} since run-1"));
 }
 

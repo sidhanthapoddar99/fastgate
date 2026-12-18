@@ -62,7 +62,7 @@ pub(crate) fn runtime_dir() -> PathBuf {
 }
 
 pub(crate) fn command(program: &str) -> Command {
-    let mut cmd = Command::new(program);
+    let mut cmd = Command::new(fastgate_base::executable::program(program));
     let runtime = runtime_dir();
     let bus = runtime.join("bus");
     if bus.exists() {
@@ -156,7 +156,7 @@ pub fn state() -> Result<bool, String> {
 /// `program`, able to reach the user manager. systemd's tools find the manager only through
 /// `XDG_RUNTIME_DIR`, which a cleared environment lacks and a test points at a folder of its own.
 pub fn user_command(program: &str) -> Command {
-    let mut cmd = Command::new(program);
+    let mut cmd = Command::new(fastgate_base::executable::program(program));
     cmd.env("XDG_RUNTIME_DIR", manager_runtime());
     cmd
 }
@@ -195,6 +195,15 @@ fn on_path(program: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_manager_clients_use_the_resolved_program_and_keep_explicit_paths() {
+        for name in ["systemctl", "busctl", "systemd-run", "/fixture/busctl"] {
+            let expected = fastgate_base::executable::program(name);
+            assert_eq!(command(name).get_program(), expected.as_os_str());
+            assert_eq!(user_command(name).get_program(), expected.as_os_str());
+        }
+    }
 
     /// A cgroup tree with user 1000's manager delegating `controllers`.
     fn tree(controllers: &str) -> (tempfile::TempDir, PathBuf) {

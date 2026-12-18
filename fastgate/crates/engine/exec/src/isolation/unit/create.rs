@@ -37,7 +37,7 @@ pub(in crate::isolation) fn create_slice(
         })
     })?;
     let evidence = match parent.and_then(Unit::evidence) {
-        Some(hold) => match hold(&slice.dir, Some(deadline)) {
+        Some(hold) => match hold(&slice.dir, Some(deadline), None) {
             Ok(check) => Some(check),
             Err(why) => {
                 let stopped = slice.stop_until(deadline).is_ok();

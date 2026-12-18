@@ -25,8 +25,7 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
     };
     let cwd = run.cwd.as_deref().unwrap_or(root);
     let question = |program: &str, args: &[&str]| ask(&query(cwd, program, args));
-    let mut list = vec!["list", "-deps", "-test", listed::FIELDS];
-    list.extend(go.packages.iter().map(String::as_str));
+    let list: Vec<_> = listed::args(&go.packages, listed::FILES).collect();
     // Each answer takes Go's start, so the three are asked at the same moment.
     let (version, settings, printed) = std::thread::scope(|threads| {
         let version = threads.spawn(|| question("go", &VERSION));

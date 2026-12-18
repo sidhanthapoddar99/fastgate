@@ -14,6 +14,7 @@ use crate::frame::LogDirectory;
 use crate::frame::worker::BuildFolder;
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
+use fastgate_lang_rust::builds::group::{BuildPool, together};
 use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
@@ -72,6 +73,8 @@ struct Batch {
     active: BTreeMap<JobId, RunId>,
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
     shares: BTreeMap<JobId, TargetShare>,
+    /// Every leaf still ready after reuse has an entry, including those that join no pool.
+    build_pools: BTreeMap<JobId, Option<BuildPool>>,
     /// The members started together that fund their group's one build, until all are retired.
     pools: super::build_width::Pools,
     /// The output folders whose builds the targets that write them fund.
@@ -121,6 +124,7 @@ impl Driver<'_, '_> {
             steps: Vec::new(),
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
+            build_pools: BTreeMap::new(),
             pools: Default::default(),
             folders: super::folders::Folders::new(dir.clone()),
             spare: super::spare::Spare::new(dir.clone()),
@@ -140,7 +144,7 @@ impl Driver<'_, '_> {
         };
         self.settle_reused(&mut batch, &dir)?;
         batch.least = self.least_times(&batch.graph);
-        let (folder, claimed) = self.place_builds(&batch.graph);
+        let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
         let driven = self.drive(&mut batch, logs);
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
@@ -159,13 +163,20 @@ impl Driver<'_, '_> {
         report::render_selection(self, &dir, batch)
     }
 
-    /// Settles the one folder for the builds of the targets that no reused pass settled.
-    fn place_builds(&self, graph: &Graph<RunId>) -> builds::Placed {
-        let left: Vec<String> = graph
-            .nodes()
-            .filter(|id| graph.state(id) == Some(State::Ready))
-            .map(|id| id.names().0.to_owned())
-            .collect();
+    /// Place the builds left after reuse. Group membership depends on the full selection,
+    /// but only leaves still ready need a pool, and it stays the same while they wait.
+    fn place_builds(&self, batch: &mut Batch) -> builds::Placed {
+        let config = &self.work.loaded.config;
+        let groups = together(config, self.work.selection);
+        let mut left = Vec::new();
+        for id in batch.graph.nodes() {
+            if batch.graph.state(id) == Some(State::Ready) {
+                let (target, part) = id.names();
+                let pool = crate::frame::worker::build_pool(config, &groups, target, part);
+                batch.build_pools.insert(id.clone(), pool);
+                left.push(target.to_owned());
+            }
+        }
         let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
         let checkout = (self.work.loaded, self.work.checkout);
         builds::place(self.lease, plan, home, checkout, &left)
@@ -243,12 +254,12 @@ impl Driver<'_, '_> {
         logs: LogDirectory,
         mut launch: impl FnMut(JobId, TargetJob) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
-        use fastgate_lang_rust::builds::group::BuildPool;
         let ready = self.widths(batch)?;
-        let pools = super::build_width::pools(&ready, |id| match self.build_pool(id)? {
-            BuildPool::Group(group) => Some(group),
-            BuildPool::Folder(_) => None,
-        });
+        let pools =
+            super::build_width::pools(&ready, |id| match batch.build_pools[id].as_ref()? {
+                BuildPool::Group(group) => Some(*group),
+                BuildPool::Folder(_) => None,
+            });
         let runs: BTreeMap<JobId, RunId> = ready
             .keys()
             .map(|id| (id.clone(), RunId::generate()))
@@ -256,8 +267,8 @@ impl Driver<'_, '_> {
         // Every leaf joins its output folder's ledger before any of them starts, so the first build
         // already counts the threads of those that wait for it.
         for (id, threads) in &ready {
-            if let Some(BuildPool::Folder(key)) = self.build_pool(id) {
-                batch.folders.join(id, &key, runs[id].as_str(), *threads);
+            if let Some(BuildPool::Folder(key)) = &batch.build_pools[id] {
+                batch.folders.join(id, key, runs[id].as_str(), *threads);
             }
         }
         let result = batch.graph.submit_ready_where(
@@ -359,27 +370,18 @@ impl Driver<'_, '_> {
             let name = id.run_name();
             Ok((id.clone(), name, &self.work.loaded.config.runs[name].kind))
         });
-        let folder = |id: &JobId| match self.build_pool(id) {
-            Some(fastgate_lang_rust::builds::group::BuildPool::Folder(key)) => Some(key),
+        let folder = |id: &JobId| match &batch.build_pools[id] {
+            Some(BuildPool::Folder(key)) => Some(key),
             _ => None,
         };
         // A leaf's output folder funds its builds when another leaf of the folder starts with it
         // or still holds threads in the run.
         let pooled = |id: &JobId, others: &[&JobId]| {
             folder(id).is_some_and(|key| {
-                batch.folders.running(&key)
-                    || others
-                        .iter()
-                        .any(|other| folder(other).as_ref() == Some(&key))
+                batch.folders.running(key) || others.iter().any(|other| folder(other) == Some(key))
             })
         };
         fastgate_run::width::split(self.width, &active, self.parallel, ready, pooled)
-    }
-
-    /// The pool a leaf's Rust builds join, if any.
-    fn build_pool(&self, id: &JobId) -> Option<fastgate_lang_rust::builds::group::BuildPool> {
-        let (target, part) = id.names();
-        crate::frame::worker::build_pool(&self.work.loaded.config, &self.groups, target, part)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {

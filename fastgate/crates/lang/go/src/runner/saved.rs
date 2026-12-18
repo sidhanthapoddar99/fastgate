@@ -1,8 +1,7 @@
 //! A run that lets Go answer from its saved results, and what becomes of each answer.
 
 use super::{Ran, command::Options, go_test, results::Results, selection::Selection};
-use crate::{trust::Trust, wide::Wide};
-use fastgate_diag::Diagnostic;
+use crate::{listed, trust::Trust, wide::Wide};
 use fastgate_run::contract::{ResultSink, RunCtx};
 use fastgate_run::process::Ended;
 use std::time::{Duration, Instant};
@@ -122,21 +121,12 @@ fn withdrawn(
 
 /// Asks Go what the test programs of `packages` are built from.
 fn ask(ctx: &RunCtx<'_>, options: &Options, packages: &[String]) -> Result<Wide, String> {
-    let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
     let mut printed = String::new();
-    let ended = ctx
-        .launcher
-        .run(
-            &crate::wide::question(packages),
-            &options.environment(),
-            ctx.target_cap(),
-            &mut |line| {
-                printed.push_str(line);
-                printed.push('\n');
-                false
-            },
-        )
-        .map_err(|fault: Box<Diagnostic>| fault.cause)?;
+    let ended = super::list(ctx, options, packages, listed::IMPORTS, |line| {
+        printed.push_str(line);
+        printed.push('\n');
+    })
+    .map_err(|fault| fault.cause)?;
     match ended.exit {
         Some(0) => Wide::read(&printed),
         exit => Err(format!("`go list` ended with exit {exit:?}")),

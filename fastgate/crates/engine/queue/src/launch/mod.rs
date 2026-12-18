@@ -438,7 +438,11 @@ impl Lease {
         }
         let deadline = Some(startup.opening_deadline()?);
         check_time(deadline, None)?;
-        let program = cmd.get_program().to_owned();
+        let program = if self.slice.is_some() {
+            OsString::from("systemd-run")
+        } else {
+            cmd.get_program().to_owned()
+        };
         let flag = interrupt.map(|interrupt| interrupt.asked.clone());
         let child = match handoff::spawn_if(cmd, deadline, move || {
             flag.is_none_or(|flag| !flag.load(std::sync::atomic::Ordering::Relaxed))

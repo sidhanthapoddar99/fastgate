@@ -30,14 +30,21 @@
 | -c
 --
 | check_scope() {
-|   local root=$1 want=$2 cg limit
-|   cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
-|   case "$cg/" in
-|     "$want"/*) ;;
-|     *) echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; return 1 ;;
-|   esac
-|   limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
-|   if [ "$limit" != 0 ]; then
+|   local root=$1 want=$2 cg= line= limit= IFS=$'\n'
+|   local -a rows=()
+|   mapfile -t rows 2>/dev/null < /proc/self/cgroup || rows=()
+|   for line in "${rows[@]}"; do
+|     [[ $line == 0::* ]] || continue
+|     if [[ -n $cg || $line == 0:: ]]; then cg=; break; fi
+|     cg=${line#0::}
+|   done
+|   if [[ -z $want || -z $cg || $cg/ != "$want"/* ]]; then
+|     echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2
+|     return 1
+|   fi
+|   mapfile -t rows 2>/dev/null < "$root${want%/*}/memory.swap.max" || rows=()
+|   limit="${rows[*]}"
+|   if [[ ${#rows[@]} != 1 || $limit != 0 ]]; then
 |     echo "fastgate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
 |     return 1
 |   fi
@@ -106,14 +113,21 @@
 | -c
 --
 | check_scope() {
-|   local root=$1 want=$2 cg limit
-|   cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
-|   case "$cg/" in
-|     "$want"/*) ;;
-|     *) echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; return 1 ;;
-|   esac
-|   limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
-|   if [ "$limit" != 0 ]; then
+|   local root=$1 want=$2 cg= line= limit= IFS=$'\n'
+|   local -a rows=()
+|   mapfile -t rows 2>/dev/null < /proc/self/cgroup || rows=()
+|   for line in "${rows[@]}"; do
+|     [[ $line == 0::* ]] || continue
+|     if [[ -n $cg || $line == 0:: ]]; then cg=; break; fi
+|     cg=${line#0::}
+|   done
+|   if [[ -z $want || -z $cg || $cg/ != "$want"/* ]]; then
+|     echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2
+|     return 1
+|   fi
+|   mapfile -t rows 2>/dev/null < "$root${want%/*}/memory.swap.max" || rows=()
+|   limit="${rows[*]}"
+|   if [[ ${#rows[@]} != 1 || $limit != 0 ]]; then
 |     echo "fastgate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
 |     return 1
 |   fi
@@ -186,14 +200,21 @@
 | -c
 --
 | check_scope() {
-|   local root=$1 want=$2 cg limit
-|   cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
-|   case "$cg/" in
-|     "$want"/*) ;;
-|     *) echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; return 1 ;;
-|   esac
-|   limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
-|   if [ "$limit" != 0 ]; then
+|   local root=$1 want=$2 cg= line= limit= IFS=$'\n'
+|   local -a rows=()
+|   mapfile -t rows 2>/dev/null < /proc/self/cgroup || rows=()
+|   for line in "${rows[@]}"; do
+|     [[ $line == 0::* ]] || continue
+|     if [[ -n $cg || $line == 0:: ]]; then cg=; break; fi
+|     cg=${line#0::}
+|   done
+|   if [[ -z $want || -z $cg || $cg/ != "$want"/* ]]; then
+|     echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2
+|     return 1
+|   fi
+|   mapfile -t rows 2>/dev/null < "$root${want%/*}/memory.swap.max" || rows=()
+|   limit="${rows[*]}"
+|   if [[ ${#rows[@]} != 1 || $limit != 0 ]]; then
 |     echo "fastgate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
 |     return 1
 |   fi
