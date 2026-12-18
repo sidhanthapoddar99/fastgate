@@ -2,7 +2,6 @@
 
 use super::fault::{Fault, Kind};
 use super::{CGROUP_ROOT, invocation_path, manager_command, missing};
-use crate::isolation::poll::wait_until;
 use crate::isolation::systemd::cgroup;
 use crate::isolation::systemd::client::{properties, property, valid_invocation};
 use rustix::fd::OwnedFd;
@@ -11,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
+
+mod events;
 
 /// The name and unique description recorded before submitting a transient slice.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -224,7 +225,7 @@ impl SliceClaim {
             return Ok(());
         }
         stop(&invocation_path::for_invocation(invocation)?, pin)?;
-        if wait_until(deadline, Duration::from_millis(20), removed) {
+        if events::wait_for_unlink(pin, deadline, removed) {
             return Ok(());
         }
         let mut why = format!("runner slice {} has not retired", self.name);
