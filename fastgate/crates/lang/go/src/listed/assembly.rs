@@ -43,17 +43,11 @@ impl Listed {
 
 impl Sources {
     pub(super) fn of(package: &Package) -> Option<Self> {
-        if !package.has("SFiles")
-            || package.has("CgoFiles")
-            || package.has("SwigFiles")
-            || package.has("SwigCXXFiles")
-        {
+        if !package.has("SFiles") || package.calls_c() {
             return None;
         }
         let module = package.module.as_ref()?;
         let (name, version, sum) = module.pinned()?;
-        let files: Vec<String> =
-            serde_json::from_value(package.files.get("SFiles")?.clone()).ok()?;
         Some(Self {
             package: package.import_path.clone(),
             module: module.folder().to_owned(),
@@ -61,7 +55,7 @@ impl Sources {
             name: name.into(),
             version: version.into(),
             sum: sum.into(),
-            files,
+            files: package.names("SFiles").to_vec(),
         })
     }
 

@@ -6,119 +6,13 @@
 //! or from outside the module. A package whose test program can do one of these is wide: it runs
 //! again each time.
 
-mod source;
+pub(crate) mod source;
 
-use serde::Deserialize;
+use crate::listed::package::Package;
 use source::Source;
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
-const FIELDS: &str = "-json=ImportPath,Name,Dir,Standard,Module,Imports,CgoFiles,SwigFiles,\
-SwigCXXFiles,GoFiles,TestImports,XTestImports";
-
-/// The question whose answer [`Wide::read`] takes: every package that the test programs of
-/// `packages` are built from.
-pub(crate) fn question(packages: &[String]) -> Vec<String> {
-    ["go", "list", "-deps", "-test", FIELDS]
-        .map(str::to_owned)
-        .into_iter()
-        .chain(packages.iter().cloned())
-        .collect()
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "PascalCase", default)]
-struct Package {
-    import_path: String,
-    name: String,
-    dir: PathBuf,
-    standard: bool,
-    module: Option<Module>,
-    imports: Vec<String>,
-    test_imports: Vec<String>,
-    #[serde(rename = "XTestImports")]
-    x_test_imports: Vec<String>,
-    cgo_files: Vec<String>,
-    swig_files: Vec<String>,
-    #[serde(rename = "SwigCXXFiles")]
-    swig_cxx_files: Vec<String>,
-    /// With the test files, where the package was built for its own tests.
-    go_files: Vec<String>,
-    #[serde(skip)]
-    source: OnceCell<Source>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "PascalCase", default)]
-pub(crate) struct Module {
-    path: String,
-    main: bool,
-    dir: PathBuf,
-    /// The module's own file of settings, empty where Go read none.
-    go_mod: PathBuf,
-    version: String,
-    sum: String,
-    replace: Option<Box<Module>>,
-}
-
-impl Module {
-    /// Whether the code is the person's own, so it can change: a module of the workspace, or one
-    /// that a local folder replaces.
-    pub(crate) fn own(&self) -> bool {
-        let local = |by: &Module| by.version.is_empty();
-        self.main || self.replace.as_deref().is_some_and(local)
-    }
-
-    /// The release that Go chose. A `go.work`, or another module that it names, can raise or
-    /// replace it while this module's own `go.mod` stays as it is.
-    pub(crate) fn release(&self) -> String {
-        let name = |module: &Module| format!("{}@{}", module.path, module.version);
-        let by = self.replace.as_deref().map(name);
-        [Some(name(self)), by]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" => ")
-    }
-
-    /// An unreplaced release with the checksum Go obtained for its archive.
-    pub(crate) fn pinned(&self) -> Option<(&str, &str, &str)> {
-        if self.main || self.replace.is_some() || self.version.is_empty() {
-            return None;
-        }
-        let hash = self.sum.strip_prefix("h1:")?.strip_suffix('=')?;
-        (hash.len() == 43
-            && hash
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(&b)))
-        .then_some((&self.path, &self.version, &self.sum))
-    }
-
-    pub(crate) fn folder(&self) -> &Path {
-        &self.dir
-    }
-
-    /// The `go.mod` that Go read for the module, which sets the language version and the runtime
-    /// settings its code builds with.
-    pub(crate) fn go_mod(&self) -> Option<&Path> {
-        Some(self.go_mod.as_path()).filter(|path| !path.as_os_str().is_empty())
-    }
-}
 
 impl Package {
-    /// Whether the code is the person's own, or of no module, so it is read for what it does.
-    fn own(&self) -> bool {
-        match &self.module {
-            None => !self.standard,
-            Some(module) => module.own(),
-        }
-    }
-
-    fn calls_c(&self) -> bool {
-        !(self.cgo_files.is_empty() && self.swig_files.is_empty() && self.swig_cxx_files.is_empty())
-    }
-
     fn starts_programs(&self) -> bool {
         let starts = |import: &String| import == "os/exec" || import == "plugin";
         self.imports.iter().any(starts)
@@ -126,14 +20,14 @@ impl Package {
 
     fn source(&self) -> &Source {
         self.source.get_or_init(|| {
-            let files = self.go_files.iter().chain(&self.cgo_files);
+            let files = self.names("GoFiles").iter().chain(self.names("CgoFiles"));
             Source::read(files.map(|file| self.dir.join(file)))
         })
     }
 
     /// How many folders below its module's root the tests run in.
     fn depth(&self) -> usize {
-        let root = self.module.as_ref().map(|module| &module.dir);
+        let root = self.module.as_ref().map(|module| module.folder());
         root.and_then(|root| self.dir.strip_prefix(root).ok())
             .map_or(0, |below| below.components().count())
     }
@@ -152,10 +46,7 @@ struct Reason {
 impl Wide {
     /// Reads what `go list` printed. An error means that no package is known to be safe.
     pub(crate) fn read(printed: &str) -> Result<Self, String> {
-        let packages = serde_json::Deserializer::from_str(printed)
-            .into_iter::<Package>()
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|why| format!("`go list` printed something else than packages: {why}"))?;
+        let packages = Package::read(printed)?;
         let packages: BTreeMap<&str, &Package> = packages
             .iter()
             .map(|package| (package.import_path.as_str(), package))

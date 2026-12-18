@@ -21,7 +21,7 @@ const BUILD_TOOLS: [&str; 5] = ["go", "gofmt", "make", "sh", "bash"];
 const GO_VERBS: [&str; 7] = ["build", "run", "test", "vet", "list", "generate", "install"];
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Source {
+pub(crate) struct Source {
     /// The first of [`CALLS`] found.
     pub call: Option<&'static str>,
     /// The most folders that one path in the text goes up.
