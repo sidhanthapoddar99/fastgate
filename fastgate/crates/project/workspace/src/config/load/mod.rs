@@ -375,7 +375,7 @@ fn load_found(options: &LoadOptions, mut found: Found) -> Result<Loaded, Vec<Dia
     ));
     // The checks that need the whole model: every name, glob and cover. A model that fails them
     // cannot select, so no command gets it.
-    let compiled = crate::select::Compiled::new(config.model.clone())
+    let compiled = crate::select::Compiled::new(std::sync::Arc::clone(&config.model))
         .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
     Ok(Loaded {
         root,

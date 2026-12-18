@@ -20,7 +20,7 @@ pub struct Compiled {
 
 #[derive(Debug)]
 struct CompiledModel {
-    model: Model,
+    model: Arc<Model>,
     rules: RuleMatcher,
     filters: BTreeMap<usize, crate::boundary::Filter>,
     /// Each target's `reads`, for the targets that have any.
@@ -31,7 +31,8 @@ struct CompiledModel {
 impl Compiled {
     /// Validates the model. Every fault is returned, not only the first, so one `check` run shows
     /// all of them.
-    pub fn new(model: Model) -> Result<Self, Vec<Diagnostic>> {
+    pub fn new(model: impl Into<Arc<Model>>) -> Result<Self, Vec<Diagnostic>> {
+        let model = model.into();
         let mut faults = Vec::new();
         check_names(&model, &mut faults);
         check_selects(&model, &mut faults);

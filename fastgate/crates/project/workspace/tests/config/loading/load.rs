@@ -738,3 +738,14 @@ fn a_database_a_target_cannot_use_is_refused_at_its_line() {
         assert_eq!(fault.location.as_ref().unwrap().line, Some(6), "{keys}");
     }
 }
+
+#[test]
+fn the_config_and_compiled_rules_share_the_loaded_model() {
+    let loaded = Setup::new(&[("fastgate.toml", TARGET_ONLY)], &[])
+        .load(&[], &[])
+        .expect("valid target");
+    assert!(std::ptr::eq(
+        loaded.config.model.as_ref(),
+        loaded.compiled.model()
+    ));
+}

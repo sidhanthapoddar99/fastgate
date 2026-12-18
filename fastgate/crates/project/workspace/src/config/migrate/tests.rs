@@ -147,10 +147,11 @@ fn assert_equivalent_project_config(before: &crate::config::Loaded, after: &crat
     // The rewrite moves lines, so a target's place in the file is the one thing that may differ.
     let placeless = |loaded: &crate::config::Loaded| {
         let mut config = loaded.config.clone();
-        for target in config.model.targets.values_mut() {
+        let model = std::sync::Arc::make_mut(&mut config.model);
+        for target in model.targets.values_mut() {
             target.source.line = None;
         }
-        for group in config.model.groups.values_mut() {
+        for group in model.groups.values_mut() {
             if let crate::select::GroupEdges::Reaches(users) = &mut group.edges {
                 for user in users {
                     user.source.line = None;
