@@ -40,9 +40,10 @@ use std::path::PathBuf;
 pub type UnitCheck = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
 /// Pins the unit whose folder is given, below an enclosing unit, before work is let run in it, and
-/// returns the check that reads its kill evidence after retirement. The owner of the enclosing
-/// unit supplies it, because that owner holds the evidence the unit's manager keeps.
-pub type HoldEvidence = fn(&Path, Option<Instant>) -> Result<UnitCheck, String>;
+/// returns the check that reads its kill evidence after retirement. A command scope also
+/// supplies its verified target slice and the process still held behind the startup gate.
+pub type HoldEvidence =
+    fn(&Path, Option<Instant>, Option<(&crate::producer::Slice, u32)>) -> Result<UnitCheck, String>;
 
 /// What names a unit before anything can run in it, for the caller to record.
 #[cfg(target_os = "linux")]

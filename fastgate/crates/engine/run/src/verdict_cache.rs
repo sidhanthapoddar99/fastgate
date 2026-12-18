@@ -585,7 +585,7 @@ impl<'a> Run<'a> {
             Some(compiled) => compiled::extra_compiled_stamps(
                 compiled,
                 &self.loaded.root,
-                &after.inputs,
+                after.inputs(),
                 (
                     &self.loaded.config.runs[&target.name].env,
                     &pending.launched,
@@ -720,7 +720,7 @@ impl<'a> Run<'a> {
         };
         let redactor = run_redactor(&self.loaded.config, None);
         before
-            .inputs
+            .inputs()
             .changed_since(boundary, 3)
             .into_iter()
             .map(|path| {

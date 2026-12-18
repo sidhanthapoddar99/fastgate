@@ -51,9 +51,10 @@ fn only_the_modules_a_person_can_edit_are_folders_and_name_their_files() {
     let printed = r#"
 {"ImportPath":"fmt","Dir":"/go/src/fmt","Standard":true,"GoFiles":["print.go"]}
 {"ImportPath":"x/a","Name":"a","Dir":"/w/a","Module":{"Main":true,"Dir":"/w"},
- "GoFiles":["a.go"],"EmbedFiles":["dist/app.js"]}
+ "GoFiles":["a.go"],"EmbedFiles":["dist/app.js"],
+ "Imports":["fmt"],"TestImports":["testing"],"XTestImports":["far"]}
 {"ImportPath":"x/a.test","Name":"main","Dir":"/w/a","Module":{"Main":true,"Dir":"/w"},
- "GoFiles":["/cache/b001/_testmain.go"]}
+ "GoFiles":["/cache/b001/_testmain.go"],"Imports":["x/a"]}
 {"ImportPath":"far","Name":"far","Dir":"/far/p","Module":{"Dir":"/far","Version":"v1.0.0",
  "Replace":{"Path":"../far","Dir":"/far"}},"GoFiles":["far.go"],"HFiles":["far.h"]}
 {"ImportPath":"lib","Name":"lib","Dir":"/mod/lib@v1","Module":{"Dir":"/mod/lib@v1",
@@ -112,7 +113,12 @@ fn the_release_of_each_other_module_is_a_fact() {
 fn what_go_does_not_say_gives_no_key() {
     let private =
         r#"{"Name":"a","Dir":"/w","Module":{"Main":true,"Dir":"/w"},"EmbedFiles":[".env"]}"#;
-    for printed in ["", "no packages", r#"{"Dir":"/w","GoFiles":1}"#, private] {
+    let broken = found(r#"{"Dir":"/w","GoFiles":1}"#).err();
+    assert_eq!(
+        broken.as_deref(),
+        Some("`go list` gave a package's files in an unknown form")
+    );
+    for printed in ["", "no packages", private] {
         assert!(found(printed).is_err(), "{printed}");
     }
 }

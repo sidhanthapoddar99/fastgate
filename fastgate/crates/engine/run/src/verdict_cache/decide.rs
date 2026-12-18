@@ -234,7 +234,7 @@ impl<'a> Run<'a> {
         let taken = self.take(&jobs, &listing);
         for (job, outcome) in jobs.into_iter().zip(taken) {
             if let Ok(before) = outcome {
-                digests.insert(job.target, before.digest());
+                digests.insert(job.target, before.digest().to_owned());
             }
         }
         digests
@@ -297,7 +297,7 @@ impl<'a> Run<'a> {
             let _snap = fastgate_base::trace::target_span("cache_before_snapshot", &job.target);
             reader.snapshot(&job.target, &job.effective, &job.launched, listing)
         });
-        let inputs = taken.iter().flatten().map(|snapshot| &snapshot.inputs);
+        let inputs = taken.iter().flatten().map(Snapshot::inputs);
         let (known, root) = (&self.place.hints, &self.loaded.root);
         // A read audit keeps nothing a later run reads, the stamps that save a read included.
         if !self.audit
@@ -445,9 +445,9 @@ impl<'a> Run<'a> {
         let shared = SharedParts {
             environment: &environment,
             configs: &self.configs,
-            inputs: before.inputs.stamps(),
-            whole: before.inputs.whole(),
-            facts: &before.facts,
+            inputs: before.inputs().stamps(),
+            whole: before.inputs().whole(),
+            facts: before.facts(),
         };
         // Every key below differs only in its action and settings, so the rest is hashed once.
         let hashed = self.store.keyed_inputs(self.scope(), shared);
@@ -464,9 +464,8 @@ impl<'a> Run<'a> {
             failed: keyed(run, Built::Any)?,
         };
         let own = std::iter::once(&mut keys.own);
-        for key in own.chain(&mut keys.grouped).chain(&mut keys.whole) {
-            self.store.since_failure(key, &keys.failed);
-        }
+        let variants = own.chain(&mut keys.grouped).chain(&mut keys.whole);
+        self.store.since_failure(variants, &keys.failed);
         Some(keys)
     }
 
@@ -494,7 +493,7 @@ impl<'a> Run<'a> {
         };
         let (grouped, failed) = (keys.grouped.clone(), keys.failed.clone());
         let looked = SystemTime::now();
-        snapshots.insert(target.clone(), before.digest());
+        snapshots.insert(target.clone(), before.digest().to_owned());
         let sample = self.checks.rate(self.drawn.contains(&target));
         let Found {
             key,
@@ -511,7 +510,7 @@ impl<'a> Run<'a> {
         }
         let diff = self.store.verdict_changes(&self.loaded.root, &target, &key);
         note.changed = diff.parts;
-        let unwatched = before.inputs.whole().map_or(&[][..], Whole::unwatched);
+        let unwatched = before.inputs().whole().map_or(&[][..], Whole::unwatched);
         let unwatched = unwatched.iter().take(UNWATCHED);
         note.unwatched = unwatched.map(|path| path.display().to_string()).collect();
         note.changed_environment = diff.environment;

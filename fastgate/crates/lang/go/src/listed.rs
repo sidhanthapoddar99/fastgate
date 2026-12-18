@@ -3,15 +3,35 @@
 //! each lies and what it is built from, and which build C, SWIG or assembly code beside Go.
 
 mod assembly;
+pub(crate) mod package;
 
-use crate::wide::Module;
-use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use package::{Module, Package};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The fields that `go list` prints: with every list of the files that a package is built from.
-pub(crate) const FIELDS: &str = "-json=ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,CFiles,\
-CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles";
+pub(crate) const FILES: &[&str] = &[
+    "-json=ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,CFiles,\
+CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles",
+];
+
+/// The runner asks for imports, including those of tests. Leave them out of the size-limited
+/// pass probe, which only reads file names.
+pub(crate) const IMPORTS: &[&str] = &[
+    "-json=ImportPath,Name,Dir,Standard,Module,Imports,CgoFiles,SwigFiles,\
+SwigCXXFiles,GoFiles,TestImports,XTestImports",
+];
+
+/// List the packages of the test programs and their dependencies, with the output the caller reads.
+pub(crate) fn args<'a>(
+    packages: &'a [String],
+    format: &'static [&'static str],
+) -> impl Iterator<Item = &'a str> {
+    ["list", "-deps", "-test"]
+        .into_iter()
+        .chain(format.iter().copied())
+        .chain(packages.iter().map(String::as_str))
+}
 
 /// The lists whose files a C compiler or Go's assembler reads, with what the package builds. Go
 /// names only the files of the package's own folder, and its build cache does not see a header
@@ -22,19 +42,6 @@ const NATIVE: [(&str, &str); 4] = [
     ("SwigCXXFiles", "builds C++ code with SWIG"),
     ("SFiles", "builds assembly"),
 ];
-
-/// A package as `go list` prints it, with every list of the files that it is built from.
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "PascalCase", default)]
-struct Package {
-    import_path: String,
-    name: String,
-    dir: PathBuf,
-    standard: bool,
-    module: Option<Module>,
-    #[serde(flatten)]
-    files: BTreeMap<String, serde_json::Value>,
-}
 
 /// One package of the person's own code that the test programs are built from.
 pub(crate) struct Own {
@@ -67,26 +74,16 @@ pub(crate) struct Listed {
 
 /// The packages in what `go list` printed.
 pub(crate) fn read(printed: &str) -> Result<Listed, String> {
-    let mut packages = Vec::new();
-    for package in serde_json::Deserializer::from_str(printed).into_iter::<Package>() {
-        packages.push(
-            package
-                .map_err(|why| format!("`go list` printed something else than packages: {why}"))?,
-        );
-    }
+    let packages = Package::read(printed)?;
     let mut listed = Listed::default();
     for package in &packages {
-        let mine = match &package.module {
-            None => !package.standard,
-            Some(module) => module.own(),
-        };
-        if !mine {
+        if !package.own() {
             listed
                 .releases
                 .extend(package.module.iter().map(Module::release));
             listed.foreign_code(package);
         } else if !package.test_main(&packages) {
-            listed.own.push(package.own()?);
+            listed.own.push(package.inputs());
         }
     }
     Ok(listed)
@@ -119,12 +116,6 @@ impl Listed {
 }
 
 impl Package {
-    /// Whether the list of files `list` names any.
-    fn has(&self, list: &str) -> bool {
-        let names = self.files.get(list).and_then(serde_json::Value::as_array);
-        names.is_some_and(|names| !names.is_empty())
-    }
-
     /// The code beside Go that the package builds, when it builds any.
     fn native(&self) -> Option<&'static str> {
         let found = NATIVE.iter().find(|(list, _)| self.has(list));
@@ -138,21 +129,12 @@ impl Package {
         let Some(tested) = self.import_path.strip_suffix(".test") else {
             return false;
         };
-        let lists = self
+        let only = self
             .files
             .iter()
-            .filter(|(_, names)| names.as_array().is_some_and(|names| !names.is_empty()));
-        let only = lists.map(|(list, _)| list.as_str()).collect::<Vec<_>>() == ["GoFiles"];
-        let synthetic = self
-            .files
-            .get("GoFiles")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|names| match &names[..] {
-                [name] => name
-                    .as_str()
-                    .is_some_and(|name| Path::new(name).is_absolute()),
-                _ => false,
-            });
+            .flatten()
+            .all(|(list, names)| list == "GoFiles" || names.is_empty());
+        let synthetic = matches!(self.names("GoFiles"), [name] if Path::new(name).is_absolute());
         let beside = |other: &Package| {
             let path = other.import_path.split(" [").next().unwrap_or_default();
             path == tested && other.dir == self.dir
@@ -160,24 +142,25 @@ impl Package {
         self.name == "main" && only && synthetic && packages.iter().any(beside)
     }
 
-    fn own(&self) -> Result<Own, String> {
+    fn inputs(&self) -> Own {
         let native = self.native();
-        let mut files = Vec::new();
-        for names in self.files.values() {
-            let names: Vec<String> = serde_json::from_value(names.clone())
-                .map_err(|_| "`go list` gave a package's files in an unknown form")?;
-            files.extend(names.into_iter().map(|name| self.dir.join(name)));
-        }
+        let files = self
+            .files
+            .iter()
+            .flat_map(|files| files.values())
+            .flatten()
+            .map(|name| self.dir.join(name))
+            .collect();
         // A test variant is named `p [p.test]`.
         let path = self.import_path.split(" [").next().unwrap_or_default();
         let module = self.module.as_ref();
-        Ok(Own {
+        Own {
             path: path.to_owned(),
             module: module.map_or(self.dir.as_path(), Module::folder).to_owned(),
             go_mod: module.and_then(Module::go_mod).map(Path::to_owned),
             files,
             native,
             dir: self.dir.clone(),
-        })
+        }
     }
 }

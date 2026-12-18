@@ -54,16 +54,24 @@ pub(super) fn start_with(
     }
 }
 
-/// The guard's checks run before the workload environment is installed.
+/// The guard's checks run before the workload environment is installed. Bash reads both files
+/// itself. `mapfile -t` keeps a final unterminated row and strips only the newline of each row.
 const CHECK: &str = r#"check_scope() {
-  local root=$1 want=$2 cg limit
-  cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
-  case "$cg/" in
-    "$want"/*) ;;
-    *) echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; return 1 ;;
-  esac
-  limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
-  if [ "$limit" != 0 ]; then
+  local root=$1 want=$2 cg= line= limit= IFS=$'\n'
+  local -a rows=()
+  mapfile -t rows 2>/dev/null < /proc/self/cgroup || rows=()
+  for line in "${rows[@]}"; do
+    [[ $line == 0::* ]] || continue
+    if [[ -n $cg || $line == 0:: ]]; then cg=; break; fi
+    cg=${line#0::}
+  done
+  if [[ -z $want || -z $cg || $cg/ != "$want"/* ]]; then
+    echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2
+    return 1
+  fi
+  mapfile -t rows 2>/dev/null < "$root${want%/*}/memory.swap.max" || rows=()
+  limit="${rows[*]}"
+  if [[ ${#rows[@]} != 1 || $limit != 0 ]]; then
     echo "fastgate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
     return 1
   fi
@@ -199,6 +207,62 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn the_scope_guard_requires_one_matching_cgroup_and_one_zero_swap_limit() {
+        crate::isolation::group::tree::with_parallel_children(check_scope_files)
+            .expect("hold child ownership through the guard checks");
+    }
+
+    fn check_scope_files() {
+        let check = CHECK.replace("/proc/self/cgroup", r#""$root/cgroup""#);
+        // The guard has no external tools, and none of its scratch names reach the workload.
+        let script = format!("PATH=\n{check}[[ ! -v line && ! -v rows && ! -v cg && ! -v limit ]]");
+        let group = "0::/target/child\n";
+        for (cgroup, swap, want, exit) in [
+            (Some(group), Some("0\n"), "/target", 0),
+            (Some("1:cpu:/x\n0::/target"), Some("0"), "/target", 0),
+            (Some(group), Some("max\n"), "/target", 125),
+            (Some(group), Some("0\nmax\n"), "/target", 125),
+            (Some(group), Some("0\n1"), "/target", 125),
+            (Some(group), Some("0 \n"), "/target", 125),
+            (Some(group), Some(""), "/target", 125),
+            (Some(group), None, "/target", 125),
+            (None, Some("0"), "/target", 125),
+            (Some("0::/target2"), Some("0"), "/target", 125),
+            (Some("0::/target\n0::/target"), Some("0"), "/target", 125),
+            (Some("0::\n0::/target"), Some("0"), "/target", 125),
+            (Some(group), Some("0"), "", 125),
+        ] {
+            let out = run_guard(&script, cgroup, swap, want);
+            assert_eq!(
+                out.status.code(),
+                Some(exit),
+                "{cgroup:?} {swap:?} {want:?}: {out:?}"
+            );
+        }
+    }
+
+    fn run_guard(
+        script: &str,
+        cgroup: Option<&str>,
+        swap: Option<&str>,
+        want: &str,
+    ) -> std::process::Output {
+        let dir = tempfile::tempdir().expect("fixture");
+        for (name, text) in [("cgroup", cgroup), ("memory.swap.max", swap)] {
+            if let Some(text) = text {
+                std::fs::write(dir.path().join(name), text).expect("fixture file");
+            }
+        }
+        Command::new("bash")
+            .env_clear()
+            .args(["-p", "-c", script, "guard", "marker"])
+            .arg(dir.path())
+            .arg(want)
+            .output()
+            .expect("guard shell")
+    }
 
     #[test]
     fn a_ready_marker_does_not_prove_the_workload_has_started() {

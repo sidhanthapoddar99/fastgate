@@ -211,22 +211,33 @@ pub(in crate::isolation) fn reopen_slice(
     })
 }
 
-/// Pins a unit made below the lease's slice, and reads after its retirement whether an OOM kill
-/// was recorded in it: by systemd-oomd, by a failed systemd result, or, for a scope, by the
-/// kernel's count in its slice.
+/// A command scope is collected on exit and continues on OOM. Its pinned counters and
+/// marks, including those of its target slice, outlive the scope's manager record.
 pub(super) fn hold_lease_unit(
     dir: &Path,
     deadline: Option<std::time::Instant>,
+    command: Option<(&systemd::scope::Slice, u32)>,
 ) -> Result<super::UnitCheck, String> {
+    if let Some((slice, pid)) = command {
+        let kills = slice.command_kills(dir, pid, deadline)?;
+        return Ok(kill_check(dir, move || kills.killed()));
+    }
     let unit = systemd::lease::HeldUnit::hold_until(dir, deadline)?;
+    Ok(kill_check(dir, move || unit.killed()))
+}
+
+fn kill_check(
+    dir: &Path,
+    killed: impl FnOnce() -> Result<bool, String> + Send + 'static,
+) -> super::UnitCheck {
     let name = dir.display().to_string();
-    Ok(Box::new(move || {
-        if unit.killed()? {
+    Box::new(move || {
+        if killed()? {
             return Err(format!(
                 "a process in {name} or its slice was {}",
                 crate::isolation::KILLED_FOR_MEMORY
             ));
         }
         Ok(())
-    }))
+    })
 }

@@ -3,7 +3,9 @@
 use super::{invocation_path, manager_command};
 use crate::isolation::outcome::{RetirementError, RetirementStage};
 use crate::isolation::systemd::client::{self, Capture, RunError, valid_invocation};
+use crate::isolation::systemd::{cgroup, scope_kills};
 use rustix::fd::OwnedFd;
+use rustix::io::Errno;
 use serde::Deserialize;
 use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
@@ -109,6 +111,49 @@ fn command(
         ])
         .args(arguments);
     command
+}
+
+/// Only a live runner has kept the original pin since activation. A recovered claim
+/// uses the manager's invocation check for Kill as well as Stop.
+pub(super) fn stop_runner(object: &str, pin: &OwnedFd, deadline: Instant) -> Result<(), String> {
+    stop_runner_with(object, pin, deadline, request_kill, request_stop)
+}
+
+enum PinKill {
+    Sent,
+    Unlinked,
+}
+
+fn kill_pinned(pin: &OwnedFd, deadline: Instant) -> std::io::Result<PinKill> {
+    let pin = pin.try_clone()?;
+    cgroup::within(deadline, move || match scope_kills::kill(&pin) {
+        Ok(()) => Ok(PinKill::Sent),
+        Err(e)
+            if matches!(Errno::from_io_error(&e), Some(Errno::NODEV | Errno::NOENT))
+                && cgroup::unlinked(&pin)? =>
+        {
+            Ok(PinKill::Unlinked)
+        }
+        Err(e) => Err(e),
+    })
+}
+
+fn stop_runner_with(
+    object: &str,
+    pin: &OwnedFd,
+    deadline: Instant,
+    fallback: impl FnOnce(&str, Instant) -> KillAttempt,
+    mut stop: impl FnMut(&str, Instant) -> Result<(), RetirementError>,
+) -> Result<(), String> {
+    // Leave most of the budget for a manager Kill and Stop if the kernel write stalls.
+    let now = Instant::now();
+    let cutoff = now + deadline.saturating_duration_since(now) / 4;
+    match kill_pinned(pin, cutoff) {
+        Ok(PinKill::Unlinked) => Ok(()),
+        Ok(PinKill::Sent) => retry_stop(deadline, &|| false, |end| stop(object, end)),
+        Err(_) => retire_object_with(object, deadline, &|| false, fallback, stop).map(|_| ()),
+    }
+    .map_err(|error| error.to_string())
 }
 
 pub(super) fn stop_object(object: &str, group: &OwnedFd, deadline: Instant) -> Result<(), String> {

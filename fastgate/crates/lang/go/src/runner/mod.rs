@@ -9,7 +9,7 @@ mod results;
 mod saved;
 mod selection;
 
-use crate::{Folder, cache::Source, cache::headers, trust::Trust};
+use crate::{Folder, cache::Source, cache::headers, listed, trust::Trust};
 use command::Options;
 use fastgate_run::contract::{
     Capabilities, Executed, Filter, Grain, Listing, ResultSink, RunCtx, Runner,
@@ -143,19 +143,37 @@ impl GoRunner<'_> {
     /// Whether the target builds a package that Go does not key by all it is built from. A target
     /// whose packages Go cannot list may build one too.
     fn has_unkeyed(&self, ctx: &RunCtx<'_>, options: &Options) -> fastgate_diag::Result<bool> {
-        let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
         let mut found = false;
-        let ended = ctx.launcher.run(
-            &headers::unkeyed(&self.go.packages),
-            &options.environment(),
-            ctx.target_cap(),
-            &mut |line| {
-                found |= !line.trim().is_empty();
-                false
-            },
-        )?;
+        let ended = list(ctx, options, &self.go.packages, headers::UNKEYED, |line| {
+            found |= !line.trim().is_empty();
+        })?;
         Ok(found || ended.exit != Some(0))
     }
+}
+
+/// A fresh build only needs to see whether any header is unkeyed. A run taking saved results
+/// needs the import graph instead. Each asks once, under the same guard and variables as `go test`.
+fn list(
+    ctx: &RunCtx<'_>,
+    options: &Options,
+    packages: &[String],
+    format: &'static [&'static str],
+    mut observe: impl FnMut(&str),
+) -> fastgate_diag::Result<Ended> {
+    let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
+    let argv: Vec<_> = std::iter::once("go")
+        .chain(listed::args(packages, format))
+        .map(str::to_owned)
+        .collect();
+    ctx.launcher.run(
+        &argv,
+        &options.environment(),
+        ctx.target_cap(),
+        &mut |line| {
+            observe(line);
+            false
+        },
+    )
 }
 
 fn go_test(
