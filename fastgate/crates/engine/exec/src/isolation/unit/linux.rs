@@ -137,11 +137,7 @@ fn kernel_kills(dir: &Path) -> CapEvent {
         Ok(text) => text,
         Err(e) => return CapEvent::Unknown(format!("{} could not be read: {e}", path.display())),
     };
-    match text
-        .lines()
-        .find_map(|line| line.strip_prefix("oom_kill "))
-        .and_then(|count| count.trim().parse::<u64>().ok())
-    {
+    match fastgate_base::kernel_files::keyed(&text, "oom_kill") {
         Some(0) => CapEvent::None,
         Some(count) => CapEvent::KernelKill { count },
         None => CapEvent::Unknown(format!("{} has no oom_kill count", path.display())),
