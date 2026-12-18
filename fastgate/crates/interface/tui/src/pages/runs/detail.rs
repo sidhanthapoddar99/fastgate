@@ -96,7 +96,9 @@ fn took(cx: &Cx<'_>, row: &Row, run: &CommandRun, width: u16) -> Vec<Line<'stati
 /// What broke, or after how long it was stopped. Nothing for a run that passed.
 fn result(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
     let (role, text) = match fault::broke(run) {
-        Some(broke) if run.result == "not_run" => (Role::Warn, format!("! {broke}")),
+        Some(broke) if run.result == fastgate_status::outcome::NOT_RUN => {
+            (Role::Warn, format!("! {broke}"))
+        }
         Some(broke) => (Role::Bad, format!("✗ {broke}")),
         None if run.result == fastgate_status::outcome::INTERRUPTED => (
             Role::Dim,
@@ -128,7 +130,7 @@ fn why(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Vec<Line<'static>> {
     let place = first.location.as_deref().map(say::cause::place);
     // What never ran has no line of code that failed.
     let none = match first.status.as_str() {
-        "not_run" => "",
+        fastgate_status::outcome::NOT_RUN => "",
         _ => "no file or line was kept",
     };
     let place = place.unwrap_or(none);

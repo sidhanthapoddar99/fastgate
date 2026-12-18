@@ -50,7 +50,7 @@ pub(super) fn line(
 
 /// Not so for what was still to come when its run ended.
 pub(super) fn started(cost: &TargetCost) -> bool {
-    cost.status != "not_run" || cost.wall_ms > 0
+    cost.status != fastgate_status::outcome::NOT_RUN || cost.wall_ms > 0
 }
 
 /// Each fact as its own spans.
@@ -253,7 +253,7 @@ fn cause(t: &Theme, failure: &CommandFailure, here: bool, width: u16) -> Line<'s
     };
     // The end of a path says which file it is, so the cause is what gives way.
     let (sign, none) = match failure.status.as_str() {
-        "not_run" => (t.span(Role::Warn, "! "), ""),
+        fastgate_status::outcome::NOT_RUN => (t.span(Role::Warn, "! "), ""),
         _ => (t.span(Role::Bad, "✗ "), "no place kept"),
     };
     let place = say::tail(place.unwrap_or(none), usize::from(width / 2));
