@@ -49,15 +49,22 @@ impl Results {
         }
     }
 
-    /// Makes `key` find no pass from before the last failure that `failed` remembers, over the
+    /// Makes each key find no pass from before the last failure that `failed` remembers, over the
     /// same files. The failure can be one of another part or another build, and still lie in what
-    /// `key` is for.
-    pub fn since_failure(&self, key: &mut VerdictKey, failed: &VerdictKey) {
+    /// the keys are for.
+    pub fn since_failure<'k>(
+        &self,
+        keys: impl IntoIterator<Item = &'k mut VerdictKey>,
+        failed: &VerdictKey,
+    ) {
         let path = self.failure(failed);
         let there = fs::symlink_metadata(&path);
         if !there.is_err_and(|why| why.kind() == io::ErrorKind::NotFound) {
             let id: String = read(&path).unwrap_or_default();
-            key.selector.push_str(&format!(" since {id}"));
+            let suffix = format!(" since {id}");
+            for key in keys {
+                key.selector.push_str(&suffix);
+            }
         }
     }
 

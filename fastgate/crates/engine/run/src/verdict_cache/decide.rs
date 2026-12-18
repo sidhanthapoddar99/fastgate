@@ -464,9 +464,8 @@ impl<'a> Run<'a> {
             failed: keyed(run, Built::Any)?,
         };
         let own = std::iter::once(&mut keys.own);
-        for key in own.chain(&mut keys.grouped).chain(&mut keys.whole) {
-            self.store.since_failure(key, &keys.failed);
-        }
+        let variants = own.chain(&mut keys.grouped).chain(&mut keys.whole);
+        self.store.since_failure(variants, &keys.failed);
         Some(keys)
     }
 
