@@ -12,6 +12,7 @@ mod home;
 mod launch;
 #[cfg(target_os = "linux")]
 mod linux;
+pub mod locks;
 mod sealed;
 pub use budget::{ByteBudget, MAX_OUTPUT};
 #[cfg(not(target_os = "linux"))]

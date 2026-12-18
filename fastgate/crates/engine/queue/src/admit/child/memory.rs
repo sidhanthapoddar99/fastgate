@@ -159,10 +159,7 @@ pub(super) fn live<'a>(
     scan: &'a Scan,
     registration: &Registration,
 ) -> Option<&'a fastgate_schedule::model::Lease> {
-    scan.leases
-        .iter()
-        .map(|entry| &entry.lease)
-        .find(|lease| lease.ticket.registration() == *registration)
+    scan.registered(registration).map(|entry| &entry.lease)
 }
 
 fn claims_for(scan: &Scan, parent: &Registration) -> u64 {

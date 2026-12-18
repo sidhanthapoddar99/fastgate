@@ -380,21 +380,58 @@ pub(crate) fn skipped(tally: &Value) -> Option<String> {
     Some(format!("{} skipped", count(skipped as usize)))
 }
 
-/// `width 1.4 of 32 · waiting 35%`: the cores a run or target kept busy on average against its
-/// granted width, and the share of its time no process ran; `width unknown` when no cgroup
-/// measured it.
+/// The CPU-idle share is a lower bound. Cargo lock time can overlap active work.
 pub(super) fn busy_text(measured: &Value, of: Option<u64>) -> String {
-    let Some(width) = measured["effective_width"].as_f64() else {
-        return "width unknown".to_owned();
-    };
-    let mut text = match of.filter(|w| *w > 0) {
-        Some(of) => format!("width {width:.1} of {of}"),
-        None => format!("width {width:.1}"),
+    let mut text = match (measured["effective_width"].as_f64(), of.filter(|w| *w > 0)) {
+        (Some(width), Some(of)) => format!("width {width:.1} of {of}"),
+        (Some(width), None) => format!("width {width:.1}"),
+        (None, _) => "width unknown".to_owned(),
     };
     if let Some(share) = measured["waiting_share"].as_f64() {
-        text.push_str(&format!(" · waiting {:.0}%", share * 100.0));
+        text.push_str(&format!(" · idle {:.0}%", share * 100.0));
+    }
+    if let Some(ms) = measured["phases"]["lock_wait_ms"]
+        .as_u64()
+        .filter(|ms| *ms > 0)
+    {
+        text.push_str(&format!(" · Cargo lock {}", millis(Some(ms))));
+    }
+    if let Some(lock) = file_lock(&measured["file_lock"]) {
+        text.push_str(&lock);
+    }
+    if let Some((ms, why)) = delay(measured) {
+        text.push_str(&format!(" · in-run queue {} ({why})", millis(Some(ms))));
+    } else if let Some((ms, why, name)) = rows(measured, "targets")
+        .filter_map(|t| {
+            let (ms, why) = delay(t)?;
+            (why != "setup").then_some((ms, why, t["name"].as_str()?))
+        })
+        .max_by_key(|(ms, ..)| *ms)
+    {
+        text.push_str(&format!(
+            " · longest in-run queue {} ({} for {why})",
+            millis(Some(ms)),
+            single_line(name)
+        ));
     }
     text
+}
+
+fn file_lock(lock: &Value) -> Option<String> {
+    let file = lock["device_inode"].as_str()?;
+    let waiter = lock["waiter_pid"].as_u64()?;
+    let holder = lock["holder_pid"].as_u64()?;
+    let target = single_line(lock["holder_target"].as_str().unwrap_or("unknown"));
+    Some(format!(
+        " · file lock {file} (waiter PID {waiter}, holder PID {holder}, target {target})"
+    ))
+}
+
+fn delay(target: &Value) -> Option<(u64, &str)> {
+    Some((
+        target["in_run_queue_ms"].as_u64()?,
+        target["in_run_queue_reason"].as_str()?,
+    ))
 }
 
 pub(super) fn next_line(doc: &Value) -> String {

@@ -6,9 +6,6 @@ use fastgate_diag::Result;
 use fastgate_schedule::model::{Ask, Lease, LockMode, Registration};
 
 pub(super) fn check(scan: &Scan, ask: &Ask, parent: &Registration, run: &RunId) -> Result<()> {
-    if ask.locks.is_empty() && ask.slots.is_empty() {
-        return Ok(());
-    }
     let mut held = Vec::new();
     let mut next = Some(parent);
     let mut child_seq = u64::MAX;
@@ -19,8 +16,21 @@ pub(super) fn check(scan: &Scan, ask: &Ask, parent: &Registration, run: &RunId) 
                 "the enclosing grants are out of order",
             ));
         }
-        let lease = super::memory::live(scan, ancestor)
+        let active = scan
+            .registered(ancestor)
             .ok_or_else(|| super::refused(ancestor, "the enclosing grant is missing"))?;
+        if ancestor == parent && ask.threads_min > active.charged_threads() {
+            let why = format!(
+                "it needs {} threads but the enclosing grant holds {}",
+                ask.threads_min,
+                active.charged_threads()
+            );
+            return Err(super::impossible(parent, run, &why));
+        }
+        if ask.locks.is_empty() && ask.slots.is_empty() {
+            return Ok(());
+        }
+        let lease = &active.lease;
         held.push((lease.run(), lease));
         held.extend(
             scan.leases
@@ -76,6 +86,26 @@ fn held_conflict(ask: &Ask, ancestors: &[(&RunId, &Lease)]) -> Option<String> {
 mod tests {
     use super::*;
     use fastgate_schedule::model::{Slot, Ticket};
+
+    #[test]
+    fn child_requests_above_a_narrowed_grant_never_wait_for_returned_threads() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::Store::at(dir.path()).unwrap();
+        let mut parent = fixture_parent();
+        parent.ticket.ask.slots.clear();
+        parent.ticket.ask.locks.clear();
+        let admission = store.admission().unwrap();
+        let _holder = store.write_lease(&admission, &parent).unwrap();
+        let mut scan = store.scan().unwrap();
+        let ask = &mut parent.ticket.ask.clone();
+        let run = RunId::new("inner").unwrap();
+        let id = parent.ticket.registration();
+        scan.leases[0].remaining_threads = Some(1);
+        let error = check(&scan, ask, &id, &run).unwrap_err();
+        assert_eq!(error.code.id, fastgate_diag::codes::queue::NEVER_FITS.id);
+        ask.threads_min = 1;
+        check(&scan, ask, &id, &run).unwrap();
+    }
 
     #[test]
     fn supplemental_claims_are_fixed_even_when_the_parent_ticket_is_clear() {

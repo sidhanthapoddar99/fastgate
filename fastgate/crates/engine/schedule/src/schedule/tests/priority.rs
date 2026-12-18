@@ -68,3 +68,18 @@ fn edit_grants_do_not_keep_an_aged_suite_below_the_live_memory_floor() {
         }
     );
 }
+
+#[test]
+fn a_short_suite_uses_returned_cpu_before_a_wider_waiter_can_start() {
+    let mut holder = ticket("long", "q", Class::Suite, (1, 24), 8, 0);
+    holder.expected_ms = Some(100_000);
+    let mut running = live(holder, 24);
+    running.remaining_threads = Some(22);
+    let first = suite("wide", "p", 1);
+    let mut short = ticket("short", "p", Class::Suite, (2, 2), 1, 2);
+    short.expected_ms = Some(8_000);
+    let p = run(&machine(), &[running], vec![first, short]);
+    assert_eq!(names(&p), vec!["wide", "short"]);
+    assert_eq!(reason(&p, "wide"), Reason::Threads { need: 4, free: 2 });
+    assert_eq!(granted(&p), vec![("short".into(), 2)]);
+}

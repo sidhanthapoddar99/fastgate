@@ -73,6 +73,7 @@ fn pooled(
                 running.contains(&key) || others.iter().any(|other| folder(other) == Some(key))
             })
         },
+        |_, _| false,
     )
 }
 
@@ -130,7 +131,7 @@ fn a_capped_leaf_passes_the_rest_on() {
 }
 
 #[test]
-fn a_leaf_that_does_not_fit_stops_the_walk() {
+fn a_leaf_that_does_not_fit_holds_back_unproven_work() {
     let ready = [
         ("a", command(Some(2))),
         ("b", command(Some(5))),
@@ -228,4 +229,44 @@ fn a_capped_rust_target_starts_at_one_only_beside_a_leaf_of_its_folder() {
         BTreeMap::from([("a", 1), ("b", 7)]),
         "an uncapped target needs no cap"
     );
+}
+
+#[test]
+fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
+    let ready = [
+        ("big", command(Some(6))),
+        ("late", command(Some(2))),
+        ("quick", command(Some(2))),
+        ("extra", command(Some(2))),
+    ];
+    let chosen: Result<_, TooWide> = split(
+        8,
+        &[5],
+        true,
+        ready.iter().map(|(name, kind)| Ok((*name, *name, kind))),
+        |_, _| false,
+        |name, lead| {
+            assert!(lead.is_none());
+            matches!(*name, "quick" | "extra")
+        },
+    );
+    assert_eq!(chosen.unwrap(), BTreeMap::from([("quick", 2)]));
+}
+
+#[test]
+fn the_first_job_chosen_in_the_walk_can_close_the_backfill_window() {
+    let ready = [
+        ("unknown", command(Some(5))),
+        ("wide", command(Some(6))),
+        ("other", command(Some(3))),
+    ];
+    let chosen: Result<_, TooWide> = split(
+        8,
+        &[],
+        true,
+        ready.iter().map(|(name, kind)| Ok((*name, *name, kind))),
+        |_, _| false,
+        |_, lead| lead.copied() != Some("unknown"),
+    );
+    assert_eq!(chosen.unwrap(), BTreeMap::from([("unknown", 5)]));
 }

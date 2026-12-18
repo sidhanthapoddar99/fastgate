@@ -179,3 +179,13 @@ fn the_parents_own_use_and_idle_children_cannot_commit_the_same_bytes() {
         }
     );
 }
+
+#[test]
+fn a_child_cannot_spend_the_threads_a_parent_returned_to_the_machine() {
+    let outer = parent();
+    let nested = child(&outer, "inner", 2, 3, 1);
+    let mut active = live(outer, 4);
+    active.remaining_threads = Some(2);
+    let plan = run(&machine(), &[active], vec![nested]);
+    assert_eq!(reason(&plan, "inner"), Reason::Threads { need: 3, free: 2 });
+}

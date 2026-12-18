@@ -38,6 +38,8 @@ use walk::{Pass, Walk, spent_under};
 pub struct Live {
     pub lease: Lease,
     pub memory_now: Option<u64>,
+    /// A registered reduction of the CPU charge, independent of the original grant.
+    pub remaining_threads: Option<u32>,
     /// The CPU it kept busy over the sampling window, in threads; `None` when it has no cgroup or
     /// was not sampled twice, and then its grant stands in for it.
     pub cpu_threads: Option<f64>,
@@ -49,7 +51,10 @@ pub struct Live {
 
 impl Live {
     pub fn charged_threads(&self) -> u32 {
-        self.lease.grant.threads
+        let grant = self.lease.grant.threads;
+        self.remaining_threads
+            .filter(|&n| n > 0 && n < grant)
+            .unwrap_or(grant)
     }
 
     /// What the lease counts for in fastgate's ledger: its grant, or more if it uses more.

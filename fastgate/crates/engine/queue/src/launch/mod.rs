@@ -693,25 +693,41 @@ fn unlock_start(
         .map_err(|e| crate::store::io(store.root(), "unlocked", &e))
 }
 
+/// Only this registration's launcher can say whether it is still waiting to start.
+fn registered_ack(
+    store: &Store,
+    registration: &Registration,
+    name: &str,
+) -> Result<Option<Ack>, String> {
+    let prefix = format!("{}+", registration.run);
+    if !name.starts_with(&prefix) || ack_name(Path::new(name)) != name {
+        return Err("the acknowledgement does not belong to the run".into());
+    }
+    read_ack(&store.dir("launch").join(name), registration.seq)
+}
+
+pub(crate) fn waiting_to_start(
+    store: &Store,
+    registration: &Registration,
+    name: &str,
+) -> Result<bool, String> {
+    Ok(registered_ack(store, registration, name)?
+        .is_some_and(|ack| ack.start == Start::WaitingForMemory && ack.end.is_none()))
+}
+
 /// Use a start receipt as an identity only when it belongs to this registration.
 pub(crate) fn acknowledged_process(
     store: &Store,
     registration: &Registration,
     name: &str,
 ) -> Result<Option<(u32, u64)>, String> {
-    let prefix = format!("{}+", registration.run);
-    if !name.starts_with(&prefix) || ack_name(Path::new(name)) != name {
-        return Err("the acknowledgement does not belong to the run".into());
-    }
-    Ok(
-        match read_ack(&store.dir("launch").join(name), registration.seq)? {
-            Some(Ack {
-                start: Start::Started(pid, started),
-                ..
-            }) => Some((pid, started)),
-            _ => None,
-        },
-    )
+    Ok(match registered_ack(store, registration, name)? {
+        Some(Ack {
+            start: Start::Started(pid, started),
+            ..
+        }) => Some((pid, started)),
+        _ => None,
+    })
 }
 
 pub(crate) fn acknowledged_end(store: &Store, run: &RunId, seq: u64, name: &str) -> bool {

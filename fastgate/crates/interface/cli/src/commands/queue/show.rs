@@ -11,9 +11,10 @@ use serde::Serialize;
 use std::fmt::Write;
 
 /// The queue as it stands; the machine alone when there is no queue yet.
-fn snapshot() -> Result<(Snapshot, Vec<Diagnostic>), Failure> {
+fn snapshot(explain: bool) -> Result<(Snapshot, Vec<Diagnostic>), Failure> {
     let (queue, limits, warnings) = observe()?;
     let snap = match queue {
+        Some(q) if explain => q.explain()?,
         Some(q) => q.snapshot()?,
         None => Snapshot::idle(&limits)?,
     };
@@ -21,7 +22,7 @@ fn snapshot() -> Result<(Snapshot, Vec<Diagnostic>), Failure> {
 }
 
 pub(crate) fn list() -> Result<Outcome, Failure> {
-    let (snap, mut diagnostics) = snapshot()?;
+    let (snap, mut diagnostics) = snapshot(false)?;
     diagnostics.extend(snap.damaged.iter().map(|x| damaged(&x.run, &x.why)));
     let mut out = Outcome::new().text(text(&snap)).diagnostics(diagnostics);
     if !snap.waiting.is_empty() {
@@ -153,7 +154,7 @@ struct Why<'a> {
 }
 
 pub(crate) fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (snap, mut warnings) = snapshot()?;
+    let (snap, mut warnings) = snapshot(true)?;
     let wanted = match m.get_one::<String>("run") {
         Some(r) => Some(RunId::new(r)?),
         None => None,
@@ -170,7 +171,14 @@ pub(crate) fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
         None => snap
             .waiting
             .iter()
-            .map(|w| one(&snap, &w.run))
+            .map(|w| &w.run)
+            .chain(
+                snap.running
+                    .iter()
+                    .filter(|r| r.waiting_to_start)
+                    .map(|r| &r.run),
+            )
+            .map(|run| one(&snap, run))
             .collect::<Result<_, _>>()?,
     };
     let mut text = String::new();
@@ -194,7 +202,11 @@ fn one<'a>(snap: &'a Snapshot, run: &'a RunId) -> Result<Why<'a>, Failure> {
     if let Some(r) = snap.running.iter().find(|r| &r.run == run) {
         return Ok(Why {
             run,
-            state: "running",
+            state: if r.waiting_to_start {
+                "waiting"
+            } else {
+                "running"
+            },
             ahead: vec![],
             waiting: None,
             running: Some(r),
@@ -229,8 +241,13 @@ fn damaged(run: &str, reason: &str) -> Diagnostic {
 fn why_text(w: &Why) -> String {
     if let Some(r) = w.running {
         let mut text = format!(
-            "run {} runs: {} threads and {}, for {}",
+            "run {} {}: {} threads and {}, for {}",
             w.run,
+            if r.waiting_to_start {
+                "waits for resources before starting, holding its grant"
+            } else {
+                "runs"
+            },
             r.threads,
             bytes(r.memory),
             duration(r.running_ms)
@@ -296,6 +313,7 @@ mod tests {
             pid: 1,
             holder_alive: true,
             machine_charge: true,
+            waiting_to_start: false,
             parent_project: None,
             claim: false,
             targets: None,

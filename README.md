@@ -203,7 +203,7 @@ Here is the real output for one broken test in [ruff](https://github.com/astral-
 
 ```text
 fastgate run: 1 target · about 853 cases · about 1.2s
-fastgate run: red · 1 of 1 target failed · 853 cases, 1 failed · 2.7s · width 1.5 of 24 · waiting 6%
+fastgate run: red · 1 of 1 target failed · 853 cases, 1 failed · 2.7s · width 1.5 of 24 · idle 6%
 ✗ source ruff_source_file line_index::tests::ascii_index crates/ruff_source_file/src/line_index.rs:754:9 assertion `left != right` failed
   left: [0]
   right: [0]
