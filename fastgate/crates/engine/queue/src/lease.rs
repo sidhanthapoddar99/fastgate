@@ -32,6 +32,29 @@ pub struct Lease {
 }
 
 impl Lease {
+    /// Permanently return CPU capacity this run can no longer use. Keep the original
+    /// grant for worker verification, memory accounting and the locked lease file.
+    pub fn narrow(&self, remaining: u32) -> fastgate_diag::Result<()> {
+        if remaining == 0
+            || remaining >= self.threads()
+            || self.is_child_allocation()
+            || self.is_explicit_share()
+            || !self.record.ticket.ask.slots.is_empty()
+        {
+            return Ok(());
+        }
+        let admission = self.store.admission()?;
+        let registration = self.registration();
+        let mut record = self.store.registered_launch(&registration)?;
+        if record.registered == Some(registration.seq)
+            && remaining < record.remaining_threads.unwrap_or(self.threads())
+        {
+            record.remaining_threads = Some(remaining);
+            self.store.write_launch(&admission, self.run(), &record)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn held(
         queue: &crate::Queue,
         record: model::Lease,

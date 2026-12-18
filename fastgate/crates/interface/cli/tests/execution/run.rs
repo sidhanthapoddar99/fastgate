@@ -1095,3 +1095,34 @@ fn in_run_queue_separates_waiting_for_threads_from_idle_cpu() {
         "{log}"
     );
 }
+
+#[test]
+fn a_narrow_tail_returns_unused_threads_before_the_last_suite_starts() {
+    let s = crate::queue::sample();
+    std::fs::create_dir_all(s.runtime().join("fastgate")).unwrap();
+    let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
+    let config = format!(
+        r#"
+[share]
+cpu = "8"
+
+[target.first]
+runner = "command"
+command = ["true"]
+threads = 8
+
+[target.tail]
+runner = "command"
+command = ["sh", "-c", 'cat "$1/$FASTGATE_LEASE.run" > charge', "sh", {}]
+threads = 2
+"#,
+        toml_string(store.root().join("leases").to_str().unwrap())
+    );
+    common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+    let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let record: Value =
+        serde_json::from_slice(&std::fs::read(s.dir.path().join("charge")).unwrap()).unwrap();
+    assert_eq!(record["remaining_threads"], 2, "{record}");
+    assert_eq!(doc["cases"]["passed"], 2);
+}

@@ -1,5 +1,6 @@
 //! Dispatch the ready graph using the enclosing lease's CPU width.
 
+mod charge;
 mod order;
 mod report;
 mod reused;
@@ -192,6 +193,7 @@ impl Driver<'_, '_> {
         let abort = AtomicBool::new(false);
         thread::scope(|scope| {
             let (send, receive) = mpsc::channel();
+            let mut charge = charge::Charge::new(self.width);
             let result = (|| {
                 loop {
                     for event in receive.try_iter() {
@@ -206,6 +208,7 @@ impl Driver<'_, '_> {
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .is_none()
                     {
+                        charge.update(self, batch)?;
                         self.start_ready(batch, logs, |id, job| {
                             let send = send.clone();
                             let abort = &abort;

@@ -179,7 +179,13 @@ impl Store {
         self.check_pinned()?;
         let now = now_ms();
         let mut scan = Scan::default();
+        let mut children = std::collections::BTreeMap::new();
         for (_, lease, _) in self.entries::<Lease>("leases", &mut scan)? {
+            if let Some(parent) = lease.ticket.allocation_parent() {
+                let total = children.entry(parent.clone()).or_insert(0u32);
+                *total = total.saturating_add(lease.grant.threads);
+            }
+            let mut remaining_threads = None;
             let slice = match self.launch_record(lease.run()) {
                 Ok(Some(record)) if record.registered.is_none_or(|seq| seq == lease.ticket.seq) => {
                     if record.reservation == Some(super::reservation::Reservation::Returned) {
@@ -188,6 +194,9 @@ impl Store {
                             scan.closed_handoffs.insert(registration.clone());
                         }
                         scan.returned.insert(registration);
+                    }
+                    if record.registered == Some(lease.ticket.seq) {
+                        remaining_threads = record.remaining_threads;
                     }
                     record.slice_dir
                 }
@@ -211,9 +220,21 @@ impl Store {
                 age_ms: now.saturating_sub(lease.grant.at_ms),
                 memory_now: used.map(|u| u.memory),
                 cpu_threads: None,
+                remaining_threads,
                 slice: own.map(Path::to_path_buf),
                 lease,
             });
+        }
+        // A previously admitted nested job may still own more than the new charge.
+        // New allocations already plan against the smaller amount.
+        if !children.is_empty() {
+            for live in &mut scan.leases {
+                if let Some(remaining) = live.remaining_threads
+                    && let Some(&held) = children.get(&live.lease.ticket.registration())
+                {
+                    live.remaining_threads = Some(remaining.max(held));
+                }
+            }
         }
         let tick =
             SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(crate::clock::boot_ms());

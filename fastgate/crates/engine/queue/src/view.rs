@@ -117,7 +117,7 @@ impl Running {
             class: ticket.who.class,
             priority: ticket.who.priority,
             started_by: ticket.who.started_by.clone(),
-            threads: live.lease.grant.threads,
+            threads: live.charged_threads(),
             memory: live.lease.grant.memory,
             memory_now: live.memory_now,
             cpu_threads: live.cpu_threads,
@@ -337,7 +337,7 @@ impl Queue {
                         .map(|e| e.wall_ms)
                 });
                 let left = expected.map(|wall_ms| wall_ms.saturating_sub(l.age_ms));
-                (left, l.lease.grant.threads, l.charged())
+                (left, l.charged_threads(), l.charged())
             })
             .collect()
     }

@@ -66,6 +66,7 @@ fn a_lease_granted_inside_the_window_is_credited_with_all_it_used() {
         lease: Lease::fixture(ticket, 4),
         memory_now: None,
         cpu_threads: None,
+        remaining_threads: None,
         age_ms: 600,
         slice: None,
     };
