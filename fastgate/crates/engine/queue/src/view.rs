@@ -27,6 +27,8 @@ pub struct Snapshot {
     pub waiting: Vec<Waiting>,
     /// Live entries that cannot be read. A damaged lease holds every waiting run.
     pub damaged: Vec<Damaged>,
+    #[serde(skip)]
+    missing_pressure: Option<String>,
 }
 
 /// The backend a new run would use on this host, as `fastgate queue` names it.
@@ -82,6 +84,9 @@ pub struct Running {
     /// not charged again, so a total of held threads leaves it out. It is not in the queue's JSON.
     #[serde(skip)]
     pub machine_charge: bool,
+    /// The launch receipt says the payload has not passed the resource check yet.
+    #[serde(skip)]
+    pub waiting_to_start: bool,
     /// The project of the live run whose grant holds it, exactly when it is not charged. Its use
     /// is measured inside that run's slice. It is not in the queue's JSON.
     #[serde(skip)]
@@ -120,6 +125,7 @@ impl Running {
             pid: ticket.who.pid,
             holder_alive,
             machine_charge: true,
+            waiting_to_start: false,
             parent_project: None,
             claim: false,
             targets: None,
@@ -170,6 +176,7 @@ impl Snapshot {
             self.budget.floor.max(self.budget.reserve_memory),
             self.machine.memory_full10,
         )
+        .or_else(|| self.missing_pressure.clone())
     }
 
     /// The machine with no queue in it yet, for a reader that creates nothing.
@@ -187,6 +194,7 @@ impl Snapshot {
             running: Vec::new(),
             waiting: Vec::new(),
             damaged: Vec::new(),
+            missing_pressure: None,
         })
     }
 }
@@ -194,6 +202,15 @@ impl Snapshot {
 impl Queue {
     /// The queue as it stands. Nothing is written but the CPU sampler's readings.
     pub fn snapshot(&self) -> fastgate_diag::Result<Snapshot> {
+        self.read_snapshot(false)
+    }
+
+    /// Read the launch receipts only when asked why a run waits.
+    pub fn explain(&self) -> fastgate_diag::Result<Snapshot> {
+        self.read_snapshot(true)
+    }
+
+    fn read_snapshot(&self, explain: bool) -> fastgate_diag::Result<Snapshot> {
         let admission = self.store.admission()?;
         let mut scan = self.store.scan()?;
         let tickets = self.tickets(&mut scan);
@@ -201,7 +218,7 @@ impl Queue {
         drop(admission);
         let machine = self.shown_busy(machine)?;
         let disk = crate::disk::ProbeReader::default();
-        self.view(scan, tickets, machine, &disk)
+        self.view(scan, tickets, machine, &disk, explain)
     }
 
     /// The queue as it stands, read without the admission lock and without writing anything, for
@@ -221,7 +238,7 @@ impl Queue {
             machine.busy_threads = window.sample(&mut scan.leases)?;
         }
         let machine = self.shown_busy(machine)?;
-        self.view(scan, tickets, machine, disk.reader())
+        self.view(scan, tickets, machine, disk.reader(), false)
     }
 
     /// Where the host keeps no CPU counters, admission measures no load, so a view shows the whole
@@ -248,6 +265,7 @@ impl Queue {
         tickets: Vec<fastgate_schedule::model::Ticket>,
         machine: Machine,
         disk: &crate::disk::ProbeReader,
+        explain: bool,
     ) -> fastgate_diag::Result<Snapshot> {
         let budget = crate::admit::budget(&self.limits, &machine, &scan.leases)?;
         let disk = disk.observe(
@@ -263,7 +281,7 @@ impl Queue {
         let now = now_ms();
         let mut running: Vec<Running> = scan
             .charged_leases()
-            .map(|l| running(&self.store, l, now, &disk, &scan.leases))
+            .map(|l| running(&self.store, l, now, &disk, &scan.leases, explain))
             .collect();
         let boards = self.store.boards(running.iter().map(|r| &r.run));
         for (run, targets) in running.iter_mut().zip(boards) {
@@ -283,7 +301,18 @@ impl Queue {
         add_ahead(&mut waiting);
         let ends = self.ends(&scan.leases);
         estimate_waits(&mut waiting, &ends);
+        // A missing reading can never publish a pressure marker. Use the same boot
+        // check as a launcher without changing anything from this read-only view.
+        let missing_pressure = if explain
+            && matches!(self.probe, crate::Probe::Live)
+            && machine.memory_full10.is_none()
+        {
+            self.store.observe_pressure(None).err().map(|d| d.cause)
+        } else {
+            None
+        };
         Ok(Snapshot {
+            missing_pressure,
             containment: Containment::selected(self.scopes),
             machine,
             budget,
@@ -320,11 +349,25 @@ fn running(
     now: u64,
     disk: &crate::disk::ProbeSet,
     leases: &[Live],
+    explain: bool,
 ) -> Running {
     let t = &l.lease.ticket;
     let parent = fastgate_schedule::schedule::holding_parent(t, leases);
     let holder_alive = procs::starter_runs(&t.who);
+    let launch = store.launch_record(&t.run);
+    let record = launch.as_ref().ok().and_then(Option::as_ref);
+    let waiting = if explain
+        && holder_alive
+        && let Some(r) = record
+        && r.registered == Some(t.seq)
+        && let Some(name) = &r.ack
+    {
+        crate::launch::waiting_to_start(store, &t.registration(), name)
+    } else {
+        Ok(false)
+    };
     Running {
+        waiting_to_start: waiting.as_ref().is_ok_and(|waiting| *waiting),
         machine_charge: parent.is_none(),
         parent_project: parent.map(|p| p.lease.ticket.who.project.clone()),
         claim: t.ask.claims_only(),
@@ -334,9 +377,15 @@ fn running(
             }))
             .as_ref()
             .map(reason_text),
-        group_uncertainty: group_uncertainty(store, t)
+        group_uncertainty: launch
+            .as_ref()
+            .map_err(|d| d.cause.clone())
+            .and_then(|r| group_uncertainty(store, t, r.as_ref()))
             .unwrap_or_else(|why| Some(format!("its process group cannot be verified: {why}"))),
-        launch_uncertainty: launch_uncertainty(store, t, holder_alive),
+        launch_uncertainty: match waiting {
+            Err(why) => Some(format!("its start receipt cannot be verified: {why}")),
+            _ => launch_uncertainty(store, t, holder_alive, record),
+        },
         ..Running::from_live(l, now, holder_alive)
     }
 }
@@ -345,15 +394,16 @@ fn launch_uncertainty(
     store: &crate::Store,
     ticket: &fastgate_schedule::model::Ticket,
     holder_alive: bool,
+    record: Option<&crate::store::LaunchRecord>,
 ) -> Option<String> {
     if holder_alive {
         return None;
     }
-    let record = store.launch_record(&ticket.run).ok()??;
+    let record = record?;
     if !record.awaiting_attachment() {
         return None;
     }
-    let detail = match store.pending_monitor(&ticket.run, &record).ok()?? {
+    let detail = match store.pending_monitor(&ticket.run, record).ok()?? {
         // The request holds the lease's lock, so no cancel can settle the launch yet.
         _ if liveness(&store.lease_path(&ticket.run)) == Liveness::Alive => {
             return Some(
@@ -373,23 +423,24 @@ fn launch_uncertainty(
 fn group_uncertainty(
     store: &crate::Store,
     ticket: &fastgate_schedule::model::Ticket,
+    record: Option<&crate::store::LaunchRecord>,
 ) -> Result<Option<String>, String> {
     use crate::machine::units::group::members as group;
     use crate::machine::witness;
-    let Some(record) = store.launch_record(&ticket.run).map_err(|d| d.cause)? else {
+    let Some(record) = record else {
         return Ok(None);
     };
     let Some((leader, start)) = record.group else {
         return Ok(None);
     };
     if procs::running(leader, start)?
-        || store.launch_presence(&record) != crate::store::Presence::Present
+        || store.launch_presence(record) != crate::store::Presence::Present
     {
         return Ok(None);
     }
-    if let Some(name) = record.ack {
-        let command = crate::launch::acknowledged_process(store, &ticket.registration(), &name)?;
-        let members = witness::anchors(&store.dir("launch").join(&name))?;
+    if let Some(name) = &record.ack {
+        let command = crate::launch::acknowledged_process(store, &ticket.registration(), name)?;
+        let members = witness::anchors(&store.dir("launch").join(name))?;
         for anchor in command.into_iter().chain(members) {
             if group::anchor_alive(leader, anchor)? {
                 return Ok(None);
