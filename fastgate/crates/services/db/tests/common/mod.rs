@@ -8,6 +8,7 @@
 use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
 use fastgate_db::gc::{self, Stop};
+use fastgate_db::server::Spec;
 use fastgate_db::test_fixture::wait_until;
 use fastgate_db::wire::{Conn, Target};
 use fastgate_db::{BorrowerAction, Borrowers, Database, Session, SessionOptions};
@@ -17,6 +18,38 @@ use fastgate_schedule::{Ask, Cap, Class, Limits, Request, Wait};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+pub(crate) const IMAGE: &str = "postgres:19.0-alpine";
+
+pub(crate) fn spec() -> Spec {
+    Spec {
+        image: IMAGE.into(),
+        initdb_args: vec!["--no-data-checksums".into()],
+        settings: vec![],
+        shards: 1,
+        max_connections: 50,
+        memory: "512m".into(),
+        tmpfs: "256m".into(),
+    }
+}
+
+pub(crate) fn me() -> String {
+    std::env::current_exe().expect("exe").display().to_string()
+}
+
+fn helper_words(test: &str) -> [&str; 4] {
+    [test, "--exact", "--ignored", "--nocapture"]
+}
+
+pub(crate) fn helper_args(test: &str) -> [OsString; 4] {
+    helper_words(test).map(OsString::from)
+}
+
+pub(crate) fn helper_command(test: &str) -> Vec<String> {
+    std::iter::once(me())
+        .chain(helper_words(test).map(str::to_owned))
+        .collect()
+}
 
 /// The enclosing CTL job owns the test binary, not the private fixture queue.
 /// Enter the same explicit fixture mode as the CLI integration tests before admitting children.

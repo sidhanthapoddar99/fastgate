@@ -5,19 +5,17 @@
 //! The build command is this test binary run again, as the ignored `helper` test, which does what
 //! `FG_HELPER` says. It uses a home of its own, and stops its server at the end.
 
-use crate::common::Home;
+use crate::common::{Home, connect, helper_command, spec};
 use fastgate_db::ident::{self, Identity};
-use fastgate_db::server::{self, Spec};
+use fastgate_db::server;
 use fastgate_db::test_fixture::copies;
-use fastgate_db::wire::{Conn, Target};
+use fastgate_db::wire::Conn;
 use fastgate_db::{Database, copy, template};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod build_lock;
-
-const IMAGE: &str = "postgres:19.0-alpine";
 
 static HOME: std::sync::OnceLock<Home> = std::sync::OnceLock::new();
 
@@ -29,20 +27,7 @@ fn db_dir() -> PathBuf {
     home().db_dir()
 }
 
-fn spec() -> Spec {
-    Spec {
-        image: IMAGE.into(),
-        initdb_args: vec!["--no-data-checksums".into()],
-        settings: vec![],
-        shards: 1,
-        max_connections: 50,
-        memory: "512m".into(),
-        tmpfs: "256m".into(),
-    }
-}
-
 fn database(root: &Path, helper: &str, schemas: &[&str]) -> Database {
-    let me = std::env::current_exe().expect("exe").display().to_string();
     let mut build_env = BTreeMap::from([("FG_HELPER".into(), helper.into())]);
     // Only the builders that edit a migration need its absolute path in their key.
     if matches!(helper, "edits" | "edits-reverted") {
@@ -56,13 +41,7 @@ fn database(root: &Path, helper: &str, schemas: &[&str]) -> Database {
         server: spec(),
         schemas: schemas.iter().map(|s| s.to_string()).collect(),
         inputs: vec!["migrations/*.sql".into()],
-        build: vec![
-            me,
-            "live_template::helper".into(),
-            "--exact".into(),
-            "--ignored".into(),
-            "--nocapture".into(),
-        ],
+        build: helper_command("live_template::helper"),
         build_env,
         env: BTreeMap::new(),
         after_copy: None,
@@ -477,21 +456,4 @@ fn helper() {
         _ => return,
     };
     c.execute(&sql).expect("built");
-}
-
-fn connect(base: &str) -> Conn {
-    let rest = base.strip_prefix("postgresql://").expect("a URL");
-    let (auth, rest) = rest.split_once('@').expect("auth");
-    let (user, password) = auth.split_once(':').expect("password");
-    let (hostport, database) = rest.split_once('/').expect("database");
-    let (host, port) = hostport.split_once(':').expect("port");
-    Conn::connect(&Target {
-        host: host.into(),
-        port: port.parse().expect("port"),
-        user: user.into(),
-        password: Some(password.into()),
-        database: database.into(),
-        timeout: Duration::from_secs(10),
-    })
-    .expect("connects")
 }

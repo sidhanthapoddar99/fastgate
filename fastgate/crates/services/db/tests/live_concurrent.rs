@@ -7,43 +7,26 @@
 //! ignored `helper` test, which does what `FG_HELPER` says. Each scenario has its own marks folder,
 //! which the case finds through `FG_MARKS`, a variable of the database's cases.
 
-use crate::common;
-
-use crate::common::{Home, connect, wait_for};
+use crate::common::{self, Home, connect, helper_args, me, wait_for};
 use fastgate_db::control::Control;
 use fastgate_db::gc::Stop;
 use fastgate_db::server::Spec;
 use fastgate_db::test_fixture::{Starter, wait_until};
 use fastgate_db::{Capacity, Database, Session, SessionOptions, handout, ident, records, wrap};
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod lost_shards;
 
-const IMAGE: &str = "postgres:19.0-alpine";
 const CASES_AT_ONCE: usize = 8;
+
+const HELPER: &str = "live_concurrent::helper";
 
 static HOME: std::sync::OnceLock<Home> = std::sync::OnceLock::new();
 
 fn home() -> &'static Home {
     HOME.get_or_init(|| Home::new("concurrent"))
-}
-
-fn me() -> String {
-    std::env::current_exe().expect("exe").display().to_string()
-}
-
-fn helper_args() -> Vec<OsString> {
-    [
-        "live_concurrent::helper",
-        "--exact",
-        "--ignored",
-        "--nocapture",
-    ]
-    .map(OsString::from)
-    .to_vec()
 }
 
 fn var(k: &str) -> String {
@@ -56,19 +39,12 @@ fn database(root: &Path, marks: &Path) -> Database {
         name: "many".into(),
         project_root: root.to_owned(),
         server: Spec {
-            image: IMAGE.into(),
-            initdb_args: vec!["--no-data-checksums".into()],
-            settings: vec![],
-            shards: 1,
             max_connections: 60,
-            memory: "512m".into(),
-            tmpfs: "256m".into(),
+            ..common::spec()
         },
         schemas: vec!["test_many".into()],
         inputs: vec!["migrations/*.sql".into()],
-        build: std::iter::once(me())
-            .chain(helper_args().iter().map(|a| a.to_string_lossy().into()))
-            .collect(),
+        build: common::helper_command(HELPER),
         build_env: BTreeMap::from([("FG_HELPER".into(), "build".into())]),
         env: BTreeMap::from([
             ("FG_HELPER".into(), "case".into()),
@@ -156,7 +132,7 @@ fn control_connection_owns_its_handouts(root: &Path) {
     );
     let name = first["copy"]["name"].as_str().expect("copy");
     let foreign = std::process::Command::new(me())
-        .args(helper_args())
+        .args(helper_args(HELPER))
         .env("FG_HELPER", "control-foreign-drop")
         .env("FG_CONTROL_PATH", &path)
         .env("FG_CONTROL_COPY", name)
@@ -816,7 +792,7 @@ fn cases_at_once_each_get_a_copy_of_their_own(root: &Path) {
     let cases: Vec<_> = (0..CASES_AT_ONCE)
         .map(|_| {
             let run_file = session.opened.run_file.clone();
-            std::thread::spawn(move || common::wrap(&run_file, &me().into(), &helper_args()))
+            std::thread::spawn(move || common::wrap(&run_file, &me().into(), &helper_args(HELPER)))
         })
         .collect();
     let mut copies = Vec::new();
@@ -843,7 +819,7 @@ fn a_killed_session_leaves_its_run_to_the_wrapper_and_then_to_gc(root: &Path) {
     std::fs::write(marks.join("hold"), "").expect("hold");
     let mut command = std::process::Command::new(me());
     command
-        .args(helper_args())
+        .args(helper_args(HELPER))
         .env("FG_HELPER", "session")
         .env("FG_ROOT", root)
         .env("FG_MARKS", &marks)
@@ -913,7 +889,7 @@ fn helper() {
         Ok("wrapper") => {
             let run_file = PathBuf::from(var("FG_RUN_FILE"));
             let ended =
-                wrap::wrap_scoped(&run_file, &me().into(), &helper_args()).expect("wrapped");
+                wrap::wrap_scoped(&run_file, &me().into(), &helper_args(HELPER)).expect("wrapped");
             std::process::exit(ended.status.code().unwrap_or(1));
         }
         _ => {}
@@ -965,7 +941,9 @@ fn session() {
     let db = database(Path::new(&var("FG_ROOT")), &marks);
     let db_dir = PathBuf::from(var("FG_DB_DIR"));
     let mut queue = common::queue(&db_dir);
-    let argv: Vec<_> = std::iter::once(me().into()).chain(helper_args()).collect();
+    let argv: Vec<_> = std::iter::once(me().into())
+        .chain(helper_args(HELPER))
+        .collect();
     queue.launcher = Some(
         argv.iter()
             .cloned()
