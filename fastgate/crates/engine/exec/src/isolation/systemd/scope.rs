@@ -212,7 +212,9 @@ impl RunSlice {
         if Instant::now() >= deadline {
             return Err("the runner slice stop deadline elapsed".into());
         }
-        self.stop_with(deadline, |object, pin| stop_object(object, pin, deadline))
+        self.stop_with(deadline, |object, pin| {
+            retire_unit::stop_runner(object, pin, deadline)
+        })
     }
 
     fn stop_with(
@@ -226,7 +228,9 @@ impl RunSlice {
             return self.claim.stop_bound(pin, invocation, deadline, stop);
         }
         self.claim
-            .recover(&self.dir, deadline, stop)
+            .recover(&self.dir, deadline, |object, pin| {
+                stop_object(object, pin, deadline)
+            })
             .map_err(|fault| fault.why)
     }
 }
