@@ -104,19 +104,16 @@ fn no_swap(
     own: Option<&str>,
     read: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<String, String> {
-    let total = meminfo.and_then(|m| {
-        m.lines()
-            .find_map(|l| l.strip_prefix("SwapTotal:"))
-            .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
-    });
+    use fastgate_base::kernel_files;
+    let total = meminfo
+        .and_then(|text| kernel_files::meminfo(text, "SwapTotal"))
+        .map(|bytes| bytes / 1024);
     if total == Some(0) {
         return Ok("the machine has no swap (SwapTotal 0 kB)".into());
     }
-    let path = own
-        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("0::")))
-        .ok_or_else(|| {
-            "no cgroup v2 path in /proc/self/cgroup, and the machine's swap is not 0".to_owned()
-        })?;
+    let path = own.and_then(kernel_files::cgroup_path).ok_or_else(|| {
+        "no cgroup v2 path in /proc/self/cgroup, and the machine's swap is not 0".to_owned()
+    })?;
     let mut dir = PathBuf::from("/sys/fs/cgroup");
     let mut dirs = vec![dir.clone()];
     for part in path.split('/').filter(|p| !p.is_empty()) {
@@ -163,6 +160,13 @@ mod tests {
     }
 
     const OWN: &str = "0::/user.slice/u.service\n";
+
+    #[test]
+    fn a_swap_total_without_its_unit_proves_nothing() {
+        for text in ["SwapTotal: 0\n", "SwapTotal: 0 MB\n"] {
+            assert!(no_swap(Some(text), Some(OWN), &files(&[])).is_err());
+        }
+    }
 
     #[test]
     fn guard_off_is_accepted_with_no_swap_on_the_machine_or_above_fastgate() {
