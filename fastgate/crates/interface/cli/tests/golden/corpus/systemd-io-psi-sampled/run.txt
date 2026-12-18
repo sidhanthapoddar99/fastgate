@@ -2,7 +2,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache
 exit: Some(0)
 --- stdout
 fastgate run: 1 target · cases unknown · time unknown
-fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · waiting <share>% · in .<project-name> (main)
+fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · idle <share>% · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -48,6 +48,8 @@ exit: Some(0)
         "unjudged": 0,
         "skipped": 0
       },
+      "in_run_queue_ms": <live>,
+      "in_run_queue_reason": "setup",
       "settings": {
         "build": {},
         "run": {
@@ -66,6 +68,7 @@ exit: Some(0)
         }
       },
       "cpu_ms": <live>,
+      "idle_ms": <live>,
       "waiting_ms": <live>,
       "effective_width": <live>,
       "waiting_share": <live>,
@@ -165,7 +168,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 1 target · cases unknown · time unknown
-fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · <dur> · width <share> of 12 · waiting <share>% · in .<project-name> (main)
+fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · <dur> · width <share> of 12 · idle <share>% · in .<project-name> (main)
 ✗ fail fail the command exited 1
   out
   err
@@ -223,6 +226,8 @@ exit: Some(1)
         "unjudged": 0,
         "skipped": 0
       },
+      "in_run_queue_ms": <live>,
+      "in_run_queue_reason": "setup",
       "settings": {
         "build": {},
         "run": {
@@ -241,6 +246,7 @@ exit: Some(1)
         }
       },
       "cpu_ms": <live>,
+      "idle_ms": <live>,
       "waiting_ms": <live>,
       "effective_width": <live>,
       "waiting_share": <live>,
@@ -402,7 +408,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 2 targets · about 2 cases · about <dur>
-fastgate run: red · 1 of 2 targets failed · 2 cases, 1 failed · <dur> · width <share> of 1 · waiting <share>% · in .<project-name> (main)
+fastgate run: red · 1 of 2 targets failed · 2 cases, 1 failed · <dur> · width <share> of 1 · idle <share>% · in .<project-name> (main)
 ✗ fail fail the command exited 1
   out
   err
@@ -445,6 +451,8 @@ exit: Some(1)
         "unjudged": 0,
         "skipped": 0
       },
+      "in_run_queue_ms": <live>,
+      "in_run_queue_reason": "setup",
       "settings": {
         "build": {},
         "run": {
@@ -463,6 +471,7 @@ exit: Some(1)
         }
       },
       "cpu_ms": <live>,
+      "idle_ms": <live>,
       "waiting_ms": <live>,
       "effective_width": <live>,
       "waiting_share": <live>,
@@ -494,6 +503,8 @@ exit: Some(1)
         "unjudged": 0,
         "skipped": 0
       },
+      "in_run_queue_ms": <live>,
+      "in_run_queue_reason": "setup",
       "settings": {
         "build": {},
         "run": {
@@ -512,6 +523,7 @@ exit: Some(1)
         }
       },
       "cpu_ms": <live>,
+      "idle_ms": <live>,
       "waiting_ms": <live>,
       "effective_width": <live>,
       "waiting_share": <live>,
@@ -749,6 +761,7 @@ exit: Some(0)
         }
       },
       "cpu_ms": null,
+      "idle_ms": null,
       "waiting_ms": null,
       "effective_width": null,
       "waiting_share": null,
@@ -998,6 +1011,8 @@ exit: Some(0)
         "unjudged": 0,
         "skipped": 0
       },
+      "in_run_queue_ms": <live>,
+      "in_run_queue_reason": "setup",
       "settings": {
         "build": {},
         "run": {
@@ -1016,6 +1031,7 @@ exit: Some(0)
         }
       },
       "cpu_ms": null,
+      "idle_ms": null,
       "waiting_ms": null,
       "effective_width": null,
       "waiting_share": null,

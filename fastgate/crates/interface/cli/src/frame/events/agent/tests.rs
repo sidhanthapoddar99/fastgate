@@ -60,7 +60,7 @@ fn a_green_run_prints_three_lines_with_the_start() {
     );
     assert_eq!(
         out.stdout,
-        "fastgate run: green · 14 targets · 1,203 cases · 1m42s · width 3.8 of 32 · waiting 35%\n\
+        "fastgate run: green · 14 targets · 1,203 cases · 1m42s · width 3.8 of 32 · idle 35%\n\
          log: /tmp/fastgate/r/run.log\n"
     );
     assert!(out.stderr.is_empty(), "the log keeps the diagnostics");
@@ -87,7 +87,7 @@ fn a_red_run_shows_each_failure_in_at_most_six_lines_under_the_cap() {
     );
     assert_eq!(
         lines[0],
-        "fastgate run: red · 2 of 14 targets failed · 1,203 cases, 40 failed · 1m42s · width 3.8 of 32 · waiting 35%"
+        "fastgate run: red · 2 of 14 targets failed · 1,203 cases, 40 failed · 1m42s · width 3.8 of 32 · idle 35%"
     );
     assert_eq!(
         lines[1],
@@ -121,7 +121,7 @@ fn an_unmeasured_run_says_its_width_is_unknown_never_zero() {
     );
     assert_eq!(
         busy_text(&json!({"effective_width": 0.0, "waiting_share": 1.0}), None),
-        "width 0.0 · waiting 100%",
+        "width 0.0 · idle 100%",
         "a measured idle target is 0, shown as measured"
     );
 }

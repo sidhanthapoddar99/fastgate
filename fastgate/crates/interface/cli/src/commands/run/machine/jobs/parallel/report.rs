@@ -349,6 +349,18 @@ fn reused_whole(rows: &[Value]) -> Option<Value> {
 /// started gave no report, because the sum would leave that part's time out.
 fn measured(target: &mut Value, merged: &Merge, wall: Duration) {
     crate::runview::output::busy_fields(target, merged.cpu(), None, wall.as_secs_f64() * 1000.0);
+    // A split target starts when its first fresh part starts.
+    if !merged.incomplete
+        && let Some((delay, part)) = merged
+            .packets
+            .iter()
+            .map(|p| &p.worker.document["targets"][0])
+            .filter_map(|t| Some((t["in_run_queue_ms"].as_u64()?, t)))
+            .min_by_key(|(ms, _)| *ms)
+    {
+        target["in_run_queue_ms"] = json!(delay);
+        target["in_run_queue_reason"] = part["in_run_queue_reason"].clone();
+    }
     target["phases"] = if merged.incomplete {
         Value::Null
     } else {
@@ -370,8 +382,8 @@ fn own_wall(batch: &Batch, target: &str, names: &[String]) -> Duration {
 /// From the first grant among these jobs to the last end, or to now for one with no end yet.
 fn wall_of(batch: &Batch, jobs: impl Iterator<Item = JobId>) -> Duration {
     let now = std::time::Instant::now();
-    jobs.filter_map(|id| batch.spans.get(&id).copied())
-        .map(|(start, end)| (start, end.unwrap_or(now)))
+    jobs.filter_map(|id| batch.spans.get(&id))
+        .map(|span| (span.start, span.end.unwrap_or(now)))
         .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
         .map_or(Duration::ZERO, |(first, last)| {
             last.saturating_duration_since(first)

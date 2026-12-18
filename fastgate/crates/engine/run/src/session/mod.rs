@@ -112,6 +112,8 @@ pub struct TargetReport {
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party compiled and build-script inputs observed during this target's build.
     pub compiled_inputs: Option<crate::contract::CompiledInputs>,
+    /// From this run's grant to dispatch, including setup. Outside the target's wall time.
+    pub in_run_queue_ms: Option<u64>,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     /// The memory its processes held on average, when a cgroup measured it.
@@ -158,6 +160,7 @@ impl TargetReport {
             binaries: Vec::new(),
             stale_guard: None,
             compiled_inputs: None,
+            in_run_queue_ms: None,
             wall: Duration::ZERO,
             peak_bytes: None,
             average: None,
@@ -602,21 +605,26 @@ fn each_target(
             progress,
             phase: &mut phase,
         };
-        targets.push(match &run.kind {
+        let delay = share
+            .granted_at_ms()
+            .and_then(|grant| fastgate_base::time::now_ms().checked_sub(grant));
+        let mut report = match &run.kind {
             fastgate_workspace::config::RunKind::Parts(names) => {
                 let names = req.part.map_or(names.as_slice(), std::slice::from_ref);
                 parts::run(req, &t, names, &mut stage, cache.as_deref_mut())
             }
             _ => run_target(req, &t, &mut stage, cache.as_deref_mut()),
-        });
-        if let Some(ended) = targets.last() {
-            progress(Event::End(name, ended.status));
-            if ended.reused.is_none()
-                && let Some(cache) = cache.as_deref_mut()
-            {
+        };
+        progress(Event::End(name, report.status));
+        if report.reused.is_none() {
+            if !report.wall.is_zero() {
+                report.in_run_queue_ms = delay;
+            }
+            if let Some(cache) = cache.as_deref_mut() {
                 cache.commands_ran();
             }
         }
+        targets.push(report);
         if !matches!(phase, Phase::Running) {
             phase.advance(Move::Finished(req.targets[index + 1..].to_vec()));
             break;

@@ -149,11 +149,16 @@ fn fields(
     fails: &[Failure],
     truncated: bool,
 ) -> Vec<(&'static str, Value)> {
+    let mut ran = false;
     let mut targets: Value = s
         .report
         .targets
         .iter()
-        .map(|target| target_json(s, target))
+        .map(|target| {
+            let row = target_json(s, target, ran);
+            ran |= target.reused.is_none() && !target.wall.is_zero();
+            row
+        })
         .collect();
     let mut cases = json!(total);
     overlap::note(&mut targets, &mut cases, &overlapping(s));
@@ -250,7 +255,7 @@ fn omitted<'a>(
         .filter(|id| !target.cases.iter().any(|row| row.result.id == **id))
 }
 
-fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
+fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
     let report = shown.report;
     let mut doc = json!({
         "name": t.name,
@@ -268,6 +273,10 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
         "log": t.log,
         "cases": counts(report, t),
     });
+    if let Some(ms) = t.in_run_queue_ms {
+        doc["in_run_queue_ms"] = json!(ms);
+        doc["in_run_queue_reason"] = json!(if ran { "serial" } else { "setup" });
+    }
     if let Some(build) = t.build_mode {
         doc["rust_build"] = json!(build);
     }
@@ -330,6 +339,8 @@ pub(crate) fn busy_fields(
 ) {
     let of_wall = |ms: u64| (wall_ms > 0.0).then(|| ms as f64 / wall_ms);
     doc["cpu_ms"] = json!(cpu_ms);
+    doc["idle_ms"] = json!(waiting_ms);
+    // Keep the original name for readers of earlier reports.
     doc["waiting_ms"] = json!(waiting_ms);
     doc["effective_width"] = json!(cpu_ms.and_then(of_wall).map(|w| round_to(w, 10.0)));
     doc["waiting_share"] = json!(

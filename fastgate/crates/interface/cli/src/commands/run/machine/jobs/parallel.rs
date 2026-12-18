@@ -66,6 +66,12 @@ impl Settled {
 
 const MAX_TRACE_STAGES: usize = 16_384;
 
+struct JobSpan {
+    start: Instant,
+    end: Option<Instant>,
+    reason: &'static str,
+}
+
 struct Batch {
     graph: Graph<RunId>,
     steps: Vec<Value>,
@@ -85,7 +91,7 @@ struct Batch {
     report_bytes: usize,
     timing_bytes: usize,
     trace_stages: usize,
-    spans: BTreeMap<JobId, (Instant, Option<Instant>)>,
+    spans: BTreeMap<JobId, JobSpan>,
     interrupted: bool,
     /// The targets the run's reuse decision drew for a verification sample, whose workers run
     /// them fresh to compare with their matching passes.
@@ -271,6 +277,13 @@ impl Driver<'_, '_> {
                 batch.folders.join(id, key, runs[id].as_str(), *threads);
             }
         }
+        // All pending leaves compete in the first plan. Later waves waited for width
+        // or for the single supervisor on a host without parallel retirement.
+        let reason = match (batch.spans.is_empty(), self.parallel) {
+            (true, _) => "setup",
+            (false, true) => "threads",
+            (false, false) => "serial",
+        };
         let result = batch.graph.submit_ready_where(
             |id| ready.contains_key(id),
             |id| {
@@ -328,7 +341,14 @@ impl Driver<'_, '_> {
                 batch.shares.insert(id.clone(), share(funded, step)?);
                 launched?;
                 batch.active.insert(id.clone(), run.clone());
-                batch.spans.insert(id.clone(), (Instant::now(), None));
+                batch.spans.insert(
+                    id.clone(),
+                    JobSpan {
+                        start: Instant::now(),
+                        end: None,
+                        reason,
+                    },
+                );
                 Ok::<_, Failure>(run)
             },
         );
@@ -395,7 +415,7 @@ impl Driver<'_, '_> {
                 }
             }
             WorkerEvent::Finished(id, run, result, unretired) => {
-                let result = batch.retain_report(result);
+                let mut result = batch.retain_report(result);
                 if batch.active.remove(&id).as_ref() != Some(&run) {
                     return Err(fault("the report did not name an active worker"));
                 }
@@ -408,8 +428,14 @@ impl Driver<'_, '_> {
                 if stopped.is_some() {
                     self.trigger(&run);
                 }
-                if let Some((_, end)) = batch.spans.get_mut(&id) {
-                    *end = Some(Instant::now());
+                if let Some(span) = batch.spans.get_mut(&id) {
+                    span.end = Some(Instant::now());
+                    if let Settled::Judged(packet) = &mut result
+                        && packet.worker.document["targets"][0]["in_run_queue_ms"].is_u64()
+                    {
+                        packet.worker.document["targets"][0]["in_run_queue_reason"] =
+                            span.reason.into();
+                    }
                 }
                 batch.results.insert(id, result);
             }

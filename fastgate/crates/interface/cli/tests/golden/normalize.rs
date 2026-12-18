@@ -19,6 +19,8 @@ const LIVE_KEYS: &[&str] = &[
     "read_at_ms",
     "wall_ms",
     "waiting_ms",
+    "idle_ms",
+    "in_run_queue_ms",
     "running_ms",
     "waited_ms",
     "memory_now",
@@ -143,9 +145,9 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             ),
             // systemd unit names, which carry a hash of the run's process and clock.
             (r"\b[A-Za-z0-9_-]+\.(slice|scope)\b", "<unit>.$1"),
-            // A run's measured width and waiting share in its verdict line.
+            // A run's measured width and idle share in its verdict line.
             (r"\bwidth [0-9]+\.[0-9]+ of", "width <share> of"),
-            (r"\bwaiting [0-9]+%", "waiting <share>%"),
+            (r"\bidle [0-9]+%", "idle <share>%"),
             // How the guard proved there is no swap, which only the host decides: a machine with no
             // swap, or the swap limit of the cgroup the run sits in.
             (

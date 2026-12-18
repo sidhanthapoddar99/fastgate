@@ -280,6 +280,7 @@ fn worker_dirs(lease: &Lease) -> Result<Option<(PathBuf, PathBuf)>, Failure> {
 }
 
 struct ShareOf {
+    granted_at_ms: Option<u64>,
     width: u32,
     gate_memory: Option<u64>,
     lease_env: Vec<(String, String)>,
@@ -304,6 +305,9 @@ impl Machine for Reserved {
             })
             .collect();
         Ok(Box::new(ShareOf {
+            // A containing command may have held its lease long before this run began.
+            granted_at_ms: (!self.lease.is_explicit_share() && !is_gate(&self.lease))
+                .then_some(self.lease.record().grant.at_ms),
             width,
             gate_memory: self.gate_memory,
             lease_env: env,
@@ -317,6 +321,10 @@ impl Machine for Reserved {
 }
 
 impl Share for ShareOf {
+    fn granted_at_ms(&self) -> Option<u64> {
+        self.granted_at_ms
+    }
+
     fn width(&self) -> u32 {
         self.width
     }

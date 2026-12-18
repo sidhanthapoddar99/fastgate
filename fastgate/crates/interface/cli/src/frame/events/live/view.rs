@@ -256,7 +256,7 @@ fn case_fact(tally: &Value) -> Option<Fact> {
     })
 }
 
-/// `Passed 14 targets in 1m42s · 1,203 cases · width 1.4 of 32 · waiting 35%`.
+/// `Passed 14 targets in 1m42s · 1,203 cases · width 1.4 of 32 · idle 35%`.
 fn verdict(doc: &Value) -> Said {
     let v = &doc["verdict"];
     let n = |key: &str| v["targets"][key].as_u64().unwrap_or(0) as usize;
