@@ -129,7 +129,7 @@ impl Run<'_> {
             let inputs = self
                 .pending
                 .get(&name)
-                .map(|pending| &pending.before.inputs);
+                .map(|pending| pending.before.inputs());
             let change = inputs
                 .zip(since)
                 .and_then(|(inputs, since)| self.change(inputs, since));
@@ -180,11 +180,11 @@ impl Run<'_> {
     /// The next run would begin with this pass, and lose it to that target again.
     pub(super) fn moves_each_run(&self, target: &str, before: &Snapshot) -> Option<Unkeyable> {
         let began = self.starting_snapshots.get(target)?;
-        if *began == before.digest() || !self.store.files_move(target) {
+        if began == before.digest() || !self.store.files_move(target) {
             return None;
         }
         let change = self.run_started;
-        let change = change.and_then(|since| self.change(&before.inputs, since));
+        let change = change.and_then(|since| self.change(before.inputs(), since));
         let what = match &change {
             Some((path, _)) => format!("`{path}`"),
             None => "a file".to_owned(),

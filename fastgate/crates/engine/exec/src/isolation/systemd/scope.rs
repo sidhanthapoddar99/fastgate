@@ -212,7 +212,9 @@ impl RunSlice {
         if Instant::now() >= deadline {
             return Err("the runner slice stop deadline elapsed".into());
         }
-        self.stop_with(deadline, |object, pin| stop_object(object, pin, deadline))
+        self.stop_with(deadline, |object, pin| {
+            retire_unit::stop_runner(object, pin, deadline)
+        })
     }
 
     fn stop_with(
@@ -220,8 +222,15 @@ impl RunSlice {
         deadline: Instant,
         stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
     ) -> Result<(), String> {
+        // A confirmed start bound this pin to this invocation. An interrupted start must
+        // still prove ownership through the manager before it can stop anything.
+        if let (Some(pin), Some(invocation)) = (&self.pin, self.claim.invocation()) {
+            return self.claim.stop_bound(pin, invocation, deadline, stop);
+        }
         self.claim
-            .recover(&self.dir, deadline, stop)
+            .recover(&self.dir, deadline, |object, pin| {
+                stop_object(object, pin, deadline)
+            })
             .map_err(|fault| fault.why)
     }
 }
@@ -303,7 +312,9 @@ impl Slice {
             |p| format!("/{}", p.to_string_lossy()),
         );
         let mut args = vec![
-            "systemd-run".into(),
+            fastgate_base::executable::program("systemd-run")
+                .into_string()
+                .unwrap_or_else(|_| "systemd-run".into()),
             "--user".into(),
             "--scope".into(),
             "--quiet".into(),

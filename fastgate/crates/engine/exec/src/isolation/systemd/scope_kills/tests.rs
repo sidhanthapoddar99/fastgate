@@ -14,6 +14,64 @@ fn collect(dir: &Path) {
     fs::remove_dir(dir).expect("collect the fixture cgroup");
 }
 
+fn target_pin(slice: &Path) -> Arc<OwnedFd> {
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Arc::new(rustix::fs::open(slice, flags, Mode::empty()).expect("verified target"))
+}
+
+#[test]
+fn a_command_scope_must_hold_the_gated_child_below_the_verified_target() {
+    let root = tempfile::tempdir().unwrap();
+    let slice = root.path().join("target.slice");
+    let scope = slice.join("w.scope");
+    fs::create_dir_all(&scope).unwrap();
+    kills(&slice, 0);
+    kills(&scope, 0);
+    let target = target_pin(&slice);
+    let hold = || ScopeKills::command(&scope, Arc::clone(&target), 4242);
+    assert!(hold().is_err(), "no membership evidence");
+    fs::write(scope.join("cgroup.procs"), "42\n42420\n").unwrap();
+    assert!(hold().is_err(), "other processes do not prove ownership");
+    fs::rename(&slice, root.path().join("old.slice")).unwrap();
+    fs::create_dir_all(&scope).unwrap();
+    kills(&slice, 0);
+    kills(&scope, 0);
+    fs::write(scope.join("cgroup.procs"), "4242\n").unwrap();
+    assert!(
+        hold().is_err(),
+        "a replacement slice cannot supply the proof"
+    );
+    let replacement = target_pin(&slice);
+    assert!(ScopeKills::command(&scope, Arc::clone(&replacement), 4242).is_ok());
+    fs::remove_file(slice.join(EVENTS)).unwrap();
+    assert!(ScopeKills::command(&scope, replacement, 4242).is_err());
+}
+
+#[test]
+fn a_collected_command_uses_the_original_slice_and_keeps_oomd_marks() {
+    let root = tempfile::tempdir_in("/dev/shm").expect("fixture with user xattrs");
+    let slice = root.path().join("target.slice");
+    let scope = slice.join("w.scope");
+    fs::create_dir_all(&scope).unwrap();
+    fs::write(scope.join("cgroup.procs"), "41\n4242\n").unwrap();
+    kills(&slice, 2);
+    kills(&scope, 0);
+    let held = ScopeKills::command(&scope, target_pin(&slice), 4242).unwrap();
+    assert_eq!(held.killed(), Ok(false));
+    setxattr(&scope, "user.oomd_kill", b"invalid", XattrFlags::empty()).unwrap();
+    assert!(
+        held.killed().is_err(),
+        "an unreadable mark is no clean result"
+    );
+    setxattr(&scope, "user.oomd_kill", b"1", XattrFlags::empty()).unwrap();
+    fs::remove_file(scope.join("cgroup.procs")).unwrap();
+    collect(&scope);
+    assert_eq!(held.counted(), Ok(false));
+    assert_eq!(held.killed(), Ok(true), "the mark survives collection");
+    kills(&slice, 3);
+    assert_eq!(held.counted(), Ok(true), "the slice still counts kills");
+}
+
 #[test]
 fn a_target_scope_is_answered_for_by_its_slice_until_both_are_gone() {
     let root = tempfile::tempdir().expect("fixture");

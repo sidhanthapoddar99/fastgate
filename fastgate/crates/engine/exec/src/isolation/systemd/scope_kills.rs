@@ -293,12 +293,44 @@ impl ScopeKills {
         through_slice: bool,
     ) -> Result<Self, String> {
         let slice = if through_slice {
-            counts_below()?;
-            let dir = scope.parent().ok_or("a scope has no slice")?;
-            Some(Count::hold(dir, Arc::new(pin(dir)?))?)
+            Some(pin(scope.parent().ok_or("a scope has no slice")?)?)
         } else {
             None
         };
+        Self::from_pins(scope, fd, slice)
+    }
+
+    /// The parent has not reaped its gated child, so no other process can have its PID.
+    /// Prove membership through the same pin that will supply the scope's kill evidence.
+    pub(super) fn command(scope: &Path, target: Arc<OwnedFd>, pid: u32) -> Result<Self, String> {
+        let name = scope
+            .file_name()
+            .ok_or("the command scope has no name")?
+            .to_owned();
+        let (slice, fd) = fastgate_base::bounded_io::with_deadline(move || {
+            // A verified target is an O_PATH pin. The marks need readable descriptors.
+            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let slice = openat(&*target, ".", flags, Mode::empty())?;
+            let fd = openat(&slice, name, flags, Mode::empty())?;
+            let procs = fastgate_base::bounded_io::text_at(&fd, Path::new("cgroup.procs"))?;
+            if !procs.lines().any(|line| line.trim().parse() == Ok(pid)) {
+                return Err(io::Error::other(format!(
+                    "producer {pid} is not in its scope"
+                )));
+            }
+            Ok((slice, fd))
+        })
+        .map_err(|e| format!("could not pin {} for memory evidence: {e}", scope.display()))?;
+        Self::from_pins(scope, Arc::new(fd), Some(slice))
+    }
+
+    fn from_pins(scope: &Path, fd: Arc<OwnedFd>, slice: Option<OwnedFd>) -> Result<Self, String> {
+        let slice = slice
+            .map(|pin| {
+                counts_below()?;
+                Count::hold(scope.parent().ok_or("a scope has no slice")?, Arc::new(pin))
+            })
+            .transpose()?;
         Ok(Self {
             scope: Count::hold(scope, fd)?,
             slice,

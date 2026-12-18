@@ -22,12 +22,7 @@ fn fixed_run() -> RunSlice {
 
 fn render(out: &mut String, title: &str, words: Result<Vec<String>, String>) {
     let _ = writeln!(out, "== {title}");
-    for word in words.expect("a prefix") {
-        for line in word.lines() {
-            let _ = writeln!(out, "| {line}");
-        }
-        out.push_str("--\n");
-    }
+    crate::snapshot::startup_words(out, &words.expect("a prefix"));
     out.push('\n');
 }
 
@@ -85,7 +80,11 @@ fn run_slice_snapshot() -> String {
     let deadline = Instant::now() + std::time::Duration::from_secs(30);
     let cmd = super::start::transient_command(&run.claim, deadline);
     let mut out = String::from("== run slice start\n");
-    let _ = writeln!(out, "program {}", cmd.get_program().to_string_lossy());
+    let _ = writeln!(
+        out,
+        "program {}",
+        crate::snapshot::manager_program(cmd.get_program())
+    );
     for arg in cmd.get_args() {
         let arg = arg.to_string_lossy();
         let word = if arg.starts_with("--timeout=") {

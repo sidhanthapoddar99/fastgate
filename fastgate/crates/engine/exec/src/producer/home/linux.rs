@@ -167,7 +167,12 @@ impl LinuxHome {
             check(WorkPhase::Preflight, deadline, &mut || Ok(()))?;
         }
         let fault = |e: &std::io::Error| {
-            Diagnostic::error(&code::CANNOT_START, not_started(&words[0], e)).boxed()
+            let program = if self.slice.is_some() {
+                "systemd-run"
+            } else {
+                &words[0]
+            };
+            Diagnostic::error(&code::CANNOT_START, not_started(program, e)).boxed()
         };
         if let Some(slice) = &self.slice {
             slice
@@ -208,7 +213,10 @@ impl LinuxHome {
             .map_err(std::io::Error::other)?;
         if let Some(hold) = hold {
             let parent = scope.parent().expect("verified producer slice");
-            let units = [hold(parent, deadline), hold(&scope, deadline)];
+            let units = [
+                hold(parent, deadline, None),
+                hold(&scope, deadline, Some((slice, pid))),
+            ];
             for unit in units {
                 lock(&self.checks).push(unit.map_err(std::io::Error::other)?);
             }

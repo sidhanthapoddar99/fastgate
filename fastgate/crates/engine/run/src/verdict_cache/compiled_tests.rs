@@ -35,7 +35,7 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
         ]),
         ..Default::default()
     };
-    let dir_stamps = extra_compiled_stamps(&compiled_dir, root, &snap.inputs, (&own, &launched))
+    let dir_stamps = extra_compiled_stamps(&compiled_dir, root, snap.inputs(), (&own, &launched))
         .expect("watched folder stamps");
     assert!(
         !dir_stamps.is_empty(),
@@ -54,7 +54,7 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
     );
 
     let why =
-        extra_compiled_stamps(&compiled_dir, root, &snap.inputs, (&own, &launched)).unwrap_err();
+        extra_compiled_stamps(&compiled_dir, root, snap.inputs(), (&own, &launched)).unwrap_err();
     assert!(
         why.contains("changed after the build read it"),
         "a folder the build did not read in this state: {why}"
@@ -66,7 +66,7 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
         ..Default::default()
     };
     let absent_stamps =
-        extra_compiled_stamps(&compiled_absent, root, &snap.inputs, (&own, &launched))
+        extra_compiled_stamps(&compiled_absent, root, snap.inputs(), (&own, &launched))
             .expect("absent stamps");
     std::fs::create_dir(root.join("future_dir")).unwrap();
     assert!(
@@ -88,7 +88,7 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
         files: BTreeMap::from([(watched_file.clone(), CompiledDigest::File(sha_w))]),
         ..Default::default()
     };
-    let file_stamps = extra_compiled_stamps(&compiled_file, root, &snap.inputs, (&own, &launched))
+    let file_stamps = extra_compiled_stamps(&compiled_file, root, snap.inputs(), (&own, &launched))
         .expect("watched file stamps");
     std::fs::remove_file(&watched_file).unwrap();
     std::fs::create_dir(&watched_file).unwrap();
@@ -109,7 +109,7 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
         ..Default::default()
     };
     let err =
-        extra_compiled_stamps(&compiled_env, root, &snap.inputs, (&own, &launched)).unwrap_err();
+        extra_compiled_stamps(&compiled_env, root, snap.inputs(), (&own, &launched)).unwrap_err();
     assert!(
         err.contains("the build reads `OLDPWD`, which the pass key leaves out"),
         "{err}"
@@ -134,7 +134,7 @@ fn only_the_compilers_own_sources_need_no_stamp() {
     committed_checkout(&root);
     let mut snap = snapshot_fixture("rustc 1.100.1", &root);
     let rustc = declared_input(&root, prefix.join("bin/rustc"), InputKind::Executable).unwrap();
-    snap.inputs.include([rustc]);
+    snap.include(rustc);
 
     let own = BTreeMap::new();
     let digest = CompiledDigest::File(Sha256::digest(b"x").into());
@@ -147,7 +147,7 @@ fn only_the_compilers_own_sources_need_no_stamp() {
         output_dirs: [root.join("target")].into(),
         ..Default::default()
     };
-    let stamps = extra_compiled_stamps(&compiled, &root, &snap.inputs, (&own, &own)).unwrap();
+    let stamps = extra_compiled_stamps(&compiled, &root, snap.inputs(), (&own, &own)).unwrap();
     let stamped: Vec<_> = stamps
         .iter()
         .map(|stamp| stamp.key().0.to_owned())
@@ -188,7 +188,7 @@ mod linked {
         committed_checkout(&root);
         let mut snap = snapshot_fixture("rustc 1.100.1", &root);
         let listed = declared_input(&root, root.join("two/v.in"), InputKind::Content).unwrap();
-        snap.inputs.include([listed]);
+        snap.include(listed);
 
         let stamps = |path: &str, home: &str| {
             let compiled = CompiledInputs {
@@ -201,7 +201,7 @@ mod linked {
             let home = base.join(home).display().to_string();
             let own = BTreeMap::new();
             let launched = BTreeMap::from([("CARGO_HOME".to_owned(), home)]);
-            extra_compiled_stamps(&compiled, &root, &snap.inputs, (&own, &launched))
+            extra_compiled_stamps(&compiled, &root, snap.inputs(), (&own, &launched))
         };
         let away = stamps("pkg/src/../../away/v.in", "home").unwrap_err();
         assert!(away.contains("leaves the checkout"), "{away}");

@@ -22,6 +22,29 @@ impl Slice {
         }
     }
 
+    /// Holds the evidence of the gated command directly below this verified target.
+    pub(crate) fn command_kills(
+        &self,
+        scope: &Path,
+        pid: u32,
+        deadline: Option<Instant>,
+    ) -> Result<scope_kills::ScopeKills, String> {
+        if scope.parent() != Some(self.dir()) || scope.extension().is_none_or(|ext| ext != "scope")
+        {
+            return Err("the command is not in a direct scope of its target".into());
+        }
+        let pin = self
+            .activation
+            .get()
+            .and_then(|state| state.as_ref().ok())
+            .and_then(|slice| slice.pin.as_ref())
+            .ok_or("the target has no verified systemd invocation")?;
+        let end = deadline.unwrap_or_else(crate::isolation::systemd::client::default_deadline);
+        fastgate_base::bounded_io::within(Some(end), || {
+            scope_kills::ScopeKills::command(scope, Arc::clone(pin), pid)
+        })
+    }
+
     /// The slice's cgroup folder, once a child has made it.
     pub fn locate(&self) -> Option<&Path> {
         let deadline = Instant::now() + PROBE_LIMIT;

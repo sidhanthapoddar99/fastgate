@@ -40,13 +40,13 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
     };
     let listing = Listing::look(std::sync::Arc::new(place), until).unwrap();
     let inputs = collect_shared_verdict(&req, &Derived::default(), &listing, until).unwrap();
-    super::Snapshot {
-        warning: None,
-        files: std::sync::Arc::clone(listing.files()),
+    super::Snapshot::new(
+        None,
+        std::sync::Arc::clone(listing.files()),
         inputs,
-        facts: vec![("rustc".into(), rustc.into())],
-        outputs: std::sync::Arc::new(listing.outputs(&req).unwrap()),
-    }
+        vec![("rustc".into(), rustc.into())],
+        listing.outputs(&req).unwrap(),
+    )
 }
 
 fn assert_shared_refused(
@@ -65,13 +65,7 @@ fn assert_shared_refused(
     }
 }
 
-#[test]
-fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
-    use super::SharedChange;
-    use super::proof::shared_build_check;
-    use crate::contract::SharedBuild;
-    use std::time::Duration;
-
+fn checkout() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fastgate_workspace::config::migrate::write_test_project(
         dir.path().join("fastgate.toml"),
@@ -80,7 +74,34 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     .unwrap();
     std::fs::write(dir.path().join("in.txt"), "hello\n").unwrap();
     super::tests::committed_checkout(dir.path());
+    dir
+}
 
+#[test]
+fn a_snapshot_reuses_its_digest_until_a_fixture_adds_an_input() {
+    use fastgate_cache::input::{InputKind, declared_input};
+
+    let dir = checkout();
+    let root = fastgate_base::path::canonical(dir.path()).unwrap();
+    let mut snap = snapshot_fixture("rustc 1.100.1", &root);
+    assert!(std::ptr::eq(snap.digest(), snap.digest()));
+    let original = snap.digest().to_owned();
+    let (inputs, toolchain) = original.split_once(':').unwrap();
+    let extra = root.join("extra.txt");
+    std::fs::write(&extra, "extra").unwrap();
+    snap.include(declared_input(&root, extra, InputKind::Content).unwrap());
+    assert_ne!(snap.inputs_digest(), inputs);
+    assert_eq!(snap.toolchain_digest(), toolchain);
+}
+
+#[test]
+fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
+    use super::SharedChange;
+    use super::proof::shared_build_check;
+    use crate::contract::SharedBuild;
+    use std::time::Duration;
+
+    let dir = checkout();
     let snap1 = snapshot_fixture("rustc 1.100.1", dir.path());
     let digest1 = snap1.digest();
     assert_eq!(
@@ -109,7 +130,7 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     assert_shared_refused(
         &same,
         &snap2,
-        Some(&digest1),
+        Some(digest1),
         Some(SharedChange::Files),
         "files changed",
         Some("compiler"),
@@ -117,7 +138,7 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     assert_shared_refused(
         &other,
         &snap2_other_rustc,
-        Some(&snap2.digest()),
+        Some(snap2.digest()),
         Some(SharedChange::Compiler),
         "compiler changed",
         Some("files"),
@@ -125,7 +146,7 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     assert_shared_refused(
         &other,
         &snap2,
-        Some(&snap2.digest()),
+        Some(snap2.digest()),
         Some(SharedChange::Compiler),
         "compiler changed",
         Some("files"),
@@ -133,7 +154,7 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     assert_shared_refused(
         &unknown,
         &snap2,
-        Some(&snap2.digest()),
+        Some(snap2.digest()),
         Some(SharedChange::Compiler),
         "compiler changed",
         Some("files"),
@@ -141,13 +162,13 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     assert_shared_refused(
         &other,
         &snap2,
-        Some(&digest1),
+        Some(digest1),
         Some(SharedChange::Both),
         "files and compiler changed",
         None,
     );
     assert_eq!(
-        shared_build_check(&same, &snap2, Some(&snap2.digest())),
+        shared_build_check(&same, &snap2, Some(snap2.digest())),
         None
     );
 }

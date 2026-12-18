@@ -2,7 +2,6 @@
 
 use super::fault::{Fault, Kind};
 use super::{CGROUP_ROOT, invocation_path, manager_command, missing};
-use crate::isolation::poll::wait_until;
 use crate::isolation::systemd::cgroup;
 use crate::isolation::systemd::client::{properties, property, valid_invocation};
 use rustix::fd::OwnedFd;
@@ -11,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
+
+mod events;
 
 /// The name and unique description recorded before submitting a transient slice.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -192,40 +193,46 @@ impl SliceClaim {
                 );
                 Err(Fault::new(Kind::Unconfirmed, why))
             }
-            Observed::Bound(pin, identity) => {
-                let pin = Arc::new(pin);
-                // Keep the last failed probe, so a slice that never proved retired says why.
-                let read_error = std::cell::RefCell::new(None);
-                let removed = || {
-                    let pin = Arc::clone(&pin);
-                    match cgroup::within(deadline, move || cgroup::unlinked(&pin)) {
-                        Ok(gone) => {
-                            read_error.replace(None);
-                            gone
-                        }
-                        Err(error) => {
-                            read_error.replace(Some(error.to_string()));
-                            false
-                        }
-                    }
-                };
-                if removed() {
-                    return Ok(());
+            Observed::Bound(pin, identity) => self
+                .stop_bound(&Arc::new(pin), &identity.invocation, deadline, stop)
+                .map_err(|why| Fault::new(Kind::Running, why)),
+        }
+    }
+
+    /// Only the original pin's unlink proves that this activation retired.
+    pub(super) fn stop_bound(
+        &self,
+        pin: &Arc<OwnedFd>,
+        invocation: &str,
+        deadline: Instant,
+        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut read_error = None;
+        let mut removed = || {
+            let pin = Arc::clone(pin);
+            match cgroup::within(deadline, move || cgroup::unlinked(&pin)) {
+                Ok(gone) => {
+                    read_error = None;
+                    gone
                 }
-                invocation_path::for_invocation(&identity.invocation)
-                    .and_then(|object| stop(&object, &pin))
-                    .map_err(|why| Fault::new(Kind::Running, why))?;
-                if wait_until(deadline, Duration::from_millis(20), removed) {
-                    Ok(())
-                } else {
-                    let mut why = format!("runner slice {} has not retired", self.name);
-                    if let Some(error) = read_error.take() {
-                        why = format!("{why}: the last unlink probe failed: {error}");
-                    }
-                    Err(Fault::new(Kind::Running, why))
+                Err(error) => {
+                    read_error = Some(error);
+                    false
                 }
             }
+        };
+        if removed() {
+            return Ok(());
         }
+        stop(&invocation_path::for_invocation(invocation)?, pin)?;
+        if events::wait_for_unlink(pin, deadline, removed) {
+            return Ok(());
+        }
+        let mut why = format!("runner slice {} has not retired", self.name);
+        if let Some(error) = read_error {
+            why = format!("{why}: the last unlink probe failed: {error}");
+        }
+        Err(why)
     }
 }
 

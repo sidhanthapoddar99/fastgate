@@ -78,8 +78,7 @@ fn list(
     let mut command = Command::new("go");
     command
         .current_dir(cwd)
-        .args(["list", "-deps", "-test", listed::FIELDS])
-        .args(packages)
+        .args(listed::args(packages, listed::FILES))
         .envs(env)
         // A check downloads nothing: a module that is not at hand leaves the section unchecked, and
         // a Go that a version manager has not installed fails.
