@@ -46,7 +46,7 @@ PATH="$FG_REAL_PATH" exec "${0##*/}" "$@"
 }
 
 #[test]
-fn a_junit_target_waits_for_the_gated_scopes_invocation() {
+fn a_junit_target_waits_for_the_launcher_invocation_and_pins_its_command_locally() {
     if guard_off() {
         return;
     }
@@ -70,6 +70,9 @@ case " $* " in
         owner=$("$FG_SYSTEMCTL" --user show --value -p Description -- "$unit") || exit "$?"
         case "$owner" in
             'fastgate '*'/0')
+                touch "$FG_COMMAND_PROBE"
+                exit 91 ;;
+            'fast-gate launch '*)
                 reply=$("$FG_SYSTEMCTL" "$@") || exit "$?"
                 invocation=$(printf '%s\n' "$reply" | sed -n 's/^InvocationID=//p')
                 case "$invocation" in
@@ -97,12 +100,17 @@ exec "$FG_SYSTEMCTL" "$@"
     let path = format!("{}:{real_path}", s.dir.path().display());
     let first = s.dir.path().join("first-scope-probe");
     let verified = s.dir.path().join("scope-verified");
+    let command = s.dir.path().join("command-probe");
     let out = s.run_env(
         &["run", "t", "--json"],
         &[
             ("PATH", &path),
             ("FG_SYSTEMCTL", systemctl.to_str().expect("systemctl path")),
             ("FG_FIRST_PROBE", first.to_str().expect("first marker")),
+            (
+                "FG_COMMAND_PROBE",
+                command.to_str().expect("command marker"),
+            ),
             (
                 "FG_SCOPE_VERIFIED",
                 verified.to_str().expect("verified marker"),
@@ -115,6 +123,7 @@ exec "$FG_SYSTEMCTL" "$@"
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert!(verified.exists());
+    assert!(!command.exists(), "the gated command uses its pinned PID");
 }
 
 #[test]
