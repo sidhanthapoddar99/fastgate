@@ -205,6 +205,7 @@ fn the_menu_counts_what_needs_a_person_and_stays_whole() {
         "{unread:?}"
     );
     s.document(story());
+    assert!(menu(&s, 120, 36).iter().any(|e| e == "Errors ✗2 3"));
     s.press("3 p lumen enter");
     assert!(
         !menu(&s, 120, 36).concat().contains('✗'),

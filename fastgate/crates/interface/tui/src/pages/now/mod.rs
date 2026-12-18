@@ -19,6 +19,8 @@ use crate::theme::Role;
 use columns::{ENDED, RUNNING, UNREAD, WAITING};
 use fastgate_status::{CommandRun, Running, Waiting};
 use ratatui::text::{Line, Span};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 /// A row as its place in the document's own lists. The page is made again with every document, so
 /// the places stay right.
@@ -53,6 +55,9 @@ enum Row<'a> {
 }
 
 struct Now {
+    /// Only a selected live row needs the Runs page to find its destination. A new document
+    /// or filter replaces this model, so its item indices stay valid while the clock ticks.
+    destinations: RefCell<BTreeMap<usize, Enter>>,
     places: Vec<Place>,
     lead: usize,
     /// Why the queue is not there, when it is not just empty.
@@ -70,6 +75,7 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     };
     places.extend(list::finished(cx));
     let mut now = Now {
+        destinations: RefCell::default(),
         lead: 0,
         places,
         gap,
@@ -196,8 +202,17 @@ impl PageModel for Now {
     }
 
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter {
-        let row = at.and_then(|at| self.at(cx, at));
-        row.map_or(Enter::Nothing, |row| onward::enter(cx, row))
+        let Some(at) = at else { return Enter::Nothing };
+        match self.at(cx, at) {
+            Some(row @ (Row::Run(_) | Row::Wait(_))) => self
+                .destinations
+                .borrow_mut()
+                .entry(at)
+                .or_insert_with(|| onward::enter(cx, row))
+                .clone(),
+            Some(row) => onward::enter(cx, row),
+            None => Enter::Nothing,
+        }
     }
 
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied {

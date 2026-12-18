@@ -2,7 +2,7 @@
 
 use super::{idle, line, with};
 use crate::app::opened::What;
-use crate::pages::{Page, now};
+use crate::pages::{Enter, Page, now};
 use crate::testing::{Stage, fresh, story};
 use fastgate_status::{Part, Status};
 
@@ -102,6 +102,29 @@ fn a_target_that_never_finished_is_said_to_have_no_run() {
     assert_eq!(stage.app().state().find, "");
     let (mut stage, _) = from("web · prepare", story());
     assert_eq!(stage.app().state().find, "web");
+}
+
+#[test]
+fn enter_follows_the_selection_and_the_history_in_the_next_document() {
+    let mut doc = with(|q| {
+        q.running.truncate(1);
+        q.waiting.clear();
+        q.running[0].target = "api".into();
+    });
+    let mut stage = Stage::new(doc.clone());
+    let first = stage.app().enter();
+    assert!(matches!(&first, Enter::Go { find, .. } if find == "api"));
+    stage.wait(1_000);
+    assert_eq!(stage.app().enter(), first);
+    stage.press("down");
+    assert!(matches!(stage.app().enter(), Enter::Run(_)));
+    stage.press("up");
+    assert_eq!(stage.app().enter(), first);
+    if let Some(Part::Read(commands)) = &mut doc.commands {
+        commands.runs.clear();
+    }
+    stage.document(doc);
+    assert_eq!(stage.app().enter(), Enter::Nothing);
 }
 
 #[test]

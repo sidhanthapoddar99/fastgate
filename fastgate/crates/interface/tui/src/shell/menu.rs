@@ -7,7 +7,6 @@ mod tests;
 use crate::app::App;
 use crate::app::mode::Mode;
 use crate::cx::{Cx, Gap};
-use crate::model::causes;
 use crate::pages::Page;
 use crate::theme::Role;
 use crate::widgets::panel::{self, Head};
@@ -307,13 +306,7 @@ pub(crate) fn count(cx: &Cx<'_>, page: Page) -> Option<(String, Role)> {
             let count = cx.queue().map(|q| q.running.iter().filter(mine).count());
             ("●", count, Role::Info)
         }
-        Page::Errors => {
-            let mine = cx.commands().map(|c| {
-                let mine = c.causes.iter().filter(|cause| cx.shows(&cause.project));
-                causes::failing(&causes::cause_rows(mine))
-            });
-            ("✗", mine, Role::Bad)
-        }
+        Page::Errors => ("✗", cx.failing(), Role::Bad),
         Page::Global => {
             let off = |c: &&Capability| c.state == Switch::Off;
             let count = cx.doc.capabilities.iter().filter(off).count();
