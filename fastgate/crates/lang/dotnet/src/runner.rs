@@ -7,7 +7,7 @@ mod report;
 mod start;
 
 use crate::project::{Project, starts_modules};
-use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_diag::Diagnostic;
 use fastgate_run::CaseId;
 use fastgate_run::contract::{
     Capabilities, Executed, Filter, Grain, Listing, ResultSink, RunCtx, Runner, ToolObservation,
@@ -142,9 +142,5 @@ fn by_modules(project: &Project, width: u32) -> (Vec<String>, Option<String>) {
 }
 
 fn stopped(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {
-    Diagnostic::error(
-        &code::CANNOT_START,
-        format!("target `{}`: {why}", ctx.target),
-    )
-    .boxed()
+    ctx.cannot_start(why).boxed()
 }

@@ -153,6 +153,15 @@ impl Afterwards {
 }
 
 impl RunCtx<'_> {
+    /// Report why this target could not start. The runner decides whether the cause
+    /// includes a command that the user can run next.
+    pub fn cannot_start(&self, why: &str) -> fastgate_diag::Diagnostic {
+        fastgate_diag::Diagnostic::error(
+            &fastgate_diag::codes::run::CANNOT_START,
+            format!("target `{}`: {why}", self.target),
+        )
+    }
+
     /// The hard cap of one case: three times its budget, never past the target's timeout, and the
     /// timeout itself with no budget, so no case runs without a limit.
     pub fn case_cap(&self) -> Option<Duration> {

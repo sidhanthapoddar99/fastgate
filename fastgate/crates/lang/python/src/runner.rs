@@ -257,12 +257,7 @@ impl PytestRunner<'_> {
 }
 
 fn missing(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {
-    Diagnostic::error(
-        &code::CANNOT_START,
-        format!("target `{}`: {why}", ctx.target),
-    )
-    .next_from_cause()
-    .boxed()
+    ctx.cannot_start(why).next_from_cause().boxed()
 }
 
 /// What the tool printed. A question that a plain child cannot answer is asked under the target's

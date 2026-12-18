@@ -1,7 +1,7 @@
 //! Which packages and which top-level cases a run asks Go for.
 
 use super::command::Options;
-use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_diag::Diagnostic;
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Filter, RunCtx};
 use fastgate_workspace::config::GoTest;
@@ -112,12 +112,6 @@ fn holds(
     if ended.exit == Some(0) {
         return Ok(held);
     }
-    Err(Diagnostic::error(
-        &code::CANNOT_START,
-        format!(
-            "target `{}`: Go could not list its packages (exit {:?})",
-            ctx.target, ended.exit
-        ),
-    )
-    .boxed())
+    let why = format!("Go could not list its packages (exit {:?})", ended.exit);
+    Err(ctx.cannot_start(&why).boxed())
 }
