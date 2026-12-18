@@ -6,7 +6,12 @@
 //! with [`case_stats`]; a store that holds no timings yet gives an empty history, never an error.
 
 /// The order is part of the stored format. Unknown statuses are written out in full.
-pub const PACKED_CASE_STATUSES: [&str; 4] = ["passed", "failed", "not_run", "unjudged"];
+pub const PACKED_CASE_STATUSES: [&str; 4] = [
+    crate::outcome::PASSED,
+    crate::outcome::FAILED,
+    crate::outcome::NOT_RUN,
+    "unjudged",
+];
 
 mod cases;
 mod count;

@@ -290,8 +290,8 @@ impl Found {
 impl Attempts {
     fn add(&mut self, status: &str, time: Option<Duration>, here: bool) {
         let failed = match status {
-            "passed" => Some(false),
-            "failed" => Some(true),
+            crate::outcome::PASSED => Some(false),
+            crate::outcome::FAILED => Some(true),
             _ => None,
         };
         self.last_failed = self.last_failed.or(failed);
@@ -367,7 +367,10 @@ fn packed_failures(
     )?;
     for (run, target, group, packed) in sets {
         let attempts = unpack(&packed).ok_or_else(|| damaged(&run, &target))?;
-        for attempt in attempts.iter().filter(|a| a.status == "failed") {
+        for attempt in attempts
+            .iter()
+            .filter(|a| a.status == crate::outcome::FAILED)
+        {
             let case_id = name_of(reader.connection(), group, attempt.number)
                 .map_err(read_error)?
                 .ok_or_else(|| damaged(&run, &target))?;
