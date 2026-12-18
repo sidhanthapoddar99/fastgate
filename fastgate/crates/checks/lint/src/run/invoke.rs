@@ -17,9 +17,15 @@ pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 /// The tool's version, which must be the one the unit pins. A unit takes the answer an earlier
 /// unit of the same command got from the same launch, so one tool is asked once per command.
-pub(super) fn version(unit: &Unit, ctx: &Ctx<'_>, launch: &Inputs) -> Result<String> {
+pub(super) fn version(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    launch: &Inputs,
+    toolchain: Option<&dyn Toolchain>,
+) -> Result<String> {
     let tool = unit.tool.name();
-    match found_version(unit, ctx, launch)? {
+    let command = command(unit, ctx, toolchain, None, &version_words(unit), &[])?;
+    match found_version(unit, ctx, launch, &command)? {
         Ok(v) if v == unit.version => Ok(v),
         Ok(_) => Err(error(
             &code::TOOL_VERSION,
@@ -41,14 +47,14 @@ fn found_version(
     unit: &Unit,
     ctx: &Ctx<'_>,
     launch: &Inputs,
+    command: &Command,
 ) -> Result<std::result::Result<String, String>> {
-    let command = prepare(unit, ctx, &version_words(unit), &[])?;
     let receipts = ctx.control.receipts;
-    let key = launch.probe_key(&command);
+    let key = launch.probe_key(command);
     if let Some(seen) = receipts.and_then(|receipts| receipts.seen_version(&key)) {
         return Ok(Ok(seen));
     }
-    let out = start(unit, ctx, &command)?;
+    let out = start(unit, ctx, command)?;
     let found = match out.code {
         Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
         Some(0) => Err("unexpected version output on stderr".to_owned()),
@@ -77,7 +83,9 @@ pub fn call(
     words: &[String],
     env: &[(String, String)],
 ) -> Result<Output> {
-    start(unit, ctx, &prepare(unit, ctx, words, env)?)
+    let toolchain = crate::language::toolchain(unit, ctx.root)?;
+    let command = command(unit, ctx, toolchain.as_deref(), None, words, env)?;
+    start(unit, ctx, &command)
 }
 
 /// As [`call`], from `toolchain`, which the caller resolved once for the unit, so each of its calls
@@ -92,17 +100,6 @@ pub fn call_in(
 ) -> Result<Output> {
     let command = command(unit, ctx, Some(toolchain), program, words, env)?;
     start(unit, ctx, &command)
-}
-
-/// The command that runs the unit's tool from its pinned toolchain, with `words` and `env`.
-fn prepare(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    words: &[String],
-    env: &[(String, String)],
-) -> Result<Command> {
-    let toolchain = crate::language::toolchain(unit, ctx.root).transpose()?;
-    command(unit, ctx, toolchain.as_deref(), None, words, env)
 }
 
 /// The command that runs the unit's tool, or `program` of `toolchain`, with `words` and `env`.
