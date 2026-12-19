@@ -1,0 +1,7 @@
+paths = ["crates/ruff_source_file/**"]
+uses = ["pkg-ruff_text_size"]
+
+[target.ruff_source_file]
+runner = "rust"
+packages = ["ruff_source_file"]
+lib = true

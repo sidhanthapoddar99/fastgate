@@ -14,6 +14,7 @@ Find your task in the table. Open its file before your first command or edit for
 | Your task | Open first |
 |---|---|
 | Set fastgate up in a project, or extend what `fastgate init` wrote | `references/05_setup.md`, then the nearest template below |
+| Give tests a PostgreSQL database: a fresh copy for each Rust case, whole Rust modules, or a server for each pytest-xdist worker | `references/02_config.md` § A fresh database for each case, then `fastgate config schema --boundary` for `case-prefixes` and `worker-urls-env`, and `fastgate config schema` for the hooks `before-rename` and `expand` |
 | Install fastgate or pin its version | `references/01_install.md` |
 | Move a project set up under 0.2 to 0.3, or a run stops with FG2047 | `references/01_install.md` § After an update from 0.2 to 0.3 |
 | Add or change a target, a rule, a boundary, or a lint or typecheck unit | `references/02_config.md` |
@@ -56,17 +57,24 @@ fastgate gate --all                        # the whole project, with lint and ty
 
 Decide these yourself and keep going: names, boundary paths and dependencies, filters for files no check reads, which projects that `init` left out to add, and which command proves the change.
 
+Leave out what fastgate 0.3.4 and newer does by itself:
+
+- Do not copy Cargo's `[env]` table into a target's `env`. The built-in Rust runner gives its tests those variables, as `cargo test` does, and a copy in `env` would win over the Cargo config and drift from it.
+- You need not write `cache-inputs = "never"` on a pytest target with `worker-urls-env`, or on a target whose `launcher` ends in `{args}`, because both always run fresh.
+
 Decide these yourself, then name each one in your reply, because each one makes fastgate prove less and the user must know what it left out:
 
 - a larger `budget`, or a target in the heavy tier;
 - a path in `[cache] exclude`;
 - `cache-inputs = "declared"`, each `data-readers` entry, each entry of the reads table and each `container-images` list;
-- `selection = "opt-in"`.
+- `selection = "opt-in"`;
+- a `launcher` that ends in `{args}`, because the project's own command then picks which test files run.
 
 Stop and ask the user before:
 
 - installing or upgrading fastgate or its skill, because a program installed for the account is the user's to choose;
 - `FASTGATE_GUARD=off` outside CI, because it removes the memory guard;
+- `--set reserve.cpu=...`, `reserve.memory` or `reserve.memory-floor` outside CI or a machine kept for one job, because it lets one command take the part of the machine that fastgate keeps free for everything else;
 - `fastgate queue cancel` on a run you did not start, because the queue holds every project's runs on the machine;
 - `fastgate report send`, because it posts a public issue that cannot be taken back. A user who asked you to report it has already said yes (`references/11_report.md`).
 

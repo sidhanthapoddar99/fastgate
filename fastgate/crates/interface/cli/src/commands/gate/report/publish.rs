@@ -1,6 +1,6 @@
 //! What a gate prints, and the log and report it leaves for `fastgate last`.
 
-use super::{RUNGS, Report, Status, TESTS, timing};
+use super::{RUNGS, Report, Row, Status, TESTS, timing};
 use crate::frame::{
     emit::{self, Printed},
     events::{self, LogPlace},
@@ -144,10 +144,7 @@ impl Report {
             130 => "was interrupted",
             _ => "could not run in full",
         };
-        let missing = match self.without_unit().join(" and ") {
-            none if none.is_empty() => none,
-            rungs => format!(", without {rungs}: the config has no unit there"),
-        };
+        let missing = self.without_unit_text();
         let untested = self.untested().filter(|_| exit == 0);
         let why = untested.map(|why| format!(": {why}, so no test ran"));
         let why = why.unwrap_or_default();
@@ -185,14 +182,50 @@ impl Report {
         })
     }
 
+    /// The verdict line's part for the rungs that checked nothing: those `[gate] without` leaves
+    /// out, and those the config has no unit for, which keep the gate from passing.
+    fn without_unit_text(&self) -> String {
+        let (left_out, missing): (Vec<_>, Vec<_>) = RUNGS
+            .into_iter()
+            .zip(&self.rungs)
+            .filter(|(_, row)| no_unit(row))
+            .partition(|(_, row)| row.details.as_ref().is_some_and(|d| d["left_out"] == true));
+        let names = |rungs: Vec<(&str, &Row)>| {
+            rungs
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+                .join(" and ")
+        };
+        let mut text = String::new();
+        if !missing.is_empty() {
+            let _ = write!(
+                text,
+                ", without {}: the config has no unit there",
+                names(missing)
+            );
+        }
+        if !left_out.is_empty() {
+            let _ = write!(
+                text,
+                ", without {}: `[gate] without` leaves it out",
+                names(left_out)
+            );
+        }
+        text
+    }
+
     /// The rungs that checked nothing because the config has no unit for them.
     fn without_unit(&self) -> Vec<&'static str> {
         let mut rungs: Vec<_> = RUNGS.into_iter().zip(&self.rungs).collect();
-        rungs.retain(|(_, row)| {
-            row.details
-                .as_ref()
-                .is_some_and(|said| said["no_unit"] == true)
-        });
+        rungs.retain(|(_, row)| no_unit(row));
         rungs.into_iter().map(|(name, _)| name).collect()
     }
+}
+
+/// Whether a rung checked nothing because the config has no unit for it.
+fn no_unit(row: &Row) -> bool {
+    row.details
+        .as_ref()
+        .is_some_and(|said| said["no_unit"] == true)
 }

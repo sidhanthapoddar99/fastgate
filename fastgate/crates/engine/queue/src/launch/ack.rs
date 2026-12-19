@@ -742,4 +742,18 @@ mod tests {
         assert_eq!(parse_started(&format!("7 12 {id} extra")), None);
         assert_eq!(parse_started("7"), None);
     }
+
+    #[test]
+    fn retired_owner_gone_parses_as_a_valid_ended_acknowledgement() {
+        let dir = tempfile::tempdir().expect("temp");
+        let ack = dir.path().join("owner-gone.ack");
+        let text = format!(
+            "{}\nready\nstarted 1 2\nretired owner gone\nend 9\n",
+            owner(&ack, 1).expect("current owner")
+        );
+        std::fs::write(&ack, text).expect("write");
+        let read = read_ack(&ack, 1).expect("valid ack").expect("present");
+        assert_eq!(read.retired.as_deref(), Some("owner gone"));
+        assert!(read.end.is_some());
+    }
 }

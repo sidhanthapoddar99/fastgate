@@ -114,8 +114,10 @@ pub const NO_CHECK_CONFIG: Code = Code {
     explain: "A lint, format or typecheck rung is planned from the units that `follows` the targets \
 the changes reach. The project's config loads no unit with `follows` for this rung, so no change could \
 select one, and an empty plan would read as a pass. Give the rung's units `follows`, naming the test \
-targets or groups whose changes they check. `fastgate gate` only warns when the config has no unit at all \
-for a rung: it reports the rung as `no-work` and names it in the verdict, because nothing was checked there.",
+targets or groups whose changes they check. When the config has no unit at all for the lint or \
+typecheck rung, `fastgate gate` reports that rung as `could-not-run`, because a gate that passes with \
+it would read as green for code no tool checked. Add a unit, or, when the project has none on purpose, \
+write `without = [\"lint\"]` or `[\"typecheck\"]` under `[gate]`.",
     next: Some("fastgate config show"),
 };
 

@@ -18,10 +18,26 @@ const AUTH_REQUIRED: &str = "Access denied as the requested operation requires i
 /// type and a value, in one call that fails rather than replace a unit of that name. The unit
 /// leaves no drop-in file behind and goes away when it stops.
 pub fn call(cmd: &mut Command, deadline: Instant, name: &str, properties: &[[&str; 3]]) {
+    call_with_lists(cmd, deadline, name, properties, &[]);
+}
+
+/// As [`call`], with extra string-array (`as`) properties such as `BindsTo` and `After`.
+pub fn call_with_lists(
+    cmd: &mut Command,
+    deadline: Instant,
+    name: &str,
+    properties: &[[&str; 3]],
+    lists: &[(&str, &[&str])],
+) {
+    let count = properties.len() + lists.len();
     manager_call(cmd, deadline, ["StartTransientUnit", "ssa(sv)a(sa(sv))"])
-        .args([name, "fail", &properties.len().to_string()])
-        .args(properties.iter().flatten())
-        .arg("0");
+        .args([name, "fail", &count.to_string()])
+        .args(properties.iter().flatten());
+    for (key, items) in lists {
+        cmd.args([*key, "as", &items.len().to_string()])
+            .args(*items);
+    }
+    cmd.arg("0");
 }
 
 fn manager_call<'a>(cmd: &'a mut Command, deadline: Instant, method: [&str; 2]) -> &'a mut Command {

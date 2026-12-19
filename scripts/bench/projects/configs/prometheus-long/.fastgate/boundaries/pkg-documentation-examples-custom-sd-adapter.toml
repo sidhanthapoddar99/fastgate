@@ -1,0 +1,9 @@
+paths = [
+    "documentation/examples/custom-sd/adapter/*",
+    "documentation/examples/custom-sd/adapter/testdata/**",
+]
+uses = ["pkg-discovery"]
+
+[target.go-documentation-examples-custom-sd-adapter]
+runner = "go"
+packages = ["./documentation/examples/custom-sd/adapter"]

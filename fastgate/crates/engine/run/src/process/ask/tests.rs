@@ -45,3 +45,11 @@ fn a_wrapper_or_a_failed_question_leaves_it_to_the_guard() {
     assert_eq!(failed, None);
     assert_eq!(launcher(dir.path(), &[]).ask_plainly(&[], CAP), None);
 }
+
+#[test]
+fn an_initial_lookup_without_probes_or_fallback_starts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let query = crate::language::ToolQuery::new("sh", ["-c", "touch asked"], dir.path());
+    assert_eq!(launcher(dir.path(), &[]).ask_with(&query, None, None), None);
+    assert!(!dir.path().join("asked").exists());
+}

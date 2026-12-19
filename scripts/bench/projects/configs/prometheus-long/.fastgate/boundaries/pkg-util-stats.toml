@@ -1,0 +1,9 @@
+paths = [
+    "util/stats/*",
+    "util/stats/testdata/**",
+]
+uses = ["pkg-model-labels", "pkg-util-testutil"]
+
+[target.go-util-stats]
+runner = "go"
+packages = ["./util/stats"]

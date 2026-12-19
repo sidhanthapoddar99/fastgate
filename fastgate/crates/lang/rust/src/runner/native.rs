@@ -54,6 +54,7 @@ impl RustRunner<'_> {
                 .as_ref()
                 .map(|own| (own, &self.settings.build.targets)),
             threads: planned.width.to_string(),
+            runtime: cargo::runtime(ctx, metadata)?,
             choice: self.choice(filter, ctx.left_out),
             allowed: &allowed,
             member,
@@ -273,12 +274,7 @@ impl RustRunner<'_> {
         let tested: Vec<_> = binaries.iter().map(super::pinned).collect();
         let binaries: Vec<_> = binaries
             .into_iter()
-            .map(|mut binary| {
-                binary
-                    .env
-                    .push(("RUST_TEST_THREADS".into(), width.to_string()));
-                Arc::new(binary)
-            })
+            .map(|binary| Arc::new(early.configured(binary)))
             .collect();
         ctx.launcher.authorize_native_cases(deadline)?;
         let inventory = {

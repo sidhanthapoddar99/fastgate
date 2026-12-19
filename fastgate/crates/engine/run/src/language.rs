@@ -128,14 +128,15 @@ pub trait Language: Sync {
         None
     }
 
-    /// Sets the variables of a target this language runs before its launcher is made, from the
-    /// target's own `run`. `queue_job` says the run is one queue job whose build children must
-    /// stay within its grant.
+    /// Apply grant limits before both lookup and launch. This must be free of side effects
+    /// because a verified pass can answer without starting the runner.
+    fn limit_env(&self, _share: &dyn Share, _queue_job: bool, _env: &mut BTreeMap<String, String>) {
+    }
+
+    /// Prepare launch-only resources such as the tool's own cache folders.
     fn prepare_env(
         &self,
         _run: &Run,
-        _share: &dyn Share,
-        _queue_job: bool,
         _env: &mut BTreeMap<String, String>,
     ) -> fastgate_diag::Result<()> {
         Ok(())

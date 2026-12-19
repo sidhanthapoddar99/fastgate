@@ -1,0 +1,11 @@
+# The CLI suite compares its generated help with the command-line docs.
+
+paths = ["**"]
+include = [
+    "docs/**",
+    "**/testdata/**/*.md",
+]
+
+[target.go]
+runner = "go"
+budget = "2m"

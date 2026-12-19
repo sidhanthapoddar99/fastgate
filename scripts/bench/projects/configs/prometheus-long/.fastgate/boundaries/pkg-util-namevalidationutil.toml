@@ -1,0 +1,14 @@
+paths = [
+    "util/namevalidationutil/*",
+    "util/namevalidationutil/testdata/**",
+]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[target.go-util-namevalidationutil]
+runner = "go"
+packages = ["./util/namevalidationutil"]

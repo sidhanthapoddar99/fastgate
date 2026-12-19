@@ -42,6 +42,7 @@ pub struct RunSlice {
     pub name: String,
     pub dir: PathBuf,
     claim: SliceClaim,
+    bind_scope: Option<String>,
     pin: Option<Arc<OwnedFd>>,
 }
 
@@ -82,7 +83,7 @@ impl RunSlice {
         record: impl FnOnce(&SliceClaim) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
         let slice = &mut self;
-        start_transient(&slice.claim, deadline)?;
+        start_transient(&slice.claim, slice.bind_scope.as_deref(), deadline)?;
         let confirmed = slice.confirm(deadline).and_then(|(pin, identity)| {
             slice.claim.bind(identity);
             slice.pin = Some(Arc::new(pin));
@@ -129,6 +130,7 @@ impl RunSlice {
             dir,
             name,
             claim,
+            bind_scope: launcher_scope(parent),
             pin: None,
         })
     }
@@ -166,6 +168,7 @@ impl RunSlice {
         Self {
             dir: manager.join(format!("{parent}.slice")).join(&name),
             claim: SliceClaim::new(&name, run_id).expect("a fixture claim"),
+            bind_scope: None,
             pin: None,
             name,
         }
@@ -233,6 +236,20 @@ impl RunSlice {
             })
             .map_err(|fault| fault.why)
     }
+}
+
+/// The sibling launcher scope directly under `parent` that holds this coordinator, when `parent`
+/// is a fastgate lease slice and this process sits in that lease's own launcher scope. Binding the
+/// transient runner slice to that scope lets systemd stop all target scopes if the launcher scope
+/// empties unexpectedly (such as after a direct SIGKILL).
+fn launcher_scope(parent: Option<&Path>) -> Option<String> {
+    launcher_scope_in(parent?, cgroup::own().ok()?.as_path())
+}
+
+fn launcher_scope_in(parent: &Path, own: &Path) -> Option<String> {
+    let lease = super::lease::Slice::from_dir(parent)?;
+    (own.parent() == Some(parent) && own.file_name() == Some(std::ffi::OsStr::new(&lease.scope)))
+        .then_some(lease.scope)
 }
 
 use crate::isolation::systemd::cgroup::ROOT as CGROUP_ROOT;

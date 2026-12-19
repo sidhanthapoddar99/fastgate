@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.3.4
+
+Nothing needs converting, but two things behave differently, under their own heading below. A run hands back the threads it cannot use, one command can take the machine's full width, fastgate runs more database suites itself, pytest-xdist included, and several wrong results are fixed.
+
+- `--set reserve.cpu=`, `--set reserve.memory=` and `--set reserve.memory-floor=` change the reserve for one command, with the values `[reserve]` takes, such as `25%` or `16GiB`. By default fastgate keeps a quarter of the threads free. On a machine kept for one job, `fastgate run --set reserve.cpu=0` lets the run take the machine's full width. Grants of other runs, the project's `[share]` and the process's own limits still apply. `gate`, `lint`, `typecheck`, `check`, `queue exec` and `db session` take the same flags. The override changes no pass key.
+- Only the home config can keep `[reserve]`. A project file that sets it stops with FG2038. `fastgate config show --set reserve.cpu=0` names the flag as the source. `run --json` has the settings in force as `reserve`, and the grant as `admission`: the run that owns it, its threads and bytes, and the reserve and floor that applied. A fully reused run needs no grant and has `admission: null`.
+- Once the queue has a full CPU sample of a running run, it lends the threads that run leaves idle to the next run. Until then it counts the whole grant. Memory stays charged in full.
+- The memory reserve counts once. Before, a run had to fit under a budget that already left the reserve out, and then leave the reserve free again on top, so runs waited for memory the machine had.
+- As its targets finish, `fastgate run` hands back the threads its remaining targets can never use, so a waiting run starts sooner. It keeps its memory. `fastgate queue` shows the smaller count.
+- While a wide target waits for threads, a shorter ready target that should end before the running ones uses the spare threads.
+- When the targets left after reuse all `needs` the same steps, the run does those steps once and then starts the targets side by side, each with a private copy of what the steps staged. Before, each target's worker ran the steps again. A target whose inputs changed while the steps ran is blocked and stores no pass. Steps that write shared outputs still run per target, and staged links or pipes make the targets take turns.
+- A request inside a run, such as `fastgate queue exec`, that asks for more threads than the run still holds stops at once with FG8006, instead of waiting for threads the run gave back.
+- Rust builds are not placed in RAM while that tmpfs has less than a fifth of its inodes free, because tmpfs can run out of inodes while it still has bytes.
+
+Two things behave differently:
+
+- `threads` on a `command` target is now the most threads it gets, not an exact reservation. Ready commands split the spare threads evenly, and a command no longer waits for its full count or stops inside a smaller enclosing grant. A command that passes its own fixed count to its tool should read `FASTGATE_LEASE_THREADS` instead.
+- The verdict line says `idle 6%` where it said `waiting 6%`, because the number is the time no process of a target used a CPU, which includes lock waits. A script that reads the word should read `idle`, or better `idle_ms` on each target in `run --json`. `waiting_ms` stays there as the same number for older readers.
+
+What a run reports:
+
+- The verdict line also names the time spent waiting for Cargo's lock, the longest wait inside the run for threads or a serial turn (`longest in-run queue`), and on Linux a sampled file lock with its waiter, its holder and the target holding it. `run --json` has them on each target as `in_run_queue_ms`, `in_run_queue_reason` (`setup`, `threads` or `serial`) and `file_lock`.
+- `fastgate queue why` also explains a run that holds its grant but waits at the resource check before it starts.
+- `fastgate doctor` no longer proposes RAM builds on a machine or cgroup with less than 32 GB of usable memory, and caps the `[ram] budget` it proposes at 6 GiB below 64 GB, 16 GiB below 128 GB and 32 GiB above. A budget you set yourself still wins.
+
+fastgate runs database suites itself:
+
+- A `pytest` target can give each pytest-xdist worker its own PostgreSQL server (Linux, with Docker). Set `database` to a `[database.<name>]` with one shard and no copy hooks, `worker-urls-env` to a free variable name, and `split = false`. fastgate sets the controller's `DATABASE_URL`, puts one URL per worker in that variable, separated by spaces in worker order, and sets the worker count from the run's grant, so `args` may not set it, as `-n` or `--numprocesses` would. The workers inherit none of the controller's libpq settings. The target runs its whole suite fresh every time, and refuses `cache-inputs = "declared"`.
+- A Rust target can run whole modules: `case-prefixes = ["api::", "storage::read::"]`, beside `lib`, `bins`, `tests` or `test`. The paths start at the harness root, may not overlap, and each must match a case. `--filter` can only narrow them. The setting counts in the pass key.
+- `[database.<name>]` takes a `before-rename` hook. It runs once on a fresh copy before its template schemas get their new names, so the project can register the planned names. It needs ordinary, unpooled copies, and a failed hook stops the handout.
+- A copy hook can set `expand = "copy"` or `expand = "schema"` to fill in `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` in its arguments, once per copy or once per schema. `{{` and `}}` give literal braces, and a misspelled word stops the load with FG2013. Hooks also get `FASTGATE_DB_WRAPPER_BIRTH`, the owner's Linux start time, beside `FASTGATE_DB_WRAPPER_PID`.
+- A Vitest, Jest or Bun `launcher` that ends in `{args}` runs the project's own test command and hands it the paths, the reporter and the flags fastgate would give the tool. The command picks its own files, so the target always runs fresh and says why. For Bun the command also schedules the files. It takes no `executable` and refuses `cache-inputs = "declared"`.
+- A database container's memory is charged to the run's queue grant, kept out of the test runner's own memory limit, and stays charged until the container is gone. When a worker is killed, its starter retires the worker's private servers. If the starter died too, `fastgate db gc --stop` from the same home removes them. A cleanup that cannot be verified stores no pass.
+- A copy whose setup fails hands back its connections at once, and each case's connection pool is sized from the shard and the granted width, so targets that share a small server leave room for each other's cases.
+- 0.3.3 and older refuse the new keys `worker-urls-env`, `case-prefixes`, `before-rename` and `expand`. Update every machine and CI job that tests a project before you add one.
+
+Wrong results fixed:
+
+- The built-in Rust runner starts test programs itself, outside Cargo, so they did not get the `[env]` table of the project's `.cargo/config.toml`, and a test that reads such a variable could fail under fastgate and pass under `cargo test`. The runner now reads `[env]` from the Cargo config files that apply, with `force` and `relative`, when it lists the cases and when it runs them. A variable the target's environment already sets wins unless `force = true`, and fastgate's own `FASTGATE_*` variables are never replaced. The names of the variables that apply count in the pass key, so such targets run once more after the update.
+- On Linux, no pass is stored when the kernel records an out-of-memory event anywhere under the run, even when it killed nothing, because a program that got past a failed allocation and exited 0 does not prove the work passes with enough memory.
+- No pass is stored when another checkout is moved into the run's folder while the run goes on. Before, the new checkout's matching config and paths were enough to store passes.
+- A target that reaches Python through a pyenv or mise shim, or through `uv` named by its full path with `UV_PROJECT_ENVIRONMENT`, now keys the environment that really runs, so an edit to a package installed there reruns it. Before, it could reuse a stale pass. Shim names with a dot, such as `py.test` and `python3.12`, are followed too, and a copy beside rustup counts as a rustup proxy only when its bytes match.
+- On macOS and Windows, a killed run no longer leaves its shared step outputs locked. The lock is now one the system drops when the process ends. Before, the next run stopped until someone removed the claim file.
+
+Known issue: a run that waits more than ten seconds for threads starts with whatever is free, even one thread, and keeps that width when threads free up later, so on a busy machine a run can crawl while the machine sits idle. 0.3.3 has it too. The next release fixes it.
+
+Inside fastgate: fewer repeated calls to Cargo (`cargo -vV` once per phase), Poetry and systemd during a run, reused snapshot digests, one shared copy of code that was copied, steadier CLI tests, and the exec and queue tests on a real Windows runner in the release workflow.
+
 ## 0.3.3
 
 **This release changes where a project's config lives, and a 0.3.2 config no longer loads.** Run `fastgate config migrate` once in each project and commit the files. The live view says what each target of a run does and what a run used, and no test runs twice by accident.

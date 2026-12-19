@@ -48,7 +48,7 @@ Values come in layers. A later one wins:
 4. `fastgate.extra.json` beside it, for options a tool writes;
 5. `fastgate.local.toml` beside it and `.fastgate/local/*.toml`, for one person's settings in one checkout. Let Git ignore them, else FG2026 warns. Two of these files that set one key are an error (FG2019);
 6. `FASTGATE_*` variables, such as `FASTGATE_BUDGET`;
-7. flags, such as `--budget 5s` and `--set <key>=<value>`. `--set` takes warning switches, the tier, budgets, thread counts and Rust build settings, and `budget`, `threads` and `timeout` of an existing target, as in `--set target.api.budget=5s`. It refuses any other key with FG2038.
+7. flags, such as `--budget 5s` and `--set <key>=<value>`. `--set` takes warning switches, the tier, budgets, thread counts and Rust build settings, and `budget`, `threads` and `timeout` of an existing target, as in `--set target.api.budget=5s`. Of the machine's settings it takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, which change the reserve for that one command and no pass key (`06_queue-and-status.md` § Limits for one project or target). It refuses any other key with FG2038.
 
 When several tables set the same option, such as `threads` or `budget`:
 
@@ -251,11 +251,11 @@ A target is `[target.<name>]` in the file of the boundary it tests. Its `runner`
 
 | `runner` | Runs | Keys you usually set |
 |---|---|---|
-| `rust` | Cargo tests, each case judged on its own | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `database`, `case-wrap` (a command before each case), `data-readers` (§ Which packages a changed data file runs) |
+| `rust` | Cargo tests, each case judged on its own | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `case-prefixes` (whole modules, § Whole modules), `run-ignored`, `database`, `case-wrap` (a command before each case), `data-readers` (§ Which packages a changed data file runs) |
 | `go` | `go test`, each top-level test, example and fuzz target judged on its own | `packages` (default `["./..."]`), `cwd`, `trimpath` |
-| `pytest` | the project's own pytest, in groups of test files side by side. In a run over a change, each group starts the files that import the changed code first; every file still runs | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process |
+| `pytest` | the project's own pytest, in groups of test files side by side. In a run over a change, each group starts the files that import the changed code first; every file still runs | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process, `database` with `worker-urls-env` for a PostgreSQL server per xdist worker (§ A PostgreSQL server for each pytest-xdist worker) |
 | `cmake` | a CMake project's CTest tests, built in a folder of fastgate's own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `share-compiles = false` (no store of shared objects), `args` (words for CTest, such as `["-LE", "slow"]`) |
-| `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate` (Bun) |
+| `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate` (Bun), `launcher` (words before the tool, or the project's own test command when it ends in `{args}`) |
 | `dotnet` | `dotnet test`, once over one solution or project | `project-file` (default: the only one in `cwd`), `profile` (the configuration), `args`, `threads`, `cwd` |
 | `command` | one command, or one per test file | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in targets in a fixed order, as one target | `parts` |
@@ -301,6 +301,7 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 
 - The first failure ends the run. The other groups end after their present case, and the verdict names what did not run. A failure that another file may have caused runs again in the project's own order first.
 - `-x` and `maxfail` in the project's own options keep their number, counted over all groups. `--no-fail-fast` and `fail-fast = false` run every case all the same.
+- A suite under pytest-xdist whose tests need PostgreSQL: § A PostgreSQL server for each pytest-xdist worker.
 
 ### CMake
 
@@ -318,6 +319,7 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 - Update snapshots with the tool itself. A missing snapshot fails, as on CI, and so does a Vitest file with an obsolete one.
 - Vitest needs version 3 or newer, and Jest 29 or newer. Run an older one as a `command`.
 - A skipped test does not fail the target. The verdict line counts it, as in `2 skipped`. A forgotten `.only` fails in Vitest and Bun. In Jest only the skipped count shows it.
+- When the package's own script must pick the test files or load its own config, end `launcher` with `{args}`, as in `launcher = ["bun", "run", "test:unit", "{args}"]`. fastgate then runs that command and hands it the paths, the reporter and the flags it would give the tool. The script must pass them on and end with the tool's exit status. For Bun it also schedules the files. Such a target takes no `executable`, always runs fresh, and says why, so leave out `cache-inputs`; `"declared"` is refused. 0.3.3 and older cannot run it.
 
 ### .NET
 
@@ -389,6 +391,7 @@ components = ["clippy", "rustfmt"]
 - Format the whole project once before the first `fastgate gate`, because that first change to `fastgate.toml` checks every file.
 - A `command` target with `rung = "lint"` loads, but `gate` and `lint` do not run it. Run such a linter from the project's own gate (`09_wiring.md`).
 - No unit edits a file. Run the tool's own fix command to fix findings.
+- `fastgate gate` cannot pass while its lint or typecheck rung has no unit (FG9014). When the project has none on purpose, say so: `[gate]` then `without = ["lint", "typecheck"]`, or only the one. A rung listed there must have no unit (FG2013).
 
 ### Clippy and rustfmt
 
@@ -425,6 +428,24 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 - The same goes for a test that calls Cargo. In the main checkout it can use fastgate's build with `debug = "project"`. With `--target` in its call, as `snapbox::cmd::compile_example` adds, it builds in a folder of its own, also under plain `cargo test`. That makes the first run slower, not the later ones.
 - A run waits up to 15 minutes for a shared build folder, and then builds in its own. Its output names the run that holds the folder. `fastgate gate` does not wait for one.
 - Each target's row in `--json` says where it built in `build_placement` (`disk`, `ram`, `lane`, `mixed`), and why in `build_placement_reason`. `lane` is a shared folder.
+- The test programs that the built-in runner starts itself get the `[env]` table of the Cargo config, as under `cargo test` (§ The variables a test sees).
+
+### Whole modules: `case-prefixes`
+
+`case-prefixes` runs only the cases of whole modules, such as a crate's database tests:
+
+```toml
+[target.store-db]
+runner = "rust"
+packages = ["store"]
+lib = true
+case-prefixes = ["db::", "storage::read::"]
+```
+
+- Name the tests to build with `lib = true`, `bins = true`, `tests = true` or `test = [...]`. Without one, the key is an error (FG2013).
+- Each path starts at the root of its test program, ends in `::`, and must not lie inside another. Each must match a case that `run-ignored` lets run, or the target stops before any case starts.
+- `--filter` and `--case` can only narrow the set. The key counts in the pass key, and it belongs on a target, not in `[rust]`.
+- 0.3.3 and older refuse `case-prefixes`.
 
 ### Which packages a changed data file runs
 
@@ -478,11 +499,45 @@ build-template = ["sh", "scripts/migrate.sh"]
 env = { TEST_DATABASE_URL = "{url}" }
 ```
 
-- Put a variable that only these cases need in the `env` of `[database.<name>]`, not of the target. Name no `lib` or `test` either. The package's plain target then shares the same build.
-- Each case may hold up to 16 connections. When the server has no more, the next case waits.
+- Put a variable that only these cases need in the `env` of `[database.<name>]`, not of the target. Name no `lib` or `test` either, unless you select modules with `case-prefixes` (§ Rust targets). The package's plain target then shares the same build.
+- Each case may hold the server's free connections divided by the run's threads, and at least 16 unless the server has fewer. When the server has no more, the next case waits.
 - The target takes no `case-wrap` and no `doc = true`. Doctests and the build see no database.
 - A template that does not build, or a copy that cannot be made, ends the run with exit 3.
-- The target reuses its pass. The image, the `inputs` and the files that `build-template` names count too.
+- The target reuses its pass. The image, the `inputs`, the files that `build-template` names and the commands of the hooks below count too.
+
+Commands around each copy, each a table with `command` and, optionally, `cases` (globs over case names):
+
+| Key of `[database.<name>]` | Runs |
+|---|---|
+| `before-rename` | once on a fresh copy, before its template schemas get their new names, so the project can register the planned names through `FASTGATE_DB_BASE_URL`. It needs ordinary, unpooled copies. A failed command stops the handout |
+| `after-copy` | after a copy is made, before the test starts |
+| `before-drop` | after the test ends, before the copy is dropped. It removes what `after-copy` made outside the database. Make it safe to run again, because it can run after the test's process is gone or after a setup that did not finish |
+
+- Each command runs from the project root with the test's variables, `FASTGATE_DB_URL`, `FASTGATE_DB_URLS`, `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`, `FASTGATE_DB_CASE`, and the owner's `FASTGATE_DB_WRAPPER_PID` and `FASTGATE_DB_WRAPPER_BIRTH` (its Linux start time).
+- Arguments are taken as written. `expand = "copy"` fills in `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` once per copy, and `expand = "schema"` runs the command once for each schema, with that schema and its URL first. Write `{{` and `}}` for a literal brace. The program's name is never filled in, and a misspelled word stops the load with FG2013. Keep URLs and passwords in the variables.
+- 0.3.3 and older refuse `before-rename` and `expand`.
+
+### A PostgreSQL server for each pytest-xdist worker
+
+A `pytest` target can give each pytest-xdist worker a PostgreSQL server of its own (Linux, with Docker):
+
+```toml
+# .fastgate/boundaries/api.toml
+[target.api-db]
+runner = "pytest"
+cwd = "services/api"
+split = false
+database = "api"
+worker-urls-env = "TEST_WORKER_DATABASE_URLS"
+```
+
+- The `[database.<name>]` needs one shard and no commands around copies.
+- fastgate sets the controller's `DATABASE_URL`, and puts one URL per worker in the named variable, separated by spaces in worker order. The tests pick theirs by the worker's index.
+- fastgate sets the worker count from the run's grant, so `args` may not set it: no `-n`, `--numprocesses`, `--maxprocesses`, `--tx` or `--px`.
+- The workers inherit none of the controller's libpq variables, such as `PGHOST`.
+- The tests must close the databases they create before the controller exits.
+- The target runs its whole suite fresh every time, so leave out `cache-inputs`; `"declared"` is refused. `--filter`, `--case` or a current `[[skip]]` entry for it stops the target with FG6024 and exit 3.
+- 0.3.3 and older refuse `worker-urls-env`.
 
 ## TypeScript, Python and Go settings
 
@@ -572,7 +627,7 @@ reads = ["api/input"]
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
 | `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days` and `old-builds-keep`. The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
-| `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes |
+| `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes. A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
 
 ## Room for stored passes
 
@@ -610,3 +665,5 @@ fastgate removes variables that belong to one terminal or login session, because
 A variable in `pass-env` counts for reuse, so another value makes the target run again.
 
 fastgate starts Cargo with `MISE_AUTO_INSTALL=0`, `MISE_NOT_FOUND_AUTO_INSTALL=0` and `RUSTUP_AUTO_INSTALL=0`, so a pinned toolchain is never installed. Cargo passes them on, so a Rust target's build scripts, rustdoc and doctests see them in either mode, whatever the shell sets. The test programs that fastgate starts itself, and every other runner's tests, do not get them.
+
+From 0.3.4, the test programs that the built-in Rust runner starts itself also get the `[env]` table of the Cargo config files that apply, as Cargo would give them, with `force` and `relative`. A variable that the target's environment already sets wins unless `force = true`, and fastgate's own `FASTGATE_*` variables are never replaced. So do not copy `[env]` into a target's `env`: the copy wins and drifts from the Cargo config. The names of the variables that apply count in the pass key.

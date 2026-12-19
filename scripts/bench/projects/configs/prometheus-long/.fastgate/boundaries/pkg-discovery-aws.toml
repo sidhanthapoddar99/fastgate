@@ -1,0 +1,9 @@
+paths = [
+    "discovery/aws/*",
+    "discovery/aws/testdata/**",
+]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[target.go-discovery-aws]
+runner = "go"
+packages = ["./discovery/aws"]

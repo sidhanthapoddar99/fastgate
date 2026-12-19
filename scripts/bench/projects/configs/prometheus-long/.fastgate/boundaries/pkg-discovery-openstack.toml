@@ -1,0 +1,9 @@
+paths = [
+    "discovery/openstack/*",
+    "discovery/openstack/testdata/**",
+]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[target.go-discovery-openstack]
+runner = "go"
+packages = ["./discovery/openstack"]

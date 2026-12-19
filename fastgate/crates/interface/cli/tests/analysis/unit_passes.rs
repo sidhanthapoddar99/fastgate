@@ -95,7 +95,7 @@ impl Project {
         };
         let units: String = UNITS.iter().map(unit).collect();
         let config = format!(
-            "{units}[boundary.lane-tests]\npaths = ['notes.md']\ninclude = ['notes.md']\n[target.tests]\nrunner = 'command'\ncommand = ['true']\nboundary = 'lane-tests'\n"
+            "[gate]\nwithout = ['lint']\n{units}[boundary.lane-tests]\npaths = ['notes.md']\ninclude = ['notes.md']\n[target.tests]\nrunner = 'command'\ncommand = ['true']\nboundary = 'lane-tests'\n"
         );
         let project = Self {
             sample,

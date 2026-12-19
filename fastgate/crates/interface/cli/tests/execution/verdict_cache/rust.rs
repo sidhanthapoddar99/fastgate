@@ -93,6 +93,69 @@ fn reused(fixture: &Sample) -> Value {
     report
 }
 
+#[cfg(unix)]
+#[test]
+fn cargo_version_is_shared_only_until_the_target_runs() {
+    let source = r#"#[test]
+fn edit_toolchain() {
+    std::fs::OpenOptions::new().append(true).open("rust-toolchain.toml")
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"\n# edited\n")).unwrap();
+}"#;
+    let sample = project_with(TARGET, source);
+    sample.write(
+        "rust-toolchain.toml",
+        include_str!("../../../../../../rust-toolchain.toml"),
+    );
+    let tools = tempfile::tempdir().unwrap();
+    let log = tools.path().join("versions");
+    let body = format!(
+        "if [ \"$1\" = -vV ]; then\n  if grep -q '^# edited' rust-toolchain.toml; then mark=after; else mark=before; fi\n  echo \"$mark\" >> '{}'\n  echo \"channel: $mark\"\nfi",
+        log.display()
+    );
+    let path = fixture::cargo_shim(tools.path(), &body);
+    let report = run_env(&sample, &[], &[("PATH", &path)]);
+    let versions = fs::read_to_string(log).unwrap();
+    assert_eq!(versions, "before\nafter\n", "{report}");
+    let why = report["targets"][0]["cache"]["why"].as_str().unwrap();
+    assert!(why.contains("changed during"), "{why}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cargo_version_is_asked_with_the_jobs_the_gate_funds() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = project(&format!("{TARGET}env.CARGO_BUILD_JOBS = '64'\n"));
+    let tools = tempfile::tempdir().unwrap();
+    let log = tools.path().join("jobs");
+    let path = fixture::cargo_shim(
+        tools.path(),
+        &format!(
+            r#"if [ "$1" = -vV ]; then echo "$CARGO_BUILD_JOBS" >> '{}'; fi"#,
+            log.display()
+        ),
+    );
+    let out = sample
+        .kept_command()
+        .args([
+            "gate",
+            "--test-target",
+            "rust",
+            "--max-threads",
+            "4",
+            "--max-memory",
+            "3500MiB",
+            "--json",
+        ])
+        .env("PATH", path)
+        .env(crate::common::LIGHT_JOBS.0, crate::common::LIGHT_JOBS.1)
+        .output()
+        .unwrap();
+    crate::common::assert_json_exit(&out, 0);
+    assert_eq!(fs::read_to_string(log).unwrap(), "1\n1\n");
+}
+
 #[test]
 fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
     let fixture = project(TARGET);
@@ -340,4 +403,55 @@ fn editing_cargo_profile_tables_invalidates_a_stored_rust_test_profile_pass() {
         );
     }
     reused(&project);
+}
+
+#[test]
+fn cargo_runtime_environment_reaches_lists_cases_and_the_pass_key() {
+    let target = "[target.rust]\nrunner = 'rust'\ntests = true\nbudget = '30s'\n\
+                  env.KEEP_ME = 'target'\nenv.REPLACE_ME = 'target'\n";
+    let project = project_with(target, "");
+    let root = project.dir.path();
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    project.write(
+        "Cargo.toml",
+        &format!("{manifest}\n[[test]]\nname = 'runtime'\nharness = false\n"),
+    );
+    project.write("tests/runtime.rs", r#"
+fn main() {
+    use std::env::var;
+    for (key, built) in [
+        ("KEEP_ME", env!("KEEP_ME")), ("REPLACE_ME", env!("REPLACE_ME")),
+        ("DATA", env!("DATA")), ("PLAIN", env!("PLAIN")),
+    ] {
+        assert_eq!(var(key).as_deref(), Ok(built), "{key}");
+    }
+    assert_eq!(var("KEEP_ME").unwrap(), "target");
+    assert_eq!(var("REPLACE_ME").unwrap(), "forced");
+    assert_eq!(std::path::PathBuf::from(var("DATA").unwrap()), std::env::current_dir().unwrap().join("fixtures"));
+    let args: Vec<_> = std::env::args().collect();
+    if args.iter().any(|a| a == "--list") {
+        if !args.iter().any(|a| a == "--ignored") { println!("runtime: test"); }
+        return;
+    }
+    let i = args.iter().position(|arg| arg == "--logfile").unwrap();
+    std::fs::write(&args[i+1], "\nrunning 1 test\ntest runtime ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n").unwrap();
+    std::fs::write(".git/runtime", var("PLAIN").unwrap()).unwrap();
+}
+"#);
+    let configure = |plain: &str| {
+        let config = format!(
+            "[env]\nKEEP_ME = 'default'\nREPLACE_ME = {{ value = 'forced', force = true }}\n\
+             DATA = {{ value = 'fixtures', relative = true }}\nPLAIN = '{plain}'\n"
+        );
+        project.write(".cargo/config.toml", &config);
+    };
+    configure("first");
+    commit(root, "Cargo test environment");
+    run(&project, &[]);
+    let saved = || fs::read_to_string(root.join(".git/runtime")).unwrap();
+    assert_eq!(saved(), "first");
+    assert_reused(&run(&project, &[]), &["rust"]);
+    configure("second");
+    run(&project, &[]);
+    assert_eq!(saved(), "second");
 }

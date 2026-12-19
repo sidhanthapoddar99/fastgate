@@ -1,0 +1,14 @@
+paths = [
+    "storage/remote/azuread/*",
+    "storage/remote/azuread/testdata/**",
+]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[target.go-storage-remote-azuread]
+runner = "go"
+packages = ["./storage/remote/azuread"]

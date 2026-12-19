@@ -1,0 +1,7 @@
+paths = ["crates/ruff_python_index/**"]
+uses = ["pkg-ruff_python_parser"]
+
+[target.ruff_python_index]
+runner = "rust"
+packages = ["ruff_python_index"]
+lib = true

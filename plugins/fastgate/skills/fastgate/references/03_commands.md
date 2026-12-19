@@ -77,13 +77,13 @@ Runs four rungs in order, under one share of the machine:
 | A rung ends as | Meaning | The gate |
 |---|---|---|
 | `passed` | everything selected passed | goes on |
-| `no-work` | the changes reached nothing in this rung, or the config has no unit for it | goes on |
+| `no-work` | the changes reached nothing in this rung, or `[gate] without` leaves it out | goes on |
 | `failed` | a check failed | stops with exit 1 |
 | `could-not-run` | a check has no result | runs the later rungs, then exits 3 |
 | `interrupted` | you stopped it | stops with exit 130 |
 | `not-run` | an earlier rung stopped the gate | |
 
-- Read the verdict line. When the config has no unit for lint or typecheck, the gate still passes, warns with FG9014, and names the rung it left out. `rungs_without_unit` in `--json` holds the same.
+- Read the verdict line. When the config has no unit for lint or typecheck, that rung is `could-not-run` and the gate exits 3 (FG9014), because a rung that checked nothing must not read as green. A project with no such unit on purpose writes `without = ["lint"]` or `["typecheck"]` under `[gate]`: the rung is then `no-work`, and the verdict line names it as left out. `rungs_without_unit` in `--json` lists both kinds.
 - When the config has units for a rung but none can be selected, the rung is `could-not-run` and the gate exits 3 (FG9014).
 - The gate reuses passes as `run` does. `--no-cache` runs every target and unit fresh.
 - `--test-target <name>` runs only that test target under the gate's lock. Repeat it for more. `--test-all` runs every default and affected test target without the other rungs.

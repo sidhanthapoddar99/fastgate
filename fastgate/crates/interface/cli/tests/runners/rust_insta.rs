@@ -68,7 +68,7 @@ fn a_value_the_project_sets_stays() {
         Some("/from/outside"),
     );
 
-    let configured = sample("insta", None);
+    let configured = sample("insta", Some("/in/the/build"));
     let config = "[env]\nINSTA_WORKSPACE_ROOT = \"/in/the/build\"\n";
     write(configured.dir.path(), ".cargo/config.toml", config);
     passes(&configured, None);

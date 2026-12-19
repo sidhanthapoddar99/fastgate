@@ -75,15 +75,8 @@ impl Language for Rust<'_> {
         })
     }
 
-    fn prepare_env(
-        &self,
-        _run: &Run,
-        share: &dyn Share,
-        queue_job: bool,
-        env: &mut BTreeMap<String, String>,
-    ) -> fastgate_diag::Result<()> {
+    fn limit_env(&self, share: &dyn Share, queue_job: bool, env: &mut BTreeMap<String, String>) {
         jobs::limit(share, queue_job, env);
-        Ok(())
     }
 
     fn is_doc(&self, id: &CaseId) -> bool {

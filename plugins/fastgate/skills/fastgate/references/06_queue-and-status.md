@@ -13,7 +13,7 @@ A suite that may take 10 s or more, or one fastgate has not measured yet, waits 
 | Command | Shows |
 |---|---|
 | `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script |
-| `fastgate queue why <run>` | what a waiting run waits for, and behind which runs |
+| `fastgate queue why <run>` | what a waiting run waits for, and behind which runs. A run that holds its grant but still waits at the resource check before it starts shows as waiting too, with its grant |
 | `fastgate status --machine` | the queue, the load on CPU, memory and disks, recent runs, and what fastgate can use on this machine |
 | `fastgate tui` | the same as a live view |
 
@@ -47,7 +47,9 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
-By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover outstanding grants, the new job and the live memory floor. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs.
+By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover outstanding grants, the new job and the live memory floor. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs. A project file cannot set `[reserve]`: it stops with FG2038.
+
+From 0.3.4, one command can change the reserve for itself with `--set reserve.cpu=<value>`, `--set reserve.memory=<value>` or `--set reserve.memory-floor=<value>`, with the values `[reserve]` takes. `run`, `gate`, `lint`, `typecheck`, `check`, `queue exec` and `db session` take them. On a machine kept for one job, such as a CI runner, `fastgate run --set reserve.cpu=0` lets the run take the machine's full width. Other runs' grants, `[share]` and the process's own limits still apply, and no pass key changes. Elsewhere, ask the user first, because the reserve is the room the user and other agents work in. `fastgate config show --set reserve.cpu=0` names the flag as the source, and `run --json` has the settings in force as `reserve` (`08_json-and-exit-codes.md`).
 
 ## Run another command in the queue
 
@@ -63,6 +65,8 @@ fastgate queue exec --threads 1-4 --memory 8GiB -- make docs
 - The command finds its thread count in `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
 - It exits 1 when the command exits with any other code than 0.
 - `--estimate <key>` uses the peaks of earlier runs with the same key, so a command that asks for much and uses little waits less.
+- `--set` takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` here. Any other key stops with FG2038.
+- Inside a run, as in a target's own command, `queue exec` takes its threads from that run's grant. A request for more threads than the run still holds stops at once with FG8006 and exit 2, instead of waiting, because a run's grant only shrinks: it hands back threads its targets can no longer use as they finish. Ask for a range, such as `--threads 1-4`.
 
 ## End a run
 

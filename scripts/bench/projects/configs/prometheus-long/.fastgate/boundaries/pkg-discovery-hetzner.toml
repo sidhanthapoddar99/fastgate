@@ -1,0 +1,9 @@
+paths = [
+    "discovery/hetzner/*",
+    "discovery/hetzner/testdata/**",
+]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[target.go-discovery-hetzner]
+runner = "go"
+packages = ["./discovery/hetzner"]

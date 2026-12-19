@@ -15,6 +15,7 @@ use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::findings::{Summary, UnitResult, report};
 use fastgate_diag::{Diagnostic, ExitClass, codes::lint as code};
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::keys::gate::GateRung;
 use fastgate_workspace::git::{Place, Repo};
 use fastgate_workspace::select::Rung;
 use serde::Serialize;
@@ -43,9 +44,13 @@ impl Kind {
     }
 
     fn rungs(self) -> &'static [Rung] {
+        self.gate_rung().units()
+    }
+
+    fn gate_rung(self) -> GateRung {
         match self {
-            Self::Lint => &[Rung::Lint, Rung::Format],
-            Self::Typecheck => &[Rung::Typecheck],
+            Self::Lint => GateRung::Lint,
+            Self::Typecheck => GateRung::Typecheck,
         }
     }
 

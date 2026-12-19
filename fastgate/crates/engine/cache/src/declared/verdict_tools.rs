@@ -36,7 +36,7 @@ pub(super) fn paths(request: &Request<'_>, until: Instant) -> Result<BTreeSet<Pa
 }
 
 #[cfg(unix)]
-fn interpreter(path: &std::path::Path) -> Result<Option<String>, Unkeyable> {
+pub fn interpreter(path: &std::path::Path) -> Result<Option<String>, Unkeyable> {
     use std::io::Read;
     let unreadable = || refusal("the command executable could not be read");
     let file = fastgate_base::fs::regular::open(path)
@@ -82,7 +82,7 @@ fn named_interpreter(line: &str) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn interpreter(_: &std::path::Path) -> Result<Option<String>, Unkeyable> {
+pub fn interpreter(_: &std::path::Path) -> Result<Option<String>, Unkeyable> {
     Ok(None)
 }
 

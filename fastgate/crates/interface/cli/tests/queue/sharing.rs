@@ -116,3 +116,92 @@ fn ordinary_peer(s: &crate::common::Sample) -> Bg {
         &[FIXED],
     )
 }
+
+/// A held peer leaves just one of the sixteen fixture CPUs. The first target
+/// cannot finish until another target starts, so no completion can cause a retry.
+#[test]
+fn a_peer_exit_grows_a_live_run_while_its_first_command_is_blocked() {
+    if crate::common::guard_off() {
+        return;
+    }
+    for (per_thread, expected) in [("256", "1"), ("0", "3")] {
+        let s = sample();
+        crate::common::write_project(s.dir.path().join("fastgate.toml"), GROW).unwrap();
+        let peer = Bg::held(
+            &s,
+            &[
+                "queue",
+                "exec",
+                "--run",
+                "peer",
+                "--threads",
+                "15",
+                "--memory",
+                "128MiB",
+                "--",
+                "/bin/bash",
+                "-c",
+                &super::held::hold_script(),
+            ],
+            &[FIXED],
+        );
+        let ready = start_signal(&s);
+        let run = s
+            .command()
+            .env(FIXED.0, FIXED.1)
+            .env("FG_TEST_THREAD_MEMORY_MIB", per_thread)
+            .args(["run", "--no-cache", "--json", "first", "second"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = wait_for_first(ready);
+        drop(peer);
+        let output = run.wait_with_output().unwrap();
+        let doc = crate::common::stdout(&output);
+        assert!(
+            started && output.status.success(),
+            "{doc} {}",
+            crate::common::stderr(&output)
+        );
+        assert_eq!(
+            std::fs::read_to_string(s.dir.path().join("width"))
+                .unwrap()
+                .trim(),
+            expected,
+            "{doc}"
+        );
+    }
+}
+
+fn start_signal(s: &crate::common::Sample) -> std::fs::File {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    for name in ["ready", "gate"] {
+        mkfifoat(CWD, s.dir.path().join(name), Mode::RUSR | Mode::WUSR).unwrap();
+    }
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(s.dir.path().join("ready"))
+        .unwrap()
+}
+
+fn wait_for_first(ready: std::fs::File) -> bool {
+    use rustix::event::{PollFd, PollFlags, poll};
+    let limit = PATIENCE.try_into().unwrap();
+    poll(&mut [PollFd::new(&ready, PollFlags::IN)], Some(&limit)).unwrap() == 1
+}
+
+const GROW: &str = r#"
+[target.first]
+runner = "command"
+threads = 1
+command = ["sh", "-ec", "echo ready > ready; read ok < gate"]
+timeout = "10s"
+
+[target.second]
+runner = "command"
+threads = 3
+command = ["sh", "-ec", 'echo "$FASTGATE_LEASE_THREADS" > width; echo ok > gate']
+timeout = "10s"
+"#;

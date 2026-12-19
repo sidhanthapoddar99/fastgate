@@ -84,3 +84,30 @@ impl Room {
             .max(asked)
     }
 }
+
+/// Extra CPU for a live run comes only from released threads. Keep its
+/// memory, locks and project charges in the room and add no new claims.
+pub fn live_width(
+    machine: &crate::model::Machine,
+    leases: &[crate::schedule::Live],
+    own: &crate::schedule::Live,
+    ceiling: u32,
+) -> u32 {
+    let current = own.charged_threads();
+    if ceiling <= current || own.remaining_threads.is_some() {
+        return current;
+    }
+    let ticket = &own.lease.ticket;
+    let kept = leases.iter().filter_map(|live| live.lease.kept.as_ref());
+    let budget = ticket.policy.budget(machine).strictest(kept);
+    let held = leases
+        .iter()
+        .filter(|live| crate::schedule::machine_charge(&live.lease.ticket, leases))
+        .map(|live| live.charged_threads())
+        .fold(0, u32::saturating_add);
+    let room = Room::new(&budget, machine, leases);
+    let mut extra = ticket.clone();
+    extra.ask = crate::model::Ask::resources(ceiling - current, 0);
+    let offer = room.fits(&extra).unwrap_or_default();
+    current.saturating_add(offer.min(budget.threads.saturating_sub(held)))
+}

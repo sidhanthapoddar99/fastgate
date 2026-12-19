@@ -1,0 +1,10 @@
+paths = ["**"]
+include = [
+    "docs/**",
+    "crates/**/resources/**/*.md",
+    "crates/**/tests/**/*.md",
+]
+
+[target.rust]
+runner = "rust"
+budget = "2m"

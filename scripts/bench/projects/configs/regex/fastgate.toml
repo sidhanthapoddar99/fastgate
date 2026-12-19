@@ -1,0 +1,12 @@
+# fastgate.toml for rust-lang/regex tested on wasm32-wasip1 under wasmtime, for the benchmark.
+# fastgate's built-in Rust runner runs native test binaries only, so each package is a command
+# target running Cargo's own WASM test command. Stable libtest writes no JUnit, so each target is
+# one case. Cargo's build lock serialises the targets' builds in the shared target folder.
+# wasm32-wasip1 has no threads, and regex-automata's four pool thread_owner tests spawn threads, which aborts the whole
+# test binary; the own command skips the same test.
+
+[general]
+id = "regex"
+
+[test]
+budget = "30m"

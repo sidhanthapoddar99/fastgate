@@ -1,0 +1,7 @@
+paths = ["crates/ruff_python_semantic/**"]
+uses = ["pkg-ruff_index", "pkg-ruff_python_parser", "pkg-ruff_python_stdlib"]
+
+[target.ruff_python_semantic]
+runner = "rust"
+packages = ["ruff_python_semantic"]
+lib = true

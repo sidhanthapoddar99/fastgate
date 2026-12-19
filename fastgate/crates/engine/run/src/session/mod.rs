@@ -718,7 +718,6 @@ fn launch(
                 && t.part.is_none()
                 && t.run.needs.is_empty()
                 && t.run.wrap.is_empty()
-                && t.run.kind.suite().is_some()
         })
         .and_then(|cache| cache.probes(t.name));
     let leaf = target::run(
