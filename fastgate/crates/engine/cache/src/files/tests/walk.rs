@@ -152,3 +152,32 @@ fn a_large_ignored_folder_is_read_once() {
     fixture.swap("data/7", "y");
     assert_ne!(ignored(&fixture, &all()).files(), was);
 }
+
+#[test]
+fn cargo_platform_and_profile_each_get_one_listing_even_with_a_named_read() {
+    let fixture = ignoring("/build/\n");
+    fixture.write("build/.rustc_info.json", "{}");
+    let platform = "build/x86_64-unknown-linux-musl";
+    let profile = format!("{platform}/debug");
+    let data = format!("{profile}/settings");
+    for folder in [platform, &profile] {
+        fixture.write(&format!("{folder}/app.wasm"), "program");
+    }
+    fixture.write(&data, "first");
+    for reads in [vec![], globs(&[&data])] {
+        let wanted = Wanted { reads, ..all() };
+        IGNORED_LISTS.take();
+        ignored(&fixture, &wanted);
+        let listed = IGNORED_LISTS.take();
+        for folder in [platform, &profile] {
+            assert_eq!(
+                listed.iter().filter(|name| *name == folder).count(),
+                1,
+                "{listed:?}"
+            );
+            let program = format!("{folder}/app.wasm");
+            assert!(sees(&fixture, &wanted, &program), "{program}");
+        }
+        assert_eq!(sees(&fixture, &wanted, &data), !wanted.reads.is_empty());
+    }
+}

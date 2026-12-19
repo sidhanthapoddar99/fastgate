@@ -1,8 +1,12 @@
-//! The walk over the folders that Git ignores. It stops at a bound, so a folder of a million files
-//! costs a moment: its target then runs fresh, and the reason names the folder.
+//! Select ignored inputs within a shared entry budget and deadline.
+//! A target runs fresh if the walk cannot finish within both limits.
 
 mod kind;
 mod links;
+mod list;
+#[cfg(test)]
+mod tests;
+pub(super) use kind::runs;
 pub(super) use links::Chain;
 
 use super::cover::Cover;
@@ -11,18 +15,14 @@ use super::packages::Packages;
 use super::{Wanted, excluded, name, node, noise, python};
 use crate::files::Stop;
 use crate::files::seen::Look;
-use crate::files::stamp::{refused, unreadable};
+use crate::files::stamp::refused;
 use crate::outputs::{Outputs, Proof};
 use fastgate_workspace::git::Repo;
-use kind::{Child, Kind, known, runs};
+use kind::{Child, Kind, known};
+use list::{CargoFolder, check_buffer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
-
-/// Above this many entries in all the ignored folders of a checkout, looking at them costs more
-/// than a target saves.
-const MOST_ENTRIES: usize = 50_000;
 
 /// Which files of a folder count.
 #[derive(Clone, Copy, PartialEq)]
@@ -41,8 +41,6 @@ pub(super) struct Folder {
     pub(super) path: String,
     pub(super) files: Vec<String>,
     pub(super) bytes: u64,
-    /// How many entries the walk met in it, also those that do not count.
-    entries: usize,
 }
 
 pub(super) struct Walk<'a> {
@@ -64,14 +62,20 @@ pub(super) struct Walk<'a> {
     pub(super) counted: Vec<String>,
     /// The links to folders that lie where the key looks, whatever the walk makes of them. What
     /// lies behind one counts where it lies, which a key over some folders may not hold.
-    pub(super) folder_links: Vec<String>,
+    pub(super) folder_links: BTreeSet<String>,
     /// Omitted file links whose destinations must count with the link text.
     pub(super) file_links: BTreeMap<String, Chain>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
+    /// Pending Cargo listings. A platform can also hold profile folders.
+    programs: BTreeMap<String, CargoFolder>,
+    /// Generated package folders count in full, even inside a narrower read.
+    generated: BTreeSet<String>,
     /// The folders the walk listed and what they held.
     pub(super) cover: Cover,
-    /// How many entries the walk met in all.
+    /// The former listing budget, solely for Windows program eligibility.
+    inspected: usize,
+    /// How many entries the walk kept in all.
     entries: usize,
 }
 
@@ -93,10 +97,13 @@ impl<'a> Walk<'a> {
             unwatched: Vec::new(),
             uncovered: Vec::new(),
             counted: Vec::new(),
-            folder_links: Vec::new(),
+            folder_links: BTreeSet::new(),
             file_links: BTreeMap::new(),
             resolved: BTreeMap::new(),
+            programs: BTreeMap::new(),
+            generated: BTreeSet::new(),
             cover: Cover::default(),
+            inspected: 0,
             entries: 0,
         }
     }
@@ -121,7 +128,7 @@ impl<'a> Walk<'a> {
             Some(take) => {
                 // Git lists a link as a file, so a folder entry that is a link leads to a folder.
                 if is_link(&self.look.root.join(path)) {
-                    self.folder_links.push(path.to_owned());
+                    self.folder_links.insert(path.to_owned());
                 }
                 self.folder(path.to_owned(), take)
             }
@@ -129,17 +136,50 @@ impl<'a> Walk<'a> {
                 self.unwatched.push(at.to_owned());
                 self.omit(path)
             }
+        }?;
+        // Nested aliases are charged by their parent's listing. A root
+        // returned directly by Git has no parent listing in this walk.
+        if self.folder_links.contains(path) {
+            self.count(path)?;
         }
+        Ok(())
+    }
+
+    /// Git lists ignored files individually beside tracked source. A file
+    /// kept from that listing costs the same as one found by our own walk.
+    pub(super) fn loose(&mut self, path: &str) -> Result<bool, Stop> {
+        let folder = path.rsplit_once('/').map_or(".", |(parent, _)| parent);
+        self.check_time(folder)?;
+        if self.globs.file(path) {
+            let named = self.globs.named(path);
+            if named || !noise(path, is_link(&self.look.root.join(path))) {
+                if named || self.wanted.seen.takes(path) {
+                    self.count(folder)?;
+                    return Ok(true);
+                }
+                self.unwatched.push(path.into());
+            }
+        }
+        // An omitted link can still supply a key entry.
+        let before = self.kept();
+        self.omit(path)?;
+        if self.kept() != before {
+            self.count(folder)?;
+        }
+        Ok(false)
     }
 
     /// Takes a folder that holds no file and that Git does not ignore.
-    pub(super) fn empty_folder(&mut self, path: &str) {
+    pub(super) fn empty_folder(&mut self, path: &str) -> Result<(), Stop> {
+        self.check_time(path)?;
         let take = self.take(path, Take::Named);
         let takes = take.is_some_and(|take| take != Take::Named);
         let out = excluded(&self.look.exclude, Path::new(path)) || self.output(path);
         if takes && !out && self.globs.folder(path) {
+            self.count(path)?;
             self.counted.push(path.to_owned());
         }
+        Ok(())
     }
 
     /// Takes every file below `path`, such as code that a tool generated into a package folder.
@@ -153,8 +193,22 @@ impl<'a> Walk<'a> {
             ..Folder::default()
         });
         let mut next = vec![(top, take)];
-        while let Some((path, take)) = next.pop() {
+        loop {
+            let (path, take) = if let Some((path, take)) = next.pop() {
+                let whole = self.generated.remove(&path);
+                (path, if whole { Take::Whole } else { take })
+            } else if let Some(path) = self.generated.pop_first() {
+                (path, Take::Whole)
+            } else {
+                break;
+            };
+            self.check_time(&path)?;
             self.visit(&path, take, &mut next)?;
+        }
+        // An explicit read can already have supplied a listing. Only the
+        // remaining profiles need a separate look for programs.
+        while let Some((path, kind)) = self.programs.pop_first() {
+            self.list(&path, Some(kind), None)?;
         }
         Ok(())
     }
@@ -199,7 +253,9 @@ impl<'a> Walk<'a> {
         let (children, kind) = match by_name {
             Some(kind) if !spelled => (Vec::new(), kind),
             _ => {
-                let children = self.list(path)?;
+                let programs = self.programs.remove(path);
+                let mut children = Vec::new();
+                self.list(path, programs, Some(&mut children))?;
                 let kind = by_name.map_or_else(|| self.kind(path, &children), Ok)?;
                 (children, kind)
             }
@@ -209,7 +265,7 @@ impl<'a> Walk<'a> {
         }
         if kind != Kind::Files {
             if take != Take::Named {
-                self.known(kind, (path, take), &children, next)?;
+                self.known(kind, path, take, &children)?;
             }
             if !spelled {
                 return Ok(());
@@ -223,6 +279,10 @@ impl<'a> Walk<'a> {
         };
         let holds_a_file = children.iter().any(|child| !child.folder);
         if take != Take::Named && (holds_a_file || children.is_empty()) {
+            // A retained alias and its directory represent one entry.
+            if !self.folder_links.contains(path) {
+                self.count(path)?;
+            }
             self.counted.push(path.to_owned());
         }
         self.children(path, take, children, next)
@@ -278,30 +338,57 @@ impl<'a> Walk<'a> {
         next: &mut Vec<(String, Take)>,
     ) -> Result<(), Stop> {
         for child in children {
+            self.check_time(path)?;
             let at = format!("{path}/{}", child.name);
-            // A link counts by its text where a tool's root or a cache's name leaves it out, because
-            // it may lead elsewhere while neither folder changes. Nobody reads an excluded one.
-            let proof = self.proof(&at);
-            let named = !matches!(proof, None | Some(Proof::Excluded | Proof::Made));
-            if child.folder_link && (named || self.take(&at, take).is_some()) {
-                self.folder_links.push(at.clone());
+            // A link can supply both an alias and a file stamp. A program
+            // was already charged when the profile was listed.
+            let before = self.kept();
+            let program = child.program;
+            self.child(at, take, child, next)?;
+            if !program && self.kept() != before {
+                self.count(path)?;
             }
-            if proof.is_some() {
-                continue;
-            }
-            let Some(take) = self.take(&at, take) else {
-                self.omit(&at)?;
-                continue;
-            };
-            if child.folder {
-                next.push((at, take));
-            } else if take == Take::Whole
-                || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
-            {
+        }
+        Ok(())
+    }
+
+    fn kept(&self) -> usize {
+        let files = self.folders.last().map_or(0, |folder| folder.files.len());
+        files + self.folder_links.len() + self.file_links.len()
+    }
+
+    fn child(
+        &mut self,
+        at: String,
+        take: Take,
+        child: Child,
+        next: &mut Vec<(String, Take)>,
+    ) -> Result<(), Stop> {
+        // A link counts by its text where a tool's root or a cache's name leaves it out, because
+        // it may lead elsewhere while neither folder changes. Nobody reads an excluded one.
+        let proof = self.proof(&at);
+        let named = !matches!(proof, None | Some(Proof::Excluded | Proof::Made));
+        if child.folder_link && (named || self.take(&at, take).is_some()) {
+            self.folder_links.insert(at.clone());
+        }
+        if proof.is_some() {
+            return Ok(());
+        }
+        let Some(take) = self.take(&at, take) else {
+            self.omit(&at)?;
+            return Ok(());
+        };
+        if child.folder {
+            check_buffer(&at, next.len() + 1)?;
+            next.push((at, take));
+        } else if take == Take::Whole
+            || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
+        {
+            if !child.program {
                 self.add(at, child.size);
-            } else {
-                self.omit(&at)?;
             }
+        } else {
+            self.omit(&at)?;
         }
         Ok(())
     }
@@ -310,9 +397,9 @@ impl<'a> Walk<'a> {
     fn known(
         &mut self,
         kind: Kind,
-        (path, take): (&str, Take),
+        path: &str,
+        take: Take,
         children: &[Child],
-        next: &mut Vec<(String, Take)>,
     ) -> Result<(), Stop> {
         let whole = take == Take::Whole;
         match kind {
@@ -323,7 +410,8 @@ impl<'a> Walk<'a> {
             Kind::Node if whole || self.wanted.node => {
                 let none = BTreeSet::new();
                 let generated = node::installed(self.look, path, &none, &mut self.packages, whole)?;
-                next.extend(generated.into_iter().map(|path| (path, Take::Whole)));
+                check_buffer(path, self.generated.len() + generated.len())?;
+                self.generated.extend(generated);
                 self.installed.push(path.to_owned());
             }
             Kind::Python if whole || self.wanted.python => {
@@ -342,84 +430,10 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// The programs that Cargo left for people to start: `target/debug/app`, and the same for each
-    /// platform. The rest of its folder only speeds up the next build.
-    fn programs(&mut self, path: &str, children: &[Child]) -> Result<(), Stop> {
-        let mut folders = Vec::new();
-        // Cargo names no profile or platform folder with a leading dot, so such a folder holds none
-        // of its programs.
-        let cargos = |child: &&Child| child.folder && !child.name.starts_with('.');
-        for child in children.iter().filter(cargos) {
-            let profile = format!("{path}/{}", child.name);
-            // A platform's name has two dashes at least.
-            if child.name.matches('-').count() >= 2 {
-                let profiles = self.list(&profile)?.into_iter();
-                let profiles = profiles.filter(|child| child.folder);
-                folders.extend(profiles.map(|child| format!("{profile}/{}", child.name)));
-            }
-            folders.push(profile);
-        }
-        for folder in folders {
-            for child in self.list(&folder)? {
-                if child.program && !child.folder {
-                    self.add(format!("{folder}/{}", child.name), child.size);
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn add(&mut self, path: String, size: u64) {
         let folder = self.folders.last_mut().expect("a folder is walked");
         folder.files.push(path);
         folder.bytes += size;
-    }
-
-    /// The entries of a folder. A link to a folder outside the checkout is a folder here, because
-    /// nothing else looks at what it leads to.
-    fn list(&mut self, path: &str) -> Result<Vec<Child>, Stop> {
-        let failed = |why| unreadable(path, &why);
-        let mut children = Vec::new();
-        for entry in fs::read_dir(self.look.root.join(path)).map_err(failed)? {
-            let entry = entry.map_err(failed)?;
-            self.count()?;
-            let name = entry.file_name().into_string();
-            let name = name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
-            let kind = entry.file_type().map_err(failed)?;
-            if !kind.is_dir() && !kind.is_file() && !kind.is_symlink() {
-                continue;
-            }
-            let meta = entry.metadata().ok();
-            let to_folder = || fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir());
-            let folder_link = kind.is_symlink() && to_folder();
-            let away = folder_link && self.leads_away(&format!("{path}/{name}"), &name);
-            children.push(Child {
-                folder: kind.is_dir() || away,
-                link: kind.is_symlink(),
-                folder_link,
-                size: meta.as_ref().map_or(0, fs::Metadata::len),
-                program: meta.is_some_and(|meta| runs(&name, &meta)),
-                name,
-            });
-        }
-        self.cover.listed(path);
-        Ok(children)
-    }
-
-    /// Counts one entry against the bound of the whole walk.
-    fn count(&mut self) -> Result<(), Stop> {
-        let folder = self.folders.last_mut().expect("a folder is walked");
-        folder.entries += 1;
-        self.entries += 1;
-        let what = match Instant::now() >= self.look.until {
-            true => "could not be looked through in time",
-            false if self.entries > MOST_ENTRIES => {
-                "holds most of more than 50,000 ignored entries"
-            }
-            false => return Ok(()),
-        };
-        let largest = self.folders.iter().max_by_key(|folder| folder.entries);
-        Err(too_much(&largest.expect("the folder above").path, what))
     }
 }
 
@@ -428,10 +442,15 @@ const VENDOR: &[&str] = &["modules.txt", "composer/installed.json"];
 
 /// Why an ignored folder means a fresh run, with the line that leaves it out.
 pub(super) fn too_much(folder: &str, what: &str) -> Stop {
+    if folder == "." {
+        return refused(folder, what);
+    }
     let line = name(folder);
     refused(
         folder,
-        &format!("{what}. If no test reads it, add `{line}` to `[cache] exclude`"),
+        &format!(
+            "{what}. If no test reads any folder named `{line}`, add `{line}` to `[cache] exclude`"
+        ),
     )
 }
 

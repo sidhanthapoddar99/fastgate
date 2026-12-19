@@ -95,6 +95,8 @@ impl Seen {
 
 /// How one pass over the files looks.
 pub(super) struct Look {
+    #[cfg(test)]
+    pub(super) hashed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(super) root: PathBuf,
     /// Names that the config takes out of the key.
     pub(super) exclude: BTreeSet<String>,
@@ -248,7 +250,11 @@ impl Look {
             }
         }
         #[cfg(test)]
-        super::tests::after_read();
+        {
+            self.hashed
+                .fetch_add(stamp.size, std::sync::atomic::Ordering::Relaxed);
+            super::tests::after_read();
+        }
         Ok((Stamp::of(&file).map_err(failed)? == *stamp).then(|| hash.finalize().into()))
     }
 }

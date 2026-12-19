@@ -241,6 +241,17 @@ impl Files {
         until: Instant,
         scope: Option<Scope>,
     ) -> Result<Ignored, Unkeyable> {
+        self.ignored_with_change_time(entries, wanted, until, scope, cfg!(unix))
+    }
+
+    pub(in crate::files) fn ignored_with_change_time(
+        &self,
+        entries: &Entries,
+        wanted: &Wanted,
+        until: Instant,
+        scope: Option<Scope>,
+        change_time: bool,
+    ) -> Result<Ignored, Unkeyable> {
         let look = Arc::new(look(&self.root, &self.exclude, until));
         let globs = Globs::of(wanted, scope)?;
         let made = &wanted.made;
@@ -257,6 +268,7 @@ impl Files {
             wanted,
             (&globs, &outputs),
             (&look, &self.repo, &index),
+            change_time,
         )?)
     }
 
@@ -356,6 +368,7 @@ fn collect(
     wanted: &Wanted,
     (globs, outputs): (&Globs, &Outputs),
     (look, repo, index): (&Arc<Look>, &Repo, &Path),
+    change_time: bool,
 ) -> Result<Ignored, Stop> {
     let mut walk = Walk::new(look, (wanted, globs, outputs), repo);
     let mut loose = Vec::new();
@@ -367,33 +380,21 @@ fn collect(
             walk.ignored_folder(path)?;
             continue;
         }
-        if !globs.file(path) {
-            walk.omit(path)?;
-            continue;
-        }
-        let takes = globs.named(path) || wanted.seen.takes(path);
-        let link = std::fs::symlink_metadata(look.root.join(path)).is_ok_and(|it| it.is_symlink());
-        if noise(path, link) && !globs.named(path) {
-            walk.omit(path)?;
-            continue;
-        }
-        if takes {
+        if walk.loose(path)? {
             loose.push(path.clone());
-        } else {
-            walk.unwatched.push(path.into());
-            walk.omit(path)?;
         }
     }
     for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
         // Git names a folder here too that holds only ignored ones, which were walked above.
         let mut ignored = entries.ignored.iter();
         if !walk.output(path) && !ignored.any(|entry| Path::new(&entry.path).starts_with(path)) {
-            walk.empty_folder(path);
+            walk.empty_folder(path)?;
         }
     }
     if wanted.node && !look.exclude.contains("node_modules") {
         node::above(look, &mut walk)?;
     }
+    let guard_programs = !change_time && walk.over_listing_limit();
     let links = walk.linked_folders();
     let Walk {
         folders,
@@ -402,7 +403,7 @@ fn collect(
         mut unwatched,
         mut uncovered,
         counted,
-        folder_links: mut aliases,
+        folder_links,
         file_links,
         cover,
         ..
@@ -412,14 +413,17 @@ fn collect(
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
     // a link that leads elsewhere changes the key though neither folder changed.
-    aliases.extend(file_links.keys().cloned());
+    let aliases = folder_links
+        .into_iter()
+        .chain(file_links.keys().cloned())
+        .collect();
     let output = Output {
         folders,
         loose,
         links: aliases,
         cover,
     };
-    let mut read = output.read(look, index, wanted.opens.as_ref())?;
+    let mut read = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
     for (name, chain) in file_links {
         chain.bind(&name, &mut read)?;
     }
@@ -483,16 +487,4 @@ fn noise(path: &str, link: bool) -> bool {
         || name.starts_with(".coverage")
         || NOISE.iter().any(|ending| name.ends_with(ending));
     !link && left
-}
-
-#[cfg(test)]
-mod display_tests {
-    use super::*;
-
-    #[test]
-    fn protected_ignored_walk_limit_omits_the_name_and_exclusion_hint() {
-        let error = Unkeyable::from(walk::too_much("cache/.env.hidden", "is too large"));
-        assert!(error.0.contains("protected"));
-        assert!(!error.0.contains("hidden") && !error.0.contains("exclude"));
-    }
 }

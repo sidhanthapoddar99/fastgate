@@ -109,3 +109,87 @@ fn a_look_that_leaves_rows_unvisited_drops_only_the_gone_one() {
     assert_eq!(rows.get("out/b/one.txt"), Some(&digest("b")), "{rows:?}");
     assert!(!rows.contains_key("out/b/two.txt"), "{rows:?}");
 }
+
+/// A build can leave a large profile with small launchers, one of them a link.
+/// Changing the linked file does not change the link's own size or time.
+#[cfg(unix)]
+#[test]
+fn large_profile_programs_hash_only_changed_bytes_and_link_targets() {
+    use super::ignored::all;
+    use std::sync::atomic::Ordering;
+    let fixture = ignoring("/build/\n");
+    fixture.write("build/.rustc_info.json", "{}");
+    let target = "build/debug/deps/tool";
+    let program = "build/debug/worker.wasm";
+    fixture.write(target, "old");
+    fixture.write(program, "one");
+    link(
+        fixture.root.join(target),
+        fixture.root.join("build/debug/engine.wasm"),
+    );
+    let profile = fixture.root.join("build/debug");
+    let large = fastgate_base::ignored::READ_BYTES + 1;
+    File::create(profile.join("big.wasm"))
+        .unwrap()
+        .set_len(large)
+        .unwrap();
+    for n in 0..50_001 {
+        File::create(profile.join(format!("{n}.log"))).unwrap();
+    }
+    later();
+    let files = fixture.look();
+    let sample = || {
+        HASHED.with(|bytes| bytes.store(0, Ordering::Relaxed));
+        let state = of(&files, &all()).unwrap().files();
+        (state, HASHED.with(|bytes| bytes.load(Ordering::Relaxed)))
+    };
+    let (key, cold) = sample();
+    let (same, warm) = sample();
+    assert_eq!(key, same);
+    fixture.swap(target, "new");
+    let (linked, destination) = sample();
+    assert_ne!(key, linked, "the linked program changed");
+    fixture.swap(program, "two");
+    let (direct, executable) = sample();
+    assert_ne!(linked, direct, "the regular program changed");
+    assert_eq!((cold, warm, destination, executable), (large + 6, 0, 3, 3));
+}
+
+/// Windows creation time cannot prove a program unchanged across an
+/// in-place restore. Exercise that policy with the real walk on every host.
+#[test]
+fn without_change_time_a_newly_admitted_program_or_link_stays_fresh() {
+    use super::ignored::all;
+    let fixture = ignoring("/build/\n");
+    fixture.write("build/.rustc_info.json", "{}");
+    fixture.write("build/debug/deps/tool", "engine");
+    let profile = fixture.root.join("build/debug");
+    let engine = profile.join("engine.wasm");
+    let check = || {
+        let files = fixture.look();
+        let entries = files.ignored_entries(until()).unwrap();
+        files.ignored_with_change_time(&entries, &all(), until(), None, false)
+    };
+    fs::write(&engine, "program").unwrap();
+    check().expect("an ordinary profile keeps its previous eligibility");
+    for n in 0..50_001 {
+        File::create(profile.join(format!("{n}.log"))).unwrap();
+    }
+    let refused = || {
+        let reason = check().err().expect("no reliable program revision").0;
+        assert!(
+            reason.contains("Windows") && reason.contains("change time"),
+            "{reason}"
+        );
+    };
+    File::create(&engine)
+        .unwrap()
+        .set_len(fastgate_base::ignored::READ_BYTES + 1)
+        .unwrap();
+    refused();
+    fs::remove_file(&engine).unwrap();
+    link(profile.join("deps/tool"), engine.clone());
+    refused();
+    fs::remove_file(engine).unwrap();
+    check().expect("discarded noise alone is not a program");
+}
