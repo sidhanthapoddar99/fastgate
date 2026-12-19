@@ -1,7 +1,7 @@
-//! Arming: one listing and one watch per folder, no `stat` per file.
+//! Arming: one listing per folder, no `stat` per file.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque, hash_map::Entry},
     ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
@@ -14,7 +14,7 @@ use rustix::{
 };
 
 use super::{
-    Gap, Marker, Watched,
+    Folders, Gap, Marker, Observed, Watched,
     table::{Folder, Seen, Table},
 };
 
@@ -52,22 +52,103 @@ pub(super) fn walk(
             });
             return;
         }
-        let Some((files, folders)) = list(&path, gaps) else {
+        let Some((folder, folders)) = visit(path, watched, gaps) else {
             continue;
         };
-        if marked(&path, &files, watched.cache) {
+        queue.extend(folders.into_iter().filter(|sub| queued.insert(sub.clone())));
+        register(&inotify, folder, table, gaps);
+    }
+}
+
+/// Reading the children of a watched parent queues directory events. Finish the whole walk
+/// first. Only folders with names the event table can match need a watch. Keep counting past
+/// the bound without retaining any more listings.
+pub(super) fn wide(
+    inotify: impl AsFd,
+    watched: &Watched<'_>,
+    bound: usize,
+    table: &mut Table,
+    observed: &mut Observed,
+) {
+    let [root] = watched.roots else {
+        observed.gaps.push(Gap::Unavailable(
+            "a read audit needs one checkout root".into(),
+        ));
+        return;
+    };
+    let mut queue = VecDeque::from([root.clone()]);
+    let mut pending = Vec::new();
+    let mut more = 0;
+    while let Some(path) = queue.pop_front() {
+        let Some((folder, children)) = visit(path, watched, &mut observed.gaps) else {
             continue;
-        }
-        let entered = folders.into_iter().filter(|sub| !(watched.prune)(sub));
-        queue.extend(entered.filter(|sub| queued.insert(sub.clone())));
-        match inotify::add_watch(inotify.as_fd(), &path, EVENTS) {
-            Ok(wd) => {
-                table.folders.entry(wd).or_insert(Folder { path, files });
+        };
+        queue.extend(children);
+        let counts = counts(root, &folder.path, &mut observed.roots);
+        counts.listed += 1;
+        if !folder.files.is_empty() {
+            counts.eligible += 1;
+            if pending.len() < bound {
+                pending.push(folder);
+            } else {
+                more += 1;
             }
-            Err(error) => gaps.push(Gap::Folder {
-                folder: path,
+        }
+    }
+    if more > 0 {
+        observed.gaps.push(Gap::TooMany { bound, more });
+    }
+    for folder in pending {
+        let counts = counts(root, &folder.path, &mut observed.roots);
+        if register(&inotify, folder, table, &mut observed.gaps) {
+            counts.watched += 1;
+        }
+    }
+}
+
+fn counts<'a>(
+    root: &Path,
+    path: &Path,
+    roots: &'a mut BTreeMap<PathBuf, Folders>,
+) -> &'a mut Folders {
+    let relative = path
+        .strip_prefix(root)
+        .expect("the walk stays under its root");
+    let top = Path::new(relative.iter().next().unwrap_or_default());
+    if !roots.contains_key(top) {
+        roots.insert(top.to_owned(), Folders::default());
+    }
+    roots.get_mut(top).expect("the root was just counted")
+}
+
+fn visit(
+    path: PathBuf,
+    watched: &Watched<'_>,
+    gaps: &mut Vec<Gap>,
+) -> Option<(Folder, Vec<PathBuf>)> {
+    let (files, mut children) = list(&path, gaps)?;
+    if marked(&path, &files, watched.cache) {
+        return None;
+    }
+    children.retain(|sub| !(watched.prune)(sub));
+    Some((Folder { path, files }, children))
+}
+
+fn register(inotify: impl AsFd, folder: Folder, table: &mut Table, gaps: &mut Vec<Gap>) -> bool {
+    match inotify::add_watch(inotify.as_fd(), &folder.path, EVENTS) {
+        Ok(wd) => {
+            let Entry::Vacant(entry) = table.folders.entry(wd) else {
+                return false;
+            };
+            entry.insert(folder);
+            true
+        }
+        Err(error) => {
+            gaps.push(Gap::Folder {
+                folder: folder.path,
                 why: watch_error(error),
-            }),
+            });
+            false
         }
     }
 }

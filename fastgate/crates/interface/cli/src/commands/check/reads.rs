@@ -10,11 +10,13 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::selection;
 use clap::ArgMatches;
 use fastgate_diag::{Diagnostic, codes::config as code};
+use fastgate_reuse::observe::Folders;
 use fastgate_run::verdict_cache::Audit;
 use fastgate_workspace::config::Loaded;
 use lines::{Found, Line};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// What the JSON document's `reads` holds.
 #[derive(Serialize)]
@@ -22,8 +24,11 @@ struct Report<'a> {
     target: &'a str,
     /// The run's own exit code and its target's status, as `fastgate run --json` gives them.
     run: Ran,
-    /// Whether every folder was watched. A list from a partial watch may miss files.
+    /// Whether the watch covered every eligible folder and lost no events.
     complete: bool,
+    folders: Folders,
+    roots: BTreeMap<String, Folders>,
+    lost_events: bool,
     gaps: Vec<String>,
     protected: usize,
     files: Vec<Found>,
@@ -85,9 +90,15 @@ fn report(
     }
     let mut files = Vec::new();
     let mut gaps = Vec::new();
+    let mut roots = BTreeMap::<String, Folders>::new();
+    let mut folders = Folders::default();
     for audit in &watched {
         files.extend(lines::found(&loaded.project, &audit.target, &audit.files));
         gaps.extend(audit.gaps.iter().cloned());
+        for (root, counts) in &audit.roots {
+            *roots.entry(root.clone()).or_default() += *counts;
+            folders += *counts;
+        }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path).then(a.place.cmp(&b.place)));
     files.dedup_by(|a, b| a.path == b.path && a.place == b.place);
@@ -100,9 +111,7 @@ fn report(
         };
         diagnostics.push(Diagnostic::warning(
             &code::READS_PARTIAL,
-            format!(
-                "not every folder was watched: {first}{more}. The list may miss files read there"
-            ),
+            format!("the read audit is incomplete. {first}{more}. The list may miss files"),
         ));
     }
     let report = Report {
@@ -112,6 +121,9 @@ fn report(
             status: run["targets"][0]["status"].as_str().map(str::to_owned),
         },
         complete: gaps.is_empty(),
+        folders,
+        roots,
+        lost_events: watched.iter().any(|audit| audit.lost_events),
         protected: watched.iter().map(|audit| audit.protected).sum(),
         lines: lines::lines(loaded, &files),
         files,
@@ -152,13 +164,21 @@ fn text(report: &Report<'_>) -> String {
     let target = report.target;
     let status = report.run.status.as_deref().unwrap_or("not judged");
     let mut text = format!("ran `{target}` once ({status}) under a watch of the whole checkout\n");
+    let folders = report.folders;
+    text.push_str(&format!(
+        "listed {} folders, {} eligible, {} watched, events lost {}\n",
+        folders.listed,
+        folders.eligible,
+        folders.watched,
+        if report.lost_events { "yes" } else { "no" }
+    ));
     if report.protected > 0 {
         text.push_str(&format!(
             "{} protected file(s) were opened. Their names and config suggestions are withheld.\n",
             report.protected
         ));
     }
-    if report.files.is_empty() && report.protected == 0 {
+    if report.complete && report.files.is_empty() && report.protected == 0 {
         text.push_str(&format!(
             "`{target}` opened no file that its pass does not count\n"
         ));

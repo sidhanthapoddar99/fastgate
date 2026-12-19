@@ -17,7 +17,7 @@
 //! watched is a `Gap`, which the caller shows once and which never withholds a pass.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     path::{Path, PathBuf},
 };
@@ -31,6 +31,22 @@ pub const FOLDERS: usize = 4096;
 /// reads. It is far below the kernel's usual limit on watches per account, and more is a gap.
 pub const WIDE: usize = 65_536;
 
+/// Folders visited by a read audit, before and after choosing where to install watches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Folders {
+    pub listed: usize,
+    pub eligible: usize,
+    pub watched: usize,
+}
+
+impl std::ops::AddAssign for Folders {
+    fn add_assign(&mut self, other: Self) {
+        self.listed += other.listed;
+        self.eligible += other.eligible;
+        self.watched += other.watched;
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Observed {
     /// Absolute paths. Opened, existed at arming, unchanged since before arming.
@@ -43,6 +59,8 @@ pub struct Observed {
     /// read.
     pub before: (i64, i64),
     pub gaps: Vec<Gap>,
+    /// Read audits only. The empty path is the checkout itself, others are top-level folders.
+    pub roots: BTreeMap<PathBuf, Folders>,
 }
 
 /// Why something was not observed. Each one is shown to a person once; none withholds a pass.
@@ -52,8 +70,8 @@ pub enum Gap {
     Unavailable(String),
     /// One folder could not be listed or watched; the others still were.
     Folder { folder: PathBuf, why: String },
-    /// The bound was reached; `more` folders already found were left unwatched, and their own
-    /// subfolders were not looked for.
+    /// The bound was reached. A wide audit counts every remaining eligible folder. An ordinary
+    /// watch counts the folders already found and stops descending.
     TooMany { bound: usize, more: usize },
     /// Some events never arrived, so an open or a read may have been missed.
     Lost(String),
@@ -66,7 +84,7 @@ impl fmt::Display for Gap {
             Self::Folder { folder, why } => write!(f, "cannot watch {}: {why}", folder.display()),
             Self::TooMany { bound, more } => write!(
                 f,
-                "watched {bound} folders, the most allowed; {more} more were not watched"
+                "the watch limit is {bound} folders and {more} more were not watched"
             ),
             Self::Lost(why) => write!(f, "some file opens and reads were not seen: {why}"),
         }
@@ -111,12 +129,25 @@ impl Observer {
     #[cfg(target_os = "linux")]
     pub fn arm_bounded(watched: Watched<'_>, bound: usize) -> Self {
         Self {
-            armed: linux::Armed::arm(watched, bound),
+            armed: linux::Armed::arm(watched, bound, false),
         }
     }
 
     #[cfg(not(target_os = "linux"))]
     pub fn arm_bounded(_: Watched<'_>, _: usize) -> Self {
+        Self {}
+    }
+
+    /// Audit one checkout. Finish listing it before installing any watches.
+    #[cfg(target_os = "linux")]
+    pub fn arm_wide(watched: Watched<'_>) -> Self {
+        Self {
+            armed: linux::Armed::arm(watched, WIDE, true),
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn arm_wide(_: Watched<'_>) -> Self {
         Self {}
     }
 

@@ -1,6 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate check --json",
+  "$defs": {
+    "folders": {
+      "type": "object",
+      "properties": {
+        "listed": { "type": "integer", "minimum": 0, "description": "Folders listed outside outputs and marked caches." },
+        "eligible": { "type": "integer", "minimum": 0, "description": "Listed folders with a regular file directly inside, including those over the cap." },
+        "watched": { "type": "integer", "minimum": 0, "description": "Folder watches installed." }
+      },
+      "required": ["listed", "eligible", "watched"],
+      "additionalProperties": false
+    }
+  },
   "description": "The config's diagnostics, and a summary when it loaded. With --reads, also what one run of the target opened that its pass does not count.",
   "allOf": [
     {
@@ -88,7 +100,20 @@
             },
             "complete": {
               "type": "boolean",
-              "description": "Whether every folder was watched. A list from a partial watch may miss files."
+              "description": "Whether the audit covered every eligible folder and lost no events."
+            },
+            "folders": {
+              "$ref": "#/$defs/folders",
+              "description": "Totals across the target's watches. Each part of a split target counts its own walk."
+            },
+            "roots": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/folders" },
+              "description": "Counts by top-level folder. A dot means the checkout itself. ./protected groups withheld names and ./other groups smaller trees."
+            },
+            "lost_events": {
+              "type": "boolean",
+              "description": "An event queue overflowed or its reader failed."
             },
             "protected": { "type": "integer", "minimum": 0 },
             "gaps": {
@@ -214,6 +239,9 @@
             "target",
             "run",
             "complete",
+            "folders",
+            "roots",
+            "lost_events",
             "gaps",
             "files",
             "lines"

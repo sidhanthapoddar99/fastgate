@@ -64,6 +64,61 @@ fn audit(sample: &Sample, target: &str) -> (Value, i32) {
     document(&out)
 }
 
+fn deep_tree(command: &str) -> Sample {
+    let sample = Sample::new();
+    sample.write(
+        "fastgate.toml",
+        &format!(
+            "[boundary.b]\npaths = ['src/**']\n[target.t]\nboundary = 'b'\nrunner = 'command'\ncommand = ['sh', '-c', '{command}']\n"
+        ),
+    );
+    sample.write("src/input", "declared");
+    sample.write(".gitignore", "/deep/\n");
+    commit(sample.dir.path(), "target above an ignored tree");
+    std::fs::create_dir_all(sample.dir.path().join("deep").join("d/".repeat(96))).unwrap();
+    sample
+}
+
+#[test]
+fn a_no_op_under_deep_empty_parents_needs_few_watches() {
+    let sample = deep_tree("true");
+    let (doc, exit) = audit(&sample, "t");
+    let reads = &doc["reads"];
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(reads["run"]["status"], "passed", "{doc}");
+    assert_eq!(reads["complete"], true, "{doc}");
+    assert_eq!(
+        reads["roots"]["deep"],
+        serde_json::json!({
+            "listed": 97, "eligible": 0, "watched": 0
+        }),
+        "{doc}"
+    );
+    assert!(reads["folders"]["watched"].as_u64().unwrap() < 10, "{doc}");
+    assert_eq!(reads["lost_events"], false, "{doc}");
+    assert!(named(&doc).is_empty(), "{doc}");
+}
+
+#[test]
+fn an_undeclared_read_under_deep_empty_parents_is_seen() {
+    let parent = format!("deep/{}", "d/".repeat(96));
+    let sample = deep_tree(&format!("cat {parent}* > /dev/null"));
+    let leaf = format!("{parent}input");
+    sample.write(&leaf, "data");
+    let (doc, exit) = audit(&sample, "t");
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["reads"]["run"]["status"], "passed", "{doc}");
+    assert_eq!(doc["reads"]["complete"], true, "{doc}");
+    assert!(named(&doc).contains_key(&leaf), "{doc}");
+    assert_eq!(
+        doc["reads"]["roots"]["deep"],
+        serde_json::json!({
+            "listed": 97, "eligible": 1, "watched": 1
+        }),
+        "{doc}"
+    );
+}
+
 fn run(sample: &Sample, expected: &str) -> Value {
     let out = sample
         .kept_command()

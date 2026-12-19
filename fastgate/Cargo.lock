@@ -1069,6 +1069,7 @@ dependencies = [
  "globset",
  "pulldown-cmark",
  "rustix",
+ "serde",
  "sha2",
  "tempfile",
  "toml",

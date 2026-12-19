@@ -9,9 +9,9 @@ use super::watch::{Reach, Watch};
 use super::{Claims, Pending, Run};
 use crate::session::{Report, TargetReport};
 use crate::verdict_cache::Finished;
-use fastgate_reuse::observe::{Gap, Observed};
+use fastgate_reuse::observe::{Folders, Gap, Observed};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 /// What a read audit found for one target.
@@ -25,6 +25,10 @@ pub struct Audit {
     pub files: Vec<Unclaimed>,
     #[serde(default)]
     pub protected: usize,
+    #[serde(default)]
+    pub roots: BTreeMap<String, Folders>,
+    #[serde(default)]
+    pub lost_events: bool,
     /// What could not be watched, so the list may miss files there.
     pub gaps: Vec<String>,
 }
@@ -50,6 +54,8 @@ impl Audit {
             unwatched: Some(why.into()),
             files: Vec::new(),
             protected: 0,
+            roots: BTreeMap::new(),
+            lost_events: false,
             gaps: Vec::new(),
         }
     }
@@ -77,8 +83,10 @@ pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> 
         stable,
         changed,
         gaps,
+        roots,
         ..
     } = observed;
+    let lost_events = gaps.iter().any(|gap| matches!(gap, Gap::Lost(_)));
     let mut said = Vec::new();
     for gap in gaps {
         if let Gap::Unavailable(_) = gap {
@@ -103,12 +111,37 @@ pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> 
         target: target.to_owned(),
         unwatched: None,
         protected: total - files.len(),
+        roots: sorting.roots(roots),
+        lost_events,
         files,
         gaps: said,
     }
 }
 
 impl Sorting<'_> {
+    /// Keep the largest trees visible without shipping a directory inventory to the CLI.
+    /// A single component cannot collide with the labels containing a slash.
+    fn roots(&self, roots: BTreeMap<PathBuf, Folders>) -> BTreeMap<String, Folders> {
+        const LIMIT: usize = 32;
+        let mut totals = BTreeMap::<String, Folders>::new();
+        let mut trees: Vec<_> = roots.into_iter().collect();
+        trees.sort_by_key(|(_, folders)| std::cmp::Reverse(folders.listed));
+        for (index, (path, folders)) in trees.into_iter().enumerate() {
+            let key = if path.as_os_str().is_empty() {
+                ".".to_owned()
+            } else if index >= LIMIT {
+                "./other".to_owned()
+            } else {
+                self.redactor
+                    .visible_ignored(&path)
+                    .filter(|name| !name.contains(char::is_control))
+                    .unwrap_or_else(|| "./protected".to_owned())
+            };
+            *totals.entry(key).or_default() += folders;
+        }
+        totals
+    }
+
     /// The file at the absolute `path` as the audit names it. Git's own files are no input.
     fn sort(&self, path: &Path) -> Option<Unclaimed> {
         let relative = path.strip_prefix(self.root).ok()?;
