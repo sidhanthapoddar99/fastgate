@@ -61,8 +61,9 @@ their cases. A parallel pool starts a separate process group per case inside
 the target's allocation. A Linux subreaper retires descendants that leave
 the group. The runner applies the case timeout and records the result after cleanup.
 
-The Rust runner starts ready cases with the longest recorded p95 passing times first.
-For ties and cases with no time, recent failures come first, then cases from edited packages.
+The Rust runner starts ready cases that failed last time first. Within each group
+it starts the cases with the longest recorded p95 passing times first. Cases from
+edited packages take priority among equal or missing times.
 These priorities only change the order. With `database = "<name>"` each
 native case of a Rust target gets its own copy of the `[database.<name>]`. The target's worker opens one
 session for all of them, inside the run's own share of the machine.

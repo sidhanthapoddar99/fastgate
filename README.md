@@ -212,7 +212,7 @@ next: fix crates/ruff_source_file/src/line_index.rs:754:9
 log: ~/.fastgate/logs/ruff-92baf5516513-8c61474c9a1a/logs/1797274407740-1319992/run.log
 ```
 
-Every failure tells the agent what to do next: where it broke (file and line), the values, the exact command that runs only that test again, the next step and the log's path. For fastgate's own errors, it prints an error code that `fastgate explain <code>` explains. The Rust runner starts the longest measured cases first. Recent failures take priority among cases with equal times or no recorded time.
+Every failure tells the agent what to do next: where it broke (file and line), the values, the exact command that runs only that test again, the next step and the log's path. For fastgate's own errors, it prints an error code that `fastgate explain <code>` explains. The Rust runner retries recent failures first. Within each group it starts the longest measured cases first.
 
 With many failures, fastgate shows the first six and counts the rest. Across two packages of ruff (853 tests, the same broken test in each tool, 2026-12-15):
 

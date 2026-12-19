@@ -1,4 +1,4 @@
-//! Start the longest measured case that is ready now. Cases can arrive
+//! Retry failures first, longest first within each group. Cases can arrive
 //! while others run, until the queue closes.
 
 use fastgate_base::sync::lock;
@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 /// The last outcome and the long passing time of one case.
 type Recorded = (bool, Option<Duration>);
 
-/// Timed cases first. Ties and unknown times retain failure and edit priority.
-type Rank = (Option<Duration>, bool, bool);
+/// Failures first, then passing p95, with edits breaking ties.
+type Rank = (bool, Option<Duration>, bool);
 
 /// A case the queue holds, named by its ID and the test binary that runs it.
 pub(in crate::runner) trait Named: Clone {
@@ -120,7 +120,7 @@ impl<'q, T: Named> Queue<'q, T> {
         let edited = self
             .edited
             .is_some_and(|folders| folders.contains(case.folder()));
-        (long, failed, edited)
+        (failed, long, edited)
     }
 
     /// The long time the case's history records, when it has passed before.
@@ -268,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn a_longer_measurement_precedes_a_recent_failure_and_ties_keep_inventory_order() {
+    fn a_recent_failure_precedes_a_slow_pass_and_ties_keep_inventory_order() {
         let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| CaseId(name.into()));
         let priors = [
             CasePriority {
@@ -284,7 +284,7 @@ mod tests {
         ];
         let queue = Queue::open(&priors, 1);
         queue.add([&a, &b, &c, &d]);
-        assert_eq!(drained(&queue), [&d, &b, &a, &c]);
+        assert_eq!(drained(&queue), [&b, &d, &a, &c]);
     }
 
     #[test]
@@ -377,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn measured_cases_precede_unknowns_then_failures_and_edits_break_ties() {
+    fn recent_failures_then_longer_cases_then_edits() {
         let far = bin_cases("far", 2);
         let near = bin_cases("near", 2);
         let failed = bin_cases("failed", 1);
@@ -397,7 +397,7 @@ mod tests {
         let queue = Queue::open(&priors, 1).edited(&edited);
         queue.add(far.iter().chain(&near).chain(&failed));
         let got = drained(&queue);
-        assert_eq!(got, [&far[1], &failed[0], &near[0], &near[1], &far[0]]);
+        assert_eq!(got, [&failed[0], &far[1], &near[0], &near[1], &far[0]]);
     }
 
     #[test]

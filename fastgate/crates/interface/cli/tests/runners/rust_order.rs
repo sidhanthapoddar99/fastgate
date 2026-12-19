@@ -146,11 +146,11 @@ fn history_orders_direct_cases_and_cases_inside_parts() {
         assert_eq!(
             trace.lines().collect::<Vec<_>>(),
             [
+                "failed-first",
                 "slow",
                 "tied-1",
                 "tied-2",
                 "recovered",
-                "failed-first",
                 "project",
                 "unknown",
                 "sibling"
@@ -161,36 +161,29 @@ fn history_orders_direct_cases_and_cases_inside_parts() {
     }
 }
 
-/// Timing determines the first slots. The failure tie-break still uses this
-/// checkout's judgment even when another checkout has a newer result.
+/// The whole loop through a run's own records. The case is the shortest one, so its time alone
+/// would start it last.
 #[test]
-fn the_failure_tie_break_prefers_this_checkouts_own_outcome() {
+fn a_case_that_failed_starts_first_until_it_passes() {
     let (sample, home, target) = sample(false);
     let args = ["run", "--no-fail-fast", "--no-cache", target, "--json"];
-    let last_failed = || {
-        let reader = fastgate_analytics::timings::open_reader(&home)
-            .unwrap()
-            .unwrap();
-        let worktree = sample.dir.path().canonicalize().unwrap();
-        fastgate_analytics::timings::case_history(
-            &reader,
-            "rust-order-fixture",
-            target,
-            worktree.to_str().unwrap(),
-        )
-        .unwrap()
-        .into_iter()
-        .find(|c| c.case_id.ends_with("z_failed_only"))
-        .unwrap()
-        .last_failed
+    let first = |planted: bool| {
+        let _ = fs::remove_file(sample.dir.path().join("trace"));
+        let (_, trace) = run(&sample, &home, &args, planted);
+        let place = trace.lines().position(|case| case == "failed-first");
+        place.expect("the case ran") == 0
     };
-    assert!(last_failed());
-    run(&sample, &home, &args, true);
+    assert!(
+        first(true),
+        "it failed in another checkout, and never ran here"
+    );
     newer_outcome(&home, "passed");
-    assert!(last_failed());
-    run(&sample, &home, &args, false);
+    assert!(
+        first(false),
+        "it failed here, whatever another checkout says"
+    );
     newer_outcome(&home, "failed");
-    assert!(!last_failed());
+    assert!(!first(false), "it passed here");
 }
 
 /// Another checkout ends the case that fails, later than every run so far.
@@ -222,14 +215,7 @@ fn the_prior_failure_stops_dispatch_and_keeps_the_neighbourhood() {
     let (report, trace) = run(&sample, &home, &args, true);
     assert_eq!(
         trace.lines().collect::<Vec<_>>(),
-        [
-            "slow",
-            "tied-1",
-            "tied-2",
-            "recovered",
-            "failed-first",
-            "sibling"
-        ]
+        ["failed-first", "sibling"]
     );
     assert_eq!(
         report["stopped"]["first_case"],

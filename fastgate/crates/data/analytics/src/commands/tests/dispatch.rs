@@ -47,7 +47,8 @@ fn insert(store: &mut Store, id: &str, wall: u64, cpu: Option<u64>) {
     }
     let mut cmd = command(id, NOON);
     let mut t = cost(&row.target, Ok(0));
-    t.wall = row.wall;
+    // The command's JSON duration may be rounded independently of the run ledger.
+    t.wall = row.wall + Duration::from_nanos(1);
     if let Some(cpu) = cpu {
         t.cpu = Ok(Busy {
             cpu: Duration::from_secs(cpu),

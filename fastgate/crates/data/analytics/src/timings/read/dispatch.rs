@@ -32,7 +32,7 @@ pub fn dispatch_stats<'a>(
             "c.cpu_ns",
             "LEFT JOIN command_target c ON c.command_id = t.run_id
             AND c.kind = 'test' AND c.target = t.target AND c.status = 'passed'
-            AND t.status = 'passed' AND c.wall_ns = t.wall_ns",
+            AND t.status = 'passed' AND c.wall_ns > 0",
         )
     } else {
         ("NULL", "")
