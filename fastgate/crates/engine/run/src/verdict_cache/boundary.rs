@@ -157,20 +157,29 @@ impl Run<'_> {
         pending.watch = Watch::plan(root, whole.uncovered(), &before.outputs, &reach);
     }
 
+    fn watch_for(&mut self, target: &str) -> Option<&mut Watch> {
+        if self.audit
+            && let Some(watch) = self.unkeyed.get_mut(target)
+        {
+            return Some(watch);
+        }
+        self.pending
+            .get_mut(target)
+            .map(|pending| &mut pending.watch)
+    }
+
     /// The target starts: its planned watch begins.
     pub(crate) fn target_starts(&mut self, target: &str) {
-        if let Some(pending) = self.pending.get_mut(target)
-            && matches!(pending.watch, Watch::Planned(_))
-        {
+        if let Some(watch @ Watch::Planned(_)) = self.watch_for(target) {
             let _watch = fastgate_base::trace::target_span("cache_input_watch", target);
-            pending.watch.advance(watch::Moment::Start);
+            watch.advance(watch::Moment::Start);
         }
     }
 
     /// The target ended: its watch stops, so what later targets of the run do is not its own.
     pub(crate) fn target_ends(&mut self, target: &str) {
-        if let Some(pending) = self.pending.get_mut(target) {
-            pending.watch.advance(watch::Moment::End);
+        if let Some(watch) = self.watch_for(target) {
+            watch.advance(watch::Moment::End);
         }
     }
 

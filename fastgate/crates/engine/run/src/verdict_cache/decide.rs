@@ -496,7 +496,12 @@ impl<'a> Run<'a> {
         } = job;
         let before = match outcome {
             Ok(before) => before,
-            Err(why) => return Err((target, why.0)),
+            Err(why) => {
+                if self.audit {
+                    self.plan_unkeyed(&target, listing.files());
+                }
+                return Err((target, why.0));
+            }
         };
         self.warn_computed(&before.computed);
         let Some(keys) = self.keys(&target, &environment, &before) else {

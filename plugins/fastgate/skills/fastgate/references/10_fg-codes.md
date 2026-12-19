@@ -62,7 +62,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2049, FG2050 | tracked docs match default ignores or an include restores a default-ignored file | Check the docs tests read and the real inputs under `02_config.md` § Warning switches |
 | FG2051 | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 | FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
-| FG2056 | `fastgate check --reads` could not watch every folder | The list may miss files read there. The cause names the first folder or the bound it hit |
+| FG2056 | `fastgate check --reads` could not watch every folder or classify every read | Check `reads.gaps`. A missing watch can hide reads. Files in `reads.unclassified` may already count |
 | FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
 | FG4023 | two test targets have the same runner, folder, tests and settings, so a run of both runs each test twice | Put `covered-by = ["<the other target>"]` on one of them, or remove it |
 | FG4024 | A program name is computed. The pass includes the whole checkout | Use a literal command or disable reuse if it needs external state |

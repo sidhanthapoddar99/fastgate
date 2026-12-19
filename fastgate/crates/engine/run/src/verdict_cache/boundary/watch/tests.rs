@@ -218,10 +218,9 @@ mod wide {
         (dir, Arc::new(files))
     }
 
-    /// A wide watch sees a listed file and an ignored one opened while its target runs, and
-    /// enters no output: a cache's name or the tool's root.
+    /// A tool can write beside files the target reads. A named cache stays out.
     #[test]
-    fn a_wide_watch_sees_listed_and_ignored_opens_but_no_output() {
+    fn a_wide_watch_sees_listed_ignored_and_tool_root_opens() {
         let (_dir, files) = checkout();
         let root = files.root().to_owned();
         let outputs = outputs(&root, &[root.join("target")], &[]);
@@ -242,10 +241,11 @@ mod wide {
         let seen = watch.observed().unwrap();
         assert!(seen.gaps.is_empty(), "{:?}", seen.gaps);
         let opened: BTreeSet<PathBuf> = seen.stable.into_iter().chain(seen.changed).collect();
-        let expected: BTreeSet<PathBuf> = ["data/input", "src/lib.rs", "web/README.md"]
-            .iter()
-            .map(|path| root.join(path))
-            .collect();
+        let expected: BTreeSet<PathBuf> =
+            ["data/input", "src/lib.rs", "web/README.md", "target/built"]
+                .iter()
+                .map(|path| root.join(path))
+                .collect();
         assert_eq!(opened, expected);
     }
 }

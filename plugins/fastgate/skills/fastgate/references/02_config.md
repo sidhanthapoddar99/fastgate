@@ -604,7 +604,7 @@ reads = ["api/input"]
 - Each line goes in the boundary's own file. `include` goes above the first `[target.<name>]`, and `reads` under its target's header. Add to the list when the key is there already.
 - It answers from no pass, stores none and keeps nothing a later run reads. A failing target still gives its list.
 - The kernel does not say which program opened a file, so a file another program read meanwhile, such as an agent's search, shows up too. Check each one before you add it.
-- Only Linux can watch: elsewhere it exits 3 with FG2055, as it does when the watch could not start. When some folders could not be watched, FG2056 says so, and the list may miss files there. `reads` in `--json` holds the files, the lines (each with its `file` and `section`) and `complete`.
+- Only Linux can watch: elsewhere it exits 3 with FG2055, as it does when the watch could not start. FG2056 means the audit is incomplete. Check `reads.gaps` for missed folders or events. If fastgate could not build the input key, for example because it hit the ignored-entry limit, it still watches the checkout. It lists opens it cannot classify in `reads.unclassified` without suggesting config changes. These files may already count. `reads` in `--json` holds the files, the lines (each with its `file` and `section`) and `complete`.
 - Exit 0 once the target ran under the watch, whatever it found; exit 2 for an unknown target.
 
 ## `fastgate init`

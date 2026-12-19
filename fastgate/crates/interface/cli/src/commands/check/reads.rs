@@ -22,11 +22,13 @@ struct Report<'a> {
     target: &'a str,
     /// The run's own exit code and its target's status, as `fastgate run --json` gives them.
     run: Ran,
-    /// Whether every folder was watched. A list from a partial watch may miss files.
+    /// Whether every folder was watched and the reads could be checked against a key.
     complete: bool,
     gaps: Vec<String>,
     protected: usize,
     files: Vec<Found>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unclassified: Vec<String>,
     lines: Vec<Line>,
 }
 
@@ -84,13 +86,24 @@ fn report(
         return Err(unwatched(target, &run, &audits, diagnostics));
     }
     let mut files = Vec::new();
-    let mut gaps = Vec::new();
+    let mut unclassified = Vec::new();
+    let mut gaps: Vec<_> = audits
+        .iter()
+        .filter_map(|a| {
+            a.unwatched
+                .as_ref()
+                .map(|why| format!("`{}` was not watched: {why}", a.target))
+        })
+        .collect();
     for audit in &watched {
         files.extend(lines::found(&loaded.project, &audit.target, &audit.files));
         gaps.extend(audit.gaps.iter().cloned());
+        unclassified.extend(audit.unclassified.iter().cloned());
     }
     files.sort_by(|a, b| a.path.cmp(&b.path).then(a.place.cmp(&b.place)));
     files.dedup_by(|a, b| a.path == b.path && a.place == b.place);
+    unclassified.sort();
+    unclassified.dedup();
     gaps.sort();
     gaps.dedup();
     if let Some(first) = gaps.first() {
@@ -100,9 +113,7 @@ fn report(
         };
         diagnostics.push(Diagnostic::warning(
             &code::READS_PARTIAL,
-            format!(
-                "not every folder was watched: {first}{more}. The list may miss files read there"
-            ),
+            format!("the read audit is incomplete: {first}{more}"),
         ));
     }
     let report = Report {
@@ -115,6 +126,7 @@ fn report(
         protected: watched.iter().map(|audit| audit.protected).sum(),
         lines: lines::lines(loaded, &files),
         files,
+        unclassified,
         gaps,
     };
     let summary = super::summary(loaded);
@@ -158,7 +170,13 @@ fn text(report: &Report<'_>) -> String {
             report.protected
         ));
     }
-    if report.files.is_empty() && report.protected == 0 {
+    if !report.unclassified.is_empty() {
+        text.push_str("Opened files whose place in the input key is unknown:\n");
+        for path in &report.unclassified {
+            text.push_str(&format!("  {path}\n"));
+        }
+    }
+    if report.complete && report.files.is_empty() && report.protected == 0 {
         text.push_str(&format!(
             "`{target}` opened no file that its pass does not count\n"
         ));

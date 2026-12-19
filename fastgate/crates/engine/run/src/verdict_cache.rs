@@ -144,6 +144,9 @@ pub struct Run<'a> {
     settled: BTreeMap<String, String>,
     /// Whether the run is a read audit, which answers from no pass and stores or keeps nothing.
     audit: bool,
+    /// A read audit can watch a target even when its input snapshot failed.
+    /// These watches have no key, no pass and no place in normal settlement.
+    unkeyed: BTreeMap<String, boundary::Watch>,
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
@@ -292,6 +295,7 @@ impl<'a> Run<'a> {
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
             audit: false,
+            unkeyed: BTreeMap::new(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             records: None,
             handoff: None,
@@ -974,7 +978,7 @@ impl Run<'_> {
 
     /// Keeps what a part that ran fresh proved, until the run stores its passes.
     pub(crate) fn part_ended(&mut self, part: &TargetReport) {
-        if self.pending.contains_key(&part.name) {
+        if self.pending.contains_key(&part.name) || self.unkeyed.contains_key(&part.name) {
             self.leaves.push(part.evidence());
         }
     }

@@ -27,6 +27,7 @@ fn a_target_that_was_not_watched_is_exit_3() {
         unwatched: Some("the target did not start".into()),
         protected: 0,
         files: Vec::new(),
+        unclassified: Vec::new(),
         gaps: Vec::new(),
     };
     let run = json!({"exit_code": 3, "diagnostics": []});

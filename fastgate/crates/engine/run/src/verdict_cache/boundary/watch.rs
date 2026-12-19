@@ -110,7 +110,7 @@ impl Watch {
     }
 
     /// The wide watch of a read audit: every folder of the checkout `files` looked at, listed or
-    /// ignored, except the target's `outputs`. A host with no observer plans nothing.
+    /// ignored, including mixed build trees. A host with no observer plans nothing.
     pub(in crate::verdict_cache) fn plan_wide(files: &Arc<Files>, outputs: &Arc<Outputs>) -> Self {
         if !observe::AVAILABLE {
             return Self::Idle;
@@ -174,7 +174,7 @@ impl Plan {
             roots: &roots,
             files: &files,
             prune: &prune,
-            cache: Some(Marker {
+            cache: listed.is_none().then_some(Marker {
                 name: TAG,
                 marks: &tagged,
             }),
@@ -183,16 +183,11 @@ impl Plan {
     }
 }
 
-/// Whether a wide watch leaves the absolute `folder` out: a folder that holds a listed file is
-/// source, which only a tool's root or an excluded name takes out; any other folder is ignored or
-/// empty, where a cache's name and a step's outputs take it out too. Git's own folder holds no
-/// listed file and is on the list of caches.
+/// A tool root or a cache tag may shelter source or generated inputs next
+/// to the build. Only the ordinary pass watch may prune by those proofs.
 fn wide_prune(listed: &Files, outputs: &Outputs, folder: &Path) -> bool {
     let own = folder.strip_prefix(listed.root()).unwrap_or(folder);
-    match listed.holds_folder(own) {
-        true => outputs.prune(folder),
-        false => outputs.prune_ignored(folder),
-    }
+    outputs.prune_for_audit(own, listed.holds_folder(own))
 }
 
 #[cfg(test)]

@@ -23,6 +23,9 @@ pub struct Audit {
     pub unwatched: Option<String>,
     /// The files the target opened that its key does not count, sorted by path.
     pub files: Vec<Unclaimed>,
+    /// Visible opens with no complete input key to compare against.
+    #[serde(default)]
+    pub unclassified: Vec<String>,
     #[serde(default)]
     pub protected: usize,
     /// What could not be watched, so the list may miss files there.
@@ -49,6 +52,7 @@ impl Audit {
             target: target.to_owned(),
             unwatched: Some(why.into()),
             files: Vec::new(),
+            unclassified: Vec::new(),
             protected: 0,
             gaps: Vec::new(),
         }
@@ -103,6 +107,7 @@ pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> 
         target: target.to_owned(),
         unwatched: None,
         protected: total - files.len(),
+        unclassified: Vec::new(),
         files,
         gaps: said,
     }
@@ -141,6 +146,26 @@ impl Run<'_> {
         pending.watch = Watch::plan_wide(&before.files, &before.outputs);
     }
 
+    /// Keep the checkout listing from this exact lookup, even if the
+    /// ignored-file budget prevented the target from obtaining a key.
+    pub(in crate::verdict_cache) fn plan_unkeyed(
+        &mut self,
+        target: &str,
+        files: &std::sync::Arc<fastgate_cache::files::Files>,
+    ) {
+        let prefix = Path::new(&self.place.repo.prefix);
+        if let Ok(outputs) = fastgate_cache::outputs::Outputs::new(
+            files.root(),
+            prefix,
+            &[],
+            &self.place.exclude,
+            &[],
+        ) {
+            let watch = Watch::plan_wide(files, &std::sync::Arc::new(outputs));
+            self.unkeyed.insert(target.into(), watch);
+        }
+    }
+
     /// What each target the run looked up opened that its key does not count. Nothing is stored,
     /// kept or remembered.
     pub(in crate::verdict_cache) fn finish_audit(mut self, report: &Report) -> Finished {
@@ -159,6 +184,9 @@ impl Run<'_> {
     /// of parts, whose parts are audited each.
     fn audit(&mut self, target: &TargetReport) -> Option<Audit> {
         let name = &target.name;
+        if let Some(watch) = self.unkeyed.remove(name) {
+            return Some(self.without_key(target, watch));
+        }
         let Some(mut pending) = self.pending.remove(name) else {
             let (_, note) = self.decisions.get(name)?;
             return Some(Audit::unwatched(name, self.redactor().apply(&note.why)));
@@ -171,6 +199,33 @@ impl Run<'_> {
             Err(why) => return Some(Audit::unwatched(name, self.redactor().apply(&why))),
         };
         Some(self.sorted(name, observed, &pending, &claims))
+    }
+
+    fn without_key(&self, target: &TargetReport, watch: Watch) -> Audit {
+        let name = &target.name;
+        let Some(observed) = watch.observed() else {
+            return Audit::unwatched(name, "the target did not start");
+        };
+        // Compiler evidence stands on its own. For everything else, retain
+        // the open without inventing a missing input or a config suggestion.
+        let compiled = super::compiled(&self.loaded.root, target).ok();
+        let sorting = Sorting {
+            redactor: self.redactor(),
+            root: &self.place.repo.top,
+            prefix: Path::new(&self.place.repo.prefix),
+            listed: &|_| false,
+            watched: &|_| false,
+            claims: &|path| compiled.as_ref().is_some_and(|set| set.contains(path)),
+        };
+        let mut found = audit(name, observed, &sorting);
+        if found.unwatched.is_none() {
+            found.gaps.push(format!("the input key for `{name}` could not be verified, so opened files may already count"));
+            found.unclassified = std::mem::take(&mut found.files)
+                .into_iter()
+                .map(|file| file.path)
+                .collect();
+        }
+        found
     }
 
     fn sorted(&self, name: &str, observed: Observed, pending: &Pending, claims: &Claims) -> Audit {
