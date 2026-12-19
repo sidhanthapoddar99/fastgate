@@ -48,8 +48,6 @@ pub(super) struct Folder {
     pub(super) path: String,
     pub(super) files: Vec<String>,
     pub(super) bytes: u64,
-    /// How many entries the walk kept from this tree.
-    entries: usize,
 }
 
 pub(super) struct Walk<'a> {
@@ -247,7 +245,7 @@ impl<'a> Walk<'a> {
                 .last()
                 .is_some_and(|folder| folder.path != path)
             {
-                self.count()?;
+                self.count(path)?;
             }
             self.counted.push(path.to_owned());
         }
@@ -311,7 +309,7 @@ impl<'a> Walk<'a> {
             let program = child.program;
             self.child(at, take, child, next)?;
             if !program && self.kept() != before {
-                self.count()?;
+                self.count(path)?;
             }
         }
         Ok(())
@@ -441,7 +439,7 @@ impl<'a> Walk<'a> {
             let program =
                 programs.is_some() && !folder && meta.is_some_and(|meta| runs(&name, &meta));
             if program {
-                self.count()?;
+                self.count(path)?;
                 self.add(format!("{path}/{name}"), size);
             } else if folder && programs == Some(CargoFolder::Platform) {
                 self.programs
@@ -470,16 +468,15 @@ impl<'a> Walk<'a> {
     }
 
     /// Counts one entry against the bound of the whole walk.
-    fn count(&mut self) -> Result<(), Stop> {
-        let folder = self.folders.last_mut().expect("a folder is walked");
-        folder.entries += 1;
+    fn count(&mut self, folder: &str) -> Result<(), Stop> {
         self.entries += 1;
-        if self.entries <= MOST_ENTRIES {
-            return Ok(());
+        if self.entries > MOST_ENTRIES {
+            return Err(too_much(
+                folder,
+                "took the shared ignored input count over 50,000 entries",
+            ));
         }
-        let what = "holds most of more than 50,000 ignored entries";
-        let largest = self.folders.iter().max_by_key(|folder| folder.entries);
-        Err(too_much(&largest.expect("the folder above").path, what))
+        Ok(())
     }
 }
 
@@ -491,7 +488,9 @@ pub(super) fn too_much(folder: &str, what: &str) -> Stop {
     let line = name(folder);
     refused(
         folder,
-        &format!("{what}. If no test reads it, add `{line}` to `[cache] exclude`"),
+        &format!(
+            "{what}. If no test reads any folder named `{line}`, add `{line}` to `[cache] exclude`"
+        ),
     )
 }
 

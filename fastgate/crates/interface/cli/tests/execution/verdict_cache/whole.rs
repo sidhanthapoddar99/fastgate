@@ -1,6 +1,8 @@
 //! A project-wide boundary counts tracked and untracked inputs and the ignored state
 //! its runner needs. Other projects can narrow the boundary to the paths they use.
 
+mod budget;
+
 use super::rust::project_with;
 use crate::common::{Sample, commit, document, git, target};
 use serde_json::Value;

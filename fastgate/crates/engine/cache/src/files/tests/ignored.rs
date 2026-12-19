@@ -66,16 +66,17 @@ fn more_than_50000_ignored_entries_mean_a_fresh_run_that_names_the_folder() {
     }
     let files = fixture.look();
     let why = of(&files, &all()).err().expect("no key").0;
-    let line = "add `dist` to `[cache] exclude`";
+    let folder = why.split('`').nth(1).expect("the exhausting folder");
+    let name = folder.strip_prefix("dist/").expect("its nested listing");
+    assert!(why.contains("50,000"), "{why}");
     assert!(
-        why.starts_with("`dist` ") && why.contains("50,000"),
+        why.contains(&format!("add `{name}` to `[cache] exclude`")),
         "{why}"
     );
-    assert!(why.contains(line), "{why}");
     let small = Wanted::default();
     let found = of(&files, &small).expect("a Rust target does not look there");
     assert_eq!(found.unwatched, names(&[".other", "dist"]));
-    fixture.exclude = ["dist".into()].into();
+    fixture.exclude = [name.into()].into();
     of(&fixture.look(), &all()).expect("the line that the reason names helps");
 }
 

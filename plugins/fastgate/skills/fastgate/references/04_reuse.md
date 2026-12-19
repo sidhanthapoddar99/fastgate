@@ -318,7 +318,7 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 - an installed package is a link to a folder outside the checkout, or a Python environment reads code from outside, as an editable install does;
 - the checkout holds another Git repository that is no submodule. Let Git ignore it, or name it in `exclude`;
 - a file that counts cannot be read, or is a link to a folder outside the checkout;
-- the ignored folders hold more than 50,000 entries, or take too long to look through. The reason names the largest one and the line that leaves it out.
+- the walk keeps more than 50,000 ignored entries across all folders, or takes too long. Discarded entries still take time but do not spend the entry budget. The run report and `fastgate why` name the folder where the walk crossed the limit. Check every folder with that name before adding it to `[cache] exclude`.
 
 ## Containers
 
