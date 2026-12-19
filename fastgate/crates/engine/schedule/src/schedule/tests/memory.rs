@@ -247,6 +247,7 @@ fn an_admission_forecast_cannot_change_the_granted_memory_limit() {
     assert_eq!(
         p.verdict(&ticket.run),
         Some(&Verdict::Granted {
+            reserve: ticket.policy.budget(&m).kept(),
             threads: 1,
             memory: 8 * GIB
         })

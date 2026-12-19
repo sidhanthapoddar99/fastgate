@@ -130,8 +130,12 @@ These settings also work with gate, lint, typecheck, queue exec and db session.
 
 Only the home config can persist `[reserve]`. A project cannot set it.
 `fastgate config show --set reserve.cpu=0` identifies the flag. Both
-`run --json` and the saved report show the admission settings in `reserve`.
-A null memory value uses the automatic reserve.
+`run --json` and the saved report show configured settings in `reserve`.
+A null memory value uses the automatic reserve. The `admission` field gives
+the granting run ID, the grant in threads and bytes, and the reserve and
+floor that applied when the queue admitted the run. These can include
+protections held by other runs. A fully reused run needs no grant and reports
+`admission: null`. An inherited grant names the parent that owns it.
 
 ### Disk reserve and temporary files
 

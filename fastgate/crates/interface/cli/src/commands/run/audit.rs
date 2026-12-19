@@ -65,7 +65,7 @@ pub(in crate::commands) fn run(
         reuse: None,
         audit: true,
     };
-    let outcome = machine::launch(&coordinator(ctx), &home, &queue, Vec::new(), &work, None)?;
+    let outcome = machine::launch(&coordinator(ctx), &home, &queue, &work, None)?;
     Ok((outcome, read(folder.path())?))
 }
 

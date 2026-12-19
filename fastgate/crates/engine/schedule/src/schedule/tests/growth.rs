@@ -17,7 +17,9 @@ pub(super) fn grants(plan: &Plan) -> Vec<(u32, u64)> {
     plan.entries
         .iter()
         .filter_map(|(_, verdict)| match verdict {
-            Verdict::Granted { threads, memory } => Some((*threads, *memory / GIB)),
+            Verdict::Granted {
+                threads, memory, ..
+            } => Some((*threads, *memory / GIB)),
             Verdict::Waits { .. } => None,
         })
         .collect()

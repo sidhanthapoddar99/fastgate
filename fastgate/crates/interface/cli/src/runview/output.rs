@@ -27,6 +27,7 @@ pub(crate) struct Shown<'a> {
         String,
         std::collections::BTreeMap<String, fastgate_workspace::config::Place>,
     >,
+    pub lease: Option<&'a fastgate_queue::Lease>,
     pub reserve: &'a fastgate_workspace::config::global::Reserve,
     /// Raw `--set <key>=<value>` overrides passed to this run, in order.
     pub set_overrides: &'a [&'a str],
@@ -49,7 +50,21 @@ impl<'a> Shown<'a> {
     }
 }
 
-/// Effective admission settings. An absent memory amount uses the machine-dependent default.
+/// A worker can be running under a parent grant. Name the owner and keep the
+/// admission snapshot distinct from today's live protection and the leaf width.
+pub(crate) fn admission(lease: &fastgate_queue::Lease) -> Value {
+    let grant = lease.record().grant;
+    json!({
+        "run_id": lease.run(),
+        "threads": grant.threads,
+        "memory_bytes": grant.memory,
+        "reserve_threads": grant.reserve.map(|r| r.threads),
+        "reserve_memory_bytes": grant.reserve.map(|r| r.memory),
+        "memory_floor_bytes": grant.reserve.map(|r| r.floor),
+    })
+}
+
+/// Configured admission settings. An absent memory amount uses the machine-dependent default.
 pub(crate) fn reserve(settings: &fastgate_workspace::config::global::Reserve) -> Value {
     json!({"cpu":settings.cpu.value,"memory":settings.memory.as_ref().map(|m| &m.value),"memory_floor":settings.memory_floor.value})
 }
@@ -178,6 +193,7 @@ fn fields(
         ("stopped", super::stopped::document(s)),
         ("queue", json!(s.report.queue)),
         ("reserve", reserve(s.reserve)),
+        ("admission", s.lease.map_or(Value::Null, admission)),
         ("width", json!(s.report.width)),
         (
             "machine",

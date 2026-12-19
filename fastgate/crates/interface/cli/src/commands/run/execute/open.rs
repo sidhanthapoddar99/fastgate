@@ -40,8 +40,7 @@ impl<'a> Plan<'a> {
                 let _setup = fastgate_base::trace::span("run_setup");
                 checkout::hold(self.work.checkout)?
             };
-            return machine::launch(self.ctx, self.home, &queue, Vec::new(), &self.work, tracked)
-                .map(Break);
+            return machine::launch(self.ctx, self.home, &queue, &self.work, tracked).map(Break);
         };
         let checkout = self.verify_worker(&queue, &lease)?;
         let id = match self.run_id(&queue, &lease)? {

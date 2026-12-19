@@ -392,6 +392,10 @@ impl Ticket {
 /// What a run was granted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
+    /// The binding reserve at admission, including peers. Only Lease::kept is
+    /// published as protection for future admissions and retirements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve: Option<Kept>,
     pub threads: u32,
     pub memory: u64,
     pub at_ms: u64,

@@ -281,5 +281,7 @@ fn a_no_cache_comparison_leaves_no_pass_for_the_next_run() {
     assert_json_exit(&out, 0);
     project.run(0);
     assert_eq!(project.ran("t"), 2);
-    assert_reused(&project.run(0), &["t"]);
+    let reused = project.run(0);
+    assert_reused(&reused, &["t"]);
+    assert!(reused["admission"].is_null(), "{reused}");
 }

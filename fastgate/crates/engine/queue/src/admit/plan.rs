@@ -689,6 +689,10 @@ mod tests {
         let held = changed
             .admit(request("strict", 1, dir.path()), Wait::No, &mut |_| {})
             .unwrap();
+        let watch = crate::launch::Watch::for_lease(held.record());
+        assert_eq!(watch.floor, 16 * GIB);
+        assert_eq!(held.record().grant.reserve.unwrap().floor, watch.floor);
+        assert!(held.record().kept.unwrap().floor < watch.floor);
         let budget = ordinary.snapshot().unwrap().budget;
         assert_eq!(
             budget,

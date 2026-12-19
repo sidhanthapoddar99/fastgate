@@ -54,3 +54,65 @@ fn two_measured_suites_that_wait_together_get_half_of_the_threads_each() {
     end("right", right);
     assert_eq!((width("left"), width("right")), (8, 8));
 }
+
+#[test]
+fn a_run_reserve_report_includes_a_live_peers_protection() {
+    let s = crate::common::Sample::new();
+    s.write(
+        "fastgate.toml",
+        &crate::common::bounded("[target.a]\nrunner='command'\ncommand=['true']\njunit=false\n"),
+    );
+    let _peer = ordinary_peer(&s);
+    let log = s.home.path().join("fastgate/logs/now/run.log");
+    let (doc, out) = s.json_env(
+        &[
+            "run",
+            "a",
+            "--no-cache",
+            "--log",
+            log.to_str().unwrap(),
+            "--set",
+            "reserve.cpu=0",
+            "--set",
+            "reserve.memory=0%",
+            "--set",
+            "reserve.memory-floor=1MiB",
+        ],
+        &[FIXED],
+    );
+    assert!(out.status.success(), "{doc}");
+    assert_eq!(doc["reserve"]["cpu"], "0");
+    let grant = &doc["admission"];
+    assert_eq!(grant["reserve_threads"], 4, "{doc}");
+    assert_eq!(grant["reserve_memory_bytes"], 8_u64 << 30);
+    assert_eq!(grant["memory_floor_bytes"], 1536_u64 << 20);
+    assert_eq!(grant["run_id"], doc["run_id"]);
+    assert!((1..=12).contains(&grant["threads"].as_u64().unwrap()));
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(log.with_file_name("run.report.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["admission"], *grant);
+}
+
+fn ordinary_peer(s: &crate::common::Sample) -> Bg {
+    Bg::held(
+        s,
+        &[
+            "queue",
+            "exec",
+            "--json",
+            "--edit",
+            "--run",
+            "peer",
+            "--threads",
+            "1",
+            "--memory",
+            super::EXEC_FIXTURE_MEMORY,
+            "--",
+            "/bin/bash",
+            "-c",
+            &super::held::hold_script(),
+        ],
+        &[FIXED],
+    )
+}

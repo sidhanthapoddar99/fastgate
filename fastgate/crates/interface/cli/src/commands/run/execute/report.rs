@@ -47,7 +47,13 @@ impl Plan<'_> {
             mask_scratch_warnings(&mut scratch_warnings, loaded, work.filter);
         }
         diags.extend(scratch_warnings);
-        Ok(self.answer(&ready.id, &run_dir, results, diags))
+        Ok(self.answer(
+            &ready.id,
+            &run_dir,
+            ready.machine.as_ref().map(machine::Reserved::lease),
+            results,
+            diags,
+        ))
     }
 
     fn warnings(&self, tracked: Option<&[String]>) -> Result<Vec<Diagnostic>, Failure> {
@@ -119,6 +125,7 @@ impl Plan<'_> {
         &self,
         run_id: &str,
         run_dir: &Folder,
+        lease: Option<&fastgate_queue::Lease>,
         (report, timing, verdicts): TargetResults,
         mut diags: Vec<Diagnostic>,
     ) -> Outcome {
@@ -133,6 +140,7 @@ impl Plan<'_> {
             explain_cache: work.explain_cache,
             runs: &loaded.config.runs,
             setting_sources: &loaded.setting_sources,
+            lease,
             reserve: &loaded.reserve.effective,
             set_overrides: &set_overrides,
             picked: work.picked,

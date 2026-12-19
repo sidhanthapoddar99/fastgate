@@ -166,7 +166,8 @@ pub(crate) fn start_block(available: u64, floor: u64, pressure: Option<f64>) -> 
 /// What a run's starter watches while the run's command runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Watch {
-    /// The available memory below which the run is retired, in bytes.
+    /// Minimum available bytes at start. During supervision a breach only
+    /// wakes the controller, which checks live shared protections itself.
     pub floor: u64,
     /// Where available memory is read: `/proc/meminfo`, or a file of its format a test writes.
     pub meminfo: PathBuf,
@@ -195,7 +196,13 @@ impl Reading {
 impl Watch {
     pub(crate) fn for_lease(lease: &fastgate_schedule::model::Lease) -> Self {
         Self {
-            floor: lease.kept.map_or(0, |kept| kept.floor),
+            // Captures in the same grant still owe its private start floor.
+            // Other grants contribute their current published floor under the lock.
+            floor: if lease.ticket.policy.shared.is_some() {
+                lease.ticket.policy.kept.floor
+            } else {
+                lease.kept.map_or(0, |kept| kept.floor)
+            },
             meminfo: machine::MEMINFO.into(),
         }
     }
