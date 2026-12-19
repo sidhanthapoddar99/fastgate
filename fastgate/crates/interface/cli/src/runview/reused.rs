@@ -8,7 +8,7 @@ use serde_json::Value;
 const FRESH: &str = "`--no-cache` runs fresh";
 
 /// Whether the target in a report reused its pass, all of it.
-pub(in crate::runview) fn is(target: &Value) -> bool {
+pub(crate) fn is(target: &Value) -> bool {
     target["reused"]["origin"].is_string()
 }
 

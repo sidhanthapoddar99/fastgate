@@ -23,6 +23,13 @@ use std::collections::BTreeMap;
 
 type Asked = Vec<(String, BTreeMap<String, String>)>;
 
+impl Settled {
+    pub(super) fn reused(&self) -> bool {
+        matches!(self, Self::Judged(packet)
+            if crate::runview::reused::is(&packet.worker.document["targets"][0]))
+    }
+}
+
 impl Driver<'_, '_> {
     /// Settles each target the run's starter found a verified pass for, then each ready one that
     /// reuses one now. It records each snapshotted target's starting digest, and marks each one
@@ -257,14 +264,8 @@ impl Driver<'_, '_> {
         if batch.spans.is_empty() || batch.interrupted {
             return;
         }
-        let reused = |result: &Settled| match result {
-            Settled::Judged(packet) => {
-                packet.worker.document["targets"][0]["reused"]["origin"].is_string()
-            }
-            _ => false,
-        };
         let ids: Vec<JobId> = (batch.results.iter())
-            .filter(|(_, result)| reused(result))
+            .filter(|(_, result)| result.reused())
             .map(|(id, _)| id.clone())
             .collect();
         let runs = &self.work.loaded.config.runs;

@@ -156,3 +156,49 @@ fn taking_back_a_pass_does_not_show_a_protected_ignored_name() {
     assert!(!text.contains("private-moved"));
     assert!(text.contains("protected"));
 }
+
+#[test]
+fn an_interrupt_withholds_a_pass_the_writer_could_have_invalidated() {
+    interrupted_writer(COMMAND, "");
+}
+
+#[test]
+fn a_forced_stop_withholds_a_reused_part_after_the_writer_changed_its_input() {
+    let split = "[target.t]\nrunner='parts'\nparts=['piece']\n\
+                 [target.piece]\nselection='opt-in'\nrunner='command'\ncommand=['sh','note']\n";
+    let row = interrupted_writer(split, "trap '' TERM");
+    assert_eq!(row["parts"][0]["state"], "unjudged", "{row}");
+}
+
+fn interrupted_writer(targets: &str, setup: &str) -> Value {
+    use crate::common::interrupt::interrupt_when_ready;
+
+    let config = format!(
+        "[share]\ncpu='1'\n{targets}[target.other]\nrunner='command'\n\
+         command=['true']\ncache-inputs='never'\n{}",
+        writer("")
+    );
+    let project = project(
+        &config,
+        &format!("{setup}\necho x > out/made\nexec sleep 12\n"),
+    );
+    project.fresh_once("warm the reader");
+    let before = project.ran();
+    let out = interrupt_when_ready(
+        project
+            .sample
+            .kept_command()
+            .args(["run", "--json", "t", "other", "writer"]),
+        &project.root().join("out/made"),
+    );
+    let (report, exit) = document(&out);
+    assert_eq!(exit, 130, "{report}");
+    assert_eq!(project.ran(), before, "the reader did not reuse: {report}");
+    assert_eq!(target(&report, "writer")["state"], "stopped", "{report}");
+    let t = target(&report, "t");
+    assert_eq!(t["state"], "unjudged", "{report}");
+    assert!(t["reused"].is_null(), "{report}");
+    assert_eq!(target(&report, "other")["status"], "passed", "{report}");
+    assert_eq!(report["cases"]["passed"], 1, "{report}");
+    t.clone()
+}

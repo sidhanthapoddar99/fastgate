@@ -119,9 +119,15 @@ impl Driver<'_, '_> {
                 }
             }
             // An interrupt stops the running workers too, so the run settles them as stopped.
-            watch.abort.load(Ordering::Acquire)
-                || self.stop_for(&job.run)
-                || self.interrupt.requested()
+            // Only a leaf whose worker was seen running counts as stopped.
+            let stop = watch.abort.load(Ordering::Acquire) || self.stop_for(&job.run);
+            if stop
+                && verified_exec
+                && let Some(id) = leaf
+            {
+                let _ = watch.send.send(WorkerEvent::Stopping(id.clone()));
+            }
+            stop
         };
         let out = report.try_clone().map_err(output_fault)?;
         let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
