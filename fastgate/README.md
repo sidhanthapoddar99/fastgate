@@ -38,9 +38,11 @@ typecheck` for `cargo check`.
 
 When several targets need the same private setup, fastgate checks for stored
 passes first. It runs the remaining shared steps once and keeps their staging
-folder until the workers finish. Each worker checks its inputs against the
-snapshot from before setup and gets a private copy of regular staged files.
-An edit during setup blocks the affected consumer and prevents a stored pass.
+folder until the workers finish. Each parallel worker gets a private copy of
+regular staged files. When fastgate took an input snapshot before setup, a
+change detected at the worker’s cache lookup blocks that consumer and prevents
+a stored pass. Runs without snapshots, including filtered and uncached runs,
+can use the staged files without that check and store no pass.
 Staging that contains links or special files such as pipes stays serial, as do
 shared outputs, external resources and ordered parts where required.
 
