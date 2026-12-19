@@ -54,8 +54,9 @@ pub(crate) const SPEC: Spec = Spec {
             ),
             (
                 3,
-                "the gate could not run in full, or git is too old; nothing landed. Or git gave \
-                 no answer and the branch moved elsewhere (FG3030)",
+                "the gate could not run in full, git is too old, or the merge cannot land on \
+                 Windows yet (FG3032); nothing landed. Or git gave no answer and the branch moved \
+                 elsewhere (FG3030)",
             ),
             (
                 130,

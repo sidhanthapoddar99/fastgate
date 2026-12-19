@@ -110,7 +110,7 @@ Runs four rungs in order, under one share of the machine:
 - When git gives no answer and the receiving branch then holds a third commit, the merge cannot tell whether it landed first (FG3030). Read the branch's reflog before you run it again, so no version is raised twice.
 - `--dry-run` says whether the branch merges cleanly, and changes nothing.
 - Until the receiving branch moved, an interrupt leaves it where it was. An interrupt while the merge waits for another run takes effect when that wait ends, and the merge then moves nothing.
-- Every git write and the `version` command keep the merge's locks until they end, also when fastgate dies first, so no second merge writes beside them. On Windows a lock cannot pass to them, so a merge refuses there before it writes anything; `--dry-run` works.
+- Every git write and the `version` command keep the merge's locks until they end, also when fastgate dies first, so no second merge writes beside them. On Windows a lock cannot pass to them, so a merge refuses there before it reads or writes anything (FG3032); `--dry-run` works.
 - `version` and `after` are the project's own commands, run as the user, with the user's git access, like any script in the repository. Write them as the project's maintainers would. fastgate itself never pushes, but an `after` command that pushes does.
 
 ## `fastgate lint` and `fastgate typecheck`

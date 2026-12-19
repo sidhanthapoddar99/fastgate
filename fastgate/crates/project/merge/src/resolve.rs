@@ -25,6 +25,12 @@ pub(crate) struct Found {
 }
 
 pub(crate) fn resolve(request: &Request) -> fastgate_diag::Result<Found> {
+    if cfg!(windows) && !request.dry_run {
+        return Err(refuse(
+            &code::MERGE_NO_LOCK_PASSING,
+            "`fastgate merge` cannot land on Windows yet: a lock cannot pass to the git writers and the version command there, so one could outlive fastgate and write beside the next merge. Nothing was written. `--dry-run` works; land from Linux or macOS, or with git. Landing on Windows needs each writer in a Job that ends with fastgate".into(),
+        ));
+    }
     git::require_version(&request.from)?;
     let worktrees = Worktree::list(&request.from)?;
     let main = worktrees.first().map(|tree| tree.path.clone());
@@ -106,4 +112,28 @@ fn into(request: &Request, main: &Path) -> fastgate_diag::Result<String> {
 
 pub(crate) fn refuse(code: &'static fastgate_diag::Code, why: String) -> Box<Diagnostic> {
     Diagnostic::error(code, why).boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(dry_run: bool) -> Request {
+        Request {
+            from: std::env::temp_dir().join("fastgate-merge-no-repository"),
+            branch: "feature".into(),
+            into: Some("main".into()),
+            version: Vec::new(),
+            version_args: Vec::new(),
+            after: Vec::new(),
+            dry_run,
+        }
+    }
+
+    #[test]
+    fn a_landing_refuses_on_windows_before_it_reads_anything_and_a_dry_run_does_not() {
+        let refused = |dry_run| resolve(&request(dry_run)).err().map(|why| why.code.id);
+        assert_eq!(refused(false) == Some("FG3032"), cfg!(windows));
+        assert_ne!(refused(true), Some("FG3032"));
+    }
 }
