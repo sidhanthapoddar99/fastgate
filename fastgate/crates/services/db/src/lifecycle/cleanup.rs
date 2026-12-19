@@ -101,9 +101,12 @@ fn drop_locked(
     };
     let mut mgmt = connect(lease.shard, timings)?;
     let started = Instant::now();
+    let inside = crate::server::target(rf.ports[lease.shard], &rf.password, &copy.name);
+    let disposable = || crate::server::dedicated(&rf.server_dir());
     if let Some((bound, hook)) = hook
         && copy::published(&mut mgmt, &copy)?
     {
+        copy::release_prepared(&mut mgmt, &copy, (&inside, &disposable))?;
         connect_for_cleanup(rf, lease, &mut mgmt)?;
         drop(width);
         drop(mgmt);
@@ -114,7 +117,6 @@ fn drop_locked(
     } else {
         drop(width);
     }
-    let inside = crate::server::target(rf.ports[lease.shard], &rf.password, &copy.name);
     drop_copy(rf, (&copy, &inside), mgmt, cleaned)
 }
 

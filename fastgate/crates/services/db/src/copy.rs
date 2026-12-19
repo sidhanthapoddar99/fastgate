@@ -208,12 +208,34 @@ pub(crate) fn drop_timed(
     })
 }
 
-fn drop_owned(
+/// Before a borrower's hook runs on the copy: rolls back the prepared transactions the borrower
+/// left in the copy's own database, whose locks the hook would otherwise wait on for good. Every
+/// check of the copy's drop applies first, so nothing is touched that the drop would refuse.
+pub(crate) fn release_prepared(
     mgmt: &mut Conn,
     copy: &Copy,
-    (inside, disposable): (Option<&Target>, &dyn Fn() -> bool),
-    timings: &mut DropTimings,
-) -> Result<(), crate::wire::PgError> {
+    (inside, disposable): (&Target, &dyn Fn() -> bool),
+) -> fastgate_diag::Result<()> {
+    let released = proved(mgmt, copy, disposable).and_then(|proof| match proof.published {
+        true => roll_back_prepared(mgmt, copy, inside),
+        false => Ok(()),
+    });
+    released.map_err(|e| {
+        Diagnostic::error(
+            &code::DROP_FAILED,
+            format!("could not end what is left in the copy {}: {e}", copy.name),
+        )
+        .boxed()
+    })
+}
+
+/// The copy's ownership proof, once its drop may go on: the database carries the broker's marker,
+/// and a role that owns another database may keep it only on a server made for one run alone.
+fn proved(
+    mgmt: &mut Conn,
+    copy: &Copy,
+    disposable: &dyn Fn() -> bool,
+) -> Result<ownership::Ownership, crate::wire::PgError> {
     let proof = ownership::inspect(mgmt, copy)?;
     if proof.present && !proof.published {
         return Err(crate::wire::PgError::Protocol(
@@ -223,12 +245,22 @@ fn drop_owned(
     // Another database the role owns may have been handed to it rather than made by its case, so
     // it is never dropped here. On a server made for one run alone it stays, with the role, until
     // the whole server is removed; anywhere else the drop refuses.
-    let keep_role = proof.role_owns_other_databases;
-    if keep_role && !disposable() {
+    if proof.role_owns_other_databases && !disposable() {
         return Err(crate::wire::PgError::Protocol(
             "the copy role still owns other databases".into(),
         ));
     }
+    Ok(proof)
+}
+
+fn drop_owned(
+    mgmt: &mut Conn,
+    copy: &Copy,
+    (inside, disposable): (Option<&Target>, &dyn Fn() -> bool),
+    timings: &mut DropTimings,
+) -> Result<(), crate::wire::PgError> {
+    let proof = proved(mgmt, copy, disposable)?;
+    let keep_role = proof.role_owns_other_databases;
     if proof.published {
         if let Some(inside) = inside {
             roll_back_prepared(mgmt, copy, inside)?;

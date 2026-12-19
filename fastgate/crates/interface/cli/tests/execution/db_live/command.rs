@@ -495,6 +495,74 @@ fn a_prepared_transaction_left_in_a_copy_is_rolled_back_before_its_drop() {
     project.assert_nothing_left();
 }
 
+/// SQL that the server's own superuser runs in `database`, inside the shard's container.
+fn superuser(container: &str, database: &str, sql: &str) -> String {
+    let out = std::process::Command::new("docker")
+        .env("DOCKER_HOST", super::docker_host())
+        .args(["exec", container, "psql", "-U", "fastgate", "-d", database])
+        .args(["-v", "ON_ERROR_STOP=1", "-tAc", sql])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{sql}: {said}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// A prepared transaction that holds a row the before-drop hook changes is rolled back before the
+/// hook runs, so the hook never waits on its locks, and a prepared transaction of another database
+/// on the same server is left as it is.
+#[test]
+fn a_hook_never_waits_on_what_a_prepared_transaction_holds() {
+    let project = Project::new();
+    commands(&project);
+    let hook = "url=${DATABASE_URL%%\\?*}; schema=${DATABASE_URL##*%3D}\n\
+        c=$(docker ps --format '{{.ID}} {{.Ports}}' | grep \":$PGPORT->\" | cut -d' ' -f1)\n\
+        timeout 20 docker exec \"$c\" psql -U fastgate -d \"${url##*/}\" -v ON_ERROR_STOP=1 \\\n\
+          -c \"UPDATE $schema.seeded SET n = 2\" > \"$SEEN/hook\" 2>&1\n";
+    project.write("drop.sh", hook);
+    let env = "env = { APP_URL = \"{url}\" }";
+    let settings = "settings = [\"max_prepared_transactions=2\"]";
+    let drop = "before-drop = { command = [\"sh\", \"drop.sh\"] }";
+    project.configure(env, &format!("{settings}\n{drop}\n{env}"));
+    commit(
+        dir_of(&project),
+        "a hook that changes a row a transaction holds",
+    );
+    std::fs::write(project.seen.join("hold"), "").unwrap();
+    let mut command = project.command(&["run", "whole", "--json"]);
+    let mut starter = Starter::spawn(&mut command, dir_of(&project));
+    starter.wait_for(&project.seen.join("whole"), "the launch to run");
+    let url = &saw(&project, "whole")[0];
+    let schema = url.rsplit("%3D").next().unwrap();
+    let mut copy = connect(url);
+    copy.execute(&format!(
+        "CREATE TABLE {schema}.seeded (n int); INSERT INTO {schema}.seeded VALUES (1)"
+    ))
+    .unwrap();
+    let held =
+        format!("BEGIN; UPDATE {schema}.seeded SET n = 3; PREPARE TRANSACTION 'fg_holds_row'");
+    copy.execute(&held).unwrap();
+    let status = project.status();
+    let container = status["db"]["servers"][0]["shards"][0]["container"]
+        .as_str()
+        .unwrap();
+    let unrelated = "BEGIN; CREATE TABLE unrelated (); PREPARE TRANSACTION 'fg_unrelated'";
+    superuser(container, "postgres", unrelated);
+    std::fs::remove_file(project.seen.join("hold")).unwrap();
+    let started = std::time::Instant::now();
+    let out = starter.finish();
+    let report = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{report}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(15),
+        "{report}"
+    );
+    let kept = "SELECT gid FROM pg_prepared_xacts";
+    assert_eq!(superuser(container, "postgres", kept), "fg_unrelated");
+    superuser(container, "postgres", "ROLLBACK PREPARED 'fg_unrelated'");
+    project.assert_nothing_left();
+}
+
 /// A command gets what is left of its target's time once its copy is ready, not the whole time
 /// again: a copy that takes most of it leaves the command too little to pass.
 #[test]
