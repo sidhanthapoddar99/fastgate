@@ -1,6 +1,8 @@
 //! A recipe may observe a transient file which even a content hash cannot show.
-//! Keep the revision evidence in the coordinator and send each worker only its seal.
-use super::{Run, Snapshot, around};
+//! A worker always decides from the full digest. It opens a diagnostic
+//! index only after a mismatch, to name current inputs in the refusal.
+use super::{Run, SealedFile, Snapshot, around};
+use fastgate_base::fs::claimed::Claimed;
 use fastgate_cache::declared::Preparation;
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
 use std::collections::BTreeMap;
@@ -17,6 +19,48 @@ pub type Revisions = BTreeMap<String, Option<Revision>>;
 pub struct Seal {
     pub folders: Option<[u8; 32]>,
     pub change: Option<PreparationChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    details: Option<SealedFile>,
+}
+
+/// Share one temporary diagnostic index across workers with identical
+/// inputs. Missing details cannot change the admission decision.
+pub struct Evidence<'a> {
+    dir: &'a Claimed,
+    files: BTreeMap<[u8; 32], Option<SealedFile>>,
+}
+
+impl<'a> Evidence<'a> {
+    pub fn new(dir: &'a Claimed) -> Self {
+        Self {
+            dir,
+            files: BTreeMap::new(),
+        }
+    }
+
+    pub fn attach(&mut self, seal: &mut Seal, paths: &Preparation) {
+        let digest = paths.digest();
+        seal.folders = Some(digest);
+        if !seal.blocked() {
+            let next = self.files.len();
+            seal.details = self
+                .files
+                .entry(digest)
+                .or_insert_with(|| {
+                    let name = format!(".prepared-{next}.bin");
+                    SealedFile::write(self.dir, &name, &paths.worker_details()?)
+                })
+                .clone();
+        }
+    }
+}
+
+impl Drop for Evidence<'_> {
+    fn drop(&mut self) {
+        for file in self.files.values().flatten() {
+            let _ = std::fs::remove_file(self.dir.path().join(&file.file));
+        }
+    }
 }
 
 impl Seal {
@@ -85,6 +129,42 @@ impl Run<'_> {
         }
     }
 
+    fn worker_revision(&self, target: &str) -> Option<&Revision> {
+        self.revisions.as_ref()?.get(target)?.as_ref()
+    }
+
+    /// An edit after the coordinator's last check supersedes any retry
+    /// note for this worker alone. A shared refusal already has its note.
+    pub(crate) fn blocked_preparation(
+        &mut self,
+        target: &str,
+        step: &str,
+        seal: &Seal,
+        dir: &Claimed,
+    ) -> String {
+        if seal.blocked()
+            && let Some(change) = &seal.change
+        {
+            return change.message();
+        }
+        let row = self.worker_revision(target);
+        let outcome = if row.is_some() && seal.folders.is_some() {
+            PreparationOutcome::Blocked
+        } else {
+            PreparationOutcome::Unproven
+        };
+        let (paths, removed) = row
+            .and_then(|row| {
+                let bytes = seal.details.as_ref()?.read(dir, Preparation::MAX_DETAILS)?;
+                Some(row.paths.worker_changes(&bytes))
+            })
+            .unwrap_or_default();
+        let note = super::preparation_note::change(step, outcome, paths, removed, self.redactor());
+        let message = note.message();
+        self.preparation.insert(target.into(), note);
+        message
+    }
+
     pub(crate) fn confirms(&self, target: &str, seal: &Seal) -> bool {
         if seal.blocked() {
             return false;
@@ -92,10 +172,7 @@ impl Run<'_> {
         let Some(expected) = seal.folders else {
             return false;
         };
-        self.revisions
-            .as_ref()
-            .and_then(|rows| rows.get(target))
-            .and_then(Option::as_ref)
+        self.worker_revision(target)
             .is_some_and(|row| row.paths.digest() == expected)
     }
 }

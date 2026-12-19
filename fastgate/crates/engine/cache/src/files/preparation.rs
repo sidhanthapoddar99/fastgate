@@ -38,6 +38,66 @@ impl Preparation {
         hash.finalize().into()
     }
 
+    // Only used to explain an already rejected handoff. Never put
+    // names on disk or use these short fingerprints to accept a job.
+    pub const MAX_DETAILS: usize = 8 << 20;
+
+    fn details(&self) -> impl Iterator<Item = (&Path, [u8; 16], &[u8])> {
+        self.files
+            .iter()
+            .chain(&self.directories)
+            .map(|(path, revision)| {
+                let hash = Sha256::digest(path.as_os_str().as_encoded_bytes());
+                let mut id = [0; 16];
+                id.copy_from_slice(&hash[..16]);
+                (path.as_ref(), id, &revision[..16])
+            })
+    }
+
+    pub fn worker_details(&self) -> Option<Vec<u8>> {
+        let size = (self.files.len() + self.directories.len()) * 32;
+        if size > Self::MAX_DETAILS {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(size);
+        for (_, id, revision) in self.details() {
+            bytes.extend_from_slice(&id);
+            bytes.extend_from_slice(revision);
+        }
+        Some(bytes)
+    }
+
+    pub fn worker_changes(&self, bytes: &[u8]) -> (Vec<PathBuf>, usize) {
+        // One name may supply both a file revision and a directory
+        // revision (for example a link to a directory).
+        let mut old = BTreeSet::new();
+        for row in bytes.as_chunks::<32>().0 {
+            let mut id = [0; 16];
+            id.copy_from_slice(&row[..16]);
+            old.insert((id, &row[16..]));
+        }
+        let mut paths = BTreeSet::new();
+        let mut parents = BTreeSet::new();
+        let mut current = BTreeMap::new();
+        for (name, id, revision) in self.details() {
+            current.insert(id, name);
+            if !old.remove(&(id, revision)) {
+                paths.insert(name);
+                parents.extend(name.ancestors().skip(1));
+            }
+        }
+        let mut removed = BTreeSet::new();
+        for (id, _) in old {
+            if let Some(&name) = current.get(&id) {
+                paths.insert(name);
+                parents.extend(name.ancestors().skip(1));
+            } else {
+                removed.insert(id);
+            }
+        }
+        (children(paths, parents), removed.len())
+    }
+
     /// Count unique changes across consumers without returning old names.
     pub fn changes<'a>(
         pairs: impl IntoIterator<Item = (&'a Self, &'a Self)>,
@@ -65,23 +125,27 @@ impl Preparation {
         // Prefer a changed child over its parent. A directory that moved
         // alone is evidence of a transient child in its own right.
         removed.retain(|name| !paths.contains(name));
-        let shown = paths
-            .into_iter()
-            .filter(|path| !parents.contains(path))
-            .map(|path| {
-                if path.as_os_str().is_empty() {
-                    ".".into()
-                } else {
-                    path.to_owned()
-                }
-            });
-        (shown.collect(), removed.len())
+        (children(paths, parents), removed.len())
     }
 
     #[cfg(test)]
     pub(crate) fn changed(&self, after: &Self) -> (Vec<PathBuf>, usize) {
         Self::changes([(self, after)])
     }
+}
+
+fn children<'a>(paths: BTreeSet<&'a Path>, parents: BTreeSet<&'a Path>) -> Vec<PathBuf> {
+    paths
+        .into_iter()
+        .filter(|path| !parents.contains(path))
+        .map(|path| {
+            if path.as_os_str().is_empty() {
+                ".".into()
+            } else {
+                path.to_owned()
+            }
+        })
+        .collect()
 }
 
 /// Shared by all leaves using the same listing moment. A later look may

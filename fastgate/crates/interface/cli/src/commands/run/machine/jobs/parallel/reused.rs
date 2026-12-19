@@ -436,33 +436,19 @@ fn only(notes: &Notes, name: &str) -> Notes {
 fn write_shared_metadata(
     dir: &Folder,
     shared: &verdict_cache::SharedMetadata,
-) -> Option<crate::frame::worker::SharedMetadataRef> {
+) -> Option<verdict_cache::SealedFile> {
     const FILE: &str = ".shared-metadata.json";
     let mut writer =
         fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::SharedMetadata::MAX_BYTES, 0);
     serde_json::to_writer(&mut writer, shared).ok()?;
-    write_sealed(dir, FILE, &writer.buf)
+    verdict_cache::SealedFile::write(dir, FILE, &writer.buf)
 }
 
 fn write_before_handoff(
     dir: &Folder,
     handoff: &verdict_cache::BeforeHandoff,
-) -> Option<crate::frame::worker::SharedMetadataRef> {
+) -> Option<verdict_cache::SealedFile> {
     const FILE: &str = ".before-handoff.bin";
     let bytes = handoff.to_bytes()?;
-    write_sealed(dir, FILE, &bytes)
-}
-
-fn write_sealed(
-    dir: &Folder,
-    file: &str,
-    bytes: &[u8],
-) -> Option<crate::frame::worker::SharedMetadataRef> {
-    use sha2::{Digest, Sha256};
-    fastgate_base::fs::atomic::write_unflushed(&dir.path().join(file), bytes).ok()?;
-    let sha256 = fastgate_base::hex::encode(Sha256::digest(bytes));
-    Some(crate::frame::worker::SharedMetadataRef {
-        file: file.to_owned(),
-        sha256,
-    })
+    verdict_cache::SealedFile::write(dir, FILE, &bytes)
 }

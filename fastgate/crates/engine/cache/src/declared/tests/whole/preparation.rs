@@ -12,6 +12,9 @@ fn proof(checkout: &Checkout) -> Preparation {
 
 fn changed(before: &Preparation, after: &Preparation, name: &str) {
     assert_ne!(before.digest(), after.digest(), "{name}");
+    let details = before.worker_details().unwrap();
+    assert_eq!(before.worker_changes(&details), (Vec::new(), 0));
+    assert_eq!(after.worker_changes(&details), before.changed(after));
     let (paths, removed) = before.changed(after);
     assert_eq!(removed, 0);
     assert!(paths.contains(&PathBuf::from(name)), "{name}: {paths:?}");
@@ -36,7 +39,11 @@ fn removed_files_are_counted_without_returning_their_names() {
     c.write("app/dist/seed", "present");
     let before = proof(&c);
     c.remove("app/dist/seed");
-    let (names, removed) = before.changed(&proof(&c));
+    let details = before.worker_details().unwrap();
+    assert!(!details.windows(4).any(|word| word == b"seed"));
+    let after = proof(&c);
+    assert_eq!(after.worker_changes(&details).1, 1);
+    let (names, removed) = before.changed(&after);
     assert_eq!(removed, 1);
     assert!(names.is_empty(), "{names:?}");
 }
