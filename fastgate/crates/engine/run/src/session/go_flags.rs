@@ -16,6 +16,15 @@ use std::time::Duration;
 type Env = BTreeMap<String, String>;
 type Answers = BTreeMap<String, Result<String, String>>;
 
+/// The variables besides Go's own `GO…` ones that find Go and its settings file.
+const SETTINGS: [&str; 5] = ["PATH", "HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"];
+
+/// Whether `go env GOFLAGS` can read the variable `name`: one of Go's own, or one of [`SETTINGS`].
+/// Only these must be text to ask it.
+fn go_reads(name: &str) -> bool {
+    name.starts_with("GO") || SETTINGS.contains(&name)
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Command<'a> {
     cwd: &'a Path,
@@ -138,16 +147,17 @@ impl GoFlags {
         isolated: bool,
     ) -> fastgate_diag::Result<()> {
         let failed = |why: String| Diagnostic::error(&code::CANNOT_START, why).boxed();
-        let inherited;
-        let original = if isolated || lookup(env, "GOFLAGS").is_some_and(|flags| !flags.is_empty())
-        {
-            &*env
+        // Go is asked with the variables it can read; one it cannot read may be anything. A Go
+        // command still stops when one it reads is not text, and another command goes on as when
+        // Go cannot answer.
+        let answer = if isolated || lookup(env, "GOFLAGS").is_some_and(|flags| !flags.is_empty()) {
+            self.effective(command, env)
         } else {
-            inherited =
-                super::environment::kept(command.cwd, env.clone(), env, &[]).map_err(failed)?;
-            &inherited
+            let configured = (env.clone(), &*env);
+            super::environment::kept_for(command.cwd, configured, &[], Some(&go_reads))
+                .and_then(|inherited| self.effective(command, &inherited))
         };
-        let mut flags = match self.effective(command, original) {
+        let mut flags = match answer {
             Ok(Some(flags)) => flags,
             Ok(None) => return Ok(()),
             Err(why) if is_go(command.program) || lock(&self.required).contains(id) => {
@@ -179,17 +189,10 @@ fn context(cwd: &Path, go: &str, env: &Env) -> String {
     hash.update(cwd.as_os_str().as_encoded_bytes());
     hash.update([0]);
     hash.update(go.as_bytes());
-    for name in [
-        "PATH",
-        "HOME",
-        "USERPROFILE",
-        "APPDATA",
-        "XDG_CONFIG_HOME",
-        "GOENV",
-        "GOROOT",
-        "GOTOOLCHAIN",
-        "GOWORK",
-    ] {
+    for name in SETTINGS
+        .into_iter()
+        .chain(["GOENV", "GOROOT", "GOTOOLCHAIN", "GOWORK"])
+    {
         hash.update([0]);
         if let Some(value) = lookup(env, name) {
             hash.update(value.as_bytes());
@@ -207,7 +210,8 @@ fn original(
     if config.strict_env {
         super::environment::strict(config, languages, root, own, own.clone()).map_err(|d| d.cause)
     } else {
-        super::environment::kept(root, own.clone(), own, &config.pass_env)
+        let configured = (own.clone(), own);
+        super::environment::kept_for(root, configured, &config.pass_env, Some(&go_reads))
     }
 }
 

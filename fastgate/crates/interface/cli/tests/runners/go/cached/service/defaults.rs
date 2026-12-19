@@ -1,6 +1,7 @@
 //! Only the private Go settings file enables the integration test.
 use super::{Sample, Value, fixture, fs, project};
 use crate::common;
+use std::ffi::OsStr;
 use std::path::Path;
 
 struct Service {
@@ -50,6 +51,11 @@ func TestSmoke(t *testing.T) {{
     }
 
     fn check(&self, targets: &[&str]) -> (Value, i32) {
+        self.check_with(targets, &[])
+    }
+
+    /// [`Service::check`] with the run's own variables `env` added.
+    fn check_with(&self, targets: &[&str], env: &[(&str, &OsStr)]) -> (Value, i32) {
         let cache = super::super::super::seed::suite_cache().map(|dir| ("GOCACHE", dir));
         let out = self
             .sample
@@ -63,6 +69,7 @@ func TestSmoke(t *testing.T) {{
             .env("GOTOOLCHAIN", "local")
             .env("PATH", &self.path)
             .env("GOENV", self.dir.path().join("settings"))
+            .envs(env.iter().copied())
             .output()
             .unwrap();
         common::document(&out)
@@ -272,4 +279,5 @@ env = {{ PATH = "{}:/bin", CGO_ENABLED = "0" }}
     assert_eq!(guard.probes(), 2);
 }
 
+mod not_text;
 mod shims;
