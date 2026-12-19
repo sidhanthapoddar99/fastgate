@@ -8,6 +8,7 @@
 mod kept;
 mod shared;
 
+use shared::SharedEntry;
 pub use shared::SharedMetadata;
 
 use crate::language::{SettledAnswer, Settles, ToolQuery};
@@ -56,6 +57,10 @@ pub(super) struct Answers {
     /// Settled questions and their settling probes asked in this phase, so confirmation refreshes
     /// only those probes while leaving non-settling probes and coordinator records intact.
     settled_keys: Mutex<BTreeSet<Asked>>,
+    /// Questions answered in this phase from `shared` rather than executed locally.
+    shared_keys: Mutex<BTreeSet<Asked>>,
+    /// Verified tool-probe stamps from this phase, moved into `earlier` on `next_phase()`.
+    stamps: Mutex<BTreeMap<Asked, SharedEntry>>,
     #[cfg(test)]
     calls: AtomicUsize,
     #[cfg(test)]
@@ -103,6 +108,8 @@ impl Answers {
             moment: Mutex::default(),
             earlier: None,
             settled_keys: Mutex::default(),
+            shared_keys: Mutex::default(),
+            stamps: Mutex::default(),
             #[cfg(test)]
             calls: AtomicUsize::new(0),
             #[cfg(test)]
@@ -173,7 +180,7 @@ impl Answers {
             }
         }
         if !moved.is_empty() {
-            self.earlier = Earlier::of(moment, moved);
+            self.earlier = Earlier::of(moment, moved, BTreeSet::new(), BTreeMap::new());
         }
     }
 
@@ -207,8 +214,18 @@ impl Answers {
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+        let shared = std::mem::take(
+            self.shared_keys
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let stamps = std::mem::take(
+            self.stamps
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         if !matches!(moment, Moment::Unseen) || !local.is_empty() {
-            self.earlier = Earlier::of(moment, local);
+            self.earlier = Earlier::of(moment, local, shared, stamps);
         }
         self.shared = None;
         self.recorded = None;
@@ -342,7 +359,11 @@ impl Answers {
         }
         let earlier = self.earlier.as_ref()?;
         let asked = |query: &ToolQuery| (query.clone(), effective.to_vec());
-        let answer = earlier.answer(&asked(query), files)?;
+        let key = asked(query);
+        if earlier.was_shared(&key) {
+            return None;
+        }
+        let answer = earlier.answer(&key, files)?;
         let mut fresh = Vec::with_capacity(settled_by.len());
         for by in settled_by {
             let was = earlier.answer(&asked(&by.query), files)?;
@@ -378,18 +399,44 @@ impl Answers {
         let asked = (query.clone(), effective.to_vec());
         let cell = {
             let mut local = self.local.lock().unwrap_or_else(PoisonError::into_inner);
-            Arc::clone(local.entry(asked).or_default())
+            Arc::clone(local.entry(asked.clone()).or_default())
         };
         cell.get_or_init(|| {
             if let Some(answer) = kept() {
                 return Ok(answer);
             }
-            if let Some(answer) = self
+            if let Some(earlier) = &self.earlier {
+                let current_files = self
+                    .moment
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .files()
+                    .cloned();
+                if let Some(files) = current_files
+                    && let Some((outcome, entry)) =
+                        earlier.verified_stamp(&asked, query, env, &files)
+                {
+                    self.stamps
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(asked, entry);
+                    return outcome;
+                }
+            }
+            if let Some((outcome, entry)) = self
                 .shared
                 .as_ref()
-                .and_then(|shared| shared.lookup(&self.keys, query, effective, env))
+                .and_then(|shared| shared.lookup_entry(&self.keys, query, effective, env))
             {
-                return Ok(answer);
+                self.shared_keys
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(asked.clone());
+                self.stamps
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(asked, entry);
+                return outcome;
             }
             #[cfg(test)]
             {
@@ -399,11 +446,17 @@ impl Answers {
                 }
             }
             let result = run(query, env, limit);
-            if let Ok(answer) = &result
-                && let Some(recorded) = &self.recorded
-            {
-                let mut recorded = recorded.lock().unwrap_or_else(PoisonError::into_inner);
-                recorded.record(&self.keys, query, effective, env, answer);
+            if let Some(entry) = shared::capture_entry(&self.keys, query, effective, env, &result) {
+                if let Some(recorded) = &self.recorded {
+                    recorded
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(entry.clone());
+                }
+                self.stamps
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(asked, entry);
             }
             result
         })
@@ -473,59 +526,4 @@ pub fn run(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fastgate_store::Home;
-    use std::sync::Barrier;
-
-    #[test]
-    fn many_threads_asking_the_same_question_run_the_tool_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let keys = Home::fixture(dir.path().join("home")).case_keys().unwrap();
-
-        let query = ToolQuery {
-            program: "git".into(),
-            args: vec!["--version".into()],
-            cwd: dir.path().to_owned(),
-        };
-        let path = std::env::var("PATH").unwrap_or_default();
-        let mut env = BTreeMap::new();
-        env.insert("PATH".into(), path.clone());
-        let effective = vec![(OsString::from("PATH"), OsString::from(path))];
-        let mut answers = Answers::new(keys);
-        answers.set_run_delay(Duration::from_millis(50));
-
-        let threads = 8;
-        let barrier = Barrier::new(threads);
-        let results: Vec<_> = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..threads)
-                .map(|_| {
-                    let query = &query;
-                    let effective = &effective;
-                    let env = &env;
-                    let answers = &answers;
-                    let barrier = &barrier;
-                    scope.spawn(move || {
-                        barrier.wait();
-                        answers.ask(query, effective, env)
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().unwrap())
-                .collect()
-        });
-
-        let first = results[0].as_ref().expect("git --version succeeded");
-        assert!(first.contains("git version"), "{first:?}");
-        for result in &results {
-            assert_eq!(result.as_ref().ok(), Some(first));
-        }
-        assert_eq!(
-            answers.calls(),
-            1,
-            "tool must run exactly once across concurrent callers"
-        );
-    }
-}
+mod tests;
