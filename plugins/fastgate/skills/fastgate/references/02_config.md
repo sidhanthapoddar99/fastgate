@@ -71,6 +71,7 @@ Set `min-version` under `[general]` to the newest release whose keys the config 
 
 | Version | Keys and values it adds |
 |---|---|
+| 0.4.2 | `runner = "bun-check"`; `[typescript.typecheck] checker` |
 | 0.4.1 | `rung = "check"`; a `command` target with any `rung` that `fastgate gate` runs; `database` on a `command` target; Clippy `args = ["--target=<triple>"]`; `[retention] listed-runs` in the global config |
 | 0.4.0 | `[gate]`, `[merge]`, `[cache.data-names]`, Bun's `test-files` and `bunfig`, Vitest's `runtime` |
 | 0.3.4 | `before-rename` and `expand` on database hooks, `worker-urls-env`, `case-prefixes`, a `launcher` that ends in `{args}` |
@@ -452,7 +453,7 @@ A unit is a target whose `runner` is one of these tools. Its `rung` must match, 
 | `ruff`, `oxlint` | `"lint"` |
 | `clippy` | `"lint"` or `"typecheck"` |
 | `oxfmt`, `rustfmt` | `"format"` |
-| `mypy`, `ty`, `tsc` | `"typecheck"` |
+| `mypy`, `ty`, `tsc`, `bun-check` | `"typecheck"` |
 
 This is a filled example for one Rust crate whose test target `core` belongs to the `crates` boundary:
 
@@ -489,7 +490,7 @@ components = ["clippy", "rustfmt"]
 | `executable` | the tool's path, relative to `root`, such as `.venv/bin/ruff`. Without it, the tool comes from `PATH` |
 | `launcher` | words before the tool, such as `["uv", "run"]` |
 | `args` | extra words for the tool |
-| `project-file` | for `tsc`: its config. Without it, the nearest `tsconfig.json` from `root` up. A project with `references` is refused |
+| `project-file` | for `tsc` and `bun-check`: its config. Without it, the nearest `tsconfig.json` from `root` up. A project with `references` is refused |
 
 - Never name a unit in a rule, in `reaches` or in `selects` (FG9009), because the test plan is made without units.
 - Lint and format units check the changed files. Typecheck and Clippy units check their whole scope. A change to `fastgate.toml` or to a tool's own config makes a unit check its whole scope.
@@ -519,6 +520,37 @@ components = ["clippy", "rustfmt"]
 - A warning from Clippy fails the unit.
 - To check Clippy on both the lint and the typecheck rung, give both units the same root, version and arguments. The typecheck rung then reuses the lint result.
 - For a Rust file outside a package, give rustfmt the edition: `args = ["--edition=2024"]`.
+
+### TypeScript: bun check or tsc
+
+A `tsc` unit runs as `bun check` when Bun 1.5 or later is found for the project, because Bun checks the same program several times faster and keeps its state between runs. fastgate never installs Bun.
+
+- Bun comes from the project's pin first, then `PATH`. The pin is the nearest `.bun-version`, `bun` in `.tool-versions`, `bun` under `[tools]` in `mise.toml` or `.mise.toml`, or `"packageManager": "bun@<version>"` in `package.json`, from the unit's `root` up. Bun's `--version` runs in the unit's folder, so a version manager's shim follows that pin.
+- The report names the checker and its version, such as `bun-check 1.5.0`, and so does the pass. Another Bun version checks again.
+- `fastgate typecheck` and `fastgate run` keep Bun's state in fastgate's home, one file per unit. `fastgate gate` checks with no state, so its pass always has a full check behind it, and a gate reuses only another gate's pass. A failure in any mode clears both passes and the kept state.
+- A pass needs Bun's summary to show that it checked the program's TypeScript sources. An empty, skipped or unfinished check could not run (FG9004).
+- The unit stays on tsc, with FG9018 saying why, when no Bun 1.5 or later is found, the Bun found is not the pinned one, the project uses Yarn Plug'n'Play, or the tsconfig has `references` or `contentMappers`.
+- A Bun check warns with FG9018 when the project installs a TypeScript major.minor other than Bun's, and when `strict` is off, because that is where its parity with tsc is weakest.
+- A tsconfig plugin with `transform` stops the unit with FG9018 and exit 3, unless the project's installed tsc carries ts-patch, because only a patched compiler reports that plugin's errors.
+
+To keep tsc, which a project that must match its editor's TypeScript exactly may want, write this in `fastgate.toml`:
+
+```toml
+[typescript.typecheck]
+checker = "tsc"   # every tsc unit stays on tsc; the default is "bun-check"
+```
+
+`runner = "bun-check"` asks for Bun by name, with no fallback. Its `version` is Bun's, as `bun --version` prints it:
+
+```toml
+[target.web-types]
+runner = "bun-check"
+rung = "typecheck"
+root = "web"
+version = "1.5.0"           # `bun --version` prints 1.5.0
+project-file = "tsconfig.json"
+follows = ["web"]
+```
 
 ## Rust targets
 
@@ -710,6 +742,7 @@ worker-urls-env = "TEST_WORKER_DATABASE_URLS"
 |---|---|---|
 | `threads` in `[lint]`, `[format]` or `[typecheck]`, or in a language's table such as `[typescript.lint]` | none | the most threads for oxlint, oxfmt, tsc, Ruff, ty and Clippy. mypy and rustfmt have no such setting |
 | `threads` in `[test]`, `[rust.test]`, `[go.test]`, `[typescript.test]` or `[python.test]` | none | the most threads for test targets. It never applies to a `command` target |
+| `[typescript.typecheck] checker` | `"bun-check"` | `"tsc"` keeps every `tsc` unit on tsc. § TypeScript: bun check or tsc |
 | `[python.typecheck.mypy] incremental` | `false` | mypy keeps its cache between runs, in fastgate's home. Leave it off where a tool writes files with old times, such as `cp -p` or `rsync -t`, because mypy then misses the change |
 
 For Go:
@@ -735,6 +768,7 @@ Review boundary warnings under § Warning switches. These additional warnings he
 | FG4015 | a target's `data-readers` does nothing, or Cargo could not list the packages to check its names. An entry that names something that is not there is an error, exit 2 | § Which packages a changed data file runs |
 | FG4016 | Cargo could not list the packages, so the Rust programs that the reads table names went unchecked, or a package whose build can read files that no tool names, such as a Rust build script or Go's cgo, has no entry of its own, so the table narrows no target that builds it, or doctests read files fastgate cannot list, so the table narrows no target that runs them. An entry that names something that is not there, a glob that matches no file, or a table that cannot be read is an error, exit 2 | `04_reuse.md` § The reads table |
 | FG9017 | a native unit checks a language on one of the lint and typecheck rungs, and no unit on the other rung checks the same folder, so the first edit to such a file stops `fastgate gate` with FG9016. It counts only a folder that holds a tracked file of the language, so Oxlint over JavaScript alone needs no `tsc`, and it stays quiet for a rung that `[gate] without` names | add the unit the note shows, in the same boundary file, and set its `version` to what the tool prints. The note copies `root`, `launcher`, `follows` and the executable's folder, and suggests Clippy for Rust, mypy for Python and `tsc` or Oxlint for TypeScript. A project may use `ty` in place of mypy |
+| FG9018 | a `tsc` unit stays on tsc, and the note says why, or a Bun check notes a TypeScript version other than the project's or `strict` off | install Bun 1.5 or later, match the pin, or keep tsc on purpose with `[typescript.typecheck] checker = "tsc"` |
 
 Its hints are advice and no fault, such as a project with tests that no target covers.
 
