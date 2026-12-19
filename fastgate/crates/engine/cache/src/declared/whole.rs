@@ -388,7 +388,7 @@ impl Whole {
         }
         if !self.ignored.same_read_parents(now) {
             return Err(refusal(
-                "the parent folder of a missing declared read changed during the command",
+                "a folder covered by a declared read changed during the command",
             ));
         }
         self.sort_created(created, out);

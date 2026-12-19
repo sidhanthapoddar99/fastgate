@@ -1,4 +1,4 @@
-//! A temporary glob match need not appear in either file inventory.
+//! A temporary input need not appear in either file inventory.
 //! Its parent's revision still records the creation and removal.
 
 use super::{Digests, Entries, Files, Kind, Stop, Walk, missing_parent, refused, slashes};
@@ -20,7 +20,7 @@ impl Walk<'_> {
         Ok(())
     }
 
-    pub(super) fn glob_parents(
+    pub(super) fn tree_parents(
         &self,
         files: &Files,
         entries: &Entries,

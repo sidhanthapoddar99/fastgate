@@ -95,7 +95,7 @@ pub struct Ignored {
     files: Digests,
     /// The revision of everything above, which also shows a change that was undone.
     pub(super) revisions: Digests,
-    /// Parent revisions for absent literal reads and possible glob matches, compared only within a run.
+    /// Directory revisions for declared reads, compared only within a run.
     pub(super) read_parents: Digests,
     /// Only the final look classifies new entries. Handed-off starts never publish outputs.
     reads: Option<(PathBuf, crate::globs::GlobScope)>,

@@ -45,7 +45,7 @@ fn creating_a_sibling_can_hide_a_transient_read_in_the_same_parent() {
         first["targets"][0]["cache"]["why"]
             .as_str()
             .unwrap()
-            .contains("parent folder of a missing declared read"),
+            .contains("a folder covered by a declared read changed during the command"),
         "{first}"
     );
     let second = f.run("one");
