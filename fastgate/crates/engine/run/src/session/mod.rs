@@ -684,28 +684,13 @@ fn launch(
     stage: &mut Stage<'_>,
     cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
-    let strict = if req.config.strict_env {
-        let configured = t.environment(req);
-        match environment::strict(req.config, req.languages, req.root, &t.run.env, configured) {
-            Ok(env) => Some(env),
-            Err(fault) => {
-                let log = t.dir.path().join(format!("{}.log", t.name));
-                return target::Leaf::blocked(faulted(t.name, log, *fault));
-            }
-        }
-    } else {
-        None
-    };
-    let (mut cache, replay) = match cache {
-        Some(cache) if reuse::eligible(req, t, cache) => {
-            let replay = cache.replay(t.name);
-            (Some(cache), replay)
-        }
-        // A target excluded from lookup has no command inspection to
-        // establish that its runner can rely on a file-only result.
-        Some(_) => (None, ToolReplay::Off),
-        None => (None, ToolReplay::Allow),
-    };
+    let mut cache = cache.filter(|cache| reuse::eligible(req, t, cache));
+    let replay = verdict_cache::tool_replay(
+        req.config,
+        t.name,
+        t.part.map(|part| part.parent),
+        cache.as_deref(),
+    );
     if let Some(cache) = cache.as_deref_mut() {
         cache.target_starts(t.name);
     }
@@ -737,7 +722,6 @@ fn launch(
         watch,
         stage.progress,
         stage.phase,
-        strict,
         (probes, test_files),
     );
     if let Some(cache) = cache {

@@ -1,6 +1,7 @@
 //! Whether a target may reuse a pass, and the reasons that say why not.
 
 use super::reach::SESSION_NAMES;
+use crate::contract::ToolReplay;
 use fastgate_diag::Code;
 use fastgate_workspace::config::{Config, Loaded, RunKind, keys::target::CacheInputs};
 
@@ -44,10 +45,7 @@ pub(super) fn refusal(loaded: &Loaded, target: &str) -> Option<Reason> {
     if reads_external(&loaded.config, target) {
         reasons.push("the target reads an external tree outside the pass key");
     }
-    if SESSION_NAMES
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
-    {
+    if in_database_session() {
         reasons.push("the run is inside a database session, whose state is outside the pass key");
     }
     let code = run.kind.suite().and_then(|s| s.selection_refusal());
@@ -65,6 +63,43 @@ pub(super) fn refusal(loaded: &Loaded, target: &str) -> Option<Reason> {
         why: reasons.join("\n"),
         code,
     })
+}
+
+fn in_database_session() -> bool {
+    SESSION_NAMES
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
+
+/// Decide once for all runners. A whole pass can hold image IDs that a tool's
+/// cache cannot. A skipped or failed lookup proves nothing about scripts, even
+/// when the reason for skipping it was unrelated to the service.
+pub(crate) fn tool_replay(
+    config: &Config,
+    target: &str,
+    parent: Option<&str>,
+    cache: Option<&super::Run<'_>>,
+) -> ToolReplay {
+    if config.fresh_results.contains(target) {
+        return ToolReplay::Off;
+    }
+    if let Some(replay) = cache.and_then(|run| run.inspected_replay(target)) {
+        return replay;
+    }
+    let run = &config.runs[target];
+    if !run.needs.is_empty()
+        || !run.wrap.is_empty()
+        || run.kind.arguments().next().is_some()
+        || parent.is_some_and(|name| !config.runs[name].needs.is_empty())
+        || reads_external(config, target)
+        || in_database_session()
+    {
+        ToolReplay::Off
+    } else {
+        // A plain native runner has no other commands to inspect. A substring
+        // filter alone need not cost Go its package results.
+        ToolReplay::Allow
+    }
 }
 
 /// Whether a tree outside the checkout names the target, or a `parts` target that runs it.
@@ -137,6 +172,17 @@ mod tests {
         ] {
             let why = why(&body, rest).unwrap_or_default();
             assert!(why.contains(part), "{body}: {why:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_store_cannot_hide_settings_that_require_fresh_tests() {
+        for setting in ["cache-inputs = 'never'", "container-images = ['db:1']"] {
+            let target = loaded(&format!("runner = 'go'\n{setting}\n"), "");
+            assert!(
+                tool_replay(&target.config, "t", None, None) == ToolReplay::Off,
+                "{setting}"
+            );
         }
     }
 

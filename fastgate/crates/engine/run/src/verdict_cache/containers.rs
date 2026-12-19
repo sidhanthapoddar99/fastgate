@@ -114,6 +114,8 @@ pub(super) fn images(
         let fact = |(name, id): (&&str, &str)| (format!("{IMAGE}{engine}: {name}"), id.to_owned());
         facts.extend(names.iter().zip(ids).map(fact));
     }
+    // Earlier runners could stamp a new image with the previous image's test results.
+    facts.push(("fresh runner results".into(), "1".into()));
     Ok(facts)
 }
 

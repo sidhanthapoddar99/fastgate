@@ -26,14 +26,16 @@ pub(super) fn execute(
     req: &Request<'_>,
     target: &target::In<'_>,
     settings: &PerFile,
+    env: std::collections::BTreeMap<String, String>,
     watch: &LoadWatch,
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
 ) -> target::Leaf {
     let log_name = format!("{}.log", target.name);
     let log = target.dir.path().join(&log_name);
-    let run = verified_plan(req, target)
-        .and_then(|plan| Group::new(req, target, settings, &log_name).map(|group| (plan, group)));
+    let run = verified_plan(req, target).and_then(|plan| {
+        Group::new(req, target, settings, env, &log_name).map(|group| (plan, group))
+    });
     let (plan, group) = match run {
         Ok(run) => run,
         Err(fault) => return target::Leaf::blocked(faulted(target.name, log, *fault)),

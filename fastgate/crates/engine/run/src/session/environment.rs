@@ -145,6 +145,33 @@ pub(super) fn strict(
     Ok(env)
 }
 
+/// A script may start Go below a shell. A count disables Go's package-result
+/// cache. Put it first so a requested repetition count still wins.
+pub(super) fn fresh_commands(
+    env: &mut BTreeMap<String, String>,
+    isolated: bool,
+) -> fastgate_diag::Result<()> {
+    const NAME: &str = "GOFLAGS";
+    let flags = match fastgate_base::env::lookup(env, NAME) {
+        Some(value) => value.to_owned(),
+        None if isolated => String::new(),
+        None => std::env::var_os(NAME)
+            .unwrap_or_default()
+            .into_string()
+            .map_err(|_| Diagnostic::error(&code::CANNOT_START, "GOFLAGS is not valid UTF-8"))?,
+    };
+    if fastgate_base::env::NAMES_FOLD_CASE {
+        env.retain(|name, _| !name.eq_ignore_ascii_case(NAME));
+    }
+    let mut guarded = String::from("-count=1");
+    if !flags.is_empty() {
+        guarded.push(' ');
+        guarded.push_str(&flags);
+    }
+    env.insert(NAME.into(), guarded);
+    Ok(())
+}
+
 /// Gives `launcher` what every workload of the run starts with. `own` is the workload's own `env`,
 /// and `isolated` says whether its environment stands alone instead of over fastgate's.
 pub(super) fn equipped(

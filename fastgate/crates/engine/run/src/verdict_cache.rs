@@ -33,6 +33,7 @@ pub use answered::{Answer, Answered, Asked, Moved};
 pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
+pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
@@ -95,9 +96,6 @@ pub struct Run<'a> {
     languages: &'a Languages<'a>,
     answers: tools::Answers,
     sources: reach::Sources,
-    /// A command reached state that a file-only result cache cannot verify.
-    /// Snapshot workers can discover this before a target has a pending key.
-    external: std::sync::Mutex<BTreeSet<String>>,
     redactor: std::sync::OnceLock<crate::process::redact::Redactor>,
     reload: Reload<'a>,
     run_id: &'a str,
@@ -264,7 +262,6 @@ impl<'a> Run<'a> {
             answers: tools::Answers::new(keys),
             redactor: std::sync::OnceLock::new(),
             sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
-            external: Default::default(),
             reload,
             run_id: run.run_id,
             dir: run.dir,

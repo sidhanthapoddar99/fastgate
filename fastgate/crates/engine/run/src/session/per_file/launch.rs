@@ -23,6 +23,7 @@ pub(super) struct Group<'a, 'r> {
     req: &'a Request<'r>,
     t: &'a target::In<'r>,
     settings: &'a PerFile,
+    env: BTreeMap<String, String>,
     folder: Folder,
     log: FileLog,
     redactor: Redactor,
@@ -39,6 +40,7 @@ impl<'a, 'r> Group<'a, 'r> {
         req: &'a Request<'r>,
         t: &'a target::In<'r>,
         settings: &'a PerFile,
+        env: BTreeMap<String, String>,
         log_name: &str,
     ) -> fastgate_diag::Result<Self> {
         let bad = |why| Diagnostic::error(&code::CANNOT_START, why);
@@ -59,6 +61,7 @@ impl<'a, 'r> Group<'a, 'r> {
             req,
             t,
             settings,
+            env,
             folder,
             log,
             redactor: crate::session::run_redactor(req.config, req.filter),
@@ -245,11 +248,9 @@ impl<'a, 'r> Group<'a, 'r> {
             .map_err(bad)?;
         let cwd = self.t.run.cwd.as_deref().unwrap_or(self.req.root);
         let (config, own) = (self.req.config, &self.t.run.env);
-        let mut env = self.t.environment(self.req);
-        if config.strict_env {
-            env = environment::strict(config, self.req.languages, cwd, own, env)?;
-        }
-        let launcher = self.log.launch(cwd, &self.t.run.wrap, &env, &folder, slice);
+        let launcher = self
+            .log
+            .launch(cwd, &self.t.run.wrap, &self.env, &folder, slice);
         let (share, redactor) = (self.t.share, self.redactor.clone());
         let isolated = config.strict_env;
         let launcher = environment::equipped(

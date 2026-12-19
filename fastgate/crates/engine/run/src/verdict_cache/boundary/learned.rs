@@ -69,31 +69,16 @@ impl Run<'_> {
         };
     }
 
-    /// Neither the runner's result cache nor a program pass holds external
-    /// state, even when image inspection could key the whole target.
-    pub(crate) fn replay(&mut self, target: &str) -> ToolReplay {
-        let images = self
-            .loaded
-            .project
-            .target
-            .get(target)
-            .is_some_and(|def| !def.value.container_images.is_empty());
-        let external = self
-            .external
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if images || external.contains(target) {
-            return ToolReplay::Off;
-        }
-        let record = self
-            .pending
-            .get(target)
-            .and_then(|p| p.learned.record.as_ref());
-        if record.is_some_and(|record| record.moved(&self.place.repo.top).next().is_some()) {
-            ToolReplay::Forget
-        } else {
-            ToolReplay::Allow
-        }
+    /// Only a completed snapshot can vouch for the commands a target starts.
+    pub(in crate::verdict_cache) fn inspected_replay(&self, target: &str) -> Option<ToolReplay> {
+        let record = self.pending.get(target)?.learned.record.as_ref();
+        Some(
+            if record.is_some_and(|record| record.moved(&self.place.repo.top).next().is_some()) {
+                ToolReplay::Forget
+            } else {
+                ToolReplay::Allow
+            },
+        )
     }
 
     /// Looks again at the learned files of a target that passed, after its run. One that is not as

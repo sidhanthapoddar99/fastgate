@@ -242,11 +242,23 @@ fn a_test_that_writes_into_another_s_folder_keeps_it_from_storing_a_pass() {
 
 #[test]
 fn external_service_state_bypasses_ctest_results_but_keeps_the_build_cache() {
+    service(false);
+}
+
+#[test]
+fn service_guard_before_ctest_inspection() {
+    service(true);
+}
+
+fn service(early: bool) {
     let Some(programs) = Programs::new(Some(EVERY)) else {
         return;
     };
     let folder = programs.project.tools.path();
-    let step = crate::common::fixture::container_step(folder);
+    let mut step = crate::common::fixture::container_step(folder);
+    if early {
+        step.push_str("env = { PATH = '/usr/bin:/bin' }\n");
+    }
     programs.config(&format!("{step}{CONFIG}needs = ['service']\n"), "");
     let source = test("a").replace(
         "return part_a()",
@@ -260,8 +272,9 @@ fn external_service_state_bypasses_ctest_results_but_keeps_the_build_cache() {
     let (first, exit) = programs.run(&[]);
     assert_eq!(exit, 0, "{first}");
     assert_eq!(programs.said(), ["a", "b"]);
+    let reason = if early { "PATH" } else { "docker" };
     assert!(
-        first["targets"][0]["cache"].to_string().contains("docker"),
+        first["targets"][0]["cache"].to_string().contains(reason),
         "{first}"
     );
     fs::write(folder.join("image"), "bad").unwrap();
