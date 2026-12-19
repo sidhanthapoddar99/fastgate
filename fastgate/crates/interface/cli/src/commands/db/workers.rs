@@ -12,7 +12,7 @@ use fastgate_workspace::config::{Loaded, RunKind, SuiteTool};
 /// Allow the same amount per worker as the native Python runner.
 const PROCESS: u64 = 1 << 30;
 
-struct Pools {
+pub(super) struct Pools {
     controllers: u64,
     shard: u64,
     widest: u32,
@@ -20,7 +20,7 @@ struct Pools {
     mixed: bool,
 }
 
-fn pools(
+pub(super) fn pools(
     loaded: &Loaded,
     selection: &[String],
     checkers: bool,
@@ -69,21 +69,11 @@ fn pools(
         widest,
         shared,
         mixed,
-        shard: shard(loaded)?,
+        shard: super::served::shard(loaded)?,
     }))
 }
 
-#[cfg(target_os = "linux")]
-fn shard(loaded: &Loaded) -> fastgate_diag::Result<u64> {
-    fastgate_db::Database::shard_memory(&loaded.global_db().memory)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn shard(_: &Loaded) -> fastgate_diag::Result<u64> {
-    Err(fastgate_db::unavailable().into())
-}
-
-fn refused(cause: impl Into<String>) -> Box<Diagnostic> {
+pub(super) fn refused(cause: impl Into<String>) -> Box<Diagnostic> {
     Diagnostic::error(&code::BAD_STATE, cause.into()).boxed()
 }
 
@@ -105,7 +95,7 @@ impl Pools {
     }
 
     /// The base and every additional worker cost one shard and one Python process.
-    fn split(&self, bytes: u64, threads: u32) -> fastgate_diag::Result<(u32, u64)> {
+    pub(super) fn split(&self, bytes: u64, threads: u32) -> fastgate_diag::Result<(u32, u64)> {
         let minimum = self.minimum()?;
         if bytes < minimum || threads == 0 {
             return Err(refused(format!(
@@ -169,37 +159,6 @@ pub(in crate::commands) fn reserve(
         targets: selection.to_vec(),
         checkers,
     }))
-}
-
-#[cfg(target_os = "linux")]
-pub(super) fn verified(
-    loaded: &Loaded,
-    work: Option<&DatabaseWork>,
-    lease: &Lease,
-    db: &fastgate_workspace::config::WorkerDatabase,
-    width: u32,
-) -> fastgate_diag::Result<u32> {
-    let work = work.ok_or_else(|| refused("no database workers were reserved for this run"))?;
-    let selection = &work.targets;
-    if selection
-        .iter()
-        .any(|name| !loaded.config.runs.contains_key(name))
-    {
-        return Err(refused("the database worker selection changed"));
-    }
-    let found = selected_leaves(&loaded.config, selection)
-        .filter_map(|(_, kind)| kind.suite())
-        .any(|suite| matches!(&suite.tool,SuiteTool::Pytest{database:Some(asked),..} if asked==db));
-    let pool = pools(loaded, selection, work.checkers)?
-        .filter(|_| found && width > 0)
-        .ok_or_else(|| refused("could not verify the worker database selection"))?;
-    let (max, bytes) = pool.split(lease.memory(), lease.threads())?;
-    if lease.external_memory() != bytes {
-        return Err(refused(
-            "the database servers are outside this run's reserved memory",
-        ));
-    }
-    Ok(width.min(max))
 }
 
 #[test]

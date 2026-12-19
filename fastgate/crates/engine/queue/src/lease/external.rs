@@ -59,15 +59,11 @@ fn split(lease: &model::Lease, bytes: NonZeroU64) -> Result<u64> {
     if lease.ticket.allocation_parent().is_some() || lease.ticket.explicit_share() {
         return Err(refused("external memory requires an owned root run slice"));
     }
-    #[cfg(target_os = "linux")]
-    let page = rustix::param::page_size() as u64;
-    #[cfg(not(target_os = "linux"))]
-    let page = 1;
     lease
         .grant
         .memory
         .checked_sub(bytes.get())
-        .filter(|left| *left >= page)
+        .filter(|left| *left >= crate::machine::runner_minimum_bytes())
         .ok_or_else(|| refused("external memory must leave at least one page for the runner"))
 }
 
@@ -75,10 +71,9 @@ fn refused(why: &str) -> Box<Diagnostic> {
     Diagnostic::error(&code::COMMAND_NOT_RUN, why).boxed()
 }
 
-#[cfg(all(test, target_os = "linux"))]
 #[test]
 fn external_split_requires_one_full_page_for_the_runner() {
-    let page = rustix::param::page_size() as u64;
+    let page = crate::machine::runner_minimum_bytes();
     let ticket = model::Ticket::fixture("external", 1, 2 * page);
     let lease = model::Lease::fixture(ticket, 1);
     assert!(split(&lease, NonZeroU64::new(page + 1).unwrap()).is_err());

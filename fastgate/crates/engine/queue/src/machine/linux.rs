@@ -6,6 +6,11 @@ use fastgate_exec::isolation::systemd::cgroup::usage::Usage;
 use fastgate_schedule::model::Machine;
 use std::path::Path;
 
+/// The cgroup controller accounts for memory in whole pages.
+pub(crate) fn runner_minimum_bytes() -> u64 {
+    rustix::param::page_size() as u64
+}
+
 /// Where the kernel reports memory.
 pub const MEMINFO: &str = "/proc/meminfo";
 const LOADAVG: &str = "/proc/loadavg";

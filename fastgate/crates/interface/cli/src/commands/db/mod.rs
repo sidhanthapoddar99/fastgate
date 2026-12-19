@@ -175,21 +175,4 @@ pub(crate) fn passing_on(status: &std::process::ExitStatus) -> crate::frame::spe
     }
 }
 
-/// The starter still owns the queue lock even when the worker was killed.
-pub(in crate::commands) fn finish_workers(lease: &fastgate_queue::Lease) -> Result<(), Failure> {
-    if lease.external_memory() == 0 {
-        return Ok(());
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
-        fastgate_db::gc::finish_workers(
-            &home.path(fastgate_store::Area::Db),
-            lease,
-            served::maintain_borrower,
-        )?;
-        Ok(())
-    }
-    #[cfg(not(target_os = "linux"))]
-    Err(fastgate_db::unavailable().into())
-}
+pub(in crate::commands) use served::finish_workers;
