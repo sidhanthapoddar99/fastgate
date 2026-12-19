@@ -270,6 +270,9 @@ impl fastgate_tui::Source for Live {
     fn want_activity(&mut self, wanted: bool) {
         self.0.want_activity(wanted);
     }
+    fn want_runs_of(&mut self, project: Option<String>) {
+        self.0.want_runs_of(project);
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

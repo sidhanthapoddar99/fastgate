@@ -16,6 +16,9 @@ const GLOBAL_ONLY_KEYS: &[&str] = &[
     "reserve",
     "retention.max-trace-bytes",
     "retention.clean-old-builds",
+    "retention.old-builds-after-days",
+    "retention.old-builds-keep",
+    "retention.listed-runs",
     "db",
 ];
 const MAIN_ONLY_GENERAL_KEYS: &[&str] = &["general.min-version", "general.id", "general.include"];

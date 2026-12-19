@@ -57,6 +57,9 @@ pub trait Source: Send + 'static {
     /// Whether the sums behind Analytics are read: only while it shows, because one read adds up
     /// every command the store keeps.
     fn want_activity(&mut self, wanted: bool);
+    /// Whose newest runs the document lists: the project the view shows, or `None` for every
+    /// project, so other projects' newer runs never push that project's out of the list.
+    fn want_runs_of(&mut self, project: Option<String>);
 }
 
 /// What the view may ask of the program. Everything but `stop_asked` runs on a thread of its own,

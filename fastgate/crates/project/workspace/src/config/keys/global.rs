@@ -174,12 +174,19 @@ pub struct RetentionSection {
     /// How many versions of each crate the cleanup always keeps, whatever their age.
     #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 32)))]
     pub old_builds_keep: u32,
+    /// How many of the newest commands the terminal view's Runs page and `fastgate status
+    /// --machine` list, of the project they show. The store keeps every command of its newest 92
+    /// days that have commands, however many this is.
+    #[cfg_attr(feature = "schema", schemars(range(min = 100, max = 10_000)))]
+    pub listed_runs: u32,
 }
 
 /// The days `old-builds-after-days` takes; 0 is off.
 pub const OLD_BUILDS_AFTER_DAYS: std::ops::RangeInclusive<u32> = 0..=30;
 /// The versions of a crate `old-builds-keep` takes.
 pub const OLD_BUILDS_KEEP: std::ops::RangeInclusive<u32> = 1..=32;
+/// The commands `listed-runs` takes.
+pub const LISTED_RUNS: std::ops::RangeInclusive<u32> = 100..=10_000;
 
 impl Default for RetentionSection {
     fn default() -> Self {
@@ -188,6 +195,7 @@ impl Default for RetentionSection {
             max_trace_bytes: 64 << 20,
             old_builds_after_days: 2,
             old_builds_keep: 8,
+            listed_runs: 1_000,
         }
     }
 }

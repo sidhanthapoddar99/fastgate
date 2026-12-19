@@ -32,6 +32,7 @@ impl Source for Stories {
     fn refresh(&mut self) {}
     fn want_cases(&mut self, _: bool) {}
     fn want_activity(&mut self, _: bool) {}
+    fn want_runs_of(&mut self, _: Option<String>) {}
 }
 
 #[derive(Default)]

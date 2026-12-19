@@ -97,6 +97,8 @@ pub(crate) enum Effect {
     /// The case lists are read only while a page shows them.
     ReadCases(bool),
     ReadActivity(bool),
+    /// The newest runs of the project the view shows, or of every project.
+    ReadRunsOf(Option<String>),
     Quit,
     /// The shell gets the terminal until it lets the view go on.
     Stop,

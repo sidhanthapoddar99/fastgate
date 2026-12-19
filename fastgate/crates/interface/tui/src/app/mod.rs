@@ -79,6 +79,8 @@ pub(crate) struct App {
     tickets: u64,
     /// The settings whose words were asked for.
     asked: BTreeSet<String>,
+    /// The project whose runs the document was last asked to list.
+    pub(crate) runs_of: Option<String>,
     /// What setup offers, read when Setup is first shown and again after each save.
     pub(crate) offered: crate::cx::Offered,
     pub(crate) catalogue: crate::cx::Catalogued,
@@ -113,6 +115,7 @@ impl App {
             home: start.home,
             tickets: 0,
             asked: BTreeSet::new(),
+            runs_of: None,
             offered: crate::cx::Offered::NotAsked,
             catalogue: crate::cx::Catalogued::NotAsked,
             agents: crate::cx::Agents::NotAsked,

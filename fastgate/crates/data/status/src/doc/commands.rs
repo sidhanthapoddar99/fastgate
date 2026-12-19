@@ -7,8 +7,12 @@ use serde::{Deserialize, Serialize};
 /// The kept commands, every project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Commands {
-    /// The newest commands, newest first. The numbers of the days count every kept one.
+    /// The newest commands of the project `listed` names, newest first. The numbers of the days
+    /// count every kept one.
     pub runs: Vec<CommandRun>,
+    /// Whose commands `runs` holds, and at most how many.
+    #[serde(default)]
+    pub listed: Listed,
     /// How many commands dated after today are kept. The clock was ahead when they ran, so no
     /// other number here counts them until their day comes.
     pub ahead: u64,
@@ -24,6 +28,15 @@ pub struct Commands {
     /// Per day, what each target cost in each worktree.
     pub targets: Vec<TargetDay>,
     pub read_at_ms: u64,
+}
+
+/// Which commands a list holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    /// The project, or `None` for every project.
+    pub project: Option<String>,
+    /// At most this many, the newest; 0 when the document does not say.
+    pub limit: u64,
 }
 
 fn is_false(flag: &bool) -> bool {

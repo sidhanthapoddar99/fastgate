@@ -125,6 +125,10 @@ fn commands() -> Commands {
     };
     Commands {
         runs: runs::listed(),
+        listed: fastgate_status::Listed {
+            project: None,
+            limit: 1_000,
+        },
         ahead: 0,
         kept: days.iter().map(count).sum(),
         oldest_ms: Some(at(13, "09:12")),

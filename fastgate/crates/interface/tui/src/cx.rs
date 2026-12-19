@@ -251,6 +251,13 @@ impl<'a> Cx<'a> {
         Ok(count)
     }
 
+    /// Whether the listed runs are those of the project the view shows. Just after another
+    /// project is picked they are still the last one's, until the reader lists the new one's.
+    pub(crate) fn runs_listed_here(&self) -> bool {
+        self.commands()
+            .is_ok_and(|c| c.listed.project == self.scope.project)
+    }
+
     /// The listed runs, newest first. None while they are not read.
     pub(crate) fn runs(&self) -> &'a [CommandRun] {
         self.commands().map_or(&[], |c| &c.runs)

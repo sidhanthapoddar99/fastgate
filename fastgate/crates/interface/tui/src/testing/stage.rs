@@ -7,7 +7,7 @@ use crate::app::{App, Clock, Effect, Msg, Start};
 use crate::copy::Takes;
 use crate::shell;
 use crate::theme::{Scheme, Theme};
-use fastgate_status::Status;
+use fastgate_status::{Part, Status};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
@@ -24,6 +24,8 @@ pub(crate) struct Stage {
     pub(crate) did: Vec<Effect>,
     /// Keeps logs back until [`Stage::answer`], as a slow disk does.
     pub(crate) slow: bool,
+    /// Lists no project's runs when one is picked, as before the reader's next document.
+    pub(crate) slow_runs: bool,
     kept: Vec<(u64, PathBuf)>,
     /// Setup's choices as the program would read them, with every pick saved so far.
     setup: Vec<crate::setup::Choice>,
@@ -31,6 +33,9 @@ pub(crate) struct Stage {
     pub(crate) settings: crate::catalogue::Catalogue,
     /// What the program answers about a newer fastgate.
     pub(crate) updates: super::Answers,
+    /// The last document as given, with every project's runs, so a pick of a project lists its
+    /// runs as the reader would.
+    whole: Option<Status>,
 }
 
 impl Stage {
@@ -59,10 +64,12 @@ impl Stage {
             },
             did: Vec::new(),
             slow: false,
+            slow_runs: false,
             kept: Vec::new(),
             setup: super::choices::all(),
             settings: super::catalogue::story(),
             updates: super::Answers::default(),
+            whole: None,
         };
         stage.wait(0);
         // The view starts in the menu. Most tests are about a page, so the stage goes into it; a
@@ -123,18 +130,20 @@ impl Stage {
     }
 
     pub(crate) fn document(&mut self, doc: Status) {
-        self.send(Msg::Document {
-            doc: Box::new(doc),
-            first: false,
-        });
+        self.give(doc, false);
     }
 
     /// The first document of a start.
     pub(crate) fn first(&mut self, doc: Status) {
-        self.send(Msg::Document {
-            doc: Box::new(doc),
-            first: true,
-        });
+        self.give(doc, true);
+    }
+
+    /// The document as the reader gives it: with the runs of the project the view asked for.
+    fn give(&mut self, doc: Status, first: bool) {
+        let of = self.app.borrow().runs_of.clone();
+        self.whole = Some(doc.clone());
+        let doc = Box::new(listed_of(doc, of));
+        self.send(Msg::Document { doc, first });
     }
 
     pub(crate) fn send(&mut self, msg: Msg) {
@@ -186,6 +195,13 @@ impl Stage {
                     let read = super::catalogue::text(path);
                     let path = path.clone();
                     self.send(Msg::ConfigFile { path, read });
+                }
+                Effect::ReadRunsOf(_) if self.slow_runs => {}
+                Effect::ReadRunsOf(of) => {
+                    if let Some(whole) = self.whole.clone() {
+                        let doc = Box::new(listed_of(whole, of.clone()));
+                        self.send(Msg::Document { doc, first: false });
+                    }
                 }
                 Effect::SaveTheme(_) => {
                     let file = format!("{}/.fastgate/tui.toml", story::HOME);
@@ -298,4 +314,19 @@ fn named(word: &str) -> Option<KeyCode> {
         "space" => KeyCode::Char(' '),
         _ => return None,
     })
+}
+
+/// The document with the runs of `of` alone, as the reader lists them when the view asks for one
+/// project.
+fn listed_of(mut doc: Status, of: Option<String>) -> Status {
+    if let Some(Part::Read(c)) = &mut doc.commands {
+        if let Some(project) = &of {
+            c.runs.retain(|r| &r.project == project);
+        }
+        if let Ok(limit @ 1..) = usize::try_from(c.listed.limit) {
+            c.runs.truncate(limit);
+        }
+        c.listed.project = of;
+    }
+    doc
 }

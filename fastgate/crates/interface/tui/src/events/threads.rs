@@ -101,6 +101,7 @@ pub(super) fn documents(mut source: impl Source, out: &Outbox, asks: &Receiver<A
                 Ask::Refresh => refresh = true,
                 Ask::Cases(wanted) => source.want_cases(wanted),
                 Ask::Activity(wanted) => source.want_activity(wanted),
+                Ask::RunsOf(project) => source.want_runs_of(project),
             }
         }
         if refresh {

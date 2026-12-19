@@ -214,13 +214,14 @@ fn amounts(node: &Node, section: &str, forms: &[(&str, Unit)], faults: &mut Vec<
     }
 }
 
-/// `[retention]`: the old Rust builds cleanup's numbers are in their ranges. A value of the wrong
+/// `[retention]`: the old Rust builds cleanup's numbers and the listed runs are in their ranges. A value of the wrong
 /// type was reported already.
 fn retention(node: &Node, faults: &mut Vec<Diagnostic>) {
-    use crate::config::keys::global::{OLD_BUILDS_AFTER_DAYS, OLD_BUILDS_KEEP};
+    use crate::config::keys::global::{LISTED_RUNS, OLD_BUILDS_AFTER_DAYS, OLD_BUILDS_KEEP};
     for (name, range) in [
         ("old-builds-after-days", OLD_BUILDS_AFTER_DAYS),
         ("old-builds-keep", OLD_BUILDS_KEEP),
+        ("listed-runs", LISTED_RUNS),
     ] {
         if let Some(value) = node.at(&[name])
             && let Value::Integer(n) = value.value
