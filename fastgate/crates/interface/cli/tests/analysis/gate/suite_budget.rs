@@ -10,15 +10,27 @@ fn a_flexible_gate_leaf_leaves_each_waiting_sibling_its_minimum_width() {
         return;
     }
     let sample = project(
-        "while [ ! -f .git/wide-memory ]; do sleep 0.02; done; touch .git/$1",
+        r#"read -r start < ".git/$1"; test "$start" = ready"#,
         r#"
-let stop = std::time::Instant::now() + std::time::Duration::from_secs(15);
-while !(std::path::Path::new(".git/oracle").exists() && std::path::Path::new(".git/wrappers").exists()) {
-    assert!(std::time::Instant::now() < stop, "both sibling jobs must start while Rust holds its grant");
-    std::thread::park_timeout(std::time::Duration::from_millis(20));
+use std::io::Write;
+let (send, ready) = std::sync::mpsc::channel();
+std::thread::spawn(move || {
+    let peers = ["oracle", "wrappers"].map(|name| {
+        std::fs::OpenOptions::new().write(true).open(format!(".git/{name}")).unwrap()
+    });
+    send.send(peers).unwrap();
+});
+// Neither reader can give up its grant before both have started beside Rust.
+let peers = ready.recv_timeout(std::time::Duration::from_secs(15))
+    .expect("both sibling jobs must start while Rust holds its grant");
+for mut peer in peers {
+    writeln!(peer, "ready").unwrap();
 }
 "#,
     );
+    for name in ["oracle", "wrappers"] {
+        super::fifo(&sample.dir.path().join(".git").join(name));
+    }
     let doc = suite(&sample);
     let held = fs::read_to_string(sample.dir.path().join(".git/wide-memory")).unwrap();
     let held = held.parse::<u64>().unwrap();
@@ -139,7 +151,9 @@ fn gate_output(sample: &Sample, selection: &[&str], memory: &str) -> Output {
             "--json",
         ])
         .args(selection)
-        .env(common::LIGHT_JOBS.0, common::LIGHT_JOBS.1)
+        // This suite tests a specific grant. A busy enclosing run can otherwise
+        // reduce it or leave too little free memory for admission.
+        .envs([common::LIGHT_JOBS, common::FIXED_QUEUE])
         .output()
         .unwrap()
 }

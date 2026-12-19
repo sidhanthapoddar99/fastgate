@@ -254,7 +254,7 @@ fn one_wrong_date_takes_away_at_most_the_oldest_day_and_is_not_shown() {
         keep(&mut store, &on_day("wrong", wrong));
         keep(&mut store, &on_day("right again", 0));
         let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
-        let read = read(&reader, NOON, (500, 500))
+        let read = read(&reader, NOON, (Listing::all(500), 500))
             .expect("read")
             .expect("kept");
         assert!(read.kept >= u64::from(KEEP_DAYS), "{wrong}: {}", read.kept);
@@ -337,7 +337,9 @@ fn causes_dated_ahead_never_fill_the_list() {
     ahead.failures.extend(on_day("true", 400).failures);
     keep(&mut store, &ahead);
     let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
-    let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
+    let read = read(&reader, NOW, (Listing::all(5), 5))
+        .expect("read")
+        .expect("kept");
     let shown: Vec<_> = read.causes.iter().map(|c| &c.cause.lines[0]).collect();
     assert_eq!(shown, ["cause of true"]);
     assert_eq!(read.causes[0].last_ms, NOON + 4_000);
@@ -407,7 +409,9 @@ fn a_store_that_only_the_build_before_wrote_is_read_whole() {
         })
         .expect("rows");
     let reader = Reader::open(&path, MIGRATIONS).expect("reader");
-    let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
+    let read = read(&reader, NOW, (Listing::all(5), 5))
+        .expect("read")
+        .expect("kept");
     let [command] = read.commands.as_slice() else {
         panic!("{:?}", read.commands);
     };
@@ -445,7 +449,9 @@ fn the_build_before_the_means_still_opens_and_writes_a_store_that_has_them() {
     let schema = reader.schema();
     assert_eq!((schema.written, schema.oldest), (15, 4));
     let reader = Reader::open(&path, MIGRATIONS).expect("reader");
-    let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
+    let read = read(&reader, NOW, (Listing::all(5), 5))
+        .expect("read")
+        .expect("kept");
     let [theirs, ours] = read.commands.as_slice() else {
         panic!("{:?}", read.commands);
     };
@@ -472,7 +478,9 @@ fn a_store_without_the_means_reads_them_as_unknown() {
         })
         .expect("rows");
     let reader = Reader::open(&path, MIGRATIONS).expect("reader");
-    let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
+    let read = read(&reader, NOW, (Listing::all(5), 5))
+        .expect("read")
+        .expect("kept");
     let [command] = read.commands.as_slice() else {
         panic!("{:?}", read.commands);
     };
@@ -509,7 +517,9 @@ fn the_wall_time_of_measured_runs_is_known_only_when_every_one_is_kept() {
     }
     let day = || {
         let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
-        let read = read(&reader, NOW, (0, 0)).expect("read").expect("kept");
+        let read = read(&reader, NOW, (Listing::all(0), 0))
+            .expect("read")
+            .expect("kept");
         (read.days[0].cpu, read.days[0].cpu_wall)
     };
     assert_eq!(day(), (ms(2_000), Some(ms(1_000))));
@@ -538,7 +548,9 @@ fn the_wall_time_of_split_runs_leaves_out_a_run_that_did_not_split_its_time() {
         keep(&mut store, &c);
     }
     let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
-    let read = read(&reader, NOW, (0, 0)).expect("read").expect("kept");
+    let read = read(&reader, NOW, (Listing::all(0), 0))
+        .expect("read")
+        .expect("kept");
     let day = &read.days[0];
     assert_eq!((day.wall, day.phases_unknown), (ms(1_500), 1));
     assert_eq!(day.phases_wall, Some(ms(1_000)));
@@ -562,7 +574,9 @@ fn a_reading_dated_ahead_blocks_no_later_one_and_its_day_is_not_shown() {
         record_ended(&mut store, ended).expect("record");
     }
     let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
-    let read = read(&reader, NOON, (0, 0)).expect("read").expect("kept");
+    let read = read(&reader, NOON, (Listing::all(0), 0))
+        .expect("read")
+        .expect("kept");
     let shown: Vec<_> = read
         .disks
         .iter()
@@ -743,7 +757,9 @@ fn what_was_written_reads_back_whole() {
     }];
     keep(&mut store, &c);
     let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
-    let read = read(&reader, NOW, (10, 10)).expect("read").expect("kept");
+    let read = read(&reader, NOW, (Listing::all(10), 10))
+        .expect("read")
+        .expect("kept");
     assert_eq!(read.commands, [c]);
     assert_eq!((read.kept, read.oldest_ms), (1, Some(now - 5_000)));
     let [seen] = read.causes.as_slice() else {
@@ -770,7 +786,10 @@ fn a_store_an_older_build_made_holds_no_commands_and_says_so() {
     let path = dir.path().join("store.sqlite");
     drop(Store::open_at(&path, &MIGRATIONS[..7]).expect("older"));
     let reader = Reader::open(&path, MIGRATIONS).expect("reader");
-    assert_eq!(read(&reader, NOW, (10, 10)).expect("read"), None);
+    assert_eq!(
+        read(&reader, NOW, (Listing::all(10), 10)).expect("read"),
+        None
+    );
 }
 
 #[test]
@@ -799,7 +818,8 @@ fn a_view_counts_a_disk_up_to_now_as_the_next_record_will() {
                     record_ended(&mut store, ended).expect("record");
                 }
                 let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS);
-                let read = read(&reader.expect("reader"), NOON, (0, 0)).expect("read");
+                let read =
+                    read(&reader.expect("reader"), NOON, (Listing::all(0), 0)).expect("read");
                 let mut read = read.expect("kept");
                 (read.disk_last.pop(), read.disks)
             };
@@ -853,7 +873,9 @@ fn after(
     }
     keep(&mut open(dir), &c);
     let reader = Reader::open(&dir.join("store.sqlite"), MIGRATIONS).expect("reader");
-    let read = read(&reader, NOW, (0, 10)).expect("read").expect("kept");
+    let read = read(&reader, NOW, (Listing::all(0), 10))
+        .expect("read")
+        .expect("kept");
     read.causes.into_iter().next().expect("a cause")
 }
 
@@ -923,7 +945,9 @@ fn a_store_without_the_overlap_reads_it_as_unknown() {
         .expect("rows");
     let overlap = |migrations| {
         let reader = Reader::open(&path, migrations).expect("reader");
-        let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
+        let read = read(&reader, NOW, (Listing::all(5), 5))
+            .expect("read")
+            .expect("kept");
         let cases = read.commands[0].targets[0].cases.expect("cases");
         (cases.passed, cases.overlap)
     };
@@ -931,4 +955,36 @@ fn a_store_without_the_overlap_reads_it_as_unknown() {
     drop(before);
     drop(Store::open_at(&path, MIGRATIONS).expect("after"));
     assert_eq!(overlap(MIGRATIONS), (4, None));
+}
+
+#[test]
+fn the_list_of_one_project_holds_its_newest_commands_behind_newer_ones_of_others() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let at = |n: i64| NOON - 600_000 + n * 1_000;
+    for n in 0..41 {
+        let mut c = command(&format!("quiet-{n}"), at(n));
+        c.project = "quiet".into();
+        keep(&mut store, &c);
+    }
+    for n in 41..161 {
+        keep(&mut store, &command(&format!("busy-{n}"), at(n)));
+    }
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+    let ids = |listing: Listing<'_>| {
+        let read = read(&reader, NOW, (listing, 0))
+            .expect("read")
+            .expect("kept");
+        read.commands.into_iter().map(|c| c.id).collect::<Vec<_>>()
+    };
+    let quiet = ids(Listing {
+        project: Some("quiet"),
+        limit: 100,
+    });
+    let newest_first: Vec<String> = (0..41).rev().map(|n| format!("quiet-{n}")).collect();
+    assert_eq!(quiet, newest_first);
+    let all = ids(Listing::all(100));
+    assert_eq!(all.len(), 100);
+    assert_eq!(all[0], "busy-160");
+    assert!(all.iter().all(|id| id.starts_with("busy-")));
 }

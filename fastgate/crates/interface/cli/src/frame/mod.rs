@@ -18,7 +18,7 @@ pub(crate) mod render;
 mod shorthand;
 pub(crate) mod skill;
 pub(crate) mod spec;
-mod stopped_worker;
+pub(crate) mod stopped_worker;
 pub(crate) mod suggest;
 pub(crate) mod tree;
 pub(crate) mod usage_error;

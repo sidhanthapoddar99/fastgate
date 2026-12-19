@@ -44,8 +44,10 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 | Key | Effect |
 |---|---|
 | `[share] cpu` and `[share] memory` | the most that all worktrees of this project may hold at once, such as `cpu = "50%"` or `memory = "32GiB"`. Without them, a project may use everything fastgate may use |
-| `threads` on a `command` target | the most threads the command can receive. Ready commands can share a smaller grant. Read the assigned count from `FASTGATE_LEASE_THREADS` |
-| `threads` on another test target | the most test threads. A run of pytest, Vitest, Jest or Bun targets alone reserves no more than its widest one may use. A target that builds first may reserve more, for its build |
+| `threads` on a `command` target | the most threads the command can receive. Ready commands can share a smaller grant, but never less than half of the smaller of `threads` and the run's grant, rounded up. Read the assigned count from `FASTGATE_LEASE_THREADS` |
+| `threads` on another test target | the most test threads. A run of pytest, Vitest, Jest or Bun targets alone reserves no more than its widest one may use. A target that builds first may reserve more, for its build. Inside a run, a pytest, Vitest, Jest or Bun target with `threads` starts once half of the smaller of `threads` and the run's grant is free, rounded up, and not on fewer, because it keeps the count it starts with. The CPU a past run measured never lowers that start |
+| `threads` on a Rust target | the most of its test cases that run at once. When no other Rust target of its Cargo folder funds its build, it starts once half of the smaller of its measured share and the run's grant is free, rounded up. When one does, it starts on one thread. Its cases take more threads, up to `threads`, as they free up |
+| the width of a Rust build | not capped by `threads`. The Rust targets that write one Cargo output folder lend their threads to whichever build of that folder runs, because Cargo builds one folder at a time, and a group's one build runs on the threads of every member that waits for it |
 
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
@@ -83,6 +85,8 @@ When systemd gives no answer for a run, the run keeps its share until fastgate h
 ## `fastgate status`
 
 `fastgate status` shows each target's last result in this worktree, with its start time, its filter, and how many paths changed since. Use it to see what is already proved before you run again.
+
+`fastgate status --machine` lists the newest 100 runs of every project, and `--runs N` lists N, up to 10,000. The live view lists the newest 1,000. Picking a project with `p` lists that project's own newest 1,000, so other projects' newer runs never hide them. `[retention] listed-runs` in the global config sets the view's number, from 100 to 10,000. The store keeps every run of its newest 92 days that have runs, whatever these numbers are.
 
 `fastgate status --machine --disk` also measures each worktree's build folders. A part that could not be read says `unknown` and why, never 0.
 

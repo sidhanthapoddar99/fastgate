@@ -125,6 +125,10 @@ fn commands() -> Commands {
     };
     Commands {
         runs: runs::listed(),
+        listed: fastgate_status::Listed {
+            project: None,
+            limit: 1_000,
+        },
         ahead: 0,
         kept: days.iter().map(count).sum(),
         oldest_ms: Some(at(13, "09:12")),
@@ -137,3 +141,28 @@ fn commands() -> Commands {
 }
 
 pub(super) use runs::logs;
+
+/// The zip an export of the story writes.
+pub(crate) fn exported() -> crate::export::Written {
+    crate::export::Written {
+        path: format!("{HOME}/Downloads/fastgate-export-20261212-143207.zip"),
+        bytes: 31_457_280,
+        files: 1_204,
+        taken_out: 5_812,
+        left_out: 1,
+        note: None,
+    }
+}
+
+/// What the program answers an export of the story with: a step, then the zip.
+pub(crate) fn export_answers() -> Vec<crate::export::ExportMove> {
+    let step = crate::export::Progress {
+        part: "run-logs".into(),
+        done: 602,
+        of: 1_204,
+    };
+    vec![
+        crate::export::ExportMove::Step(step),
+        crate::export::ExportMove::Done(Ok(exported())),
+    ]
+}

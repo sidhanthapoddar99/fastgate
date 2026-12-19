@@ -10,16 +10,20 @@
 //! write transaction, so a process that opened the store before a newer build made it unusable to
 //! it stops writing instead of writing in a format it does not know.
 
+mod dump;
 mod migrate;
 pub(crate) mod peek;
+mod snapshot;
 mod stamp;
 
+pub use dump::Dumped;
 pub(crate) use migrate::{
     ASKED_SCHEMA, CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA,
     KEYED_CASE_ROWS, MEANS_SCHEMA, NATIVE_TIMINGS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA,
     STARTER_SCHEMA, TIMINGS_SCHEMA,
 };
 pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
+pub use snapshot::Snapshot;
 pub use stamp::StoreStamp;
 
 use fastgate_base::fs::regular::{self, Refused};

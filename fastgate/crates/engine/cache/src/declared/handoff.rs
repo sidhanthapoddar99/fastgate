@@ -28,9 +28,14 @@ impl RunInputsHandoff {
 }
 
 impl RunInputs {
-    pub fn to_handoff(&self, base_files: &Arc<Files>, target: &str) -> Option<RunInputsHandoff> {
+    pub fn to_handoff(
+        &self,
+        base_files: &Arc<Files>,
+        target: &str,
+        max_bytes: usize,
+    ) -> Option<RunInputsHandoff> {
         let whole = match &self.whole {
-            Some(whole) => Some(whole.to_handoff(base_files, target)?),
+            Some(whole) => Some(whole.to_handoff(base_files, target, max_bytes)?),
             None => None,
         };
         Some(RunInputsHandoff {

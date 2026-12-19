@@ -49,6 +49,7 @@ fn database(root: &Path, marks: &Path) -> Database {
         inputs: vec!["migrations/*.sql".into()],
         build: common::helper_command(HELPER),
         build_env: BTreeMap::from([("FG_HELPER".into(), "build".into())]),
+        build_program: None,
         env: BTreeMap::from([
             ("FG_HELPER".into(), "case".into()),
             ("FG_MARKS".into(), marks.display().to_string()),
@@ -98,6 +99,7 @@ fn lifecycle_live() {
     cleanup::closing_survives_an_unlink_failure_and_lost_reservation(root);
     cleanup::a_confirmed_hook_is_not_run_again_when_drop_retries(root);
     cleanup::a_target_ends_at_the_next_close_what_the_first_one_left(root);
+    cleanup::a_hook_after_a_crash_starts_from_the_run_it_belonged_to(root);
 }
 
 fn a_running_test_holds_no_broker_connection(root: &Path) {
@@ -259,6 +261,7 @@ fn helper() {
             std::fs::write(marks.join("planned"), schemas).unwrap();
         }
         Ok("case") => case(),
+        Ok("collect") => cleanup::collect(),
         Ok("wrapper") => {
             let run_file = PathBuf::from(std::env::var("FG_RUN_FILE").expect("run file"));
             let ended =

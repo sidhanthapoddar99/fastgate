@@ -279,23 +279,67 @@ command = ["sh", "-c", "sleep 10"]"#;
 
 #[test]
 fn an_interrupt_preserves_the_passed_target_and_the_started_cancellation() {
+    interrupt_after_pass("", "touch held; sleep 12");
+}
+
+#[test]
+fn an_interrupt_keeps_settled_results_when_a_worker_ignores_term() {
+    // Install the disposition before publishing readiness. The coordinator's
+    // interrupt budget expires before this worker's polite stop can finish.
+    let doc = interrupt_after_pass("", IGNORE_TERM);
+    assert!(
+        doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "FG6027"),
+        "{doc}"
+    );
+}
+
+const IGNORE_TERM: &str = "trap '' TERM; : > held; exec sleep 12";
+
+#[test]
+fn an_interrupt_keeps_a_completed_part_when_another_target_ignores_term() {
+    let doc = interrupt_after_pass(
+        r#"
+runner = "parts"
+parts = ["unit"]
+
+[target.unit]
+selection = "opt-in"
+"#,
+        IGNORE_TERM,
+    );
+    assert_eq!(doc["targets"][0]["parts"][0]["name"], "unit", "{doc}");
+    assert_eq!(doc["targets"][0]["parts"][0]["status"], "passed", "{doc}");
+}
+
+fn interrupt_after_pass(part: &str, hold: &str) -> Value {
     let sample = Sample::new();
     let root = sample.dir.path();
     crate::common::write_project(
         root.join("fastgate.toml"),
-        r#"
+        format!(
+            r#"
 [share]
 cpu = "1"
 
 [target.passed]
+{part}
 runner = "command"
 command = ["true"]
 
 [target.hold]
 runner = "command"
 timeout = "15s"
-command = ["sh", "-c", 'touch held; sleep 12']
-"#,
+command = ["sh", "-c", "{hold}"]
+
+[target.later]
+runner = "command"
+command = ["touch", "later.ran"]
+"#
+        ),
     )
     .unwrap();
     let out = interrupt_when_ready(
@@ -303,7 +347,7 @@ command = ["sh", "-c", 'touch held; sleep 12']
             .command()
             // The second leaf can start only after the first capture retired.
             .env("FG_TEST_COLD_MEMORY_MIB", "512")
-            .args(["run", "passed", "hold", "--json"]),
+            .args(["run", "passed", "hold", "later", "--json"]),
         &root.join("held"),
     );
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -314,7 +358,11 @@ command = ["sh", "-c", 'touch held; sleep 12']
     assert_eq!(doc["targets"][1]["name"], "hold", "{doc}");
     assert_eq!(doc["targets"][1]["state"], "stopped", "{doc}");
     assert!(doc["targets"][1]["cases"].is_null());
+    assert_eq!(doc["targets"][2]["name"], "later", "{doc}");
+    assert_eq!(doc["targets"][2]["state"], "not_started", "{doc}");
+    assert!(!root.join("later.ran").exists());
     assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    doc
 }
 
 /// A leaf whose capture could not show its tree retired is reported as a capture fault, and the run

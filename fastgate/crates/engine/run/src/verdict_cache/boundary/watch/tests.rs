@@ -38,6 +38,30 @@ fn nothing_left_to_watch_plans_nothing() {
     assert!(matches!(watch, Watch::Idle));
 }
 
+#[test]
+fn an_ordinary_route_must_stay_open_from_its_own_watch_entry() {
+    let (_dir, root) = top();
+    let outputs = outputs(&root, &[root.join("out/build")], &[]);
+    let entries = ["out", "out/marked/direct", "out/marked/own"].map(PathBuf::from);
+    let mut watched = super::ordinary_routes(
+        Reach::checkout(),
+        &entries,
+        &outputs,
+        [PathBuf::from("out/marked")].into(),
+    );
+    for (file, expected) in [
+        ("out/file", true),
+        ("out/build/input", false),
+        ("out/marked/nested/a", false),
+        ("out/marked/nested/b", false),
+        ("out/marked/direct", true),
+        ("out/marked/own/child", true),
+        ("elsewhere/file", false),
+    ] {
+        assert_eq!(watched(Path::new(file)), expected, "{file}");
+    }
+}
+
 /// What a plan holds, which only a host that can watch plans at all.
 #[cfg(all(test, target_os = "linux"))]
 mod plans {
@@ -218,10 +242,9 @@ mod wide {
         (dir, Arc::new(files))
     }
 
-    /// A wide watch sees a listed file and an ignored one opened while its target runs, and
-    /// enters no output: a cache's name or the tool's root.
+    /// A tool can write beside files the target reads. A named cache stays out.
     #[test]
-    fn a_wide_watch_sees_listed_and_ignored_opens_but_no_output() {
+    fn a_wide_watch_sees_listed_ignored_and_tool_root_opens() {
         let (_dir, files) = checkout();
         let root = files.root().to_owned();
         let outputs = outputs(&root, &[root.join("target")], &[]);
@@ -242,10 +265,11 @@ mod wide {
         let seen = watch.observed().unwrap();
         assert!(seen.gaps.is_empty(), "{:?}", seen.gaps);
         let opened: BTreeSet<PathBuf> = seen.stable.into_iter().chain(seen.changed).collect();
-        let expected: BTreeSet<PathBuf> = ["data/input", "src/lib.rs", "web/README.md"]
-            .iter()
-            .map(|path| root.join(path))
-            .collect();
+        let expected: BTreeSet<PathBuf> =
+            ["data/input", "src/lib.rs", "web/README.md", "target/built"]
+                .iter()
+                .map(|path| root.join(path))
+                .collect();
         assert_eq!(opened, expected);
     }
 }

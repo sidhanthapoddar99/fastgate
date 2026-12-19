@@ -98,6 +98,14 @@ impl Worker {
         secrets: &[&str],
         stop: Option<&AtomicBool>,
     ) -> Option<Call> {
+        // The worker's error and timings can echo any secret among the hook's variables too.
+        let vars = request.environment.iter();
+        let mut secrets = secrets.to_vec();
+        secrets.extend(fastgate_base::secret::values(
+            vars.map(|(name, value)| (name.as_str(), value.as_str())),
+        ));
+        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        let secrets = &secrets[..];
         let deadline = Deadline::new(EXCHANGE_TIME, stop);
         let stream = match self.0.connect(deadline) {
             Ok(stream) => stream,
@@ -279,7 +287,7 @@ mod tests {
             let (mut probe, _) = listener.accept().unwrap();
             assert!(io::read_to_string(&mut probe).unwrap().is_empty());
             for reply in [
-                serde_json::json!({"ok": false, "error": "copy-secret server-secret"}),
+                serde_json::json!({"ok": false, "error": "copy-secret server-secret fixture-sentinel-417"}),
                 serde_json::json!({"ok": true, "timings": {"copy-secret": 10}}),
             ] {
                 let (mut stream, _) = listener.accept().unwrap();
@@ -295,7 +303,10 @@ mod tests {
             owner_pid: std::process::id(),
             schemas: &[],
             urls: vec![],
-            environment: &BTreeMap::new(),
+            environment: &BTreeMap::from([(
+                "FIXTURE_PASSWORD".to_owned(),
+                "fixture-sentinel-417".to_owned(),
+            )]),
         };
         let log = root.path().join("hook.log");
         let secrets = ["copy-secret", "server-secret"];
@@ -304,7 +315,7 @@ mod tests {
             .unwrap()
             .result
             .unwrap_err();
-        assert_eq!(errors, ["******** ********"]);
+        assert_eq!(errors, ["******** ******** ********"]);
         worker
             .call(&request, &log, &secrets, None)
             .unwrap()

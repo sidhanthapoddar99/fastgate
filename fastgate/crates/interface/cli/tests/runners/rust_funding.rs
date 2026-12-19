@@ -1,7 +1,7 @@
 //! A run's Rust targets start side by side, each capped by its `threads`, and every Cargo build
 //! among those that write one output folder runs alone, on the threads no other target of the
 //! folder uses, so compiler jobs and test cases together never pass the run's width. A capped
-//! target that nobody funds builds on its whole cap, and a target that is done gives its threads
+//! target that nobody funds starts on no less than half its cap, and a target that is done gives its threads
 //! back while another still tests.
 
 use super::rust_group::run;
@@ -351,9 +351,10 @@ fn targets_that_differ_in_an_unrelated_variable_fund_each_others_builds() {
 }
 
 /// A capped Rust target that no other target funds builds on its own width, so among command
-/// targets it starts only with its whole cap.
+/// targets it waits for half its cap rather than start on the one thread they leave, and takes
+/// all of it once they end.
 #[test]
-fn a_capped_target_nobody_funds_builds_on_its_whole_cap() {
+fn a_capped_target_nobody_funds_builds_on_at_least_half_its_cap() {
     let mut config = "[share]\ncpu = '8'\n\
                       [target.zz]\nrunner = 'rust'\npackages = ['zz']\nthreads = 8\nfeatures = ['x']\n"
         .to_owned();
@@ -372,10 +373,10 @@ fn a_capped_target_nobody_funds_builds_on_its_whole_cap() {
     let (doc, exit) = run(&sample, &selected, &path);
     assert_eq!(exit, 0, "{doc}");
     let (spans, shown) = recorded(&sample, tools.path());
-    assert_eq!(
-        jobs_of(&spans, "build"),
-        [SHARE],
-        "zz built on its cap, not on the one thread the commands left:\n{shown}"
+    let builds = jobs_of(&spans, "build");
+    assert!(
+        builds.len() == 1 && (SHARE.div_ceil(2)..=SHARE).contains(&builds[0]),
+        "zz built on at least half its cap, not on the one thread the commands left:\n{shown}"
     );
 }
 

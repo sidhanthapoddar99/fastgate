@@ -187,6 +187,19 @@ impl Outputs {
         self.prune_by(folder, |own| self.ignored(own))
     }
 
+    /// A read audit must see unexpected reads inside tool roots and tagged
+    /// folders. Keep explicit exclusions, and named caches and declared step
+    /// outputs where Git lists no source.
+    pub fn prune_for_audit(&self, path: &Path, listed: bool) -> bool {
+        excluded(&self.exclude, path)
+            || !listed
+                && (path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(cache_name)
+                    || self.made(path))
+    }
+
     fn prune_by(&self, folder: &Path, inside: impl Fn(&Path) -> Option<Proof>) -> bool {
         match folder.strip_prefix(&self.top) {
             Ok(own) => inside(own).is_some(),
@@ -214,11 +227,15 @@ impl Outputs {
         if names.into_iter().any(cache_name) {
             return Some(Proof::Cache);
         }
+        self.made(path).then_some(Proof::Made)
+    }
+
+    fn made(&self, path: &Path) -> bool {
         let made = |globs: &GlobScope| {
             path.strip_prefix(&self.project)
                 .is_ok_and(|own| globs.includes(own))
         };
-        self.made.as_ref().is_some_and(made).then_some(Proof::Made)
+        self.made.as_ref().is_some_and(made)
     }
 
     /// Whether the folder at the absolute path `folder` holds a tag, read once.

@@ -85,15 +85,57 @@ pub(super) fn create_reserved(
             retire_lease(rf, &lease.name).map(|()| false)
         }
         Err(e) => {
-            let discarded = copy::drop_copy(&mut mgmt, planned)
-                .and_then(|()| capacity::give_back(rf, &mut mgmt))
-                .is_ok();
-            drop(mgmt);
-            if discarded {
-                let _ = retire_lease(rf, &lease.name);
-            }
+            discard(rf, lease, Some(mgmt), planned);
             Err(e)
         }
+    }
+}
+
+/// Drops a copy whose creation failed after its room was charged, and gives the room back. The
+/// creation's own connection may be what failed, so a failed step drops its connection and the
+/// next opens a new one.
+fn discard(rf: &RunFile, lease: &Lease, held: Option<Conn>, planned: &copy::Copy) {
+    let shard = lease.shard;
+    let conn = std::cell::RefCell::new(held);
+    let with_conn = |work: &dyn Fn(&mut Conn) -> fastgate_diag::Result<()>| {
+        let mut slot = conn.borrow_mut();
+        let open = match slot.take() {
+            Some(open) => open,
+            None => management(rf, shard)?,
+        };
+        let open = slot.insert(open);
+        let done = work(open);
+        if done.is_err() {
+            *slot = None;
+        }
+        done
+    };
+    discard_with(
+        rf,
+        &lease.name,
+        || with_conn(&|open| copy::drop_copy(open, planned)),
+        || with_conn(&|open| capacity::give_back(rf, open)),
+    );
+}
+
+/// The drop is tried again, since a drop proves what it removes, and once it is proved the lease
+/// goes, so no later cleanup returns the room again. The room goes back once: a reply lost after
+/// the server took it may mean it went back already, and a second return would give away a
+/// sibling's room; the run's end removes what it still holds. A drop or a return that fails
+/// strands the session.
+fn discard_with(
+    rf: &RunFile,
+    name: &str,
+    mut drop_copy: impl FnMut() -> fastgate_diag::Result<()>,
+    give_back: impl FnOnce() -> fastgate_diag::Result<()>,
+) {
+    let first = drop_copy();
+    if super::once_more(rf, first, &mut drop_copy).is_some_and(|(_, stranded)| stranded) {
+        return;
+    }
+    let _ = retire_lease(rf, name);
+    if give_back().is_err() {
+        super::strand(rf);
     }
 }
 
@@ -103,9 +145,8 @@ fn reserve_connections(
     timings: &mut CopyTimings,
 ) -> fastgate_diag::Result<Conn> {
     let shard = lease.shard;
-    let until = rf.within.as_ref().map(|within| within.until);
     // The connection is let go between two tries, because the server has few for its broker.
-    capacity::when_free(until, || {
+    capacity::when_free(rf.within.as_ref(), || {
         let mut mgmt = registered_management(rf, shard, timings)?;
         capacity::take(rf, &mut mgmt).map(|()| mgmt)
     })
@@ -151,4 +192,76 @@ fn reserve_case(
         }
     }
     elapsed(&mut timings.lease_write_us, || lease.reserve(&rf.cases_dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::target::{Stranded, Within};
+
+    /// A port nothing listens on, so every connection to it is refused at once.
+    fn closed_port() -> u16 {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        listener.local_addr().expect("address").port()
+    }
+
+    /// A run whose session can be stranded, with the lease of one planned copy written down.
+    fn leased(dir: &std::path::Path) -> (RunFile, Stranded, Lease, copy::Copy) {
+        let mut rf = RunFile::fixture(dir);
+        let stranded = Stranded::default();
+        rf.within = Some(Within {
+            env: fastgate_base::env::LaunchEnv::default(),
+            until: Instant::now(),
+            stranded: stranded.clone(),
+        });
+        let planned = copy::plan_with(&rf.run, 1, |_| Ok("pw".into())).expect("plan");
+        let lease = Lease::new(&planned, 0, None, By::Handout, std::process::id());
+        std::fs::create_dir_all(&rf.cases_dir).expect("cases");
+        lease.write(&rf.cases_dir).expect("lease");
+        (rf, stranded, lease, planned)
+    }
+
+    fn leases(rf: &RunFile) -> usize {
+        crate::lease::list(&rf.cases_dir).expect("leases").len()
+    }
+
+    #[test]
+    fn a_creation_whose_cleanup_cannot_reach_the_server_strands_its_session() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (mut rf, stranded, lease, planned) = leased(dir.path());
+        rf.ports = vec![closed_port()];
+        discard(&rf, &lease, None, &planned);
+        assert_eq!(leases(&rf), 1, "a copy that may be left keeps its lease");
+        assert!(stranded.is_set(), "the session gives no more copies");
+    }
+
+    /// The room's return is unsure, so it is not tried again, here or by the run's close: once the
+    /// drop is proved, the lease that a close would clean up again is gone.
+    #[test]
+    fn a_room_whose_return_may_have_landed_is_never_returned_twice() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (rf, stranded, lease, _) = leased(dir.path());
+        let lost = || Err(Diagnostic::error(&code::COPY_FAILED, "reply lost").boxed());
+        let (drops, returns) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let drop_copy = || {
+            drops.set(drops.get() + 1);
+            if drops.get() == 1 { lost() } else { Ok(()) }
+        };
+        let give_back = || {
+            returns.set(returns.get() + 1);
+            lost()
+        };
+        discard_with(&rf, &lease.name, drop_copy, give_back);
+        assert_eq!(
+            (drops.get(), returns.get()),
+            (2, 1),
+            "the drop again, the room once"
+        );
+        assert_eq!(
+            leases(&rf),
+            0,
+            "no lease is left for the close to return again"
+        );
+        assert!(stranded.is_set(), "an unsure room strands the session");
+    }
 }

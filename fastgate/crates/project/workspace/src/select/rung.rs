@@ -103,8 +103,10 @@ pub fn for_rung_with_inputs_and_configs(
 }
 
 /// `plan` with each of `unseen`, a target and the reason that its pass counts a file Git cannot
-/// show changed. A target of another rung, an opt-in one or one the model does not know is left
-/// out, as Git's own changes would leave it.
+/// show changed, and each unit of `rung` that follows such a target, directly or through others,
+/// with the same reason, as a unit follows an unverified input: the file is not among the changed
+/// paths, so a follower must check its whole scope. A target of another rung, an opt-in one or one
+/// the model does not know runs only through its followers, as Git's own changes would leave it.
 pub fn with_unseen(
     compiled: &Compiled,
     mut plan: Plan,
@@ -112,15 +114,22 @@ pub fn with_unseen(
     unseen: Vec<(String, Reason)>,
 ) -> Plan {
     let model = compiled.model();
-    let takes = |name: &String| {
+    let takes = |name: &str| {
         let target = model.targets.get(name);
         target.is_some_and(|t| t.rung == rung && t.selection != SelectionKind::OptIn)
     };
-    let mut unseen = unseen
+    let mut triggers = BTreeMap::<String, BTreeSet<usize>>::new();
+    for (index, (name, _)) in unseen.iter().enumerate() {
+        if model.targets.contains_key(name) {
+            triggers.entry(name.clone()).or_default().insert(index);
+        }
+    }
+    propagate(model, &mut triggers);
+    let mut found = triggers
         .into_iter()
         .filter(|(name, _)| takes(name))
         .peekable();
-    if unseen.peek().is_none() {
+    if found.peek().is_none() {
         return plan;
     }
     let mut picked: BTreeMap<_, _> = plan
@@ -129,8 +138,9 @@ pub fn with_unseen(
         .chain(plan.covered.drain(..).map(|c| c.target))
         .map(|target| (target.name, target.reasons))
         .collect();
-    for (name, reason) in unseen {
-        picked.entry(name).or_insert_with(Vec::new).push(reason);
+    for (name, indexes) in found {
+        let reasons = indexes.into_iter().map(|index| unseen[index].1.clone());
+        picked.entry(name).or_insert_with(Vec::new).extend(reasons);
     }
     with_picks(model, plan, picked)
 }

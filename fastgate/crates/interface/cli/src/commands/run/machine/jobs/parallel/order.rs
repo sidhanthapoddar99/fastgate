@@ -5,7 +5,7 @@ use super::{Batch, Driver};
 use fastgate_analytics::timings::{self, Dispatch};
 use fastgate_base::RunId;
 use fastgate_run::session::graph::{Graph, State};
-use fastgate_workspace::config::{JobId, Loaded, RunKind, SuiteTool};
+use fastgate_workspace::config::{JobId, Loaded};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -37,17 +37,8 @@ pub(super) fn service_share(
 ) -> Option<NonZeroU32> {
     let JobId::Target(name) = id else { return None };
     let share = times.get(name)?.cpu_share?;
-    let database = match &loaded.config.runs[name].kind {
-        RunKind::Rust(test) => test.database.is_some(),
-        RunKind::Suite(suite) => matches!(
-            suite.tool,
-            SuiteTool::Pytest {
-                database: Some(_),
-                ..
-            }
-        ),
-        _ => false,
-    };
+    // Any runner's database, a pytest controller's included, is a service beside the target.
+    let database = loaded.config.runs[name].database.is_some();
     let containers = || {
         loaded
             .project

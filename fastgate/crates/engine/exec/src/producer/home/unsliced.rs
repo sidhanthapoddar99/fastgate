@@ -96,7 +96,7 @@ impl Home {
         Ok(Composed {
             words: spec.argv.to_vec(),
             environment: spec.env.clone(),
-            removed: spec.removed.to_vec(),
+            removed: spec.removed.iter().map(|&name| name.to_owned()).collect(),
             isolated: spec.isolated,
         })
     }
@@ -108,11 +108,12 @@ impl Home {
         gate: &mut Gate<'_>,
         _hold: Option<HoldEvidence>,
     ) -> fastgate_diag::Result<Producer> {
+        let removed: Vec<&str> = composed.removed.iter().map(String::as_str).collect();
         let spec = Spec {
             argv: &composed.words,
             env: composed.environment.clone(),
             unexported: &[],
-            removed: &composed.removed,
+            removed: &removed,
             isolated: composed.isolated,
             cwd,
             marker: PathBuf::new(),

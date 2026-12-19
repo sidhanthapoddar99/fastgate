@@ -24,6 +24,7 @@ fn each_image_is_one_fact_for_each_engine() {
         Ok(vec![
             fact("image of docker: db:1", "sha256:1"),
             fact("image of docker: api", "sha256:2"),
+            fact("fresh runner results", "1"),
         ])
     );
     assert_eq!(
@@ -31,6 +32,7 @@ fn each_image_is_one_fact_for_each_engine() {
         Ok(vec![
             fact("image of docker: db", "id-docker"),
             fact("image of podman: db", "id-podman"),
+            fact("fresh runner results", "1"),
         ])
     );
 }

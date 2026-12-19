@@ -10,7 +10,6 @@ use crate::files::stamp::{Stamp, sealed, unreadable};
 use crate::files::store;
 use crate::files::{Opens, Stop};
 use fastgate_base::forbidden;
-use fastgate_base::fs::file::is_link;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -188,7 +187,7 @@ fn one(look: &Look, path: &str, read: bool, hint: Option<&Seen>) -> Result<Seen,
         return Ok(Seen::ABSENT);
     };
     // What lies behind a link to a folder counts where it lies, so the text counts alone.
-    if is_link(&meta) && fs::metadata(&full).is_ok_and(|meta| meta.is_dir()) {
+    if meta.is_symlink() && fs::metadata(&full).is_ok_and(|meta| meta.is_dir()) {
         let text = fs::read_link(&full).map_err(|why| unreadable(path, &why))?;
         let text = sealed(&[b"link", text.as_os_str().as_encoded_bytes()]);
         let seen = Seen {

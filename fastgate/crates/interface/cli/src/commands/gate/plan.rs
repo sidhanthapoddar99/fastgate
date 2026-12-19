@@ -1,7 +1,10 @@
 //! Collect one Git inventory for the native and test selectors.
 
 use crate::commands::{
-    native_check::{Kind, pick},
+    native_check::{
+        Kind,
+        pick::{self, ChangedConfigs},
+    },
     plan,
 };
 use crate::frame::spec::Failure;
@@ -12,6 +15,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Changed, Inventory, Repo};
 use fastgate_workspace::select::Rung;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 #[cfg(test)]
 mod tests;
@@ -98,21 +102,38 @@ impl Selection {
 }
 
 impl Inputs {
-    pub(super) fn check_current(
-        &self,
-        args: &ArgMatches,
-    ) -> Result<crate::frame::spec::Outcome, Failure> {
-        let current = crate::selection::load(args)?;
-        if current.root != self.loaded.root
-            || current.project != self.loaded.project
-            || current.consulted_files != self.loaded.consulted_files
+    /// The inputs as they are now: the config, which must not have changed since the ladder
+    /// began, and the tree, compared with Git again, so a later rung checks a file saved while an
+    /// earlier one ran.
+    ///
+    /// The tree is compared with the commit this gate resolved as its base when it began, not
+    /// with the reference again: a commit made meanwhile would otherwise move the base and hide
+    /// the files it holds. A base that is no longer HEAD's ancestor is a fault.
+    pub(super) fn current(&self, args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
+        let loaded = crate::selection::load(args)?;
+        let (now, then) = (&loaded, &self.loaded);
+        if now.root != then.root
+            || now.project != then.project
+            || now.consulted_files != then.consulted_files
         {
             return Err(super::supervisor::fault(
                 "the gate config changed while the ladder ran",
             ));
         }
+        let repo = Repo::open(&loaded.root)?;
+        let current = Self::select_at(loaded, repo, self.base().or(mode.reference()))?;
+        if current.base() != self.base() {
+            return Err(super::supervisor::fault(
+                "the gate's comparison base is no longer an ancestor of HEAD",
+            ));
+        }
+        Ok(current)
+    }
+
+    /// The check rung's own checks of the tree.
+    pub(super) fn check(&self) -> Result<crate::frame::spec::Outcome, Failure> {
         Ok(crate::commands::check::gate(
-            &current,
+            &self.loaded,
             &self.repo.tracked()?,
         ))
     }
@@ -127,7 +148,12 @@ impl Inputs {
     /// tracked file. Opening the repository asks Git only where it is, so a caller can lock the
     /// checkout between the two and select under the lock.
     pub(super) fn select(loaded: Loaded, repo: Repo, mode: &Mode<'_>) -> Result<Self, Failure> {
-        let scope = match mode.reference() {
+        Self::select_at(loaded, repo, mode.reference())
+    }
+
+    /// The scope step against `reference`, or over every tracked file when there is none.
+    fn select_at(loaded: Loaded, repo: Repo, reference: Option<&str>) -> Result<Self, Failure> {
+        let scope = match reference {
             Some(reference) => {
                 let (changed, inventory) = repo
                     .changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
@@ -153,7 +179,6 @@ impl Inputs {
             }
             Scope::All { tracked } => pick::full(kind, &self.loaded, &self.repo.files()?, tracked),
         }
-        .and_then(|pick| pick.require_native(kind))
     }
 
     pub(super) fn native_pair(&self) -> Result<[pick::Pick; 2], Failure> {
@@ -164,20 +189,15 @@ impl Inputs {
             Scope::Changed(changed, inventory) => {
                 let [lint, types] = pick::pair(&self.loaded, &self.repo, changed, inventory)?;
                 Ok([
-                    lint.require_gate_coverage(&self.loaded)?
-                        .require_native(Kind::Lint)?,
-                    types
-                        .require_gate_coverage(&self.loaded)?
-                        .require_native(Kind::Typecheck)?,
+                    lint.require_gate_coverage(&self.loaded)?,
+                    types.require_gate_coverage(&self.loaded)?,
                 ])
             }
             Scope::All { tracked } => {
                 let files = self.repo.files()?;
                 Ok([
-                    pick::full(Kind::Lint, &self.loaded, &files, tracked)?
-                        .require_native(Kind::Lint)?,
-                    pick::full(Kind::Typecheck, &self.loaded, &files, tracked)?
-                        .require_native(Kind::Typecheck)?,
+                    pick::full(Kind::Lint, &self.loaded, &files, tracked)?,
+                    pick::full(Kind::Typecheck, &self.loaded, &files, tracked)?,
                 ])
             }
         }
@@ -206,7 +226,7 @@ impl Inputs {
                 &self.repo,
                 (**changed).clone(),
                 Some(&inventory.tracked),
-                None,
+                (None, &BTreeMap::new()),
             )?;
             Ok(runview::from_changed(loaded, made))
         } else {
@@ -214,6 +234,101 @@ impl Inputs {
             runview::covered::leave_out(loaded, &mut picked, &[]);
             Ok(picked)
         }
+    }
+
+    /// The command units on `rungs` that this gate's scope selects, or `None` when it selects none.
+    /// They come from the plan, which also counts the files Git does not show, as the test rung's
+    /// targets do, and the native units whose own config files changed, on any rung, so a command
+    /// that follows one runs. `configs` holds those units when a native pick already found them.
+    /// A command unit gives way only to another command unit that covers it and runs, as a test
+    /// target does: a native unit's cover speaks for that unit, not for the command.
+    pub(super) fn commands(
+        &self,
+        mode: &Mode<'_>,
+        rungs: &[Rung],
+        configs: Option<&ChangedConfigs>,
+    ) -> Result<Option<Picked>, Failure> {
+        if !rungs
+            .iter()
+            .any(|&rung| runview::automatic(&self.loaded, rung).next().is_some())
+        {
+            return Ok(None);
+        }
+        let found;
+        let configs = match (configs, &self.scope) {
+            (Some(configs), _) => configs,
+            (None, Scope::Changed(changed, inventory)) => {
+                found = pick::changed_configs_of(&self.loaded, &self.repo, changed, inventory)?;
+                &found
+            }
+            (None, Scope::All { .. }) => &BTreeMap::new(),
+        };
+        let mut all: Option<Picked> = None;
+        for &rung in rungs {
+            let Some(picked) = self.commands_on(mode, rung, configs)? else {
+                continue;
+            };
+            all = Some(match all {
+                Some(mut all) => {
+                    all.targets.extend(picked.targets);
+                    all.reasons.extend(picked.reasons);
+                    all.left_out.extend(picked.left_out);
+                    all
+                }
+                None => picked,
+            });
+        }
+        let Some(mut picked) = all else {
+            return Ok(None);
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        picked.targets.retain(|name| seen.insert(name.clone()));
+        let mut listed = std::collections::BTreeSet::new();
+        picked
+            .left_out
+            .retain(|(name, _)| !seen.contains(name) && listed.insert(name.clone()));
+        runview::covered::leave_out(&self.loaded, &mut picked, &[]);
+        Ok(Some(picked).filter(|picked| !picked.targets.is_empty()))
+    }
+
+    fn commands_on(
+        &self,
+        mode: &Mode<'_>,
+        rung: Rung,
+        configs: &ChangedConfigs,
+    ) -> Result<Option<Picked>, Failure> {
+        let loaded = &self.loaded;
+        let names: Vec<_> = runview::automatic(loaded, rung).cloned().collect();
+        if names.is_empty() {
+            return Ok(None);
+        }
+        let picked = if let Scope::Changed(changed, inventory) = &self.scope {
+            let made = plan::changed_from(
+                loaded,
+                mode.reference().expect("a change base"),
+                rung,
+                &self.repo,
+                (**changed).clone(),
+                Some(&inventory.tracked),
+                (None, configs),
+            )?;
+            let covered: Vec<_> = made
+                .plan
+                .covered
+                .iter()
+                .map(|c| c.target.name.clone())
+                .collect();
+            let mut picked = runview::from_changed(loaded, made);
+            picked.targets.extend(covered);
+            picked.targets.retain(|name| names.contains(name));
+            picked
+                .left_out
+                .retain(|(name, _)| !picked.targets.contains(name));
+            picked
+        } else {
+            runview::named(loaded, &names)?
+        };
+        Ok(Some(picked))
     }
 
     pub(super) fn tracked(&self) -> &[String] {

@@ -5,6 +5,7 @@ mod catalog;
 mod cli;
 mod config;
 mod doctor;
+mod export;
 mod home;
 mod init;
 mod report;

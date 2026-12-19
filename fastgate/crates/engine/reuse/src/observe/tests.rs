@@ -18,6 +18,7 @@ mod marked;
 mod replace;
 mod single;
 mod support;
+mod wide;
 
 use support::{arm, put, quiet, read, root, set, settle, stamp};
 

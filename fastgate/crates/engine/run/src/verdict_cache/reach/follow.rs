@@ -213,6 +213,7 @@ impl Reader<'_> {
             folders.push(own);
         }
         let mut line = Line {
+            entry: parent.entry,
             words: Vec::new(),
             settings: parent.settings.clone(),
             folders,

@@ -129,3 +129,162 @@ fn a_name_goes_inside_a_compound_name_too() {
         "<project>-api, <project>_core and <user>-dev; banana and apple stay"
     );
 }
+
+#[test]
+fn a_project_s_names_are_its_folder_and_its_id_but_never_fastgate_s_own() {
+    let acme = project_names(
+        Some(Path::new("/w/acme-api")),
+        Some("acme-api-1a2b3c4d5e6f"),
+    );
+    assert_eq!(acme, ["acme-api", "acme-api", "acme-api-1a2b3c4d5e6f"]);
+    let own = project_names(
+        Some(Path::new("/w/fastgate")),
+        Some("fastgate-1a2b3c4d5e6f"),
+    );
+    assert_eq!(own, ["fastgate-1a2b3c4d5e6f"]);
+    let (text, _) = Redactor {
+        projects: own,
+        ..Redactor::default()
+    }
+    .apply("fastgate run in fastgate-1a2b3c4d5e6f");
+    assert_eq!(text, "fastgate run in <project>");
+}
+
+#[test]
+fn a_long_word_with_no_space_is_read_once() {
+    let hex = "0f".repeat(100_000);
+    let text = format!("\"blob\":\"{hex}\" at /work/home/ana/x\n");
+    let clock = std::time::Instant::now();
+    let (out, count) = paths::paths(&text);
+    assert!(
+        clock.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        clock.elapsed()
+    );
+    assert_eq!(count, 1);
+    assert!(out.ends_with(" at <path>\n") && out.contains(&hex));
+}
+
+#[test]
+fn a_path_after_an_escaped_newline_is_taken_out_as_after_a_real_one() {
+    for (json, scrubbed) in [
+        (
+            r#""at x.rs:1\n/work/home/ana/notes/a.md""#,
+            r#""at x.rs:1\n~/<path>""#,
+        ),
+        (r#""at x.rs:1\t/srv/acme/b.txt""#, r#""at x.rs:1\t<path>""#),
+        (
+            r#""at x.rs:1\r/work/home/ana/code/app/src/c.rs""#,
+            r#""at x.rs:1\rsrc/c.rs""#,
+        ),
+    ] {
+        assert_eq!(redactor().apply(json).0, scrubbed);
+    }
+}
+
+#[test]
+fn a_credential_no_rule_knows_by_value_goes_by_its_context() {
+    let text = "Authorization: Bearer TEST_ONLY_ALPHA\n\
+                ran deploy --token TEST_ONLY_BETA --jobs 8\n\
+                got https://example.invalid/r?page=2&access_token=TEST_ONLY_GAMMA&x=1\n\
+                cloned https://TEST_ONLY_DELTA@example.invalid/o/r\n\
+                env API_PASSWORD=TEST_ONLY_EPSILON and {\"client_secret\": \"TEST_ONLY_ZETA\"}\n\
+                escaped {\\\"api_key\\\":\\\"TEST_ONLY_ETA\\\"}\n";
+    let (out, done) = Redactor::default().apply(text);
+    for planted in [
+        "ALPHA", "BETA", "GAMMA", "DELTA", "EPSILON", "ZETA", "ETA\\",
+    ] {
+        assert!(
+            !out.contains(&format!("TEST_ONLY_{planted}")),
+            "{planted}:\n{out}"
+        );
+    }
+    assert!(rules(&done).contains(&("credential", 7)), "{done:?}\n{out}");
+    // What the rule keeps: the names, an ordinary value of a wider name, and plain numbers.
+    for kept in [
+        "Authorization: ",
+        "--jobs 8",
+        "page=2",
+        "&x=1",
+        "example.invalid/o/r",
+    ] {
+        assert!(out.contains(kept), "{kept}:\n{out}");
+    }
+}
+
+#[test]
+fn an_ordinary_value_and_a_rust_path_are_not_credentials() {
+    let text = "--private myrepo sort_key=name test config::secret::tests::x ok\n\
+                primary_key: 5 sort_key=name\n";
+    let (out, done) = Redactor::default().apply(text);
+    assert_eq!(out, text);
+    assert!(done.is_empty(), "{done:?}");
+}
+
+#[test]
+fn a_project_s_name_goes_in_any_case_and_after_an_escaped_newline() {
+    let r = Redactor {
+        projects: vec!["OrchidShop".into()],
+        ..Redactor::default()
+    };
+    let (out, _) = r.apply("orchidshop-1a2b ORCHIDSHOP failed\\nOrchidShop again");
+    assert!(!out.to_lowercase().contains("orchidshop"), "{out}");
+}
+
+#[test]
+fn a_path_glued_to_a_short_flag_goes() {
+    let (out, done) =
+        Redactor::default().apply("cc -I/srv/ClientTree/include -L/srv/ClientTree/lib");
+    assert_eq!(out, "cc -I<path> -L<path>");
+    assert_eq!(rules(&done), [("path", 2)]);
+}
+
+#[test]
+fn a_long_line_of_separators_is_read_once() {
+    let text = "=:".repeat(100_000) + &"\\n".repeat(50_000);
+    let started = std::time::Instant::now();
+    Redactor::default().apply(&text);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_long_word_of_wide_characters_before_a_space_is_no_flag() {
+    let text = format!("{} --token TEST_ONLY_WIDE", "─".repeat(40));
+    let (out, _) = Redactor::default().apply(&text);
+    assert!(out.starts_with(&"─".repeat(40)), "{out}");
+    assert!(!out.contains("TEST_ONLY_WIDE"), "{out}");
+}
+
+#[test]
+fn a_label_with_space_before_its_colon_still_marks_its_value() {
+    let text = "  \"client_secret\" : \"TEST_ONLY_SPACED\",\n  api_token = TEST_ONLY_EQUALS\n";
+    let (out, _) = Redactor::default().apply(text);
+    assert!(!out.contains("TEST_ONLY_SPACED"), "{out}");
+    assert!(!out.contains("TEST_ONLY_EQUALS"), "{out}");
+}
+
+#[test]
+fn a_view_s_aside_after_a_label_is_no_value_but_a_bracketed_secret_is() {
+    for aside in [
+        "(text, left out)",
+        "(3 values, left out)",
+        "(a table, left out)",
+    ] {
+        let text = format!("env.API_TOKEN = {aside}\n");
+        let (out, _) = Redactor::default().apply(&text);
+        assert_eq!(out, text);
+    }
+    for text in [
+        "password=(TEST_ONLY_OLD) and more\n",
+        // Brackets that close a line later, or hold other words, are no aside a view writes.
+        "password=(TEST_ONLY_SPAN\nlater, left out)\n",
+        "password=(TEST_ONLY_WORDS, left out)\n",
+    ] {
+        let (out, _) = Redactor::default().apply(text);
+        assert!(!out.contains("TEST_ONLY_"), "{out}");
+    }
+}

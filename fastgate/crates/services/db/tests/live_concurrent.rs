@@ -49,6 +49,7 @@ fn database(root: &Path, marks: &Path) -> Database {
         inputs: vec!["migrations/*.sql".into()],
         build: common::helper_command(HELPER),
         build_env: BTreeMap::from([("FG_HELPER".into(), "build".into())]),
+        build_program: None,
         env: BTreeMap::from([
             ("FG_HELPER".into(), "case".into()),
             ("TEST_SCHEMA".into(), "{schema}".into()),

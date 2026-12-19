@@ -214,7 +214,7 @@ impl Queue {
         let admission = self.store.admission()?;
         let mut scan = self.store.scan()?;
         let tickets = self.tickets(&mut scan);
-        let machine = self.measured(&admission, &mut scan, None)?;
+        let machine = self.looked(&admission, &mut scan)?;
         drop(admission);
         let machine = self.shown_busy(machine)?;
         let disk = crate::disk::ProbeReader::default();

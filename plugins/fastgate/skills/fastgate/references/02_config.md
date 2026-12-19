@@ -62,7 +62,7 @@ When several tables set the same option, such as `threads` or `budget`:
 | which file won a setting for one target, and what lost | `fastgate config explain <target> <key>` |
 | the JSON Schema of `fastgate.toml`, of a boundary's file | `fastgate config schema`, `fastgate config schema --boundary` |
 
-The live view's Settings section shows the same layers on screen, and a person can change a setting there: In force (every value with its source), Global (General, Test, Resources, Storage, Remote, Experimental and one page per language), Project, Project local and Integrations. The Project pages list the boundaries, targets and rules, and open each config file read-only. Use the commands above when you work as an agent, because their output can be read and checked; the live view is for the user.
+The live view's Settings section shows the same layers on screen, and a person can change a setting there: In force (every value with its source), Global (General, Test, Resources, Storage, Remote, Experimental and one page per language), Project, Project local, Export (one scrubbed zip of the logs, records and settings, as `fastgate export` writes; `references/11_report.md`) and Integrations. The Project pages list the boundaries, targets and rules, and open each config file read-only. Use the commands above when you work as an agent, because their output can be read and checked; the live view is for the user.
 
 Set `min-version` under `[general]` to the minimum tested fastgate release. An older program then stops with FG2035 and exit 2, instead of failing on a key it does not know.
 
@@ -273,7 +273,7 @@ Keys every test target can take:
 | `covered-by` | targets that run this one's work too; when one is selected, this one is skipped |
 | `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes), `opt-in` (skipped by automatic selection). Explicit names and `run --all` can run all three. A target in `.fastgate/` starts as `opt-in`, any other as `default` |
 | `tier`, `budget`, `timeout` | § Time limits |
-| `needs` | steps that run before this target, once per run |
+| `needs` | steps that run before this target, once per run. A target with no `needs` starts while the steps run, so name every step whose output a target reads |
 | `env` | variables for every child of the target. `{root}` in a value becomes the checkout's absolute path, as in `env = { TZDIR = "{root}/testdata/zoneinfo" }`, so one config serves every worktree. Other words in braces stay as written |
 | `cache-inputs` | which files decide whether a pass still holds: `"auto"` (default), `"declared"` or `"never"` (`04_reuse.md`) |
 | `container-images` | the images its containers start from, as in `["postgres:17"]`. A target that starts containers can then reuse a pass (`04_reuse.md` § Containers) |
@@ -381,7 +381,7 @@ components = ["clippy", "rustfmt"]
 | Key | What to write |
 |---|---|
 | `version` | the exact version, as `<tool> --version` prints it, without the build hash. Another version stops the unit with FG9003 |
-| `follows` | the test targets, groups or other check units whose selection selects this unit. With no explicit list the unit follows its boundary |
+| `follows` | the test targets, groups or other check units whose selection selects this unit, on any rung: a changed path, a changed config file of a native unit, or a Git-ignored file a target counts. With no explicit list the unit follows its boundary |
 | `reads` | globs that select the unit by themselves. |
 | `root` | the unit's working folder, relative to the project root |
 | `paths` | the files or folders it checks |
@@ -393,7 +393,7 @@ components = ["clippy", "rustfmt"]
 - Never name a unit in a rule, in `reaches` or in `selects` (FG9009), because the test plan is made without units.
 - Lint and format units check the changed files. Typecheck and Clippy units check their whole scope. A change to `fastgate.toml` or to a tool's own config makes a unit check its whole scope.
 - Format the whole project once before the first `fastgate gate`, because that first change to `fastgate.toml` checks every file.
-- A `command` target with `rung = "lint"` loads, but `gate` and `lint` do not run it. Run such a linter from the project's own gate (`09_wiring.md`).
+- A `command` target with `rung = "lint"`, `"typecheck"` or `"check"` runs in `fastgate gate` on that rung, inside the gate's lease, and its row lists it under `commands`. Like a test target, it runs when its change selects it, a change to a Git-ignored file it declares included, answers from its stored pass when nothing it reads changed, and fails the rung when its command fails. Like a test target, it gives way to a command unit that covers it and runs; a native unit's cover never leaves it out. A rung may hold command units alone. The check rung selects its command units from the tree as it finds it when the tests end. `fastgate lint` and `fastgate typecheck` alone refuse it with exit 3 and name the gate; `fastgate run <name>` runs it alone. It counts as the rung's unit for FG9014, but not as a checker of `.rs`, `.py`, `.ts` or `.js` files, so a changed one of those still needs a native unit.
 - No unit edits a file. Run the tool's own fix command to fix findings.
 - `fastgate gate` cannot pass while its lint or typecheck rung has no unit (FG9014). When the project has none on purpose, say so: `[gate]` then `without = ["lint", "typecheck"]`, or only the one. A rung listed there must have no unit (FG2013). A Rust project whose only unit is Clippy as `"lint"` lists `typecheck`, because that Clippy run already type-checks every crate and a second one only costs time.
 
@@ -402,6 +402,7 @@ components = ["clippy", "rustfmt"]
 - Clippy needs Rust 1.97 or newer and a committed `Cargo.lock`.
 - A Clippy unit at the workspace root checks every workspace package. One whose `root` is a member checks that member. Choose packages with `args = ["--package=<name>"]`.
 - `args` also takes `--features=<list>`, `--all-features` and `--no-default-features`.
+- `args = ["--target=<triple>"]` checks the code for another system, such as `x86_64-pc-windows-msvc`, under the same stale-build guard. The pinned toolchain must hold that target's standard library (`rustup target add <triple>`), or the unit could not run.
 - Clippy runs with `--all-targets` and `--no-deps`. Set `all-targets = false` or `no-deps = false` under `[rust]`, `[rust.lint]` or `[rust.typecheck]` to change that.
 - A warning from Clippy fails the unit.
 - To check Clippy on both the lint and the typecheck rung, give both units the same root, version and arguments. The typecheck rung then reuses the lint result.
@@ -520,6 +521,7 @@ Commands around each copy, each a table with `command` and, optionally, `cases` 
 
 - Each command runs from the project root with the test's variables, `FASTGATE_DB_URL`, `FASTGATE_DB_URLS`, `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`, `FASTGATE_DB_CASE`, and the owner's `FASTGATE_DB_WRAPPER_PID` and `FASTGATE_DB_WRAPPER_BIRTH` (its Linux start time).
 - Arguments are taken as written. `expand = "copy"` fills in `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` once per copy, and `expand = "schema"` runs the command once for each schema, with that schema and its URL first. Write `{{` and `}}` for a literal brace. The program's name is never filled in, and a misspelled word stops the load with FG2013. Keep URLs and passwords in the variables.
+- A hook has no time limit of its own yet, and the target's `timeout` does not cover it. A hook that hangs for its own reasons holds its copy, and the run, until it ends, so give a command that can wait, such as a network call, a limit of its own.
 - 0.3.3 and older refuse `before-rename` and `expand`.
 
 ### A PostgreSQL server for each pytest-xdist worker
@@ -585,10 +587,10 @@ A file a test reads that no boundary path, `include` or `reads` names is not cou
 
 - a file in the target's boundary, or in one it uses, that the filters leave out, such as a doc: `include` on that boundary;
 - a file outside those boundaries: `reads` on the target;
-- a file Git ignores: the same lines. A run on Linux already counts one in the target's reach once a test opens it, and the line counts it on every system.
+- a file Git ignores: the same lines. Linux can count an eligible read only if the run observes it. An ordinary run can watch up to 4,096 folders. The audit can watch up to 65,536. The suggested line counts the file on every system.
 
 ```text
-`ui` opened 2 file(s) that its pass does not count, so an edit to them reuses the pass:
+`ui` opened 2 file(s) outside its initial pass key
   api/input  listed by Git, outside the target's boundaries
   web/README.md  listed by Git, in a boundary whose filters leave it out
 
@@ -604,7 +606,7 @@ reads = ["api/input"]
 - Each line goes in the boundary's own file. `include` goes above the first `[target.<name>]`, and `reads` under its target's header. Add to the list when the key is there already.
 - It answers from no pass, stores none and keeps nothing a later run reads. A failing target still gives its list.
 - The kernel does not say which program opened a file, so a file another program read meanwhile, such as an agent's search, shows up too. Check each one before you add it.
-- Only Linux can watch: elsewhere it exits 3 with FG2055, as it does when the watch could not start. When some folders could not be watched, FG2056 says so, and the list may miss files there. `reads` in `--json` holds the files, the lines (each with its `file` and `section`) and `complete`.
+- Only Linux can watch: elsewhere it exits 3 with FG2055, as it does when the watch could not start. FG2056 means the audit is incomplete. Check `reads.gaps` for missed folders or events. If fastgate could not build the input key, for example because it hit the ignored-entry limit, it still watches the checkout. It lists opens it cannot classify in `reads.unclassified` without suggesting config changes. These files may already count. `reads` in `--json` holds the files, the lines (each with its `file` and `section`) and `complete`.
 - Exit 0 once the target ran under the watch, whatever it found; exit 2 for an unknown target.
 
 ## `fastgate init`
@@ -631,7 +633,7 @@ reads = ["api/input"]
 | `[cache]` | `reuse` (`true`, `"whole"` or `false`; the removed `"opened"` stops the config from loading), `exclude`, `include-ignored` (`04_reuse.md`), and the variable keys below |
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
-| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days` and `old-builds-keep`. The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
+| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs the live view's Runs page lists (default 1,000, 100 to 10,000; `06_queue-and-status.md`). The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`. Each command is a list of words, not a shell line (`03_commands.md`) |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes. A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |

@@ -6,7 +6,7 @@ use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::format::bytes;
-use fastgate_status::{Disk, Gatherer, Part, Setup, Status};
+use fastgate_status::{Disk, Gatherer, Part, Runs, Setup, Status};
 use fastgate_workspace::config::Find;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -26,8 +26,8 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "The last recorded result of each target in this worktree",
             },
             Example {
-                run: "fastgate status --machine --json --activity 7",
-                does: "Also the runs, tests, time and memory of the last 7 days by hour, day, starter and project",
+                run: "fastgate status --machine --json --runs 1000 --activity 7",
+                does: "The newest 1,000 runs, not 100, and the runs, tests, time and memory of the last 7 days by hour, day, starter and project",
             },
             Example {
                 run: "fastgate status --machine --disk --config fastgate.toml --tier fast --budget 1m",
@@ -88,6 +88,14 @@ fn command() -> Command {
                 .help("Also measure each worktree's build folders, which can take seconds [default: not measured]"),
         )
         .arg(
+            Arg::new("runs")
+                .long("runs")
+                .value_name("N")
+                .value_parser(clap::value_parser!(u64).range(1..=10_000))
+                .requires("machine")
+                .help(format!("List the newest N runs of every project; the live view lists `[retention] listed-runs` [default: {RUNS}]")),
+        )
+        .arg(
             Arg::new("activity")
                 .long("activity")
                 .value_name("DAYS")
@@ -107,6 +115,15 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     }
 }
 
+/// How many runs a one-shot document lists unless `--runs` says, so a script that reads it stays
+/// small.
+const RUNS: u64 = 100;
+
+/// The runs `--runs` asks for, else [`RUNS`].
+fn runs(m: &ArgMatches) -> u64 {
+    m.get_one::<u64>("runs").copied().unwrap_or(RUNS)
+}
+
 fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
     let (options, warnings) = load_options(m)?;
     let home = fastgate_store::locate()
@@ -124,6 +141,7 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
         },
         // One document, read once: the case lists' cost is paid once.
         cases: true,
+        runs: Runs::Exactly(runs(m)),
     };
     let mut gatherer = Gatherer::new(setup);
     // The sums behind the view's Analytics page come only when asked: they can be megabytes on a
@@ -321,5 +339,27 @@ mod tests {
         let text = super::text(&status);
         assert!(text.contains(" · expected work 4.2s\n"), "{text}");
         assert!(text.contains(" · expected work 400ms\n"), "{text}");
+    }
+
+    #[test]
+    fn a_one_shot_document_lists_a_hundred_runs_unless_runs_says() {
+        // `--json` is the program's own flag, which every command takes.
+        let json = clap::Arg::new("json")
+            .long("json")
+            .action(clap::ArgAction::SetTrue);
+        let parse = |args: &[&str]| {
+            super::command()
+                .arg(json.clone())
+                .try_get_matches_from(args)
+        };
+        let runs = |args: &[&str]| super::runs(&parse(args).expect("parsed"));
+        assert_eq!(runs(&["status", "--machine"]), 100);
+        assert_eq!(runs(&["status", "--machine", "--runs", "2500"]), 2_500);
+        let refused = |args: &[&str]| parse(args).is_err();
+        assert!(refused(&["status", "--machine", "--runs", "0"]));
+        assert!(
+            refused(&["status", "--runs", "5"]),
+            "--runs needs --machine"
+        );
     }
 }

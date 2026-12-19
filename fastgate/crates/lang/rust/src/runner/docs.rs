@@ -334,7 +334,6 @@ fn run_call(
         !call.stand_in.is_empty(),
         step.selection,
         settings.run_ignored,
-        ctx.run.budget,
     );
     for line in String::from_utf8_lossy(&captured.stderr).lines() {
         ctx.launcher.note(line);

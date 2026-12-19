@@ -3,6 +3,7 @@
 use super::{Batch, Request, target};
 use crate::command::per_file::{Completed, Launch};
 use crate::contract::{CasePriority, Listing};
+use crate::database::TargetDatabase;
 use crate::driver::{CaseEvent, Event};
 use crate::judge::said::Folders;
 use crate::process::{FileLog, busy, redact::Redactor, target_home};
@@ -23,6 +24,8 @@ pub(super) struct Group<'a, 'r> {
     req: &'a Request<'r>,
     t: &'a target::In<'r>,
     settings: &'a PerFile,
+    /// The run's variables of every file's launch, made once for the target.
+    env: BTreeMap<String, String>,
     folder: Folder,
     log: FileLog,
     redactor: Redactor,
@@ -32,6 +35,8 @@ pub(super) struct Group<'a, 'r> {
     /// Where no cgroup slice holds the target, the target's home in the run's unit, which each
     /// file's case home nests in, so the target's unit counts every case's CPU and memory.
     home: Option<Home>,
+    /// The target's test database, whose fresh copy each file's launch gets.
+    database: Option<TargetDatabase<'r>>,
 }
 
 impl<'a, 'r> Group<'a, 'r> {
@@ -39,6 +44,7 @@ impl<'a, 'r> Group<'a, 'r> {
         req: &'a Request<'r>,
         t: &'a target::In<'r>,
         settings: &'a PerFile,
+        env: BTreeMap<String, String>,
         log_name: &str,
     ) -> fastgate_diag::Result<Self> {
         let bad = |why| Diagnostic::error(&code::CANNOT_START, why);
@@ -55,10 +61,23 @@ impl<'a, 'r> Group<'a, 'r> {
             .is_none()
             .then(|| target_home(t.slice, t.index, t.part.map(|part| part.index)))
             .flatten();
+        let by = req.languages.databases();
+        // Each file's launcher starts from what `equipped` gives it, and so do the copies' hooks.
+        let launch = fastgate_base::env::LaunchEnv {
+            set: env.clone(),
+            isolated: req.config.strict_env,
+            removed: environment::removed(&t.run.env, req.config)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        };
+        let named = t.run.database.as_deref().map(|name| (t.name, name, launch));
+        let database = named.and_then(|named| TargetDatabase::named(named, by, deadline));
         Ok(Self {
             req,
             t,
             settings,
+            env,
             folder,
             log,
             redactor: crate::session::run_redactor(req.config, req.filter),
@@ -66,6 +85,7 @@ impl<'a, 'r> Group<'a, 'r> {
             case_cap,
             slice,
             home,
+            database,
         })
     }
 
@@ -131,6 +151,9 @@ impl<'a, 'r> Group<'a, 'r> {
             .deferred
             .extend(jobs.map(|(_, file)| crate::CaseId(file.to_owned())));
         batch.retire();
+        // Every file's copy was dropped when its launch ended; what is left goes with the session.
+        let closed = self.database.as_ref().map(TargetDatabase::close);
+        batch.faults.extend(closed.unwrap_or_default());
         if let Err(error) = self.log.publish() {
             batch.faults.push(Diagnostic::error(
                 &code::CANNOT_START,
@@ -245,11 +268,9 @@ impl<'a, 'r> Group<'a, 'r> {
             .map_err(bad)?;
         let cwd = self.t.run.cwd.as_deref().unwrap_or(self.req.root);
         let (config, own) = (self.req.config, &self.t.run.env);
-        let mut env = self.t.environment(self.req);
-        if config.strict_env {
-            env = environment::strict(config, self.req.languages, cwd, own, env)?;
-        }
-        let launcher = self.log.launch(cwd, &self.t.run.wrap, &env, &folder, slice);
+        let launcher = self
+            .log
+            .launch(cwd, &self.t.run.wrap, &self.env, &folder, slice);
         let (share, redactor) = (self.t.share, self.redactor.clone());
         let isolated = config.strict_env;
         let launcher = environment::equipped(
@@ -274,6 +295,7 @@ impl<'a, 'r> Group<'a, 'r> {
             launcher,
             deadline: self.deadline,
             case_cap: self.case_cap,
+            database: self.database.as_ref(),
         })
     }
 }

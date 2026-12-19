@@ -663,7 +663,7 @@ fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
     let tests = [
         (
             "command",
-            "manifest packages features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap database worker-urls-env profile",
+            "manifest packages features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap worker-urls-env profile",
         ),
         (
             "rust",
@@ -775,6 +775,60 @@ fn a_database_a_target_cannot_use_is_refused_at_its_line() {
     }
 }
 
+/// A command, whole or one launch per file, takes a fresh copy of its database for each launch,
+/// so a command that opens a session of its own would hand its tests a second database.
+#[test]
+fn a_command_target_takes_a_database_and_refuses_a_session_of_its_own() {
+    let table = "[database.d]\nimage = 'postgres:18'\nschemas = ['s']\ninputs = ['m.sql']\nbuild-template = ['true']\n";
+    let faults = |keys: &str| {
+        let target = format!(
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'command'\ndatabase = 'd'\n{keys}\n"
+        );
+        let loaded = Setup::new(&[("fastgate.toml", &format!("{target}{table}"))], &[]);
+        let loaded = loaded.load(&[], &[]);
+        if let Ok(loaded) = &loaded {
+            assert_eq!(
+                loaded.config.runs["t"].database.as_deref(),
+                Some("d"),
+                "{keys}"
+            );
+        }
+        loaded.err().unwrap_or_default()
+    };
+    for keys in [
+        "command = ['make', 'test']",
+        "command = ['run', '{junit}']\njunit = true",
+        "per-file = { files = ['t/*.sh'], command = ['sh', '{file}'] }",
+        // The same words as a suite's own filters start no session.
+        "command = ['suite', '--group', 'db', '--topic', 'session']",
+        "command = ['sh', '-c', 'run-tests wrap-db-report']",
+        // A literal argument that holds the words is one word, not a launch.
+        "command = ['suite', '--title', 'fastgate db session']",
+    ] {
+        assert_eq!(faults(keys).len(), 0, "{keys}");
+    }
+    for keys in [
+        "command = ['fastgate', 'db', 'session', 'd', '--', 'make']",
+        "command = ['sh', '-c', 'exec /usr/local/bin/fastgate wrap-db -- make']",
+        "per-file = { files = ['t/*.sh'], command = ['fastgate', 'wrap-db', 'sh', '{file}'] }",
+    ] {
+        let faults = faults(keys);
+        let [fault] = &faults[..] else {
+            panic!("{keys}: {faults:#?}")
+        };
+        assert_eq!(
+            fault.code.id,
+            fastgate_diag::codes::config::BAD_VALUE.id,
+            "{keys}"
+        );
+        assert!(
+            fault.cause.contains("opens the target's session"),
+            "{keys}: {}",
+            fault.cause
+        );
+    }
+}
+
 #[test]
 fn the_config_and_compiled_rules_share_the_loaded_model() {
     let loaded = Setup::new(&[("fastgate.toml", TARGET_ONLY)], &[])
@@ -809,10 +863,12 @@ build-template = ["true"]
     load(&template.replace("cache-inputs = \"never\"", ""))
         .expect("automatic inputs for isolated workers");
     load(template).expect("single controller and private worker databases");
+    // The database's state keys the pass, so the target may name its own inputs.
+    load(&template.replace("cache-inputs = \"never\"", "cache-inputs = 'declared'"))
+        .expect("declared inputs for isolated workers");
     load(&format!("{template}env.DATABASE_URL = '{{base-url}}'\n")).expect("base URL");
     for (from, to) in [
         ("split = false", "split = true"),
-        ("cache-inputs = \"never\"", "cache-inputs = 'declared'"),
         ("database = \"local\"", ""),
         ("worker-urls-env = \"TEST_WORKER_URLS\"", ""),
         ("TEST_WORKER_URLS", "PATH"),

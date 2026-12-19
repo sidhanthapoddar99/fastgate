@@ -2,56 +2,14 @@
 //! the config views. People without that access read all of them. Which names mark a secret is
 //! `fastgate_base::secret`.
 
-use fastgate_base::secret::MASK;
+use fastgate_base::secret::{MASK, url_password_spans};
 use std::ops::Range;
-
-/// The userinfo password in every URL within an environment value, filter or argument.
-pub fn url_passwords(value: &str) -> impl Iterator<Item = &str> {
-    url_password_ranges(value).map(|span| &value[span])
-}
-
-fn url_password_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
-    text.match_indices("://").filter_map(|(scheme_end, _)| {
-        let before_scheme = text[..scheme_end]
-            .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-        let scheme = text[before_scheme.len()..scheme_end]
-            .trim_start_matches(|c: char| !c.is_ascii_alphabetic());
-        if scheme.is_empty() {
-            return None;
-        }
-        let start = scheme_end + 3;
-        let userinfo = url_userinfo(&text[start..])?;
-        let (user, password) = userinfo.split_once(':')?;
-        let password_start = start + user.len() + 1;
-        (!password.is_empty()).then_some(password_start..password_start + password.len())
-    })
-}
-
-/// RFC 3986 userinfo is unreserved characters, percent escapes, sub-delimiters and a colon.
-/// Its first raw @ separates it from the host. An email beyond this authority cannot extend it.
-fn url_userinfo(authority: &str) -> Option<&str> {
-    let bytes = authority.as_bytes();
-    let mut end = 0;
-    loop {
-        match *bytes.get(end)? {
-            b'@' => return Some(&authority[..end]),
-            b'%' if bytes
-                .get(end + 1..end + 3)
-                .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)) =>
-            {
-                end += 3
-            }
-            byte if byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:".contains(&byte) => end += 1,
-            _ => return None,
-        }
-    }
-}
 
 /// Masks URL passwords and each occurrence of the nonempty values, in any order: where two
 /// values start at one place, the longest is masked.
 /// Preserves existing markers and covers overlapping secrets in one pass.
 pub fn mask_values(text: &str, values: &[impl AsRef<str>]) -> String {
-    let mut passwords = url_password_ranges(text).peekable();
+    let mut passwords = url_password_spans(text).peekable();
     if values.is_empty() && passwords.peek().is_none() {
         return text.to_owned();
     }
@@ -117,16 +75,6 @@ mod tests {
     }
 
     #[test]
-    fn url_passwords_mark_secrets() {
-        assert_eq!(
-            url_passwords("postgres://app:s3cret@db:5432/x").collect::<Vec<_>>(),
-            ["s3cret"]
-        );
-        assert_eq!(url_passwords("https://example.com/a@b").next(), None);
-        assert_eq!(url_passwords("https://user@example.com").next(), None);
-    }
-
-    #[test]
     fn a_url_password_is_found_and_masked_wherever_a_shell_command_or_an_output_line_holds_it() {
         // Each row: the text, its passwords, and the text with each of them masked.
         let rows: [(&str, &[&str], &str); 5] = [
@@ -161,7 +109,11 @@ mod tests {
             ),
         ];
         for (text, passwords, masked) in rows {
-            assert_eq!(url_passwords(text).collect::<Vec<_>>(), passwords, "{text}");
+            assert_eq!(
+                fastgate_base::secret::url_passwords(text).collect::<Vec<_>>(),
+                passwords,
+                "{text}"
+            );
             assert_eq!(mask_values(text, &[] as &[&str]), masked);
         }
     }

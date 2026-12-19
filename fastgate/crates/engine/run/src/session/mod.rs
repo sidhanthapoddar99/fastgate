@@ -9,6 +9,7 @@
 mod around;
 mod environment;
 mod fail_fast;
+pub(crate) mod go_flags;
 pub mod graph;
 mod parts;
 mod per_file;
@@ -19,12 +20,13 @@ mod target;
 mod watchers;
 
 pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion};
+pub use go_flags::GoFlags;
 pub(crate) use parts::case_name;
 pub use parts::{PartReport, StopReason};
 pub use reuse::{keyed_environment, may_reuse, reused_report};
-pub use steps::{Preparation, Prepared};
+pub use steps::Prepared;
 
-use crate::contract::{BuilderCompiler, CasePriority, Filter};
+use crate::contract::{BuilderCompiler, CasePriority, Filter, ToolReplay};
 use crate::driver::Event;
 use crate::machine::{LoadWatch, Machine, Seen, Share};
 use crate::skips::SkipList;
@@ -318,6 +320,8 @@ pub struct Report {
     /// Faults of the run itself, such as a unit that could not be stopped.
     pub diagnostics: Vec<Diagnostic>,
     pub stopped: Option<Stopped>,
+    /// What the run's shared steps left for the leaves that need them, when it ran them.
+    pub prepared: Option<Prepared>,
 }
 
 impl Report {
@@ -363,6 +367,41 @@ pub fn run(
     } else {
         None
     };
+    supervised(req, |share, homes, watch, done| {
+        let (mut targets, stopped) = each_target(req, share, homes, watch, done, progress, cache);
+        owned::hold_if_stopping();
+        if req.filter.is_some() {
+            spare_filter_misses(&mut targets);
+        }
+        (targets, stopped, None)
+    })
+}
+
+/// Runs the shared steps `names` once for every leaf of the run that needs them, and leaves their
+/// files in `staging`. They run in this run's own unit, as a target does, so their time limit and
+/// the proof that their tree ended reach only them. `fresh` says whether they check their services
+/// afresh, because a leaf that needs them may reuse no pass.
+pub fn prepare(
+    req: &Request<'_>,
+    names: &[String],
+    (staging, fresh): (std::path::PathBuf, bool),
+) -> fastgate_diag::Result<Report> {
+    verify_assignment(req)?;
+    supervised(req, |share, homes, _, done| {
+        let prepared = steps::shared(req, (names, staging, fresh), (homes, share), done);
+        (Vec::new(), None, Some(prepared))
+    })
+}
+
+/// What a supervised run did: its targets, why it stopped, and the shared steps it ran.
+type Ran = (Vec<TargetReport>, Option<Stopped>, Option<Prepared>);
+
+/// Runs `work` on the run's share, in its own unit when it gets one, with its watchers on, and
+/// reports it once every tree it started has retired.
+fn supervised(
+    req: &Request<'_>,
+    work: impl FnOnce(&dyn Share, Option<&RunUnit>, &LoadWatch, &mut steps::Done) -> Ran,
+) -> fastgate_diag::Result<Report> {
     // Targets and their prepare steps are serialized in this supervisor.
     let _adopting =
         owned::adopt_orphans().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
@@ -379,19 +418,7 @@ pub fn run(
     let mut done = steps::Done::default();
     // Where the run makes no unit of its own, the lease's unit holds its targets.
     let homes = slice.as_ref().or_else(|| share.unit());
-    let (mut targets, stopped) = each_target(
-        req,
-        share.as_ref(),
-        homes,
-        &watch,
-        &mut done,
-        progress,
-        cache,
-    );
-    owned::hold_if_stopping();
-    if req.filter.is_some() {
-        spare_filter_misses(&mut targets);
-    }
+    let (targets, stopped, prepared) = work(share.as_ref(), homes, &watch, &mut done);
     let seen = watch.stop();
     // The slice stops, and the share is let go, only after every tree has retired.
     if let Some(slice) = slice
@@ -403,6 +430,7 @@ pub fn run(
     if owned::launches_blocked() {
         req.scratch.retain_for_recovery();
     }
+    diagnostics.extend(req.languages.go_flags.take_warning());
     let width = share.width();
     drop(share);
     Ok(Report {
@@ -415,6 +443,7 @@ pub fn run(
         seen,
         diagnostics,
         stopped,
+        prepared,
     })
 }
 
@@ -655,7 +684,9 @@ fn run_target(
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
     }
-    if let Some((step, why)) = steps::run_needed(req, t.run, stage.done, t.slice, t.share) {
+    if let Some((step, why)) =
+        steps::run_needed(req, t.run, cache.as_deref(), stage.done, t.slice, t.share)
+    {
         return steps::blocked(req, t.name, &step, why.as_deref());
     }
     launch(req, t, stage, cache).report
@@ -684,20 +715,14 @@ fn launch(
     stage: &mut Stage<'_>,
     cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
-    let strict = if req.config.strict_env {
-        let configured = t.environment(req);
-        match environment::strict(req.config, req.languages, req.root, &t.run.env, configured) {
-            Ok(env) => Some(env),
-            Err(fault) => {
-                let log = t.dir.path().join(format!("{}.log", t.name));
-                return target::Leaf::blocked(faulted(t.name, log, *fault));
-            }
-        }
-    } else {
-        None
-    };
-    let eligible = |cache: &&mut verdict_cache::Run<'_>| reuse::eligible(req, t, cache);
-    let mut cache = cache.filter(eligible);
+    // An audit also watches leaves that were never eligible for a pass.
+    let mut cache = cache.filter(|cache| cache.auditing() || reuse::eligible(req, t, cache));
+    let replay = verdict_cache::tool_replay(
+        req.config,
+        t.name,
+        t.part.map(|part| part.parent),
+        cache.as_deref(),
+    );
     if let Some(cache) = cache.as_deref_mut() {
         cache.target_starts(t.name);
     }
@@ -705,8 +730,10 @@ fn launch(
         .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
-    let programs = cache.as_deref().and_then(|cache| cache.programs(t.name));
-    let replay = cache.as_deref().is_none_or(|cache| cache.replays(t.name));
+    let programs = cache
+        .as_deref()
+        .filter(|_| replay != ToolReplay::Off)
+        .and_then(|cache| cache.programs(t.name));
     let watch = (stage.watch, programs.as_ref(), replay);
     let started = target::In { compiler, ..*t };
     // Parts may follow their parent's steps or another part. Even the target's own steps
@@ -727,7 +754,6 @@ fn launch(
         watch,
         stage.progress,
         stage.phase,
-        strict,
         (probes, test_files),
     );
     if let Some(cache) = cache {
@@ -774,7 +800,8 @@ fn serial_snapshot_asked(
                 return None;
             }
             let configured = t.environment(req);
-            let env = keyed_environment(req.config, req.languages, req.root, run, configured)?;
+            let env =
+                keyed_environment(req.config, req.languages, req.root, (name, run), configured)?;
             Some((name.clone(), env))
         })
         .collect()

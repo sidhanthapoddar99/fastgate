@@ -36,7 +36,7 @@ pub use result::{Ended, Finished, retirement_code};
 pub(crate) use watch::start_block;
 use watch::{StartTimers, StartWindow};
 pub use watch::{StartWait, Watch};
-pub(crate) use watch::{check_start, check_time};
+pub(crate) use watch::{check_start, check_start_until, check_time};
 
 /// How a retirement for the memory budget begins: the policer killed work over it.
 const MEMORY_BUDGET_KILLED: &str = "memory budget exceeded";

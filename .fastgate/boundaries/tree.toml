@@ -1,0 +1,93 @@
+# The repository's checks of the whole tree, the ones `ctl gate` runs as its lint and
+# typecheck rungs, so `fastgate gate` and `fastgate merge` cover them too: rustfmt and Clippy over
+# the Cargo workspace, and `cargo check` for each cross target that `fastgate/rust-toolchain.toml`
+# lists. A target in this folder runs by name alone unless it sets `selection`, so each one sets it.
+# Each one's `reads` selects it, and keys the pass of a command unit. Paths count from the
+# repository's root.
+paths = ["fastgate/clippy.toml"]
+
+# What `cargo check` and Clippy read: every crate, the manifests, the toolchain and the files the
+# crates include. `fastgate/VERSION` is left out, because only a release build reads it, and the
+# merge's version step changes it on every landing.
+[target.rustfmt]
+runner = "rustfmt"
+rung = "format"
+root = "fastgate"
+version = "1.11.0-stable"
+selection = "default"
+reads = ["fastgate/crates/**/*.rs", "fastgate/rust-toolchain.toml"]
+
+# The same root, version and arguments on both rungs, so the typecheck rung reuses the lint result.
+[target.clippy]
+runner = "clippy"
+rung = "lint"
+root = "fastgate"
+version = "0.1.100"
+selection = "default"
+reads = [
+    "fastgate/crates/**",
+    "fastgate/Cargo.toml",
+    "fastgate/Cargo.lock",
+    "fastgate/.cargo/**",
+    "fastgate/clippy.toml",
+    "fastgate/rust-toolchain.toml",
+    "fastgate/schemas/**",
+    "fastgate/reporters/**",
+]
+
+[target.clippy-types]
+runner = "clippy"
+rung = "typecheck"
+root = "fastgate"
+version = "0.1.100"
+selection = "default"
+reads = [
+    "fastgate/crates/**",
+    "fastgate/Cargo.toml",
+    "fastgate/Cargo.lock",
+    "fastgate/.cargo/**",
+    "fastgate/clippy.toml",
+    "fastgate/rust-toolchain.toml",
+    "fastgate/schemas/**",
+    "fastgate/reporters/**",
+]
+
+# One unit per target in `fastgate/rust-toolchain.toml`, with warnings denied as the lint rung
+# denies them on top of any inherited RUSTFLAGS, as `ctl gate` does, and without default
+# features, because bundled SQLite needs a C cross compiler. Plain `cargo check` trusts Cargo's
+# freshness, which a restored file time can fool; a Clippy unit with `args = ["--target=<t>"]`
+# runs under fastgate's stale-build guard and replaces these once the installed fastgate takes
+# that option.
+[target.cross-check-macos]
+runner = "command"
+rung = "typecheck"
+selection = "default"
+cwd = "fastgate"
+command = ["/bin/sh", "-c", "RUSTFLAGS=\"${RUSTFLAGS:+$RUSTFLAGS }-D warnings\" exec cargo check --workspace --all-targets --no-default-features --target \"$1\"", "sh", "aarch64-apple-darwin"]
+cache-inputs = "declared"
+reads = [
+    "fastgate/crates/**",
+    "fastgate/Cargo.toml",
+    "fastgate/Cargo.lock",
+    "fastgate/.cargo/**",
+    "fastgate/rust-toolchain.toml",
+    "fastgate/schemas/**",
+    "fastgate/reporters/**",
+]
+
+[target.cross-check-windows]
+runner = "command"
+rung = "typecheck"
+selection = "default"
+cwd = "fastgate"
+command = ["/bin/sh", "-c", "RUSTFLAGS=\"${RUSTFLAGS:+$RUSTFLAGS }-D warnings\" exec cargo check --workspace --all-targets --no-default-features --target \"$1\"", "sh", "x86_64-pc-windows-msvc"]
+cache-inputs = "declared"
+reads = [
+    "fastgate/crates/**",
+    "fastgate/Cargo.toml",
+    "fastgate/Cargo.lock",
+    "fastgate/.cargo/**",
+    "fastgate/rust-toolchain.toml",
+    "fastgate/schemas/**",
+    "fastgate/reporters/**",
+]

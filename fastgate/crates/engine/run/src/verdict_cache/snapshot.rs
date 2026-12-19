@@ -37,10 +37,7 @@ pub(super) fn until() -> Instant {
 
 /// The commands of the hooks around each copy of the target's database, which run from the root.
 pub(super) fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<String>> {
-    let RunKind::Rust(rust) = &run.kind else {
-        return Vec::new();
-    };
-    let name = rust.database.as_ref();
+    let name = run.database.as_ref();
     let Some(database) = name.and_then(|name| loaded.project.database.get(name)) else {
         return Vec::new();
     };
@@ -190,6 +187,7 @@ fn is_toolchain_fact(key: &str) -> bool {
 /// `Reload` box and a shadow ledger that need not be `Sync`.
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
+    audit: bool,
     loaded: &'a Loaded,
     languages: &'a Languages<'a>,
     answers: &'a tools::Answers,
@@ -206,6 +204,7 @@ pub(super) struct Reader<'a> {
 impl<'a> Run<'a> {
     pub(super) fn reader(&self) -> Reader<'_> {
         Reader {
+            audit: self.audit,
             loaded: self.loaded,
             languages: self.languages,
             answers: &self.answers,
@@ -221,6 +220,24 @@ impl<'a> Run<'a> {
 }
 
 impl Reader<'_> {
+    /// Every launch of the target runs on a fresh copy of its database, so what builds and serves
+    /// the copy is part of what its pass proves. `None` for a target with no database and for a
+    /// check, which names none.
+    fn database_fact(
+        &self,
+        run: &fastgate_workspace::config::Run,
+        check: bool,
+        moment: &Arc<Files>,
+    ) -> Result<Option<(String, String)>, Unkeyable> {
+        let Some(name) = run.database.as_deref().filter(|_| !check) else {
+            return Ok(None);
+        };
+        let state = self
+            .answers
+            .database_state(name, moment, self.languages.databases());
+        Ok(Some(("database".into(), state.map_err(Unkeyable)?)))
+    }
+
     /// The target's inputs at the moment of `listing`, which every snapshot of that moment shares
     /// across threads.
     pub(super) fn snapshot(
@@ -269,6 +286,7 @@ impl Reader<'_> {
         // The look after the run starts from this moment's own look, which the extended look of
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
+        facts.extend(self.database_fact(run, check.is_some(), &moment)?);
         let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
         let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
         beside_it.extend(hooks(loaded, run));
@@ -277,7 +295,13 @@ impl Reader<'_> {
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
         let inspect = !compiles || !beside_it.is_empty() || !run.wrap.is_empty();
         let reach = if inspect && check.is_none() {
-            self.commands(run, (beside_it, !images.is_empty()), launched, listing)?
+            self.commands(
+                target,
+                &steps,
+                (beside_it, !images.is_empty()),
+                launched,
+                listing,
+            )?
         } else {
             Reach::default()
         };
@@ -300,7 +324,7 @@ impl Reader<'_> {
         let listing = wide.as_deref().unwrap_or(listing);
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
         let table = self.reads.filter(|_| check.is_none() && auto);
-        let kind = (&run.kind, &ignored, promised.as_slice());
+        let kind = (run, &ignored, promised.as_slice());
         // A table can add reads, never remove lane inputs. An unavailable
         // optional package graph therefore cannot weaken the boundary.
         // Required build and doctest scans already returned errors above.
@@ -369,15 +393,7 @@ impl Reader<'_> {
                 facts.extend(self.reached(run, &reach, reached, listing)?);
             }
         }
-        facts.extend(containers::images(
-            &images,
-            &reach.engines,
-            cwd,
-            &|query| {
-                let limit = containers::LIMIT;
-                self.answers.ask_within(query, environment, launched, limit)
-            },
-        )?);
+        facts.extend(self.image_facts(target, &steps, &images, &reach, (environment, launched))?);
         let outputs = listing.outputs(&request)?;
         if check.is_none() {
             scope(&mut inputs, &request, target, listing, &outputs, &reach)?;
@@ -389,14 +405,48 @@ impl Reader<'_> {
         Ok(snapshot)
     }
 
+    fn image_facts(
+        &self,
+        target: &str,
+        steps: &[(&str, &Step)],
+        images: &[&str],
+        reach: &Reach,
+        (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
+    ) -> Result<Facts, Unkeyable> {
+        if images.is_empty() {
+            return Ok(Vec::new());
+        }
+        let config = &self.loaded.config;
+        let root = &self.loaded.root;
+        let cwd = config.runs[target].cwd.as_deref().unwrap_or(root);
+        let mut facts = containers::images(images, &reach.engines, cwd, &|query| {
+            let limit = containers::LIMIT;
+            self.answers.ask_within(query, environment, launched, limit)
+        })?;
+        facts.extend(
+            crate::session::go_flags::image_inputs(
+                self.languages,
+                root,
+                config,
+                target,
+                launched,
+                steps,
+            )
+            .map_err(Unkeyable)?,
+        );
+        Ok(facts)
+    }
+
     /// Find computed launches before deciding how much of the checkout to count.
     fn commands(
         &self,
-        run: &fastgate_workspace::config::Run,
+        target: &str,
+        steps: &[(&str, &Step)],
         (beside_it, images): (Vec<Vec<String>>, bool),
         env: &BTreeMap<String, String>,
         listing: &Listing<'_>,
     ) -> Result<Reach, Unkeyable> {
+        let run = &self.loaded.config.runs[target];
         let mut own = run.wrap.clone();
         // A Rust target's own words are a filter, which names tests and no program.
         if !matches!(run.kind, RunKind::Rust(_)) {
@@ -415,13 +465,28 @@ impl Reader<'_> {
         let cwd = run.cwd.as_deref().unwrap_or(listing.root());
         let cwd = fastgate_base::path::canonical(cwd).unwrap_or_else(|_| cwd.into());
         let root = listing.root();
+        let own_index = beside_it.len();
+        let uses_go = |index: usize| {
+            if let Some((name, _)) = steps.get(index) {
+                self.languages.go_flags.require(format!("step.{name}"));
+            } else if index == own_index {
+                self.languages.go_flags.require(target.into());
+            }
+        };
         let beside_it = beside_it.into_iter().map(|words| (root.to_owned(), words));
         let commands = beside_it.chain([(cwd, own)]);
-        let found = reach(self.sources, listing.files(), env, images, commands.clone())?;
+        let found = reach(
+            self.sources,
+            listing.files(),
+            env,
+            images,
+            commands.clone(),
+            uses_go,
+        )?;
         if found.needs_checkout
             && let Some(all) = listing.checkout(until())?
         {
-            let mut complete = reach(self.sources, all.files(), env, images, commands)?;
+            let mut complete = reach(self.sources, all.files(), env, images, commands, uses_go)?;
             // The full scan revisits every command. Only it can tell an
             // omitted row from an unresolved launch. Use this same listing
             // for the key so the resolved sources keep their revisions.
@@ -491,7 +556,7 @@ impl Reader<'_> {
             )
         };
         self.languages
-            .pass_inputs(&self.loaded.root, run, launched, &ask)
+            .snapshot_inputs(&self.loaded.root, run, launched, &ask, self.audit)
             .ok_or_else(|| Unkeyable("this runner does not name its toolchain yet".into()))?
             .map(Some)
             .map_err(Unkeyable)
@@ -527,11 +592,11 @@ fn counted(
 fn table_reads<'t>(
     table: &'t Table,
     target: &str,
-    (kind, ignored, promised): (&RunKind, &Ignored, &[String]),
+    (run, ignored, promised): (&fastgate_workspace::config::Run, &Ignored, &[String]),
 ) -> Option<Reads<'t>> {
-    let (language, database) = match kind {
-        RunKind::Rust(rust) => (Language::Rust, rust.database.is_some()),
-        RunKind::Go(_) => (Language::Go, false),
+    let language = match &run.kind {
+        RunKind::Rust(_) => Language::Rust,
+        RunKind::Go(_) => Language::Go,
         RunKind::Suite(suite) => {
             let language = super::suites::language(suite)?;
             return fastgate_reuse::whole::suite(table, language, target);
@@ -541,7 +606,7 @@ fn table_reads<'t>(
     let mut read = matches!(ignored, Ignored::OwnPackages)
         .then(|| fastgate_reuse::whole::reads(table, language, promised))
         .flatten()?;
-    read.narrows &= !database;
+    read.narrows &= run.database.is_none();
     Some(read)
 }
 

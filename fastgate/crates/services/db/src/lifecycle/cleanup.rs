@@ -12,12 +12,13 @@ pub(super) fn after_failed_open(
     if stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
         return e;
     }
-    match clean(rf, lease, bound, stop).result {
-        Ok(()) => e,
-        Err(c) => (*e)
-            .note(format!("and its copy is not cleaned up yet: {}", c.cause))
-            .boxed(),
-    }
+    let first = clean(rf, lease, bound, stop).result;
+    let again = || clean(rf, lease, bound, stop).result;
+    let Some((c, true)) = super::once_more(rf, first, again) else {
+        return e;
+    };
+    (*e).note(format!("and its copy is not cleaned up yet: {}", c.cause))
+        .boxed()
 }
 
 /// Clean up the copy of `lease`: `before-drop`, the drop, then the lease.
@@ -26,8 +27,20 @@ pub fn cleanup(rf: &RunFile, lease: &Lease) -> Cleaned {
 }
 
 pub(crate) fn cleanup_with_stop(rf: &RunFile, lease: &Lease, stop: Option<&AtomicBool>) -> Cleaned {
-    let bound = bound_for(rf, &urls(rf, lease), lease).ok();
-    clean(rf, lease, bound.as_ref(), stop)
+    let hooked = rf
+        .before_drop
+        .as_ref()
+        .filter(|hook| !lease.before_drop_done && hook.matches(lease.case.as_deref()));
+    let whole = match hooked.map(|_| crate::withheld::restored(rf, std::env::vars_os())) {
+        Some(Err(notes)) => {
+            let e = super::hook_error("before-drop", &urls(rf, lease), notes);
+            return clean_without_sql(Err(e));
+        }
+        Some(Ok(whole)) => whole,
+        None => std::borrow::Cow::Borrowed(rf),
+    };
+    let bound = bound_for(&whole, &urls(rf, lease), lease).ok();
+    clean(&whole, lease, bound.as_ref(), stop)
 }
 
 fn clean(rf: &RunFile, lease: &Lease, bound: Option<&Bound>, stop: Option<&AtomicBool>) -> Cleaned {
@@ -82,7 +95,7 @@ fn drop_locked(
     let hook = bound
         .zip(rf.before_drop.as_ref())
         .filter(|(_, hook)| !lease.before_drop_done && hook.matches(lease.case.as_deref()));
-    let width = if hook.is_some() && !lease.online() {
+    let mut width = if hook.is_some() && !lease.online() {
         case_width(rf)?
     } else {
         None
@@ -93,6 +106,26 @@ fn drop_locked(
     };
     let mut mgmt = connect(lease.shard, timings)?;
     let started = Instant::now();
+    let inside = crate::server::target(rf.ports[lease.shard], &rf.password, &copy.name);
+    let disposable = || crate::server::dedicated(&rf.server_dir());
+    // A prepared transaction keeps its locks, which the hook would wait on, and no forced drop
+    // ends it, so it goes first, the copy taking connections again if it was fenced. Without one
+    // the hook gets its turn as before, and the drop checks the copy's ownership again.
+    // Only a hook or a fenced copy needs it now; the drop ends the rest itself.
+    let gids = if hook.is_some() || !lease.online() {
+        copy::prepared(&mut mgmt, &copy)?
+    } else {
+        Vec::new()
+    };
+    if !gids.is_empty() {
+        if !lease.online() && width.is_none() {
+            drop(mgmt);
+            width = case_width(rf)?;
+            mgmt = connect(lease.shard, timings)?;
+        }
+        connect_for_cleanup(rf, lease, &mut mgmt)?;
+        copy::release_prepared(&mut mgmt, &copy, &gids, (&inside, &disposable))?;
+    }
     if let Some((bound, hook)) = hook
         && copy::published(&mut mgmt, &copy)?
     {
@@ -106,19 +139,19 @@ fn drop_locked(
     } else {
         drop(width);
     }
-    drop_copy(rf, &copy, mgmt, cleaned)
+    drop_copy(rf, (&copy, &inside), mgmt, cleaned)
 }
 
 fn drop_copy(
     rf: &RunFile,
-    copy: &copy::Copy,
+    (copy, inside): (&copy::Copy, &crate::wire::Target),
     mut mgmt: Conn,
     cleaned: &mut Cleaned,
 ) -> fastgate_diag::Result<()> {
     let timings = &mut cleaned.drop_timings;
     let dropping = Instant::now();
     let disposable = || crate::server::dedicated(&rf.server_dir());
-    let dropped = copy::drop_timed(&mut mgmt, copy, &disposable, timings);
+    let dropped = copy::drop_timed(&mut mgmt, copy, (Some(inside), &disposable), timings);
     cleaned.drop_ms =
         (dropping.elapsed().as_micros() as u64 + timings.management_connect_us) / 1000;
     dropped?;

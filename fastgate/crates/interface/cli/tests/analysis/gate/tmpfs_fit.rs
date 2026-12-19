@@ -1,4 +1,4 @@
-use crate::common::{Sample, code, fixture, guard_off};
+use crate::common::{FIXED_QUEUE, Sample, code, fixture, guard_off};
 use fastgate_schedule::model::TempLimits;
 use serde_json::Value;
 use std::fs;
@@ -59,6 +59,8 @@ fn run(sample: &Sample, queue: &Path) -> Value {
     let (mut command, _runtime) =
         fixture::command(sample.dir.path(), &sample.home.path().join("fastgate"));
     let out = command
+        // Compare the cold and warm grants at the same available capacity.
+        .envs([FIXED_QUEUE])
         .env("FASTGATE_PRIVATE_QUEUE", queue)
         .env("FG_TEST_COLD_MEMORY_MIB", "2048")
         .args([

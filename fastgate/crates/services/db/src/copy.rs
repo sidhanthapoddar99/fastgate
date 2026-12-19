@@ -170,9 +170,9 @@ pub fn all_taken() -> Box<Diagnostic> {
     .boxed()
 }
 
-/// Drop the objects with the server's proof for this copy.
+/// Drop the objects with the server's proof for this copy, which no borrower used.
 pub fn drop_copy(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<()> {
-    drop_timed(mgmt, copy, &|| false, &mut DropTimings::default())
+    drop_timed(mgmt, copy, (None, &|| false), &mut DropTimings::default())
 }
 
 /// Only a confirmed database gets a hook with its credentials.
@@ -182,12 +182,13 @@ pub(crate) fn published(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<b
         .map_err(|e| failed(&copy.name, "check its ownership", &e))
 }
 
-/// `disposable` answers whether the copy's server was made for its run alone; it is asked only
-/// when the copy's role owns another database.
+/// `inside` reaches the copy's own database as the broker, for a copy a borrower used, which may
+/// have left prepared transactions there. `disposable` answers whether the copy's server was made
+/// for its run alone; it is asked only when the copy's role owns another database.
 pub(crate) fn drop_timed(
     mgmt: &mut Conn,
     copy: &Copy,
-    disposable: &dyn Fn() -> bool,
+    on: (Option<&Target>, &dyn Fn() -> bool),
     timings: &mut DropTimings,
 ) -> fastgate_diag::Result<()> {
     let name = &copy.name;
@@ -198,7 +199,7 @@ pub(crate) fn drop_timed(
         )
         .boxed());
     }
-    drop_owned(mgmt, copy, disposable, timings).map_err(|e| {
+    drop_owned(mgmt, copy, on, timings).map_err(|e| {
         Diagnostic::error(
             &code::DROP_FAILED,
             format!("could not drop the copy {name} and its role: {e}"),
@@ -207,12 +208,51 @@ pub(crate) fn drop_timed(
     })
 }
 
-fn drop_owned(
+/// The prepared transactions a borrower left in the copy's own database, by their names. Only
+/// those of this database: a transaction of any other is never touched.
+pub(crate) fn prepared(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<Vec<String>> {
+    prepared_in(mgmt, copy).map_err(|e| release_failed(copy, &e))
+}
+
+fn prepared_in(mgmt: &mut Conn, copy: &Copy) -> Result<Vec<String>, crate::wire::PgError> {
+    let ask = "SELECT gid FROM pg_prepared_xacts WHERE database = ";
+    let rows = mgmt.query(&format!("{ask}{}", literal(&copy.name)))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| row.into_iter().next().flatten())
+        .collect())
+}
+
+/// Rolls back the prepared transactions `gids` of the copy, whose locks a hook would otherwise wait
+/// on for good, once every check of the copy's drop passed. The copy must take connections.
+pub(crate) fn release_prepared(
+    mgmt: &mut Conn,
+    copy: &Copy,
+    gids: &[String],
+    (inside, disposable): (&Target, &dyn Fn() -> bool),
+) -> fastgate_diag::Result<()> {
+    let released = proved(mgmt, copy, disposable).and_then(|proof| match proof.published {
+        true => roll_back(inside, gids),
+        false => Ok(()),
+    });
+    released.map_err(|e| release_failed(copy, &e))
+}
+
+fn release_failed(copy: &Copy, e: &crate::wire::PgError) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &code::DROP_FAILED,
+        format!("could not end what is left in the copy {}: {e}", copy.name),
+    )
+    .boxed()
+}
+
+/// The copy's ownership proof, once its drop may go on: the database carries the broker's marker,
+/// and a role that owns another database may keep it only on a server made for one run alone.
+fn proved(
     mgmt: &mut Conn,
     copy: &Copy,
     disposable: &dyn Fn() -> bool,
-    timings: &mut DropTimings,
-) -> Result<(), crate::wire::PgError> {
+) -> Result<ownership::Ownership, crate::wire::PgError> {
     let proof = ownership::inspect(mgmt, copy)?;
     if proof.present && !proof.published {
         return Err(crate::wire::PgError::Protocol(
@@ -222,13 +262,26 @@ fn drop_owned(
     // Another database the role owns may have been handed to it rather than made by its case, so
     // it is never dropped here. On a server made for one run alone it stays, with the role, until
     // the whole server is removed; anywhere else the drop refuses.
-    let keep_role = proof.role_owns_other_databases;
-    if keep_role && !disposable() {
+    if proof.role_owns_other_databases && !disposable() {
         return Err(crate::wire::PgError::Protocol(
             "the copy role still owns other databases".into(),
         ));
     }
+    Ok(proof)
+}
+
+fn drop_owned(
+    mgmt: &mut Conn,
+    copy: &Copy,
+    (inside, disposable): (Option<&Target>, &dyn Fn() -> bool),
+    timings: &mut DropTimings,
+) -> Result<(), crate::wire::PgError> {
+    let proof = proved(mgmt, copy, disposable)?;
+    let keep_role = proof.role_owns_other_databases;
     if proof.published {
+        if let Some(inside) = inside {
+            roll_back_prepared(mgmt, copy, inside)?;
+        }
         elapsed(&mut timings.drop_database_us, || {
             mgmt.execute(&format!(
                 "DROP DATABASE IF EXISTS {} WITH (FORCE)",
@@ -240,6 +293,27 @@ fn drop_owned(
         elapsed(&mut timings.drop_role_us, || {
             crate::roles::drop_copy_role(mgmt, &copy.name)
         })?;
+    }
+    Ok(())
+}
+
+/// Rolls back the prepared transactions in the copy's own database, which no forced drop ends.
+fn roll_back_prepared(
+    mgmt: &mut Conn,
+    copy: &Copy,
+    inside: &Target,
+) -> Result<(), crate::wire::PgError> {
+    let gids = prepared_in(mgmt, copy)?;
+    if gids.is_empty() {
+        return Ok(());
+    }
+    roll_back(inside, &gids)
+}
+
+fn roll_back(inside: &Target, gids: &[String]) -> Result<(), crate::wire::PgError> {
+    let mut conn = Conn::connect(inside)?;
+    for gid in gids {
+        conn.execute(&format!("ROLLBACK PREPARED {}", literal(gid)))?;
     }
     Ok(())
 }

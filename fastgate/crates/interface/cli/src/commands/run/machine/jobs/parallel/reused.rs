@@ -23,6 +23,13 @@ use std::collections::BTreeMap;
 
 type Asked = Vec<(String, BTreeMap<String, String>)>;
 
+impl Settled {
+    pub(super) fn reused(&self) -> bool {
+        matches!(self, Self::Judged(packet)
+            if crate::runview::reused::is(&packet.worker.document["targets"][0]))
+    }
+}
+
 impl Driver<'_, '_> {
     /// Settles each target the run's starter found a verified pass for, then each ready one that
     /// reuses one now. It records each snapshotted target's starting digest, and marks each one
@@ -225,7 +232,8 @@ impl Work<'_> {
                 let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
                 environment.extend(run.env.clone());
                 let root = &self.loaded.root;
-                let env = session::keyed_environment(config, languages, root, run, environment)?;
+                let env =
+                    session::keyed_environment(config, languages, root, (name, run), environment)?;
                 Some((name.clone(), env))
             })
             .collect()
@@ -257,14 +265,8 @@ impl Driver<'_, '_> {
         if batch.spans.is_empty() || batch.interrupted {
             return;
         }
-        let reused = |result: &Settled| match result {
-            Settled::Judged(packet) => {
-                packet.worker.document["targets"][0]["reused"]["origin"].is_string()
-            }
-            _ => false,
-        };
         let ids: Vec<JobId> = (batch.results.iter())
-            .filter(|(_, result)| reused(result))
+            .filter(|(_, result)| result.reused())
             .map(|(id, _)| id.clone())
             .collect();
         let runs = &self.work.loaded.config.runs;
@@ -349,7 +351,7 @@ fn write_shared_metadata(
 ) -> Option<crate::frame::worker::SharedMetadataRef> {
     const FILE: &str = ".shared-metadata.json";
     let mut writer =
-        fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::BeforeHandoff::MAX_BYTES, 0);
+        fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::SharedMetadata::MAX_BYTES, 0);
     serde_json::to_writer(&mut writer, shared).ok()?;
     write_sealed(dir, FILE, &writer.buf)
 }

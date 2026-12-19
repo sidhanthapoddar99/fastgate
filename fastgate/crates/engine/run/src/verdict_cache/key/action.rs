@@ -65,6 +65,9 @@ struct AroundAction<'a> {
     /// them, so a pass made without the case answers no run that has it.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     left_out: BTreeSet<&'a str>,
+    /// The test database each launch gets a fresh copy of. Its state is a fact of the key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -80,17 +83,17 @@ struct StepAction<'a> {
 
 impl<'a> AroundAction<'a> {
     fn of(loaded: &'a Loaded, target: &str, steps: &[(&'a str, &'a Step)]) -> Option<Self> {
-        let wrap = &loaded.config.runs[target].wrap;
+        let run = &loaded.config.runs[target];
+        let wrap = &run.wrap;
+        let database = run.database.as_deref();
         let own = loaded.bound_to_checkout(target);
         let checkout = || {
             let root = loaded.root.as_os_str().as_encoded_bytes();
             fastgate_base::hex::encode(Sha256::digest(root))
         };
-        let left_out: BTreeSet<_> = loaded.config.runs[target]
-            .left_out()
-            .map(|entry| entry.case.as_str())
-            .collect();
-        (!wrap.is_empty() || !steps.is_empty() || own || !left_out.is_empty()).then(|| Self {
+        let left_out: BTreeSet<_> = run.left_out().map(|entry| entry.case.as_str()).collect();
+        let empty = wrap.is_empty() && steps.is_empty() && !own && left_out.is_empty();
+        (!empty || database.is_some()).then(|| Self {
             wrap,
             steps: steps
                 .iter()
@@ -98,6 +101,7 @@ impl<'a> AroundAction<'a> {
                 .collect(),
             checkout: own.then(checkout),
             left_out,
+            database,
         })
     }
 }

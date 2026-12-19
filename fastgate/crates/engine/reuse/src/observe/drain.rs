@@ -1,7 +1,7 @@
 //! The thread that empties the kernel's event queue while the run goes on, so the queue never
 //! fills. It blocks until an event or the stop signal arrives; it never sleeps or polls on a timer.
 
-use std::mem::MaybeUninit;
+use std::{mem::MaybeUninit, sync::mpsc::SyncSender};
 
 use rustix::{
     event::{PollFd, PollFlags, poll},
@@ -16,8 +16,18 @@ use super::table::Table;
 const BUFFER: usize = 64 * 1024;
 
 /// Runs until `stop` is readable, then reads what is still queued and hands the table back.
-pub(super) fn drain(inotify: OwnedFd, stop: OwnedFd, mut table: Table) -> Table {
+pub(super) fn drain(
+    inotify: OwnedFd,
+    stop: OwnedFd,
+    mut table: Table,
+    ready: Option<SyncSender<()>>,
+) -> Table {
     let mut buffer = vec![MaybeUninit::<u8>::uninit(); BUFFER];
+    if let Some(ready) = ready
+        && ready.send(()).is_err()
+    {
+        return table;
+    }
     loop {
         let mut fds = [
             PollFd::new(&inotify, PollFlags::IN),

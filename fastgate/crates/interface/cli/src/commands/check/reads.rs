@@ -10,11 +10,13 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::selection;
 use clap::ArgMatches;
 use fastgate_diag::{Diagnostic, codes::config as code};
+use fastgate_reuse::observe::Folders;
 use fastgate_run::verdict_cache::Audit;
 use fastgate_workspace::config::Loaded;
 use lines::{Found, Line};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the JSON document's `reads` holds.
 #[derive(Serialize)]
@@ -22,11 +24,17 @@ struct Report<'a> {
     target: &'a str,
     /// The run's own exit code and its target's status, as `fastgate run --json` gives them.
     run: Ran,
-    /// Whether every folder was watched. A list from a partial watch may miss files.
+    /// Whether every folder was watched and the reads could be checked against a key.
     complete: bool,
+    folders: Folders,
+    roots: BTreeMap<String, Folders>,
+    discovery_truncated: bool,
+    lost_events: bool,
     gaps: Vec<String>,
     protected: usize,
     files: Vec<Found>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unclassified: Vec<String>,
     lines: Vec<Line>,
 }
 
@@ -47,8 +55,8 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches, target: &str) -> Result<Outcome, Fa
     };
     let picked = crate::runview::named(&loaded, &[target.to_owned()])?;
     watchable(fastgate_reuse::observe::AVAILABLE)?;
-    let (mut outcome, audits) = crate::commands::run::audit::run(ctx, m, &loaded, &picked)?;
-    let ran = ran(&mut outcome);
+    let (outcome, audits) = crate::commands::run::audit::run(ctx, m, &loaded, &picked)?;
+    let ran = ran(outcome, &loaded, &mut diagnostics);
     report(&loaded, target, ran, audits, diagnostics)
 }
 
@@ -65,11 +73,22 @@ fn watchable(available: bool) -> Result<(), Failure> {
     }
 }
 
-/// The run's own JSON document, as its worker reported it.
-fn ran(outcome: &mut Outcome) -> Value {
-    let printed = outcome.supervised_output();
-    let text = printed.map(|printed| printed.stdout.as_str()).unwrap_or("");
-    serde_json::from_str(text).unwrap_or(Value::Null)
+/// Keep the run's exit and verdict. Cleanup failures warn the reader of a completed audit.
+fn ran(mut outcome: Outcome, loaded: &Loaded, diagnostics: &mut Vec<Diagnostic>) -> Value {
+    let Some(printed) = outcome.supervised_output() else {
+        return Value::Null;
+    };
+    let run = serde_json::from_str(&printed.stdout).unwrap_or(Value::Null);
+    let mut cleanup = outcome.all_diagnostics(true);
+    if !cleanup.is_empty() {
+        let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+        for d in &mut cleanup {
+            d.severity = fastgate_diag::Severity::Warning;
+            fastgate_run::judge::mask::mask_diagnostic(d, &|s| redactor.apply(s));
+        }
+        diagnostics.extend(cleanup);
+    }
+    run
 }
 
 fn report(
@@ -79,18 +98,31 @@ fn report(
     audits: Vec<Audit>,
     mut diagnostics: Vec<Diagnostic>,
 ) -> Result<Outcome, Failure> {
-    let watched: Vec<&Audit> = audits.iter().filter(|a| a.unwatched.is_none()).collect();
-    if watched.is_empty() {
+    if audits.iter().all(|audit| audit.unwatched.is_some()) {
         return Err(unwatched(target, &run, &audits, diagnostics));
     }
     let mut files = Vec::new();
-    let mut gaps = Vec::new();
-    for audit in &watched {
-        files.extend(lines::found(&loaded.project, &audit.target, &audit.files));
+    let mut unclassified = Vec::new();
+    let mut gaps = missing_parts(loaded, target, &audits);
+    let mut roots = BTreeMap::<String, Folders>::new();
+    let mut folders = Folders::default();
+    for audit in &audits {
+        if let Some(why) = &audit.unwatched {
+            gaps.push(format!("could not audit `{}` because {why}", audit.target));
+        } else {
+            unclassified.extend(audit.unclassified.iter().cloned());
+            files.extend(lines::found(&loaded.project, &audit.target, &audit.files));
+        }
         gaps.extend(audit.gaps.iter().cloned());
+        for (root, counts) in &audit.roots {
+            *roots.entry(root.clone()).or_default() += *counts;
+            folders += *counts;
+        }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path).then(a.place.cmp(&b.place)));
     files.dedup_by(|a, b| a.path == b.path && a.place == b.place);
+    unclassified.sort();
+    unclassified.dedup();
     gaps.sort();
     gaps.dedup();
     if let Some(first) = gaps.first() {
@@ -100,9 +132,7 @@ fn report(
         };
         diagnostics.push(Diagnostic::warning(
             &code::READS_PARTIAL,
-            format!(
-                "not every folder was watched: {first}{more}. The list may miss files read there"
-            ),
+            format!("the read audit is incomplete. {first}{more}. The list may miss files"),
         ));
     }
     let report = Report {
@@ -112,9 +142,14 @@ fn report(
             status: run["targets"][0]["status"].as_str().map(str::to_owned),
         },
         complete: gaps.is_empty(),
-        protected: watched.iter().map(|audit| audit.protected).sum(),
+        folders,
+        roots,
+        discovery_truncated: audits.iter().any(|audit| audit.discovery_truncated),
+        lost_events: audits.iter().any(|audit| audit.lost_events),
+        protected: audits.iter().map(|audit| audit.protected).sum(),
         lines: lines::lines(loaded, &files),
         files,
+        unclassified,
         gaps,
     };
     let summary = super::summary(loaded);
@@ -124,6 +159,20 @@ fn report(
         .field("reads", &report)
         .diagnostics(diagnostics)
         .next(format!("fastgate run {target}")))
+}
+
+/// The graph also names parts whose worker never handed back a report.
+fn missing_parts(loaded: &Loaded, target: &str, audits: &[Audit]) -> Vec<String> {
+    let Some(expected) = loaded.config.graph.leaves(target) else {
+        return vec![format!("could not verify the parts of `{target}`")];
+    };
+    let reported: BTreeSet<_> = audits.iter().map(|a| a.target.as_str()).collect();
+    expected
+        .iter()
+        .map(|leaf| leaf.id.run_name())
+        .filter(|name| !reported.contains(name))
+        .map(|name| format!("no read audit was reported for `{name}`"))
+        .collect()
 }
 
 /// Why nothing was watched: the first audit's reason, or what the run itself said.
@@ -152,23 +201,53 @@ fn text(report: &Report<'_>) -> String {
     let target = report.target;
     let status = report.run.status.as_deref().unwrap_or("not judged");
     let mut text = format!("ran `{target}` once ({status}) under a watch of the whole checkout\n");
+    let folders = report.folders;
+    let qualifier = if report.discovery_truncated {
+        "at least "
+    } else {
+        ""
+    };
+    text.push_str(&format!(
+        "listed {qualifier}{} folders, {qualifier}{} eligible, {} watched, events lost {}\n",
+        folders.listed,
+        folders.eligible,
+        folders.watched,
+        if report.lost_events { "yes" } else { "no" }
+    ));
     if report.protected > 0 {
         text.push_str(&format!(
             "{} protected file(s) were opened. Their names and config suggestions are withheld.\n",
             report.protected
         ));
     }
-    if report.files.is_empty() && report.protected == 0 {
+    if !report.unclassified.is_empty() {
+        text.push_str("Opened files whose place in the input key is unknown:\n");
+        for path in &report.unclassified {
+            text.push_str(&format!("  {path}\n"));
+        }
+    }
+    if report.complete && report.files.is_empty() && report.protected == 0 {
         text.push_str(&format!(
-            "`{target}` opened no file that its pass does not count\n"
+            "`{target}` opened no uncounted file that existed at launch\n"
         ));
     } else if !report.files.is_empty() {
+        let count = report.files.len();
+        let noun = if count == 1 { "file" } else { "files" };
         text.push_str(&format!(
-            "`{target}` opened {} file(s) that its pass does not count, so an edit to them reuses the pass:\n",
-            report.files.len()
+            "`{target}` opened {count} {noun} outside its declared inputs at launch\n"
         ));
+        let mut eligible = false;
         for file in &report.files {
+            eligible |= file.counted_on_linux;
             text.push_str(&format!("  {}  {}\n", file.path, kind(file)));
+        }
+        if eligible {
+            use crate::runview::model::human::count;
+            use fastgate_reuse::observe::{FOLDERS, WIDE};
+            text.push_str(&format!(
+                "Linux can count an eligible read only if the run observes it. An ordinary run can watch up to {} folders. This audit can watch up to {} folders.\n",
+                count(FOLDERS), count(WIDE)
+            ));
         }
     }
     let mut file = None;
@@ -197,9 +276,7 @@ fn text(report: &Report<'_>) -> String {
 fn kind(file: &Found) -> &'static str {
     match (&file.place, file.git, file.counted_on_linux) {
         (None, ..) => "outside the project's folder, so no line in its config can name it",
-        (Some(_), "ignored", true) => {
-            "ignored by Git; a run on Linux already counts it once a test opens it"
-        }
+        (Some(_), "ignored", true) => "ignored by Git, eligible for automatic tracking on Linux",
         (Some(_), "ignored", false) => "ignored by Git, and no run watches it",
         (Some(place), ..) if place.key == "include" => {
             "listed by Git, in a boundary whose filters leave it out"

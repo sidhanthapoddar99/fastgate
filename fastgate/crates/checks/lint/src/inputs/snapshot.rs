@@ -89,7 +89,7 @@ pub(crate) fn check_configs<'a>(
         let entry = reader
             .read(Path::new(path))
             .map_err(|e| format!("`{path}` could not be inspected: {e}"))?;
-        if entry.is_some_and(|meta| !meta.is_file() || file::is_link(&meta)) {
+        if entry.is_some_and(|meta| !meta.is_file()) {
             return Err(format!("`{path}` is not a regular config file"));
         }
     }

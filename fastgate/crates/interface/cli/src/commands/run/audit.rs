@@ -42,7 +42,10 @@ pub(in crate::commands) fn run(
         .prefix(".reads-audit-")
         .tempdir_in(home.root())
         .map_err(|why| fault(format!("{}: {why}", home.root().display())))?;
-    let queue = crate::commands::queue::open_for(&home, &loaded.reserve)?;
+    let mut queue = crate::commands::queue::open_for(&home, &loaded.reserve)?;
+    // The audit always launches a reporting worker. Select run admission here and let
+    // the launcher recheck any inherited grant before reserving external memory.
+    let _ = queue.enclosing_for_run(false)?;
     let _hold = checkout::hold(&opened)?;
     let command = words(args, &picked.targets, folder.path());
     let run = RunId::generate();

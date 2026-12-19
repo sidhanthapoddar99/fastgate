@@ -316,6 +316,17 @@ one with `install.sh`. The installed program is as it was.",
     next: Some("fastgate update --help"),
 };
 
+pub const EXPORT_FAILED: Code = Code {
+    id: "FG1032",
+    exit: ExitClass::CouldNotRun,
+    title: "the export could not be written",
+    explain: "`fastgate export` found no folder to write in, or its zip or the store could not be \
+written or read. The cause names the folder or the file. A half-written zip is removed, so no zip \
+is better than a broken one. Give a folder that can be written to with `--to`, or free space \
+where the zip goes.",
+    next: Some("fastgate export --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &USAGE,
     &UNKNOWN_COMMAND,
@@ -345,6 +356,7 @@ pub const ALL: &[&Code] = &[
     &UPDATE_MISMATCH,
     &UPDATE_RUN_ACTIVE,
     &UPDATE_NOT_PLACED,
+    &EXPORT_FAILED,
     &PANIC,
     &INTERNAL,
 ];

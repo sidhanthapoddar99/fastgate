@@ -244,12 +244,18 @@ fn list(
     }
     let launcher = ctx.launcher;
     let folder = launcher.native_case_folder(ctx.folder, "rust")?;
+    // Listing runs the tests' own code, so it reaches no database when the target has one.
+    let none = ctx
+        .run
+        .database
+        .as_ref()
+        .map(|_| Copy::none(&launcher.launch_env()));
     let output = launcher.native_case(NativeCase {
         cwd: &binary.cwd,
         folder: &folder,
         argv: &args,
         extra_env: &binary.env,
-        copy: None,
+        copy: none.as_ref(),
         cap: remaining(ctx, deadline)?,
         bytes: MAX_OUTPUT,
         stop: Some(stop),
@@ -483,8 +489,8 @@ impl Case {
         let mut row = CaseResult::new(self.id.clone(), reported, duration);
         row.message = died;
         row.retries = Some(0);
-        row.within_budget =
-            reported == Reported::Passed && ctx.run.budget.is_some_and(|budget| wall <= budget);
+        // The case's own process ran no longer than this, whatever its report says of its time.
+        row.at_most = (reported == Reported::Passed).then_some(wall);
         if forced_retirement && reported != Reported::TimedOut {
             row.reported = Reported::Failed;
             row.message = Some("the test left processes running and fastgate killed them".into());

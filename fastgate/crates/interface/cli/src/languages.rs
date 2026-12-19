@@ -14,6 +14,30 @@ use fastgate_run::language::Languages;
 use fastgate_store::{CacheShare, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 
+/// One invocation per CLI process, including the look before admission.
+static FLAGS: std::sync::LazyLock<fastgate_run::session::GoFlags> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The private report holds compact JSON records. A newline inside a value
+/// is escaped by JSON, so the first literal newline separates the answers.
+pub(crate) fn answers() -> Vec<u8> {
+    let mut answers = fastgate_lang_rust::cargo::answers();
+    let flags = FLAGS.answers();
+    if !flags.is_empty() {
+        answers.push(b'\n');
+        answers.extend(flags);
+    }
+    answers
+}
+
+pub(crate) fn receive(answers: &[u8]) {
+    let mut records = answers.splitn(2, |byte| *byte == b'\n');
+    fastgate_lang_rust::cargo::receive(records.next().unwrap_or_default());
+    if let Some(flags) = records.next() {
+        FLAGS.receive(flags);
+    }
+}
+
 /// The language lint registers, which builds no tests.
 static LINT: Rust = Rust::new();
 
@@ -53,7 +77,9 @@ pub(crate) fn of_project<T>(
         .with_notes(&notes);
     let pytest = || folder(CacheShare::Pytest);
     let python = Python::new(&pytest).with_databases(&databases);
-    use_languages(&run(&go, &python, &web, &cmake, &rust))
+    let mut languages = run(&go, &python, &web, &cmake, &rust).with_databases(&databases);
+    languages.go_flags = FLAGS.clone();
+    use_languages(&languages)
 }
 
 /// The languages a run dispatches to, and the crate that places their build outputs. `go` holds

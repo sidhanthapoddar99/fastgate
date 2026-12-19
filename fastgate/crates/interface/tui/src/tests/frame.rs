@@ -153,7 +153,8 @@ fn below_the_least_size_only_quitting_works() {
 /// The side menu's entries at this size, each with its words joined by one space.
 fn menu(s: &Stage, width: u16, height: u16) -> Vec<String> {
     let screen = s.screen(width, height);
-    let entries = screen.lines().skip(3).filter_map(|line| {
+    // Under the head and the menu's top edge.
+    let entries = screen.lines().skip(2).filter_map(|line| {
         let inside = line.split('│').nth(1)?;
         let words: Vec<&str> = inside.split_whitespace().collect();
         (!words.is_empty()).then(|| words.join(" "))

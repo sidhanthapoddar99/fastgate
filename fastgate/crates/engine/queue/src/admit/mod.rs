@@ -154,11 +154,34 @@ impl Queue {
         scan: &mut Scan,
         _spare: Option<u32>,
     ) -> fastgate_diag::Result<Machine> {
+        self.machine_with(scan, |leases, load1, cap| {
+            self.store.sample_cpu(a, leases, load1, cap)
+        })
+    }
+
+    /// As [`Queue::measured`], for a reader that shows the queue: one reading against the stored
+    /// ring, never admission's short window, so it holds up no admission.
+    pub(crate) fn looked(&self, a: &Admission, scan: &mut Scan) -> fastgate_diag::Result<Machine> {
+        self.machine_with(scan, |leases, load1, cap| {
+            self.store.look_cpu(a, leases, load1, cap)
+        })
+    }
+
+    /// The machine now, with the CPU `sample` measures for `scan`'s leases where the host keeps
+    /// counters.
+    fn machine_with(
+        &self,
+        scan: &mut Scan,
+        sample: impl FnOnce(
+            &mut [fastgate_schedule::schedule::Live],
+            f64,
+            Option<(u32, u32)>,
+        ) -> fastgate_diag::Result<(f64, Option<u64>)>,
+    ) -> fastgate_diag::Result<Machine> {
         let mut machine = self.machine()?;
         if matches!(self.probe, Probe::Live) && machine::CPU_COUNTERS {
             let budget = plan::budget(&self.limits, &machine, &scan.leases)?;
-            (machine.busy_threads, machine.cpu_window_ms) = self.store.sample_cpu(
-                a,
+            (machine.busy_threads, machine.cpu_window_ms) = sample(
                 &mut scan.leases,
                 machine.load1,
                 Some((budget.threads, budget.reserve_threads)),

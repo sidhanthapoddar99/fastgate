@@ -14,6 +14,25 @@ pub(super) fn report_on_stop() {
     owned::on_stop(|report| write_once(&stopped(report)));
 }
 
+/// A coordinator can outlive its interrupt budget while a worker cleans up.
+/// Keep the latest verified rows for the same single writer that handles a
+/// forced stop. A cooperative exit still writes its ordinary, final report.
+pub(crate) fn preserve(mut outcome: super::spec::Outcome) {
+    owned::on_stop(move |report| {
+        let why = super::events::stopped(report);
+        if let Some(printed) = outcome.supervised_output()
+            && let Some(doc) = printed.run_document.as_mut()
+            && let Some(rows) = doc["diagnostics"].as_array_mut()
+        {
+            rows.push(serde_json::json!(super::render::json(&why)));
+            printed.stderr.push_str(&super::render::text(&why));
+            write_once(&emit::job_result("run", Ok(outcome)))
+        } else {
+            write_once(&emit::job_failed("run", &[why], super::events::INTERRUPTED))
+        }
+    });
+}
+
 /// The job report of a worker a signal stopped.
 fn stopped(report: owned::StopReport) -> Printed {
     let exit = u8::try_from(owned::STOPPED_EXIT).unwrap_or(u8::MAX);

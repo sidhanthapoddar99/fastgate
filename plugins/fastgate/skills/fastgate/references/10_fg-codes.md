@@ -18,6 +18,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG1029 | 3 | the download is not the program the release names | Run `fastgate update` once more. If it fails again, tell the user, and do not install the file by hand |
 | FG1030 | 3 | a run is active, so fastgate was not updated | Wait until `fastgate queue` shows no run, then update again. Never end another session's run for it |
 | FG1031 | 3 | the installed program could not be replaced | The cause says which: its folder cannot be written to, so ask the user; another update is running, so wait for it; or it is a development build, which `install.sh` replaces with a release. `fastgate update --help` has the command's forms |
+| FG1032 | 3 | the export could not be written | The cause names the folder or the file: no Downloads or home folder, no room, or a store that could not be read. Give a folder that can be written to with `fastgate export --to <folder>` |
 | FG2038 | 2 | `--set` names a key it cannot set, or a project file sets `[reserve]` | `--set` takes the keys in `02_config.md` § Where the config lives, and of the machine's settings only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, for one command. Keep `[reserve]` in the home's `fastgate.toml`, and change it only on the user's word (`06_queue-and-status.md` § Limits for one project or target) |
 | FG2043 | 2 | no project file | Use `--dir` to start in the right project or run `fastgate init` at its root. Machine commands work outside a project |
 | FG2047 | 2 | invalid boundaries | Check each target’s `boundary`, the boundary names and `uses` links. See `02_config.md` § Boundaries, filters and warnings |
@@ -62,7 +63,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2049, FG2050 | tracked docs match default ignores or an include restores a default-ignored file | Check the docs tests read and the real inputs under `02_config.md` § Warning switches |
 | FG2051 | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 | FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
-| FG2056 | `fastgate check --reads` could not watch every folder | The list may miss files read there. The cause names the first folder or the bound it hit |
+| FG2056 | `fastgate check --reads` could not watch every folder or classify every read | Check `reads.gaps`. A missing watch can hide reads. Files in `reads.unclassified` may already count |
 | FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
 | FG4023 | two test targets have the same runner, folder, tests and settings, so a run of both runs each test twice | Put `covered-by = ["<the other target>"]` on one of them, or remove it |
 | FG4024 | A program name is computed. The pass includes the whole checkout | Use a literal command or disable reuse if it needs external state |

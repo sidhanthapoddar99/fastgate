@@ -311,3 +311,22 @@ fn the_cleanup_numbers_are_checked_against_their_ranges() {
         assert!(err[0].cause.contains("is out of range"), "{err:?}");
     }
 }
+
+#[test]
+fn the_listed_runs_default_to_a_thousand_and_are_checked_against_their_range() {
+    let global = |text: &str| {
+        let s = Setup::new(&[("fastgate.toml", "")], &[("fastgate.toml", text)]);
+        fastgate_workspace::config::load_global(s.home.path())
+    };
+    let set = global("").expect("loads");
+    assert_eq!(set.global.retention.listed_runs, 1_000);
+    let set = global("[retention]\nlisted-runs = 5000\n").expect("loads");
+    assert_eq!(set.global.retention.listed_runs, 5_000);
+    for text in [
+        "[retention]\nlisted-runs = 99\n",
+        "[retention]\nlisted-runs = 10001\n",
+    ] {
+        let err = global(text).expect_err(text);
+        assert!(err[0].cause.contains("is out of range"), "{err:?}");
+    }
+}

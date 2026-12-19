@@ -8,11 +8,10 @@
 //! lists.
 
 use super::{Revision, Snapshot, missing_digest};
-use fastgate_base::fs::file;
 use std::{fs, io, path::Path};
 
 /// The snapshot of `path`, which resolved to nothing. Absent means the path's own entry is not
-/// there. A link with no target, including a Windows junction or other reparse point, is an entry, so it keeps the link's own revision and a link
+/// there. A link with no target, including a Windows junction, is an entry, so it keeps the link's own revision and a link
 /// swapped during a command is seen. Any other entry appeared after the path was resolved, and
 /// that, like every error other than `NotFound`, is an error, so nothing is taken as absent
 /// unless the path itself is.
@@ -20,7 +19,7 @@ pub(super) fn snapshot(path: &Path) -> io::Result<Snapshot> {
     let revision = match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
-        Ok(meta) if file::is_link(&meta) => Some(Revision::from_path(path, &meta)?),
+        Ok(meta) if meta.is_symlink() => Some(Revision::from_path(path, &meta)?),
         Ok(_) => return Err(io::Error::other("input appeared while it was checked")),
     };
     Ok(Snapshot {

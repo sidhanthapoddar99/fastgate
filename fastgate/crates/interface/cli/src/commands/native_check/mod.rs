@@ -43,7 +43,7 @@ impl Kind {
         }
     }
 
-    fn rungs(self) -> &'static [Rung] {
+    pub(in crate::commands) fn rungs(self) -> &'static [Rung] {
         self.gate_rung().units()
     }
 

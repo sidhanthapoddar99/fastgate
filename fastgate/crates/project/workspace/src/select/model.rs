@@ -126,6 +126,8 @@ pub enum Rung {
     Typecheck,
     #[default]
     Test,
+    // A project's own check of the tree, such as a layout rule, run in the gate's check rung.
+    Check,
 }
 
 /// Which runs include a target.

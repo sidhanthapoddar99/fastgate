@@ -12,6 +12,7 @@ mod clean;
 mod copy;
 mod cx;
 mod events;
+pub mod export;
 mod fmt;
 pub mod logo;
 mod model;
@@ -57,6 +58,9 @@ pub trait Source: Send + 'static {
     /// Whether the sums behind Analytics are read: only while it shows, because one read adds up
     /// every command the store keeps.
     fn want_activity(&mut self, wanted: bool);
+    /// Whose newest runs the document lists: the project the view shows, or `None` for every
+    /// project, so other projects' newer runs never push that project's out of the list.
+    fn want_runs_of(&mut self, project: Option<String>);
 }
 
 /// What the view may ask of the program. Everything but `stop_asked` runs on a thread of its own,
@@ -95,6 +99,9 @@ pub trait Actions: Send + Sync + 'static {
     fn check_updates(&self) -> Result<updates::Updates, String>;
     /// Puts the newest version in the place of the one in use, and gives back its number.
     fn install_update(&self) -> Result<String, String>;
+    /// Writes one zip of the logs, records and settings in Downloads, telling `step` how far it
+    /// got, and gives back the zip.
+    fn export(&self, step: &mut dyn FnMut(export::Progress)) -> Result<export::Written, String>;
     /// Someone asked the program to end from outside.
     fn stop_asked(&self) -> bool;
 }

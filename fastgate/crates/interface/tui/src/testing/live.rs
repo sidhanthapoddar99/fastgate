@@ -33,6 +33,8 @@ impl Source for Story {
     fn want_cases(&mut self, _: bool) {}
 
     fn want_activity(&mut self, _: bool) {}
+
+    fn want_runs_of(&mut self, _: Option<String>) {}
 }
 
 /// Saves nothing to disk. Setup's picks are kept in memory, so the story shows them.
@@ -93,6 +95,21 @@ impl Actions for Nothing {
     fn install_update(&self) -> Result<String, String> {
         std::thread::sleep(Duration::from_secs(2));
         Ok(super::updates::NEWER.to_owned())
+    }
+
+    fn export(
+        &self,
+        step: &mut dyn FnMut(crate::export::Progress),
+    ) -> Result<crate::export::Written, String> {
+        for done in [400, 800, 1_200] {
+            std::thread::sleep(Duration::from_millis(500));
+            step(crate::export::Progress {
+                part: "run-logs".into(),
+                done,
+                of: 1_200,
+            });
+        }
+        Ok(super::story::exported())
     }
 
     fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String> {

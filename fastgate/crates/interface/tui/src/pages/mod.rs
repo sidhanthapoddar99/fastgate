@@ -5,6 +5,7 @@ mod act;
 mod analytics;
 mod disk;
 mod errors;
+mod export;
 pub(crate) mod improve;
 mod integrations;
 mod now;
@@ -44,13 +45,15 @@ pub enum Page {
     Local,
     /// How to give a coding agent fastgate's skill.
     Integrations,
+    /// One zip of the logs, records and settings, to send when fastgate goes wrong.
+    Export,
     RemoteCi,
     SlopGuard,
 }
 
 impl Page {
     /// In the order of the side menu, which the menu's arrows follow.
-    pub const ALL: [Page; 14] = [
+    pub const ALL: [Page; 15] = [
         Page::Now,
         Page::Runs,
         Page::Errors,
@@ -64,6 +67,7 @@ impl Page {
         Page::Global,
         Page::Project,
         Page::Local,
+        Page::Export,
         Page::Integrations,
     ];
 
@@ -81,6 +85,7 @@ impl Page {
             Self::Project => "Project",
             Self::Local => "Project local",
             Self::Integrations => "Integrations",
+            Self::Export => "Export",
             Self::RemoteCi => "Remote CI",
             Self::SlopGuard => "Slop guard",
         }
@@ -106,6 +111,7 @@ impl Page {
             Self::Local => "What do you set for yourself here?",
             Self::InForce => "What is in force here, and who set it?",
             Self::Integrations => "How do my coding agents learn fastgate?",
+            Self::Export => "What do I send when fastgate goes wrong?",
             Self::RemoteCi => "Where else will these checks run?",
             Self::SlopGuard => "Is agent-written code getting worse?",
         }
@@ -125,7 +131,12 @@ impl Page {
     pub(crate) fn is_setup(self) -> bool {
         matches!(
             self,
-            Self::Global | Self::Project | Self::Local | Self::InForce | Self::Integrations
+            Self::Global
+                | Self::Project
+                | Self::Local
+                | Self::InForce
+                | Self::Integrations
+                | Self::Export
         )
     }
 
@@ -155,7 +166,12 @@ impl Page {
             Page::Improve => '7',
             Page::InForce => '8',
             Page::Global => '9',
-            Page::Project | Page::Local | Page::Integrations | Page::RemoteCi | Page::SlopGuard => {
+            Page::Project
+            | Page::Local
+            | Page::Export
+            | Page::Integrations
+            | Page::RemoteCi
+            | Page::SlopGuard => {
                 return None;
             }
         })
@@ -493,6 +509,7 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::InForce => setup::model(cx, setup::Shelf::All),
         Page::Analytics => analytics::model(cx),
         Page::Integrations => integrations::model(cx),
+        Page::Export => export::model(cx),
         Page::RemoteCi | Page::SlopGuard => soon::model(page),
     }
 }

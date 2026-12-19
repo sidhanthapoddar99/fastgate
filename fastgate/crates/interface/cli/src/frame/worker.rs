@@ -106,6 +106,23 @@ pub(crate) struct TargetJob {
     /// changed later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<(i64, i64)>,
+    /// The shared steps this worker runs once for every leaf of the run that needs them, in place
+    /// of its leaf, which only names the selection it verifies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<SharedSteps>,
+}
+
+/// The shared steps of a run, which one worker runs in a tree of its own, as a leaf runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SharedSteps {
+    /// The steps, in the order they run.
+    pub recipe: Vec<String>,
+    /// The coordinator's folder the steps leave their files in, for the leaves that need them.
+    pub staging: std::path::PathBuf,
+    /// Whether the steps check their services afresh, because a leaf that needs them may reuse no
+    /// pass.
+    pub fresh: bool,
 }
 
 /// Where every Cargo build of a run goes, decided once for all of its targets.
@@ -269,16 +286,19 @@ pub(crate) struct JobEvidence {
     pub cases: Vec<fastgate_analytics::timings::CaseRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
+    /// What a worker that ran the shared steps left for the leaves that need them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared: Option<fastgate_run::session::Prepared>,
 }
 
-/// In a worker, before it checks a seal or writes: takes over what Cargo said to the command so
+/// In a worker, before it checks a seal or writes: takes over what the tools told the command so
 /// far, which its stdout holds from the offset `start` on.
 pub(crate) fn receive_known(ctx: &Ctx, start: usize) {
     if ctx.run_worker.is_some()
         && let Some(handed) = fastgate_link::report::handed()
         && let Some(known) = handed.get(start..)
     {
-        fastgate_lang_rust::cargo::receive(known);
+        crate::languages::receive(known);
     }
 }
 
@@ -319,10 +339,10 @@ impl Recipe {
     }
 
     /// A report sealed with this recipe, for a worker to take as its stdout. It also hands the
-    /// worker what Cargo said to this command so far. `name` tells the reports apart where the link
+    /// worker what the tools told this command so far. `name` tells the reports apart where the link
     /// names them.
     pub(crate) fn report(&self, name: &std::ffi::CStr) -> io::Result<Report> {
-        let known = fastgate_lang_rust::cargo::answers();
+        let known = crate::languages::answers();
         Report::create(Link::host(), name, &self.0, &known)
     }
 
@@ -444,6 +464,7 @@ selection = "opt-in"
             before_handoff: None,
             coordinator_snapshot: None,
             started_at: None,
+            steps: None,
         };
         let current = job.selection.clone();
         for (target, expected) in [("second", true), ("foreign", false)] {

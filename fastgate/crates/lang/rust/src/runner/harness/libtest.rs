@@ -40,14 +40,15 @@ pub(super) fn witness(
     }
 }
 
-/// The case's own time, from the summary libtest prints.
+/// The case's own time, from the summary libtest prints. A harness the case starts may print its
+/// own summary on the same inherited stdout, and a wrapper may cut the case's own one off, so with
+/// more than one summary none is known to be the case's: stdout gives no time, and the case is
+/// held to its wall time. A summary that does not read as one case's outcome gives none either.
 pub(super) fn case_summary(stdout: &str, reported: Reported) -> Option<pretty::Summary> {
     let mut summary_lines = stdout
         .lines()
         .filter(|line| line.starts_with("test result: "));
     let summary = pretty::summary(summary_lines.next()?).ok()??;
-    // Nested harnesses may print their own summaries on the same inherited stdout.
-    // When this happens the outcome file still proves the case, but stdout proves no time.
     if summary_lines.next().is_some() || summary.ignored != 0 || summary.measured != 0 {
         return None;
     }

@@ -15,7 +15,7 @@ mod recent;
 pub mod snapshot;
 pub mod verified;
 
-use fastgate_base::fs::{file, inspect};
+use fastgate_base::fs::inspect;
 use fastgate_workspace::check::Discovery;
 use fastgate_workspace::check::Unit;
 use fastgate_workspace::check::paths::{Entry, entries, is_glob, word};
@@ -118,7 +118,7 @@ fn present(root: &Path, path: &str) -> Result<bool, String> {
 
 fn leaf_link(root: &Path, path: &str) -> bool {
     let entry = inspect::metadata(root, Path::new(path));
-    entry.is_ok_and(|entry| entry.is_some_and(|entry| file::is_link(&entry)))
+    entry.is_ok_and(|entry| entry.is_some_and(|entry| entry.is_symlink()))
 }
 
 /// The configured paths against the project's files. Native listers check the eligible set later.

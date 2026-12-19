@@ -35,11 +35,13 @@ pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use handoff::BeforeHandoff;
+pub use permit::fresh_steps;
+pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
-pub use tools::{SharedMetadata, run as ask_tool};
+pub use tools::{LIMIT as TOOL_LIMIT, SharedMetadata, manager_answer, run as ask_tool};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, run_redactor};
@@ -144,6 +146,9 @@ pub struct Run<'a> {
     settled: BTreeMap<String, String>,
     /// Whether the run is a read audit, which answers from no pass and stores or keeps nothing.
     audit: bool,
+    /// A read audit watches every leaf, including those refused before a snapshot.
+    /// These watches have no key, no pass and no place in normal settlement.
+    unkeyed: BTreeMap<String, boundary::Watch>,
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
@@ -292,6 +297,7 @@ impl<'a> Run<'a> {
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
             audit: false,
+            unkeyed: BTreeMap::new(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             records: None,
             handoff: None,
@@ -934,16 +940,21 @@ impl Run<'_> {
         Err(mismatch)
     }
 
+    pub(crate) fn inspected(&self, target: &str) -> bool {
+        self.pending.contains_key(target)
+    }
+
     /// What a runner may do with the test programs of `target`, which the run looked up: `None`
     /// for one it did not, because then no key holds its settings.
     pub(crate) fn programs(&self, target: &str) -> Option<crate::contract::Programs> {
         use fastgate_reuse::program::Mode;
         // A program that does not run is not watched, so the ignored files it reads would be
         // missing from the new pass while a watch is planned or running.
-        if self
-            .pending
-            .get(target)
-            .is_some_and(|pending| pending.watch.watching())
+        if self.audit
+            || self
+                .pending
+                .get(target)
+                .is_some_and(|pending| pending.watch.watching())
         {
             return None;
         }
@@ -974,7 +985,7 @@ impl Run<'_> {
 
     /// Keeps what a part that ran fresh proved, until the run stores its passes.
     pub(crate) fn part_ended(&mut self, part: &TargetReport) {
-        if self.pending.contains_key(&part.name) {
+        if self.audit || self.pending.contains_key(&part.name) {
             self.leaves.push(part.evidence());
         }
     }

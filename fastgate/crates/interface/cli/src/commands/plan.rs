@@ -2,6 +2,7 @@
 //! last time; `--explain <path>` shows what one path selects.
 
 use super::load_args::{CONFIG_VARS, load_args, set_arg};
+use super::native_check::pick::ChangedConfigs;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
 use crate::runview;
@@ -97,9 +98,9 @@ fn command() -> Command {
             Arg::new("rung")
                 .long("rung")
                 .value_name("RUNG")
-                .value_parser(["test", "lint", "format", "typecheck"])
+                .value_parser(["test", "lint", "format", "typecheck", "check"])
                 .default_value("test")
-                .help("The gate rung to plan: the test targets, or the lint, format or typecheck units that follow what the changes select"),
+                .help("The gate rung to plan: the test targets, or the lint, format, typecheck or check units that follow what the changes select"),
         )
         .args(load_args())
         .arg(set_arg())
@@ -111,6 +112,7 @@ fn rung(m: &ArgMatches) -> Rung {
         Some("lint") => Rung::Lint,
         Some("format") => Rung::Format,
         Some("typecheck") => Rung::Typecheck,
+        Some("check") => Rung::Check,
         _ => Rung::Test,
     }
 }
@@ -281,7 +283,7 @@ pub(crate) fn changed(
         repo,
         changed,
         tracked.as_deref(),
-        limit,
+        (limit, &ChangedConfigs::new()),
     )?;
     made.tracked = tracked;
     Ok(made)
@@ -294,7 +296,7 @@ pub(super) fn changed_from(
     repo: &fastgate_workspace::git::Repo,
     changed: fastgate_workspace::git::Changed,
     tracked: Option<&[String]>,
-    limit: Option<&[String]>,
+    (limit, configs): (Option<&[String]>, &ChangedConfigs),
 ) -> Result<Made, Failure> {
     let compiled = &loaded.compiled;
     let _span = fastgate_base::trace::span("selection");
@@ -317,7 +319,9 @@ pub(super) fn changed_from(
             plan = fastgate_lang_rust::cargo::widen(loaded, &changes, Some(&repo.top), plan, false);
         }
         (
-            fastgate_workspace::select::for_rung_with_inputs(compiled, plan, rung, &inputs)?,
+            fastgate_workspace::select::for_rung_with_inputs_and_configs(
+                compiled, plan, rung, &inputs, configs,
+            )?,
             rung == Rung::Test && inputs.is_empty(),
         )
     };

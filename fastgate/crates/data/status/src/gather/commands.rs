@@ -1,7 +1,8 @@
-//! The kept commands, read again after a command ends and when a new day begins.
+//! The kept commands, read again after a command ends, when a new day begins, and when a view asks
+//! for another project's list.
 
 use super::disks::Kept;
-use crate::doc::{Commands, Part};
+use crate::doc::{Commands, Listed, Part};
 use crate::read::commands::{Read, read};
 use crate::stored::Stored;
 use fastgate_analytics::store::StoreStamp;
@@ -12,17 +13,34 @@ use std::time::{Duration, Instant};
 pub(crate) const OLDER_STORE: &str = "an older fastgate wrote the store last, so its kept commands are read once this \
      version has recorded a command";
 
+/// How many of the newest commands a document lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runs {
+    /// As `[retention] listed-runs` in the global config says: the live view.
+    Setting,
+    /// This many, whatever the config says: a one-shot document.
+    Exactly(u64),
+}
+
+/// `[retention] listed-runs`, or its default when the global config could not be read.
+pub(super) fn listed_runs(global: Option<&fastgate_workspace::config::load::LoadedGlobal>) -> u64 {
+    global.map_or(crate::read::commands::RUNS as u64, |global| {
+        u64::from(global.global.retention.listed_runs)
+    })
+}
+
+/// The last read, and whose commands it lists.
 #[derive(Default)]
-pub(super) struct Reader(Option<Stored<Read>>);
+pub(super) struct Reader(Option<(Stored<Read>, Listed)>);
 
 impl Reader {
-    /// Reads the store again when it is due.
+    /// Reads the store again when it is due, or at once when `listed` asks for another list.
     pub(super) fn refresh(
         &mut self,
         home: &Path,
         stamp: Option<StoreStamp>,
         (now, at_ms): (Instant, u64),
-        every: Duration,
+        (every, listed): (Duration, &Listed),
     ) {
         // Every age counts from today, so another day, a later one or the one a corrected clock
         // gives, is read again although no file changed.
@@ -31,13 +49,16 @@ impl Reader {
             i64::try_from(at_ms)
                 .is_ok_and(|at_ms| !(today.starts_ms..today.ends_ms).contains(&at_ms))
         });
-        if new_day || !Stored::stands(self.0.as_ref(), stamp, now, every) {
-            self.0 = Some(Stored::read(home, stamp, now, |r| read(r, at_ms)));
+        let other = self.0.as_ref().is_some_and(|(_, read)| read != listed);
+        let stored = self.0.as_ref().map(|(stored, _)| stored);
+        if new_day || other || !Stored::stands(stored, stamp, now, every) {
+            let read = Stored::read(home, stamp, now, |r| read(r, at_ms, listed));
+            self.0 = Some((read, listed.clone()));
         }
     }
 
     fn kept(&self) -> Option<&Read> {
-        self.0.as_ref()?.read.as_ref().ok()?.as_ref()
+        self.0.as_ref()?.0.read.as_ref().ok()?.as_ref()
     }
 
     /// When the oldest kept command started.
@@ -54,7 +75,7 @@ impl Reader {
     }
 
     pub(super) fn part(&self) -> Part<Commands> {
-        match self.0.as_ref().map(|stored| &stored.read) {
+        match self.0.as_ref().map(|(stored, _)| &stored.read) {
             Some(Ok(Some(Read {
                 commands: Some(commands),
                 ..

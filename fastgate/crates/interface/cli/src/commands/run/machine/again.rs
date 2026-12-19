@@ -58,7 +58,7 @@ fn keyed(
         }
     }
     environment.extend(run.env.clone());
-    let env = session::keyed_environment(config, languages, root, run, environment)?;
+    let env = session::keyed_environment(config, languages, root, (&name, run), environment)?;
     Some((name, env, above))
 }
 

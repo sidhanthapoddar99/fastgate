@@ -15,6 +15,7 @@ use crate::config::keys::project::{self, ProjectFile, Runner, TargetDef};
 use crate::config::keys::reuse::Reuse;
 use crate::config::keys::share_builds::ShareBuilds;
 use crate::config::keys::skip::EndDate;
+use crate::config::keys::target::CacheInputs;
 use crate::config::load::Layer;
 use crate::select::model::{Group, Name};
 use crate::select::{GroupEdges, Model, Rung, Target, Tier};
@@ -53,6 +54,8 @@ pub struct Config {
     pub model: std::sync::Arc<Model>,
     /// What each target runs, by target name.
     pub runs: BTreeMap<String, Run>,
+    /// Targets that require fresh test results even when the pass store is unavailable.
+    pub fresh_results: BTreeSet<String>,
     /// The executable leaves and their prepare dependencies.
     pub graph: RunGraph,
     /// Native check runners, by target name.
@@ -200,7 +203,13 @@ pub fn resolve(
     }
     let test_profile = resolver.rust_test_profile();
     let strict_profile_packages = resolver.rust_test_profile_strict_packages();
+    let mut fresh_results = BTreeSet::new();
     for (name, target) in &file.target {
+        if target.value.cache_inputs == CacheInputs::Never
+            || !target.value.container_images.is_empty()
+        {
+            fresh_results.insert(name.clone());
+        }
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
         let effective_tier = resolver.target_tier(name);
@@ -280,6 +289,7 @@ pub fn resolve(
             gate_without,
             merge: Merge::of(&file.merge),
             model: model.into(),
+            fresh_results,
             graph: RunGraph::compile(&runs),
             runs,
             checks,

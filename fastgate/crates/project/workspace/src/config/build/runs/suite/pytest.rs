@@ -1,7 +1,6 @@
 //! pytest's own keys.
 
 use super::{Owned, Rules, SuiteTool, WorkerDatabase};
-use crate::config::keys::target::CacheInputs;
 use crate::config::keys::target::TargetDef;
 use fastgate_diag::{Diagnostic, codes};
 
@@ -52,10 +51,8 @@ pub(super) fn tool(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
 }
 
 fn invalid(def: &TargetDef, split: bool, name: &str) -> Option<&'static str> {
-    if split || def.cache_inputs == CacheInputs::Declared {
-        return Some(
-            "use split = false and automatic or never cache inputs for an isolated pytest controller",
-        );
+    if split {
+        return Some("use split = false for an isolated pytest controller");
     }
     if !fastgate_base::env::worker_urls_name(name)
         || def.env.keys().any(|k| k.eq_ignore_ascii_case(name))

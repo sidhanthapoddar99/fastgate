@@ -365,12 +365,27 @@ fn only_a_variable_that_can_choose_the_output_folder_is_in_its_key() {
     let alike = |config: &Config| {
         output_folder(&config.runs["env"]) == output_folder(&config.runs["alpha"])
     };
-    let unrelated = with("TEST_BIND");
-    assert!(alike(&unrelated));
-    assert!(!agree(&unrelated.runs["env"], &unrelated.runs["alpha"]));
+    // Cargo locks a folder whatever profile, terminal or job settings each build uses, so those
+    // never split the key: two targets that differ in an optimisation level wait for each other.
+    for name in [
+        "TEST_BIND",
+        "CARGO_PROFILE_DEV_OPT_LEVEL",
+        "CARGO_PROFILE_TEST_DEBUG",
+        "CARGO_TERM_COLOR",
+        "CARGO_INCREMENTAL",
+        "CARGO_BUILD_RUSTFLAGS",
+    ] {
+        let unrelated = with(name);
+        assert!(alike(&unrelated), "{name}");
+        assert!(!agree(&unrelated.runs["env"], &unrelated.runs["alpha"]));
+    }
     for name in [
         "CARGO_HOME",
+        "CARGO_TARGET_DIR",
         "CARGO_BUILD_TARGET_DIR",
+        "CARGO_BUILD_BUILD_DIR",
+        "CARGO_BUILD_TARGET",
+        "CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT",
         "cargo_target_dir",
         "RUSTUP_TOOLCHAIN",
         "HOME",
@@ -403,4 +418,83 @@ fn a_target_that_meets_the_run_pools_by_folder_and_one_apart_only_by_its_group()
     );
     assert_eq!(pool(&config, &groups, "elsewhere", false), None);
     assert_eq!(pool(&config, &groups, "missing", true), None);
+}
+
+/// A part waits for its parent's steps as well as its own, so it builds only with runs that wait
+/// for the same steps: a call for a run that waits for none could build it before they ran.
+#[test]
+fn a_part_groups_only_with_runs_that_wait_for_its_parents_steps() {
+    let targets = r#"
+[step.generate]
+command = ["true"]
+[target.a]
+boundary = "workspace"
+packages = ["a"]
+selection = "opt-in"
+[target.b]
+boundary = "workspace"
+packages = ["b"]
+selection = "opt-in"
+[target.ab]
+boundary = "workspace"
+runner = "parts"
+parts = ["a", "b"]
+needs = ["generate"]
+[target.c]
+boundary = "workspace"
+packages = ["c"]
+[target.d]
+boundary = "workspace"
+packages = ["d"]
+"#;
+    let config = loaded("", targets).config;
+    let members: Vec<Vec<String>> = declared(&config)
+        .into_iter()
+        .map(|group| group.members)
+        .collect();
+    assert_eq!(members, [names(&["a", "b"]), names(&["c", "d"])]);
+}
+
+/// A part selected on its own waits for no step, though the target it is declared under does.
+/// It then builds alone, not in one Cargo call with parts whose selected parent waits for a step,
+/// because its call would build them before that step ran. A selection whose members all wait
+/// for the same steps keeps the group.
+#[test]
+fn a_part_selected_on_its_own_builds_apart_from_parts_that_wait_for_a_step() {
+    let targets = r#"
+[step.generate]
+command = ["true"]
+[target.a]
+boundary = "workspace"
+packages = ["a"]
+selection = "opt-in"
+[target.b]
+boundary = "workspace"
+packages = ["b"]
+selection = "opt-in"
+[target.c]
+boundary = "workspace"
+packages = ["c"]
+selection = "opt-in"
+[target.d]
+boundary = "workspace"
+packages = ["d"]
+selection = "opt-in"
+[target.ab]
+boundary = "workspace"
+runner = "parts"
+parts = ["a", "b"]
+needs = ["generate"]
+[target.cd]
+boundary = "workspace"
+runner = "parts"
+parts = ["c", "d"]
+needs = ["generate"]
+"#;
+    let config = loaded("", targets).config;
+    assert!(together(&config, &names(&["ab", "c"])).is_empty());
+    assert_eq!(
+        together(&config, &names(&["ab", "cd"])),
+        [names(&["a", "b", "c", "d"])]
+    );
 }

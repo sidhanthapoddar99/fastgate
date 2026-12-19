@@ -63,7 +63,7 @@ pub(super) fn decide(
         match passes.look(&key, programs.mode, &mut || programs.draw()) {
             Look::Kept => {
                 chosen.remove(&id);
-                rows.push(kept(id));
+                rows.push(kept(id, place.ctx.run.budget));
             }
             look => {
                 keys.insert(id.clone(), (key, look == Look::Check));
@@ -185,7 +185,7 @@ fn passes_dir(place: &Place<'_>) -> std::path::PathBuf {
 /// Whether the test passed on its first attempt within its budget, as the judge will find it, so
 /// its pass may be kept. The budget is one of the target's settings, which the key holds.
 fn passed_within(row: &CaseResult, budget: Option<std::time::Duration>) -> bool {
-    let timed = budget.is_none_or(|budget| row.duration.is_some_and(|took| took <= budget));
+    let timed = budget.is_none_or(|budget| row.time_or_bound().is_some_and(|took| took <= budget));
     row.reported == Reported::Passed && first_attempt(row) && timed
 }
 
@@ -201,10 +201,10 @@ fn ran_again(row: &CaseResult) -> bool {
 
 /// The row of a test that its program's kept pass answers. The pass it keeps passed on its first
 /// attempt, within the budget its key holds.
-fn kept(id: CaseId) -> CaseResult {
+fn kept(id: CaseId, budget: Option<std::time::Duration>) -> CaseResult {
     let mut row = CaseResult::new(id, Reported::Passed, None);
     row.replayed = Replay::Program;
-    row.within_budget = true;
+    row.at_most = budget;
     // It was kept from a first attempt.
     row.retries = Some(0);
     row
