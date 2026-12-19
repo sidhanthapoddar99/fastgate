@@ -21,7 +21,7 @@ use fastgate_diag::{Diagnostic, codes::db as code};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
-const KEY_FORMAT: &str = "fast-gate-db template 4";
+const KEY_FORMAT: &str = "fast-gate-db template 5";
 const KEY_LEN: usize = 24;
 const SEALED: &str = "fast-gate sealed template";
 
@@ -86,7 +86,20 @@ pub fn key(db: &Database, identity: &Identity) -> fastgate_diag::Result<String> 
         part(10, &word);
         part(9, &hash);
     }
+    part(14, &program_revision(db.build_program.as_deref()));
     Ok(fastgate_base::hex::encode(h.finalize())[..KEY_LEN].to_owned())
+}
+
+/// The file the build starts, by its real place and its revision, so a tool upgraded in place
+/// builds a new template although every word and input is the same. Empty when no file was found.
+fn program_revision(program: Option<&std::path::Path>) -> String {
+    let Some(program) = program else {
+        return String::new();
+    };
+    let real = fastgate_base::path::canonical(program).unwrap_or_else(|_| program.to_owned());
+    let revision = fastgate_base::fs::inspect::Identity::of_plain_file(&real);
+    let revision = serde_json::to_string(&revision).unwrap_or_default();
+    format!("{}\0{revision}", real.display())
 }
 
 /// What `ensure` did.

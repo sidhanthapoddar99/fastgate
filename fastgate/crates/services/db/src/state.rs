@@ -66,6 +66,7 @@ mod tests {
             inputs: vec!["db/*.sql".into()],
             build: words("build.sh"),
             build_env: Default::default(),
+            build_program: None,
             env: Default::default(),
             before_rename: None,
             after_copy: Some(Hook {
@@ -115,6 +116,30 @@ mod tests {
         changed("a removed build script", true);
     }
 
+    /// A migration tool found on the search path, upgraded in place with every word and input the
+    /// same, builds a new template, so no case gets one the old tool built.
+    #[test]
+    fn a_build_tool_changed_in_place_changes_the_template() {
+        let root = tempfile::tempdir().expect("a project");
+        let tools = tempfile::tempdir().expect("a tool folder");
+        std::fs::create_dir(root.path().join("db")).expect("a folder");
+        for name in ["db/1.sql", "build.sh", "hook.sh"] {
+            std::fs::write(root.path().join(name), "one").expect("a file");
+        }
+        let tool = tools.path().join("migrate");
+        std::fs::write(&tool, "version one").expect("a tool");
+        let mut db = migrated(root.path());
+        db.build = vec!["migrate".into(), "up".into()];
+        db.build_program = Some(tool.clone());
+        let identity = server::identity(&db.server, "sha256:1", 0);
+        let template = || template::key(&db, &identity).expect("a template key");
+        let state = || digest(&db, "sha256:1").expect("a state");
+        let (built, before) = (template(), state());
+        std::fs::write(&tool, "version two, upgraded").expect("an upgraded tool");
+        assert_ne!(template(), built, "the template");
+        assert_ne!(state(), before, "the state a pass is keyed by");
+    }
+
     #[test]
     fn each_thing_that_a_case_gets_is_in_the_state() {
         let root = tempfile::tempdir().expect("a project");
@@ -142,6 +167,7 @@ mod tests {
             inputs: vec!["m.sql".into()],
             build: words("build.sh"),
             build_env: [("URL".to_owned(), "{url}".to_owned())].into(),
+            build_program: None,
             env: [("APP_URL".to_owned(), "{url}".to_owned())].into(),
             before_rename: None,
             after_copy: Some(Hook {
