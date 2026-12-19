@@ -59,7 +59,7 @@ pub(super) struct Pool<'p, 'c> {
 /// What reaches the pool's reader: a case's end, or the feeder's word on the cases held so far.
 enum Msg {
     /// A case's end, whether it was the target's first failure, and the binary it ran.
-    Done(Completed, bool, Arc<Binary>),
+    Done(Box<Completed>, bool, Arc<Binary>),
     /// The build is judged: report every held case and each later one as it ends, except those of
     /// these stale binaries.
     Release(Vec<Arc<Binary>>),
@@ -338,9 +338,9 @@ impl Reader {
         match msg {
             Msg::Done(done, first, binary) => {
                 if let Some(held) = &mut self.held {
-                    held.push((done, first, binary));
+                    held.push((*done, first, binary));
                 } else if !self.discarded && !self.is_stale(&binary) {
-                    take(run, &mut self.output_left, sink, done, first);
+                    take(run, &mut self.output_left, sink, *done, first);
                 }
             }
             Msg::Release(stale) => {

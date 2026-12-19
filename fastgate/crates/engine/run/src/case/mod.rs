@@ -74,9 +74,11 @@ pub struct CaseResult {
     /// Job peak memory on Windows, maximum waited process RSS on Unix.
     #[serde(skip)]
     pub peak_bytes: Option<u64>,
-    /// A verified suite timing upper bound fits this case's budget.
+    /// A proved upper bound of the case's own time, when the runner gave no time of its own: the
+    /// wall time of the case's own process, or the closing time of its suite. The judge holds it
+    /// against the budget as it holds a time.
     #[serde(skip)]
-    pub within_budget: bool,
+    pub at_most: Option<Duration>,
     /// What the case printed, when it failed, as the runner kept it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub output: String,
@@ -111,6 +113,11 @@ pub struct CaseResult {
 impl CaseResult {
     pub(crate) fn flaky(&self) -> bool {
         self.reported == Reported::Passed && self.retried()
+    }
+
+    /// What the judge holds against the case's budget: its own time, else the bound of it.
+    pub fn time_or_bound(&self) -> Option<Duration> {
+        self.duration.or(self.at_most)
     }
 
     pub fn retried(&self) -> bool {
@@ -148,7 +155,7 @@ impl CaseResult {
             duration,
             cpu: None,
             peak_bytes: None,
-            within_budget: false,
+            at_most: None,
             output: String::new(),
             output_bytes_dropped: 0,
             message: None,

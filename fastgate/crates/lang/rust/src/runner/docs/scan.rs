@@ -5,7 +5,6 @@ use crate::runner::pretty::{self, Summary};
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_workspace::config::project::RunIgnored;
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 const MAX_CASES: usize = 100_000;
 /// The most bytes kept of what one failed doctest printed.
@@ -24,7 +23,6 @@ pub(super) struct Scan<'a> {
     package: Option<(usize, usize)>,
     selection: Option<&'a str>,
     policy: RunIgnored,
-    budget: Option<Duration>,
     build: Option<bool>,
     current: Option<Suite>,
     names: BTreeSet<String>,
@@ -84,7 +82,6 @@ impl<'a> Scan<'a> {
         stands_in: bool,
         selection: Option<&'a str>,
         policy: RunIgnored,
-        budget: Option<Duration>,
     ) -> Self {
         Self {
             groups,
@@ -93,7 +90,6 @@ impl<'a> Scan<'a> {
             package: (!stands_in).then_some((0, 0)),
             selection,
             policy,
-            budget,
             build: None,
             current: None,
             names: BTreeSet::new(),
@@ -258,13 +254,9 @@ impl<'a> Scan<'a> {
         if !suite.agrees(&summary) {
             return Err("rustdoc's closing counts disagree with its case results");
         }
-        if self
-            .budget
-            .is_some_and(|budget| summary.elapsed_upper <= budget)
-        {
-            for row in &mut suite.rows {
-                row.within_budget = row.reported == Reported::Passed;
-            }
+        // Each case of the suite took no longer than the whole suite.
+        for row in &mut suite.rows {
+            row.at_most = (row.reported == Reported::Passed).then_some(summary.elapsed_upper);
         }
         self.rows.append(&mut suite.rows);
         if let Some((_, closed)) = &mut self.package {

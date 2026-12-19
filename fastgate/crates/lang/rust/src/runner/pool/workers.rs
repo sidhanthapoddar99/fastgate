@@ -214,7 +214,7 @@ fn one(
         queue.stop();
     }
     if send
-        .send(Msg::Done(done, first, Arc::clone(&case.binary)))
+        .send(Msg::Done(Box::new(done), first, Arc::clone(&case.binary)))
         .is_err()
     {
         queue.stop();
@@ -232,7 +232,7 @@ fn stopped(
 ) {
     if queue.stop() {
         let _ = send.send(Msg::Done(
-            Completed::fault(why),
+            Box::new(Completed::fault(why)),
             false,
             Arc::clone(&case.binary),
         ));
