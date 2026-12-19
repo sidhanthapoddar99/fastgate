@@ -49,6 +49,13 @@ pub(in crate::verdict_cache) struct Reach {
 }
 
 impl Reach {
+    pub(in crate::verdict_cache) fn checkout() -> Self {
+        Self {
+            prefix: PathBuf::new(),
+            scope: None,
+        }
+    }
+
     /// The reach of `target`. A boundary that does not compile already kept the target from
     /// having a key, so it never gets here; the whole project stands in for it.
     pub(in crate::verdict_cache) fn of(project: &ProjectFile, prefix: &str, target: &str) -> Self {

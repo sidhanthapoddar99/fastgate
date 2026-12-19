@@ -10,6 +10,31 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
+/// Runtime for a project's installed Vitest script.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum WebRuntime {
+    #[default]
+    Node,
+    Bun,
+}
+
+/// An exact Bun file selection, evaluated over Git-visible files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TestFiles {
+    /// Folder relative to the project root. Defaults to the test working folder.
+    /// A prepared copy can run the same relative paths from a different working folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    /// Globs relative to this folder, in order. Include a match, or exclude it with a leading `!`.
+    /// The last match wins. At least one file must match.
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    pub patterns: Vec<String>,
+}
+
 /// Which files decide whether a target's earlier pass still holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -230,6 +255,15 @@ definitions! {
     /// For pytest: split the test files into groups that run side by side. Defaults to true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub split: Option<Sourced<bool>>,
+    /// For Vitest, the runtime that starts its installed script. Defaults to Node.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub runtime: Option<Sourced<WebRuntime>>,
+    /// For Bun, choose an exact set of files in place of `paths`.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub test_files: Option<Sourced<TestFiles>>,
+    /// For Bun, a config file relative to the working directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bunfig: Option<Sourced<String>>,
     /// For Bun: give each test file its own globals. Defaults to true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub isolate: Option<Sourced<bool>>,

@@ -10,7 +10,7 @@ mod web;
 use super::{resolved, strings};
 use crate::config::build::paths::Paths;
 use crate::config::de::Sourced;
-use crate::config::keys::target::{Runner, TargetDef, UnityMode};
+use crate::config::keys::target::{Runner, TargetDef, TestFiles, UnityMode, WebRuntime};
 use fastgate_diag::{Diagnostic, codes::config as code};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -66,6 +66,20 @@ pub struct Suite {
 }
 
 impl Suite {
+    /// Extra Bun operands can change the set of files the runner selected.
+    pub fn selection_refusal(&self) -> Option<&'static fastgate_diag::Code> {
+        use fastgate_diag::codes::run::{BUN_EXTRA_ARGS, PROJECT_DRIVER};
+        match self.tool {
+            SuiteTool::Bun { files: Some(_), .. } if !self.args.is_empty() => Some(&BUN_EXTRA_ARGS),
+            SuiteTool::Bun { .. } | SuiteTool::Vitest { .. } | SuiteTool::Jest
+                if self.driver().is_some() =>
+            {
+                Some(&PROJECT_DRIVER)
+            }
+            _ => None,
+        }
+    }
+
     /// A project driver chooses the program and accepts the runner's own flags.
     pub fn driver(&self) -> Option<&[String]> {
         let (last, program) = self.launcher.split_last()?;
@@ -90,11 +104,17 @@ pub enum SuiteTool {
         #[serde(skip_serializing_if = "Option::is_none")]
         database: Option<WorkerDatabase>,
     },
-    Vitest,
+    Vitest {
+        runtime: WebRuntime,
+    },
     Jest,
     Bun {
         /// Whether each test file gets its own globals.
         isolate: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        files: Option<TestFiles>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bunfig: Option<String>,
     },
     Cmake {
         /// The folder of the top `CMakeLists.txt`, below the project root, or `.`.
@@ -120,7 +140,7 @@ impl SuiteTool {
     /// Whether a run of the tool compiles the project before it tests it.
     pub fn builds(&self) -> bool {
         match self {
-            Self::Pytest { .. } | Self::Vitest | Self::Jest | Self::Bun { .. } => false,
+            Self::Pytest { .. } | Self::Vitest { .. } | Self::Jest | Self::Bun { .. } => false,
             Self::Cmake { .. } | Self::Dotnet { .. } | Self::Unity { .. } => true,
         }
     }
@@ -138,7 +158,7 @@ impl SuiteTool {
     const fn runner(&self) -> Runner {
         match self {
             Self::Pytest { .. } => Runner::Pytest,
-            Self::Vitest => Runner::Vitest,
+            Self::Vitest { .. } => Runner::Vitest,
             Self::Jest => Runner::Jest,
             Self::Bun { .. } => Runner::Bun,
             Self::Cmake { .. } => Runner::Cmake,
@@ -210,9 +230,9 @@ pub(super) fn kind(
     let rules = rules(def.runner)?;
     let tool = match def.runner {
         Runner::Pytest => pytest::tool(def, faults),
-        Runner::Vitest => SuiteTool::Vitest,
+        Runner::Vitest => web::vitest(def, faults),
         Runner::Jest => SuiteTool::Jest,
-        Runner::Bun => web::bun(def),
+        Runner::Bun => web::bun(def, faults),
         Runner::Cmake => cmake::tool(def, paths, faults)?,
         Runner::Dotnet => dotnet::tool(def, paths, faults)?,
         Runner::Unity => unity::tool(def),

@@ -18,7 +18,7 @@ use std::{
 pub(super) fn language(suite: &Suite) -> Option<Language> {
     match suite.tool {
         SuiteTool::Pytest { .. } => Some(Language::Python),
-        SuiteTool::Bun { .. } | SuiteTool::Vitest | SuiteTool::Jest => Some(Language::Web),
+        SuiteTool::Bun { .. } | SuiteTool::Vitest { .. } | SuiteTool::Jest => Some(Language::Web),
         _ => None,
     }
 }
@@ -42,6 +42,38 @@ pub fn check_suite_reads(loaded: &Loaded, table: &Table) -> Vec<Diagnostic> {
         }
     }
     faults
+}
+
+/// Give the runner exactly the filenames this snapshot counted. Test files
+/// are inputs even if a project's optional reads map leaves one out.
+pub(super) fn selected(
+    run: &Run,
+    listing: &Listing<'_>,
+    files: &mut Vec<PathBuf>,
+    facts: &mut Vec<(String, String)>,
+) -> Result<Option<Vec<String>>, fastgate_cache::Unkeyable> {
+    let Some(SuiteTool::Bun {
+        files: Some(spec), ..
+    }) = run.kind.suite().map(|s| &s.tool)
+    else {
+        return Ok(None);
+    };
+    let root = listing.root();
+    let cwd = run.cwd.as_deref().unwrap_or(root);
+    let selected = spec
+        .select(root, cwd, listing.inventory())
+        .map_err(fastgate_cache::Unkeyable)?;
+    let directory = spec.directory(root, cwd);
+    files.extend(selected.iter().map(|name| directory.join(name)));
+    let digest = Sha256::digest(selected.join("\0"));
+    facts.push(("test files".into(), fastgate_base::hex::encode(digest)));
+    Ok(Some(selected))
+}
+
+impl super::Run<'_> {
+    pub(crate) fn test_files(&self, name: &str) -> Option<&[String]> {
+        self.pending.get(name)?.before.test_files.as_deref()
+    }
 }
 
 /// A scan never follows links, reads private files, or mixes sources from two snapshots.
