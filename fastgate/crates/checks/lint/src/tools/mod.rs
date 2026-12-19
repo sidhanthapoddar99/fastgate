@@ -285,6 +285,7 @@ pub(crate) struct Native {
     pub(crate) import_paths: BTreeSet<PathBuf>,
     pub(crate) namespaces: python::mypy::Namespaces,
     pub(crate) typescript_project: BTreeSet<String>,
+    pub(crate) external_candidates: Vec<PathBuf>,
 }
 
 impl Native {
@@ -331,8 +332,13 @@ impl Native {
             })?;
         }
         if unit.tool == Tool::Tsc {
-            self.typescript_project = js::configs::typescript_project(unit, ctx.root, before)
-                .map_err(|why| invoke::unreadable(unit, &why))?;
+            self.typescript_project = js::configs::typescript_project(
+                unit,
+                ctx.root,
+                before,
+                &mut self.external_candidates,
+            )
+            .map_err(|why| invoke::unreadable(unit, &why))?;
         }
         Ok(())
     }
@@ -343,22 +349,6 @@ impl Native {
             roots
                 .import_path(path.clone())
                 .map_err(|_| invoke::unreadable(unit, "a mypy import root could not be bound"))?;
-        }
-        Ok(())
-    }
-
-    /// Binds the absent preferred spellings the project chain's external `extends` could take.
-    pub(crate) fn external_roots(
-        &self,
-        unit: &Unit,
-        root: &Path,
-        roots: &mut Roots,
-    ) -> invoke::Result<()> {
-        for candidate in
-            js::configs::external_typescript_candidates(unit, root, &self.typescript_project)
-                .map_err(|why| invoke::unreadable(unit, &why))?
-        {
-            roots.candidate(candidate);
         }
         Ok(())
     }
