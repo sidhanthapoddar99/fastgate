@@ -46,6 +46,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "test" => test_section(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
             "gate" => check_fields::<crate::config::keys::gate::GateSection>(node, name, &sink),
+            "merge" => check_fields::<crate::config::keys::merge::MergeSection>(node, name, &sink),
             "cache" => {
                 check_fields::<CacheSection>(node, name, &sink);
                 session_environment(node, &mut faults);

@@ -1,7 +1,9 @@
 //! The own keys of Vitest, Jest and Bun, and the arguments each takes from fastgate alone.
 
 use super::{Owned, Rules, SuiteTool};
-use crate::config::keys::target::TargetDef;
+use crate::config::keys::target::{TargetDef, WebRuntime};
+use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
+mod files;
 
 const RESULTS: &str = "fastgate reads the results through its own report";
 const WIDTH: &str = "set `threads` on the target";
@@ -11,7 +13,7 @@ const SHARD: &str = "a target runs its whole suite";
 const CHANGED: &str = "a target runs its whole suite; use `fastgate run --changed`";
 
 pub(super) const VITEST: Rules = Rules {
-    keys: &["cwd", "paths", "args", "executable", "launcher"],
+    keys: &["cwd", "paths", "args", "executable", "launcher", "runtime"],
     owned: &[
         Owned {
             flags: &[
@@ -50,7 +52,7 @@ pub(super) const VITEST: Rules = Rules {
 };
 
 pub(super) const JEST: Rules = Rules {
-    keys: VITEST.keys,
+    keys: &["cwd", "paths", "args", "executable", "launcher"],
     owned: &[
         Owned {
             flags: &["--reporters", "--outputFile"],
@@ -88,7 +90,16 @@ pub(super) const JEST: Rules = Rules {
 };
 
 pub(super) const BUN: Rules = Rules {
-    keys: &["cwd", "paths", "args", "executable", "launcher", "isolate"],
+    keys: &[
+        "cwd",
+        "paths",
+        "args",
+        "executable",
+        "launcher",
+        "isolate",
+        "test-files",
+        "bunfig",
+    ],
     owned: &[
         Owned {
             flags: &["--reporter", "--reporter-outfile", "--only-failures"],
@@ -117,8 +128,56 @@ pub(super) const BUN: Rules = Rules {
     ],
 };
 
-pub(super) fn bun(def: &TargetDef) -> SuiteTool {
+pub(super) fn vitest(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
+    if let Some(runtime) = &def.runtime
+        && (def.executable.is_some() || !def.launcher.is_empty())
+    {
+        faults.push(runtime.diagnostic(
+            &BAD_VALUE,
+            "use `runtime` with the installed Vitest script, without `executable` or `launcher`",
+        ));
+    }
+    SuiteTool::Vitest {
+        runtime: def.runtime.as_ref().map_or(WebRuntime::Node, |v| v.value),
+    }
+}
+
+pub(super) fn bun(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
+    if let Some(files) = &def.test_files {
+        if !def.paths.is_empty() || def.launcher.iter().any(|word| word.value == "{args}") {
+            faults.push(files.diagnostic(
+                &BAD_VALUE,
+                "use `test-files` without `paths` or a project driver",
+            ));
+        }
+        if let Err(why) = files.value.matcher() {
+            faults.push(files.diagnostic(&BAD_VALUE, why));
+        }
+    }
+    if let Some(config) = &def.bunfig {
+        if !fastgate_base::path::checkout_label(&config.value)
+            || fastgate_base::forbidden(std::path::Path::new(&config.value))
+        {
+            faults.push(config.diagnostic(
+                &BAD_VALUE,
+                "bunfig must name a project file relative to cwd",
+            ));
+        }
+        if def.launcher.iter().any(|word| word.value == "{args}")
+            || def
+                .args
+                .iter()
+                .any(|arg| arg.value == "--config" || arg.value.starts_with("--config="))
+        {
+            faults.push(config.diagnostic(
+                &BAD_VALUE,
+                "use bunfig without a driver or a second --config",
+            ));
+        }
+    }
     SuiteTool::Bun {
+        bunfig: def.bunfig.as_ref().map(|key| key.value.clone()),
         isolate: def.isolate.as_ref().is_none_or(|isolate| isolate.value),
+        files: def.test_files.as_ref().map(|key| key.value.clone()),
     }
 }

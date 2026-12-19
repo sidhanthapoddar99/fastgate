@@ -31,6 +31,21 @@ impl Queue {
         self.within(outer, request, Wait::No, &mut |_| {})
     }
 
+    #[cfg(test)]
+    pub(crate) fn grant_supplemental_claim(
+        &self,
+        outer: &Lease,
+        ask: Ask,
+    ) -> fastgate_diag::Result<Lease> {
+        let request = claim_request(outer, "run:outputs".into(), ask);
+        self.take(
+            request,
+            Some(outer.registration()),
+            WaitFor(Wait::No, None),
+            &mut |_| {},
+        )
+    }
+
     pub(super) fn within(
         &self,
         mut outer: Lease,

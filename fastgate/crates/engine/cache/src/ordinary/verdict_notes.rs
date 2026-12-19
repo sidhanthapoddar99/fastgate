@@ -1,5 +1,6 @@
 //! The latest cache decision in a checkout. A note cannot authorize reuse.
 
+pub mod ignored;
 pub mod learned;
 
 use super::{Results, VerdictKey, feed, read, write_ordinary};
@@ -17,10 +18,18 @@ use std::{
 pub struct VerdictNote {
     pub state: VerdictState,
     pub why: String,
+    /// Informational only. A fresh run still decides the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
     #[serde(default, skip_serializing_if = "ChangedEnvironment::is_unchanged")]
     pub changed_environment: ChangedEnvironment,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_ignored: Option<ignored::Changes>,
+    /// Private bookkeeping for the next lookup. Never part of a report or receipt.
+    #[serde(skip)]
+    pub ignored_pass: Option<ignored::Baseline>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     /// The first ignored folders and files that are not in the key, for a target keyed by the
@@ -81,6 +90,7 @@ impl<'de> Deserialize<'de> for ChangedEnvironment {
 pub struct VerdictDiff {
     pub parts: Vec<String>,
     pub environment: ChangedEnvironment,
+    pub ignored_pass: Option<ignored::Baseline>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -93,6 +103,8 @@ pub enum VerdictState {
 
 #[derive(Deserialize, Serialize)]
 struct Retained {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ignored_pass: Option<ignored::Baseline>,
     note: VerdictNote,
     parts: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -115,8 +127,12 @@ impl Results {
         let Some(retained) = read::<Retained>(&self.note_path(root, target)) else {
             return VerdictDiff::default();
         };
+        let ignored_pass = retained.ignored_pass;
         let Some(previous) = retained.parts else {
-            return VerdictDiff::default();
+            return VerdictDiff {
+                ignored_pass,
+                ..Default::default()
+            };
         };
         let parts: Vec<String> = key
             .parts
@@ -150,7 +166,11 @@ impl Results {
         } else {
             ChangedEnvironment::Unchanged
         };
-        VerdictDiff { parts, environment }
+        VerdictDiff {
+            parts,
+            environment,
+            ignored_pass,
+        }
     }
 
     pub fn keep_verdict_note(
@@ -165,7 +185,14 @@ impl Results {
             Some(key) => (Some(key.parts), Some(key.environment)),
             None => (None, None),
         };
+        // A decision with no key skipped lookup altogether. Preserve its last pass.
+        let ignored_pass = if parts.is_none() {
+            read::<Retained>(&path).and_then(|old| old.ignored_pass)
+        } else {
+            note.ignored_pass.clone()
+        };
         let data = serde_json::to_vec(&Retained {
+            ignored_pass,
             note,
             parts,
             environment,
@@ -226,8 +253,11 @@ mod tests {
                 Some(first),
                 VerdictNote {
                     state: VerdictState::Fresh,
+                    code: None,
                     why: "first".into(),
                     changed: Vec::new(),
+                    changed_ignored: None,
+                    ignored_pass: None,
                     changed_environment: ChangedEnvironment::Unchanged,
                     origin: None,
                     unwatched: Vec::new(),
@@ -293,8 +323,11 @@ mod tests {
     fn changed_environment_round_trips_through_json() {
         let unchanged = VerdictNote {
             state: VerdictState::Reused,
+            code: None,
             why: "hit".into(),
             changed: Vec::new(),
+            changed_ignored: None,
+            ignored_pass: None,
             changed_environment: ChangedEnvironment::Unchanged,
             origin: Some("r1".into()),
             unwatched: Vec::new(),
@@ -306,8 +339,11 @@ mod tests {
 
         let unknown = VerdictNote {
             state: VerdictState::Fresh,
+            code: None,
             why: "miss".into(),
             changed: vec!["environment".into()],
+            changed_ignored: None,
+            ignored_pass: None,
             changed_environment: ChangedEnvironment::Unknown,
             origin: None,
             unwatched: Vec::new(),
@@ -322,8 +358,11 @@ mod tests {
 
         let named = VerdictNote {
             state: VerdictState::Fresh,
+            code: None,
             why: "miss".into(),
             changed: vec!["environment".into()],
+            changed_ignored: None,
+            ignored_pass: None,
             changed_environment: ChangedEnvironment::Names(vec!["FOO".into()]),
             origin: None,
             unwatched: Vec::new(),

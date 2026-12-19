@@ -52,6 +52,8 @@ const KEYS: &[(&str, &str)] = &[
     ("profile", "'a'"),
     ("split", "true"),
     ("isolate", "true"),
+    ("runtime", "'bun'"),
+    ("test-files", "{ patterns=['*.test.ts'] }"),
     ("source", "'.'"),
     ("preset", "'a'"),
     ("configure", "['a']"),
@@ -74,9 +76,9 @@ fn a_key_another_runner_reads_is_refused_by_name() {
                 "worker-urls-env",
             ],
         ),
-        ("vitest", &web),
+        ("vitest", &[&web[..], &["runtime"]].concat()),
         ("jest", &web),
-        ("bun", &[&web[..], &["isolate"]].concat()),
+        ("bun", &[&web[..], &["isolate", "test-files"]].concat()),
         (
             "cmake",
             &[
@@ -276,5 +278,26 @@ fn a_project_launcher_replaces_the_program_only_with_a_final_argument_list() {
     ] {
         let body = format!("runner = 'bun'\nlauncher = ['bun','run','check','{{args}}']\n{extra}");
         assert_eq!(fault(&body).0, "FG2013");
+    }
+}
+
+#[test]
+fn a_runner_owns_the_file_list_and_runtime_it_keys() {
+    for body in [
+        "runner='bun'\nbunfig='../outside'",
+        "runner='bun'\nbunfig='config.toml'\nargs=['--config=other.toml']",
+        "runner='bun'\ntest-files={patterns=['!only']}",
+        "runner='bun'\ntest-files={root='../out',patterns=['*.ts']}",
+        "runner='bun'\ntest-files={patterns=['../*.ts']}",
+        "runner='bun'\npaths=['src']\ntest-files={patterns=['*.ts']}",
+        "runner='bun'\nlauncher=['bun','test','{args}']\ntest-files={patterns=['*.ts']}",
+        "runner='vitest'\nlauncher=['bun']\nruntime='bun'",
+        "runner='vitest'\nexecutable='tool'\nruntime='node'",
+    ] {
+        let (_, key, why) = fault(body);
+        assert!(
+            key.contains("bunfig") || key.contains("test-files") || key.contains("runtime"),
+            "{body}: {key} {why}"
+        );
     }
 }

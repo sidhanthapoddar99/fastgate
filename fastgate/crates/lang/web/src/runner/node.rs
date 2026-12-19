@@ -1,4 +1,4 @@
-//! Vitest and Jest: Node starts the tool from the project's own `node_modules`, and fastgate's
+//! Vitest and Jest: the selected runtime starts the tool from the project's own `node_modules`, and fastgate's
 //! reporter writes each case to a file of this start alone.
 
 use super::chosen::Chosen;
@@ -31,7 +31,7 @@ pub(super) fn run(
 ) -> fastgate_diag::Result<Ended> {
     let ctx = start.ctx;
     let cache = match start.suite.tool {
-        SuiteTool::Vitest => None,
+        SuiteTool::Vitest { .. } => None,
         _ => Some(jest_cache()?),
     };
     let (program, mut ours) = match &cache {
@@ -119,7 +119,7 @@ fn near(
         return Ok(None);
     }
     match start.suite.tool {
-        SuiteTool::Vitest => {}
+        SuiteTool::Vitest { .. } => {}
         SuiteTool::Jest if !own_jest_sequencer(ctx.root, start.cwd, &start.suite.args) => {
             let sequencer = reporter(start, "jest-sequencer.cjs", SEQUENCER)?;
             ours.push(format!("--testSequencer={sequencer}"));
@@ -149,7 +149,10 @@ fn program(start: &Start<'_>, oldest: u32) -> fastgate_diag::Result<Vec<String>>
     let found = install::tool(start.ctx.root, start.cwd, name, oldest)
         .map_err(|why| stopped(start.ctx, &why))?;
     let script = found.script.to_string_lossy().into_owned();
-    Ok(vec!["node".to_owned(), script])
+    Ok(match crate::runtime(start.suite) {
+        "bun" => vec!["bun".into(), "--no-env-file".into(), "--bun".into(), script],
+        _ => vec!["node".into(), script],
+    })
 }
 
 /// Writes fastgate's reporter beside the report of this start.

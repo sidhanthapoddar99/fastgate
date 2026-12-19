@@ -255,7 +255,7 @@ A target is `[target.<name>]` in the file of the boundary it tests. Its `runner`
 | `go` | `go test`, each top-level test, example and fuzz target judged on its own | `packages` (default `["./..."]`), `cwd`, `trimpath` |
 | `pytest` | the project's own pytest, in groups of test files side by side. In a run over a change, each group starts the files that import the changed code first; every file still runs | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process, `database` with `worker-urls-env` for a PostgreSQL server per xdist worker (§ A PostgreSQL server for each pytest-xdist worker) |
 | `cmake` | a CMake project's CTest tests, built in a folder of fastgate's own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `share-compiles = false` (no store of shared objects), `args` (words for CTest, such as `["-LE", "slow"]`) |
-| `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate` (Bun), `launcher` (words before the tool, or the project's own test command when it ends in `{args}`) |
+| `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate`, `test-files` and `bunfig` (Bun), `runtime` (Vitest), `launcher` (words before the tool, or the project's own test command when it ends in `{args}`) |
 | `dotnet` | `dotnet test`, once over one solution or project | `project-file` (default: the only one in `cwd`), `profile` (the configuration), `args`, `threads`, `cwd` |
 | `command` | one command, or one per test file | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in targets in a fixed order, as one target | `parts` |
@@ -313,6 +313,10 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 - In a shared build a header's `__FILE__` is a relative path, such as `../fastgate-checkout/include/log.h`, with the store or without it. A test that opens files through it may not find them, and fails. Set `share-compiles = false` on that target. A source file that names `__FILE__` itself keeps its whole path.
 
 ### Vitest, Jest and Bun
+
+- To give Bun an exact list, replace `paths` with `test-files = { patterns = ["src/**/*.test.ts", "!src/slow/**"] }`. Patterns apply in order under `cwd`. A leading `!` removes matches. At least one file must match. For a prepared copy set `test-files.root` to the original project-relative folder. The runner checks each selected copy against the original before starting Bun.
+- Use `bunfig = "bunfig.unit.toml"` for a custom file under `cwd`. Its contents count in the pass. Any `args` with `test-files` run fresh with FG6044 because Bun can take extra paths and change the selection.
+- Set `runtime = "bun"` on a Vitest target to start its installed Vitest script with Bun. Leave out `executable` and `launcher`. The default runtime is Node.
 
 - Install the packages first, because fastgate installs nothing.
 - Leave the reporter, the worker count and the snapshot mode out of `args`. fastgate sets them and refuses those flags.
@@ -628,6 +632,7 @@ reads = ["api/input"]
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
 | `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days` and `old-builds-keep`. The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
+| `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`. Each command is a list of words, not a shell line (`03_commands.md`) |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes. A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
 

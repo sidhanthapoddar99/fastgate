@@ -252,6 +252,10 @@ impl Ignored {
         digest(&self.installed)
     }
 
+    pub(crate) fn counted(&self) -> &Digests {
+        &self.files
+    }
+
     /// The digest of the build output, the loose files and the folders that can be empty.
     pub fn files(&self) -> [u8; 32] {
         digest(&self.files)

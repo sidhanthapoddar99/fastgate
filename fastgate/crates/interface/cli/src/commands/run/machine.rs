@@ -557,7 +557,7 @@ pub(super) fn gate_launch(
         ObservedExit::Exited(None) => return Err(fault("the gate's test worker supplied no exit")),
         ObservedExit::Stopped => 130,
     };
-    let (outcome, timing) = match settled_run(ctx, report, exit, Vec::new(), None) {
+    let (outcome, timing) = match settled_run(ctx, report, exit, Default::default(), None) {
         Ok(settled) => (settled.outcome, settled.timings),
         Err(_) if exit == 130 => (interrupted_outcome(ctx, &[]), None),
         Err(fault) => return Err(fault),
@@ -691,7 +691,8 @@ pub(super) fn memory_ceiling(
 }
 
 enum Supervised {
-    Ended(Box<fastgate_queue::Finished>, bool),
+    /// The run's end, whether it was interrupted, and why its private servers could not retire.
+    Ended(Box<fastgate_queue::Finished>, bool, Vec<Diagnostic>),
     Interrupted(Box<Diagnostic>),
 }
 
@@ -737,8 +738,15 @@ fn supervised(
             |slice: &Path| sample_peaks(slice, work, peaks)
         },
     );
-    crate::commands::db::finish_workers(lease, &finished)?;
+    // The worker's end is read before its servers retire, so an interrupt during a slow cleanup
+    // cannot make its finished report read as interrupted.
     let interrupted = interrupt.requested();
+    let cleanup = match crate::commands::db::retire_workers(lease) {
+        Ok(()) => Vec::new(),
+        // A run that started keeps its report, and the failure is added beside its verdicts.
+        Err(failure) if started(&finished) => failure.0,
+        Err(failure) => return Err(crate::commands::db::with_launch_error(&finished, failure)),
+    };
     match finished {
         Ok(None)
         | Ok(Some(fastgate_queue::Finished {
@@ -764,11 +772,17 @@ fn supervised(
                 && finished.write_cap.is_none()
                 && matches!(finished.ended, Ended::Exited(_) | Ended::Retired(_))
             {
-                return Err(fault("the launcher did not acknowledge its write cap"));
+                let mut failure = fault("the launcher did not acknowledge its write cap");
+                failure.0.extend(cleanup);
+                return Err(failure);
             }
-            Ok(Supervised::Ended(Box::new(finished), interrupted))
+            Ok(Supervised::Ended(Box::new(finished), interrupted, cleanup))
         }
     }
+}
+
+fn started(finished: &fastgate_diag::Result<Option<fastgate_queue::Finished>>) -> bool {
+    matches!(finished, Ok(Some(f)) if !matches!(f.ended, Ended::Cancelled(None) | Ended::NotRun(_)))
 }
 
 fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
@@ -801,10 +815,27 @@ impl Settled {
     }
 }
 
+/// A run's outcome from its worker's report. A cleanup that failed after the worker stays in the
+/// outcome on every path, also when the report itself cannot be read.
 fn finish<'a>(
     ctx: &Ctx<'_>,
     file: File,
-    (finished, interrupted): (&fastgate_queue::Finished, bool),
+    ended: (&fastgate_queue::Finished, bool, Vec<Diagnostic>),
+    warnings: Vec<Diagnostic>,
+    peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
+    next_ask: Option<String>,
+) -> Result<Settled, Failure> {
+    let cleanup = ended.2.clone();
+    settle_report(ctx, file, ended, warnings, peaks, next_ask).map_err(|mut failure| {
+        failure.0.extend(cleanup);
+        failure
+    })
+}
+
+fn settle_report<'a>(
+    ctx: &Ctx<'_>,
+    file: File,
+    (finished, interrupted, cleanup): (&fastgate_queue::Finished, bool, Vec<Diagnostic>),
     mut warnings: Vec<Diagnostic>,
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
     next_ask: Option<String>,
@@ -828,7 +859,10 @@ fn finish<'a>(
             if let Some(mode) = finished.write_cap {
                 outcome = outcome.field("write_cap", mode);
             }
-            let outcome = outcome.diagnostics(warnings).diagnostic(d);
+            let outcome = outcome
+                .diagnostics(warnings)
+                .diagnostics(cleanup)
+                .diagnostic(d);
             return Ok(Settled::unproved(outcome));
         }
         Ended::NotRun(why) => return Err(fault(why.as_str())),
@@ -844,10 +878,12 @@ fn finish<'a>(
     };
     warnings.extend(finished.limit_warning(0));
     if exit != 130 && !interrupted {
-        return settled_run(ctx, file, exit, warnings, Some(finished));
+        return settled_run(ctx, file, exit, (warnings, cleanup), Some(finished));
     }
     // An interrupted run reports the interrupt even when its partial report is refused.
-    settled_run(ctx, file, 130, warnings.clone(), Some(finished)).or_else(|partial| {
+    let both = (warnings.clone(), cleanup.clone());
+    settled_run(ctx, file, 130, both, Some(finished)).or_else(|partial| {
+        warnings.extend(cleanup);
         warnings.extend(partial.0);
         Ok(Settled::unproved(interrupted_outcome(ctx, &warnings)))
     })
@@ -862,7 +898,7 @@ fn settled_run(
     ctx: &Ctx<'_>,
     file: File,
     exit: u8,
-    mut warnings: Vec<Diagnostic>,
+    (mut warnings, cleanup): (Vec<Diagnostic>, Vec<Diagnostic>),
     finished: Option<&fastgate_queue::Finished>,
 ) -> Result<Settled, Failure> {
     let _report = fastgate_base::trace::span("report");
@@ -874,6 +910,15 @@ fn settled_run(
     {
         return Err(fault("the runner's final report contradicts its exit"));
     }
+    // A cleanup that failed after the run keeps its verdicts, and a green run could not run in full.
+    let exit = if cleanup.is_empty() || exit != 0 {
+        exit
+    } else {
+        3
+    };
+    packet.document["exit_code"] = exit.into();
+    packet.document["ok"] = (exit == 0).into();
+    warnings.extend(cleanup);
     let judged = forecast::Judged::read(&packet.document, exit);
     let timings = match std::mem::take(&mut packet.timings) {
         emit::JobTimings::Pending(rows) if rows.matches_subset(&packet.document) => Some(*rows),

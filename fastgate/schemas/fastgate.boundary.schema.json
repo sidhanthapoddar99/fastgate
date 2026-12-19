@@ -256,6 +256,18 @@
       "type": "boolean",
       "description": "For pytest: split the test files into groups that run side by side. Defaults to true."
     },
+    "runtime": {
+      "description": "For Vitest, the runtime that starts its installed script. Defaults to Node.",
+      "$ref": "#/$defs/WebRuntime"
+    },
+    "test-files": {
+      "description": "For Bun, choose an exact set of files in place of `paths`.",
+      "$ref": "#/$defs/TestFiles"
+    },
+    "bunfig": {
+      "type": "string",
+      "description": "For Bun, a config file relative to the working directory."
+    },
     "isolate": {
       "type": "boolean",
       "description": "For Bun: give each test file its own globals. Defaults to true."
@@ -641,6 +653,18 @@
           "type": "boolean",
           "description": "For pytest: split the test files into groups that run side by side. Defaults to true."
         },
+        "runtime": {
+          "description": "For Vitest, the runtime that starts its installed script. Defaults to Node.",
+          "$ref": "#/$defs/WebRuntime"
+        },
+        "test-files": {
+          "description": "For Bun, choose an exact set of files in place of `paths`.",
+          "$ref": "#/$defs/TestFiles"
+        },
+        "bunfig": {
+          "type": "string",
+          "description": "For Bun, a config file relative to the working directory."
+        },
         "isolate": {
           "type": "boolean",
           "description": "For Bun: give each test file its own globals. Defaults to true."
@@ -844,6 +868,36 @@
         }
       ],
       "description": "Where a Unity project's tests run."
+    },
+    "TestFiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "Folder relative to the project root. Defaults to the test working folder.\nA prepared copy can run the same relative paths from a different working folder."
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs relative to this folder, in order. Include a match, or exclude it with a leading `!`.\nThe last match wins. At least one file must match.",
+          "minItems": 1
+        }
+      },
+      "required": [
+        "patterns"
+      ],
+      "description": "An exact Bun file selection, evaluated over Git-visible files."
+    },
+    "WebRuntime": {
+      "type": "string",
+      "enum": [
+        "node",
+        "bun"
+      ],
+      "description": "Runtime for a project's installed Vitest script."
     },
     "RunIgnored": {
       "oneOf": [

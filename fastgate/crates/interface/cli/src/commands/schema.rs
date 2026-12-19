@@ -110,6 +110,7 @@ fn bundle_for(path: &str, schema: &str) -> Result<Value, Failure> {
     let inside: &[_] = match path {
         RUN_EVENTS => &[("run", run)],
         "last" => &[("run", run), ("gate", gate)],
+        "merge" => &[("gate", gate)],
         _ => &[],
     };
     for (name, text) in inside {

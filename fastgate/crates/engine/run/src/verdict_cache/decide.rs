@@ -494,6 +494,18 @@ impl<'a> Run<'a> {
             Ok(before) => before,
             Err(why) => return Err((target, why.0)),
         };
+        for site in &before.computed {
+            let cause = format!(
+                "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
+            );
+            let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
+            if !self.wrong.iter().any(|d| d.cause == cause) {
+                self.wrong.push(fastgate_diag::Diagnostic::warning(
+                    &fastgate_diag::codes::select::COMPUTED_PROGRAM,
+                    cause,
+                ));
+            }
+        }
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
@@ -516,6 +528,7 @@ impl<'a> Run<'a> {
         }
         let diff = self.store.verdict_changes(&self.loaded.root, &target, &key);
         note.changed = diff.parts;
+        note.ignored_pass = diff.ignored_pass;
         let unwatched = before.inputs().whole().map_or(&[][..], Whole::unwatched);
         let unwatched = unwatched.iter().take(UNWATCHED);
         note.unwatched = unwatched.map(|path| path.display().to_string()).collect();
@@ -529,6 +542,7 @@ impl<'a> Run<'a> {
             target,
             pending: Pending {
                 watch: boundary::Watch::Idle,
+                missed: matches!(decision, Lookup::Miss(_)),
                 observed: Vec::new(),
                 learned: boundary::Recorded::default(),
                 attempt,
@@ -584,8 +598,9 @@ impl<'a> Run<'a> {
         let Looked {
             target,
             mut pending,
-            note,
+            mut note,
         } = looked;
+        note.why.push_str(&pending.before.data_note);
         pending.sampled = sampled;
         self.plan_watch(&target, &mut pending);
         // A read audit reports what a pass would count with no record: it reads none.
@@ -626,6 +641,13 @@ impl<'a> Run<'a> {
                 false => format!(" of {part} alone, not of the whole target"),
             });
         }
+        note.why.push_str(&pending.before.data_note);
+        self.store.bind_ignored(
+            &mut note,
+            &pending.key,
+            pending.before.inputs().whole(),
+            &pass.origin,
+        );
         self.decisions.insert(target, (Some(pending.key), note));
         let reused = ReusedPass {
             origin: pass.origin,

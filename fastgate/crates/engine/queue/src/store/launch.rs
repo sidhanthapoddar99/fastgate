@@ -133,6 +133,50 @@ impl LaunchRecord {
         launch
     }
 
+    /// Build a supplemental claim's record from its enclosing run's process-tree identity.
+    /// Per-registration accounting stays empty so a claim-only lease never inherits its parent's
+    /// live width, reservations or external service charges.
+    pub(crate) fn for_supplemental_claim(parent: Self, seq: u64) -> Self {
+        let Self {
+            format: _,
+            stage,
+            boot_id,
+            registered: _,
+            ack: _,
+            slice,
+            slice_dir,
+            scope,
+            slice_ownership,
+            supervisor,
+            group,
+            unit,
+            reservation: _,
+            expanded_threads: _,
+            remaining_threads: _,
+            external_memory: _,
+            external_services: _,
+        } = parent;
+        Self {
+            format: FORMAT,
+            stage,
+            boot_id,
+            registered: Some(seq),
+            ack: None,
+            slice,
+            slice_dir,
+            scope,
+            slice_ownership,
+            supervisor,
+            group,
+            unit,
+            reservation: None,
+            expanded_threads: None,
+            remaining_threads: None,
+            external_memory: None,
+            external_services: Default::default(),
+        }
+    }
+
     pub(crate) fn before_launch(&self) -> bool {
         matches!(LaunchPhase::read(self), LaunchPhase::Admitted { .. })
             && self.reservation.is_none_or(Reservation::is_initial)

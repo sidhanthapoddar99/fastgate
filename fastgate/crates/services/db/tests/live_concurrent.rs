@@ -70,6 +70,7 @@ fn concurrent_live() {
         isolation::sized_runs_reserve_capacity_until_cleanup(root);
         isolation::unsized_copies_reserve_capacity_before_opening_connections(root);
         isolation::createdb_is_exact_and_unmarked_extra_databases_are_kept(root);
+        isolation::a_database_the_template_role_owned_survives_a_privileged_copy(root);
         control::control_connection_owns_its_handouts(root);
         a_run_prepares_one_copy_for_each_worker_slot(root);
         control::parked_worker_copy_yields_its_active_slot(root);

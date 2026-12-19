@@ -41,6 +41,12 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
 
 3. Repeat the same run to check eligibility. Inspect `fastgate why <target>` if the second run still launches the target. A fresh run can be required.
 
+When ignored inputs differ from a verified pass, `fastgate why <target>` shows up to eight added or changed paths and the run that supplied the pass. Use `fastgate why <target> --run <id>` for the comparison saved at that lookup. In JSON, `cache.changed_ignored.origin` identifies the pass. The separate `changed` list compares with the previous decision, which could have failed. A change can be a file stamp. The comparison cannot say who wrote a file.
+
+Fastgate takes every displayed name from the checkout at lookup time. It counts removed paths without naming them. It also counts names hidden by the current redactor. In JSON these counts are `removed` and `protected` under `cache.changed_ignored`. A partial comparison gives lower bounds. A saved report keeps the names that were visible at that lookup.
+
+The evidence has a 1 MiB limit per checkout and target. Large maps keep both ends in path order. A partial result can omit paths because of that limit, the display limit, protected names or missing evidence. Older runs may have no path detail. On Linux, `fastgate cache status` counts this evidence as traces and `fastgate cache prune --apply` applies the trace budget. Removing evidence leaves the pass valid. A cache hit does not rebuild the evidence. A busy writer skips the trace and leaves the verdict intact.
+
 Never exclude a file that a test reads, because fastgate would then reuse a pass after that file changed.
 
 Look at the other targets too. A target that writes into a shared folder makes every target that reads the folder run again, so fix the writer.
@@ -73,6 +79,17 @@ Look at the other targets too. A target that writes into a shared folder makes e
 ### The project's promise
 
 For a test target, start with its boundary's paths and each boundary it uses, transitively. Apply each boundary's filters as described in `02_config.md` § Boundaries, filters and warnings. Add the target's explicit `reads`, the runner's build inputs, programs, settings and dependencies. An ordinary edit outside this set leaves the target's pass intact. A shared input can invalidate several targets.
+
+If a script only copies a file whose name also names a program, you can declare the exact filename under `[cache.data-names]` in `fastgate.toml`.
+
+```toml
+[cache.data-names]
+"scripts/copy.ts" = ["build"]
+```
+
+This is a promise about every occurrence of that bare name in that script. Check that the name never supplies a computed command. A mistaken promise can reuse a stale pass. The file remains an input, even when it is missing, binary or too large to parse. Fastgate counts the name in the starting working directory and beside the script. It also counts it under literal `cd` destinations and child `cwd` values it resolves. When a script changes directory, list the actual project-relative path in the target's `reads`, for example `reads = ["fixtures/schema.json"]`. A computed path can escape the directories fastgate resolves.
+
+A parsed launch still counts and another script gets no exemption. A parent can run a diagnostic that a child writes. A catch handler can execute the message of a thrown error. Verify the caller before declaring a name in either one. Use exact project-relative script paths and bare names. The scanner applies declarations to parsed shell and JavaScript or TypeScript scripts. After a run, `fastgate why TARGET` names the declaration it used. `fastgate check` warns with FG4025 when a file or word disappears.
 
 Review the paths against the code, test fixtures and build scripts. For reuse, Git must have the exact project file and relevant configuration fragments at `HEAD`. Git checkout conversions such as CRLF are accepted. This includes files that define boundaries, root filters, output exclusions, the target's assignment or its reads. An unstaged, staged-only or local change to these declarations can still drive selection and a fresh run. It cannot establish a new reusable pass. Commit the reviewed files through the project's usual workflow.
 

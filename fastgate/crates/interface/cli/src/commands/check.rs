@@ -156,6 +156,7 @@ pub(super) fn findings(
     if git_ok {
         diagnostics.extend(fastgate_lang_rust::cargo::readers::check(loaded, tracked));
     }
+    diagnostics.extend(fastgate_run::verdict_cache::check_data_names(loaded));
     reads_table(loaded, git_ok, tracked, &mut diagnostics);
     diagnostics.extend(same::warnings(loaded));
     let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);

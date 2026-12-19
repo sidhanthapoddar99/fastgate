@@ -16,6 +16,7 @@
         "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "checkout": { "$ref": "envelope.json#/$defs/checkout" },
         "lease": { "type": ["string", "null"], "description": "The gate's admitted machine lease, or null before admission." },
+        "exact": { "type": "string", "pattern": "^[0-9a-f]{40,64}$", "description": "The commit `--exact` named. Present only when the checkout was exactly that commit, with nothing changed, untracked or hidden, both before the first rung and after the last." },
         "run_id": { "type": "string", "description": "The gate's ID. Only in the report that `fastgate last` reads." },
         "text": { "type": "string", "description": "The result as text, with every failure. Only in the report that `fastgate last` reads." },
         "rungs_without_unit": {

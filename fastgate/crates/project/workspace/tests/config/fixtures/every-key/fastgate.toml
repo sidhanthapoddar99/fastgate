@@ -42,6 +42,11 @@ threads = 4
 [gate]
 without = ["lint"]
 
+[merge]
+into = "main"
+version = ["bash", "scripts/version.sh", "{base}"]
+after = ["bash", "scripts/tag.sh", "{commit}"]
+
 [rust]
 threads = 4
 all-targets = true

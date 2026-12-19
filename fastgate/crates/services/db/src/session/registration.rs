@@ -81,6 +81,10 @@ pub(super) fn unleased(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Vec<
     Ok(rows
         .into_iter()
         .filter_map(|r| r[0].clone())
+        // Only a name the broker makes is a copy that lost its lease. A database a case made
+        // with the run's prefix, such as `<copy>_gw0`, is no copy: its owner role keeps the copy's
+        // drop from passing on a shared server, and a dedicated one goes whole.
+        .filter(|n| ident::run_of_copy(n) == Some(rf.run.as_str()))
         .filter(|n| !crate::lifecycle::leased(rf, n))
         .collect())
 }

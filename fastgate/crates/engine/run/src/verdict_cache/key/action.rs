@@ -222,10 +222,20 @@ mod tests {
         };
         let word = || vec!["x".to_owned()];
         let suites = [
-            plain(SuiteTool::Vitest),
+            plain(SuiteTool::Vitest {
+                runtime: Default::default(),
+            }),
             plain(SuiteTool::Jest),
-            plain(SuiteTool::Bun { isolate: false }),
-            plain(SuiteTool::Bun { isolate: true }),
+            plain(SuiteTool::Bun {
+                isolate: false,
+                bunfig: None,
+                files: None,
+            }),
+            plain(SuiteTool::Bun {
+                isolate: true,
+                bunfig: None,
+                files: None,
+            }),
             Suite {
                 paths: word(),
                 ..plain(SuiteTool::Jest)

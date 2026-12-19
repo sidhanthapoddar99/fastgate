@@ -110,7 +110,7 @@ impl Files {
     /// asked again, so the list, HEAD and what Git staged are this look's.
     pub(crate) fn widen(
         &self,
-        scopes: Arc<Scopes>,
+        scopes: Option<Arc<Scopes>>,
         hints: Option<&Files>,
         until: Instant,
     ) -> Result<Files, Unkeyable> {
@@ -118,7 +118,7 @@ impl Files {
         let index = self.kept.as_ref().map(|kept| &kept.table);
         let was = hints.map(|hints| &hints.table).or(index).unwrap_or(&empty);
         let look = look(&self.root, &self.exclude, until);
-        let scan = scan::widen(look, &self.table, was, &scopes, self.untracked());
+        let scan = scan::widen(look, &self.table, was, scopes.as_deref(), self.untracked());
         let (read, mut unwritten) = (scan.read, self.unwritten + scan.stale);
         if unwritten > STALE {
             self.write(&scan);
@@ -127,7 +127,7 @@ impl Files {
         fastgate_base::trace::record_files_hashed(read as u64);
         Ok(Files {
             repo: self.repo.clone(),
-            scopes: Some(scopes),
+            scopes,
             root: self.root.clone(),
             folder: self.folder.clone(),
             exclude: self.exclude.clone(),
