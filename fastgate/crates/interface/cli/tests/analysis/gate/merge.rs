@@ -218,3 +218,33 @@ fn a_landing_whose_checkout_cannot_follow_says_it_landed() {
     let kept = std::fs::read_to_string(root.join("added.txt")).unwrap();
     assert_eq!(kept, "mine\n", "the ignored file is kept");
 }
+
+/// The branch's tracked project link selects an ignored local config: the commit does not hold
+/// what the gate would read, so nothing lands.
+#[cfg(unix)]
+#[test]
+fn a_tracked_link_to_an_ignored_config_lands_nothing() {
+    if guard_off() {
+        return;
+    }
+    let diverged = Diverged::new("pass\n");
+    let (root, slot) = (diverged.sample.dir.path(), &diverged.slot);
+    let green = std::fs::read_to_string(slot.join("fastgate.toml")).unwrap();
+    crate::common::write(root, ".git/info/exclude", "local.toml\n");
+    crate::common::write(slot, "local.toml", &green);
+    std::fs::remove_file(slot.join("fastgate.toml")).unwrap();
+    std::os::unix::fs::symlink("local.toml", slot.join("fastgate.toml")).unwrap();
+    commit(slot, "the project file links to an ignored local config");
+    let base = tip(root, "main");
+    let (doc, out) = diverged
+        .sample
+        .json_env(&["merge", "feature"], &[LIGHT_JOBS]);
+    assert_ne!(code(&out), 0, "the commit lacks its config: {doc:#}");
+    assert_eq!(doc["stopped_at"], "gate", "{doc:#}");
+    let said = doc.to_string();
+    assert!(
+        said.contains("local.toml") && said.contains("does not track"),
+        "{doc:#}"
+    );
+    assert_eq!(tip(root, "main"), base, "main did not move");
+}

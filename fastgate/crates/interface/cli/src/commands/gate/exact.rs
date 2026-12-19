@@ -11,7 +11,10 @@
 use super::supervisor::fault;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
-use fastgate_workspace::git::Repo;
+use fastgate_workspace::config::load::{LayerKind, Loaded};
+use fastgate_workspace::git::{Repo, run_git};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 /// The flag's name.
 pub(super) const ARG: &str = "exact";
@@ -19,15 +22,20 @@ pub(super) const ARG: &str = "exact";
 /// How many changed paths a refusal names.
 const SHOWN: usize = 6;
 
-/// Refuses unless the checkout is exactly the commit `--exact` names. Without the flag it allows
-/// any checkout.
-pub(super) fn check(args: &ArgMatches, repo: &Repo) -> Result<(), Failure> {
+/// How many links a config path may pass through, as the system allows.
+const HOPS: usize = 40;
+
+/// Refuses unless the checkout is exactly the commit `--exact` names, and the commit holds the
+/// config that defines its gate. Without the flag it allows any checkout.
+pub(super) fn check(args: &ArgMatches, repo: &Repo, loaded: &Loaded) -> Result<(), Failure> {
     match args.get_one::<String>(ARG) {
-        Some(commit) => holds(repo, commit).map_err(|why| {
-            fault(format!(
-                "`--exact {commit}`: {why}, so the gate would not check that commit alone"
-            ))
-        }),
+        Some(commit) => holds(repo, commit)
+            .and_then(|()| defined_by(repo, commit, loaded))
+            .map_err(|why| {
+                fault(format!(
+                    "`--exact {commit}`: {why}, so the gate would not check that commit alone"
+                ))
+            }),
         None => Ok(()),
     }
 }
@@ -81,4 +89,90 @@ fn holds(repo: &Repo, commit: &str) -> Result<(), String> {
         "the checkout has uncommitted or untracked files: {}{more}",
         paths.join(", ")
     ))
+}
+
+/// Refuses a gate whose definition the commit does not hold: the project file, each link it
+/// passes through and the file it reaches, and every included or extra file that set something.
+/// A clean checkout still holds ignored files, and a fresh checkout of the commit would not. The
+/// machine's own settings, the global and local files, are the machine's, not the commit's.
+fn defined_by(repo: &Repo, commit: &str, loaded: &Loaded) -> Result<(), String> {
+    let top = real_folder(&repo.top)?;
+    let mut files = vec![loaded.file.clone()];
+    let defines = |kind: &LayerKind| {
+        matches!(
+            kind,
+            LayerKind::Project | LayerKind::Include | LayerKind::Extra
+        )
+    };
+    files.extend(
+        loaded
+            .layers
+            .iter()
+            .filter(|layer| defines(&layer.kind))
+            .filter_map(|layer| layer.file.clone()),
+    );
+    let mut wanted = BTreeSet::new();
+    for file in files {
+        chain(&top, &file, &mut wanted)?;
+    }
+    let mut args = vec!["ls-tree", "-z", "--full-tree", "--name-only", commit, "--"];
+    args.extend(wanted.iter().map(String::as_str));
+    let listed = run_git(&repo.top, &args, &[])
+        .map_err(|why| why.to_string())?
+        .stdout;
+    let held: BTreeSet<&[u8]> = listed.split(|byte| *byte == 0).collect();
+    let missing: Vec<&str> = wanted
+        .iter()
+        .map(String::as_str)
+        .filter(|path| !held.contains(path.as_bytes()))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the gate reads {} from the checkout, which the commit does not track",
+        missing.join(", ")
+    ))
+}
+
+/// Adds `file`, and each link it passes through to the file it reaches, as paths from `top`.
+fn chain(top: &Path, file: &Path, wanted: &mut BTreeSet<String>) -> Result<(), String> {
+    let mut at = file.to_owned();
+    for _ in 0..HOPS {
+        let named = match (at.parent(), at.file_name()) {
+            (Some(folder), Some(name)) => real_folder(folder)?.join(name),
+            _ => return Err(format!("{} is not a file", at.display())),
+        };
+        let from_top = named
+            .strip_prefix(top)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(|| {
+                format!(
+                    "the config file {} is outside the checkout {}",
+                    named.display(),
+                    top.display()
+                )
+            })?;
+        wanted.insert(from_top.replace(std::path::MAIN_SEPARATOR, "/"));
+        let meta = std::fs::symlink_metadata(&named)
+            .map_err(|why| format!("{} could not be read ({why})", named.display()))?;
+        if !meta.file_type().is_symlink() {
+            return Ok(());
+        }
+        let target = std::fs::read_link(&named)
+            .map_err(|why| format!("{} could not be read ({why})", named.display()))?;
+        at = named
+            .parent()
+            .map_or(target.clone(), |folder| folder.join(&target));
+    }
+    Err(format!(
+        "{} passes through more than {HOPS} links",
+        file.display()
+    ))
+}
+
+fn real_folder(folder: &Path) -> Result<PathBuf, String> {
+    std::fs::canonicalize(folder)
+        .map_err(|why| format!("{} could not be read ({why})", folder.display()))
 }
