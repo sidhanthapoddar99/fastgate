@@ -7,8 +7,9 @@ use fastgate_base::{env::lookup, executable::which, sync::lock};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::{Config, JobId, Run, RunKind, Step};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -44,14 +45,7 @@ impl<'a> Command<'a> {
     /// A direct invocation can name a Go installation outside PATH.
     fn go(self, env: &Env) -> Option<std::path::PathBuf> {
         let path = Path::new(self.program);
-        let direct = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| {
-                name == "go"
-                    || (fastgate_base::env::NAMES_FOLD_CASE
-                        && (name.eq_ignore_ascii_case("go") || name.eq_ignore_ascii_case("go.exe")))
-            });
+        let direct = is_go(self.program);
         if direct && path.is_absolute() {
             return Some(path.to_owned());
         }
@@ -60,14 +54,41 @@ impl<'a> Command<'a> {
     }
 }
 
+pub(crate) fn is_go(program: &str) -> bool {
+    Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name == "go"
+                || (fastgate_base::env::NAMES_FOLD_CASE
+                    && (name.eq_ignore_ascii_case("go") || name.eq_ignore_ascii_case("go.exe")))
+        })
+}
+
 /// The defaults for one invocation. Each worker takes the same answers over
 /// the private report handle, since flags must never appear in worker arguments.
 #[derive(Clone, Default)]
-pub struct GoFlags(Arc<Mutex<Answers>>);
+pub struct GoFlags {
+    answers: Arc<Mutex<Answers>>,
+    required: Arc<Mutex<BTreeSet<String>>>,
+    skipped: Arc<AtomicBool>,
+}
 
 impl GoFlags {
+    /// A script seen starting Go must keep its tags even when the launcher is a shell.
+    pub(crate) fn require(&self, id: String) {
+        lock(&self.required).insert(id);
+    }
+
+    pub fn take_warning(&self) -> Option<Diagnostic> {
+        self.skipped.swap(false, Ordering::Relaxed).then(|| Diagnostic::warning(
+            &code::CANNOT_START,
+            "Could not read `go env GOFLAGS`. A command ran without changing GOFLAGS. If it starts Go, configure a working Go toolchain.",
+        ))
+    }
+
     pub fn answers(&self) -> Vec<u8> {
-        let answers = lock(&self.0);
+        let answers = lock(&self.answers);
         if answers.is_empty() {
             return Vec::new();
         }
@@ -76,7 +97,7 @@ impl GoFlags {
 
     pub fn receive(&self, bytes: &[u8]) {
         if let Ok(answers) = serde_json::from_slice::<Answers>(bytes) {
-            lock(&self.0).extend(answers);
+            lock(&self.answers).extend(answers);
         }
     }
 
@@ -93,7 +114,7 @@ impl GoFlags {
         };
         let go = go.to_str().ok_or("Go's path is not valid UTF-8")?;
         let key = context(command.cwd, go, env);
-        let mut answers = lock(&self.0);
+        let mut answers = lock(&self.answers);
         answers
             .entry(key)
             .or_insert_with(|| {
@@ -111,21 +132,31 @@ impl GoFlags {
     /// Prefix the count so a requested repetition count still wins.
     pub(super) fn guard(
         &self,
+        id: &str,
         command: Command<'_>,
         env: &mut Env,
         isolated: bool,
     ) -> fastgate_diag::Result<()> {
-        let resolve = || {
-            if isolated || lookup(env, "GOFLAGS").is_some_and(|flags| !flags.is_empty()) {
-                return self.effective(command, env);
-            }
-            let inherited = super::environment::kept(command.cwd, env.clone(), env, &[])?;
-            self.effective(command, &inherited)
+        let failed = |why: String| Diagnostic::error(&code::CANNOT_START, why).boxed();
+        let inherited;
+        let original = if isolated || lookup(env, "GOFLAGS").is_some_and(|flags| !flags.is_empty())
+        {
+            &*env
+        } else {
+            inherited =
+                super::environment::kept(command.cwd, env.clone(), env, &[]).map_err(failed)?;
+            &inherited
         };
-        let Some(mut flags) =
-            resolve().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?
-        else {
-            return Ok(());
+        let mut flags = match self.effective(command, original) {
+            Ok(Some(flags)) => flags,
+            Ok(None) => return Ok(()),
+            Err(why) if is_go(command.program) || lock(&self.required).contains(id) => {
+                return Err(failed(why));
+            }
+            Err(_) => {
+                self.skipped.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
         };
         if fastgate_base::env::NAMES_FOLD_CASE {
             env.retain(|name, _| !name.eq_ignore_ascii_case("GOFLAGS"));

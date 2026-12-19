@@ -238,8 +238,10 @@ fn one(
     if !crate::process::metered_tmpdir() {
         env.insert("TMPDIR".into(), req.staging.to_string_lossy().into_owned());
     }
+    let id = format!("step.{name}");
     if req.fresh
         && let Err(d) = req.languages.go_flags.guard(
+            &id,
             super::go_flags::Command::step(req.root, step),
             &mut env,
             req.config.strict_env,
@@ -264,7 +266,6 @@ fn one(
     );
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
-    let id = format!("step.{name}");
     let (mut evidence, wall) = match &ended {
         Ok(e) => (whole(&id, e), e.wall),
         Err(d) => (Evidence::stopped(&id, (**d).clone()), Duration::ZERO),

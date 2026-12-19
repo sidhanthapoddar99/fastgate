@@ -88,7 +88,7 @@ impl In<'_> {
         {
             req.languages
                 .go_flags
-                .guard(command, &mut env, req.config.strict_env)?;
+                .guard(self.name, command, &mut env, req.config.strict_env)?;
         }
         Ok(env)
     }

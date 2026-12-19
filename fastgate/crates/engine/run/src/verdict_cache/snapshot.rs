@@ -277,7 +277,13 @@ impl Reader<'_> {
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
         let inspect = !compiles || !beside_it.is_empty() || !run.wrap.is_empty();
         let reach = if inspect && check.is_none() {
-            self.commands(run, (beside_it, !images.is_empty()), launched, listing)?
+            self.commands(
+                target,
+                &steps,
+                (beside_it, !images.is_empty()),
+                launched,
+                listing,
+            )?
         } else {
             Reach::default()
         };
@@ -416,11 +422,13 @@ impl Reader<'_> {
     /// Find computed launches before deciding how much of the checkout to count.
     fn commands(
         &self,
-        run: &fastgate_workspace::config::Run,
+        target: &str,
+        steps: &[(&str, &Step)],
         (beside_it, images): (Vec<Vec<String>>, bool),
         env: &BTreeMap<String, String>,
         listing: &Listing<'_>,
     ) -> Result<Reach, Unkeyable> {
+        let run = &self.loaded.config.runs[target];
         let mut own = run.wrap.clone();
         // A Rust target's own words are a filter, which names tests and no program.
         if !matches!(run.kind, RunKind::Rust(_)) {
@@ -439,13 +447,28 @@ impl Reader<'_> {
         let cwd = run.cwd.as_deref().unwrap_or(listing.root());
         let cwd = fastgate_base::path::canonical(cwd).unwrap_or_else(|_| cwd.into());
         let root = listing.root();
+        let own_index = beside_it.len();
+        let uses_go = |index: usize| {
+            if let Some((name, _)) = steps.get(index) {
+                self.languages.go_flags.require(format!("step.{name}"));
+            } else if index == own_index {
+                self.languages.go_flags.require(target.into());
+            }
+        };
         let beside_it = beside_it.into_iter().map(|words| (root.to_owned(), words));
         let commands = beside_it.chain([(cwd, own)]);
-        let found = reach(self.sources, listing.files(), env, images, commands.clone())?;
+        let found = reach(
+            self.sources,
+            listing.files(),
+            env,
+            images,
+            commands.clone(),
+            uses_go,
+        )?;
         if found.needs_checkout
             && let Some(all) = listing.checkout(until())?
         {
-            let mut complete = reach(self.sources, all.files(), env, images, commands)?;
+            let mut complete = reach(self.sources, all.files(), env, images, commands, uses_go)?;
             // The full scan revisits every command. Only it can tell an
             // omitted row from an unresolved launch. Use this same listing
             // for the key so the resolved sources keep their revisions.

@@ -271,3 +271,5 @@ env = {{ PATH = "{}:/bin", CGO_ENABLED = "0" }}
     assert_eq!(code, 1, "{second}");
     assert_eq!(guard.probes(), 2);
 }
+
+mod shims;

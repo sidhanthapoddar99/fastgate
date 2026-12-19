@@ -405,6 +405,7 @@ pub fn run(
     if owned::launches_blocked() {
         req.scratch.retain_for_recovery();
     }
+    diagnostics.extend(req.languages.go_flags.take_warning());
     let width = share.width();
     drop(share);
     Ok(Report {

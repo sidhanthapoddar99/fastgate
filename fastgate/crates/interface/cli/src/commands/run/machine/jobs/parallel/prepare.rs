@@ -33,7 +33,7 @@ impl Driver<'_, '_> {
         let _adopt = owned::adopt_orphans().map_err(fault)?;
         let project = (self.work.loaded, self.home, self.work.project);
         let (prepared, reports) = crate::languages::of_project(project, None, |languages| {
-            Preparation {
+            let result = Preparation {
                 root: &self.work.loaded.root,
                 config,
                 languages,
@@ -47,7 +47,9 @@ impl Driver<'_, '_> {
                 ),
                 filter: self.work.filter,
             }
-            .run(recipe, &share)
+            .run(recipe, &share);
+            batch.warnings.extend(languages.go_flags.take_warning());
+            result
         });
         if owned::launches_blocked() {
             return Err(fault("the preparation process tree did not retire"));
