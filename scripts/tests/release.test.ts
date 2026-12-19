@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "n
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 
-const root = resolve(import.meta.dir, "../../..");
+const root = resolve(import.meta.dir, "../..");
 let fixture = "";
 
 // The archive install.sh picks on this machine, and the group the release notes name it by.
@@ -260,7 +260,7 @@ test("a file the six systems do not name stops the sorting", async () => {
   expect(done.err).toContain("is not a file of the six systems");
 });
 
-// The release workflow's gate: every rung on every tag, in jobs that hold no write token, before publish.
+// The release workflow's checks: every one on every tag, in jobs that hold no write token, before publish.
 type Shard = { shard: string; tests: string };
 const workflow = Bun.YAML.parse(await Bun.file(join(root, ".github/workflows/release-fastgate.yml")).text()) as {
   jobs: Record<string, { needs?: string | string[]; if?: string; permissions?: Record<string, string>; steps: { "working-directory"?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }[]; strategy?: { matrix: { include: Shard[] } } }>;
@@ -283,8 +283,7 @@ test("publish needs every gate job, and a gate that did not pass ships nothing",
   expect(needs("publish")).toContain("gate");
   expect(workflow.jobs.publish.if).toContain("needs.gate.result == 'success'");
   const text = JSON.stringify(workflow.jobs.publish);
-  expect(text).not.toContain("ctl gate");
-  expect(text).not.toContain("gate-part.sh");
+  expect(text).not.toContain("checks.sh");
 });
 
 test("the gate jobs can only read, and no token or secret reaches them", () => {
@@ -295,13 +294,13 @@ test("the gate jobs can only read, and no token or secret reaches them", () => {
   }
 });
 
-test("the gate jobs cover every rung the ladder lists", async () => {
-  const all = await readFile(join(root, "scripts/gate/all.sh"), "utf8");
-  const rungs = all.match(/^RUNGS=\(([^)]*)\)/m)![1].trim().split(/\s+/);
+// The release judges itself with the tools, never with fastgate, so a fastgate bug cannot pass it.
+test("the gate jobs run every check through the tools, and never fastgate", () => {
   const runs = GATE_JOBS.flatMap((job) => workflow.jobs[job].steps.map((s) => s.run ?? "")).join("\n");
-  const statics = runs.match(/gate-part\.sh ((?:lint|typecheck|check| )+)/)![1].trim().split(/\s+/);
-  const covered = new Set([...statics, ...(runs.includes("gate-part.sh test ") ? ["test"] : [])]);
-  expect([...covered].sort()).toEqual([...rungs].sort());
+  const statics = runs.match(/checks\.sh ((?:fmt|clippy|typecheck|check| )+)/)![1].trim().split(/\s+/);
+  expect(statics).toEqual(["fmt", "clippy", "typecheck", "check"]);
+  expect(runs).toContain("checks.sh test ");
+  expect(runs).not.toMatch(/\bfastgate (run|gate)\b|\.\/ctl gate/);
 });
 
 // A named shard runs the tests whose names hold one of its --only filters; rest skips every such
@@ -348,19 +347,41 @@ test("the test shards install the pinned toolchain, and tee keeps a failing gate
   }
 });
 
-// ctl gate test --only and --skip against a stand-in for cargo, which prints the arguments it got and
-// one libtest result line with $FAKE_PASSED passing tests. GATE_LID stands for the inner half of a
-// lidded run, so no systemd scope or ladder lock is taken here.
-const FAKE_CARGO = `#!/usr/bin/env bash
+// checks.sh test --only and --skip against a stand-in for cargo, which prints the arguments it got and
+// one libtest result line with `passed` passing tests. checks.sh runs only on a clean checkout of the
+// commit it is given, so it runs in a small repository of its own: the scripts it needs, committed.
+const fake_cargo = (passed: number) => `#!/usr/bin/env bash
 printf 'cargo-args:'; printf ' [%s]' "$@"; printf '\\n'
-printf 'test result: ok. %s passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\\n' "$FAKE_PASSED"
+printf 'test result: ok. ${passed} passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\\n'
 `;
 
+let checkout: { dir: string; head: string } | undefined;
+async function checks_repo() {
+  if (checkout) return checkout;
+  const dir = await mkdtemp(join(fixture, "checks-"));
+  for (const part of ["scripts/common", "scripts/config", "scripts/worktree", "scripts/release/checks.sh"]) {
+    await cp(join(root, part), join(dir, part), { recursive: true });
+  }
+  await mkdir(join(dir, "fastgate"));
+  await writeFile(join(dir, "fastgate", ".keep"), "");
+  const git = (...args: string[]) => {
+    const done = run(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], dir);
+    expect(done.code).toBe(0);
+    return done.out.trim();
+  };
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "checks");
+  checkout = { dir, head: git("rev-parse", "HEAD") };
+  return checkout;
+}
+
 async function fake_test(args: string[], passed = 1) {
+  const repo = await checks_repo();
   const bin = await mkdtemp(join(fixture, "cargo-"));
-  await writeFile(join(bin, "cargo"), FAKE_CARGO, { mode: 0o755 });
-  const done = Bun.spawnSync(["bash", "scripts/test/test.sh", ...args], { cwd: root,
-    env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME!, GATE_LID: "4096", FAKE_PASSED: String(passed) } });
+  await writeFile(join(bin, "cargo"), fake_cargo(passed), { mode: 0o755 });
+  const done = Bun.spawnSync(["bash", "scripts/release/checks.sh", "test", ...args], { cwd: repo.dir,
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME!, RELEASE_SHA: repo.head } });
   return { code: done.exitCode, out: done.stdout.toString() + done.stderr.toString() };
 }
 
@@ -375,7 +396,7 @@ test("a shard's filters reach libtest as filters and skips after cargo's own fla
   }
 });
 
-test("a filtered run with no passing test fails, and so do a filter that looks like a flag and one beside --changed", async () => {
+test("a filtered run with no passing test fails, and so do a filter that looks like a flag and a word that is not a filter", async () => {
   const empty = await fake_test(["--skip", "a::"], 0);
   expect(empty.out).toContain("matched no passing test");
   expect(empty.code).toBe(1);
@@ -383,7 +404,7 @@ test("a filtered run with no passing test fails, and so do a filter that looks l
   expect(flag.out).toContain("--only needs a test name filter that does not start with -");
   expect(flag.code).not.toBe(0);
   const changed = await fake_test(["--only", "a::", "--changed"]);
-  expect(changed.out).toContain("--only and --skip narrow every suite");
+  expect(changed.out).toContain("--changed is not --only or --skip");
   expect(changed.code).not.toBe(0);
 });
 

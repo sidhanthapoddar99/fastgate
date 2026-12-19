@@ -102,7 +102,7 @@ pub(crate) fn tool_replay(
     }
 }
 
-/// A step runs once. It must satisfy every consumer, including parent steps
+/// Each shared attempt must satisfy every consumer, including parent steps
 /// and a later consumer whose commands have not been inspected yet.
 pub fn fresh_steps(
     config: &Config,

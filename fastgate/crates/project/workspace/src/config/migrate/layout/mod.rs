@@ -2,7 +2,7 @@
 //! ignore list in `fastgate.toml` or its includes, boundary lists in
 //! `.fastgate/boundaries/<name>/settings`, and more targets in `.fastgate/targets/`. Each boundary
 //! gets a file of its own with the targets that test it, and the ignore list becomes
-//! `.fastgate/.fastignore`.
+//! `.fastignore`.
 //!
 //! The converter works on texts and writes nothing. It proves that the new files set what the old
 //! ones did and hold every comment, and refuses the project otherwise.
@@ -14,7 +14,8 @@ mod settings;
 mod text;
 mod verify;
 
-pub(super) use paths::OnDisk;
+pub(super) use general::raise_min_version;
+pub(super) use paths::{OnDisk, lines};
 
 use crate::config::load::{FASTIGNORE, boundary_file};
 use moving::Moving;

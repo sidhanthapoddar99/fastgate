@@ -156,6 +156,7 @@ pub fn resolve(
     let default_tier = resolver.tier();
     let log = log_of(&file.log, root, home, &mut faults);
     let mut model = Model {
+        fastignore: file.fastignore.clone(),
         ignore_untracked: patterns(&file.selection.ignore_untracked, &mut faults),
         rules: file
             .rule

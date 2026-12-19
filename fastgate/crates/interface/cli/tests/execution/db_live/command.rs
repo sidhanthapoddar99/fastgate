@@ -297,8 +297,8 @@ fn a_strict_hook_sees_only_what_its_launch_and_its_key_see() {
     let target = "[target.whole]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
         command = [\"sh\", \"variant.sh\", \"case\"]\n\n[cache]";
     project.configure("[cache]", target);
-    let strict = "[cache]\nenv-mode = 'strict'\npass-env = ['SEEN']\nexclude";
-    project.configure("[cache]\nexclude", strict);
+    let strict = "[cache]\nenv-mode = 'strict'\npass-env = ['SEEN']";
+    project.configure("[cache]", strict);
     commit(
         dir_of(&project),
         "a strict command whose hook reads a variable",

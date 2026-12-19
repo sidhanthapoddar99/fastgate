@@ -30,7 +30,7 @@ Owns fastgate's home folder (`$FASTGATE_HOME`, else `$HOME/.fastgate`): where it
 
 ## Tests
 
-Unit tests sit beside the code in each module. Run them with `./ctl test fastgate` from the repo root, or from `fastgate`:
+Unit tests sit beside the code in each module. Run them with `fastgate run data` from the repo root, or from `fastgate`:
 
 ```sh
 ../scripts/common/memory-scope.sh -- cargo test -p fastgate-store

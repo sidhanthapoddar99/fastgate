@@ -1,0 +1,4 @@
+# One Jest test builds every packages/*/types/**.d.ts again from the Flow sources on each run and reads
+# only what it has just built. Git ignores those folders and tracks no path named `types`, so they are
+# the run's output and never its input.
+types

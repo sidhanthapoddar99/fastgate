@@ -5,6 +5,7 @@ mod launch;
 mod order;
 mod prepare;
 mod report;
+mod retry;
 mod reused;
 
 use super::super::builds;
@@ -133,10 +134,12 @@ struct Batch {
     sampled: BTreeSet<String>,
     /// Pre-run `cargo metadata` answers captured by the coordinator for ready targets that run in
     /// workers.
-    shared_metadata: Option<crate::frame::worker::SharedMetadataRef>,
+    shared_metadata: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Pre-run `before`-snapshots and checkout look captured by the coordinator for wave-0 workers.
-    before_handoff: Option<crate::frame::worker::SharedMetadataRef>,
+    before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Starting snapshot digest of each target the coordinator snapshotted before any worker ran.
+    provisional: BTreeSet<String>,
+    baseline: fastgate_run::verdict_cache::preparation::Revisions,
     snapshots: BTreeMap<String, String>,
     /// Where every worker's Cargo builds go.
     builds: BuildFolder,
@@ -160,7 +163,7 @@ enum WorkerEvent {
     /// A leaf's result, and why its processes could not be shown retired when they could not.
     Finished(JobId, RunId, Settled, Option<String>),
     /// The shared steps ended.
-    Prepared(Box<prepare::Done>),
+    Prepared(Box<retry::Done>),
 }
 
 impl Driver<'_, '_> {
@@ -197,6 +200,8 @@ impl Driver<'_, '_> {
             sampled: BTreeSet::new(),
             shared_metadata: None,
             before_handoff: None,
+            provisional: Default::default(),
+            baseline: Default::default(),
             snapshots: BTreeMap::new(),
             builds: BuildFolder::Disk("no workload started".into()),
             warnings: Vec::new(),
@@ -277,6 +282,7 @@ impl Driver<'_, '_> {
         steps: Option<prepare::Steps<'_>>,
     ) -> Result<(), Failure> {
         let logs = LogDirectory::Invocation(dir.identity());
+        let mut evidence = fastgate_run::verdict_cache::preparation::Evidence::new(dir);
         let mut saved = None;
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
@@ -287,6 +293,7 @@ impl Driver<'_, '_> {
                 if let Some(steps) = steps {
                     let width = self.steps_width(batch);
                     let job = self.steps_job(&steps, width, (logs, &batch.builds))?;
+                    let check = self.check_steps(batch);
                     let (send, abort) = (send.clone(), &abort);
                     thread::Builder::new()
                         .spawn_scoped(scope, move || {
@@ -300,7 +307,7 @@ impl Driver<'_, '_> {
                             // workers: whether the steps' processes retired is not known.
                             let done =
                                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    self.run_steps(&job, &watch)
+                                    self.checked_steps(job, &watch, dir, check)
                                 }))
                                 .unwrap_or_else(|_| {
                                     Err(fault("the shared steps' supervisor panicked"))
@@ -332,7 +339,7 @@ impl Driver<'_, '_> {
                     {
                         charge.update(self, batch)?;
                         self.recall_spare(batch);
-                        self.start_ready(batch, logs, |id, job| {
+                        self.start_ready(batch, logs, &mut evidence, |id, job| {
                             let send = send.clone();
                             let abort = &abort;
                             thread::Builder::new()
@@ -413,6 +420,7 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         logs: LogDirectory,
+        evidence: &mut fastgate_run::verdict_cache::preparation::Evidence<'_>,
         mut launch: impl FnMut(JobId, TargetJob) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let ready = self.widths(batch);
@@ -471,7 +479,13 @@ impl Driver<'_, '_> {
                         .prepared
                         .as_ref()
                         .filter(|_| prepare::needs_steps(&self.work.loaded.config, id))
-                        .cloned(),
+                        .cloned()
+                        .map(|mut prepared| {
+                            if let Some(Some(row)) = batch.baseline.get(id.run_name()) {
+                                evidence.attach(&mut prepared.seal, &row.paths);
+                            }
+                            prepared
+                        }),
                     selection: self.work.selection.to_vec(),
                     databases: self
                         .ctx
@@ -642,7 +656,13 @@ impl Driver<'_, '_> {
             WorkerEvent::Capacity => batch.capacity_changed = true,
             WorkerEvent::Prepared(done) => {
                 batch.preparing = None;
-                let (prepared, reports, said) = (*done)?;
+                let ((prepared, reports, said), revisions) = (*done)?;
+                for (name, row) in &revisions {
+                    if let Some(row) = row {
+                        batch.snapshots.insert(name.clone(), row.snapshot.clone());
+                    }
+                }
+                batch.baseline = revisions;
                 batch.steps.extend(reports);
                 batch.steps_said = said;
                 batch.prepared = Some(prepared);

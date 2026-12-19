@@ -7,6 +7,9 @@
 //! taken earlier than the worker's start, any edit between coordinator snapshot and worker end
 //! is caught by `Listing::after` against the handed-off `Files` look and stores no pass.
 
+mod sealed;
+pub use sealed::SealedFile;
+
 use super::decide::{Decided, Looked};
 use super::key::{Built, action, effective_environment, settings};
 use super::snapshot::{Snapshot, until};
@@ -54,7 +57,7 @@ struct TargetBundle {
     prefix: String,
     common_git_dir: PathBuf,
     checkout_id: CheckoutIdentityDto,
-    exclude: BTreeSet<String>,
+    exclude: fastgate_workspace::config::FastIgnore,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     manager_checks: Vec<ManagerCheck>,
     entries: Vec<TargetHandoff>,

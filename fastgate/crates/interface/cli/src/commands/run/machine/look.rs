@@ -57,7 +57,7 @@ impl Work<'_> {
             if asked.is_empty() {
                 return Answered::default();
             }
-            let mut answered = verdicts.answer(&asked, inspected);
+            let mut answered = verdicts.answer(&self.picked.targets, &asked, inspected);
             if !answered.left(&self.picked.targets).is_empty() {
                 answered.keep_within(CARRIED);
             }

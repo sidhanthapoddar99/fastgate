@@ -137,7 +137,7 @@ fn from_root(loaded: &Loaded, program: &str) -> String {
     loaded.root.join(program).to_string_lossy().into_owned()
 }
 
-fn placed(path: &StepPath) -> Pattern {
+pub(super) fn placed(path: &StepPath) -> Pattern {
     Pattern {
         glob: path.glob.clone(),
         source: path.source.clone(),

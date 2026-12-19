@@ -1,4 +1,4 @@
-//! A shared recipe runs once, after reuse, beside the leaves that need no step: only the leaves
+//! A shared attempt runs after reuse, beside the leaves that need no step: only the leaves
 //! that need it wait for it. One worker runs it, started and stopped the way a leaf's worker is,
 //! so its time limit, its stop and the proof that its tree ended reach only its own processes. Its
 //! private staging folder lives as long as the coordinator's capture session.
@@ -30,7 +30,8 @@ pub(super) struct Steps<'a> {
 
 /// What the shared steps left: the result the leaves that need them read, each step's report, and
 /// what their worker said.
-pub(super) type Done = Result<(Prepared, Vec<Value>, reports::Said), Failure>;
+pub(super) type Completed = (Prepared, Vec<Value>, reports::Said);
+pub(super) type Done = Result<Completed, Failure>;
 
 /// Whether the leaf `id` may not start while the shared steps of `batch` run: it needs one of them.
 pub(super) fn waits_for_steps(config: &Config, batch: &Batch, id: &JobId) -> bool {
@@ -60,6 +61,16 @@ impl Driver<'_, '_> {
             || recipe
                 .iter()
                 .any(|name| fastgate_run::session::shared_paths(&config.steps[name]))
+        {
+            return Ok(None);
+        }
+        // A part is finally judged by its worker. Avoid running the recipe
+        // merely because those workers have not yet reported their hits.
+        if batch
+            .graph
+            .nodes()
+            .filter(|id| batch.graph.state(id) == Some(State::Ready) && needs_steps(config, id))
+            .all(|id| batch.provisional.contains(id.run_name()))
         {
             return Ok(None);
         }
@@ -213,11 +224,20 @@ fn judged(packet: JobPacket, (run, staging): (&str, Option<&Path>), exit: i32) -
         )));
     }
     let steps = doc["steps"].as_array().cloned().unwrap_or_default();
-    let said = reports::Said {
-        rows: doc["diagnostics"].as_array().cloned().unwrap_or_default(),
-        text: packet.diagnostics,
-    };
-    Ok((prepared, steps, said))
+    let rows = doc["diagnostics"].as_array().cloned().unwrap_or_default();
+    Ok((prepared, steps, unblocked(rows, packet.diagnostics)))
+}
+
+/// What the steps' worker said, without the error of a step that failed: each target that step
+/// blocks says it already, with the same reason and log.
+fn unblocked(rows: Vec<Value>, mut text: String) -> reports::Said {
+    let failed = fastgate_diag::codes::run::STEP_FAILED.id;
+    let (blocked, rows): (Vec<Value>, Vec<Value>) =
+        rows.into_iter().partition(|row| row["code"] == failed);
+    for rendered in blocked.iter().filter_map(|row| row["rendered"].as_str()) {
+        text = text.replacen(rendered, "", 1);
+    }
+    reports::Said { rows, text }
 }
 
 /// Panics once the steps ran, in a test build's run that asks for it, so a test can prove that a

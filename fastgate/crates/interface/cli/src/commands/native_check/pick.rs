@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+mod inventory;
 mod selection;
 use selection::{Selected, selected};
 
@@ -135,13 +136,15 @@ fn picks<const N: usize>(
         outside: changed.outside.clone(),
         untracked: changed.untracked.clone(),
     };
+    let candidates = crate::selection::unseen::Candidates::new(repo);
     let unverified = crate::selection::inputs::unverified_with_tracked(
         loaded,
         Some(&inventory.tracked),
         &changes,
+        &candidates,
     );
     let unseen = if target.is_none() {
-        crate::selection::unseen::unseen(loaded, repo, &changes)
+        crate::selection::unseen::unseen(loaded, &candidates, &changes)
     } else {
         Vec::new()
     };
@@ -223,6 +226,7 @@ fn picks<const N: usize>(
             warnings: changed.hidden.iter().map(Hidden::warning).collect(),
             checkers: Default::default(),
         }
+        .project_inventory(loaded)
     }))
 }
 
@@ -267,7 +271,8 @@ pub(in crate::commands) fn full(
         gate_sources: Vec::new(),
         warnings: Vec::new(),
         checkers: Default::default(),
-    })
+    }
+    .project_inventory(loaded))
 }
 
 /// Refuses a config with no unit of `kind`, native or command, that a change or a full run can
@@ -380,14 +385,20 @@ impl Pick {
         baseline: &fastgate_lint::run::CommandBaseline,
         reference: &str,
     ) -> Result<String, Failure> {
-        let content =
-            serde_json::to_vec(&(&loaded.root, &loaded.project, reference, self, baseline))
-                .map_err(|error| {
-                    failure(format!(
-                        "could not bind the {} selection: {error}",
-                        self.kind.name()
-                    ))
-                })?;
+        let content = serde_json::to_vec(&(
+            &loaded.root,
+            &loaded.project,
+            loaded.project.fastignore.digest(),
+            reference,
+            self,
+            baseline,
+        ))
+        .map_err(|error| {
+            failure(format!(
+                "could not bind the {} selection: {error}",
+                self.kind.name()
+            ))
+        })?;
         Ok(fastgate_base::hex::encode(Sha256::digest(content)))
     }
 }
@@ -491,7 +502,11 @@ fn changed_configs<const N: usize>(
     let mut watched = watched_configs(loaded);
     let mut global: BTreeSet<_> = watched.intersection(&paths).cloned().collect();
     for path in &paths {
-        if loaded.declares_include(Path::new(path))? {
+        let file = Path::new(path);
+        let rule = file.is_relative()
+            && file.ends_with(".fastignore")
+            && !changed.untracked.contains(path);
+        if rule || loaded.declares_include(file)? {
             global.insert(path.clone());
             watched.insert(path.clone());
         }
@@ -583,6 +598,7 @@ fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
         .into_iter()
         .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
         .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
+        .chain(loaded.project.fastignore.files().map(str::to_owned))
         .collect()
 }
 

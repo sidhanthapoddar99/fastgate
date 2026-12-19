@@ -129,6 +129,23 @@ impl Scopes {
             || fastgate_base::path::slashes(own).is_none_or(|name| reached(&name))
     }
 
+    /// A folder may acquire a matching child even if none is present now.
+    pub(crate) fn candidate_parent(&self, path: &Path) -> bool {
+        let Ok(own) = path.strip_prefix(&self.prefix) else {
+            return self.prefix.starts_with(path);
+        };
+        self.reads.includes(own)
+            || self.reads.can_contain(own)
+            || fastgate_base::path::slashes(own)
+                .is_none_or(|name| self.targets.values().any(|scope| scope.may_contain(&name)))
+    }
+
+    /// Explicit reads override output exclusions even for a file Git would add.
+    pub(crate) fn reads(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.prefix)
+            .is_ok_and(|own| self.reads.includes(own))
+    }
+
     /// Whether a target's key counts the listed file at `path`, which Git treats as `tracking`.
     pub(crate) fn needs(&self, path: &Path, tracking: Tracking) -> bool {
         // A lock or toolchain file above the project may configure every target.

@@ -376,12 +376,6 @@ exit: Some(0)
           "overrides": 0
         },
         {
-          "key": "boundary.fixture.include-ignored",
-          "value": "[]",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
           "key": "boundary.fixture.launcher",
           "value": "[]",
           "source": "built-in default",
@@ -466,20 +460,8 @@ exit: Some(0)
           "overrides": 0
         },
         {
-          "key": "cache.exclude",
-          "value": "[]",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
           "key": "cache.git-ignore",
           "value": "true",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
-          "key": "cache.include-ignored",
-          "value": "[]",
           "source": "built-in default",
           "overrides": 0
         },
@@ -724,12 +706,6 @@ exit: Some(0)
           "overrides": 0
         },
         {
-          "key": "target.fail.include-ignored",
-          "value": "[]",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
           "key": "target.fail.launcher",
           "value": "[]",
           "source": "built-in default",
@@ -851,12 +827,6 @@ exit: Some(0)
         },
         {
           "key": "target.pass.follows",
-          "value": "[]",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
-          "key": "target.pass.include-ignored",
           "value": "[]",
           "source": "built-in default",
           "overrides": 0

@@ -45,4 +45,4 @@ Outside the workspace: `clap` parses the command line; `serde` and `serde_json` 
 
 Unit tests sit beside the code in `src/`. The integration tests are one linked harness, `tests/main.rs`, with groups in `tests/analysis/`, `tests/commands/`, `tests/execution/`, `tests/queue/` and `tests/runners/`, and shared fixtures in `tests/common/`. They run the built binary in a sample Git project with its own `HOME`, `FASTGATE_HOME`, queue runtime and scratch. They run on Linux only; other systems run one test that checks the database broker refuses there. The Go runner tests need Go from `.mise.toml`.
 
-Run them with `./ctl test fastgate` from the repo root, or `./ctl test fastgate -- <filter>` for one test. By hand, from `fastgate`: `../scripts/common/memory-scope.sh -- mise exec -- cargo test -p fastgate`.
+Run them with `fastgate run cli` from the repo root, or `fastgate run cli --filter <part of a name>` for some. By hand, from `fastgate`: `../scripts/common/memory-scope.sh -- mise exec -- cargo test -p fastgate`.

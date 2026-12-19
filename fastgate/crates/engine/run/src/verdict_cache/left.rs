@@ -4,19 +4,19 @@
 
 use crate::process::redact::Redactor;
 use fastgate_cache::declared::FoundFiles;
-use std::path::Path;
+use fastgate_workspace::config::FastIgnore;
 
 /// How many files the text names before it counts the rest.
 const NAMED: usize = 5;
 
 /// The warning for the counted ignored files that appeared while `target` ran: `appeared`, which
-/// no config says it writes and which `exclude` leaves out, and `written`, which its config says it
+/// no config says it writes and whose first entry may have a hint, and `written`, which its config says it
 /// writes. None when none appeared. Only when every file is one it writes does the text promise
 /// that the run after the next reuses the pass, because a file no line declares may differ again.
 pub(super) fn left_behind(
     target: &str,
     appeared: &FoundFiles,
-    exclude: Option<&str>,
+    rules: &FastIgnore,
     written: &FoundFiles,
     redactor: &Redactor,
 ) -> Option<String> {
@@ -48,11 +48,10 @@ pub(super) fn left_behind(
     }
     if let Some(first) = appeared.files.first()
         && redactor.visible_ignored(first).is_some()
-        && let Some(name) = exclude.and_then(|name| redactor.visible_ignored(Path::new(name)))
+        && let Some(hint) = rules.hint(first)
     {
-        text.push_str(&format!(
-            ". If no test reads what a run leaves there, add `{name}` to `[cache] exclude`"
-        ));
+        text.push_str(". ");
+        text.push_str(&hint);
     }
     Some(text)
 }

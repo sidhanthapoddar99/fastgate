@@ -1,7 +1,7 @@
-//! Which ignored files changed, and the name that leaves them out of the key.
+//! Which ignored files changed.
 
 use super::output::named;
-use super::{Digests, Ignored, name};
+use super::{Digests, Ignored};
 use crate::files::stamp::Stamp;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -18,18 +18,6 @@ impl Ignored {
             stamp.is_some_and(|(_, stamp)| stamp.newest() >= since)
         };
         paths.find(changed).map(PathBuf::from)
-    }
-
-    /// The ignored folder that `path` lies in, or else `path`.
-    pub fn place(&self, path: &Path) -> PathBuf {
-        let mut folders = self.folders.iter();
-        let folder = folders.find(|folder| path.starts_with(folder));
-        folder.map_or_else(|| path.to_owned(), PathBuf::from)
-    }
-
-    /// The name that `[cache] exclude` takes to leave `path` out: that of its ignored folder.
-    pub fn line(&self, path: &Path) -> String {
-        name(&self.place(path).to_string_lossy()).to_owned()
     }
 
     /// New ignored files and empty folders are outputs of this invocation.

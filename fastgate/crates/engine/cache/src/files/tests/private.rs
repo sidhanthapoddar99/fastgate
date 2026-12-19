@@ -99,7 +99,8 @@ fn an_excluded_name_lifts_those_git_does_not_vouch_for() {
     let edited = fixture.look();
     assert_eq!(edited.file(Path::new(".env.production")), None);
     assert_eq!(edited.unopened(), names(&[]));
-    assert_eq!(edited.file(Path::new("new/local")), None);
+    // An ordinary addable file remains available for a target with explicit reads.
+    assert!(edited.file(Path::new("new/local")).is_some());
     assert!(lifted.file(Path::new("tracked/local")).is_some());
 }
 

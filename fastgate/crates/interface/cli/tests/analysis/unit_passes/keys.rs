@@ -220,3 +220,21 @@ fn an_ignore_file_that_appears_while_ty_checks_a_linked_worktree_leaves_no_pass(
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(ran(), before + 1, "the tool runs again: {doc}");
 }
+
+#[test]
+fn a_native_pass_requires_the_same_committed_fastignore_rules() {
+    let project = Project::new();
+    let rules = "app/.fastignore";
+    let commit_rules = || {
+        git(project.root(), &["add", rules]);
+        git(project.root(), &["commit", "-qm", "change project rules"]);
+    };
+    project.write(rules, "/first\n");
+    commit_rules();
+    project.settled("py", "the initial committed rules");
+    project.write(rules, "/second\n");
+    project.fresh("py", "the rules changed");
+    project.fresh("py", "the rules are still uncommitted");
+    commit_rules();
+    project.settled("py", "only the committed rules changed");
+}

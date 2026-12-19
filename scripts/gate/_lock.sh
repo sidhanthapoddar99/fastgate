@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# scripts/gate/_lock.sh — ONE gate run per user at a time, under ONE memory lid. SOURCE this after
-# _lib.sh and scripts/common/_test-settings.sh, which sizes the lid.
+# scripts/gate/_lock.sh — ONE heavy raw run per user at a time, under ONE memory lid. SOURCE this after
+# _lib.sh and scripts/common/_test-settings.sh, which sizes the lid. scripts/common/memory-scope.sh is
+# its one caller; fastgate shares the machine through its own queue.
 #
 # WHY. Two heavy runs at once on one box (a test worker can hold several GB) can run the kernel out
 # of memory and end the login session. The danger is per machine, so the lock is per user: every

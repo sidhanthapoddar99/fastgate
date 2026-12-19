@@ -1,0 +1,234 @@
+//! Per-directory Git ignore files. Match each parent before consulting its children.
+//! In particular a negation in a pruned folder cannot make that folder visible.
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct FastIgnore {
+    prefix: PathBuf,
+    #[serde(with = "source")]
+    rules: Arc<Rules>,
+}
+
+#[derive(Debug, Default)]
+struct Rules {
+    files: BTreeMap<String, String>,
+    folders: BTreeMap<PathBuf, Gitignore>,
+    exceptions: Vec<PathBuf>,
+    digest: [u8; 32],
+}
+
+// The execution recipe uses Debug across processes. A compiled matcher contains
+// process-local state. Only its source digest and base are part of the recipe.
+impl std::fmt::Debug for FastIgnore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FastIgnore")
+            .field("prefix", &self.prefix)
+            .field("digest", self.digest())
+            .finish()
+    }
+}
+
+impl PartialEq for FastIgnore {
+    fn eq(&self, other: &Self) -> bool {
+        self.prefix == other.prefix && self.rules.files == other.rules.files
+    }
+}
+impl Eq for FastIgnore {}
+
+mod source {
+    use super::*;
+    pub(super) fn serialize<S: serde::Serializer>(rules: &Rules, s: S) -> Result<S::Ok, S::Error> {
+        rules.files.serialize(s)
+    }
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Arc<Rules>, D::Error> {
+        FastIgnore::parse(BTreeMap::deserialize(d)?)
+            .map(|f| f.rules)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl FastIgnore {
+    pub fn parse(files: BTreeMap<String, String>) -> Result<Self, String> {
+        Self::checked(files)
+            .map_err(|(at, why)| format!("{}:{}: {why}", at.file.display(), at.line.unwrap_or(1)))
+    }
+
+    pub(super) fn checked(
+        files: BTreeMap<String, String>,
+    ) -> Result<Self, (fastgate_diag::Location, String)> {
+        if files.is_empty() {
+            return Ok(Self::default());
+        }
+        let mut folders = BTreeMap::new();
+        let mut exceptions = Vec::new();
+        let mut hash = Sha256::new();
+        for (file, text) in &files {
+            let base = Path::new(file).parent().unwrap_or(Path::new(""));
+            for part in [file, text] {
+                hash.update((part.len() as u64).to_le_bytes());
+                hash.update(part.as_bytes());
+            }
+            let matcher = compile(file, text, base, &mut exceptions)?;
+            folders.insert(base.to_owned(), matcher);
+        }
+        Ok(Self {
+            prefix: PathBuf::new(),
+            rules: Arc::new(Rules {
+                files,
+                folders,
+                exceptions,
+                digest: hash.finalize().into(),
+            }),
+        })
+    }
+
+    pub fn prefixed(&self, prefix: &Path) -> Self {
+        Self {
+            prefix: prefix.to_owned(),
+            rules: self.rules.clone(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rules.files.is_empty()
+    }
+    pub fn digest(&self) -> &[u8; 32] {
+        &self.rules.digest
+    }
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.rules.files.keys().map(String::as_str)
+    }
+
+    pub fn skips(&self, path: &Path, dir: bool) -> bool {
+        self.decision(path, dir) == Some(false)
+    }
+    pub fn keeps(&self, path: &Path, dir: bool) -> bool {
+        self.has_exceptions() && self.decision(path, dir) == Some(true)
+    }
+
+    /// Enter a built-in skip only along routes where an exception could apply.
+    pub fn may_keep_below(&self, path: &Path) -> bool {
+        if self.rules.exceptions.is_empty() {
+            return false;
+        }
+        let Ok(local) = path.strip_prefix(&self.prefix) else {
+            return self.prefix.starts_with(path);
+        };
+        self.rules
+            .exceptions
+            .iter()
+            .any(|p| p.starts_with(local) || local.starts_with(p))
+            && !self.skips(path, true)
+    }
+
+    fn decision(&self, path: &Path, dir: bool) -> Option<bool> {
+        if self.is_empty() {
+            return None;
+        }
+        let local = path.strip_prefix(&self.prefix).ok()?;
+        if !self.has_exceptions()
+            && !local.has_root()
+            && self.rules.folders.len() == 1
+            && let Some(root) = self.rules.folders.get(Path::new(""))
+        {
+            return root
+                .matched_path_or_any_parents(local, dir)
+                .is_ignore()
+                .then_some(false);
+        }
+        let mut keep = None;
+        for part in local.ancestors().take_while(|p| !p.as_os_str().is_empty()) {
+            match self.direct(part, dir || part != local) {
+                Some(false) => return Some(false),
+                Some(true) => keep = Some(true),
+                None => {}
+            }
+        }
+        keep
+    }
+
+    fn direct(&self, path: &Path, dir: bool) -> Option<bool> {
+        for parent in path.ancestors().skip(1) {
+            if let Some(set) = self.rules.folders.get(parent) {
+                let found = set.matched(path.strip_prefix(parent).ok()?, dir);
+                if !found.is_none() {
+                    return Some(found.is_whitelist());
+                }
+            }
+        }
+        None
+    }
+}
+
+fn compile(
+    file: &str,
+    text: &str,
+    base: &Path,
+    exceptions: &mut Vec<PathBuf>,
+) -> Result<Gitignore, (fastgate_diag::Location, String)> {
+    let error = |i: usize, e: String| (fastgate_diag::Location::file(file).at(i as u32 + 1, 1), e);
+    let mut builder = GitignoreBuilder::new("");
+    builder
+        .case_insensitive(cfg!(windows))
+        .map_err(|e| error(0, e.to_string()))?;
+    for (i, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        if let Some(pattern) = line
+            .strip_prefix('!')
+            .filter(|p| !p.trim_end().trim_matches('/').is_empty())
+        {
+            let mut fixed = base.to_owned();
+            if pattern.trim_end_matches('/').contains('/') {
+                for p in pattern.trim_matches('/').split('/') {
+                    if p.contains(['*', '?', '[', '\\']) || p.ends_with(' ') {
+                        break;
+                    }
+                    fixed.push(p);
+                }
+            }
+            exceptions.push(fixed);
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        // Git treats braces literally, even where globset would expand alternatives.
+        let mut escaped = false;
+        let mut pattern = String::new();
+        for c in line.chars() {
+            if !escaped && matches!(c, '{' | '}') {
+                pattern.push('\\')
+            }
+            pattern.push(c);
+            escaped = !escaped && c == '\\';
+        }
+        if escaped {
+            return Err(error(
+                i,
+                "a trailing backslash has nothing to escape".into(),
+            ));
+        }
+        builder
+            .add_line(None, &pattern)
+            .map_err(|e| error(i, e.to_string()))?;
+    }
+    builder.build().map_err(|e| error(0, e.to_string()))
+}
+
+#[cfg(any(test, feature = "test-project"))]
+impl<const N: usize> From<[String; N]> for FastIgnore {
+    fn from(lines: [String; N]) -> Self {
+        Self::parse([(".fastignore".into(), lines.join("\n"))].into()).unwrap()
+    }
+}
+
+mod hints;
+#[cfg(test)]
+mod tests;

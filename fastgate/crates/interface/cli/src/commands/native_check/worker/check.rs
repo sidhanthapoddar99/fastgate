@@ -126,8 +126,8 @@ pub(in crate::commands::native_check) fn check(
                 cargo_test_scratch(&loaded.root, repo, pick, &jobs)
             })
     };
-    let started = left_out(loaded, pick).and_then(start);
-    started.map_err(|why| super::super::scan_failed(&why, loaded, pick))?;
+    let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone()).and_then(start);
+    started.map_err(|why| super::super::scan_failed(&why, loaded))?;
     let scheduled = schedule::run(&jobs, (home, project), |job| {
         let capped = loaded
             .config
@@ -166,9 +166,9 @@ pub(in crate::commands::native_check) fn check(
     }
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
-    let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded, pick);
+    let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);
     let held = observed.receipts.check(verify);
-    held.map_err(|why| super::super::scan_failed(&why, loaded, pick))??;
+    held.map_err(|why| super::super::scan_failed(&why, loaded))??;
     let settled = settle(answers, &fresh);
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);
@@ -196,14 +196,6 @@ fn twins<'a>(jobs: &[Job<'a>]) -> BTreeMap<&'a str, &'a str> {
     (0..jobs.len())
         .filter_map(|at| Some((jobs[at].unit.name.as_str(), first(at)?.unit.name.as_str())))
         .collect()
-}
-
-/// What the scan leaves out: each name `[cache] exclude` lists, unless Git tracks that path or
-/// something below it.
-fn left_out(loaded: &Loaded, pick: &Pick) -> std::io::Result<LeftOut> {
-    let names = loaded.project.cache.exclude.iter();
-    let names = names.map(|name| name.value.clone()).collect();
-    LeftOut::new(&loaded.root, names, &pick.tracked)
 }
 
 fn cargo_test_scratch(

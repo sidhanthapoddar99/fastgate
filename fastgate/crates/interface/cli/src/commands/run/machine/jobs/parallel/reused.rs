@@ -1,10 +1,6 @@
-//! Settling, before any worker starts, each ready target that reuses a verified pass.
-//!
-//! The coordinator decides reuse once for the whole run, so a target that reuses its pass starts
-//! no worker and no unit. It settles with the report its worker would have written: the same
-//! rendering makes it, and the same checks read it back. A target that does not reuse its pass
-//! goes to a worker, which decides it again and keeps its own note. One the decision drew for a
-//! verification sample tells its worker so, and that worker runs it fresh to compare.
+//! A ready hit settles without a worker unless a peer needs the same recipe.
+//! Those consumers wait for their steps, then check their passes in their
+//! workers. A target drawn for a verification sample always runs fresh.
 
 use super::super::super::again;
 use super::super::{Failure, Home, Work, fault, reports};
@@ -19,7 +15,7 @@ use fastgate_run::session::graph::State;
 use fastgate_run::session::{self, TargetReport};
 use fastgate_run::verdict_cache::{self, Notes};
 use fastgate_workspace::config::{Config, JobId, RunKind};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Asked = Vec<(String, BTreeMap<String, String>)>;
 
@@ -51,20 +47,37 @@ impl Driver<'_, '_> {
         }
         let (home, looks_only) = (self.home, reuse::looks_only(args));
         type Verdicts<'a> = verdict_cache::Run<'a>;
-        let decide =
-            |verdicts: Option<Verdicts<'_>>, planned: &_, languages: &Languages<'_>| match verdicts
-            {
+        let decide = |verdicts: Option<Verdicts<'_>>,
+                      planned: &Config,
+                      languages: &Languages<'_>| {
+            // Seed one missing row per cacheable consumer before any Git
+            // query can fail. A successful snapshot replaces this row.
+            for id in batch.graph.nodes() {
+                if batch.graph.state(id) == Some(State::Ready)
+                    && super::prepare::needs_steps(planned, id)
+                    && verdicts
+                        .as_ref()
+                        .is_none_or(|v| v.requires_preparation(id.run_name()))
+                {
+                    batch.baseline.insert(id.run_name().to_owned(), None);
+                }
+            }
+            match verdicts {
                 Some(mut verdicts) if looks_only => {
-                    self.snapshot_parts(batch, planned, languages, &mut verdicts);
+                    verdicts.capture_preparation();
+                    self.snapshot_parts(batch, planned, languages, &mut verdicts, false);
+                    batch.baseline.extend(verdicts.take_preparation());
                     let asked = self.asked(batch, planned, languages, &verdicts);
                     if !asked.is_empty() {
                         batch.snapshots.extend(verdicts.snapshots(&asked));
+                        batch.baseline.extend(verdicts.take_preparation());
                     }
                     Ok(())
                 }
                 Some(verdicts) => self.settle_decided(batch, dir, (planned, languages, verdicts)),
                 None => Ok(()),
-            };
+            }
+        };
         self.work.deciding(home, dir, args, decide)
     }
 }
@@ -111,7 +124,9 @@ impl Driver<'_, '_> {
         // Before any tool is asked, because an answer cached before this is never recorded, and
         // then every worker asks Cargo again.
         verdicts.record_shared_metadata();
-        self.snapshot_parts(batch, planned, languages, &mut verdicts);
+        verdicts.capture_preparation();
+        self.snapshot_parts(batch, planned, languages, &mut verdicts, true);
+        batch.baseline.extend(verdicts.take_preparation());
         let asked = self.asked(batch, planned, languages, &verdicts);
         if asked.is_empty() {
             return Ok(());
@@ -124,14 +139,9 @@ impl Driver<'_, '_> {
         let shared = verdicts.shared_metadata();
         batch.sampled = decided.sampled;
         batch.snapshots.extend(decided.snapshots);
-        let mut reports = Vec::new();
-        for (name, (pass, skipped)) in decided.reused {
-            match session::reused_report(dir, &name, pass, skipped) {
-                Some(report) => reports.push(report),
-                // Without the log that names its origin, the target runs in its worker instead.
-                None => verdicts.forget(&name),
-            }
-        }
+        batch.baseline.extend(verdicts.take_preparation());
+        batch.provisional.extend(decided.reused.keys().cloned());
+        let reports = self.ready_reports(planned, dir, &mut verdicts, decided.reused);
         if !shared.is_empty() && reports.len() < asked.len() {
             batch.shared_metadata = write_shared_metadata(dir, &shared);
         }
@@ -147,6 +157,72 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
+    /// An earlier hit waits if a miss or a part still needs its shared recipe.
+    /// Its worker will recheck it before any report or note can claim a pass.
+    fn ready_reports(
+        &self,
+        config: &Config,
+        dir: &Folder,
+        verdicts: &mut verdict_cache::Run<'_>,
+        hits: BTreeMap<String, verdict_cache::Reused>,
+    ) -> Vec<TargetReport> {
+        if hits.is_empty() {
+            return Vec::new();
+        }
+        let mut pending = self.pending_recipes(config, &hits);
+        let initial = pending.len();
+        let recipe = |name: &str| {
+            config
+                .graph
+                .leaves(name)
+                .and_then(|leaves| leaves.first())
+                .map(|leaf| leaf.prepares.as_slice())
+                .unwrap_or_default()
+        };
+        let mut reports = Vec::new();
+        for (name, (pass, skipped)) in hits {
+            let steps = recipe(&name);
+            if pending.contains(steps) {
+                verdicts.forget(&name);
+            } else if let Some(report) = session::reused_report(dir, &name, pass, skipped) {
+                reports.push(report);
+            } else {
+                // A missing log also sends its target back to a worker.
+                verdicts.forget(&name);
+                if !steps.is_empty() {
+                    pending.insert(steps);
+                }
+            }
+        }
+        if pending.len() == initial {
+            return reports;
+        }
+        reports.retain(|report| {
+            if pending.contains(recipe(&report.name)) {
+                verdicts.forget(&report.name);
+                return false;
+            }
+            true
+        });
+        reports
+    }
+
+    fn pending_recipes<'a>(
+        &self,
+        config: &'a Config,
+        hits: &BTreeMap<String, verdict_cache::Reused>,
+    ) -> BTreeSet<&'a [String]> {
+        self.work
+            .picked
+            .targets
+            .iter()
+            .filter(|target| !hits.contains_key(*target))
+            .flat_map(|target| config.graph.leaves(target).unwrap_or_default())
+            .map(|leaf| leaf.prepares.as_slice())
+            .filter(|recipe| !recipe.is_empty())
+            .collect()
+    }
+
     // Parts decide reuse in the worker. Capture their input state before a common
     // step or a shared Cargo build can run, including the parent steps the worker keys.
     fn snapshot_parts(
@@ -155,6 +231,7 @@ impl Driver<'_, '_> {
         config: &Config,
         languages: &Languages<'_>,
         verdicts: &mut verdict_cache::Run<'_>,
+        probe: bool,
     ) {
         let mut parents = BTreeMap::new();
         for id in batch.graph.nodes() {
@@ -184,7 +261,18 @@ impl Driver<'_, '_> {
                     (name, env, above)
                 })
                 .collect();
-            batch.snapshots.extend(verdicts.part_snapshots(parts));
+            if probe
+                && batch
+                    .graph
+                    .common_recipe(&config.graph, &self.work.picked.targets, self.work.filter)
+                    .is_some()
+            {
+                let decided = verdicts.probe_parts(parts);
+                batch.provisional.extend(decided.reused.into_keys());
+                batch.snapshots.extend(decided.snapshots);
+            } else {
+                batch.snapshots.extend(verdicts.part_snapshots(parts));
+            }
         }
     }
 
@@ -348,33 +436,19 @@ fn only(notes: &Notes, name: &str) -> Notes {
 fn write_shared_metadata(
     dir: &Folder,
     shared: &verdict_cache::SharedMetadata,
-) -> Option<crate::frame::worker::SharedMetadataRef> {
+) -> Option<verdict_cache::SealedFile> {
     const FILE: &str = ".shared-metadata.json";
     let mut writer =
         fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::SharedMetadata::MAX_BYTES, 0);
     serde_json::to_writer(&mut writer, shared).ok()?;
-    write_sealed(dir, FILE, &writer.buf)
+    verdict_cache::SealedFile::write(dir, FILE, &writer.buf)
 }
 
 fn write_before_handoff(
     dir: &Folder,
     handoff: &verdict_cache::BeforeHandoff,
-) -> Option<crate::frame::worker::SharedMetadataRef> {
+) -> Option<verdict_cache::SealedFile> {
     const FILE: &str = ".before-handoff.bin";
     let bytes = handoff.to_bytes()?;
-    write_sealed(dir, FILE, &bytes)
-}
-
-fn write_sealed(
-    dir: &Folder,
-    file: &str,
-    bytes: &[u8],
-) -> Option<crate::frame::worker::SharedMetadataRef> {
-    use sha2::{Digest, Sha256};
-    fastgate_base::fs::atomic::write_unflushed(&dir.path().join(file), bytes).ok()?;
-    let sha256 = fastgate_base::hex::encode(Sha256::digest(bytes));
-    Some(crate::frame::worker::SharedMetadataRef {
-        file: file.to_owned(),
-        sha256,
-    })
+    verdict_cache::SealedFile::write(dir, FILE, &bytes)
 }

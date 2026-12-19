@@ -23,7 +23,7 @@ fn a_file_that_is_new_is_read_on_every_look() {
     let fixture = Fixture::new(&["a"]);
     assert_eq!(fixture.look().hashed(), 1);
     assert_eq!(fixture.look().hashed(), 1, "its stamp cannot vouch yet");
-    let look = scan::look(&fixture.root, &BTreeSet::new(), until());
+    let look = scan::look(&fixture.root, &Default::default(), until());
     let found = look.at("a", None).expect("a file");
     assert!(!found.quiet);
     let wrong = [42; 32];
@@ -43,7 +43,7 @@ fn a_file_that_changes_while_it_is_read_is_read_again() {
     let file = fixture.root.join("a");
     let edit = move || fs::write(file, "other").expect("written");
     AFTER_READ.set(Some(Box::new(edit)));
-    let look = scan::look(&fixture.root, &BTreeSet::new(), until());
+    let look = scan::look(&fixture.root, &Default::default(), until());
     let found = look.at("a", None).expect("a file");
     assert_eq!(found.digest[..], Sha256::digest("other")[..]);
 }
@@ -200,7 +200,7 @@ fn a_row_a_look_left_out_is_kept_and_vouches_only_for_its_own_bytes() {
     assert_eq!(carried.at("docs/x"), kept.at("docs/x"));
     assert_eq!(carried.at("a"), kept.at("a"));
     fixture.swap("docs/x", "docs/y");
-    let look = scan::look(&fixture.root, &BTreeSet::new(), until());
+    let look = scan::look(&fixture.root, &Default::default(), until());
     let found = look
         .at("docs/x", carried.at("docs/x").as_ref())
         .expect("a file");

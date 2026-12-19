@@ -26,11 +26,11 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
    | The `cache:` line says | Do this |
    |---|---|
    | the boundary or reads must be committed | Review the file named in the message. Its bytes must match the committed version at `HEAD` or the result of Git’s checkout conversion |
-   | the ignored `x` was read and changed during the command (FG6038) | If this target alone writes `x` during its run, commit the `rewrites` line the warning prints. If `x` is a cache, add the name it gives to `[cache] exclude`. See § What counts as a change |
+   | the ignored `x` was read and changed during the command (FG6038) | If this target alone writes `x` during its run, commit the `rewrites` line the warning prints. If `x` is a cache, add the suggested path to `.fastignore`. See § What counts as a change |
    | the ignored `x` that a test opened changed while fastgate recorded it | Keep other programs away from `x` while the tests run |
-   | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `[cache] exclude` |
-   | the ignored `x` changed during the command | Add the name the message gives to `[cache] exclude`, if no test reads it |
-   | the `ignored files` changed, right after a run that warned FG6042 | That run left files that no line says it writes, and it names the visible ones. Add a name it gives to `[cache] exclude` if no test reads them, or declare them in `rewrites` if the target writes them; otherwise the run after this one reuses |
+   | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `.fastignore` |
+   | the ignored `x` changed during the command | Add the suggested path to `.fastignore`, if no test reads it |
+   | the `ignored files` changed, right after a run that warned FG6042 | That run left files that no line says it writes, and it names the visible ones. Add the suggested path to `.fastignore` if no test reads them, or declare them in `rewrites` if the target writes them. Otherwise the run after this one reuses |
    | `x` (and N more files) were written during the command and hold what they held before | If this target alone writes them during its run, commit the `rewrites` line the message prints in its table: it names every such file of the run, each by its path while there are at most 8, and past that a folder by `<folder>/*` only where Git lists no other file in it (§ Files a run writes). Otherwise keep other programs away from them while the tests run |
    | the target always runs, because `docker` has a state that no file shows | Name the images in `container-images`, if § Containers allows it |
    | the images in `container-images` are not all known | The message ends with the command that failed. Start Docker, or pull the image. A first run that pulls it stores no pass, the next one does |
@@ -97,8 +97,8 @@ Review the paths against the code, test fixtures and build scripts. For reuse, G
 
 A pass rests on two looks at the files the target counts, one before its run and one after. On Linux, while a boundary's test runs fresh, fastgate also watches the files that nobody named: files that Git ignores, that were there when the target started, that its key leaves out, and that no role claims. An input of the key, an `include`, a `rewrites` file, a file a build tool named, a tool's cache, a build's output folder and fastgate's own state are not watched. The kernel names no reader, so what the watch sees does only this:
 
-- A file opened and unchanged since before the target started gets a content stamp in the pass, so a later edit starts the target again. FG2048 names the first such file if visible and counts the others, with the two lines to choose from: `include` if tests read it, `[cache] exclude` if it is a cache. A file fastgate never reads, such as a `.env`, gets no stamp. The warning counts these files. Up to 5,000 files and 256 MiB count; the warning names how many more were left out.
-- A file a test read that changed, vanished or was replaced during the run keeps this run's pass from being stored, even when its bytes end as they started, because another program can write it and put it back while a test reads it. FG6038 names the file with a `rewrites` line, for a file the target alone writes, and the `[cache] exclude` name, for a cache. The run's own result stands, earlier passes stay, and nothing waits or retries.
+- A file opened and unchanged since before the target started gets a content stamp in the pass, so a later edit starts the target again. FG2048 names the first such file if visible and counts the others. Use a `!` rule in `.fastignore` if tests need the file. Exclude it only if no check depends on it. A file fastgate never reads, such as a `.env`, gets no stamp. The warning counts these files. Up to 5,000 files and 256 MiB count. The warning names how many more were left out.
+- A file a test read that changed, vanished or was replaced during the run keeps this run's pass from being stored, even when its bytes end as they started, because another program can write it and put it back while a test reads it. FG6038 names the file with a `rewrites` line, for a file the target alone writes, and the `.fastignore` line, for a cache. The run's own result stands, earlier passes stay, and nothing waits or retries.
 - A file only written, or new during the run, costs nothing. A test can make, read and remove scratch files, and rewrite a report it never reads.
 - What could not be watched, such as a folder the account cannot read, more than 4,096 folders or lost events, gives one FG2051 warning per run and never keeps a pass from being stored.
 
@@ -126,7 +126,7 @@ rewrites = ["data/input.txt"]
 - The file is an input, counted by its content at the start, whether Git tracks it, ignores it, or the default filters skip it. An edit to it selects the target and changes the key.
 - After a fresh run, the file may have been written if its kind, mode and bytes at the end equal those at the start. Other bytes at the end store no pass, and the next run starts from them. A reuse still needs the file unchanged between its two looks.
 - It must be committed, like the boundaries and `reads`, and it is part of the key.
-- A file that the run creates, such as data a test builds when it is missing and reads on later runs, stands as the run left it. When every counted file that appeared during a fresh run is one that `rewrites` or a step declares, the pass is also stored under the key of the files as the run left them, so the next run reuses it, and the run warns of nothing. Any other file that appeared, the run's own or another program's, is new to the key: the pass holds the files as they were before, so the next run counts it and starts the target again. FG6042 lists visible new files and counts protected ones on the run that made them. Add the name it gives to `[cache] exclude` if no test reads those files, or declare them in `rewrites` if the target writes them.
+- A file that the run creates, such as data a test builds when it is missing and reads on later runs, stands as the run left it. When every counted file that appeared during a fresh run is one that `rewrites` or a step declares, the pass is also stored under the key of the files as the run left them, so the next run reuses it, and the run warns of nothing. Any other file that appeared, the run's own or another program's, is new to the key. The pass holds the files as they were before, so the next run counts it and starts the target again. FG6042 lists visible new files and counts protected ones on the run that made them. Add the suggested path to `.fastignore` if no test reads those files, or declare them in `rewrites` if the target writes them.
 
 Choose the fix that describes the dependency. A shared fixture belongs in a boundary's `paths`. For a default-ignored input inside those paths, use `include`. For a single consumer, use `reads` even outside the boundary. Disabling `warnings.ignored-read` hides the diagnostic. The same inputs and checks still apply.
 
@@ -154,20 +154,15 @@ One file does not count: the file that this command's own output goes to, as in 
 - If a test needs a folder to exist, have its setup create that folder. An ignored output directory may be missing in another worktree.
 - For a Rust or Go target, check ignored inputs outside the package folders, such as `web/dist` served by a Rust server. Name them in the target’s `reads` and check the Git-ignore policy with `fastgate why <target>`.
 
-**Output declared with `[cache] exclude`.** A committed exclusion says that a name holds output. A test can create, reopen and remove that output, and fastgate leaves it out of the key, out of the watch on ignored files, and out of the scan by which lint and typecheck see an edit while they check. Use it only for state that cannot change a test's result.
+**Outputs that no check needs.** Put a narrow rule in a committed `.fastignore`. The same rule applies to selection, pass keys, file walks and scans for edits during lint and typecheck. It can hide tracked data and also keeps the read audit from looking there. Check the code and fixtures before excluding a folder.
 
-```toml
-# fastgate.toml
-[cache]
-exclude = ["pgdata", ".hypothesis"]   # one name each, matched at any depth
+```gitignore
+# .fastignore at the project root
+/pgdata/
+/logs/
 ```
 
-- Each entry is one file or folder name, never a path. An entry with `/`, `\`, `*`, `?`, `[`, `]`, `{` or `}`, and `.`, `..` or an empty entry, stops the load (FG2013).
-- The name matches at any depth and in every boundary, and it matches exactly, with case. So `exclude = ["logs"]` hides `logs/run.txt`, and also `bench-data/logs/expected.json` and `crates/api/tests/logs/`. An edit to a file there then reuses a pass that the edit made wrong.
-- It hides untracked files too, not only ignored ones. A new fixture in a folder of that name counts only once Git tracks it.
-- Two things still count: a file Git tracks, and a file that a target names in full in `reads`, such as `reads = ["bench-data/logs/expected.json"]`.
-- So pick a name that only the output uses, such as `pgdata` or `test-run-logs`. When a common name such as `logs` is both the output and test data deeper down, write the output outside the checkout, name the data file in full in the reading target's `reads`, or commit it.
-- `exclude` is a project key. The global config drops it with a warning (FG2010).
+Here `/logs/` leaves `bench-data/logs/expected.json` available. Bare `logs` would hide it. To skip output inside only one application, put `/logs/` in that application’s `.fastignore`. A `!` rule can restore a required input if its parents are open. See `02_config.md` § Paths every boundary leaves out. Name inputs a single target requires in its `reads`.
 
 **Installed packages.** `node_modules`, `vendor` and a Python environment count by the package manager's own record of them. If a test also reads generated data there, name the input explicitly.
 
@@ -186,12 +181,11 @@ exclude = ["pgdata", ".hypothesis"]   # one name each, matched at any depth
 
 | What | Write |
 |---|---|
-| files that no test reads | put their globs in the boundary’s `ignore`. Check built-in exclusions first, because docs and common outputs are already skipped |
-| a file or folder name that tests or editors write, and that Git does not track | `[cache] exclude = ["report.xml"]` |
-| a folder that no check reads, but that lint or typecheck cannot read or that changes while they check, such as a database volume | `[cache] exclude = ["pgdata"]`. Their scan for edits during the check then leaves it out too, unless Git tracks something in it |
-| credential files | `[cache] exclude = [".env"]` |
+| files a single suite leaves out | narrow `ignore` globs in that boundary’s file |
+| a report at the project root that no check reads | `/report.xml` in the root `.fastignore` |
+| an unread database volume that changes during lint or typecheck | `/pgdata/` in the root `.fastignore` if that is the volume’s path |
 
-fastgate never opens a `.env` file. A tracked, unchanged one counts by Git's ID of its content. Any other one counts by path, size and time, so another worktree runs the target again until `exclude` names it.
+fastgate never opens a `.env` file. A tracked, unchanged one counts by Git’s content ID. Otherwise its path, size and time can affect reuse across worktrees. Exclude one only if no check depends on it.
 
 ## The reads table (`.fastgate/reads.toml`)
 
@@ -204,7 +198,7 @@ For an eligible Rust target using `cache-inputs = "auto"`, account for these inp
 - a file of a package that the target tests, or of a local package they depend on, inside the workspace or outside it, or brought in by `[patch]`;
 - a file that the compiler read for a program of the target, such as one that `include_str!` names in code, or that a build script names with `rerun-if-changed`;
 - a file that the table or the target's own `reads` names;
-- a file that Git ignores, wherever the target can see one without a table, such as a path that `include-ignored` names;
+- a Git-ignored input named in `reads` or restored by a `!` line in `.fastignore`,
 - Cargo's files: the workspace's `Cargo.toml` and `Cargo.lock`, its `.cargo/config.toml` files, the toolchain file, and the table itself. From 0.3.4 the names of the variables that the `[env]` table of those files gives the tests count too.
 
 ```toml
@@ -330,9 +324,9 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 - a Go module comes from a folder outside the checkout, or `GOFLAGS` has `-modfile`, `-overlay` or `-buildvcs=true`;
 - a Rust target's Cargo settings or variables name a program by its bare name, such as `RUSTC_WRAPPER=sccache`, while `PATH` has a relative entry, such as `bin`, `.` or an empty one, because Cargo starts that program from more than one folder. A wrapper found that way also makes every run compile the checkout's own crates again. Give the program's whole path, or make the entry absolute;
 - an installed package is a link to a folder outside the checkout, or a Python environment reads code from outside, as an editable install does;
-- the checkout holds another Git repository that is no submodule. Let Git ignore it, or name it in `exclude`;
+- the checkout holds another Git repository that is no submodule. Let Git ignore it, or name its exact path in `.fastignore`.
 - a file that counts cannot be read, or is a link to a folder outside the checkout;
-- the walk keeps more than 50,000 ignored entries across the checkout, fills a 65,536-entry directory buffer or runs out of time. The shared limit includes ignored files Git lists beside tracked files. Discarded entries can take time and buffer space but do not spend the entry budget. The run report and `fastgate why` name the folder where the walk crossed the limit. Check every folder with that name before adding it to `[cache] exclude`.
+- the walk keeps more than 50,000 ignored entries across the checkout, fills a 65,536-entry directory buffer or runs out of time. The shared limit includes ignored files Git lists beside tracked files. Discarded entries can take time and buffer space but do not spend the entry budget. The run report and `fastgate why` name the folder where the walk crossed the limit. Check the inputs there before adding an anchored rule to `.fastignore`.
 - On Windows, a walk that retains programs or file links still uses the earlier 50,000-entry listing limit. The available timestamps cannot reliably detect an in-place restore that preserves size and modification time.
 
 ## Containers
@@ -355,7 +349,7 @@ needs = ["stack"]
 container-images = ["postgres:17", "redis:8"]
 ```
 
-Start the containers in a step, as here. A step runs from the project's folder, once per run, before the first target that needs it. It passes only when its command exits 0 and every process it started has ended, so the services must run outside it, as containers do. fastgate stops nothing that a step started, so make the command safe to run again, as `up --detach --wait` is. Do not start them in `wrap`, because `wrap` runs around each process of the target, and pytest starts one for each group of files.
+Start the containers in a step, as here. A step runs from the project's folder before its consumers. Shared preparation can repeat once if inputs move. It passes only when its command exits 0 and every process it started has ended, so the services must run outside it, as containers do. fastgate stops nothing that a step started, so make the command safe to run again, as `up --detach --wait` is. Do not start them in `wrap`, because `wrap` runs around each process of the target, and pytest starts one for each group of files.
 
 The target then keeps its pass until one of the images has another ID, or anything else in its key changes. Include the Compose files and Dockerfiles in the boundary or the target’s `reads`, because an image name alone cannot describe how a container starts.
 
@@ -383,7 +377,7 @@ A `tsc`, `mypy` or `ty` unit keeps its pass when it ran over its full scope and 
 - the packages in `node_modules` for `tsc`, and those of the Python environment for `mypy` and `ty`;
 - the tool, the unit's settings and every variable.
 
-The unit stores no pass when the tool read a file that does not count, such as one outside the checkout, in a cache, in Cargo's `target` or in `[cache] exclude`. `cache.why` names the file. A path in `tsconfig.json`, `mypy_path` or `PYTHONPATH` that leads out of the checkout does that on every run.
+The unit stores no pass when the tool read a file that does not count, such as one outside the checkout, in a cache, in Cargo's `target` or under a `.fastignore` exclusion. `cache.why` names the file. A path in `tsconfig.json`, `mypy_path` or `PYTHONPATH` that leads out of the checkout does that on every run.
 
 For a unit, `cache-inputs = "declared"` acts like `"auto"`, and a rule with `ignore = true` leaves nothing out.
 
@@ -408,10 +402,10 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 
 | Code | What happened | What to do |
 |---|---|---|
-| FG6036, exit 3 | a file of a reused target changed while the other targets ran | Run again. The pass is deleted, so the next run starts the target. If each run writes the file and no test reads it, name it in `[cache] exclude` |
+| FG6036, exit 3 | a file of a reused target changed while the other targets ran | Run again. The pass is deleted, so the next run starts the target. If each run writes the file and no test reads it, name it in `.fastignore` |
 | FG6037, warning | a fresh run gave another result than the stored pass | Trust the fresh result. Fix the flaky test, or find what decides it in § What fastgate does not see |
-| FG6038, warning | an ignored file that was there when the target started changed while it ran, or a test read it and it changed during the run | Commit the `rewrites` line the warning prints if the target alone writes the file; add the name it gives to `[cache] exclude` if no test reads it |
-| FG2048, warning | a test opened an ignored file that no input names; its content is now part of the pass | Name it in `include` if tests read it, or its folder in `[cache] exclude` if it is a cache |
+| FG6038, warning | an ignored file that was there when the target started changed while it ran, or a test read it and it changed during the run | Commit the `rewrites` line the warning prints if the target alone writes the file. Add the suggested path to `.fastignore` if no test reads it |
+| FG2048, warning | a test opened an ignored file that no input names. Its content is now part of the pass | Restore it with a `!` rule in `.fastignore` if tests need it. Exclude it only if no check depends on it |
 | FG2051, warning | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 
 - In about one run in a hundred, fastgate runs one reused target again and compares the two results. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
@@ -444,7 +438,7 @@ With `"declared"`, the project promises to name the target’s inputs. The targe
 
 You must name these in `reads`:
 
-- each file that a test opens outside its packages. If Git ignores the file, name it in `include-ignored` too;
+- each file that a test opens outside its packages, including files Git ignores,
 - a file that only documentation tests read, when it is outside the package or Git ignores it;
 - a file in the checkout that the build script of a registry or vendored package watches. Run `touch` on it after an edit that keeps its old time, because Cargo does not run that script again otherwise.
 

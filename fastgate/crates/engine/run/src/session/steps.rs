@@ -1,4 +1,4 @@
-//! The steps a target needs, each run at most once per run, before the first target that needs it.
+//! The steps a target needs, each run once per preparation attempt.
 //! A step passes only when its command exits 0 inside its time limit and its whole tree ends by
 //! itself, because a target that reads a step's output must not start while the step still writes.
 
@@ -20,6 +20,8 @@ use std::time::Duration;
 pub struct Prepared {
     staging: PathBuf,
     serial: bool,
+    #[serde(default)]
+    pub seal: crate::verdict_cache::preparation::Seal,
     pub passed: Vec<String>,
     pub failed: Option<(String, Option<String>)>,
 }
@@ -65,6 +67,7 @@ pub(super) fn shared(
     let mut result = Prepared {
         staging: preparation.staging.clone(),
         serial: false,
+        seal: Default::default(),
         passed: Vec::new(),
         failed: None,
     };
@@ -100,8 +103,7 @@ enum Handoff {
     #[default]
     Pending,
     Installed,
-    Local,
-    Changed,
+    Changed(String),
 }
 
 impl Prepared {
@@ -120,6 +122,7 @@ impl Prepared {
         Self {
             staging,
             serial: false,
+            seal: Default::default(),
             passed: Vec::new(),
             failed: Some((step.to_owned(), Some(STOPPED.to_owned()))),
         }
@@ -127,17 +130,18 @@ impl Prepared {
 }
 
 impl Done {
-    pub(super) fn unverified(&mut self, mismatch: crate::verdict_cache::PreparationMismatch) {
-        use crate::verdict_cache::PreparationMismatch;
-        self.handoff = match mismatch {
-            PreparationMismatch::Changed => Handoff::Changed,
-            PreparationMismatch::Unproven => Handoff::Local,
-        };
+    pub(super) fn unverified(&mut self, why: String) {
+        self.handoff = Handoff::Changed(why);
     }
 
     fn install(&mut self, req: &Request<'_>, prepared: &Prepared) -> Result<(), String> {
+        if prepared.seal.blocked()
+            && let Some(change) = &prepared.seal.change
+        {
+            return Err(change.message());
+        }
         match self.handoff {
-            Handoff::Changed => return Err("inputs changed during shared preparation".into()),
+            Handoff::Changed(ref why) => return Err(why.clone()),
             Handoff::Pending if !prepared.serial => {
                 staging::copy(&prepared.staging, &req.scratch.staging()).map_err(|e| {
                     format!("cannot copy the prepared files into private scratch: {e}")
@@ -169,9 +173,7 @@ pub(super) fn run_needed(
         cache.is_some_and(|run| run.inspected(name))
     });
     for name in &run.needs {
-        if let Some(prepared) = req.prepared
-            && !matches!(done.handoff, Handoff::Local)
-        {
+        if let Some(prepared) = req.prepared {
             if prepared.passed.contains(name) {
                 if let Err(why) = done.install(req, prepared) {
                     return Some((name.clone(), Some(why)));
@@ -310,14 +312,31 @@ fn one(
         launcher.note(&d.to_string());
     }
     let passed = verdict.status == TargetStatus::Passed;
-    let why = why_failed(passed, ended.as_ref().err().map(|d| &**d), &evidence.faults)
-        .map(|why| launcher.redact(&why));
+    let stopped = stopped_by(&ended, step.timeout);
+    let why =
+        why_failed(passed, stopped.as_ref(), &evidence.faults).map(|why| launcher.redact(&why));
     StepReport {
         name: name.to_owned(),
         passed,
         wall,
         log,
         why,
+    }
+}
+
+/// What stopped a step before it ended by itself: the error that ended its launch, or its time
+/// limit `limit`, at which fastgate killed its tree. A step that only exited nonzero has neither.
+fn stopped_by(ended: &fastgate_diag::Result<Ended>, limit: Duration) -> Option<Diagnostic> {
+    match ended {
+        Err(d) => Some((**d).clone()),
+        Ok(ended) if ended.killed => Some(Diagnostic::error(
+            &code::INTERRUPTED,
+            format!(
+                "the step ran past its time limit of {}s",
+                limit.as_secs_f64()
+            ),
+        )),
+        Ok(_) => None,
     }
 }
 
@@ -352,12 +371,31 @@ pub(super) fn blocked(
         req.dir
     };
     let log = dir.path().join(log_name(step));
-    let told = why.map_or_else(|| format!("see {}", log.display()), str::to_owned);
+    let reason = match (req.prepared, why) {
+        (Some(prepared), Some(reason)) if prepared.failed.is_none() => reason.to_owned(),
+        _ => failed_text(step, why, &log),
+    };
     let d = Diagnostic::error(
         &code::STEP_FAILED,
-        format!("target `{name}` did not run: step `{step}` failed; {told}"),
+        format!("target `{name}` did not run: {reason}"),
     );
     faulted(name, log, d)
+}
+
+/// The error of the shared steps' own run when a step in `prepared` failed: the step, why, and the
+/// log in `steps`. Each target the step blocks says the same, so the run that ran them never ends
+/// failed without an error that says why.
+pub(super) fn failure(prepared: &Prepared, steps: &[StepReport]) -> Option<Diagnostic> {
+    let (step, why) = prepared.failed.as_ref()?;
+    let log = &steps.iter().find(|report| &report.name == step)?.log;
+    let text = failed_text(step, why.as_deref(), log);
+    Some(Diagnostic::error(&code::STEP_FAILED, text))
+}
+
+/// What a failed step says: its name, why it failed when that is known, and its log.
+fn failed_text(step: &str, why: Option<&str>, log: &Path) -> String {
+    let why = why.map_or_else(String::new, |why| format!(": {why}"));
+    format!("step `{step}` failed{why}; see {}", log.display())
 }
 
 #[cfg(test)]

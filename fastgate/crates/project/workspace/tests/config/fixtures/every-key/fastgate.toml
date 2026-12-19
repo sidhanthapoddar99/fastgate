@@ -202,9 +202,7 @@ max-pass-bytes = 1073741824
 [cache]
 reuse = "whole"
 git-ignore = true
-include-ignored = ["fixtures/local"]
 default-excludes = true
-exclude = [".scratch"]
 strip-session-env = ["MY_TERMINAL_INSTANCE"]
 env-mode = "inherit"
 pass-env = ["MY_PASSTHROUGH_VAR"]

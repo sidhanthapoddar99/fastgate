@@ -71,14 +71,6 @@
       "type": "boolean",
       "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
     },
-    "include-ignored": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Additional checkout-relative folders or globs to read even if Git ignores them.",
-      "default": []
-    },
     "rung": {
       "$ref": "#/$defs/Rung",
       "description": "The gate rung this target belongs to.",
@@ -467,14 +459,6 @@
         "git-ignore": {
           "type": "boolean",
           "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
-        },
-        "include-ignored": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Additional checkout-relative folders or globs to read even if Git ignores them.",
-          "default": []
         },
         "rung": {
           "$ref": "#/$defs/Rung",

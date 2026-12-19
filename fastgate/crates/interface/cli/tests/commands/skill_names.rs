@@ -152,3 +152,18 @@ fn skill() -> PathBuf {
 fn schemas() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../schemas")
 }
+
+#[test]
+fn skill_explains_the_shared_preparation_retry_and_its_limit() {
+    let page = references();
+    for phrase in [
+        "fresh staging",
+        "FG6025",
+        "unchanged outputs",
+        "runs at most twice",
+        "unverified-input",
+        "probable Cargo dep-info",
+    ] {
+        assert!(page.contains(phrase), "step advice is missing {phrase}");
+    }
+}

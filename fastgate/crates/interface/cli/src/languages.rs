@@ -23,18 +23,26 @@ static FLAGS: std::sync::LazyLock<fastgate_run::session::GoFlags> =
 pub(crate) fn answers() -> Vec<u8> {
     let mut answers = fastgate_lang_rust::cargo::answers();
     let flags = FLAGS.answers();
-    if !flags.is_empty() {
+    let rules = fastgate_workspace::git::ignore::answers();
+    if !flags.is_empty() || !rules.is_empty() {
         answers.push(b'\n');
         answers.extend(flags);
+        if !rules.is_empty() {
+            answers.push(b'\n');
+            answers.extend(rules);
+        }
     }
     answers
 }
 
 pub(crate) fn receive(answers: &[u8]) {
-    let mut records = answers.splitn(2, |byte| *byte == b'\n');
+    let mut records = answers.splitn(3, |byte| *byte == b'\n');
     fastgate_lang_rust::cargo::receive(records.next().unwrap_or_default());
     if let Some(flags) = records.next() {
         FLAGS.receive(flags);
+    }
+    if let Some(rules) = records.next() {
+        fastgate_workspace::git::ignore::receive(rules);
     }
 }
 

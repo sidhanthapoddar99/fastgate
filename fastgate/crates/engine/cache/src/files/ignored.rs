@@ -19,9 +19,7 @@ use super::{Files, Opens, Stop};
 use crate::Unkeyable;
 use crate::key::feed;
 use crate::outputs::Outputs;
-use crate::outputs::excluded;
 use fastgate_workspace::boundary::Scope;
-use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Pattern;
 use glob::Globs;
 use output::Output;
@@ -49,7 +47,7 @@ pub struct Wanted {
     pub seen: Where,
     /// The project's folder, relative to the checkout's top. The globs below begin there.
     pub project: PathBuf,
-    /// Ignored files and folders that `include-ignored` names. They count also where an excluded
+    /// Ignored files and folders that a rewrite names. They count also where an excluded
     /// name lies on the way.
     pub also: Vec<Pattern>,
     /// What the target or one of its steps says it reads. A pattern that begins with a wildcard
@@ -91,10 +89,12 @@ pub enum Where {
 }
 
 pub struct Ignored {
-    installed: Digests,
+    pub(super) installed: Digests,
+    // Directories visited by this look, including those with no retained file.
+    pub(super) visited: Vec<String>,
     files: Digests,
     /// The revision of everything above, which also shows a change that was undone.
-    revisions: Digests,
+    pub(super) revisions: Digests,
     /// The ignored folders that were looked into.
     folders: Vec<String>,
     /// Those that count by what was installed there.
@@ -147,6 +147,7 @@ impl Ignored {
     pub(crate) fn from_handoff(handoff: IgnoredHandoff) -> Self {
         Self {
             installed: handoff.installed,
+            visited: Vec::new(),
             files: handoff.files,
             revisions: handoff.revisions,
             folders: handoff.folders,
@@ -267,7 +268,7 @@ impl Files {
             entries,
             wanted,
             (&globs, &outputs),
-            (&look, &self.repo, &index),
+            (&look, self, &index),
             change_time,
         )?)
     }
@@ -310,8 +311,7 @@ impl Files {
     /// Where the stamps of ignored files that were read are kept, for each scope on its own.
     pub(in crate::files) fn ignored_index(&self, wanted: &Wanted) -> PathBuf {
         let scope = format!("\0ignored {:?}", wanted.seen);
-        let parts = self.exclude.iter().cloned().chain([scope]).collect();
-        super::store::path(&self.folder, &self.root, &parts)
+        super::store::scoped_path(&self.folder, &self.root, &self.exclude, &scope)
     }
 }
 
@@ -335,7 +335,7 @@ impl Ignored {
         digest(&self.files)
     }
 
-    /// The counted files that `include-ignored`, `reads`, a boundary's `include` or `rewrites`
+    /// The counted files that `reads`, a boundary's `include` or `rewrites`
     /// names, relative to the checkout's top, sorted.
     pub fn named(&self) -> &[String] {
         &self.named
@@ -367,13 +367,13 @@ fn collect(
     entries: &Entries,
     wanted: &Wanted,
     (globs, outputs): (&Globs, &Outputs),
-    (look, repo, index): (&Arc<Look>, &Repo, &Path),
+    (look, files, index): (&Arc<Look>, &Files, &Path),
     change_time: bool,
 ) -> Result<Ignored, Stop> {
-    let mut walk = Walk::new(look, (wanted, globs, outputs), repo);
+    let mut walk = Walk::new(look, (wanted, globs, outputs), &files.repo);
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
-        if walk.output(path) {
+        if walk.proof(path, *folder).is_some() {
             continue;
         }
         if *folder {
@@ -391,9 +391,14 @@ fn collect(
             walk.empty_folder(path)?;
         }
     }
-    if wanted.node && !look.exclude.contains("node_modules") {
+    if wanted.node
+        && !look
+            .exclude
+            .skips(&wanted.project.join("node_modules"), true)
+    {
         node::above(look, &mut walk)?;
     }
+    walk.explicit_reads(files, &loose)?;
     let guard_programs = !change_time && walk.over_listing_limit();
     let links = walk.linked_folders();
     let Walk {
@@ -404,7 +409,7 @@ fn collect(
         mut uncovered,
         counted,
         folder_links,
-        file_links,
+        chains,
         cover,
         ..
     } = walk;
@@ -413,18 +418,16 @@ fn collect(
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
     // a link that leads elsewhere changes the key though neither folder changed.
-    let aliases = folder_links
-        .into_iter()
-        .chain(file_links.keys().cloned())
-        .collect();
+    let mut aliases = folder_links;
+    aliases.extend(chains.keys().cloned());
     let output = Output {
         folders,
         loose,
-        links: aliases,
+        links: aliases.into_iter().collect(),
         cover,
     };
-    let mut read = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
-    for (name, chain) in file_links {
+    let (mut read, cover) = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
+    for (name, chain) in chains {
         chain.bind(&name, &mut read)?;
     }
     // The slash keeps a folder apart from a file of the same name.
@@ -444,6 +447,7 @@ fn collect(
     Ok(Ignored {
         named,
         installed: packages.content,
+        visited: cover.listed,
         files: read.files,
         revisions,
         folders: looked,

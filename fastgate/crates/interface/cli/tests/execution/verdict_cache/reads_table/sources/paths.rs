@@ -22,8 +22,8 @@ fn a_guide_inside_its_package_that_git_ignores_counts_by_content() {
 
 #[test]
 fn a_guide_named_from_the_package_s_folder_counts_by_content() {
-    // The same with `include-ignored`, which counts it whatever the scan finds.
-    for declared in ["", "include-ignored = ['docs/guide.md']\n"] {
+    // The same with `reads`, which counts it whatever the scan finds.
+    for declared in ["", "reads = ['docs/guide.md']\n"] {
         let sample = doctested(|dir| {
             let config = format!("[target.rust]\nrunner = 'rust'\nbudget = '30s'\n{declared}");
             crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
@@ -182,7 +182,7 @@ pub(super) fn uncertain_guide(sample: &Sample, path: &str, expect_warning: bool)
 fn explicitly_including_a_computed_ignored_guide_invalidates_the_saved_pass() {
     let sample = doctested(|dir| {
         append(dir, ".gitignore", "/docs/a.md\n");
-        append(dir, "fastgate.toml", "include-ignored = ['docs/a.md']\n");
+        append(dir, "fastgate.toml", "reads = ['docs/a.md']\n");
         write(dir, "docs/a.md", GUIDE);
         let top = r#"#![cfg_attr(doctest, doc = include_str!(concat!("../../../docs/", env!("CARGO_PKG_NAME"), ".md")))]"#;
         package(dir, "a", top, "");

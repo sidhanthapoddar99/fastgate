@@ -42,6 +42,9 @@ fn look_up_eligible<'t>(
     cache: &mut verdict_cache::Run<'_>,
     done: &mut super::steps::Done,
 ) -> Passes {
+    if req.prepared.is_some_and(|job| job.failed.is_some()) {
+        return Passes::new();
+    }
     let mut asked = Vec::new();
     let mut consumer = None;
     let prepared = req.prepared.is_some_and(|job| job.failed.is_none());
@@ -64,12 +67,19 @@ fn look_up_eligible<'t>(
             Err(why) => cache.refuse(t.name, format!("{why}, so no key can hold it")),
         }
     }
+    if let (Some(name), Some(job)) = (consumer, req.prepared) {
+        cache.expect_preparation(name, &job.seal);
+    }
     let mut decision = cache.look_up(asked, above);
     if let Some(name) = consumer
-        && let Err(mismatch) = cache.verify_preparation(name, decision.snapshots.get(name))
+        && let Some(job) = req.prepared
+        && cache
+            .verify_preparation(name, decision.snapshots.get(name), &job.seal)
+            .is_err()
     {
         decision.reused.remove(name);
-        done.unverified(mismatch);
+        let first = job.passed.first().map_or(name, String::as_str);
+        done.unverified(cache.blocked_preparation(name, first, &job.seal, req.invocation_folder));
     }
     decision.reused
 }

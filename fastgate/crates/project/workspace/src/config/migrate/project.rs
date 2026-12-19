@@ -25,7 +25,7 @@ fn old_settings(root: &Path) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
 }
 
 /// A folder's entries in order, none when it is not there.
-fn entries(folder: &Path) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
+pub(super) fn entries(folder: &Path) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
     let listing = match std::fs::read_dir(folder) {
         Ok(listing) => listing,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -139,7 +139,7 @@ fn plain(old: &Old) -> Old {
 }
 
 /// `text` with the byte order mark and the line ends that the old text has.
-fn like(old: &str, text: String) -> String {
+pub(super) fn like(old: &str, text: String) -> String {
     let text = match old.contains("\r\n") {
         true => text.replace('\n', "\r\n"),
         false => text,
@@ -158,7 +158,7 @@ fn on_disk(root: &Path, path: &str) -> OnDisk {
     }
 }
 
-fn existing(path: &Path) -> Result<Option<String>, Vec<Diagnostic>> {
+pub(super) fn existing(path: &Path) -> Result<Option<String>, Vec<Diagnostic>> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => read_regular_file(path).map(Some),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
@@ -166,7 +166,7 @@ fn existing(path: &Path) -> Result<Option<String>, Vec<Diagnostic>> {
     }
 }
 
-fn refused(root: &Path, why: String) -> Vec<Diagnostic> {
+pub(super) fn refused(root: &Path, why: String) -> Vec<Diagnostic> {
     let why = format!("the project was not converted, and nothing was written: {why}");
     let diag = Diagnostic::error(&codes::config::OLD_LAYOUT, why);
     vec![
@@ -184,7 +184,7 @@ fn outside(path: &Path) -> String {
 }
 
 /// The old files define something that a file of today's layout already holds differently.
-fn taken(path: &Path) -> Vec<Diagnostic> {
+pub(super) fn taken(path: &Path) -> Vec<Diagnostic> {
     let what = match boundary_file::name_of(path) {
         Some(name) => format!("boundary `{name}`"),
         None => "the ignore list".to_owned(),

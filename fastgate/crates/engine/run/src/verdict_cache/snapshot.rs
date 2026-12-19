@@ -305,6 +305,7 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
+        facts.extend(self.contracts.rules(loaded, self.repo)?);
         let data_note = reach.data_note();
         facts.extend(
             reach
@@ -620,7 +621,7 @@ fn scope(
     reach: &Reach,
 ) -> Result<(), Unkeyable> {
     if !reach.computed.is_empty() {
-        inputs.scope_to_checkout(listing, outputs)?;
+        inputs.scope_to_checkout(request, listing, outputs)?;
         if !fastgate_reuse::observe::AVAILABLE
             && inputs.whole().is_some_and(|w| {
                 w.uncovered()

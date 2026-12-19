@@ -38,7 +38,7 @@ pub(super) fn execute(
     if ctx.run_worker.is_some() {
         return Ok((report, receipt));
     }
-    verify_receipt(&mut receipt.live, &loaded, &pick)?;
+    verify_receipt(&mut receipt.live, &loaded)?;
     if report.exit_code(ctx.json) == 0 {
         warnings.extend(measured.and_then(super::history::Pending::record));
     }

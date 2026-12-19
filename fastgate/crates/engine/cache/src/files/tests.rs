@@ -60,7 +60,7 @@ pub(super) fn after_read() {
 struct Fixture {
     home: tempfile::TempDir,
     root: PathBuf,
-    exclude: BTreeSet<String>,
+    exclude: fastgate_workspace::config::FastIgnore,
 }
 
 pub(super) fn git(root: &Path, args: &[&str]) {
@@ -95,7 +95,7 @@ impl Fixture {
         let fixture = Self {
             home,
             root,
-            exclude: BTreeSet::new(),
+            exclude: Default::default(),
         };
         for path in files {
             fixture.write(path, path);

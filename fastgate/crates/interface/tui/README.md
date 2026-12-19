@@ -38,4 +38,4 @@ Draws fastgate in a terminal: the full-screen live view of the machine status do
 
 Unit tests sit beside the code (`cargo test -p fastgate-tui`). `src/testing/` holds a made-up day of five projects and a stage that plays the view without a terminal: `press("2 down enter")`, then the screen as text. Screens are compared with the committed ones in `tests/screens/`, and every page is drawn at six sizes in each theme. They are text only, so `colours.txt` there holds a sum of the styles of each page. `src/run/tests.rs` does the same for run lines at 80 and 120 columns against `tests/run-screens.txt`. After a deliberate change to a screen, run with `FASTGATE_WRITE_SCREENS=1` to write the file again, and read its diff before you commit it.
 
-Run them with `./ctl test fastgate` from the repo root, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-tui`.
+Run them with `fastgate run tui` from the repo root, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-tui`.

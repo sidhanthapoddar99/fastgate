@@ -10,12 +10,12 @@
 # one `row` in ctl_help below, one `run <group>/<name>` line in the case. New groups are fine.
 # Logic never lives in this file. Delete verbs that stop being used.
 #
-#   Test           test (also gate test)
-#   Gates          gate [static|dynamic] [--changed | --delta <base> | --all] [--dry-run] · gate <rung> (lint typecheck audit test check)
-#                  gate clones runs BY NAME — not in the ladder
 #   Configuration  setup [env] · check · status
 #   Worktrees      worktree create|list|remove|trim (named worktrees on a pool of warm slots in .worktrees/)
-#   Releases       merge · release status (what the release workflows on GitHub would publish)
+#   Releases       release status (what the release workflows on GitHub would publish)
+#
+# The installed fastgate checks and lands work: `fastgate run` tests, `fastgate gate` runs the ladder
+# (lint, typecheck, test, check) and `fastgate merge <branch>` lands a branch on main.
 #   Benchmarks     aws up|status|push|run|stop|pull|down|daily|fleet (tagged servers that end by themselves)
 #
 set -euo pipefail
@@ -30,29 +30,13 @@ run() { local s="$CTL_ROOT/scripts/$1.sh"; shift; [[ -f $s ]] || die "missing $s
 
 ctl_help() {
   printf '%s%s%s — control plane. One entrypoint for development and checks.\n\n' "$C_B$C_CYN" "ctl" "$C_RESET"
-  printf '%sTest%s\n' "$C_B" "$C_RESET"
-  row "test [app…] | gate test [app…]"                "run every app suite or name the apps to test"
-  row "gate test <app> -- <filter>"     "run tests matching a name filter in one app"
-  row "gate test --changed [ref] [--dry-run]" "run suites reached by changes, or preview the targets"
-  printf '\n%sGates%s (the ladder — a repo without CI runs it here; with CI, CI runs it)\n' "$C_B" "$C_RESET"
-  row "gate [--changed] [--dry-run]"    "the default: the listed rungs and targets the uncommitted changes reach; check always runs"
-  row "gate --delta <base> [--dry-run]" "the same for the changes since a branch, a commit or a date-time (YYYY-MM-DD [HH:MM])"
-  row "gate --all | gate all"           "every listed rung on every target — only when truly required"
-  row "gate … [-q]"                     "one line per green rung; a red rung still prints in full (the forms above)"
-  row "gate … --cpus|--build-jobs|--memory" "this run's cores, compiler jobs, memory; each overrides .env TESTING (the forms above)"
-  row "gate static | dynamic"           "the listed rungs that read the code · the ones that run it, in any mode"
-  row "gate lint [app…] [--staged]"     "ruff · clippy · oxlint · gofmt   (--staged: the pre-commit hook)"
-  row "gate typecheck [app…]"           "tsc · mypy · cargo check · go vet"
-  row "gate audit"                      "gitleaks · bandit · pip-audit · bun audit · cargo audit · govulncheck"
-  row "gate check"                      "the repo contract  (= ctl check)"
-  row "gate clones [--all] [--max N]"   "by name · copy-pasted code (jscpd) — never in the ladder"
+  printf '%sChecks%s (the installed fastgate: fastgate run · fastgate gate · fastgate merge <branch>)\n' "$C_B" "$C_RESET"
+  row "check"                           "the repo contract — layout, environment, brief and source budgets"
   printf '\n%sConfiguration%s\n' "$C_B" "$C_RESET"
   row "setup"                           "create .env, generate declared credentials, create storage dirs, install toolchains + deps"
   row "setup env"                       "only .env, generated credentials and storage dirs — installs nothing"
-  row "check"                           "the repo contract — layout, environment, brief and source budgets"
   row "status"                          "config doctor (env · runtimes · docker · deps)"
   printf '\n%sWorktrees%s (work in the warm slot .worktrees/slot-<n> that create prints)\n' "$C_B" "$C_RESET"
-  row "merge <branch> [--minor[=PART]]" "land a worktree branch: merge the default branch in, set versions, one gate, fast-forward"
   row "worktree create <name> [--from R]" "put a free slot on branch <name> and print its path"
   row "worktree list"                   "each slot: branch or free · clean or dirty · merged · builds · last use"
   row "worktree remove <name>"          "free the slot of a clean, merged branch; keep the branch and the builds"
@@ -73,30 +57,12 @@ ctl_help() {
 }
 
 cmd="${1:-help}"; shift || true
-# WORKTREE_ONLY, on unless 0, keeps the main tree for git, ctl setup and ctl worktree: the verbs
-# that write build outputs into a checkout refuse there (worktree_guard). setup is never guarded, because a new
-# checkout must always be able to set itself up.
-case "$cmd" in test|gate) source "$CTL_ROOT/scripts/worktree/_pool.sh"; worktree_guard "$cmd" "$@" ;; esac
 case "$cmd" in
-  test)     run gate/test     "$@" ;;
-  # ── gates ────────────────────────────────────────────────
-  # `ctl gate` (what the uncommitted changes reach), `--delta <base>`, `--all` or `all`, `static`,
-  # `dynamic` and every gate flag run the ladder or a part of it (gate/all.sh), which refuses an
-  # unknown flag by name; a rung name runs that rung's file; clones is a gate run BY NAME
-  # and never in the ladder. Any other name is an error.
-  gate)     sub="${1:-}"
-            case "$sub" in
-              -h|--help) run gate/all --help ;;
-              ""|-*|all|static|dynamic) run gate/all "$@" ;;
-              lint|typecheck|audit|test|check|clones) shift; run "gate/$sub" "$@" ;;
-              *) err "unknown gate: $sub"; say "run ${C_B}ctl gate --help${C_RESET} for the rung list"; exit 1 ;;
-            esac ;;
   # ── configuration ────────────────────────────────────────
   setup)    run config/setup  "$@" ;;   # `setup env` too: one worker, one env step
   check)    run config/check  "$@" ;;
   status)   run config/status "$@" ;;
   # ── worktrees ────────────────────────────────────────────
-  merge)    run release/merge "$@" ;;
   worktree) run worktree/worktree "$@" ;;
   # ── releases ─────────────────────────────────────────────
   release)  sub="${1:-}"

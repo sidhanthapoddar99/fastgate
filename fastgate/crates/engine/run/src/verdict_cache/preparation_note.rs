@@ -1,0 +1,82 @@
+//! Turn a full comparison into a small report before passing it to workers.
+
+mod cargo;
+
+use crate::process::redact::Redactor;
+use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
+use fastgate_workspace::{config::Loaded, git::Repo};
+use std::path::PathBuf;
+
+/// Only current paths can be shown. Count removals without their old names.
+pub fn change(
+    step: &str,
+    outcome: PreparationOutcome,
+    current: impl IntoIterator<Item = PathBuf>,
+    removed: usize,
+    redactor: &Redactor,
+    project: Option<(&Loaded, &Repo)>,
+) -> PreparationChange {
+    let mut paths = Vec::new();
+    let mut protected = 0;
+    let mut count = removed;
+    for path in current {
+        count += 1;
+        match redactor.visible_ignored(&path) {
+            Some(name) if name.len() <= 512 => {
+                if paths.len() < 3 {
+                    paths.push(name);
+                }
+            }
+            _ => protected += 1,
+        }
+    }
+    let mut note = PreparationChange {
+        step: redactor.apply(step),
+        outcome,
+        count,
+        paths,
+        protected,
+        removed,
+        remedy:
+            "Leave already correct outputs untouched. Write temporary files under FASTGATE_RUN_DIR."
+                .into(),
+    };
+    if outcome == PreparationOutcome::Blocked
+        && let Some((loaded, repo)) = project
+    {
+        cargo::advise(&mut note, loaded, repo);
+    }
+    note
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preparation_notes_count_removals_and_protected_paths_without_retaining_names() {
+        let mask = Redactor::from_vars([("ACCESS_TOKEN", "hidden-key")]);
+        let current = ["a", "b", "hidden-key.txt", ".env.fixture", "c", "d"];
+        let note = change(
+            "stage",
+            PreparationOutcome::Blocked,
+            current.map(PathBuf::from),
+            2,
+            &mask,
+            None,
+        );
+        assert_eq!(note.count, 8);
+        assert_eq!(note.protected, 2);
+        assert_eq!(note.removed, 2);
+        assert_eq!(note.paths, ["a", "b", "c"]);
+        let json = serde_json::to_string(&note).unwrap();
+        let message = note.message();
+        for secret in ["hidden-key", ".env.fixture"] {
+            assert!(!json.contains(secret));
+            assert!(!message.contains(secret));
+        }
+        assert!(message.contains("2 removed"));
+        assert!(message.contains("2 protected"));
+        assert!(message.contains("untouched"));
+    }
+}

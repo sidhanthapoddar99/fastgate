@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-const root = resolve(import.meta.dir, "../../..");
+const root = resolve(import.meta.dir, "../..");
 const REPLAY = "fastgate: reused this run's Cargo build of the target's group\n";
 const build = (seconds: number) =>
   `   Compiling quote v1.0.0\n   Compiling syn v2.0.0\n    Finished \`test\` profile [unoptimized] target(s) in ${seconds}s\n`;

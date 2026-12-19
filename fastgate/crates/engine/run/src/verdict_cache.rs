@@ -15,6 +15,8 @@ mod left;
 mod narrowed;
 mod outside;
 mod permit;
+pub mod preparation;
+pub mod preparation_note;
 mod proof;
 mod python;
 mod reach;
@@ -25,16 +27,11 @@ mod snapshot;
 mod suites;
 mod tools;
 
-pub(crate) enum PreparationMismatch {
-    Changed,
-    Unproven,
-}
-
 pub use answered::{Answer, Answered, Asked, Moved};
 pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
-pub use handoff::BeforeHandoff;
+pub use handoff::{BeforeHandoff, SealedFile};
 pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
@@ -132,7 +129,10 @@ pub struct Run<'a> {
     contracts: boundary::Contracts,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
-    /// Starting snapshot digests captured before the run started any target, keyed by target name.
+    /// Shared setup evidence is separate from the bounded diagnostic notes.
+    revisions: Option<preparation::Revisions>,
+    preparation: BTreeMap<String, fastgate_cache::ordinary::PreparationChange>,
+    /// The accepted starting snapshot for each target, before its build.
     starting_snapshots: BTreeMap<String, String>,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
     /// or `None` when it took none. A file that changed later is named when a shared build is
@@ -254,11 +254,14 @@ impl<'a> Run<'a> {
         let repo = run.repo;
         let store = Results::open_verdict(run.home, run.project).ok()?;
         let keys = run.home.case_keys().ok()?;
-        let excluded = run.loaded.project.cache.exclude.iter();
         let place = Place {
             compiled: &run.loaded.compiled,
             folder: store.folder().to_owned(),
-            exclude: excluded.map(|name| name.value.clone()).collect(),
+            exclude: run
+                .loaded
+                .project
+                .fastignore
+                .prefixed(std::path::Path::new(&repo.prefix)),
             hints: store.hints(&run.loaded.root),
             repo,
         };
@@ -292,6 +295,8 @@ impl<'a> Run<'a> {
             wrong: Vec::new(),
             contracts: boundary::Contracts::default(),
             drawn: BTreeSet::new(),
+            revisions: None,
+            preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
@@ -410,6 +415,7 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                note.preparation = self.preparation.get(&name).cloned();
                 if let Some(changes) = &mut note.changed_ignored {
                     changes.redact(|name| redactor.protects(name));
                 }
@@ -799,7 +805,7 @@ impl<'a> Run<'a> {
         let mut text = format!(
             "{}. If `{target}` writes {it}, commit these lines in {}:\n[target.{target}]\n\
              {}\nOnly add this if this target is the only writer of the file during its run",
-            why.0,
+            why.0.trim_end_matches('.'),
             self.config_of(target),
             offer.line
         );
@@ -816,11 +822,17 @@ impl<'a> Run<'a> {
     ) {
         use fastgate_cache::declared::IgnoredChange;
         let message = match change {
-            IgnoredChange::Named { path, exclude } => format!(
-                "`{path}` changed while `{target}` ran, and Git ignores it, so the pass is not \
-                 kept and the next run starts `{target}` again. If no test reads what an earlier \
-                 run left there, add `{exclude}` to `[cache] exclude`"
-            ),
+            IgnoredChange::Named { path, hint } => {
+                let mut text = format!(
+                    "`{path}` changed while `{target}` ran, and Git ignores it, so the pass is not \
+                     kept and the next run starts `{target}` again."
+                );
+                if let Some(hint) = hint {
+                    text.push(' ');
+                    text.push_str(&hint);
+                }
+                text
+            }
             IgnoredChange::Protected => format!(
                 "1 protected ignored file changed while `{target}` ran. The pass was not stored."
             ),
@@ -842,7 +854,7 @@ impl<'a> Run<'a> {
         let Some(text) = left::left_behind(
             target,
             appeared,
-            appeared.exclude(),
+            &self.place.exclude,
             written,
             self.redactor(),
         ) else {
@@ -921,23 +933,21 @@ impl Run<'_> {
         &mut self,
         target: &str,
         now: Option<&String>,
-    ) -> Result<(), PreparationMismatch> {
+        seal: &preparation::Seal,
+    ) -> Result<(), Unkeyable> {
         let prior = self.starting_snapshots.get(target);
-        // An unkeyable worker with no snapshot at either end has no pass to publish.
-        if prior == now {
+        if prior.is_some() && prior == now && self.confirms(target, seal) {
             return Ok(());
         }
-        let mismatch = match prior {
-            Some(_) => PreparationMismatch::Changed,
-            None => PreparationMismatch::Unproven,
-        };
+        if prior.is_none() && now.is_none() && !seal.blocked() && !self.requires_preparation(target)
+        {
+            return Ok(());
+        }
         self.forget(target);
         self.settled.remove(target);
-        self.refuse(
-            target,
-            "the shared preparation inputs could not be verified",
-        );
-        Err(mismatch)
+        let why = "the shared preparation inputs could not be verified";
+        self.refuse(target, why);
+        Err(Unkeyable(why.into()))
     }
 
     pub(crate) fn inspected(&self, target: &str) -> bool {
@@ -1038,6 +1048,7 @@ fn config_unchanged(loaded: &Loaded, options: &LoadOptions) -> bool {
     tests::RELOADS.with(|count| count.set(count.get() + 1));
     fastgate_workspace::config::load(options).is_ok_and(|current| {
         current.root == loaded.root
+            && current.missing_rule == loaded.missing_rule
             && current.project == loaded.project
             && current.consulted_files == loaded.consulted_files
     })
@@ -1050,6 +1061,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         why: why.into(),
         changed: Vec::new(),
         changed_ignored: None,
+        preparation: None,
         ignored_pass: None,
         changed_environment: ChangedEnvironment::Unchanged,
         origin: None,

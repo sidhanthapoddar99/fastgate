@@ -1,6 +1,7 @@
 [toolchain]
 channel = "1.100.1"   # the real pin. .mise.toml is only the install hint; cargo respects this file
 components = ["clippy", "rustfmt"]
-# Cross-check targets: the typecheck rung runs cargo check for each, so code that only Linux uses
-# stays behind its cfg and macOS and Windows builds keep compiling. rustup installs them with the pin.
+# Cross-check targets: fastgate gate's typecheck rung runs a Clippy unit for each, and the release
+# checks run cargo check for each, so code that only Linux uses stays behind its cfg and macOS and
+# Windows builds keep compiling. rustup installs them with the pin.
 targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]

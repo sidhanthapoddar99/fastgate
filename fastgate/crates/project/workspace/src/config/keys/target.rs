@@ -130,9 +130,6 @@ definitions! {
     /// on a target that declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_ignore: Option<Sourced<bool>>,
-    /// Additional checkout-relative folders or globs to read even if Git ignores them.
-    #[serde(default)]
-    pub include_ignored: Vec<Sourced<String>>,
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,
@@ -372,7 +369,7 @@ pub struct PerFileDef {
 }
 
 /// A step several targets share, such as staging a build their tests read. It runs from the
-/// project root, at most once per run, before the first target that needs it.
+/// project root before its consumers. A shared recipe can retry once in fresh staging.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]

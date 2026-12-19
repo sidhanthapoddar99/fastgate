@@ -32,15 +32,41 @@ fn window(not_before: (i64, i64), left_out: LeftOut) -> Window {
     }
 }
 
-/// `names` left out below `project`, where Git tracks `tracked`.
-fn declared(project: &Path, names: &[&str], tracked: &[&str]) -> LeftOut {
-    let names = names.iter().map(|name| (*name).to_owned()).collect();
-    let tracked: Vec<_> = tracked.iter().map(|path| (*path).to_owned()).collect();
-    LeftOut::new(project, names, &tracked).unwrap()
+fn declared(project: &Path, files: &[(&str, &str)]) -> LeftOut {
+    let files = files
+        .iter()
+        .map(|&(path, text)| (path.to_owned(), text.to_owned()))
+        .collect();
+    let rules = fastgate_workspace::config::FastIgnore::parse(files).unwrap();
+    LeftOut::new(project, rules).unwrap()
 }
 
 #[test]
-fn a_declared_folder_is_left_out_while_a_file_in_it_changes_unless_git_tracks_something_in_it() {
+fn the_scan_keeps_anchored_exclusions_and_ordered_exceptions_across_handoff() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let mut roots = Roots::default();
+    roots.tree(root.clone());
+    let sees_fifo = |files: &[(&str, &str)]| {
+        let sent = serde_json::to_vec(&declared(&root, files)).unwrap();
+        let received = serde_json::from_slice(&sent).unwrap();
+        window((i64::MAX, 0), received).verify(&roots).unwrap()
+    };
+    let pipe = root.join("logs/keep");
+    fs::create_dir(root.join("logs")).unwrap();
+    rustix::fs::mkfifoat(CWD, &pipe, Mode::RUSR | Mode::WUSR).unwrap();
+    assert!(!sees_fifo(&[(".fastignore", "/logs/")]));
+    assert!(sees_fifo(&[(".fastignore", "/logs/*\n!/logs/keep")]));
+    assert!(!sees_fifo(&[(".fastignore", "!/logs/keep\n/logs/*")]));
+    fs::create_dir_all(root.join("bench/logs")).unwrap();
+    fs::rename(pipe, root.join("bench/logs/keep")).unwrap();
+    assert!(sees_fifo(&[(".fastignore", "/logs")]));
+    assert!(!sees_fifo(&[(".fastignore", "logs")]));
+    assert!(!sees_fifo(&[("bench/.fastignore", "/logs")]));
+}
+
+#[test]
+fn a_declared_folder_is_left_out_while_a_file_in_it_changes_unless_a_later_rule_restores_it() {
     let project = tempfile::tempdir().unwrap();
     let project = project.path().canonicalize().unwrap();
     let volume = project.join("pgdata");
@@ -59,10 +85,10 @@ fn a_declared_folder_is_left_out_while_a_file_in_it_changes_unless_git_tracks_so
     assert!(written, "the file changed inside the window");
     let mut roots = Roots::default();
     roots.tree(project.clone());
-    let left_out = declared(&project, &["pgdata"], &[]);
+    let left_out = declared(&project, &[(".fastignore", "pgdata")]);
     assert!(!window(not_before, left_out).verify(&roots).unwrap());
-    let tracked = declared(&project, &["pgdata"], &["pgdata/README"]);
-    let error = window(not_before, tracked).verify(&roots).unwrap_err();
+    let restored = declared(&project, &[(".fastignore", "pgdata\n!/pgdata")]);
+    let error = window(not_before, restored).verify(&roots).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert_eq!(failed_at(&error), Some(file.as_path()));
 }
@@ -85,7 +111,10 @@ fn a_declared_name_cannot_hide_a_direct_or_linked_input() {
     let mut roots = Roots::default();
     roots.tree(project.path().to_owned());
     let undeclared = window((i64::MAX, 0), LeftOut::default()).verify(&roots);
-    let left_out = window((i64::MAX, 0), declared(project.path(), &["private"], &[]));
+    let left_out = window(
+        (i64::MAX, 0),
+        declared(project.path(), &[(".fastignore", "private")]),
+    );
     let incidental = left_out.verify(&roots);
     let link = project.path().join("input-link");
     symlink(&closed, link).unwrap();

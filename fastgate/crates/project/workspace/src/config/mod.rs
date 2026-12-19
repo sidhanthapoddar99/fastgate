@@ -56,3 +56,6 @@ pub use tree::source::Source;
 pub use view::show;
 #[cfg(feature = "schema")]
 pub use view::{explain, schema};
+
+mod fast_ignore;
+pub use fast_ignore::FastIgnore;

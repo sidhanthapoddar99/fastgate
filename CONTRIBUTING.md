@@ -23,12 +23,12 @@ mise trust && mise install      # the pinned tools
 cd fastgate && cargo build      # a development build
 ```
 
-fastgate tests itself, so [install the latest release](README.md) first. Run the tests for what you change, and the full check before a pull request. `ctl` needs Linux or WSL.
+fastgate tests and checks itself, so [install the latest release](README.md) first. Run the tests for what you change, and the full gate before a pull request. `ctl` needs Linux or WSL.
 
 ```sh
 fastgate run --filter <part of a test's name>
 fastgate run                    # every test your change reaches
-WORKTREE_ONLY=0 ./ctl gate --all
+fastgate gate --all             # rustfmt, Clippy, the cross checks, every test and ./ctl check
 ```
 
 [`AGENTS.md`](AGENTS.md) lists the crates, one job each, and the rules of the code. Coding agents read it too.

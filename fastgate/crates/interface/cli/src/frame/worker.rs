@@ -1,6 +1,5 @@
 //! The selected work a supervised worker may replay.
 
-use super::spec::Ctx;
 use fastgate_base::fs::file::FileId;
 use fastgate_link::{Link, report::Report};
 use fastgate_run::verdict_cache::Answered;
@@ -92,11 +91,11 @@ pub(crate) struct TargetJob {
     /// Pre-run `cargo metadata` answers captured by the coordinator in the invocation folder,
     /// sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared_metadata: Option<SharedMetadataRef>,
+    pub shared_metadata: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Pre-run `before`-snapshots and checkout look captured by the coordinator in the invocation
     /// folder for wave-0 workers, sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before_handoff: Option<SharedMetadataRef>,
+    pub before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Digest of the coordinator's starting snapshot of this target, when it took one, so a worker
     /// that uses another target's build stores a pass only if its inputs did not move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,14 +146,6 @@ impl BuildFolder {
             Self::Lane(_) | Self::Disk(_) => memory,
         }
     }
-}
-
-/// Reference to a coordinator's pre-run `cargo metadata` answers in the run's invocation folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SharedMetadataRef {
-    pub file: String,
-    pub sha256: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -293,9 +284,8 @@ pub(crate) struct JobEvidence {
 
 /// In a worker, before it checks a seal or writes: takes over what the tools told the command so
 /// far, which its stdout holds from the offset `start` on.
-pub(crate) fn receive_known(ctx: &Ctx, start: usize) {
-    if ctx.run_worker.is_some()
-        && let Some(handed) = fastgate_link::report::handed()
+pub(crate) fn receive_known(start: usize) {
+    if let Some(handed) = fastgate_link::report::handed()
         && let Some(known) = handed.get(start..)
     {
         crate::languages::receive(known);

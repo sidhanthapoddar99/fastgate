@@ -160,15 +160,42 @@ thread_local! {
 
 /// The checkout of `request` now.
 fn look<'a>(request: &Request<'a>) -> Result<Listing<'a>, Unkeyable> {
-    let excluded = request.project.cache.exclude.iter();
-    let place = Place {
+    Listing::look(Arc::new(place(request)), deadline())
+}
+
+fn place<'a>(request: &Request<'a>) -> Place<'a> {
+    let repo = fastgate_workspace::git::Repo::open(request.root).unwrap();
+    Place {
         compiled: request.compiled,
-        repo: fastgate_workspace::git::Repo::open(request.root).unwrap(),
+        exclude: request.project.fastignore.prefixed(Path::new(&repo.prefix)),
+        repo,
         folder: INDEXES.with(|folder| folder.path().to_owned()),
-        exclude: excluded.map(|name| name.value.clone()).collect(),
         hints: Hints::new(),
-    };
-    Listing::look(Arc::new(place), deadline())
+    }
+}
+
+/// Load the rules into both the cache walk and the compiled boundary filters.
+fn ignore(fixture: &mut Fixture, path: &str, text: &str) {
+    let root = &fixture.project.root;
+    commit_rules(root, path, text);
+    fixture.project = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
+}
+
+fn commit_rules(root: &Path, path: &str, text: &str) {
+    fs::write(root.join(path), text).unwrap();
+    git(root, &["add", "--", path]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-qm",
+            "project ignore rules",
+        ],
+    );
 }
 
 fn deadline() -> Instant {

@@ -44,7 +44,7 @@ The `test-scratch` feature makes scratch come from the `FG_TEST_RUNTIME` fixture
 
 ## Tests
 
-Unit tests sit beside the code in each module. The integration tests are Linux only and share one harness, `tests/main.rs` (`capture_fallback`, `reaper`, `waited_writes`). Run them with `./ctl test fastgate`, or from `fastgate`:
+Unit tests sit beside the code in each module. The integration tests are Linux only and share one harness, `tests/main.rs` (`capture_fallback`, `reaper`, `waited_writes`). Run them with `fastgate run machine` from the repo root, or from `fastgate`:
 
 ```sh
 ../scripts/common/memory-scope.sh -- cargo test -p fastgate-exec

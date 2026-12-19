@@ -5,6 +5,7 @@ use super::{Kept, Request, Whole, reads, refusal};
 use crate::Unkeyable;
 use crate::declared::{RunInputs, Scopes, explicit};
 use crate::files::{Files, Kind, Opens};
+use crate::globs::GlobScope;
 use crate::input::InputStamp;
 use crate::outputs::Outputs;
 use sha2::{Digest, Sha256};
@@ -16,6 +17,7 @@ impl RunInputs {
     /// Git would add. Only a proven output may be omitted from those files.
     pub fn scope_to_checkout(
         &mut self,
+        request: &Request<'_>,
         listing: &super::Listing<'_>,
         outputs: &Outputs,
     ) -> Result<(), Unkeyable> {
@@ -27,21 +29,33 @@ impl RunInputs {
             return Err(refusal("the computed program has only a partial inventory"));
         }
         let files = listing.files();
-        let made = files
+        let prefix = Path::new(&listing.place.repo.prefix);
+        // A project exclusion may already have been overridden by reads when
+        // choosing the initial inventory. Do not discard that file again here.
+        let mut made = files
             .untracked()
             .iter()
-            .map(PathBuf::from)
-            .filter(|path| outputs.untracked(path).is_some())
-            .collect::<BTreeSet<_>>();
-        if !made.is_empty() {
-            let without = files
-                .paths()
-                .filter(|p| !whole.kept.holds(p) || made.contains(*p))
-                .map(Path::to_owned)
-                .collect();
-            whole.kept = Kept::new(files, without);
+            .map(Path::new)
+            .filter(|path| {
+                whole.kept.holds(path) && outputs.untracked(path).is_some() && files.lists(path)
+            })
+            .peekable();
+        if made.peek().is_some() {
+            let named = GlobScope::new(&reads(request))?;
+            let mut without = whole.kept.without().clone();
+            for path in made {
+                if !path
+                    .strip_prefix(prefix)
+                    .is_ok_and(|own| named.includes(own))
+                {
+                    without.insert(path.to_owned());
+                }
+            }
+            if without.len() != whole.kept.without().len() {
+                whole.kept = Kept::new(files, without);
+            }
         }
-        let behind = whole.linked(&|_| true, Path::new(&listing.place.repo.prefix))?;
+        let behind = whole.linked(&|_| true, prefix)?;
         self.include(behind);
         Ok(())
     }
@@ -80,8 +94,9 @@ impl RunInputs {
         let lane = Lane::new(request, target, files.root(), &self.stamps)?;
         // A tracked file is an input wherever it lies, so only one that Git would add is asked
         // about, and a tracked one never costs a look for a tag.
-        let made =
-            |name: &str, path: &Path| files.is_untracked(name) && outputs.untracked(path).is_some();
+        let made = |name: &str, path: &Path| {
+            files.is_untracked(name) && outputs.untracked(path).is_some() && !lane.scope.reads(path)
+        };
         let mut kept = lane.partition(files, &made)?;
         for path in sources {
             let name =
@@ -96,6 +111,7 @@ impl RunInputs {
         whole.apply(kept);
         whole.reach_all = request.around.reach_all;
         let behind = whole.linked(&|path| lane.scope.reaches(path), &lane.prefix)?;
+        whole.parent_scope = Some(Box::new(lane.scope));
         self.include(behind);
         Ok(())
     }

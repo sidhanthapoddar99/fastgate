@@ -51,7 +51,7 @@ impl Output {
         index: &Path,
         opens: Option<&Opens>,
         guard_programs: bool,
-    ) -> Result<Read, Stop> {
+    ) -> Result<(Read, Cover), Stop> {
         let names = opens.map(|opens| self.names(look, opens));
         let small = self.loose.len() <= READ_LOOSE;
         let mut wishes: Vec<Wish> = self.loose.into_iter().map(|path| (path, small)).collect();
@@ -61,7 +61,15 @@ impl Output {
             wishes.extend(folder.files.iter().map(|path| (path.clone(), small)));
         }
         wishes.sort_unstable();
-        wishes.dedup_by(|next, kept| next.0 == kept.0);
+        wishes.dedup_by(|next, kept| {
+            if next.0 != kept.0 {
+                return false;
+            }
+            // An explicit read keeps its content proof even when the
+            // same path also belongs to a large output folder.
+            kept.1 |= next.1;
+            true
+        });
         let wishes = Arc::new(wishes);
         let known = store::read(index, &look.root).map_or_else(Table::default, |kept| kept.table);
         let (at, hints) = (Arc::clone(look), known.clone());
@@ -76,7 +84,7 @@ impl Output {
         if let Some(((path, _), _)) = rows.clone().find(|(_, row)| row.is_none()) {
             let within = |folder: &&Folder| Path::new(path).starts_with(&folder.path);
             return Err(match self.folders.iter().find(within) {
-                Some(folder) => too_much(&folder.path, "could not be read in time"),
+                Some(folder) => too_much(&look.exclude, &folder.path, "could not be read in time"),
                 None => Stop::Late,
             });
         }
@@ -91,7 +99,7 @@ impl Output {
         let names = names.into_iter().flatten();
         read.files.extend(names.map(|path| (path, named())));
         keep(index, look, &known, found, &self.cover);
-        Ok(read)
+        Ok((read, self.cover))
     }
 }
 

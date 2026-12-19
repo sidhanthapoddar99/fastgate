@@ -15,6 +15,7 @@ pub const DEFAULT_SET: &str = "@default";
 /// Everything selection needs from a project's config.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Model {
+    pub fastignore: crate::config::FastIgnore,
     /// Ordered explicit rules followed by the independently matched boundaries.
     pub rules: Vec<Rule>,
     /// Owners that are not targets, by name.

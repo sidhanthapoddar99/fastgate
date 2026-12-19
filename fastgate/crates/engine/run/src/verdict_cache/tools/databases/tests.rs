@@ -7,7 +7,6 @@ use fastgate_base::env::LaunchEnv;
 use fastgate_cache::files::Files;
 use fastgate_store::Home;
 use fastgate_workspace::git::Repo;
-use std::collections::BTreeSet;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,7 +52,7 @@ fn look(dir: &std::path::Path) -> Arc<Files> {
     }
     let repo = Repo::open(&root).unwrap();
     let until = Instant::now() + Duration::from_secs(10);
-    let files = Files::look(&repo, &dir.join("index"), &BTreeSet::new(), until);
+    let files = Files::look(&repo, &dir.join("index"), &Default::default(), until);
     Arc::new(files.unwrap())
 }
 

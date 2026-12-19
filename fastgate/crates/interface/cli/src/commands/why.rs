@@ -123,12 +123,15 @@ fn latest_cache(
     }
     let home = fastgate_store::Home::open(&location).ok()?;
     let project = runview::project_id(loaded).ok()?;
-    let note = fastgate_cache::ordinary::Results::read_verdict_note(
+    let mut note = fastgate_cache::ordinary::Results::read_verdict_note(
         &home,
         &project,
         &loaded.root,
         target,
     )?;
+    // The last decision still describes the run, but a later rule may settle its advice.
+    // A request for a specific run uses its original report instead.
+    loaded.project.fastignore.refresh_hints(&mut note.why);
     serde_json::to_value(note).ok()
 }
 
@@ -200,6 +203,9 @@ fn describe(name: &str, target: &explain::Target) -> String {
                 "  {count} protected ignored {entries} outside the pass key"
             );
         }
+        if let Some(message) = runview::cache::preparation(cache) {
+            let _ = writeln!(text, "  {message}");
+        }
         if let Some(detail) = cache.get("changed_ignored") {
             describe_ignored(&mut text, detail);
         }
@@ -248,7 +254,7 @@ fn describe(name: &str, target: &explain::Target) -> String {
         let _ = writeln!(
             text,
             "  ignored folders and files that no change is looked for in: {}. If a test reads one, \
-             name it in the target's `include-ignored`",
+             name it in the target's `reads`",
             names.join(", ")
         );
     }

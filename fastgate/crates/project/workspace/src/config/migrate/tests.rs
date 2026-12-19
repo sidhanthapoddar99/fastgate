@@ -348,3 +348,61 @@ fn partial_write_failure_names_files_already_written_and_one_a_power_cut_may_und
     assert!(fs::read_to_string(&first).unwrap().contains("[test]"));
     assert!(fs::read_to_string(&second).unwrap().contains("[defaults]"));
 }
+
+#[test]
+fn moves_fastignore_and_materializes_inherited_reads_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".fastgate/boundaries")).unwrap();
+    let main = root.join("fastgate.toml");
+    let old = root.join(".fastgate/.fastignore");
+    let boundary = root.join(".fastgate/boundaries/app.toml");
+    fs::write(&old, "# reports\n/out/\n").unwrap();
+    fs::write(
+        &main,
+        "[cache]\nexclude = ['logs']\ninclude-ignored = ['fixture']\n",
+    )
+    .unwrap();
+    fs::write(&boundary, "paths = ['app/**']\nreads = ['shared']\ninclude-ignored = ['data']\n[target.a]\nrunner = 'command'\ncommand = ['true']\n[target.b]\nrunner = 'command'\ncommand = ['true']\nreads = []\ninclude-ignored = []\n").unwrap();
+    let migrate = |dry_run| {
+        migrate_project(
+            &Find::File(main.clone()),
+            None,
+            None,
+            MigrateOptions {
+                dry_run,
+                version: Some("0.4.0"),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    assert!(migrate(true).has_changes());
+    assert!(old.exists() && !root.join(".fastignore").exists());
+    migrate(false);
+    assert!(!old.exists());
+    let patterns = fs::read_to_string(root.join(".fastignore")).unwrap();
+    assert_eq!(patterns, "# reports\n/out/\nlogs\n!/fixture\n");
+    let read = |file| {
+        fs::read_to_string(file)
+            .unwrap()
+            .parse::<toml::Table>()
+            .unwrap()
+    };
+    let config = read(main.clone());
+    assert_eq!(config["general"]["min-version"].as_str(), Some("0.4.0"));
+    assert!(!config.to_string().contains("exclude"));
+    let config = read(boundary);
+    assert!(!config.to_string().contains("include-ignored"));
+    let targets = &config["target"];
+    let reads = targets["a"]
+        .get("reads")
+        .or_else(|| config.get("reads"))
+        .unwrap();
+    assert_eq!(
+        reads.as_array().unwrap(),
+        &["shared", "data"].map(toml::Value::from)
+    );
+    assert!(targets["b"]["reads"].as_array().unwrap().is_empty());
+    assert!(!migrate(false).has_changes());
+}

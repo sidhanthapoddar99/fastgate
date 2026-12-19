@@ -11,6 +11,7 @@ pub mod ignored;
 mod list;
 mod opens;
 mod pool;
+pub(crate) mod preparation;
 mod scan;
 mod seen;
 mod stamp;
@@ -31,7 +32,6 @@ use fastgate_workspace::git::Repo;
 use git::Tree;
 use list::list;
 use scan::{Table, look, scan};
-use seen::Seen;
 use sha2::{Digest, Sha256};
 use stamp::unreadable;
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,13 +77,14 @@ pub struct Files {
     root: PathBuf,
     /// The folder of the indexes.
     folder: PathBuf,
-    exclude: BTreeSet<String>,
+    exclude: fastgate_workspace::config::FastIgnore,
     heads: Vec<git::Head>,
     index: [u8; 32],
     /// The checkout and its submodules.
     trees: Vec<Tree>,
     nested: BTreeSet<String>,
     table: Table,
+    links: OnceLock<Vec<(usize, Option<PathBuf>)>>,
     whole: OnceLock<[u8; 32]>,
     /// The look extended to each target's whole reach last made from this one, which the look
     /// of the moment after extends from.
@@ -106,12 +107,12 @@ struct Kept {
 
 impl Files {
     /// Looks at the checkout of `repo`. `folder` holds the index of each checkout. `exclude` is
-    /// the config's list of names: it takes out untracked files, and credential files that Git
-    /// does not vouch for. A look that runs out of time keeps what it finished for the next one.
+    /// the project rules. Scoped looks omit incidental bytes. A checkout-wide look keeps
+    /// ordinary files until each target restores its declared reads.
     pub fn look(
         repo: &Repo,
         folder: &Path,
-        exclude: &BTreeSet<String>,
+        exclude: &fastgate_workspace::config::FastIgnore,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
         Self::look_with(repo, folder, exclude, until, None)
@@ -120,7 +121,7 @@ impl Files {
     pub(crate) fn look_with(
         repo: &Repo,
         folder: &Path,
-        exclude: &BTreeSet<String>,
+        exclude: &fastgate_workspace::config::FastIgnore,
         until: Instant,
         scopes: Option<Arc<Scopes>>,
     ) -> Result<Self, Unkeyable> {
@@ -158,6 +159,7 @@ impl Files {
             trees: list.trees,
             nested: list.nested,
             table: scan.finish()?,
+            links: OnceLock::new(),
             whole: OnceLock::new(),
             widened: Mutex::default(),
             kept,
@@ -167,6 +169,10 @@ impl Files {
     }
 
     /// The checkout's top, resolved.
+    pub fn exclusions(&self) -> &fastgate_workspace::config::FastIgnore {
+        &self.exclude
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -323,16 +329,36 @@ impl Files {
         &paths[from..from + count]
     }
 
+    /// The scoped scan omits regular files but always identifies links.
+    /// Index the link rows once for all the targets sharing this look.
+    fn listed_links(&self) -> impl Iterator<Item = (&str, Option<&Path>)> {
+        let links = self.links.get_or_init(|| {
+            self.table
+                .seen
+                .iter()
+                .enumerate()
+                .filter_map(|(i, row)| {
+                    let link = row.as_ref().filter(|s| s.kind == Kind::Link)?;
+                    let folder = if link.behind.is_none() {
+                        self.linked_folder(Path::new(&self.table.paths[i]))
+                    } else {
+                        None
+                    };
+                    Some((i, folder))
+                })
+                .collect()
+        });
+        links
+            .iter()
+            .map(|(i, folder)| (self.table.paths[*i].as_str(), folder.as_deref()))
+    }
+
     /// Each listed link that leads to a folder of this checkout: where the link is, and the
     /// folder, both relative to its top.
     pub(crate) fn folder_links(&self) -> Vec<(PathBuf, PathBuf)> {
-        let to_folder = |_: &str, seen: &Seen| seen.kind == Kind::Link && seen.behind.is_none();
-        let links = self.those(to_folder).into_iter();
-        let real = |link: PathBuf| {
-            let folder = self.linked_folder(&link)?;
-            Some((link, folder))
-        };
-        links.filter_map(real).collect()
+        self.listed_links()
+            .filter_map(|(path, folder)| Some((PathBuf::from(path), folder?.to_owned())))
+            .collect()
     }
 
     /// The physical checkout directory behind a link, relative to its top.

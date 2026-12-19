@@ -27,6 +27,8 @@ test-project = []
 fastgate-base.workspace = true
 fastgate-diag.workspace = true
 globset.workspace = true
+ignore.workspace = true
+sha2.workspace = true
 jsonc-parser.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true

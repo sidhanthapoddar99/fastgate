@@ -2,6 +2,10 @@
 //! its runner needs. Other projects can narrow the boundary to the paths they use.
 
 mod budget;
+mod explicit_reads;
+mod hints;
+
+pub(super) use hints::assert_hint;
 
 use super::rust::project_with;
 use crate::common::{Sample, commit, document, git, target};
@@ -299,19 +303,16 @@ fn a_run_that_writes_an_ignored_report_stores_no_pass_until_the_config_leaves_it
             why(&report).contains("holds what it held before"),
             "{report}"
         );
-        assert!(
-            why(&report).contains("add `report.xml` to `[cache] exclude`"),
-            "{report}"
-        );
+        assert_hint(why(&report), "report.xml");
     }
     project.write("note", &format!("{NOTE}wc -l < 'GIT/ran' > report.xml\n"));
     for text in ["another script", "another report"] {
         let report = project.fresh(text);
         assert!(why(&report).contains("`report.xml`"), "{report}");
-        assert!(why(&report).contains("[cache] exclude"), "{report}");
+        assert_hint(why(&report), "report.xml");
     }
-    let config = format!("[cache]\nexclude = ['report.xml']\n{COMMAND}");
-    project.configure(&config);
+    project.write(".fastignore", "/report.xml\n");
+    commit(project.root(), "exclude the generated report");
     project.fresh_once("the config takes the report out");
 }
 
@@ -373,12 +374,15 @@ fn why_names_the_ignored_folders_and_files_that_a_rust_target_does_not_look_at()
     assert!(!named.contains("run.log"), "{report}");
     let out = project.sample.kept_command().args(["why", "t"]).output();
     let text = crate::common::stdout(&out.expect("the binary runs"));
-    assert!(text.contains("web. If a test reads one"), "{text}");
+    assert!(
+        text.contains("web. If a test reads one, name it in the target's `reads`"),
+        "{text}"
+    );
 
     project.write("web/dist/app.js", "two");
     project.reused("nobody named the folder");
     let config = crate::common::project_text(project.root().join("fastgate.toml")).expect("read");
-    project.configure(&format!("{config}include-ignored = ['web/dist/**']\n"));
+    project.configure(&format!("{config}reads = ['web/dist/**']\n"));
     let report = project.fresh_once("the config names the folder");
     let named = target(&report, "t")["cache"]["unwatched"].to_string();
     assert!(!named.contains("web"), "{report}");

@@ -137,7 +137,7 @@ def check(arms, homes, keep, version, commit):
 def files(root):
     """Every installed project input, including the optional reads and ignore files."""
     paths = [root / CONFIG, *sorted(root.glob(".fastgate/boundaries/*.toml")),
-             root / ".fastgate/.fastignore", root / ".fastgate/reads.toml"]
+             root / ".fastignore", root / ".fastgate/reads.toml"]
     return [p.relative_to(root) for p in paths if p.is_file()]
 
 

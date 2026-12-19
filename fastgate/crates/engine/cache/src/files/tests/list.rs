@@ -109,7 +109,7 @@ fn a_repository_inside_the_checkout_gives_no_key_until_it_is_ignored() {
     fixture.exclude = ["nested".into()].into();
     let files = fixture.look();
     assert_eq!(files.again(until()), Ok(()));
-    fixture.exclude.clear();
+    fixture.exclude = Default::default();
     fixture.write(".gitignore", "nested\n");
     fixture.look();
     // One around files that this checkout tracks hides nothing.

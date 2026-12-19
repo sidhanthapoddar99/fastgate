@@ -35,12 +35,14 @@ pub(super) fn run(
     mode: &Mode<'_>,
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
+    if ctx.run_worker.is_some() {
+        crate::frame::worker::receive_known(0);
+    }
     let loaded = run::session_environment::load(args)?;
     let repo = Repo::open(&loaded.root)?;
     if let Some(worker) = &ctx.run_worker {
         // The supervisor holds the checkout lock for its worker, so this check is under it.
         super::exact::check(args, &repo, &loaded)?;
-        crate::frame::worker::receive_known(ctx, 0);
         let selection = Selection::make(loaded, repo, mode)?;
         return work(ctx, args, mode, worker, selection, report);
     }

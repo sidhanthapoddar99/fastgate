@@ -33,7 +33,7 @@ pub use verdict::{
     KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
 pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
-pub use verdict_notes::{ignored, learned};
+pub use verdict_notes::{PreparationChange, PreparationOutcome, ignored, learned};
 
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -186,7 +186,7 @@ impl Results {
         Ok(folder)
     }
 
-    fn open_read_only(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
+    pub fn open_read_only(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
         let folder = Self::existing_folder(home, project)?;
         let keys = home
             .existing_case_keys()
