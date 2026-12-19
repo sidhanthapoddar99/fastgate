@@ -205,6 +205,7 @@ include-ignored = ["fixtures/local"]
 default-excludes = true
 exclude = [".scratch"]
 strip-session-env = ["MY_TERMINAL_INSTANCE"]
+data-names = { "scripts/check.sh" = ["golden.json"] }
 env-mode = "inherit"
 pass-env = ["MY_PASSTHROUGH_VAR"]
 

@@ -43,6 +43,17 @@ runner = "bun"
 paths = ["scripts"]
 isolate = false
 
+[target.web-on-bun]
+boundary = "tools"
+runner = "vitest"
+runtime = "bun"
+
+[target.scripts-exact]
+boundary = "tools"
+runner = "bun"
+bunfig = "bunfig.toml"
+test-files = { root = "scripts", patterns = ["*.test.ts", "!slow.test.ts"] }
+
 [target.native]
 boundary = "tools"
 runner = "cmake"
