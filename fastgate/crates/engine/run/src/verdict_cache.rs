@@ -443,7 +443,7 @@ impl<'a> Run<'a> {
                 name,
                 &pending.key,
                 pending.before.inputs().whole(),
-                note.ignored_pass.as_ref(),
+                note.ignored_pass.as_mut(),
             );
         }
     }
@@ -602,7 +602,7 @@ impl<'a> Run<'a> {
             return;
         };
         let whole = snapshot.inputs().whole();
-        if note.bind_ignored(key, whole, self.run_id)
+        if self.store.bind_ignored(note, key, whole, self.run_id)
             && let Some(whole) = whole
         {
             let redactor = self

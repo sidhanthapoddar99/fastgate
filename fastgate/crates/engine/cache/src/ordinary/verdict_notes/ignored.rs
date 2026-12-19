@@ -1,4 +1,4 @@
-//! Optional evidence about the ignored inputs of a verified pass. It never decides reuse.
+//! Optional evidence about ignored inputs. Only public rows are ever stored.
 
 #[cfg(test)]
 mod tests;
@@ -6,10 +6,7 @@ mod trace;
 
 use super::{Results, VerdictKey, VerdictNote};
 use crate::declared::Whole;
-use fastgate_base::secret::MASK;
-use fastgate_store::CaseKeys;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -18,22 +15,34 @@ use std::{
 type Entries = BTreeMap<String, [u8; 32]>;
 const PART: &str = "ignored files";
 const MAX_SHOWN: usize = 8;
+// Trace pruning may remove both the public rows and their note before a
+// secret rotates. This one empty project marker carries no file identity.
+const PRIVATE: &str = ".ignored-private";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Baseline {
     origin: String,
     part: String,
-    empty: bool,
+    count: usize,
+    /// A later run can no longer recognise a rotated secret. Only names
+    /// proved public by the previous trace can then be carried forward.
+    restricted: bool,
+    #[serde(skip)]
+    public: BTreeSet<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Changes {
     pub origin: String,
     pub partial: bool,
     pub paths: Vec<Entry>,
-    /// Keep a protected name private if it survives a rotation and is written again.
-    #[serde(skip)]
-    hidden: BTreeSet<String>,
+    /// A lower bound when unnamed rows can have replaced each other.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub protected: usize,
+}
+
+fn zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -56,97 +65,101 @@ impl Results {
         self.folder.join(format!("files-{id}.idx"))
     }
 
-    /// Only a new pass produces evidence. A hit can bind a reference even if
-    /// pruning has removed the evidence, without refilling the trace budget.
+    /// Only a fresh pass writes a trace. A busy or broken store loses detail.
     pub fn keep_ignored(
         &self,
         root: &Path,
         target: &str,
-        note: &VerdictNote,
+        note: &mut VerdictNote,
         whole: &Whole,
         sensitive: impl Fn(&str) -> bool,
     ) {
-        let Some(baseline) = &note.ignored_pass else {
+        let Some(baseline) = &mut note.ignored_pass else {
             return;
         };
-        if baseline.empty {
+        if baseline.count == 0 {
             return;
         }
-        let hide =
-            |name: &str| self.private_name(name, sensitive(name), note.changed_ignored.as_ref());
-        let _ = trace::write(
+        let public = std::mem::take(&mut baseline.public);
+        let restricted = baseline.restricted;
+        let marked = std::cell::OnceCell::new();
+        let hide = |name: &str| {
+            if sensitive(name) {
+                marked.get_or_init(|| {
+                    let _ = std::fs::File::create_new(self.folder.join(PRIVATE));
+                });
+                return true;
+            }
+            restricted && !public.contains(name)
+        };
+        baseline.restricted = trace::write(
             &self.ignored_slot(root, target),
             &baseline.part,
             whole.ignored_files(),
             hide,
-        );
+        )
+        .unwrap_or(true);
     }
 
-    fn private_name(
-        &self,
-        name: &str,
-        sensitive: bool,
-        earlier: Option<&Changes>,
-    ) -> Option<String> {
-        if sensitive || protected(name) {
-            return Some(private_id(&self.keys, name));
-        }
-        let old = &earlier?.hidden;
-        if old.is_empty() {
-            return None;
-        }
-        let id = private_id(&self.keys, name);
-        old.contains(&id).then_some(id)
-    }
-
+    /// Consult the previous trace once, even when only a declared creation
+    /// after the lookup might replace a protected map.
     pub fn ignored_changes(
         &self,
         root: &Path,
         target: &str,
         key: &VerdictKey,
         whole: Option<&Whole>,
-        baseline: Option<&Baseline>,
+        baseline: Option<&mut Baseline>,
     ) -> Option<Changes> {
         let old = baseline?;
-        if key.parts.get(PART)? == &old.part {
+        let differs = key.parts.get(PART)? != &old.part;
+        if !differs && !old.restricted {
             return None;
         }
-        let current = whole?.ignored_files();
+        let now = whole?.ignored_files();
         let mut changes = Changes {
             origin: old.origin.clone(),
-            partial: false,
-            paths: Vec::new(),
-            hidden: BTreeSet::new(),
+            ..Default::default()
         };
-        if old.empty {
-            changes.compare(&self.keys, &[], current.iter());
-        } else if trace::compare(
-            &self.keys,
-            &self.ignored_slot(root, target),
-            &old.part,
-            current,
-            &mut changes,
-        )
-        .is_none()
+        if old.count == 0 {
+            changes.compare(&[], now.iter());
+        } else if trace::compare(&self.ignored_slot(root, target), old, now, &mut changes).is_none()
         {
             changes.partial = true;
+            if old.restricted {
+                changes.protected = old.count.abs_diff(now.len());
+            }
         }
-        Some(changes)
+        differs.then_some(changes)
     }
 }
 
-impl VerdictNote {
-    pub fn bind_ignored(&mut self, key: &VerdictKey, whole: Option<&Whole>, origin: &str) -> bool {
-        let previous = self.ignored_pass.take();
+impl Results {
+    pub fn bind_ignored(
+        &self,
+        note: &mut VerdictNote,
+        key: &VerdictKey,
+        whole: Option<&Whole>,
+        origin: &str,
+    ) -> bool {
+        let previous = note.ignored_pass.take();
         let Some((part, whole)) = key.parts.get(PART).zip(whole) else {
             return false;
         };
-        self.ignored_pass = Some(Baseline {
+        let count = whole.ignored_files().len();
+        let changed = previous.as_ref().is_none_or(|old| old.part != *part);
+        let restricted = count != 0
+            && (previous.as_ref().is_some_and(|old| old.restricted)
+                || (changed && note.state == super::VerdictState::Reused)
+                || (previous.is_none() && self.folder.join(PRIVATE).try_exists().unwrap_or(true)));
+        note.ignored_pass = Some(Baseline {
             origin: origin.to_owned(),
             part: part.clone(),
-            empty: whole.ignored_files().is_empty(),
+            count,
+            restricted,
+            public: previous.map(|old| old.public).unwrap_or_default(),
         });
-        previous.is_none_or(|old| old.part != *part)
+        changed
     }
 }
 
@@ -155,54 +168,55 @@ fn protected(name: &str) -> bool {
         || !fastgate_base::path::checkout_label(name.trim_end_matches('/'))
 }
 
-// NUL cannot begin a checkout path. A home-keyed identifier lets the next
-// lookup recognise an unchanged private name without retaining its spelling.
-fn private_id(keys: &CaseKeys, name: &str) -> String {
-    let digest = Sha256::new_with_prefix(b"ignored path\0")
-        .chain_update(name)
-        .finalize();
-    format!(
-        "\0{}",
-        fastgate_base::hex::encode(keys.for_result(&digest.into()))
-    )
-}
-
 impl Changes {
-    /// Once the new trace is written the report needs only the display names.
     pub fn redact(&mut self, sensitive: impl Fn(&str) -> bool) {
-        self.hidden.clear();
-        for entry in &mut self.paths {
-            if sensitive(&entry.path) {
-                entry.path = MASK.to_owned();
+        let before = self.paths.len();
+        self.paths.retain(|entry| !sensitive(&entry.path));
+        self.protected += before - self.paths.len();
+    }
+
+    /// With a rotated secret, compare only the public rows. A path that
+    /// looks new may be an old secret. Never need a list of those paths.
+    fn public_only(&mut self, rows: &[(&str, &[u8; 32])], now: &Entries, old: &mut Baseline) {
+        let mut remaining = now.len();
+        for &(name, digest) in rows {
+            old.public.insert(name.to_owned());
+            match now.get(name) {
+                None => {
+                    self.push(name, Change::Removed);
+                }
+                Some(current) => {
+                    remaining -= 1;
+                    if current != digest {
+                        self.push(name, Change::Changed);
+                    }
+                }
             }
+        }
+        if !self.partial {
+            self.count_hidden(old.count - rows.len(), remaining);
         }
     }
 
-    /// A name that no longer matches a secret can still be private in the old
-    /// pass. Only names absent from the visible rows need a keyed comparison.
+    // A count change proves at least that many differences. An unchanged
+    // count and a different map prove one if every public entry matched.
+    fn count_hidden(&mut self, before: usize, after: usize) {
+        self.protected = before.abs_diff(after);
+        if self.paths.is_empty() && self.protected == 0 {
+            self.protected = 1;
+        }
+        self.partial |= before > 0 && after > 0;
+    }
+
     fn compare<'a>(
         &mut self,
-        keys: &CaseKeys,
         old: &[(&str, &[u8; 32])],
         now: impl Iterator<Item = (&'a String, &'a [u8; 32])>,
     ) {
-        let mut hidden = old
-            .iter()
-            .copied()
-            .filter(|(p, _)| p.starts_with('\0'))
-            .collect::<BTreeMap<_, _>>();
         let mut now = now.peekable();
-        let mut addition = |changes: &mut Self, name: &str, digest: &[u8; 32]| {
-            if !hidden.is_empty()
-                && let Some(before) = hidden.remove(private_id(keys, name).as_str())
-            {
-                return before == digest || changes.push(MASK, Change::Changed);
-            }
-            changes.push(name, Change::Added)
-        };
-        for &(path, digest) in old.iter().filter(|(p, _)| !p.starts_with('\0')) {
-            while let Some((name, d)) = now.next_if(|(name, _)| name.as_str() < path) {
-                if !addition(self, name, d) {
+        for &(path, digest) in old {
+            while let Some((name, _)) = now.next_if(|(name, _)| name.as_str() < path) {
+                if !self.push(name, Change::Added) {
                     return;
                 }
             }
@@ -215,32 +229,28 @@ impl Changes {
                 return;
             }
         }
-        for (path, digest) in now {
-            if !addition(self, path, digest) {
-                return;
-            }
-        }
-        for _ in hidden {
-            if !self.push(MASK, Change::Removed) {
+        for (path, _) in now {
+            if !self.push(path, Change::Added) {
                 return;
             }
         }
     }
 
     fn push(&mut self, path: &str, change: Change) -> bool {
-        if self.paths.len() == MAX_SHOWN {
+        if self.paths.len() + self.protected == MAX_SHOWN {
             self.partial = true;
             return false;
         }
-        let path = if protected(path) || path.len() > 512 {
-            MASK
+        if protected(path) {
+            self.protected += 1;
+        } else if path.len() > 512 {
+            self.partial = true;
         } else {
-            path
-        };
-        self.paths.push(Entry {
-            path: path.to_owned(),
-            change,
-        });
+            self.paths.push(Entry {
+                path: path.to_owned(),
+                change,
+            });
+        }
         true
     }
 }

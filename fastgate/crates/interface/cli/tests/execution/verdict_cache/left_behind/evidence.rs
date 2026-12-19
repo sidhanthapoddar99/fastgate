@@ -77,17 +77,10 @@ fn ignored_names_remain_private_after_rotating_a_secret() {
     assert_eq!(leaks, 0, "an ignored trace stored the literal name");
     std::fs::remove_file(project.root().join(name)).unwrap();
     let removed = invoke("replacement-token-5781002");
-    for (report, action) in [
-        (&added, "added"),
-        (&changed, "changed"),
-        (&removed, "removed"),
-    ] {
+    for report in [&added, &changed, &removed] {
         let diff = &target(report, "t")["cache"]["changed_ignored"];
-        assert_eq!(
-            diff["paths"],
-            serde_json::json!([{"change":action, "path":"[redacted]"}]),
-            "{diff}"
-        );
+        assert_eq!(diff["paths"], serde_json::json!([]), "{diff}");
+        assert_eq!(diff["protected"], 1, "{diff}");
     }
     let stored = check_reads::files(&cache);
     assert!(
@@ -105,7 +98,7 @@ fn ignored_names_remain_private_after_rotating_a_secret() {
     ] {
         let out = project.sample.kept_command().args(args).output().unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
-        assert!(out.status.success() && text.contains("[redacted]") && !text.contains(TOKEN));
+        assert!(out.status.success() && text.contains("protected") && !text.contains(TOKEN));
     }
 }
 
@@ -187,5 +180,101 @@ fn only_the_worker_that_keeps_the_miss_reads_each_trace() {
             opens += usize::from(event.events().contains(ReadFlags::OPEN));
         }
         assert_eq!(opens, 1, "{report}");
+    }
+}
+
+#[test]
+fn declared_creation_after_rotation_cannot_republish_the_old_name() {
+    const TOKEN: &str = "first-test-token-7272";
+    for evict in ["none", "index", "all"] {
+        let project = Project::command(&format!(
+            "include = ['gen/**']\n{COMMAND}rewrites = ['gen/made.txt']\n"
+        ));
+        project.write(".gitignore", "/target\n/gen/\n");
+        let name = format!("gen/{TOKEN}.txt");
+        project.write(&name, "unchanged");
+        commit(project.root(), "protected ignored name");
+        let invoke = |token: &str| {
+            let out = project
+                .sample
+                .kept_command()
+                .env("GITHUB_TOKEN", token)
+                .args(["run", "--json", "t"])
+                .output()
+                .unwrap();
+            let (report, code) = crate::common::document(&out);
+            assert_eq!(code, 0);
+            assert!(!report.to_string().contains(TOKEN));
+            assert!(super::why(&report).contains("was stored"));
+            report
+        };
+        let home = project.sample.home.path().join("fastgate");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("fastgate.toml"),
+            "[retention]\nmax-trace-bytes = 0\n",
+        )
+        .unwrap();
+        invoke(TOKEN);
+        let cache = project.sample.home.path().join("fastgate/cache");
+        let traces = || {
+            check_reads::files(&cache)
+                .into_iter()
+                .filter(|(path, data)| path.ends_with(".idx") && data.get(64) == Some(&b'\n'))
+        };
+        if evict == "all" {
+            let output = project
+                .sample
+                .kept_command()
+                .args(["cache", "prune", "--apply", "--json"])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(
+                traces().count(),
+                0,
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(
+                !check_reads::files(&cache)
+                    .keys()
+                    .any(|name| name.contains("stat-") && name.ends_with(".json"))
+            );
+        } else if evict == "index" {
+            for (path, _) in traces() {
+                std::fs::remove_file(cache.join(path)).unwrap();
+            }
+        }
+        project.write(
+            "note",
+            &format!(
+                "{}[ -e gen/made.txt ] || printf made > gen/made.txt\n",
+                super::NOTE
+            ),
+        );
+        commit(project.root(), "a declared creation");
+        invoke("next-test-token-3838");
+        assert!(project.root().join("gen/made.txt").exists());
+        assert!(
+            traces().all(|(_, bytes)| !String::from_utf8_lossy(&bytes).contains(TOKEN)),
+            "replacement exposed the old name (evicted={evict})"
+        );
+        std::fs::remove_file(project.root().join(&name)).unwrap();
+        let removed = invoke("next-test-token-3838");
+        assert_eq!(
+            target(&removed, "t")["cache"]["changed_ignored"]["protected"],
+            1
+        );
+        let id = removed["run_id"].as_str().unwrap();
+        for args in [
+            vec!["why", "t"],
+            vec!["why", "t", "--json"],
+            vec!["why", "t", "--run", id],
+            vec!["why", "t", "--run", id, "--json"],
+        ] {
+            let out = project.sample.kept_command().args(args).output().unwrap();
+            assert!(out.status.success() && !String::from_utf8_lossy(&out.stdout).contains(TOKEN));
+        }
     }
 }

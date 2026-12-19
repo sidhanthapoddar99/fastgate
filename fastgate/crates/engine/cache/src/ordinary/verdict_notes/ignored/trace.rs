@@ -1,10 +1,8 @@
-//! A sealed, replaceable index. Store the two ends so a large first folder cannot
-//! crowd out the last. Never infer an addition in the unrecorded middle.
-
-use super::{CaseKeys, Changes, Entries};
+//! A sealed, replaceable index. Only public rows reach the encoder.
+use super::{Baseline, Changes, Entries, protected};
 use crate::maintenance::{self, LockMode};
 use crate::ordinary::sealed;
-use fastgate_base::fs::regular;
+use fastgate_base::fs::{flock, regular};
 use std::{io, ops::Bound, path::Path};
 
 const LIMIT: usize = 1 << 20;
@@ -12,35 +10,60 @@ const PART: usize = 64;
 const HEADER: usize = PART + 4 + 1;
 const PAYLOAD: usize = LIMIT - sealed::HEAD;
 
+/// The project has one staging file. Pruning takes the ordinary lock
+/// exclusively, and pass lookups can share it throughout a trace write.
+pub(super) fn with_writer<T>(
+    path: &Path,
+    write: impl FnOnce(&Path) -> io::Result<T>,
+) -> io::Result<T> {
+    maintenance::with_ordinary(path, LockMode::TryShared, |path| {
+        let file = flock::open_lock_file_nonblocking(&path.with_file_name(".ignored.lock"))?;
+        let _writer = flock::FileLock::try_exclusive(file).map_err(io::Error::from)?;
+        write(path)
+    })?
+}
+
 pub(super) fn write(
     path: &Path,
     part: &str,
     files: &Entries,
-    hide: impl Fn(&str) -> Option<String>,
-) -> io::Result<()> {
+    hide: impl Fn(&str) -> bool,
+) -> io::Result<bool> {
     if part.len() != PART {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let mut bytes = Vec::with_capacity((HEADER + files.len().saturating_mul(96)).min(PAYLOAD));
     bytes.extend_from_slice(part.as_bytes());
     bytes.resize(HEADER, 0);
+    let mut restricted = false;
+    let mut keep = |name: &str| {
+        if protected(name) {
+            return false;
+        }
+        if hide(name) {
+            restricted = true;
+            return false;
+        }
+        true
+    };
     let half = HEADER + (PAYLOAD - HEADER) / 2;
-    let front = append(&mut bytes, files.iter(), half, &hide);
-    let rest = files.len() - front;
-    let back = append(&mut bytes, files.iter().rev().take(rest), PAYLOAD, &hide);
+    let (seen, front) = append(&mut bytes, files.iter(), half, &mut keep);
+    let rest = files.len() - seen;
+    let (back, _) = append(
+        &mut bytes,
+        files.iter().rev().take(rest),
+        PAYLOAD,
+        &mut keep,
+    );
     bytes[PART..PART + 4].copy_from_slice(&(front as u32).to_le_bytes());
-    // Older indexes may have retained a secret name in plaintext. Never
-    // render one of those rows after the original secret has rotated.
-    bytes[PART + 4] = 2 + u8::from(back < rest);
+    bytes[PART + 4] = 4 + u8::from(back < rest);
     let sealed = sealed::seal(&bytes);
-    maintenance::with_ordinary(path, LockMode::Exclusive, |path| {
+    with_writer(path, |path| {
         let pending = stage(path, &sealed)?;
         std::fs::rename(pending, path)
-    })?
+    })?;
+    Ok(restricted)
 }
-
-/// The ordinary lock gives the project one staging file. After a killed
-/// writer the next one replaces it, and the trace budget can reclaim it.
 pub(super) fn stage(path: &Path, bytes: &[u8]) -> io::Result<std::path::PathBuf> {
     use std::io::Write;
     let pending = path.with_file_name(maintenance::IGNORED_PENDING);
@@ -61,43 +84,45 @@ fn append<'a>(
     bytes: &mut Vec<u8>,
     rows: impl Iterator<Item = (&'a String, &'a [u8; 32])>,
     limit: usize,
-    hide: &impl Fn(&str) -> Option<String>,
-) -> usize {
-    let mut count = 0;
-    for (path, digest) in rows {
-        let private = hide(path);
-        let path = private.as_deref().unwrap_or(path);
-        let Ok(len) = u16::try_from(path.len()) else {
+    keep: &mut impl FnMut(&str) -> bool,
+) -> (usize, usize) {
+    let (mut seen, mut public) = (0, 0);
+    let mut budget = limit - bytes.len();
+    for (name, digest) in rows {
+        let Ok(len) = u16::try_from(name.len()) else {
             break;
         };
-        if bytes.len() + 2 + path.len() + digest.len() > limit {
+        let Some(left) = budget.checked_sub(2 + name.len() + digest.len()) else {
             break;
+        };
+        budget = left;
+        seen += 1;
+        if !keep(name) {
+            continue;
         }
         bytes.extend_from_slice(&len.to_le_bytes());
-        bytes.extend_from_slice(path.as_bytes());
+        bytes.extend_from_slice(name.as_bytes());
         bytes.extend_from_slice(digest);
-        count += 1;
+        public += 1;
     }
-    count
+    (seen, public)
 }
 
 pub(super) fn compare(
-    keys: &CaseKeys,
     path: &Path,
-    part: &str,
+    old: &mut Baseline,
     now: &Entries,
     changes: &mut Changes,
 ) -> Option<()> {
     let bytes = regular::read(path, LIMIT).ok()??;
     let mut data = sealed::open(&bytes)?;
-    // A concurrent writer can replace the slot independently of the latest note.
-    if take::<PART>(&mut data)? != part.as_bytes() {
+    if take::<PART>(&mut data)? != old.part.as_bytes() {
         return None;
     }
     let front = u32::from_le_bytes(*take(&mut data)?) as usize;
     let partial = match *take(&mut data)? {
-        [2] => false,
-        [3] => true,
+        [4] => false,
+        [5] => true,
         _ => return None,
     };
     let mut rows = Vec::with_capacity(data.len() / 96);
@@ -108,39 +133,34 @@ pub(super) fn compare(
         rows.push((std::str::from_utf8(path).ok()?, take::<32>(&mut data)?));
     }
     rows.get_mut(front..)?.reverse();
-    if !rows
-        .iter()
-        .map(|(path, _)| path)
-        .filter(|p| !p.starts_with('\0'))
-        .is_sorted_by(|a, b| a < b)
-    {
+    if rows.len() > old.count || !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         return None;
     }
-    // Protect even a private row just outside a proven comparison range
-    // if the next pass keeps it again.
-    changes.hidden.extend(
-        rows.iter()
-            .filter(|(name, _)| name.starts_with('\0'))
-            .map(|(name, _)| name.to_string()),
-    );
     changes.partial = partial;
-    if !partial {
-        changes.compare(keys, &rows, now.iter());
+    if old.restricted {
+        changes.public_only(&rows, now, old);
+    } else if !partial {
+        changes.compare(&rows, now.iter());
+        let hidden = old.count - rows.len();
+        if hidden > 0 {
+            if changes.partial {
+                changes.protected = 0;
+            } else {
+                changes.count_hidden(hidden, changes.protected);
+            }
+        }
     } else {
         let (head, tail) = rows.split_at(front);
-        // A protected name cannot prove the end of a sorted range.
-        if let Some(i) = head.iter().rposition(|(name, _)| !name.starts_with('\0')) {
-            let head = &head[..=i];
-            let end = &head[i].0;
+        if let Some((end, _)) = head.last() {
             let range = (Bound::Unbounded, Bound::Included(*end));
-            changes.compare(keys, head, now.range::<str, _>(range));
+            changes.compare(head, now.range::<str, _>(range));
         }
-        if let Some(i) = tail.iter().position(|(name, _)| !name.starts_with('\0')) {
-            let tail = &tail[i..];
-            let start = &tail[0].0;
+        if let Some((start, _)) = tail.first() {
             let range = (Bound::Included(*start), Bound::Unbounded);
-            changes.compare(keys, tail, now.range::<str, _>(range));
+            changes.compare(tail, now.range::<str, _>(range));
         }
+        // A missing middle cannot establish how many unnamed rows changed.
+        changes.protected = 0;
     }
     Some(())
 }

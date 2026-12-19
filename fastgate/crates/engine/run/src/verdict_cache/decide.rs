@@ -642,7 +642,12 @@ impl<'a> Run<'a> {
             });
         }
         note.why.push_str(&pending.before.data_note);
-        note.bind_ignored(&pending.key, pending.before.inputs().whole(), &pass.origin);
+        self.store.bind_ignored(
+            &mut note,
+            &pending.key,
+            pending.before.inputs().whole(),
+            &pass.origin,
+        );
         self.decisions.insert(target, (Some(pending.key), note));
         let reused = ReusedPass {
             origin: pass.origin,
