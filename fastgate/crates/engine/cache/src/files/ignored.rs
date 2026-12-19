@@ -95,8 +95,8 @@ pub struct Ignored {
     files: Digests,
     /// The revision of everything above, which also shows a change that was undone.
     pub(super) revisions: Digests,
-    /// Parent revisions for absent literal reads, compared only within a run.
-    pub(super) missing: Digests,
+    /// Parent revisions for absent literal reads and possible glob matches, compared only within a run.
+    pub(super) read_parents: Digests,
     /// Only the final look classifies new entries. Handed-off starts never publish outputs.
     reads: Option<(PathBuf, crate::globs::GlobScope)>,
     /// The ignored folders that were looked into.
@@ -123,7 +123,7 @@ pub(crate) struct IgnoredHandoff {
     installed: Digests,
     files: Digests,
     revisions: Digests,
-    missing: Digests,
+    read_parents: Digests,
     folders: Vec<String>,
     packages: Vec<String>,
     unwatched: Vec<PathBuf>,
@@ -139,7 +139,7 @@ impl Ignored {
             installed: self.installed.clone(),
             files: self.files.clone(),
             revisions: self.revisions.clone(),
-            missing: self.missing.clone(),
+            read_parents: self.read_parents.clone(),
             folders: self.folders.clone(),
             packages: self.packages.clone(),
             unwatched: self.unwatched.clone(),
@@ -156,7 +156,7 @@ impl Ignored {
             visited: Vec::new(),
             files: handoff.files,
             revisions: handoff.revisions,
-            missing: handoff.missing,
+            read_parents: handoff.read_parents,
             reads: None,
             folders: handoff.folders,
             packages: handoff.packages,
@@ -352,10 +352,10 @@ impl Ignored {
     /// The digest of every revision. It never holds in another checkout.
     pub fn revisions(&self) -> [u8; 32] {
         let files = digest(&self.revisions);
-        if self.missing.is_empty() {
+        if self.read_parents.is_empty() {
             return files;
         }
-        super::stamp::sealed(&[&files, &digest(&self.missing)])
+        super::stamp::sealed(&[&files, &digest(&self.read_parents)])
     }
 }
 
@@ -410,7 +410,7 @@ fn collect(
     {
         node::above(look, &mut walk)?;
     }
-    let missing = walk.explicit_reads(files, &loose)?;
+    let read_parents = walk.explicit_reads(files, entries, &loose)?;
     let guard_programs = !change_time && walk.over_listing_limit();
     let links = walk.linked_folders();
     let Walk {
@@ -457,7 +457,7 @@ fn collect(
     });
     let named = named.unwrap_or_default();
     Ok(Ignored {
-        missing,
+        read_parents,
         reads: Some(globs.into_reads()),
         named,
         installed: packages.content,

@@ -206,7 +206,7 @@ impl Directories {
             directories.insert(name.trim_end_matches('/').into());
         }
         directories.extend(ignored.visited.iter().map(PathBuf::from));
-        directories.extend(ignored.missing.keys().map(PathBuf::from));
+        directories.extend(ignored.read_parents.keys().map(PathBuf::from));
         let project = files.root.join(&files.repo.prefix);
         add_stamps(&mut rows, stamps, &project, files.root());
         for name in rows.keys().filter(|p| !p.starts_with("..")) {
@@ -324,8 +324,27 @@ fn collapsed(
             dirs.insert(parent.to_owned());
         }
     }
+    untracked_folders(
+        files,
+        entries,
+        until,
+        |path| !files.exclude.skips(path, true),
+        &mut dirs,
+    )?;
+    Ok(dirs)
+}
+
+/// Only Git's collapsed, untracked trees may contain empty directories
+/// missing from both lists. Descend only where this consumer needs them.
+pub(super) fn untracked_folders(
+    files: &Files,
+    entries: &Entries,
+    until: Instant,
+    enter: impl Fn(&Path) -> bool,
+    dirs: &mut BTreeSet<PathBuf>,
+) -> Result<(), Unkeyable> {
     if files.trees.iter().all(|tree| tree.folders.is_empty()) {
-        return Ok(dirs);
+        return Ok(());
     }
     let hidden: BTreeSet<_> = entries
         .iter()
@@ -339,7 +358,7 @@ fn collapsed(
         remaining(until)?;
         if hidden.contains(path.as_path())
             || fastgate_base::forbidden(&path)
-            || files.exclude.skips(&path, true)
+            || !enter(&path)
             || files
                 .nested
                 .contains(path.to_str().ok_or_else(unavailable)?)
@@ -364,7 +383,7 @@ fn collapsed(
         }
         dirs.insert(path);
     }
-    Ok(dirs)
+    Ok(())
 }
 
 fn remaining(until: Instant) -> Result<(), Unkeyable> {

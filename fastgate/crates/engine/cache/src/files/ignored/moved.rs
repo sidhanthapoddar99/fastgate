@@ -20,8 +20,8 @@ impl Ignored {
         paths.find(changed).map(PathBuf::from)
     }
 
-    pub(crate) fn same_missing_parents(&self, now: &Self) -> bool {
-        self.missing == now.missing
+    pub(crate) fn same_read_parents(&self, now: &Self) -> bool {
+        self.read_parents == now.read_parents
     }
 
     pub(crate) fn declared_read(&self, path: &Path) -> bool {

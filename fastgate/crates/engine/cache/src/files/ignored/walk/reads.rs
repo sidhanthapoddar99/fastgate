@@ -1,9 +1,11 @@
 //! A read names the spelling the process opens. A Git row for the
 //! destination, or its absence, says nothing about the links on that path.
 
+mod parents;
+
 use super::{Take, Walk};
-use crate::files::ignored::Digests;
-use crate::files::stamp::{Stamp, refused};
+use crate::files::ignored::{Digests, Entries};
+use crate::files::stamp::refused;
 use crate::files::{Files, Kind, Stop};
 use fastgate_base::path::slashes;
 use std::path::Path;
@@ -12,18 +14,21 @@ impl Walk<'_> {
     pub(in crate::files::ignored) fn explicit_reads(
         &mut self,
         files: &Files,
+        entries: &Entries,
         loose: &[String],
     ) -> Result<Digests, Stop> {
-        let mut missing = Digests::new();
+        let mut read_parents = Digests::new();
         let mut expand = false;
+        let mut roots = std::collections::BTreeSet::new();
         for read in &self.wanted.reads {
             if crate::globs::pattern(&read.glob) {
+                roots.insert(self.wanted.project.join(crate::globs::start(&read.glob)));
                 expand = true;
                 continue;
             }
             let own = self.wanted.project.join(&read.glob);
             let path = slashes(&own).ok_or_else(|| refused(".", "has an invalid declared read"))?;
-            expand |= self.read_path(&path, files, Some(&mut missing))?;
+            expand |= self.read_path(&path, files, Some(&mut read_parents))?;
         }
         // A check tool reports its own reads. Its inventory already holds
         // links by text and destination and its reported reads must be
@@ -47,8 +52,11 @@ impl Walk<'_> {
             for name in names {
                 self.read_path(&name, files, None)?;
             }
+            if !roots.is_empty() {
+                self.glob_parents(files, entries, &roots, &mut read_parents)?;
+            }
         }
-        Ok(missing)
+        Ok(read_parents)
     }
 
     // A pattern can cross a listed directory link. Git never lists its
@@ -79,7 +87,7 @@ impl Walk<'_> {
         &mut self,
         path: &str,
         files: &Files,
-        missing: Option<&mut Digests>,
+        read_parents: Option<&mut Digests>,
     ) -> Result<bool, Stop> {
         self.check_time(path)?;
         let own = Path::new(path);
@@ -96,13 +104,9 @@ impl Walk<'_> {
         let Some((chain, real)) = self.chain(path, &full, true) else {
             // Only a literal can be optional. A glob match we just
             // listed must still exist, and no broken link proves absence.
-            let missing = missing.ok_or_else(lost)?;
+            let read_parents = read_parents.ok_or_else(lost)?;
             let parent = missing_parent(&self.look.root, own).ok_or_else(lost)?;
-            if let std::collections::btree_map::Entry::Vacant(entry) = missing.entry(parent) {
-                let dir = self.look.root.join(entry.key());
-                let revision = Stamp::revision(&dir).ok_or_else(lost)?;
-                entry.insert(revision);
-            }
+            self.record_parent(read_parents, &parent)?;
             return Ok(false);
         };
         let meta = real.symlink_metadata().map_err(|_| lost())?;
@@ -131,6 +135,9 @@ impl Walk<'_> {
 /// reads and removes the missing entry between the two looks.
 fn missing_parent(root: &Path, name: &Path) -> Option<String> {
     use fastgate_base::fs::windows_rules::Input;
+    if fastgate_base::forbidden(name) || name.starts_with(".git") {
+        return None;
+    }
     let mut path = root.to_owned();
     for part in name.components() {
         let std::path::Component::Normal(part) = part else {

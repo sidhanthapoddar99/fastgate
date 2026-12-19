@@ -229,10 +229,19 @@ fn mixed(read: &str) {
 /// before removing the file. Only the first invocation has a writer.
 #[cfg(unix)]
 fn late_read(pattern: &str, remove: bool) {
+    late_read_beside(pattern, remove, Some("/out/\n"));
+}
+
+#[cfg(unix)]
+fn late_read_beside(pattern: &str, remove: bool, ignored: Option<&str>) {
     let p = Project::command(&format!("{COMMAND}reads=['{pattern}']\ntimeout='15s'\n"));
-    p.write(".gitignore", "/out/\n");
+    if let Some(rule) = ignored {
+        p.write(".gitignore", rule);
+        p.write("out/sub/keep", "stable");
+    } else {
+        fs::create_dir_all(p.root().join("out/sub")).unwrap();
+    }
     p.write(".fastignore", "/out/\n");
-    p.write("out/sub/keep", "stable");
     let cleanup = if remove {
         "rm out/sub/optional.in"
     } else {
@@ -299,4 +308,24 @@ fn a_declared_read_that_appears_then_disappears_leaves_no_pass() {
 #[test]
 fn a_new_match_of_a_declared_glob_is_not_an_output() {
     late_read("out/sub/*.in", false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_glob_match_that_disappears_leaves_no_pass() {
+    late_read("out/sub/*.in", true);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_transient_match_below_a_wildcard_folder_leaves_no_pass() {
+    late_read("out/*/*.in", true);
+    late_read("out/**/*.in", true);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_transient_glob_match_in_a_mixed_or_empty_folder_leaves_no_pass() {
+    late_read_beside("out/*/*.in", true, Some("*.in\n"));
+    late_read_beside("out/*/*.in", true, None);
 }
