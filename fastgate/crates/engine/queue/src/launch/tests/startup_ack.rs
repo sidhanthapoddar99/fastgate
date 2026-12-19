@@ -48,6 +48,13 @@ fn external_memory_is_carved_once_before_worker_handoff() {
     let finished = started.wait().unwrap();
     assert!(matches!(finished.ended, super::Ended::Exited(status) if status.success()));
     assert!(root.path().join("verified").exists());
+    assert_eq!(
+        lease.services_to_retire().unwrap(),
+        ["fixture".into()].into()
+    );
+    let registration = lease.registration();
+    lease.release().unwrap();
+    verify_retained_charge(&store, registration);
 }
 
 const SPLIT_CASE: &str =
@@ -97,6 +104,8 @@ fn verify_worker_split(root: &Path) {
         runner
     );
     lease.verify_capture_scope().unwrap();
+    lease.register_service("fixture".into()).unwrap();
+    assert!(lease.services_to_retire().is_err());
     std::fs::write(root.join("verified"), "ok").unwrap();
 }
 
@@ -238,4 +247,35 @@ fn started_payload(ready: &Path) -> u32 {
         );
         std::thread::yield_now();
     }
+}
+
+#[test]
+fn a_dead_worker_with_external_services_stays_charged_across_boots() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, lease, _) = planned(root.path());
+    let registration = lease.registration();
+    let mut record = store.registered_launch(&registration).unwrap();
+    record.external_services.insert("fixture".into());
+    record.boot_id = Some("previous-boot".into());
+    std::fs::write(
+        store.launch_path(lease.run()),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    lease.release().unwrap();
+    verify_retained_charge(&store, registration);
+}
+
+fn verify_retained_charge(
+    store: &crate::Store,
+    registration: fastgate_schedule::model::Registration,
+) {
+    assert!(store.scan().unwrap().registered(&registration).is_some());
+    let (owner, handles) = store.abandoned_services().unwrap().pop().unwrap();
+    assert_eq!(owner, registration);
+    let mut other = owner.clone();
+    other.seq += 1;
+    assert!(store.services_retired(&other, &handles).is_err());
+    store.services_retired(&owner, &handles).unwrap();
+    assert!(store.scan().unwrap().registered(&registration).is_none());
 }

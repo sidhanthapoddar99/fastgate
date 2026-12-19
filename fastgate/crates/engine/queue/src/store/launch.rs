@@ -87,6 +87,9 @@ pub struct LaunchRecord {
     /// Part of the original charge reserved for services outside the run's cgroup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) external_memory: Option<std::num::NonZeroU64>,
+    /// Independently owned services still charged to this exact registration.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub(crate) external_services: std::collections::BTreeSet<String>,
 }
 
 impl LaunchRecord {
@@ -115,6 +118,7 @@ impl LaunchRecord {
             reservation: None,
             remaining_threads: None,
             external_memory: None,
+            external_services: Default::default(),
         }
     }
 
@@ -273,6 +277,9 @@ impl Store {
         match self.launch_record(&run) {
             Ok(Some(record)) => {
                 let presence = self.launch_presence(&record);
+                if presence == Presence::Absent && !record.external_services.is_empty() {
+                    return Presence::Present;
+                }
                 let phase = LaunchPhase::read(&record);
                 // A lost reply can leave the monitor claim as the only evidence of submission.
                 if presence != Presence::Absent

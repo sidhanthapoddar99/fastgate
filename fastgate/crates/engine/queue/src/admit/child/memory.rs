@@ -249,16 +249,17 @@ mod tests {
 
         #[test]
         fn external_memory_is_never_offered_to_children() {
+            const MIB: u64 = 1 << 20;
             let dir = tempfile::tempdir().unwrap();
             let store = Store::at(&dir.path().join("queue")).unwrap();
             let group = dir.path().join("parent.slice");
             std::fs::create_dir(&group).unwrap();
-            std::fs::write(group.join("memory.max"), "300").unwrap();
+            std::fs::write(group.join("memory.max"), (300 * MIB).to_string()).unwrap();
             std::fs::write(group.join("memory.current"), "0").unwrap();
             std::fs::write(group.join("memory.swap.max"), "0").unwrap();
             let fastgate_base::fs::file::FileId { device, inode } =
                 crate::store::identity(&group).unwrap();
-            let parent = grant("parent", 1, 400, None);
+            let parent = grant("parent", 1, 400 * MIB, None);
             let registration = parent.ticket.registration();
             let mut launch = LaunchRecord::admitted();
             launch.registered = Some(registration.seq);
@@ -270,16 +271,19 @@ mod tests {
                 invocation: "a".repeat(32),
             };
             let mut wire = serde_json::to_value(launch).unwrap();
-            wire["external_memory"] = serde_json::json!(100);
+            wire["external_memory"] = serde_json::json!(100 * MIB);
             let launch = serde_json::from_value(wire).unwrap();
             let a = store.admission().unwrap();
             let _held = store.write_lease_with_launch(&a, &parent, &launch).unwrap();
             a.release().unwrap();
             let scan = store.scan().unwrap();
-            assert_eq!(scan.leases[0].lease.grant.memory, 400);
-            assert_eq!(store.enclosing_memory(&scan, &registration).unwrap().0, 300);
-            assert_eq!(store.child_room(&scan, &registration).unwrap(), 300);
-            std::fs::write(group.join("memory.max"), "400").unwrap();
+            assert_eq!(scan.leases[0].lease.grant.memory, 400 * MIB);
+            assert_eq!(
+                store.enclosing_memory(&scan, &registration).unwrap().0,
+                300 * MIB
+            );
+            assert_eq!(store.child_room(&scan, &registration).unwrap(), 300 * MIB);
+            std::fs::write(group.join("memory.max"), (400 * MIB).to_string()).unwrap();
             assert!(store.child_room(&scan, &registration).is_err());
         }
 
