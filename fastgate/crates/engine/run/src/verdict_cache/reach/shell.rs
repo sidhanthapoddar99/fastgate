@@ -278,16 +278,23 @@ impl Shell<'_> {
                 DoubleQuotedSequence(parts) | GettextDoubleQuotedSequence(parts) => {
                     self.substitutions(parts, value)
                 }
-                ParameterExpansion(_) | ArithmeticExpression(_) => {
-                    if let Some(inner) = value.get(piece.start_index..piece.end_index)
-                        && (inner.contains("$(") || inner.contains(char::from(96)))
-                    {
-                        self.commands.possible.extend(super::script(inner));
-                        self.commands.unknown = true;
+                ParameterExpansion(_) => {
+                    if let Some(inner) = value.get(piece.start_index..piece.end_index) {
+                        self.nested_command(inner);
                     }
                 }
+                // The opening of an arithmetic expansion shares the command
+                // substitution prefix. Inspect only the expression it encloses.
+                ArithmeticExpression(expr) => self.nested_command(&expr.value),
                 _ => {}
             }
+        }
+    }
+
+    fn nested_command(&mut self, inner: &str) {
+        if inner.contains("$(") || inner.contains(char::from(96)) {
+            self.commands.possible.extend(super::script(inner));
+            self.commands.unknown = true;
         }
     }
 }

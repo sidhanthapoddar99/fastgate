@@ -144,3 +144,16 @@ fn startup_files_and_inherited_functions_do_not_prove_a_builtin() {
         assert!(why.0.contains("docker"), "{binding}");
     }
 }
+
+#[test]
+fn a_shell_counter_is_not_a_computed_command() {
+    let dir = checkout(&[
+        ("counter.sh", "i=1; while [ $i -le 2 ]; do i=$((i+1)); done"),
+        ("nested.sh", "i=$((1+$(git rev-list --count HEAD)))"),
+        ("program.sh", "$((i+1))"),
+    ]);
+    let run = |file| from(dir.path(), "", &["sh", file]).unwrap();
+    assert!(run("counter.sh").computed.is_empty());
+    assert!(!run("nested.sh").computed.is_empty());
+    assert!(!run("program.sh").computed.is_empty());
+}

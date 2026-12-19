@@ -34,7 +34,7 @@ command = ["sh", "-c", "cat {reads} > /dev/null"]
 [target.server]
 boundary = "back"
 runner = "command"
-command = ["cat", "api/input"]
+command = ["cat", "api/input.txt"]
 "#
         ),
     );
@@ -43,7 +43,7 @@ command = ["cat", "api/input"]
         "web/input",
         "web/README.md",
         "web/vendor/a.js",
-        "api/input",
+        "api/input.txt",
         "lib/input",
         "web/dist/out",
         "web/.cache/entry",
@@ -93,19 +93,46 @@ fn named(doc: &Value) -> BTreeMap<String, String> {
     named.collect()
 }
 
+/// A listed extensionless operand can name a script. If the first
+/// snapshot omits it, the conservative key covers the whole checkout.
+#[test]
+fn an_extensionless_operand_outside_the_lane_widens_the_key() {
+    let sample = project("api/input");
+    sample.write("api/input", "first");
+    commit(sample.dir.path(), "possible script outside the lane");
+    let first = run(&sample, "fresh");
+    assert!(
+        first["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "FG4024"),
+        "{first}"
+    );
+    run(&sample, "reused");
+    let (doc, exit) = audit(&sample, "ui");
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["reads"]["complete"], true, "{doc}");
+    assert!(named(&doc).is_empty(), "{doc}");
+    sample.write("api/input", "changed");
+    run(&sample, "fresh");
+    sample.write("api/input.txt", "unrelated edit");
+    run(&sample, "fresh");
+}
+
 /// A tracked doc in the lane, a tracked file in another lane and an ignored file in the lane are
 /// each named with the line that counts them; a file the key counts, a tracked file under a
 /// built-in name such as `vendor`, and a cache's file are not.
 #[test]
 fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
-    let reads = "web/input web/README.md web/vendor/a.js api/input lib/input web/dist/out \
+    let reads = "web/input web/README.md web/vendor/a.js api/input.txt lib/input web/dist/out \
                  web/.cache/entry";
     let sample = project(reads);
     let (doc, exit) = audit(&sample, "ui");
     assert_eq!(exit, 0, "{doc}");
     conforms(&sample, &["check"], &doc);
     let expected: BTreeMap<String, String> = [
-        ("api/input", "target.ui reads"),
+        ("api/input.txt", "target.ui reads"),
         ("web/README.md", "boundary.front include"),
         ("web/dist/out", "boundary.front include"),
     ]
@@ -132,7 +159,7 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
     assert_eq!(
         kinds,
         [
-            ("api/input", "listed", false),
+            ("api/input.txt", "listed", false),
             ("web/README.md", "listed", false),
             ("web/dist/out", "ignored", true),
         ]
@@ -147,7 +174,7 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
         lines,
         [
             r#"include = ["web/README.md", "web/dist/out"]"#,
-            r#"reads = ["api/input"]"#
+            r#"reads = ["api/input.txt"]"#
         ]
     );
     let out = sample
@@ -168,13 +195,13 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
 #[test]
 fn with_docs_included_a_tracked_doc_is_counted_and_not_reported() {
     let sample = project_with(
-        "web/README.md api/input",
+        "web/README.md api/input.txt",
         "[boundaries]\ndocs = \"include\"\n",
     );
     let (doc, exit) = audit(&sample, "ui");
     assert_eq!(exit, 0, "{doc}");
     let expected: BTreeMap<String, String> =
-        [("api/input".to_owned(), "target.ui reads".to_owned())].into();
+        [("api/input.txt".to_owned(), "target.ui reads".to_owned())].into();
     assert_eq!(named(&doc), expected, "{doc}");
 }
 
