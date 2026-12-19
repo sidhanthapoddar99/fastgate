@@ -404,7 +404,7 @@ impl Member {
         let Some(dir) = self.dir.as_ref() else {
             return Duration::ZERO;
         };
-        if lock(&self.member).is_none() {
+        if lock(&self.member).is_none() || self.run_waits() {
             return Duration::ZERO;
         }
         self.give_all();
@@ -427,6 +427,17 @@ impl Member {
             }
         }
         started.map_or(Duration::ZERO, |started| started.elapsed())
+    }
+
+    /// Whether the run has a target that waits for threads now: its coordinator let its lending
+    /// lock go. A slot this member no longer needs then goes back to the run with its width, not to
+    /// a borrower whose case it would have to wait for before it leaves.
+    pub(in crate::runner) fn run_waits(&self) -> bool {
+        let Some(dir) = self.dir.as_ref() else {
+            return false;
+        };
+        let path = dir.join(LENDING);
+        path.exists() && flock::held(&path) == Some(false)
     }
 
     /// Whether another member runs on a slot this member lent.

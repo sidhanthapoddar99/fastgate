@@ -70,7 +70,11 @@ pub(super) fn home<'s, 'e: 's>(
                     held = false;
                 }
             }
-            pool.member.give(slot);
+            // The target's cases are done. Its slot is lent only while no target of the run waits
+            // for threads; else it stays, to go back to the run when the target leaves.
+            if !pool.member.run_waits() {
+                pool.member.give(slot);
+            }
         })
         .map(drop)
 }

@@ -368,3 +368,32 @@ fn a_target_that_waits_for_threads_gets_them_before_the_run_lends_them() {
         "{busy_log}"
     );
 }
+
+/// `long` has two cases that end only once `third` runs one, so it wants a second slot all along.
+/// `quick` ends at once, and `third` can start only on a thread that comes back to the run. So
+/// `quick` must give its thread back to the run, not lend it to `long`, or `third` never starts and
+/// `long` waits for it until its cases fail. Each target has a build folder of its own, so no
+/// build lends a slot.
+#[test]
+fn a_finished_target_gives_its_thread_to_a_waiting_target_not_to_a_borrower() {
+    let rust = |name: &str, more: &str| {
+        format!("[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n{more}")
+    };
+    let config = format!(
+        "[share]\ncpu = '2'\n{}{}{}",
+        rust("long", "threads = 2\n"),
+        rust("quick", "threads = 1\ntarget-dir = 'target-quick'\n"),
+        rust("third", "threads = 1\ntarget-dir = 'target-third'\n"),
+    );
+    let long = "#[test] fn wait_0() { marks::wait_for(1); }\n\
+                #[test] fn wait_1() { marks::wait_for(1); }\n";
+    let quick = "#[test] fn done() {}\n";
+    let third = "#[test] fn mark() { marks::mark_and_wait(\"third\", 1); }\n";
+    let sample = workspace(
+        &config,
+        &[("long", long), ("quick", quick), ("third", third)],
+    );
+    let (doc, exit) = run(&sample, &["long", "quick", "third"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 4, "{doc}");
+}
