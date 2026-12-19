@@ -535,7 +535,7 @@ impl Driver<'_, '_> {
         }
         let memory = super::super::gate_memory(self.lease, &batch.builds);
         let cases = fastgate_lang_rust::jobs::cases(batch.width, memory);
-        batch.spare.lend(cases, batch.shares.values());
+        batch.lend_unclaimed(cases);
     }
 
     /// Takes the lent spare threads back once a ready target could start on the run's free width.
@@ -691,6 +691,12 @@ impl Batch {
         let mut held = self.claimed();
         held.extend(orphaned);
         held
+    }
+
+    /// Lends the threads that neither a target nor the shared steps hold, so the run has at most
+    /// `cases` slots in all.
+    fn lend_unclaimed(&mut self, cases: u32) {
+        self.spare.lend(cases, self.claimed());
     }
 
     /// The widths the run's targets and its shared steps hold, without the spare's slots.

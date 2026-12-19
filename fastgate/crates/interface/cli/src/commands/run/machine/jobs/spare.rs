@@ -3,7 +3,6 @@
 //! could start on them, and takes them back once one could: a case already on a slot taken back
 //! keeps its thread until it ends, as a killed worker's does.
 
-use super::share::TargetShare;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_lang_rust::runner::SpareSlots;
 
@@ -41,10 +40,10 @@ impl Spare {
         self.threads = 0;
     }
 
-    /// Lends every thread that no target holds and that is not lent yet, so the run has at most
-    /// `cases` slots in all. `shares` says what its targets hold.
-    pub(super) fn lend<'a>(&mut self, cases: u32, shares: impl Iterator<Item = &'a TargetShare>) {
-        let held: u32 = shares.filter_map(TargetShare::held).sum();
+    /// Lends every thread that nothing holds and that is not lent yet, so the run has at most
+    /// `cases` slots in all. `claimed` holds the widths its targets and its shared steps hold.
+    pub(super) fn lend(&mut self, cases: u32, claimed: impl IntoIterator<Item = u32>) {
+        let held: u32 = claimed.into_iter().fold(0, u32::saturating_add);
         let free = cases.saturating_sub(held.saturating_add(self.threads));
         if free == 0 {
             return;
@@ -59,7 +58,8 @@ impl Spare {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{Folder, Spare, TargetShare};
+    use super::super::share::TargetShare;
+    use super::{Folder, Spare};
     use fastgate_base::fs::flock::{FileLock, open_lock_file};
 
     /// Writes the files of a killed worker into the pool of the run in `run`: nobody holds its
@@ -82,7 +82,7 @@ pub(super) mod tests {
         let lent = |cases: u32, steps: &[&[TargetShare]]| {
             let mut spare = Spare::new(run.clone());
             let lent = |shares: &&[TargetShare]| {
-                spare.lend(cases, shares.iter());
+                spare.lend(cases, shares.iter().filter_map(TargetShare::held));
                 spare.threads
             };
             steps.iter().map(lent).collect::<Vec<u32>>()
@@ -111,13 +111,13 @@ pub(super) mod tests {
         let run = Folder::claim(&dir.path().join("run")).expect("run folder");
         let mut spare = Spare::new(run.clone());
         let shares = [TargetShare::Started { width: 1 }, TargetShare::Returned];
-        spare.lend(2, shares.iter());
+        spare.lend(2, shares.iter().filter_map(TargetShare::held));
         let case = killed(&run);
         assert_eq!(spare.orphaned(), 1);
-        spare.lend(4, shares.iter());
+        spare.lend(4, shares.iter().filter_map(TargetShare::held));
         assert_eq!(spare.threads, 2, "one more, and one still busy");
         drop(case);
-        spare.lend(4, shares.iter());
+        spare.lend(4, shares.iter().filter_map(TargetShare::held));
         assert_eq!(spare.threads, 3);
     }
 }
