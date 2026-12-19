@@ -131,6 +131,10 @@ struct Batch {
     least: BTreeMap<String, Duration>,
 }
 
+fn borrows_slots(kind: &RunKind) -> bool {
+    matches!(kind, RunKind::Rust(_))
+}
+
 enum WorkerEvent {
     Capacity,
     Command(JobId, locks::Probe),
@@ -415,20 +419,13 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    fn can_lend(&self, batch: &Batch) -> bool {
-        batch.active.keys().any(|id| {
-            matches!(
-                self.work.loaded.config.runs[id.run_name()].kind,
-                RunKind::Rust(_)
-            )
-        })
-    }
-
     /// Lends the spare threads to the Rust targets that run, once no target waits to start. A gate
     /// lends no more slots than the cases its memory funds.
     fn lend_spare(&self, batch: &mut Batch) {
         let waits = |id| batch.graph.state(id) == Some(State::Ready);
-        if batch.graph.nodes().any(waits) || !self.can_lend(batch) {
+        let can_borrow =
+            |id: &JobId| borrows_slots(&self.work.loaded.config.runs[id.run_name()].kind);
+        if batch.graph.nodes().any(waits) || !batch.active.keys().any(can_borrow) {
             return;
         }
         let memory = super::super::gate_memory(self.lease, &batch.builds);

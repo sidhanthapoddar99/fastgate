@@ -252,7 +252,6 @@ records. A coordinator can react to a release while its own workers are busy.
 A notification only wakes the coordinator. The queue lock and a new capacity
 check decide how many threads it can take.
 
-
 pulldown-cmark 0.13.6 parses Markdown for Rust doctests. Only code examples can invoke Rust file macros. The parser needs neither the command line nor the HTML renderer.
 
 The root `AGENTS.md` lists the stack. These are the crates added beyond that list, each with its reason. Every one is declared once in `[workspace.dependencies]`.

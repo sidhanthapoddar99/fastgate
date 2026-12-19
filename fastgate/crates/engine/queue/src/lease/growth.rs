@@ -92,7 +92,10 @@ fn changed(event: &Event, own: &std::path::Path) -> bool {
                 path.extension().is_some_and(|ext| ext == "json")
             }
             EventKind::Modify(_) => {
-                path.parent() == own.parent() && path.extension().is_some_and(|ext| ext == "json")
+                path.parent() == own.parent()
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext == "json" || ext == "run")
             }
             EventKind::Create(_) => path.extension().is_some_and(|ext| ext == "run"),
             _ => false,
@@ -114,15 +117,9 @@ impl CapacityEvents {
             return Ok(width);
         }
         let store = &lease.store;
-        let admission = store.admission()?;
-        let mut scan = store.scan()?;
-        scan.require_complete()?;
-        if !scan.tickets.is_empty()
-            || scan.returned_tickets().next().is_some()
-            || scan.cancels.contains(lease.run())
-        {
+        let Ok(admission) = store.admission() else {
             return Ok(width);
-        }
+        };
         let registration = lease.registration();
         let mut record = store.registered_launch(&registration)?;
         if record.registered != Some(registration.seq)
@@ -131,28 +128,53 @@ impl CapacityEvents {
         {
             return Ok(width);
         }
-        // As in initial admission, retire dead entries first. Their last CPU
-        // interval would otherwise look like outside load after they exited.
-        store.reclaim(&admission, &scan.dead)?;
-        let machine = self.queue.measured(&admission, &mut scan, None)?;
-        let Some(own) = scan.registered(&registration) else {
-            return Ok(width);
-        };
-        if own.charged_threads() != width {
+        if record.effective_width(lease.record())? != width {
             return Ok(width);
         }
-        let next = schedule::live_width(&machine, &scan.leases, own, ceiling);
+        let next = self
+            .offer(store, &admission, width, ceiling)
+            .unwrap_or(width);
         if next > width {
             record.expanded_threads = Some(next);
             store.write_launch(&admission, lease.run(), &record)?;
         }
         Ok(next)
     }
+
+    /// Unavailable observations or a damaged peer can withhold an offer,
+    /// but cannot invalidate the work already funded by this registration.
+    fn offer(
+        &self,
+        store: &crate::Store,
+        admission: &crate::store::Admission,
+        width: u32,
+        ceiling: u32,
+    ) -> Option<u32> {
+        let mut scan = store.scan().ok()?;
+        if !scan.damaged.is_empty()
+            || !scan.tickets.is_empty()
+            || scan.returned_tickets().next().is_some()
+            || scan.cancels.contains(&self.registration.run)
+        {
+            return None;
+        }
+        // Discard the last CPU interval of a retired lease before measuring.
+        store.reclaim(admission, &scan.dead).ok()?;
+        let machine = self.queue.measured(admission, &mut scan, None).ok()?;
+        let own = scan.registered(&self.registration)?;
+        (own.charged_threads() == width)
+            .then(|| schedule::live_width(&machine, &scan.leases, own, ceiling))
+    }
 }
 
 impl LaunchRecord {
     /// Both new workers and the queue use the same registered, memory-bounded ceiling.
     pub(crate) fn apply_width(&self, lease: &mut model::Lease) -> Result<()> {
+        lease.grant.threads = self.effective_width(lease)?;
+        Ok(())
+    }
+
+    fn effective_width(&self, lease: &model::Lease) -> Result<u32> {
         if let Some(width) = self.expanded_threads
             && self.registered == Some(lease.ticket.seq)
         {
@@ -163,9 +185,9 @@ impl LaunchRecord {
                     "invalid expanded CPU width",
                 ));
             }
-            lease.grant.threads = width;
+            return Ok(width);
         }
-        Ok(())
+        Ok(lease.grant.threads)
     }
 }
 

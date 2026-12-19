@@ -37,7 +37,7 @@ impl Charge {
             return Ok(());
         }
         self.settled = Some(batch.results.len());
-        let needed = demand(driver, batch);
+        let needed = demand(&driver.work.loaded.config, batch);
         if needed == 0 {
             return Ok(());
         }
@@ -64,14 +64,17 @@ fn owns_grant(driver: &Driver<'_, '_>) -> bool {
 
 /// A queued job can use its ceiling. An already running command keeps
 /// exactly its initial width. The case pool can still use spare slots.
-fn demand(driver: &Driver<'_, '_>, batch: &Batch) -> u32 {
+pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch) -> u32 {
     let mut pending = 0u32;
-    let pool = driver.can_lend(batch);
+    let mut pool = false;
     let mut demand = 0u32;
     for id in batch.graph.nodes() {
         let state = batch.graph.state(id);
         if matches!(state, Some(State::Ready | State::Submitted)) {
-            let kind = &driver.work.loaded.config.runs[id.run_name()].kind;
+            let kind = &config.runs[id.run_name()].kind;
+            // The first pass runs before submission. A ready pool can still
+            // lend its funded slots even when this leaf has its own cap.
+            pool |= super::borrows_slots(kind);
             let ceiling = fastgate_run::width::leaf_width(kind);
             demand = demand.saturating_add(ceiling);
             if state == Some(State::Ready) {

@@ -202,8 +202,14 @@ impl Store {
                         scan.returned.insert(registration);
                     }
                     if record.registered == Some(lease.ticket.seq) {
-                        record.apply_width(&mut lease)?;
-                        remaining_threads = record.remaining_threads;
+                        match record.apply_width(&mut lease) {
+                            Ok(()) => remaining_threads = record.remaining_threads,
+                            Err(d) => scan.damaged.push(damaged(
+                                &self.lease_path(lease.run()),
+                                true,
+                                &d.cause,
+                            )),
+                        }
                     }
                     record.slice_dir
                 }
