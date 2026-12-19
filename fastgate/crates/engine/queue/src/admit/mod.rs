@@ -400,9 +400,10 @@ impl Queue {
         started: Instant,
     ) -> fastgate_diag::Result<Lease> {
         let held = if let Some(parent) = record.ticket.supplemental_parent() {
-            let mut launch = self.store.registered_launch(parent)?;
-            launch.registered = Some(record.ticket.seq);
-            launch.ack = None;
+            let launch = crate::store::LaunchRecord::for_supplemental_claim(
+                self.store.registered_launch(parent)?,
+                record.ticket.seq,
+            );
             self.store
                 .write_lease_with_launch(admission, &record, &launch)?
         } else {
