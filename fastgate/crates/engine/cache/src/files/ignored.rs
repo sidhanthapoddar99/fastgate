@@ -116,6 +116,17 @@ struct Entry {
 }
 
 impl Entries {
+    /// Builds an ignored inventory from `(path, is_folder)` pairs without touching the filesystem.
+    pub fn from_paths(entries: impl IntoIterator<Item = (String, bool)>) -> Self {
+        Self {
+            ignored: entries
+                .into_iter()
+                .map(|(path, folder)| Entry { path, folder })
+                .collect(),
+            empty: Vec::new(),
+        }
+    }
+
     /// Every Git-ignored path relative to the checkout's top, with whether it is a folder.
     pub fn iter(&self) -> impl Iterator<Item = (&str, bool)> {
         self.ignored

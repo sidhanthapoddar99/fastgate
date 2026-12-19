@@ -13,66 +13,40 @@ use crate::settings::Settings;
 use fastgate_base::executable::{candidates, is_executable};
 use fastgate_run::language::{Ask, Ignored, PassInputs, SettledAnswer, Settles, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
-use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
 
 /// The questions of Go's release and of its settings.
 const VERSION: [&str; 1] = ["version"];
 const SETTINGS: [&str; 2] = ["env", "-json"];
 
-type ListedKey = (usize, [u8; 32]);
-
-/// Per-run cache of parsed `go list` outputs keyed by `(byte_len, sha256)` so a retained lookup
-/// does not deserialize the same JSON stream twice across `settled_answer` and `inputs`.
-#[derive(Default)]
-pub(crate) struct ListedCache(Mutex<BTreeMap<ListedKey, Arc<Listed>>>);
-
-impl ListedCache {
-    pub(crate) fn read(&self, printed: &str) -> Result<Arc<Listed>, String> {
-        let key = (printed.len(), Sha256::digest(printed.as_bytes()).into());
-        if let Some(hit) = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&key)
-        {
-            return Ok(Arc::clone(hit));
-        }
-        let parsed = Arc::new(listed::read(printed)?);
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(key, Arc::clone(&parsed));
-        Ok(parsed)
-    }
+/// Parsed `go list`, local replacement manifests, and resolved `go.sum` existence captured during
+/// `settled_answer` so the surrounding `inputs` call on the same thread reuses them once without
+/// re-parsing JSON, re-reading `go.mod`, or re-statting `go.sum`.
+struct Observed {
+    printed: String,
+    listed: Listed,
+    gomod: Option<(PathBuf, Vec<PathBuf>)>,
+    sums: BTreeMap<PathBuf, Option<PathBuf>>,
 }
 
 thread_local! {
-    /// Local replacement manifests resolved by `settled_answer` during the active `inputs` call on
-    /// this thread, so `beside` does not re-read `go.mod` in the same observation.
-    static OBSERVED_REPLACES: RefCell<Option<(PathBuf, Vec<PathBuf>)>> = const { RefCell::new(None) };
+    static OBSERVED: RefCell<Option<Observed>> = const { RefCell::new(None) };
 }
 
-struct ClearObservedReplaces;
+struct ClearObserved;
 
-impl Drop for ClearObservedReplaces {
+impl Drop for ClearObserved {
     fn drop(&mut self) {
-        OBSERVED_REPLACES.with(|slot| *slot.borrow_mut() = None);
+        OBSERVED.with(|slot| *slot.borrow_mut() = None);
     }
 }
 
 /// What a pass of the Go target `run` depends on. `ask` runs Go in the target's environment.
-pub(crate) fn inputs(
-    root: &Path,
-    run: &Run,
-    ask: &Ask<'_>,
-    cache: &ListedCache,
-) -> Result<PassInputs, String> {
-    let _clear = ClearObservedReplaces;
+pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs, String> {
+    let _clear = ClearObserved;
     let RunKind::Go(go) = &run.kind else {
         return Err("the target is not a Go target".into());
     };
@@ -93,6 +67,12 @@ pub(crate) fn inputs(
         )
     });
     let settings = Settings::read(&settings?)?;
+    let printed = printed?;
+    let mut observed = OBSERVED.with(|slot| slot.borrow_mut().take());
+    let (listed, cached_replaces, mut sums) = match observed.take() {
+        Some(obs) if obs.printed == printed => (obs.listed, obs.gomod, obs.sums),
+        _ => (listed::read(&printed)?, None, BTreeMap::new()),
+    };
     let mut found = PassInputs {
         build_outputs: settings.outputs(cwd),
         facts: vec![("go".to_owned(), version?), settings.fact()],
@@ -101,12 +81,19 @@ pub(crate) fn inputs(
         ..PassInputs::default()
     };
     let top = fastgate_base::path::canonical(root).map_err(|why| why.to_string())?;
-    let (files, compiler) = beside(&settings, (&top, cwd, run), ask, &question, &mut found);
-    let listed = cache.read(&printed?)?;
+    let (files, compiler) = beside(
+        &settings,
+        (&top, cwd, run),
+        ask,
+        &question,
+        cached_replaces,
+        &mut sums,
+        &mut found,
+    )?;
     if let Some(why) = native(&listed, &settings, &run.env, compiler) {
         return Err(why);
     }
-    own(&listed, (settings.vendor(), files), &mut found)?;
+    own(&listed, (settings.vendor(), files), &mut sums, &mut found)?;
     Ok(found)
 }
 
@@ -118,8 +105,10 @@ fn beside(
     (top, cwd, run): (&Path, &Path, &Run),
     ask: &Ask<'_>,
     question: &Question<'_>,
+    cached_replaces: Option<(PathBuf, Vec<PathBuf>)>,
+    sums: &mut BTreeMap<PathBuf, Option<PathBuf>>,
     found: &mut PassInputs,
-) -> (Vec<PathBuf>, Option<String>) {
+) -> Result<(Vec<PathBuf>, Option<String>), String> {
     let search = run.env.get("PATH").map_or_else(
         || std::env::var_os("PATH").unwrap_or_default(),
         OsString::from,
@@ -129,16 +118,10 @@ fn beside(
         let gomod_path = settings.get("GOMOD");
         if !matches!(gomod_path, "" | "off" | "/dev/null" | "NUL") {
             let path = Path::new(gomod_path);
-            let cached = OBSERVED_REPLACES.with(|slot| {
-                let mut slot = slot.borrow_mut();
-                slot.as_ref()
-                    .is_some_and(|(seen, _)| seen == path)
-                    .then(|| slot.take().map(|(_, manifests)| manifests))
-                    .flatten()
-            });
-            let replaces = cached
-                .or_else(|| gomod::local_replace_manifests(path, cwd, ask).ok())
-                .unwrap_or_default();
+            let replaces = match cached_replaces {
+                Some((seen, manifests)) if seen == path => manifests,
+                _ => gomod::local_replace_manifests(path, cwd, ask, sums)?,
+            };
             files.extend(replaces);
         }
     }
@@ -148,7 +131,7 @@ fn beside(
         Ok(profile) => files.extend(profile),
         Err(why) => found.unlisted = found.unlisted.take().or(Some(why)),
     }
-    (files, compilers.odd)
+    Ok((files, compilers.odd))
 }
 
 /// Why Go's build cache may hand the tests an object built before an edit, so that no pass of the
@@ -313,7 +296,6 @@ pub(crate) fn settled_answer(
     printed: &str,
     settlers: &[(&ToolQuery, &str)],
     ask: &Ask<'_>,
-    cache: &ListedCache,
 ) -> Option<SettledAnswer> {
     if is_mod_edit_json(asked) {
         return Some(SettledAnswer {
@@ -325,7 +307,7 @@ pub(crate) fn settled_answer(
     if !lists {
         return Some(SettledAnswer::default());
     }
-    let listed = cache.read(printed).ok()?;
+    let listed = listed::read(printed).ok()?;
     if listed.own.is_empty() {
         return None;
     }
@@ -337,15 +319,17 @@ pub(crate) fn settled_answer(
     let mut files = BTreeSet::new();
     let mut folders = BTreeSet::new();
     let mut go_mods = BTreeSet::new();
+    let mut sums = BTreeMap::new();
+    let mut cached_gomod = None;
     if let Some(settings) = &settings
         && matches!(settings.get("GOWORK"), "" | "off")
     {
         let gomod = settings.get("GOMOD");
         if !matches!(gomod, "" | "off" | "/dev/null" | "NUL") {
             let gomod_path = Path::new(gomod);
-            let replaces = gomod::local_replace_manifests(gomod_path, &asked.cwd, ask).ok()?;
-            OBSERVED_REPLACES
-                .with(|slot| *slot.borrow_mut() = Some((gomod_path.to_owned(), replaces.clone())));
+            let replaces =
+                gomod::local_replace_manifests(gomod_path, &asked.cwd, ask, &mut sums).ok()?;
+            cached_gomod = Some((gomod_path.to_owned(), replaces.clone()));
             files.extend(replaces);
         }
     }
@@ -357,14 +341,16 @@ pub(crate) fn settled_answer(
         files.extend(own.files.iter().cloned());
     }
     for go_mod in go_mods {
-        files.extend(gomod::sum_beside(&go_mod));
+        files.extend(gomod::sum_beside_cached(&mut sums, &go_mod));
         files.insert(go_mod);
     }
     files.extend(vendored_files(&listed, vendor.as_deref()));
     let outputs = settings
         .map(|settings| settings.outputs(&asked.cwd))
         .unwrap_or_default();
-    let skip_ignored = if listed.has_embeds || pattern_names_hidden_dir(asked) {
+    let skip_ignored: fn(&str, bool) -> bool = if listed.has_embeds {
+        |_, _| false
+    } else if pattern_names_hidden_dir(asked) {
         skip_private_only
     } else {
         skip_private_and_hidden_dirs
@@ -374,6 +360,14 @@ pub(crate) fn settled_answer(
     } else {
         is_go_build_input
     };
+    OBSERVED.with(|slot| {
+        *slot.borrow_mut() = Some(Observed {
+            printed: printed.to_owned(),
+            listed,
+            gomod: cached_gomod,
+            sums,
+        });
+    });
     Some(SettledAnswer {
         files: files.into_iter().collect(),
         folders: folders.into_iter().collect(),
@@ -488,6 +482,7 @@ fn counted_settings(printed: &str) -> String {
 fn own(
     listed: &Listed,
     (vendor, beside): (Option<PathBuf>, Vec<PathBuf>),
+    sums: &mut BTreeMap<PathBuf, Option<PathBuf>>,
     found: &mut PassInputs,
 ) -> Result<(), String> {
     let mut folders = BTreeSet::new();
@@ -511,7 +506,7 @@ fn own(
         files.extend(own.files.iter().cloned());
     }
     for go_mod in go_mods {
-        files.extend(gomod::sum_beside(&go_mod));
+        files.extend(gomod::sum_beside_cached(sums, &go_mod));
         files.insert(go_mod);
     }
     if let Some(private) = files.iter().find(|path| fastgate_base::forbidden(path)) {

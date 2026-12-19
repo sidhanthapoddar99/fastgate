@@ -274,3 +274,46 @@ fn holds_rejects_linked_parents_and_private_paths() {
         "forbidden credential path must be rejected"
     );
 }
+
+#[test]
+fn holds_answer_rejects_appearing_ignored_private_name_for_embeds_without_reading_it() {
+    use crate::language::SettledAnswer;
+    use fastgate_cache::files::ignored::Entries;
+
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let files = fixture.look();
+    // Synthetic inventories only: no private file exists on disk or is ever opened.
+    let before = Entries::from_paths([]);
+    let after = Arc::new(Entries::from_paths([(
+        "app/testdata/.env.local".into(),
+        false,
+    )]));
+
+    let with_embed = SettledAnswer {
+        folders: vec![root.clone()],
+        skip_ignored: |_, _| false,
+        ..SettledAnswer::default()
+    };
+    assert!(
+        !super::holds_answer(
+            &files,
+            Some(&before),
+            || Some(Arc::clone(&after)),
+            &with_embed
+        ),
+        "embed-aware check must decline reuse when an ignored private filename appears"
+    );
+
+    let without_embed = SettledAnswer {
+        folders: vec![root],
+        skip_ignored: |path, is_folder| {
+            !is_folder && fastgate_base::forbidden(std::path::Path::new(path))
+        },
+        ..SettledAnswer::default()
+    };
+    assert!(
+        super::holds_answer(&files, Some(&before), || Some(after), &without_embed),
+        "non-embedding target keeps ordinary reuse when an ignored private filename appears"
+    );
+}

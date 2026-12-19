@@ -7,7 +7,7 @@
 
 use fastgate_run::language::{Ask, ToolQuery};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 const MAX_MOD_BYTES: usize = 4 << 20;
@@ -38,41 +38,71 @@ pub(super) fn sum_beside(go_mod: &Path) -> Option<PathBuf> {
     sum.is_file().then_some(sum)
 }
 
+/// Resolves `go.sum` beside `go_mod` at most once per unique `go_mod` within an observation.
+pub(super) fn sum_beside_cached(
+    cache: &mut BTreeMap<PathBuf, Option<PathBuf>>,
+    go_mod: &Path,
+) -> Option<PathBuf> {
+    if let Some(found) = cache.get(go_mod) {
+        return found.clone();
+    }
+    let found = sum_beside(go_mod);
+    cache.insert(go_mod.to_owned(), found.clone());
+    found
+}
+
 /// Every local directory replacement's `go.mod` (and `go.sum`, when present) declared in `gomod`.
 /// Skips spawning `go mod edit -json` when `gomod` does not contain the ASCII `replace` keyword;
-/// returns `Err(())` only when `gomod` cannot be read or Go cannot parse it.
+/// returns `Err` when `gomod` cannot be read or Go cannot parse it.
 pub(super) fn local_replace_manifests(
     gomod: &Path,
     cwd: &Path,
     ask: &Ask<'_>,
-) -> Result<Vec<PathBuf>, ()> {
+    sums: &mut BTreeMap<PathBuf, Option<PathBuf>>,
+) -> Result<Vec<PathBuf>, String> {
     if fastgate_base::forbidden(gomod) {
-        return Err(());
+        return Err(format!(
+            "cannot inspect private module manifest `{}`",
+            gomod.display()
+        ));
     }
-    let gomod_dir = gomod.parent().ok_or(())?;
+    let gomod_dir = gomod
+        .parent()
+        .ok_or_else(|| format!("module manifest `{}` has no parent folder", gomod.display()))?;
     let bytes = fastgate_base::fs::regular::read(gomod, MAX_MOD_BYTES)
-        .ok()
-        .flatten()
-        .ok_or(())?;
+        .map_err(|why| format!("could not read `{}`: {why:?}", gomod.display()))?
+        .ok_or_else(|| {
+            format!(
+                "module manifest `{}` is absent or too large",
+                gomod.display()
+            )
+        })?;
     // In Go's `go.mod` grammar, `replace` is always a literal ASCII keyword (never quoted/escaped).
     if !bytes.windows(7).any(|window| window == b"replace") {
         return Ok(Vec::new());
     }
-    let gomod_str = gomod.to_str().ok_or(())?;
+    let gomod_str = gomod
+        .to_str()
+        .ok_or_else(|| format!("module manifest `{}` is not UTF-8", gomod.display()))?;
     let query = ToolQuery::new("go", ["mod", "edit", "-json", gomod_str], cwd);
-    let printed = ask(&query).map_err(|_| ())?;
-    parse_replace_manifests(gomod_dir, &printed)
+    let printed = ask(&query)?;
+    parse_replace_manifests(gomod_dir, &printed, sums)
 }
 
-pub(super) fn parse_replace_manifests(gomod_dir: &Path, printed: &str) -> Result<Vec<PathBuf>, ()> {
-    let parsed: ModEdit = serde_json::from_str(printed).map_err(|_| ())?;
+pub(super) fn parse_replace_manifests(
+    gomod_dir: &Path,
+    printed: &str,
+    sums: &mut BTreeMap<PathBuf, Option<PathBuf>>,
+) -> Result<Vec<PathBuf>, String> {
+    let parsed: ModEdit = serde_json::from_str(printed)
+        .map_err(|why| format!("`go mod edit -json` printed invalid JSON: {why}"))?;
     let mut manifests = BTreeSet::new();
     for entry in parsed.replace.unwrap_or_default() {
         if !entry.new.version.is_empty() {
             continue;
         }
         if entry.new.path.is_empty() {
-            return Err(());
+            return Err("`go mod edit -json` reported an empty local replace path".into());
         }
         let target = Path::new(&entry.new.path);
         let dir = if target.is_absolute() {
@@ -81,7 +111,7 @@ pub(super) fn parse_replace_manifests(gomod_dir: &Path, printed: &str) -> Result
             lexical_clean(&gomod_dir.join(target))
         };
         let manifest = dir.join("go.mod");
-        if let Some(sum) = sum_beside(&manifest) {
+        if let Some(sum) = sum_beside_cached(sums, &manifest) {
             manifests.insert(sum);
         }
         manifests.insert(manifest);
