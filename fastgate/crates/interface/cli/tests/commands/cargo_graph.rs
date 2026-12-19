@@ -132,7 +132,10 @@ fn json_with(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i3
 }
 
 fn workspace() -> Sample {
-    let sample = Sample::new();
+    workspace_in(Sample::new())
+}
+
+fn workspace_in(sample: Sample) -> Sample {
     let dir = sample.dir.path();
     write(dir, "fastgate.toml", &crate::common::bounded(CONFIG));
     write(dir, "Cargo.lock", LOCK);
