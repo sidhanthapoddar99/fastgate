@@ -38,6 +38,30 @@ fn nothing_left_to_watch_plans_nothing() {
     assert!(matches!(watch, Watch::Idle));
 }
 
+#[test]
+fn an_ordinary_route_must_stay_open_from_its_own_watch_entry() {
+    let (_dir, root) = top();
+    let outputs = outputs(&root, &[root.join("out/build")], &[]);
+    let entries = ["out", "out/marked/direct", "out/marked/own"].map(PathBuf::from);
+    let mut watched = super::ordinary_routes(
+        Reach::checkout(),
+        &entries,
+        &outputs,
+        [PathBuf::from("out/marked")].into(),
+    );
+    for (file, expected) in [
+        ("out/file", true),
+        ("out/build/input", false),
+        ("out/marked/nested/a", false),
+        ("out/marked/nested/b", false),
+        ("out/marked/direct", true),
+        ("out/marked/own/child", true),
+        ("elsewhere/file", false),
+    ] {
+        assert_eq!(watched(Path::new(file)), expected, "{file}");
+    }
+}
+
 /// What a plan holds, which only a host that can watch plans at all.
 #[cfg(all(test, target_os = "linux"))]
 mod plans {

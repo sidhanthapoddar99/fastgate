@@ -5,7 +5,7 @@
 //! The kernel names no reader, so a file another program opened while the target ran shows up
 //! too. Only what existed when the target started and was opened while it ran is seen.
 
-use super::watch::{Reach, Watch};
+use super::watch::{Watch, ordinary_routes};
 use super::{Claims, Pending, Run};
 use crate::process::redact::Redactor;
 use crate::session::{Report, TargetReport};
@@ -105,14 +105,14 @@ pub(super) struct Sorting<'a> {
     /// Whether Git lists the file at a path relative to the top.
     pub(super) listed: &'a dyn Fn(&Path) -> bool,
     /// Whether an ordinary run watches the ignored file at a path relative to the top.
-    pub(super) watched: &'a dyn Fn(&Path) -> bool,
+    pub(super) watched: &'a mut dyn FnMut(&Path) -> bool,
     /// Whether the key counts the file at an absolute path.
     pub(super) claims: &'a dyn Fn(&Path) -> bool,
 }
 
 /// The audit of `target` from what its watch saw. A watch that could not start is no audit,
 /// because an empty list would read as a target that read nothing.
-pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> Audit {
+pub(super) fn audit(target: &str, observed: Observed, sorting: &mut Sorting<'_>) -> Audit {
     let mut found = Audit::coverage(target, &observed, sorting.root, sorting.redactor);
     if found.unwatched.is_some() {
         return found;
@@ -121,7 +121,8 @@ pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> 
         stable, changed, ..
     } = observed;
     let opened: BTreeSet<PathBuf> = stable.into_iter().chain(changed).collect();
-    for path in opened.iter().filter(|path| !(sorting.claims)(path)) {
+    let claims = sorting.claims;
+    for path in opened.iter().filter(|path| !claims(path)) {
         sorting.record(path, &mut found);
     }
     found
@@ -155,7 +156,7 @@ fn visible_roots(
 
 impl Sorting<'_> {
     /// The file at the absolute `path` as the audit names it. Git's own files are no input.
-    fn record(&self, path: &Path, found: &mut Audit) {
+    fn record(&mut self, path: &Path, found: &mut Audit) {
         let Ok(relative) = path.strip_prefix(self.root) else {
             return;
         };
@@ -272,15 +273,15 @@ impl Run<'_> {
         // Compiler evidence stands on its own. For everything else, retain
         // the open without inventing a missing input or a config suggestion.
         let compiled = super::compiled(&self.loaded.root, target).ok();
-        let sorting = Sorting {
+        let mut sorting = Sorting {
             redactor: self.redactor(),
             root: &self.place.repo.top,
             prefix: Path::new(&self.place.repo.prefix),
             listed: &|_| false,
-            watched: &|_| false,
+            watched: &mut |_| false,
             claims: &|path| compiled.as_ref().is_some_and(|set| set.contains(path)),
         };
-        let mut found = audit(name, observed, &sorting);
+        let mut found = audit(name, observed, &mut sorting);
         if found.unwatched.is_none() {
             found.gaps.push(format!("the input key for `{name}` could not be verified, so opened files may already count"));
             found.unclassified = std::mem::take(&mut found.files)
@@ -291,33 +292,36 @@ impl Run<'_> {
         found
     }
 
-    fn sorted(&self, name: &str, observed: Observed, pending: &Pending, claims: &Claims) -> Audit {
+    fn sorted(
+        &self,
+        name: &str,
+        mut observed: Observed,
+        pending: &Pending,
+        claims: &Claims,
+    ) -> Audit {
         let files = &pending.before.files;
         let prefix = Path::new(&self.place.repo.prefix);
-        let reach = Reach::of(&self.loaded.project, &self.place.repo.prefix, name);
+        let reach = self.watch_reach(name, pending);
         let uncovered = pending
             .before
             .inputs()
             .whole()
             .map_or(&[][..], |w| w.uncovered());
-        let watched = |relative: &Path| {
-            let mut entries = relative.ancestors();
-            entries.any(|entry| {
-                uncovered
-                    .binary_search_by(|known| known.as_path().cmp(entry))
-                    .is_ok()
-                    && reach.holds(entry)
-            })
-        };
-        let sorting = Sorting {
+        let mut watched = ordinary_routes(
+            reach,
+            uncovered,
+            &pending.before.outputs,
+            std::mem::take(&mut observed.marked),
+        );
+        let mut sorting = Sorting {
             redactor: self.redactor(),
             root: files.root(),
             prefix,
             listed: &|relative| files.lists(relative),
-            watched: &watched,
+            watched: &mut watched,
             claims: &|path| claims.holds(path),
         };
-        audit(name, observed, &sorting)
+        audit(name, observed, &mut sorting)
     }
 }
 

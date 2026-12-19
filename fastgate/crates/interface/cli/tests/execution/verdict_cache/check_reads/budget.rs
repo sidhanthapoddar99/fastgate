@@ -45,9 +45,18 @@ fn an_audit_keeps_opens_when_the_ignored_inventory_exceeds_its_budget() {
 
 #[test]
 fn an_audit_sees_source_beside_build_output_under_a_valid_cache_tag() {
+    tagged_input("web/dist");
+}
+
+#[test]
+fn a_nested_tag_stops_the_ordinary_watch_below_an_uncovered_root() {
+    tagged_input("web/dist/view");
+}
+
+fn tagged_input(folder: &str) {
     let sample = project("web/dist/view/input.txt");
     sample.write(
-        "web/dist/CACHEDIR.TAG",
+        &format!("{folder}/CACHEDIR.TAG"),
         "Signature: 8a477f597d28d172789f06886806bc55\n",
     );
     sample.write("web/dist/view/input.txt", "source");
@@ -60,4 +69,35 @@ fn an_audit_sees_source_beside_build_output_under_a_valid_cache_tag() {
         Some("boundary.front include"),
         "{doc}"
     );
+    let input = doc["reads"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["path"] == "web/dist/view/input.txt")
+        .unwrap();
+    assert_eq!(input["counted_on_linux"], false, "{doc}");
+}
+
+#[test]
+fn an_unclassified_non_utf8_open_counts_without_showing_a_lossy_name() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let sample = project("web/inputs/*.bin web/inputs/out");
+    sample.write(".gitignore", "/web/inputs/\n");
+    sample.write("web/inputs/out", "source");
+    commit(sample.dir.path(), "an ignored input folder");
+    let name = std::ffi::OsStr::from_bytes(b"hidden-\xff.bin");
+    std::fs::write(sample.dir.path().join("web/inputs").join(name), "private").unwrap();
+    let (doc, exit) = audit(&sample, "ui");
+    assert_eq!(exit, 0, "{doc}");
+    let reads = &doc["reads"];
+    assert_eq!(reads["run"]["status"], "passed", "{doc}");
+    assert_eq!(reads["protected"], 1, "{doc}");
+    assert!(
+        reads["unclassified"]
+            .as_array()
+            .is_some_and(|paths| paths.iter().any(|path| path == "web/inputs/out")),
+        "{doc}"
+    );
+    assert!(!doc.to_string().contains("hidden-"), "{doc}");
 }

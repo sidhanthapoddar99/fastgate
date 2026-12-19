@@ -70,8 +70,9 @@ fn visit(
     gaps: &mut Vec<Gap>,
     discovery: Option<&mut wide::Discovery>,
 ) -> Option<(Folder, Vec<PathBuf>)> {
+    let ordinary = discovery.is_none();
     let (files, mut children) = list(&path, gaps, discovery)?;
-    if marked(&path, &files, watched.cache) {
+    if ordinary && marked(&path, &files, watched.cache) {
         return None;
     }
     children.retain(|sub| !(watched.prune)(sub));

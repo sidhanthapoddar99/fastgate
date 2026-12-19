@@ -60,10 +60,13 @@ fn scratch_cannot_hide_a_prelaunch_input_in_a_watched_folder() {
 }
 
 /// The descendant callback runs after its ancestor's listing, before any registration.
-fn change_during_walk(replace: bool) {
+fn change_during_walk(replace: bool, marked: bool) {
     let (_dir, root) = root();
     let listed = root.join("listed");
     let input = listed.join("new");
+    if marked {
+        put(&listed.join("MARK"), "cache");
+    }
     fs::create_dir_all(listed.join("a/trigger")).unwrap();
     if replace {
         put(&listed.join("old"), "old");
@@ -82,10 +85,14 @@ fn change_during_walk(replace: bool) {
             }
             false
         },
-        cache: None,
+        cache: Some(super::super::Marker {
+            name: "MARK",
+            marks: &|folder| folder == listed,
+        }),
     });
     read(&input);
     let seen = observer.finish();
+    assert_eq!(seen.marked.contains(Path::new("listed")), marked);
     assert!(
         seen.stable.contains(&input)
             || seen.changed.contains(&input)
@@ -96,12 +103,17 @@ fn change_during_walk(replace: bool) {
 
 #[test]
 fn replacing_a_listed_folder_before_launch_cannot_look_complete() {
-    change_during_walk(true);
+    change_during_walk(true, false);
 }
 
 #[test]
 fn filling_an_empty_folder_before_launch_cannot_look_complete() {
-    change_during_walk(false);
+    change_during_walk(false, false);
+}
+
+#[test]
+fn a_new_input_under_a_marked_folder_is_observed_or_reported_as_a_gap() {
+    change_during_walk(false, true);
 }
 
 fn replace_during_run(which: &str) {

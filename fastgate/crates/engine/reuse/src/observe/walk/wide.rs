@@ -136,6 +136,12 @@ impl Discovery {
             else {
                 continue;
             };
+            // Read a marker once, using this listing. A target can remove or
+            // create one before the audit classifies its opens.
+            if super::marked(&folder.path, &folder.files, watched.cache) {
+                let relative = folder.path.strip_prefix(root).expect("a descendant");
+                observed.marked.insert(relative.to_owned());
+            }
             let counts = counts(root, &folder.path, &mut observed.roots);
             counts.listed += 1;
             let eligible = !folder.files.is_empty();

@@ -147,14 +147,17 @@ impl Run<'_> {
         let Some(whole) = before.inputs().whole() else {
             return;
         };
-        let prefix = &self.place.repo.prefix;
-        let reach = if before.computed.is_empty() {
-            watch::Reach::of(&self.loaded.project, prefix, target)
-        } else {
-            watch::Reach::checkout()
-        };
+        let reach = self.watch_reach(target, pending);
         let root = before.files.root();
         pending.watch = Watch::plan(root, whole.uncovered(), &before.outputs, &reach);
+    }
+
+    fn watch_reach(&self, target: &str, pending: &Pending) -> watch::Reach {
+        if pending.before.computed.is_empty() {
+            watch::Reach::of(&self.loaded.project, &self.place.repo.prefix, target)
+        } else {
+            watch::Reach::checkout()
+        }
     }
 
     fn watch_for(&mut self, target: &str) -> Option<&mut Watch> {

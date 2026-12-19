@@ -23,15 +23,15 @@ fn sorted(seen: Observed) -> super::Audit {
             .iter()
             .any(|f| path.starts_with(f))
     };
-    let sorting = Sorting {
+    let mut sorting = Sorting {
         redactor: &Default::default(),
         root: Path::new(TOP),
         prefix: Path::new("proj"),
         listed: &listed,
-        watched: &|path| path.starts_with("proj/dist"),
+        watched: &mut |path| path.starts_with("proj/dist"),
         claims: &|path| path == Path::new("/top/proj/src/lib.rs"),
     };
-    audit("t", seen, &sorting)
+    audit("t", seen, &mut sorting)
 }
 
 fn file(path: &str, own: Option<&str>, listed: bool, watched: bool) -> Unclaimed {

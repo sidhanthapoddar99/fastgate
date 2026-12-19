@@ -80,6 +80,49 @@ impl Reach {
     }
 }
 
+/// Whether an ignored open in a wide audit would be reached by the ordinary
+/// watch. A file can be a watch entry in its own right. Otherwise a directory
+/// entry covers it only through folders that the ordinary walk enters.
+pub(super) fn ordinary_routes<'a>(
+    reach: Reach,
+    uncovered: &'a [PathBuf],
+    outputs: &'a Outputs,
+    marked: std::collections::BTreeSet<PathBuf>,
+) -> impl FnMut(&Path) -> bool + 'a {
+    let entry = move |path: &Path| {
+        uncovered
+            .binary_search_by(|known| known.as_path().cmp(path))
+            .is_ok()
+            && reach.holds(path)
+    };
+    let mut known = std::collections::BTreeMap::<PathBuf, bool>::new();
+    move |file| {
+        if entry(file) && outputs.ignored(file).is_none() {
+            return true;
+        }
+        let mut visited = Vec::new();
+        let mut watched = false;
+        for folder in file.ancestors().skip(1) {
+            if let Some(&covered) = known.get(folder) {
+                watched = covered;
+                break;
+            }
+            visited.push(folder);
+            if marked.contains(folder) || outputs.ignored(folder).is_some() {
+                break;
+            }
+            if entry(folder) {
+                watched = true;
+                break;
+            }
+        }
+        for folder in visited {
+            known.insert(folder.to_owned(), watched);
+        }
+        watched
+    }
+}
+
 impl Watch {
     /// The watch of `uncovered`, ignored entries relative to `root` that the key leaves out, in
     /// the target's reach and not among its `outputs`. Nothing left to watch, or a host with no
@@ -170,7 +213,7 @@ impl Plan {
             roots: &roots,
             files: &files,
             prune: &prune,
-            cache: listed.is_none().then_some(Marker {
+            cache: Some(Marker {
                 name: TAG,
                 marks: &tagged,
             }),

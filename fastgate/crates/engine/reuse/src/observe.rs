@@ -61,6 +61,9 @@ pub struct Observed {
     pub gaps: Vec<Gap>,
     /// Read audits only. The empty path is the checkout itself, others are top-level folders.
     pub roots: BTreeMap<PathBuf, Folders>,
+    /// Marked folders relative to the audit root, before the target started.
+    /// The ordinary watch would stop here. An audit still looks inside.
+    pub marked: BTreeSet<PathBuf>,
 }
 
 /// Why something was not observed. Each one is shown to a person once; none withholds a pass.
@@ -111,7 +114,7 @@ pub struct Watched<'a> {
     pub files: &'a [PathBuf],
     /// Which subfolders of a root not to enter or watch.
     pub prune: &'a dyn Fn(&Path) -> bool,
-    /// How a folder says it is a cache, which is neither entered nor watched.
+    /// Ordinary watches skip marked caches. An audit records them and continues.
     pub cache: Option<Marker<'a>>,
 }
 
