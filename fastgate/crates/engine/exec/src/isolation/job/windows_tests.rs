@@ -552,7 +552,12 @@ fn the_backend_makes_a_lease_unit_and_a_target_inside_it_and_retires_them() {
     let held = backend.spawn(&target, &plan).expect("held");
     let running = held.release().expect("running");
     assert!(matches!(target.census(), Census::Populated { .. }));
-    assert!(target.holds(&running.identity).expect("read"));
+    assert!(
+        target
+            .producer_job()
+            .contains(&running.identity)
+            .expect("read")
+    );
     let at = Instant::now();
     assert_eq!(
         target.retire(StopReason::Cancel, Duration::from_secs(1)),

@@ -225,11 +225,6 @@ impl Unit {
         crate::isolation::job::emptied::write(file, &me)
     }
 
-    /// Whether `who` is one of the unit's processes now.
-    pub fn holds(&self, who: &Identity) -> io::Result<bool> {
-        self.job_unit().job.contains(who)
-    }
-
     /// The CPU time the unit's processes used, and the most commit they held at once.
     pub fn usage(&self) -> io::Result<(Duration, u64)> {
         let job = &self.job_unit().job;

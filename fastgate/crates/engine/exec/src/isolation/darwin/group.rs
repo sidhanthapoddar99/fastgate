@@ -34,19 +34,9 @@ impl Group {
     /// register of direct children, so no sweep for orphans reaps the leader before its group does.
     /// The leader's standard streams stay on the returned child for the caller to take.
     pub fn spawn(command: &mut Command, budget: Option<u64>) -> io::Result<Self> {
-        Self::spawn_with(command, budget, native_watch)
-    }
-
-    /// As [`spawn`](Self::spawn), with the watch `make` gives for the group's session and this
-    /// process.
-    pub fn spawn_with(
-        command: &mut Command,
-        budget: Option<u64>,
-        make: impl FnOnce(Tracker) -> Watch,
-    ) -> io::Result<Self> {
         let session = own_session().map_err(io::Error::other)?;
         let mut child = fastgate_base::launch::spawn(command.process_group(0))?;
-        let mut watch = make(Tracker::new(session, false, std::process::id()));
+        let mut watch = native_watch(Tracker::new(session, false, std::process::id()));
         watch.police(budget);
         let leader = match watch.source().read(child.id()) {
             Read::Live(proc) if proc.group == child.id() => proc,

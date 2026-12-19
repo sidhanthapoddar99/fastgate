@@ -6,7 +6,7 @@
 use super::{CreateFault, Os, Unit};
 use crate::capabilities::{CapEvent, Evidence, Kind, PeakKind, Proof};
 use crate::isolation::darwin::census::Leader;
-use crate::isolation::darwin::group::{Group, native_watch, read};
+use crate::isolation::darwin::group::{Group, native_watch};
 use crate::isolation::darwin::held::{Held, Streams};
 use crate::isolation::darwin::ledger::Ledger;
 use crate::isolation::darwin::tracker::Tracker;
@@ -27,12 +27,10 @@ use std::time::{Duration, Instant};
 /// How often a session's thread follows it.
 const FOLLOW: Duration = Duration::from_millis(20);
 
-/// A session's watch and the thread that follows it, with the process groups started in it, each
-/// leader held until the session is shown empty.
+/// A session's watch and the thread that follows it.
 pub(in crate::isolation) struct Followed {
     watch: Arc<Mutex<Watch>>,
     stop: Arc<AtomicBool>,
-    groups: Mutex<Vec<Group>>,
 }
 
 impl Followed {
@@ -48,11 +46,7 @@ impl Followed {
                     std::thread::sleep(FOLLOW);
                 }
             })?;
-        Ok(Self {
-            watch,
-            stop,
-            groups: Mutex::new(Vec::new()),
-        })
+        Ok(Self { watch, stop })
     }
 
     fn watch(&self) -> MutexGuard<'_, Watch> {
@@ -148,33 +142,23 @@ impl Unit {
             .map_err(io::Error::other)
     }
 
-    /// Starts `command` as the leader of this unit's process group. A session's spawn starts a
-    /// process group of its own inside the session, which the session's tracker records.
+    /// Starts `command` as the leader of this group unit. A session unit holds nested target,
+    /// part or case groups and never starts a group directly.
     pub fn spawn_group(&self, command: &mut Command) -> io::Result<Held> {
-        let (mut group, slot) = match self.darwin() {
-            DarwinUnit::Group {
-                group: slot,
-                budget,
-            } => {
-                let held = lock(slot);
-                if held.is_some() {
-                    return Err(io::Error::other("this unit's group is already started"));
-                }
-                let group = Group::spawn(command, *budget)?;
-                (group, Some(held))
-            }
-            DarwinUnit::Session(followed) => {
-                let group = Group::spawn_with(command, None, native_watch)?;
-                let leader = read(group.id()).ok_or_else(|| {
-                    io::Error::other("the group's leader ended before the session recorded it")
-                })?;
-                followed
-                    .watch()
-                    .add_group(&leader)
-                    .map_err(io::Error::other)?;
-                (group, None)
-            }
+        let DarwinUnit::Group {
+            group: slot,
+            budget,
+        } = self.darwin()
+        else {
+            return Err(io::Error::other(
+                "a process group cannot start directly in a session unit",
+            ));
         };
+        let mut held_slot = lock(slot);
+        if held_slot.is_some() {
+            return Err(io::Error::other("this unit's group is already started"));
+        }
+        let mut group = Group::spawn(command, *budget)?;
         let child = group
             .child_mut()
             .ok_or_else(|| io::Error::other("the group's leader is already reaped"))?;
@@ -184,13 +168,7 @@ impl Unit {
             stderr: child.stderr.take(),
         };
         let held = Held::new(group.leader().clone(), streams);
-        match (slot, self.darwin()) {
-            (Some(mut slot), _) => *slot = Some(group),
-            // The session's tracker follows the group; the group is kept only to hold its leader
-            // until the session is shown empty.
-            (None, DarwinUnit::Session(followed)) => lock(&followed.groups).push(group),
-            (None, DarwinUnit::Group { .. }) => unreachable!("a group unit fills its own slot"),
-        }
+        *held_slot = Some(group);
         Ok(held)
     }
 
@@ -234,18 +212,6 @@ impl Unit {
             }
         }
         Ok(StopSent::Sent(step))
-    }
-
-    /// Whether `who` is one of the unit's live members now.
-    pub fn holds(&self, who: &Identity) -> bool {
-        match self.darwin() {
-            DarwinUnit::Session(followed) => {
-                let watch = followed.watch();
-                watch.tracker().members().contains(who)
-                    && read(who.pid).is_some_and(|now| now.identity == *who)
-            }
-            DarwinUnit::Group { group, .. } => lock(group).as_ref().is_some_and(|g| g.holds(who)),
-        }
     }
 
     /// The largest summed footprint sampled, a lower bound of the true peak.
@@ -294,9 +260,6 @@ impl Unit {
                 }
                 if let DarwinUnit::Session(followed) = self.darwin() {
                     followed.watch().end();
-                    for mut group in lock(&followed.groups).drain(..) {
-                        group.retire(Instant::now()).map_err(|e| e.to_string())??;
-                    }
                 }
                 Ok(())
             }
