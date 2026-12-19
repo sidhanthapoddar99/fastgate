@@ -186,10 +186,14 @@ impl Reader<'_> {
             return;
         }
         let Some(source) = self.sources.get(self.files, path) else {
-            self.found.omitted |= self.files.file(path).is_none();
-            self.uncertain(parent, 1);
+            if self.files.is_scoped() && self.files.file(path).is_none() {
+                self.found.needs_checkout = true;
+            } else {
+                self.uncertain(parent, 1);
+            }
             return;
         };
+        self.found.sources.insert(path.to_owned());
         if parent.proof.is_some() {
             self.found.data_files.insert(self.files.root().join(path));
         }

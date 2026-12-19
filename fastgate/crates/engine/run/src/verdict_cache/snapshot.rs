@@ -287,7 +287,7 @@ impl Reader<'_> {
         );
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty();
-        let wide = if computed {
+        let wide = if computed || reach.needs_checkout {
             listing.checkout(until())?
         } else if whole_reach {
             listing.reaching_all(&loaded.project, target, until())?
@@ -377,7 +377,7 @@ impl Reader<'_> {
         )?);
         let outputs = listing.outputs(&request)?;
         if check.is_none() {
-            scope(&mut inputs, &request, target, listing, &outputs, computed)?;
+            scope(&mut inputs, &request, target, listing, &outputs, &reach)?;
         }
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
         snapshot.data_note = data_note;
@@ -414,12 +414,15 @@ impl Reader<'_> {
         let root = listing.root();
         let beside_it = beside_it.into_iter().map(|words| (root.to_owned(), words));
         let commands = beside_it.chain([(cwd, own)]);
-        let mut found = reach(self.sources, listing.files(), env, images, commands.clone())?;
-        if found.omitted
+        let found = reach(self.sources, listing.files(), env, images, commands.clone())?;
+        if found.needs_checkout
             && let Some(all) = listing.checkout(until())?
         {
             let mut complete = reach(self.sources, all.files(), env, images, commands)?;
-            complete.computed.append(&mut found.computed);
+            // The full scan revisits every command. Only it can tell an
+            // omitted row from an unresolved launch. Use this same listing
+            // for the key so the resolved sources keep their revisions.
+            complete.needs_checkout = true;
             return Ok(complete);
         }
         Ok(found)
@@ -546,9 +549,9 @@ fn scope(
     target: &str,
     listing: &Listing<'_>,
     outputs: &Outputs,
-    computed: bool,
+    reach: &Reach,
 ) -> Result<(), Unkeyable> {
-    if computed {
+    if !reach.computed.is_empty() {
         inputs.scope_to_checkout(listing, outputs)?;
         if !fastgate_reuse::observe::AVAILABLE
             && inputs.whole().is_some_and(|w| {
@@ -560,7 +563,7 @@ fn scope(
             return Err(Unkeyable("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
         }
     } else {
-        inputs.scope_to_boundary(request, target, outputs)?;
+        inputs.scope_with_sources(request, target, outputs, &reach.sources)?;
     }
 
     Ok(())
