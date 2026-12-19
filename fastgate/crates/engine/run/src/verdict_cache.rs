@@ -24,6 +24,11 @@ mod snapshot;
 mod suites;
 mod tools;
 
+pub(crate) enum PreparationMismatch {
+    Changed,
+    Unproven,
+}
+
 pub use answered::{Answer, Answered, Asked, Moved};
 pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
@@ -300,8 +305,13 @@ impl<'a> Run<'a> {
         digest: Option<String>,
         started_at: Option<(i64, i64)>,
     ) {
-        if let Some(digest) = digest {
-            self.starting_snapshots.insert(target.into(), digest);
+        // A multiply owned part has no unique key. Its worker was already
+        // excluded from lookup and must not compare one parent's key to another.
+        let target = target.into();
+        if let Some(digest) = digest
+            && !self.looked.contains(&target)
+        {
+            self.starting_snapshots.insert(target, digest);
         }
         self.run_started = started_at;
     }
@@ -796,7 +806,7 @@ impl Run<'_> {
         &mut self,
         asked: Vec<(String, BTreeMap<String, String>)>,
         above: &[String],
-    ) -> BTreeMap<String, Reused> {
+    ) -> Decided {
         let mut once = Vec::new();
         for (target, environment) in asked {
             if self.looked.insert(target.clone()) {
@@ -811,9 +821,34 @@ impl Run<'_> {
             }
         }
         if once.is_empty() {
-            return BTreeMap::new();
+            return Decided::default();
         }
-        self.decide_all(&once).reused
+        self.decide_all(&once)
+    }
+
+    /// The worker's ordinary first lookup also verifies any prepared artifacts
+    /// before they can be installed. Never publish a pass across that gap.
+    pub(crate) fn verify_preparation(
+        &mut self,
+        target: &str,
+        now: Option<&String>,
+    ) -> Result<(), PreparationMismatch> {
+        let prior = self.starting_snapshots.get(target);
+        // An unkeyable worker with no snapshot at either end has no pass to publish.
+        if prior == now {
+            return Ok(());
+        }
+        let mismatch = match prior {
+            Some(_) => PreparationMismatch::Changed,
+            None => PreparationMismatch::Unproven,
+        };
+        self.forget(target);
+        self.settled.remove(target);
+        self.refuse(
+            target,
+            "the shared preparation inputs could not be verified",
+        );
+        Err(mismatch)
     }
 
     /// What a runner may do with the test programs of `target`, which the run looked up: `None`

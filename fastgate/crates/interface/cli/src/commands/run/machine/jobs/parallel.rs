@@ -310,7 +310,7 @@ impl Driver<'_, '_> {
         }
         // All pending leaves compete in the first plan. Later waves waited for width
         // or for the single supervisor on a host without parallel retirement.
-        let reason = match (batch.spans.is_empty(), self.parallel) {
+        let reason = match (batch.spans.is_empty(), self.parallel_for(batch)) {
             (true, _) => "setup",
             (false, true) => "threads",
             (false, false) => "serial",
@@ -327,10 +327,7 @@ impl Driver<'_, '_> {
                 {
                     logs = LogDirectory::GraphJob(identity);
                 }
-                let coordinator_snapshot = part
-                    .is_none()
-                    .then(|| batch.snapshots.get(target).cloned())
-                    .flatten();
+                let coordinator_snapshot = batch.snapshots.get(id.run_name()).cloned();
                 // Every worker learns that some target may store a pass, so a builder that stores
                 // none itself still names its compiler.
                 let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
@@ -426,6 +423,10 @@ impl Driver<'_, '_> {
         batch.spare.lend(cases, batch.shares.values());
     }
 
+    fn parallel_for(&self, batch: &Batch) -> bool {
+        self.parallel && !batch.prepared.as_ref().is_some_and(|p| p.serial())
+    }
+
     fn widths(&self, batch: &Batch) -> BTreeMap<JobId, u32> {
         let ready = order::longest_first(batch);
         if ready.is_empty() {
@@ -458,7 +459,8 @@ impl Driver<'_, '_> {
                 batch.folders.running(key) || others.iter().any(|other| folder(other) == Some(key))
             })
         };
-        fastgate_run::width::split(self.width, &active, self.parallel, ready, pooled, backfill)
+        let parallel = self.parallel_for(batch);
+        fastgate_run::width::split(self.width, &active, parallel, ready, pooled, backfill)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {

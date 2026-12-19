@@ -48,9 +48,10 @@ impl Driver<'_, '_> {
             |verdicts: Option<Verdicts<'_>>, planned: &_, languages: &Languages<'_>| match verdicts
             {
                 Some(mut verdicts) if looks_only => {
+                    self.snapshot_parts(batch, planned, languages, &mut verdicts);
                     let asked = self.asked(batch, planned, languages, &verdicts);
                     if !asked.is_empty() {
-                        batch.snapshots = verdicts.snapshots(&asked);
+                        batch.snapshots.extend(verdicts.snapshots(&asked));
                     }
                     Ok(())
                 }
@@ -103,6 +104,7 @@ impl Driver<'_, '_> {
         // Before any tool is asked, because an answer cached before this is never recorded, and
         // then every worker asks Cargo again.
         verdicts.record_shared_metadata();
+        self.snapshot_parts(batch, planned, languages, &mut verdicts);
         let asked = self.asked(batch, planned, languages, &verdicts);
         if asked.is_empty() {
             return Ok(());
@@ -114,7 +116,7 @@ impl Driver<'_, '_> {
         let decided = verdicts.decide_all(&asked);
         let shared = verdicts.shared_metadata();
         batch.sampled = decided.sampled;
-        batch.snapshots = decided.snapshots;
+        batch.snapshots.extend(decided.snapshots);
         let mut reports = Vec::new();
         for (name, (pass, skipped)) in decided.reused {
             match session::reused_report(dir, &name, pass, skipped) {
@@ -131,6 +133,45 @@ impl Driver<'_, '_> {
             self.settle(batch, dir, report, &notes)?;
         }
         Ok(())
+    }
+
+    // Parts decide reuse in the worker. Capture their input state before a common
+    // step can run, using exactly the parent steps that the worker will key.
+    fn snapshot_parts(
+        &self,
+        batch: &mut Batch,
+        config: &Config,
+        languages: &Languages<'_>,
+        verdicts: &mut verdict_cache::Run<'_>,
+    ) {
+        let mut parents = BTreeMap::new();
+        for id in batch.graph.nodes() {
+            if let JobId::Part { parent, name } = id
+                && batch.graph.state(id) == Some(State::Ready)
+                && (!config.runs[parent].needs.is_empty() || !config.runs[name].needs.is_empty())
+            {
+                parents.insert(name, &config.runs[parent].needs);
+            }
+        }
+        if parents.is_empty() {
+            return;
+        }
+        let asked = self.work.asked(
+            parents.keys().copied(),
+            &self.lease.env(),
+            (config, languages),
+            verdicts,
+        );
+        if !asked.is_empty() {
+            let parts = asked
+                .into_iter()
+                .map(|(name, env)| {
+                    let above = parents[&name].clone();
+                    (name, env, above)
+                })
+                .collect();
+            batch.snapshots.extend(verdicts.part_snapshots(parts));
+        }
     }
 
     /// Each ready target of the planned `config` that may reuse a pass.

@@ -19,14 +19,23 @@ pub(super) fn look_up<'t>(
     targets: impl IntoIterator<Item = target::In<'t>>,
     above: &[String],
     cache: Option<&mut verdict_cache::Run<'_>>,
+    done: &mut super::steps::Done,
 ) -> Passes {
     let Some(cache) = cache else {
         return Passes::new();
     };
     let mut asked = Vec::new();
+    let mut consumer = None;
     for t in targets {
         if !eligible(req, &t, cache) {
             continue;
+        }
+        if req
+            .prepared
+            .is_some_and(|prepared| prepared.failed.is_none())
+        {
+            // A prepared job is one whole target or one part.
+            consumer = Some(t.name);
         }
         match whole_environment(
             req.config,
@@ -39,7 +48,14 @@ pub(super) fn look_up<'t>(
             Err(why) => cache.refuse(t.name, format!("{why}, so no key can hold it")),
         }
     }
-    cache.look_up(asked, above)
+    let mut decision = cache.look_up(asked, above);
+    if let Some(name) = consumer
+        && let Err(mismatch) = cache.verify_preparation(name, decision.snapshots.get(name))
+    {
+        decision.reused.remove(name);
+        done.unverified(mismatch);
+    }
+    decision.reused
 }
 
 /// Whether the run keeps every case of the target or of the packages it narrows the target to, and

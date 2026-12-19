@@ -18,7 +18,8 @@ use std::time::Duration;
 /// Only the authenticated job plan can supply the result to a worker.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Prepared {
-    pub staging: PathBuf,
+    staging: PathBuf,
+    serial: bool,
     pub passed: Vec<String>,
     pub failed: Option<(String, Option<String>)>,
 }
@@ -36,6 +37,7 @@ pub struct Preparation<'a> {
 impl Request<'_> {
     pub(super) fn staging(&self) -> PathBuf {
         self.prepared
+            .filter(|p| p.serial)
             .map_or_else(|| self.scratch.staging(), |p| p.staging.clone())
     }
 }
@@ -50,6 +52,7 @@ impl Preparation<'_> {
         let mut done = Done::default();
         let mut result = Prepared {
             staging: self.staging.clone(),
+            serial: false,
             passed: Vec::new(),
             failed: None,
         };
@@ -63,6 +66,7 @@ impl Preparation<'_> {
             }
             result.passed.push(name.clone());
         }
+        result.serial = !staging::can_copy(&result.staging);
         (result, done.reports)
     }
 }
@@ -74,6 +78,48 @@ const FIRST_STEP_SLICE: usize = 1000;
 #[derive(Default)]
 pub(super) struct Done {
     pub reports: Vec<StepReport>,
+    handoff: Handoff,
+}
+
+mod staging;
+
+#[derive(Default)]
+enum Handoff {
+    #[default]
+    Pending,
+    Installed,
+    Local,
+    Changed,
+}
+
+impl Prepared {
+    pub fn serial(&self) -> bool {
+        self.serial
+    }
+}
+
+impl Done {
+    pub(super) fn unverified(&mut self, mismatch: crate::verdict_cache::PreparationMismatch) {
+        use crate::verdict_cache::PreparationMismatch;
+        self.handoff = match mismatch {
+            PreparationMismatch::Changed => Handoff::Changed,
+            PreparationMismatch::Unproven => Handoff::Local,
+        };
+    }
+
+    fn install(&mut self, req: &Request<'_>, prepared: &Prepared) -> Result<(), String> {
+        match self.handoff {
+            Handoff::Changed => return Err("inputs changed during shared preparation".into()),
+            Handoff::Pending if !prepared.serial => {
+                staging::copy(&prepared.staging, &req.scratch.staging()).map_err(|e| {
+                    format!("cannot copy the prepared files into private scratch: {e}")
+                })?;
+                self.handoff = Handoff::Installed;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 /// A step's log. A target name holds no `.`, so no target's log or folder can take this name.
@@ -91,8 +137,13 @@ pub(super) fn run_needed(
     share: &dyn crate::machine::Share,
 ) -> Option<(String, Option<String>)> {
     for name in &run.needs {
-        if let Some(prepared) = req.prepared {
+        if let Some(prepared) = req.prepared
+            && !matches!(done.handoff, Handoff::Local)
+        {
             if prepared.passed.contains(name) {
+                if let Err(why) = done.install(req, prepared) {
+                    return Some((name.clone(), Some(why)));
+                }
                 continue;
             }
             return prepared

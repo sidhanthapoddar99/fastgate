@@ -651,7 +651,7 @@ fn run_target(
     stage: &mut Stage<'_>,
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> TargetReport {
-    let pass = reuse::look_up(req, [*t], &[], cache.as_deref_mut()).remove(t.name);
+    let pass = reuse::look_up(req, [*t], &[], cache.as_deref_mut(), stage.done).remove(t.name);
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
     }

@@ -329,44 +329,4 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
 }
 
 /// The reader cannot succeed until the writer runs, and neither may run before prep.
-#[test]
-fn shared_preparation_runs_once_then_consumers_overlap() {
-    let sample = Sample::new();
-    let path = sample.dir.path().join("prepared.toml");
-    common::write_project(&path, r#"
-[step.setup]
-command = ["sh", "-ec", 'echo prepared; echo "$FASTGATE_RUN_DIR" > stage-path; mkfifo "$FASTGATE_RUN_DIR/barrier"']
-[step.first]
-command = ["sh", "-ec", 'test -p "$FASTGATE_RUN_DIR/barrier"; touch "$FASTGATE_RUN_DIR/ready"']
-[target.read]
-runner = "command"
-command = ["sh", "-ec", 'test -f "$FASTGATE_RUN_DIR/ready"; read token < "$FASTGATE_RUN_DIR/barrier"; test "$token" = passed']
-needs = ["setup","first"]
-timeout = "5s"
-[target.write]
-runner = "command"
-command = ["sh", "-ec", 'test -f "$FASTGATE_RUN_DIR/ready"; echo passed > "$FASTGATE_RUN_DIR/barrier"']
-needs = ["setup","first"]
-timeout = "5s"
-"#).unwrap();
-    let out = sample.run_env(
-        &[
-            "run",
-            "--config",
-            path.to_str().unwrap(),
-            "--no-cache",
-            "--json",
-        ],
-        &[common::FIXED_QUEUE],
-    );
-    let doc = common::assert_json_exit(&out, 0);
-    assert_eq!(names(&doc, "steps"), ["setup", "first"]);
-    assert_eq!(prepare_calls(&doc), 1);
-    assert_eq!(doc["cases"]["passed"], 2);
-    assert!(!doc.to_string().contains("FG6015"));
-    let path = std::fs::read_to_string(sample.dir.path().join("stage-path")).unwrap();
-    assert!(
-        !std::path::Path::new(path.trim()).exists(),
-        "shared stage survived retirement"
-    );
-}
+mod preparation;

@@ -38,9 +38,11 @@ typecheck` for `cargo check`.
 
 When several targets need the same private setup, fastgate checks for stored
 passes first. It runs the remaining shared steps once and keeps their staging
-folder until the workers finish. Targets can then overlap within the machine
-budget. Shared outputs, external resources and ordered parts of a single
-target keep their serial execution where required.
+folder until the workers finish. Each worker checks its inputs against the
+snapshot from before setup and gets a private copy of regular staged files.
+An edit during setup blocks the affected consumer and prevents a stored pass.
+Staging that contains links or special files such as pipes stays serial, as do
+shared outputs, external resources and ordered parts where required.
 
 ### The built-in Rust runner
 

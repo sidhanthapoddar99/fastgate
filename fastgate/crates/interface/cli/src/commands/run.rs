@@ -634,7 +634,7 @@ fn run_targets(
             verdicts.sample_every_match();
         }
         verdicts.set_coordinator_snapshot(
-            job.target.clone(),
+            job.part.as_ref().unwrap_or(&job.target).clone(),
             job.coordinator_snapshot.clone(),
             job.started_at,
         );

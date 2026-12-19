@@ -75,9 +75,18 @@ pub(super) fn run(
             ..*parent
         })
     });
-    let passes = reuse::look_up(req, parts, &parent.run.needs, cache.as_deref_mut());
+    let passes = reuse::look_up(
+        req,
+        parts,
+        &parent.run.needs,
+        cache.as_deref_mut(),
+        stage.done,
+    );
     // The parent's steps run before any part, and not at all when every part reuses its pass.
-    if !names.iter().all(|name| passes.contains_key(name))
+    // A worker with one assigned part checks the parent inside one(), so a
+    // blocked step still reports the exact leaf its coordinator expects.
+    if req.part.is_none()
+        && !names.iter().all(|name| passes.contains_key(name))
         && let Some((step, why)) =
             steps::run_needed(req, parent.run, stage.done, parent.slice, parent.share)
     {
@@ -255,7 +264,7 @@ fn one(
             outcome: target::Outcome::Passed,
         };
     }
-    // The parent's steps ran already, unless this part could not keep the pass it matched.
+    // Check the parent here for a single assigned leaf or a pass we could not keep.
     for run in [parent, part.run] {
         if let Some((step, why)) = steps::run_needed(req, run, stage.done, part.slice, part.share) {
             let report = steps::blocked(req, part.name, &step, why.as_deref());

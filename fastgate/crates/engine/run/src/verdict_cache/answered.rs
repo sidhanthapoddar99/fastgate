@@ -166,6 +166,16 @@ impl Run<'_> {
         }
     }
 
+    /// A worker runs one part. Its key also includes the steps of the selected parent.
+    pub fn part_snapshots(&mut self, asked: Vec<Asked>) -> BTreeMap<String, String> {
+        let jobs = self.placed(asked);
+        let snapshots = self.snapshots(&jobs);
+        for (name, _) in jobs {
+            self.above.remove(&name);
+        }
+        snapshots
+    }
+
     /// Keeps the steps above each of `asked`, and gives the rest of it.
     fn placed(&mut self, asked: Vec<Asked>) -> Vec<(String, BTreeMap<String, String>)> {
         let placed = asked.into_iter().map(|(name, environment, above)| {
