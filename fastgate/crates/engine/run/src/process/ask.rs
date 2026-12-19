@@ -16,13 +16,13 @@ impl Launcher {
     pub fn ask_plainly(&self, argv: &[String], cap: Duration) -> Option<String> {
         let (program, args) = argv.split_first()?;
         let query = ToolQuery::new(program, args, &self.root);
-        self.ask_with(&query, cap, None)
+        self.ask_with(&query, Some(cap), None)
     }
 
     pub(crate) fn ask_with(
         &self,
         query: &ToolQuery,
-        cap: Duration,
+        fallback: Option<Duration>,
         probes: Option<&Probes<'_>>,
     ) -> Option<String> {
         if !self.wrap.is_empty() || query.cwd != self.root {
@@ -39,7 +39,7 @@ impl Launcher {
         let env = env?;
         probes
             .and_then(|seen| seen.get(query, &env))
-            .or_else(|| ask_tool(query, &env, cap).ok())
+            .or_else(|| ask_tool(query, &env, fallback?).ok())
     }
 }
 

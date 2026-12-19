@@ -93,6 +93,31 @@ fn reused(fixture: &Sample) -> Value {
     report
 }
 
+#[cfg(unix)]
+#[test]
+fn cargo_version_is_shared_only_until_the_target_runs() {
+    let source = r#"#[test]
+fn edit_toolchain() {
+    std::fs::OpenOptions::new().append(true).open("rust-toolchain.toml")
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"\n# edited\n")).unwrap();
+}"#;
+    let sample = project_with(TARGET, source);
+    sample.write(
+        "rust-toolchain.toml",
+        include_str!("../../../../../../rust-toolchain.toml"),
+    );
+    let tools = tempfile::tempdir().unwrap();
+    let log = tools.path().join("versions");
+    let body = format!(
+        "if [ \"$1\" = -vV ]; then\n  if grep -q '^# edited' rust-toolchain.toml; then echo after; else echo before; fi >> '{}'\nfi",
+        log.display()
+    );
+    let path = fixture::cargo_shim(tools.path(), &body);
+    let report = run_env(&sample, &[], &[("PATH", &path)]);
+    let versions = fs::read_to_string(log).unwrap();
+    assert_eq!(versions, "before\nafter\n", "{report}");
+}
+
 #[test]
 fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
     let fixture = project(TARGET);
