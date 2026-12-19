@@ -393,7 +393,7 @@ components = ["clippy", "rustfmt"]
 - Never name a unit in a rule, in `reaches` or in `selects` (FG9009), because the test plan is made without units.
 - Lint and format units check the changed files. Typecheck and Clippy units check their whole scope. A change to `fastgate.toml` or to a tool's own config makes a unit check its whole scope.
 - Format the whole project once before the first `fastgate gate`, because that first change to `fastgate.toml` checks every file.
-- A `command` target with `rung = "lint"`, `"typecheck"` or `"check"` runs in `fastgate gate` on that rung, inside the gate's lease, and its row lists it under `commands`. Like a test target, it runs when its change selects it, a change to a Git-ignored file it declares included, answers from its stored pass when nothing it reads changed, and fails the rung when its command fails. Like a test target, it gives way to a command unit that covers it and runs; a native unit's cover never leaves it out. A rung may hold command units alone. The check rung selects its command units from the tree as it finds it when the tests end. `fastgate lint` and `fastgate typecheck` alone refuse it with exit 3 and name the gate; `fastgate run <name>` runs it alone. It counts as the rung's unit for FG9014, but not as a checker of `.rs`, `.py`, `.ts` or `.js` files, so a changed one of those still needs a native unit.
+- A `command` target with `rung = "lint"`, `"typecheck"` or `"check"` runs in `fastgate gate` on that rung, inside the gate's lease, and its row lists it under `commands`. Like a test target, it runs when its change selects it, a change to a Git-ignored file it declares included, answers from its stored pass when nothing it reads changed, and fails the rung when its command fails. Like a test target, it gives way to a command unit that covers it and runs; a native unit's cover never leaves it out. A rung may hold command units alone. The check rung selects its command units from the tree as it finds it when the tests end. `fastgate lint` and `fastgate typecheck` alone refuse it with exit 3 and name the gate; `fastgate run <name>` runs it alone. It counts as the rung's unit for FG9014, but not as a checker of `.rs`, `.py`, `.ts` or `.js` files, so a changed one of those still needs a native unit. 0.4.0 and older refuse `rung = "check"` (FG2013), and stop the gate on a command unit of any rung.
 - No unit edits a file. Run the tool's own fix command to fix findings.
 - `fastgate gate` cannot pass while its lint or typecheck rung has no unit (FG9014). When the project has none on purpose, say so: `[gate]` then `without = ["lint", "typecheck"]`, or only the one. A rung listed there must have no unit (FG2013). A Rust project whose only unit is Clippy as `"lint"` lists `typecheck`, because that Clippy run already type-checks every crate and a second one only costs time.
 
@@ -402,7 +402,7 @@ components = ["clippy", "rustfmt"]
 - Clippy needs Rust 1.97 or newer and a committed `Cargo.lock`.
 - A Clippy unit at the workspace root checks every workspace package. One whose `root` is a member checks that member. Choose packages with `args = ["--package=<name>"]`.
 - `args` also takes `--features=<list>`, `--all-features` and `--no-default-features`.
-- `args = ["--target=<triple>"]` checks the code for another system, such as `x86_64-pc-windows-msvc`, under the same stale-build guard. The pinned toolchain must hold that target's standard library (`rustup target add <triple>`), or the unit could not run.
+- `args = ["--target=<triple>"]` checks the code for another system, such as `x86_64-pc-windows-msvc`, under the same stale-build guard. The pinned toolchain must hold that target's standard library (`rustup target add <triple>`), or the unit could not run. 0.4.0 and older refuse it (FG9008).
 - Clippy runs with `--all-targets` and `--no-deps`. Set `all-targets = false` or `no-deps = false` under `[rust]`, `[rust.lint]` or `[rust.typecheck]` to change that.
 - A warning from Clippy fails the unit.
 - To check Clippy on both the lint and the typecheck rung, give both units the same root, version and arguments. The typecheck rung then reuses the lint result.
@@ -511,6 +511,14 @@ env = { TEST_DATABASE_URL = "{url}" }
 - The target reuses its pass. The image, the `inputs`, the files that `build-template` names and the commands of the hooks below count too.
 - In a run over a change, a changed, new or deleted file that the `inputs` match, or that a word of `build-template` or of a hook below names, selects every target on the database, wherever the file lies. `fastgate plan` gives it the reason `database`.
 
+A `command` target can name `database` too, whether it runs once or once per file:
+
+- The whole command runs on one fresh copy, and each file of a per-file command gets its own. Every test the launch runs shares that copy. The copy is dropped once the launch's processes have ended, and is never reset or handed on.
+- The launch finds its copy in the variables of the table's `env` and in `DATABASE_URL`. Every other variable that leads to a database, such as `PGSERVICE` or a second URL, is taken away, one the runner adds included. With no step before the target, such a variable stays out of the pass key too, so a change to it alone does not rerun the target.
+- The command gets what is left of the target's `timeout` once its copy and the `after-copy` command are ready, and does not start when nothing is left.
+- A command that starts `fastgate db session` or `fastgate wrap-db` itself is refused, because the target's session already serves it.
+- 0.4.0 and older refuse `database` on a command target (FG6002).
+
 Commands around each copy, each a table with `command` and, optionally, `cases` (globs over case names):
 
 | Key of `[database.<name>]` | Runs |
@@ -544,6 +552,7 @@ worker-urls-env = "TEST_WORKER_DATABASE_URLS"
 - The workers inherit none of the controller's libpq variables, such as `PGHOST`.
 - The tests must close the databases they create before the controller exits.
 - The target runs its whole suite fresh every time, so leave out `cache-inputs`; `"declared"` is refused. `--filter`, `--case` or a current `[[skip]]` entry for it stops the target with FG6024 and exit 3.
+- The pass key holds the database's state: its image, server settings, `inputs`, build commands and hooks. So an unchanged suite reuses its pass, and a changed migration runs it again. 0.4.0 and older run such a target fresh every time.
 - 0.3.3 and older refuse `worker-urls-env`.
 
 ## TypeScript, Python and Go settings
@@ -633,7 +642,7 @@ reads = ["api/input"]
 | `[cache]` | `reuse` (`true`, `"whole"` or `false`; the removed `"opened"` stops the config from loading), `exclude`, `include-ignored` (`04_reuse.md`), and the variable keys below |
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
-| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs the live view's Runs page lists (default 1,000, 100 to 10,000; `06_queue-and-status.md`). The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
+| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs the live view's Runs page lists (default 1,000, 100 to 10,000; `06_queue-and-status.md`; 0.4.0 and older ignore it with a warning). The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`. Each command is a list of words, not a shell line (`03_commands.md`) |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes. A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |

@@ -37,7 +37,6 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
    | the target always runs, because `ssh` or `kubectl` has a state that no file shows | Leave it. fastgate cannot see that state, so it runs the target each time |
    | the target sets `cache-inputs = "never"` | Remove the key, if files alone decide the result |
    | the project driver selects its own test inputs | Leave it. A `launcher` that ends in `{args}` picks its own files, so the target runs each time |
-   | the pytest worker database is outside the pass key | Leave it. A pytest target with `worker-urls-env` runs its whole suite each time |
 
 3. Repeat the same run to check eligibility. Inspect `fastgate why <target>` if the second run still launches the target. A fresh run can be required.
 
@@ -310,8 +309,7 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 - its command, or a script it starts, names `docker`, `podman` or `nerdctl`, and the target has no `container-images` (§ Containers);
 - its command chooses its own tests, such as `--lf`, `--changed`, `jest -o` or a script with `git diff --name-only`;
 - it is a Vitest, Jest or Bun target whose `launcher` ends in `{args}`, because the project's own command picks its files;
-- its command, wrapper, step or script names `fastgate db`, `wrap-db` or the variable of a database session. A Rust target with `database` keeps its pass instead;
-- it is a pytest target with `worker-urls-env`, because the worker databases are outside the pass key;
+- its command, wrapper, step or script names `fastgate db`, `wrap-db` or the variable of a database session. A target with `database` keeps its pass instead;
 - it has a `case-wrap`, or an `[external]` tree feeds it;
 - it runs through `conda`, `mamba` or `hatch`, whose environment fastgate cannot find. Name its Python instead;
 - `PYTHONPATH` or `NODE_PATH` names a folder outside the checkout and the system's own folders;

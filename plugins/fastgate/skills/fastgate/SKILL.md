@@ -14,10 +14,10 @@ Find your task in the table. Open its file before your first command or edit for
 | Your task | Open first |
 |---|---|
 | Set fastgate up in a project, or extend what `fastgate init` wrote | `references/05_setup.md`, then the nearest template below |
-| Give tests a PostgreSQL database: a fresh copy for each Rust case, whole Rust modules, or a server for each pytest-xdist worker | `references/02_config.md` § A fresh database for each case, then `fastgate config schema --boundary` for `case-prefixes` and `worker-urls-env`, and `fastgate config schema` for the hooks `before-rename` and `expand` |
+| Give tests a PostgreSQL database: a fresh copy for each Rust case or each run of a command target, whole Rust modules, or a server for each pytest-xdist worker | `references/02_config.md` § A fresh database for each case, then `fastgate config schema --boundary` for `case-prefixes` and `worker-urls-env`, and `fastgate config schema` for the hooks `before-rename` and `expand` |
 | Install fastgate or pin its version | `references/01_install.md` |
 | Move a project set up under 0.2 to 0.3, or a run stops with FG2047 | `references/01_install.md` § After an update from 0.2 to 0.3 |
-| Add or change a target, a rule, a boundary, or a lint or typecheck unit | `references/02_config.md` |
+| Add or change a target, a rule, a boundary, a lint or typecheck unit, or a command the gate runs on its lint, typecheck or check rung | `references/02_config.md` |
 | Choose a command, and which changes it checks: `run`, `gate`, `lint`, `typecheck`, `plan` | `references/03_commands.md` |
 | Land a branch once its merged tree passes the gate: `fastgate merge` and `[merge]` | `references/03_commands.md` § `fastgate merge` |
 | A target runs every time, or a pass looks wrong | `references/04_reuse.md` § A target runs every time? |
@@ -61,7 +61,7 @@ Decide these yourself and keep going: names, boundary paths and dependencies, fi
 Leave out what fastgate 0.3.4 and newer does by itself:
 
 - Do not copy Cargo's `[env]` table into a target's `env`. The built-in Rust runner gives its tests those variables, as `cargo test` does, and a copy in `env` would win over the Cargo config and drift from it.
-- You need not write `cache-inputs = "never"` on a pytest target with `worker-urls-env`, or on a target whose `launcher` ends in `{args}`, because both always run fresh.
+- You need not write `cache-inputs = "never"` on a target whose `launcher` ends in `{args}`, because it always runs fresh.
 
 Decide these yourself, then name each one in your reply, because each one makes fastgate prove less and the user must know what it left out:
 

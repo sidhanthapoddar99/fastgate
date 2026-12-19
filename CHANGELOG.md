@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.4.1
+
+Nothing needs converting, but three things behave differently, under their own heading below. `fastgate gate` runs a project's own commands on its lint, typecheck and check rungs, and a command target can get a fresh database copy. A run uses the machine better from a cold start, a passing case that reports no time is judged, and the read audit says when it may have missed a read. `fastgate export` gathers logs, records and settings into one scrubbed zip. Several wrong results are fixed.
+
+- A `command` target with `rung = "lint"`, `"typecheck"` or the new `"check"` now runs in `fastgate gate` on that rung, inside the gate's lease, and the rung's row lists it under `commands`. Before, such a target loaded and then stopped the gate. Like a test target, it runs when a change selects it, a change to a Git-ignored file it declares included. It answers from its stored pass when nothing it reads changed, and it fails the rung when its command fails. A rung may hold command units alone. The check rung selects its command units from the tree as it finds it when the tests end, against the base the gate began with. `fastgate plan --rung check` plans that rung. `fastgate lint` and `fastgate typecheck` alone still refuse a command unit, and now name the gate.
+- A Clippy unit takes `args = ["--target=<triple>"]`, which checks the code for another system under the same stale-build guard as any Clippy unit. When the pinned toolchain holds no standard library for that target, the unit could not run, and the message names the `rustup` command that adds it.
+- A `command` target can name `database`, as a Rust target can. The whole command runs on one fresh copy of the database, and each file of a per-file command gets its own. The copy is dropped once the launch's processes have ended, and is never reset or handed on. The launch finds its copy in the variables of the database's `env` and in `DATABASE_URL`, and every other variable that leads to a database is taken away. The command gets what is left of the target's `timeout` once its copy is ready. A command that starts `fastgate db session` or `fastgate wrap-db` itself is refused.
+- `fastgate export`, and the live view's Settings › Export page, write one zip of the kept run logs, every row of the store, the home's and the project's config files, the queue records, drafted reports and a manifest. It goes to the Downloads folder, else to the home folder with a note, or to `--to <folder>`. Every file and name in it passes through the report's scrubber, which masks secrets by their key, their label or where they stand, such as after `Bearer`, and gives each project a plain name such as `project-1`. An environment file never goes in. The export only reads, and reads the store from a private copy, so nothing in fastgate's home changes. A failure leaves no half-written zip and exits 3 with FG1032. Review the zip before you share it; the command, its JSON and the page all say so.
+- The live view's Runs page lists the newest runs of the project it shows, 1,000 by default, set by `[retention] listed-runs` in the global config (100 to 10,000). Before, it listed the newest 100 runs of all projects and filtered afterwards, so a project with older runs than its neighbours showed none. `fastgate status --machine` still lists 100 unless `--runs N` asks for more, and `commands.listed` in its JSON says whose runs it lists.
+- 0.4.0 and older refuse `rung = "check"` (FG2013), `database` on a `command` target (FG6002) and a Clippy unit's `--target=` argument (FG9008). They ignore `[retention] listed-runs` with a warning. Update every machine and CI job that tests a project before you add one.
+
+Three things behave differently:
+
+- A pytest target with `worker-urls-env` now reuses its pass. Each run starts its own worker servers, and the pass key holds the state of the database: its image, server settings, `inputs`, build commands and hooks. So an unchanged suite answers from its pass, and a changed migration runs it again. Before, it ran its whole suite every time.
+- A target with `container-images` runs fresh once after the update, because a pass that 0.4.0 stored for it may have been saved for an image that changed since. When such a target has to run, it now gets nothing from the tools' own caches for results made on another image: `go test` gets `-count=1`, added to the project's own `GOFLAGS`, which is kept, and CTest programs run again. A setup step runs under the same rule as the targets that need it.
+- A command or per-file target with `database` keeps the variables that lead to a database out of its pass key when no step runs before it, because its launches never see them. So a change to an ambient `DATABASE_URL` or `PGSERVICE` alone no longer reruns it.
+
+Runs use the machine better:
+
+- Shared steps run in a worker process of their own, beside the targets that need none of them, on every platform. Before, every target waited for the steps. The steps hold half the run's threads while a target with no needs is ready, and all of them otherwise. Their environment names their own share, not the whole lease. A fail-fast stop, an abort or Ctrl-C stops the steps too: no later step starts, and the one running is killed.
+- A target with a fixed width, such as pytest with xdist, Vitest or a command with `threads`, now starts on half its cap when that much is free. Before, it took the one thread that was free and kept it for its whole run. A capped Rust target that no other target funds starts on half its cap too, instead of waiting for all of it. Half the cap bounds the loss at twice the time either way.
+- A Rust target whose cases are done gives its threads back to a target that waits for them, instead of lending them as slots to another Rust target while the waiting one starves. A run lends its spare threads only while no ready target could start on them, and takes them back as soon as one can, so a waiting target is the only thing that stops lending. It never lends a thread the shared steps hold. A drained target lends the slot of a finished case while its slowest case still runs.
+- A run admitted shortly after a busy one no longer gets a smaller grant for that run's whole life. When the CPU readings are older than 10 s and the one-minute load would count the run that just ended as outside work, admission takes a second reading a quarter second later and judges the machine on that.
+- `fastgate status`, the live view, `fastgate queue` and `fastgate queue why` read the stored CPU readings once and never wait for a fresh one. Before, on a loaded machine with old readings, each look slept a quarter second, and the queue commands held up every admission meanwhile.
+- Targets that write one Cargo output folder share their build threads even when they differ only in a Cargo variable that does not choose the folder, such as a profile or terminal setting.
+- A worker waiting for memory stops waiting as soon as the run stops. Before, a fail-fast stop could leave the run waiting until the start deadline, an hour by default.
+
+The read audit (`fastgate check --reads`):
+
+- It lists the checkout before the target starts, and watches every folder that holds a regular file, up to 65,536 folders. An ordinary run on Linux watches up to 4,096. Discovery stops at 262,144 folders. Past either limit, the counts are lower bounds and the audit says it is incomplete. The JSON gives the totals by top-level folder (`folders`, `roots`), whether discovery stopped early (`discovery_truncated`), and whether an event queue overflowed (`lost_events`).
+- It reports itself incomplete when a folder's listing changed around the launch, a watch was removed, a part is missing, or a later write could hide an input. Before, such an audit could read as complete.
+- When the ignored folders hold more than 50,000 entries, too many to key, the audit keeps watching. It lists what the target opened as `unclassified`, says it is incomplete, and suggests no exclusion for those paths. Before, it stopped watching.
+- It also watches a leaf that may never reuse a pass, such as one with `cache-inputs = "never"`, one that calls Docker with no `container-images`, or one whose `launcher` ends in `{args}`. Before, the audit left such a leaf out.
+- An audit of a target with pytest worker databases is admitted as a run. Inside `fastgate queue exec`, it now stops with FG8011 before it starts the database pool, instead of starting it on a grant it does not own.
+
+Wrong results fixed:
+
+- A passing case that reports no time of its own is held to a proved bound by the rule a timed case gets: its own process's wall time for a Rust case, its suite's closing time for a doctest, and the budget its kept pass was proved under for a kept CMake program. Within the budget it passes, and over it, it ran over its budget, as a timed case does. Before, such a case over the budget was left unjudged, so the whole target read as could-not-run though every case passed. A Rust case that prints more than one libtest summary, from test binaries it starts itself, takes no time from them, so a child's short summary never stands for a case that ran over its budget.
+- A Git-ignored file that a test target counts now also selects the native typecheck unit that follows the target, which then checks its whole scope. Before, the gate could pass with a type error, even from a cold start.
+- A change to a native tool's own config, such as Ruff's, now selects the command units that follow that tool on every rung.
+- The check rung compares the tree with the commit the gate took as its base when it began. Before, a commit made while the tests ran could hide its own files. A base that is no longer an ancestor of HEAD is a fault.
+- Targets join one Cargo build only when all their selected parts wait for the same shared steps. Before, a target that started beside the steps could build a part before the steps made what it reads, and a later case read that build.
+- A worker that ran every shared step and then failed for a reason of its own now ends the run with its error. Before, the targets could read the steps' files, and the run could end green.
+- On Ctrl-C, a reused target whose inputs the run could not check again is reported unjudged, because a target still running may have changed what it read. The targets that finished keep their results, even when a worker outlives the interrupt's grace.
+- A non-UTF-8 environment variable no longer stops a command or per-file target. fastgate asks Go for its flags with only the variables Go reads. A Go command still stops when one of those is not text, and any other command carries on.
+- When a Go version-manager shim cannot report Go's flags, a command that never starts Go now runs, with a warning, instead of stopping. A direct `go` call, or a script seen starting Go, still stops.
+- On Windows, a junction or a symbolic link counts by every hop, as a link does elsewhere, and one whose destination fastgate cannot trace keeps the pass out. A cloud placeholder or a deduplicated file counts as a plain file, read through the normal handle once that handle is proved to be the same file.
+- When an earlier `PATH` entry for a tool leads into a folder fastgate must not read, the lookup refuses to key the pass instead of keying a later copy of the tool. A `PATH` folder that cannot be searched, for lack of permission or because it is not a folder, counts as a proven miss.
+
+Database suites:
+
+- A test database's hooks start from what their launch starts from: the run's variables, `FASTGATE_RUN_DIR`, the lease and the tidied `PATH`, and nothing else in strict mode. A target's own variable hides an inherited one of the same name before either is judged.
+- A copy whose drop or setup fails is cleaned up once more at once, a failed creation on a new connection. A second failure stops the target's copies, so a later launch is refused at once instead of waiting for room until the target's deadline.
+- Prepared transactions that a launch left in its copy are rolled back before the before-drop hook runs, and again before the drop, so a hook no longer waits on their locks for good.
+- A cleanup after a crash gives its hooks the environment the run's launches had, not the collector's own. A secret is kept only as a keyed hash, and a hook gets the collector's value of it only when the hash proves it is the run's. A value that is missing, different or not text is named, never shown, and then no hook runs and the copy stays.
+- A hook's log, a failed hook's notes and a command's JUnit rows hide every secret the run's logs hide.
+- Listing a Rust database target's tests reaches no database. A literal argument that only contains the words `db session` is no longer refused as opening a session.
+- A template is keyed by the migration tool its build actually starts, found on the build's own `PATH` or through a version manager, so a tool upgraded in place builds a new template.
+- Each lookup, confirmation and publication asks a database's state afresh, so a tag that moved to another image during a run is seen.
+
+The live view: every page has one empty row under its title, and Analytics' tabs line up over the days. The Settings page offers `retention.old-builds-after-days` and `old-builds-keep` only in the global file, and a project file that sets one gets FG2018, which names the global file.
+
+Inside fastgate: the skill covers command units on every rung, `database` on command targets, the export and the keys older versions refuse.
+
 ## 0.4.0
 
 Nothing needs converting, but two things behave differently, under their own heading below. `fastgate merge` lands a branch with one gate, unchanged runs reuse more of their passes, a run that started narrow grows when threads free up, the longest work starts first, and several wrong results are fixed.
