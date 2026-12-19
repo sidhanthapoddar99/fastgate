@@ -62,6 +62,10 @@ pub(super) struct Report {
     pub(super) base: Option<String>,
     pub(super) root: Option<PathBuf>,
     pub(super) lease: Option<String>,
+    /// The commit `--exact` named, set only once the checkout was exactly that commit both before
+    /// the first rung and after the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) exact: Option<String>,
     pub(super) rungs: [Row; 4],
     failure: Option<u8>,
     diagnostics: Vec<Value>,
@@ -227,6 +231,7 @@ impl Report {
             base: None,
             root: None,
             lease: None,
+            exact: None,
             rungs: std::array::from_fn(|_| Row::skipped()),
             failure: None,
             diagnostics: Vec::new(),

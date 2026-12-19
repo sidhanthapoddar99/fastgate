@@ -54,7 +54,9 @@ pub(super) fn run(
         selection,
         _checkout: checkout,
     };
-    supervise(ctx, args, mode, &locked, report)
+    let warnings = supervise(ctx, args, mode, &locked, report)?;
+    report.exact = super::exact::confirm(args, &locked.selection.inputs.repo)?;
+    Ok(warnings)
 }
 
 /// The supervisor's selection, made while it holds the checkout lock. The lock lives as long as

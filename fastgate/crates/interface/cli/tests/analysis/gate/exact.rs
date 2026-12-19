@@ -45,3 +45,49 @@ fn the_named_commit_alone_is_gated() {
     );
     gate(&sample, &["--all", "--exact", &head(root)], 0);
 }
+
+#[test]
+fn an_edit_hidden_by_an_index_flag_is_no_exact_commit() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    let first = head(root);
+    fs::write(root.join("app/lint.py"), "value = 3\n").unwrap();
+    let hide = ["update-index", "--assume-unchanged", "app/lint.py"];
+    assert!(git_command(root, &hide).status().unwrap().success());
+    let doc = gate(&sample, &["--all", "--exact", &first], 3);
+    assert!(
+        refused(&doc).contains("cannot be checked as clean"),
+        "{doc:#}"
+    );
+    assert!(doc.get("exact").is_none(), "{doc:#}");
+}
+
+#[test]
+fn a_check_that_leaves_a_tracked_file_changed_is_no_exact_pass() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    let touched = super::CONFIG.replace(
+        r#"test \"$(cat verdict.txt)\" = pass""#,
+        r#"test \"$(cat verdict.txt)\" = pass && echo again >> verdict.txt""#,
+    );
+    assert_ne!(super::CONFIG, touched, "the test command is in the fixture");
+    crate::common::write(root, "fastgate.toml", &touched);
+    commit(root, "a test that writes its own input");
+    let doc = gate(&sample, &["--all", "--exact", &head(root)], 3);
+    assert!(refused(&doc).contains("after the gate ran"), "{doc:#}");
+    assert!(doc.get("exact").is_none(), "{doc:#}");
+    // A test that only reads passes, and the report names the commit it checked.
+    git_command(root, &["checkout", "--", "verdict.txt"])
+        .status()
+        .unwrap();
+    crate::common::write(root, "fastgate.toml", super::CONFIG);
+    commit(root, "back to a test that only reads");
+    let doc = gate(&sample, &["--all", "--exact", &head(root)], 0);
+    assert_eq!(doc["exact"], head(root), "{doc:#}");
+}

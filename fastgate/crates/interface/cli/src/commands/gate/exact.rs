@@ -1,9 +1,11 @@
 //! `--exact <commit>`: gate a checkout only while it is exactly one commit, with nothing else in it.
 //!
 //! A caller that lands what the gate passed, such as `fastgate merge`, needs the gate to have
-//! checked that commit's tree and no other. Both the supervisor and its worker check, and the
-//! worker's binding, which holds HEAD and every changed file, keeps the checkout as it was for the
-//! rest of the run.
+//! checked that commit's tree and no other. The supervisor checks before it selects, while it
+//! holds the checkout's lock, and again after the last rung, and the report names the commit only
+//! when both checks held. A file rewritten during the run and put back before the last rung ends
+//! is not seen: the lock keeps fastgate's own runs out, and a test that rewrites its own inputs
+//! and restores them is outside what a gate can judge.
 
 use super::supervisor::fault;
 use crate::frame::spec::Failure;
@@ -13,45 +15,69 @@ use fastgate_workspace::git::Repo;
 /// The flag's name.
 pub(super) const ARG: &str = "exact";
 
-/// How many uncommitted paths a refusal names.
+/// How many changed paths a refusal names.
 const SHOWN: usize = 6;
 
-/// Refuses unless HEAD is the commit `--exact` names and the checkout has no uncommitted or
-/// untracked file that Git does not ignore. Without the flag it allows any checkout.
+/// Refuses unless the checkout is exactly the commit `--exact` names. Without the flag it allows
+/// any checkout.
 pub(super) fn check(args: &ArgMatches, repo: &Repo) -> Result<(), Failure> {
-    let Some(commit) = args.get_one::<String>(ARG) else {
-        return Ok(());
-    };
-    let head = repo.head()?;
-    if head.as_deref() != Some(commit.as_str()) {
-        let at = head.as_deref().unwrap_or("no commit");
-        return Err(fault(format!(
-            "`--exact {commit}`: the checkout is at {at}, so the gate would not check that commit"
-        )));
+    match args.get_one::<String>(ARG) {
+        Some(commit) => holds(repo, commit).map_err(|why| {
+            fault(format!(
+                "`--exact {commit}`: {why}, so the gate would not check that commit alone"
+            ))
+        }),
+        None => Ok(()),
     }
-    let listed = repo.uncommitted()?.paths();
-    let paths = listed.ok_or_else(|| fault("git could not list the uncommitted files"))?;
+}
+
+/// After the last rung: the commit `--exact` named, once the checkout is still exactly it. A
+/// checkout that changed during the gate is an error, because its rungs may not have checked
+/// that commit.
+pub(super) fn confirm(args: &ArgMatches, repo: &Repo) -> Result<Option<String>, Failure> {
+    let Some(commit) = args.get_one::<String>(ARG) else {
+        return Ok(None);
+    };
+    holds(repo, commit).map_err(|why| {
+        fault(format!(
+            "`--exact {commit}`: after the gate ran, {why}, so the rungs may not have checked that commit"
+        ))
+    })?;
+    Ok(Some(commit.clone()))
+}
+
+/// Whether HEAD is `commit` and the index and files match it: no change to a tracked file, no
+/// untracked file that Git does not ignore, no moved submodule, and no index flag that could hide
+/// an edit. The comparison reads a copy of the index, so it never writes the checkout's own.
+fn holds(repo: &Repo, commit: &str) -> Result<(), String> {
+    let head = repo.head().map_err(|why| why.to_string())?;
+    if head.as_deref() != Some(commit) {
+        let at = head.as_deref().unwrap_or("no commit");
+        return Err(format!("the checkout is at {at}"));
+    }
+    let changed = repo
+        .changed_since(commit, |_| false)
+        .map_err(|why| why.to_string())?;
+    if let Some(hidden) = changed.hidden {
+        return Err(format!(
+            "the checkout cannot be checked as clean: {}",
+            hidden.describe()
+        ));
+    }
+    let mut paths = changed.paths;
+    paths.extend(changed.outside);
     if paths.is_empty() {
         return Ok(());
     }
-    let named: Vec<_> = paths
-        .iter()
-        .take(SHOWN)
-        .map(|path| {
-            path.strip_prefix(&repo.top)
-                .unwrap_or(path)
-                .display()
-                .to_string()
-        })
-        .collect();
     let more = paths.len().saturating_sub(SHOWN);
     let more = if more > 0 {
         format!(" and {more} more")
     } else {
         String::new()
     };
-    Err(fault(format!(
-        "`--exact {commit}`: the checkout has uncommitted or untracked files, so the gate would not check that commit alone: {}{more}; commit or remove them",
-        named.join(", ")
-    )))
+    paths.truncate(SHOWN);
+    Err(format!(
+        "the checkout has uncommitted or untracked files: {}{more}",
+        paths.join(", ")
+    ))
 }
