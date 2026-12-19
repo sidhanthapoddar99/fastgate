@@ -194,10 +194,11 @@ pub fn pool(config: &Config, groups: &[Vec<String>], name: &str, meets: bool) ->
 /// The Cargo output folder a Rust target writes, as a key two targets share when they agree on
 /// every setting that chooses it: folder, command wrapper, manifest, output folder, Cargo profile
 /// name and the variables that can choose it. This key is for funding builds that write to the same
-/// output folder, so it leaves out every other variable: two targets of one folder with a key each
-/// would wait for each other's builds and lend them no thread, while two folders under one key only
-/// build in turn. `None` for a target of another runner, or one that runs documentation tests
-/// alone, which builds no tests of its own.
+/// output folder, so it leaves out every other variable, those that tune a build's profile, flags
+/// or jobs included: Cargo locks the folder whatever those say, so two targets of one folder with a
+/// key each would wait for each other's builds and lend them no thread, while two folders under one
+/// key only build in turn. `None` for a target of another runner, or one that runs documentation
+/// tests alone, which builds no tests of its own.
 pub fn output_folder(run: &Run) -> Option<String> {
     let RunKind::Rust(test) = &run.kind else {
         return None;
@@ -240,11 +241,21 @@ pub fn output_folder(run: &Run) -> Option<String> {
     Some(fastgate_base::hex::encode(&digest.finalize()[..16]))
 }
 
-/// Whether the variable `name` can choose Cargo's output folder: one that Cargo or rustup reads, or
-/// one that names the home folder, where both keep their settings.
+/// Whether the variable `name` can choose Cargo's output folder or its lock: one that names the
+/// folder or the target triple below it, an unstable flag that can change the layout, Cargo's
+/// home, or one that chooses the toolchain or the home folder, where Cargo and rustup keep their
+/// settings.
 fn chooses_folder(name: &str) -> bool {
+    const FOLDER: [&str; 5] = [
+        "CARGO_HOME",
+        "CARGO_TARGET_DIR",
+        "CARGO_BUILD_TARGET_DIR",
+        "CARGO_BUILD_BUILD_DIR",
+        "CARGO_BUILD_TARGET",
+    ];
     let name = name.to_ascii_uppercase();
-    name.starts_with("CARGO")
+    FOLDER.contains(&name.as_str())
+        || name.starts_with("CARGO_UNSTABLE_")
         || name.starts_with("RUSTUP")
         || ["HOME", "USERPROFILE"].contains(&name.as_str())
 }

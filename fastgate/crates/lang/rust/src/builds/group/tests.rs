@@ -365,12 +365,27 @@ fn only_a_variable_that_can_choose_the_output_folder_is_in_its_key() {
     let alike = |config: &Config| {
         output_folder(&config.runs["env"]) == output_folder(&config.runs["alpha"])
     };
-    let unrelated = with("TEST_BIND");
-    assert!(alike(&unrelated));
-    assert!(!agree(&unrelated.runs["env"], &unrelated.runs["alpha"]));
+    // Cargo locks a folder whatever profile, terminal or job settings each build uses, so those
+    // never split the key: two targets that differ in an optimisation level wait for each other.
+    for name in [
+        "TEST_BIND",
+        "CARGO_PROFILE_DEV_OPT_LEVEL",
+        "CARGO_PROFILE_TEST_DEBUG",
+        "CARGO_TERM_COLOR",
+        "CARGO_INCREMENTAL",
+        "CARGO_BUILD_RUSTFLAGS",
+    ] {
+        let unrelated = with(name);
+        assert!(alike(&unrelated), "{name}");
+        assert!(!agree(&unrelated.runs["env"], &unrelated.runs["alpha"]));
+    }
     for name in [
         "CARGO_HOME",
+        "CARGO_TARGET_DIR",
         "CARGO_BUILD_TARGET_DIR",
+        "CARGO_BUILD_BUILD_DIR",
+        "CARGO_BUILD_TARGET",
+        "CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT",
         "cargo_target_dir",
         "RUSTUP_TOOLCHAIN",
         "HOME",
