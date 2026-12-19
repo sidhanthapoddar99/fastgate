@@ -111,7 +111,12 @@ fn drop_locked(
     // A prepared transaction keeps its locks, which the hook would wait on, and no forced drop
     // ends it, so it goes first, the copy taking connections again if it was fenced. Without one
     // the hook gets its turn as before, and the drop checks the copy's ownership again.
-    let gids = copy::prepared(&mut mgmt, &copy)?;
+    // Only a hook or a fenced copy needs it now; the drop ends the rest itself.
+    let gids = if hook.is_some() || !lease.online() {
+        copy::prepared(&mut mgmt, &copy)?
+    } else {
+        Vec::new()
+    };
     if !gids.is_empty() {
         if !lease.online() && width.is_none() {
             drop(mgmt);

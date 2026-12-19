@@ -94,20 +94,47 @@ pub(super) fn create_reserved(
 }
 
 /// Drops a copy whose creation failed after its room was charged, and gives the room back. The
-/// creation's own connection may be what failed, so a second try opens a new one; a copy that
-/// stays strands its session. True once the copy and its room are gone.
+/// creation's own connection may be what failed, so a failed step drops its connection and the
+/// next opens a new one. True once the copy and its room are gone.
 fn discard(rf: &RunFile, shard: usize, held: Option<Conn>, planned: &copy::Copy) -> bool {
-    let mut held = held;
-    let mut attempt = || {
-        let mut conn = match held.take() {
-            Some(conn) => conn,
+    let conn = std::cell::RefCell::new(held);
+    let with_conn = |work: &dyn Fn(&mut Conn) -> fastgate_diag::Result<()>| {
+        let mut slot = conn.borrow_mut();
+        let open = match slot.take() {
+            Some(open) => open,
             None => management(rf, shard)?,
         };
-        copy::drop_copy(&mut conn, planned)?;
-        capacity::give_back(rf, &mut conn)
+        let open = slot.insert(open);
+        let done = work(open);
+        if done.is_err() {
+            *slot = None;
+        }
+        done
     };
-    let first = attempt();
-    super::once_more(rf, first, attempt).is_none_or(|(_, stranded)| !stranded)
+    discard_with(
+        rf,
+        || with_conn(&|open| copy::drop_copy(open, planned)),
+        || with_conn(&|open| capacity::give_back(rf, open)),
+    )
+}
+
+/// The drop is tried again, since a drop proves what it removes. The room goes back once: a reply
+/// lost after the server took it may mean it went back already, and a second return would give
+/// away a sibling's room. A drop or a return that fails strands the session.
+fn discard_with(
+    rf: &RunFile,
+    mut drop_copy: impl FnMut() -> fastgate_diag::Result<()>,
+    give_back: impl FnOnce() -> fastgate_diag::Result<()>,
+) -> bool {
+    let first = drop_copy();
+    if super::once_more(rf, first, &mut drop_copy).is_some_and(|(_, stranded)| stranded) {
+        return false;
+    }
+    if give_back().is_err() {
+        super::strand(rf);
+        return false;
+    }
+    true
 }
 
 fn reserve_connections(
@@ -190,5 +217,34 @@ mod tests {
         let planned = copy::plan_with(&rf.run, 1, |_| Ok("pw".into())).expect("plan");
         assert!(!discard(&rf, 0, None, &planned), "nothing was dropped");
         assert!(stranded.is_set(), "the session gives no more copies");
+    }
+
+    #[test]
+    fn a_room_whose_return_may_have_landed_is_never_returned_twice() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut rf = RunFile::fixture(dir.path());
+        let stranded = Stranded::default();
+        rf.within = Some(Within {
+            env: fastgate_base::env::LaunchEnv::default(),
+            until: Instant::now(),
+            stranded: stranded.clone(),
+        });
+        let lost = || Err(Diagnostic::error(&code::COPY_FAILED, "reply lost").boxed());
+        let (drops, returns) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let drop_copy = || {
+            drops.set(drops.get() + 1);
+            if drops.get() == 1 { lost() } else { Ok(()) }
+        };
+        let give_back = || {
+            returns.set(returns.get() + 1);
+            lost()
+        };
+        assert!(!discard_with(&rf, drop_copy, give_back));
+        assert_eq!(
+            (drops.get(), returns.get()),
+            (2, 1),
+            "the drop again, the room once"
+        );
+        assert!(stranded.is_set(), "an unsure room strands the session");
     }
 }

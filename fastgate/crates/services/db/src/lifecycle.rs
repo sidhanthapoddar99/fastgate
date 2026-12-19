@@ -286,10 +286,18 @@ pub(crate) fn once_more(
 ) -> Option<(Box<Diagnostic>, bool)> {
     let failed = first.err()?;
     let stranded = again().is_err();
-    if stranded && let Some(within) = &rf.within {
-        within.stranded.set();
+    if stranded {
+        strand(rf);
     }
     Some((failed, stranded))
+}
+
+/// Marks the session of `rf` as holding a copy or a room it could not return, so it gives no
+/// more copies.
+pub(crate) fn strand(rf: &RunFile) {
+    if let Some(within) = &rf.within {
+        within.stranded.set();
+    }
 }
 
 fn management(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Conn> {
