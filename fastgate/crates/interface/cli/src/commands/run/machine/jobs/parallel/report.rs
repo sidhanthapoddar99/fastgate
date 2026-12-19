@@ -64,10 +64,16 @@ pub(super) fn render_selection(
         .stopped()
         .map(|(id, reason)| (id.clone(), reason));
     let (steps, mut warnings) = if batch.checkpoint() {
-        (batch.steps.clone(), batch.warnings.clone())
+        (
+            (batch.steps.clone(), batch.steps_said.clone()),
+            batch.warnings.clone(),
+        )
     } else {
         (
-            std::mem::take(&mut batch.steps),
+            (
+                std::mem::take(&mut batch.steps),
+                std::mem::take(&mut batch.steps_said),
+            ),
             std::mem::take(&mut batch.warnings),
         )
     };
@@ -675,6 +681,7 @@ mod tests {
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
 
             steps: Vec::new(),
+            steps_said: Default::default(),
             prepared: None,
             preparing: None,
             lending: None,

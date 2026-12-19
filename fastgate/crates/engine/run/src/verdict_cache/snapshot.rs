@@ -277,7 +277,13 @@ impl Reader<'_> {
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
         let inspect = !compiles || !beside_it.is_empty() || !run.wrap.is_empty();
         let reach = if inspect && check.is_none() {
-            self.commands(run, (beside_it, !images.is_empty()), launched, listing)?
+            self.commands(
+                target,
+                &steps,
+                (beside_it, !images.is_empty()),
+                launched,
+                listing,
+            )?
         } else {
             Reach::default()
         };
@@ -369,15 +375,7 @@ impl Reader<'_> {
                 facts.extend(self.reached(run, &reach, reached, listing)?);
             }
         }
-        facts.extend(containers::images(
-            &images,
-            &reach.engines,
-            cwd,
-            &|query| {
-                let limit = containers::LIMIT;
-                self.answers.ask_within(query, environment, launched, limit)
-            },
-        )?);
+        facts.extend(self.image_facts(target, &steps, &images, &reach, (environment, launched))?);
         let outputs = listing.outputs(&request)?;
         if check.is_none() {
             scope(&mut inputs, &request, target, listing, &outputs, &reach)?;
@@ -389,14 +387,48 @@ impl Reader<'_> {
         Ok(snapshot)
     }
 
+    fn image_facts(
+        &self,
+        target: &str,
+        steps: &[(&str, &Step)],
+        images: &[&str],
+        reach: &Reach,
+        (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
+    ) -> Result<Facts, Unkeyable> {
+        if images.is_empty() {
+            return Ok(Vec::new());
+        }
+        let config = &self.loaded.config;
+        let root = &self.loaded.root;
+        let cwd = config.runs[target].cwd.as_deref().unwrap_or(root);
+        let mut facts = containers::images(images, &reach.engines, cwd, &|query| {
+            let limit = containers::LIMIT;
+            self.answers.ask_within(query, environment, launched, limit)
+        })?;
+        facts.extend(
+            crate::session::go_flags::image_inputs(
+                self.languages,
+                root,
+                config,
+                target,
+                launched,
+                steps,
+            )
+            .map_err(Unkeyable)?,
+        );
+        Ok(facts)
+    }
+
     /// Find computed launches before deciding how much of the checkout to count.
     fn commands(
         &self,
-        run: &fastgate_workspace::config::Run,
+        target: &str,
+        steps: &[(&str, &Step)],
         (beside_it, images): (Vec<Vec<String>>, bool),
         env: &BTreeMap<String, String>,
         listing: &Listing<'_>,
     ) -> Result<Reach, Unkeyable> {
+        let run = &self.loaded.config.runs[target];
         let mut own = run.wrap.clone();
         // A Rust target's own words are a filter, which names tests and no program.
         if !matches!(run.kind, RunKind::Rust(_)) {
@@ -415,13 +447,28 @@ impl Reader<'_> {
         let cwd = run.cwd.as_deref().unwrap_or(listing.root());
         let cwd = fastgate_base::path::canonical(cwd).unwrap_or_else(|_| cwd.into());
         let root = listing.root();
+        let own_index = beside_it.len();
+        let uses_go = |index: usize| {
+            if let Some((name, _)) = steps.get(index) {
+                self.languages.go_flags.require(format!("step.{name}"));
+            } else if index == own_index {
+                self.languages.go_flags.require(target.into());
+            }
+        };
         let beside_it = beside_it.into_iter().map(|words| (root.to_owned(), words));
         let commands = beside_it.chain([(cwd, own)]);
-        let found = reach(self.sources, listing.files(), env, images, commands.clone())?;
+        let found = reach(
+            self.sources,
+            listing.files(),
+            env,
+            images,
+            commands.clone(),
+            uses_go,
+        )?;
         if found.needs_checkout
             && let Some(all) = listing.checkout(until())?
         {
-            let mut complete = reach(self.sources, all.files(), env, images, commands)?;
+            let mut complete = reach(self.sources, all.files(), env, images, commands, uses_go)?;
             // The full scan revisits every command. Only it can tell an
             // omitted row from an unresolved launch. Use this same listing
             // for the key so the resolved sources keep their revisions.

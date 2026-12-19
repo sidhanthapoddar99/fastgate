@@ -6,7 +6,7 @@
 use super::launch::{Launched, Watch};
 use super::{
     Batch, Driver, Failed, Failure, ObservedExit, TargetJob, capture_fault, code, fault,
-    output_fault,
+    output_fault, reports,
 };
 use crate::frame::LogDirectory;
 use crate::frame::emit::{self, JobPacket};
@@ -23,10 +23,14 @@ pub(super) struct Steps<'a> {
     staging: PathBuf,
     /// A leaf that needs them, whose selection their worker verifies.
     leaf: JobId,
+    /// Whether they check their services afresh, because a leaf that needs them may reuse no
+    /// pass. Only the coordinator holds the leaves' reuse snapshots, so it decides.
+    fresh: bool,
 }
 
-/// What the shared steps left: the result the leaves that need them read, and each step's report.
-pub(super) type Done = Result<(Prepared, Vec<Value>), Failure>;
+/// What the shared steps left: the result the leaves that need them read, each step's report, and
+/// what their worker said.
+pub(super) type Done = Result<(Prepared, Vec<Value>, reports::Said), Failure>;
 
 /// Whether the leaf `id` may not start while the shared steps of `batch` run: it needs one of them.
 pub(super) fn waits_for_steps(config: &Config, batch: &Batch, id: &JobId) -> bool {
@@ -70,10 +74,17 @@ impl Driver<'_, '_> {
             .capture
             .begin_staging()
             .map_err(|e| fault(format!("cannot create shared staging folder: {e}")))?;
+        let fresh = fastgate_run::verdict_cache::fresh_steps(
+            config,
+            &self.work.picked.targets,
+            recipe,
+            |name| batch.snapshots.contains_key(name),
+        );
         Ok(Some(Steps {
             recipe,
             staging,
             leaf: leaf.clone(),
+            fresh,
         }))
     }
 
@@ -123,6 +134,7 @@ impl Driver<'_, '_> {
             steps: Some(SharedSteps {
                 recipe: steps.recipe.to_vec(),
                 staging: steps.staging.clone(),
+                fresh: steps.fresh,
             }),
         })
     }
@@ -136,7 +148,8 @@ impl Driver<'_, '_> {
         let stopped = || {
             let steps = job.steps.as_ref().ok_or_else(|| fault("no shared steps"))?;
             let first = steps.recipe.first().map_or("", String::as_str);
-            Ok((Prepared::stopped(steps.staging.clone(), first), Vec::new()))
+            let stopped = Prepared::stopped(steps.staging.clone(), first);
+            Ok((stopped, Vec::new(), reports::Said::default()))
         };
         match exit {
             Ok(ObservedExit::Exited(Some(exit))) => steps_report(job, report, exit),
@@ -146,6 +159,28 @@ impl Driver<'_, '_> {
             Err(error) => Err(capture_fault(error)),
             Ok(ObservedExit::Exited(None)) => Err(fault("the worker supplied no observed exit")),
         }
+    }
+
+    /// Asks Go once, in the coordinator, for the flags of every ready leaf that reuses no pass,
+    /// and of the steps it needs, so its workers take the answers instead of asking again. Go reads
+    /// its flags from its settings, not from files a step writes, so this need not wait for steps.
+    pub(super) fn command_flags(&self, batch: &Batch) {
+        let ready = || {
+            batch
+                .graph
+                .nodes()
+                .filter(|id| batch.graph.state(id) == Some(State::Ready))
+        };
+        if self.interrupt.requested() || ready().nth(1).is_none() {
+            return;
+        }
+        let project = (self.work.loaded, self.home, self.work.project);
+        let config = &self.work.loaded.config;
+        crate::languages::of_project(project, None, |languages| {
+            for id in ready().filter(|id| !batch.snapshots.contains_key(id.run_name())) {
+                languages.prepare_command_flags(&self.work.loaded.root, config, id);
+            }
+        });
     }
 }
 
@@ -178,7 +213,11 @@ fn judged(packet: JobPacket, (run, staging): (&str, Option<&Path>), exit: i32) -
         )));
     }
     let steps = doc["steps"].as_array().cloned().unwrap_or_default();
-    Ok((prepared, steps))
+    let said = reports::Said {
+        rows: doc["diagnostics"].as_array().cloned().unwrap_or_default(),
+        text: packet.diagnostics,
+    };
+    Ok((prepared, steps, said))
 }
 
 /// Panics once the steps ran, in a test build's run that asks for it, so a test can prove that a
@@ -222,7 +261,7 @@ mod tests {
         assert!(format!("{failure:?}").contains("FG8010"), "{failure:?}");
         let passed = judged(packet("/s", 0, ""), ("r1", Some(Path::new("/s"))), 0);
         assert!(
-            passed.is_ok_and(|(prepared, steps)| prepared.failed.is_none() && steps.len() == 1)
+            passed.is_ok_and(|(prepared, steps, _)| prepared.failed.is_none() && steps.len() == 1)
         );
     }
 

@@ -771,7 +771,7 @@ fn shared_steps(
         fail_fast: false,
         close_on_failure: None,
     };
-    let report = session::prepare(&req, &steps.recipe, steps.staging.clone())?;
+    let report = session::prepare(&req, &steps.recipe, (steps.staging.clone(), steps.fresh))?;
     Ok((report, None, Default::default()))
 }
 

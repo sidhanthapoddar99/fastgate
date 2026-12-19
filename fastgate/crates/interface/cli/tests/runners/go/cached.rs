@@ -80,3 +80,13 @@ fn a_saved_time_over_the_budget_is_measured_again() {
         "{doc}"
     );
 }
+
+mod service;
+
+#[test]
+fn service_guard_keeps_ordinary_substring_results() {
+    let sample = named("Selected", "");
+    let args = ["--filter", "Select"];
+    assert_eq!(passes(&sample, &args), Value::Null);
+    assert_eq!(passes(&sample, &args), json!({"packages": 1, "cases": 1}));
+}

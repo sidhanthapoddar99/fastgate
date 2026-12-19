@@ -5,7 +5,7 @@
 use super::{Phase, Request, RunUnit, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
 use crate::command::CommandRunner;
-use crate::contract::{Filter, Listing, RunCtx, Schedule};
+use crate::contract::{Filter, Listing, RunCtx, Schedule, ToolReplay};
 use crate::driver::{self, Driven, Event};
 use crate::judge::evidence::Evidence;
 use crate::judge::mask;
@@ -67,6 +67,30 @@ impl In<'_> {
             language.limit_env(self.share, req.queue_job, &mut env);
         }
         env
+    }
+
+    /// Every file in a command target inherits the same environment.
+    fn launch_env(
+        &self,
+        req: &Request<'_>,
+        replay: ToolReplay,
+    ) -> fastgate_diag::Result<BTreeMap<String, String>> {
+        let mut env = self.environment(req);
+        if req.config.strict_env {
+            let root = match self.run.kind {
+                RunKind::PerFile(_) => self.run.cwd.as_deref().unwrap_or(req.root),
+                _ => req.root,
+            };
+            env = super::environment::strict(req.config, req.languages, root, &self.run.env, env)?;
+        }
+        if replay == ToolReplay::Off
+            && let Some(command) = super::go_flags::Command::target(req.root, self.run)
+        {
+            req.languages
+                .go_flags
+                .guard(self.name, command, &mut env, req.config.strict_env)?;
+        }
+        Ok(env)
     }
 }
 
@@ -142,10 +166,13 @@ fn outcome(pass: &Pass) -> Outcome {
 pub(super) fn run(
     req: &Request<'_>,
     t: &In<'_>,
-    (watch, programs, replay): (&LoadWatch, Option<&crate::contract::Programs>, bool),
+    (watch, programs, replay): (
+        &LoadWatch,
+        Option<&crate::contract::Programs>,
+        crate::contract::ToolReplay,
+    ),
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-    isolated_env: Option<BTreeMap<String, String>>,
     (probes, test_files): (Option<crate::verdict_cache::Probes<'_>>, Option<&[String]>),
 ) -> Leaf {
     let scoped_target = In {
@@ -155,8 +182,12 @@ pub(super) fn run(
     let t = &scoped_target;
     let log_name = format!("{}.log", t.name);
     let log = t.dir.path().join(&log_name);
-    if let fastgate_workspace::config::RunKind::PerFile(settings) = &t.run.kind {
-        return super::per_file::execute(req, t, settings, watch, progress, phase);
+    let env = match t.launch_env(req, replay) {
+        Ok(env) => env,
+        Err(fault) => return Leaf::blocked(faulted(t.name, log, *fault)),
+    };
+    if let RunKind::PerFile(settings) = &t.run.kind {
+        return super::per_file::execute(req, t, settings, env, watch, progress, phase);
     }
     let width = match req.languages.case_memory(t.run) {
         Some(memory) => memory_width(t.share, memory.bytes),
@@ -175,7 +206,7 @@ pub(super) fn run(
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
-    let (folder, launcher) = match launcher(req, t, &log_name, isolated_env) {
+    let (folder, launcher) = match launcher(req, t, &log_name, env) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
@@ -434,7 +465,7 @@ fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
     log_name: &str,
-    isolated_env: Option<BTreeMap<String, String>>,
+    mut env: BTreeMap<String, String>,
 ) -> fastgate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
@@ -442,8 +473,6 @@ fn launcher(
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
     let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let isolated = isolated_env.is_some();
-    let mut env = isolated_env.unwrap_or_else(|| t.environment(req));
     if let Some(language) = req.languages.of(t.run) {
         language.prepare_env(t.run, &mut env)?;
     }
@@ -455,7 +484,7 @@ fn launcher(
         t.share,
         redactor,
         &t.run.env,
-        isolated,
+        req.config.strict_env,
     )
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
     .with_lease_slice(t.share.unit());

@@ -87,8 +87,14 @@ pub(super) fn run(
     // blocked step still reports the exact leaf its coordinator expects.
     if req.part.is_none()
         && !names.iter().all(|name| passes.contains_key(name))
-        && let Some((step, why)) =
-            steps::run_needed(req, parent.run, stage.done, parent.slice, parent.share)
+        && let Some((step, why)) = steps::run_needed(
+            req,
+            parent.run,
+            cache.as_deref(),
+            stage.done,
+            parent.slice,
+            parent.share,
+        )
     {
         return steps::blocked(req, parent.name, &step, why.as_deref());
     }
@@ -266,7 +272,14 @@ fn one(
     }
     // Check the parent here for a single assigned leaf or a pass we could not keep.
     for run in [parent, part.run] {
-        if let Some((step, why)) = steps::run_needed(req, run, stage.done, part.slice, part.share) {
+        if let Some((step, why)) = steps::run_needed(
+            req,
+            run,
+            cache.as_deref(),
+            stage.done,
+            part.slice,
+            part.share,
+        ) {
             let report = steps::blocked(req, part.name, &step, why.as_deref());
             return target::Leaf::blocked(report);
         }

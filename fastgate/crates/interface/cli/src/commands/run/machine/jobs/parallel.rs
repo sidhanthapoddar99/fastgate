@@ -95,6 +95,8 @@ struct Batch {
     capacity_changed: bool,
     graph: Graph<RunId>,
     steps: Vec<Value>,
+    /// What the shared steps' worker said.
+    steps_said: reports::Said,
     prepared: Option<fastgate_run::session::Prepared>,
     /// The threads the shared steps hold while they run. Only the leaves that need no step start
     /// until they end.
@@ -174,6 +176,7 @@ impl Driver<'_, '_> {
             capacity_changed: true,
             graph,
             steps: Vec::new(),
+            steps_said: reports::Said::default(),
             prepared: None,
             preparing: None,
             after_steps: false,
@@ -202,6 +205,7 @@ impl Driver<'_, '_> {
         };
         self.settle_reused(&mut batch, &dir)?;
         let steps = self.shared_steps(&batch)?;
+        self.command_flags(&batch);
         batch.times = self.times(&batch.graph);
         if !batch.times.is_empty() {
             batch
@@ -617,8 +621,9 @@ impl Driver<'_, '_> {
             WorkerEvent::Capacity => batch.capacity_changed = true,
             WorkerEvent::Prepared(done) => {
                 batch.preparing = None;
-                let (prepared, reports) = (*done)?;
+                let (prepared, reports, said) = (*done)?;
                 batch.steps.extend(reports);
+                batch.steps_said = said;
                 batch.prepared = Some(prepared);
                 batch.after_steps = true;
                 // A leaf after the steps pools its builds by its output folder.

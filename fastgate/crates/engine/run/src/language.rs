@@ -243,6 +243,7 @@ pub trait Builds: Sync {
 /// The language crates the CLI registered for one run.
 #[derive(Default)]
 pub struct Languages<'a> {
+    pub go_flags: crate::session::GoFlags,
     languages: Vec<&'a dyn Language>,
     builds: Option<&'a dyn Builds>,
 }

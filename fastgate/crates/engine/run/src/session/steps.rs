@@ -31,6 +31,8 @@ struct Preparation<'a> {
     languages: &'a crate::language::Languages<'a>,
     dir: &'a fastgate_base::fs::claimed::Claimed,
     staging: PathBuf,
+    /// Whether a step checks its services afresh: some leaf that needs it may reuse no pass.
+    fresh: bool,
     filter: Option<&'a crate::contract::Filter>,
 }
 
@@ -47,7 +49,7 @@ impl Request<'_> {
 /// needs it reports its own blocked state.
 pub(super) fn shared(
     req: &Request<'_>,
-    (names, staging): (&[String], PathBuf),
+    (names, staging, fresh): (&[String], PathBuf, bool),
     (slice, share): (Option<&RunUnit>, &dyn crate::machine::Share),
     done: &mut Done,
 ) -> Prepared {
@@ -57,6 +59,7 @@ pub(super) fn shared(
         languages: req.languages,
         dir: req.dir,
         staging,
+        fresh,
         filter: req.filter,
     };
     let mut result = Prepared {
@@ -157,10 +160,14 @@ fn log_name(step: &str) -> String {
 pub(super) fn run_needed(
     req: &Request<'_>,
     run: &Run,
+    cache: Option<&crate::verdict_cache::Run<'_>>,
     done: &mut Done,
     slice: Option<&RunUnit>,
     share: &dyn crate::machine::Share,
 ) -> Option<(String, Option<String>)> {
+    let fresh = crate::verdict_cache::fresh_steps(req.config, req.targets, &run.needs, |name| {
+        cache.is_some_and(|run| run.inspected(name))
+    });
     for name in &run.needs {
         if let Some(prepared) = req.prepared
             && !matches!(done.handoff, Handoff::Local)
@@ -188,6 +195,7 @@ pub(super) fn run_needed(
             languages: req.languages,
             dir: req.dir,
             staging: req.staging(),
+            fresh,
             filter: req.filter,
         };
         if !run_one(&local, name, done, slice, share) {
@@ -257,6 +265,17 @@ fn one(
     if !crate::process::metered_tmpdir() {
         env.insert("TMPDIR".into(), req.staging.to_string_lossy().into_owned());
     }
+    let id = format!("step.{name}");
+    if req.fresh
+        && let Err(d) = req.languages.go_flags.guard(
+            &id,
+            super::go_flags::Command::step(req.root, step),
+            &mut env,
+            req.config.strict_env,
+        )
+    {
+        return failed(log, d.cause.clone());
+    }
     let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice, share)
     {
         Ok(launcher) => launcher,
@@ -274,7 +293,6 @@ fn one(
     );
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
-    let id = format!("step.{name}");
     let (mut evidence, wall) = match &ended {
         Ok(e) => (whole(&id, e), e.wall),
         Err(d) => (Evidence::stopped(&id, (**d).clone()), Duration::ZERO),
