@@ -76,7 +76,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         "the case's exit could not be confirmed",
         "the case Job Object did not retire",
     )
-    .map_err(|failure| io::Error::other(failure.why))?;
+    .map_err(|failure| io::Error::other(failure.into_cause()))?;
     let mut seen = settled.drained;
     let retired = settled.retire;
     if seen.termination == Termination::Stopped {

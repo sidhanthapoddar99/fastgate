@@ -254,7 +254,7 @@ fn finish(
         "the child's exit could not be confirmed",
         "process retirement could not be confirmed",
     )
-    .map_err(|failure| Failed::Incomplete(failure.why))?;
+    .map_err(|failure| Failed::Incomplete(failure.into_cause()))?;
     let seen = settled.drained;
     if let Some(why) = seen.unread.or(seen.unseen) {
         return Err(Failed::Incomplete(why));
@@ -274,13 +274,21 @@ pub(in crate::process) struct Settled {
     pub(in crate::process) retire: Retire,
 }
 
-/// Failure from settling a drained producer, keeping whether retirement itself was proved and the
-/// observed wall time if the drain produced one.
+/// Failure from settling a drained producer, keeping whether retirement itself was proved, the
+/// monitor cause (`why`), any separate retirement cause (`retire_why`), and the observed wall time.
 pub(in crate::process) struct SettleFailed {
     pub(in crate::process) why: String,
+    retire_why: Option<String>,
     pub(in crate::process) wall: Option<Duration>,
     #[cfg_attr(windows, allow(dead_code))]
     pub(in crate::process) proved: bool,
+}
+
+impl SettleFailed {
+    /// Prefers the retirement error when both the monitor and home retirement failed.
+    pub(in crate::process) fn into_cause(self) -> String {
+        self.retire_why.unwrap_or(self.why)
+    }
 }
 
 /// Reaps the drained leader and proves `home` empty. When the exit watcher kept the leader, ends
@@ -294,18 +302,11 @@ pub(in crate::process) fn settle_drained(
     let mut seen = match drained {
         Ok(seen) => seen,
         Err(failure) => {
-            return Err(match retire(home, vec![failure.child], unknown_retire) {
-                Ok(_) => SettleFailed {
-                    why: failure.why,
-                    wall: None,
-                    proved: true,
-                },
-                Err(why) => SettleFailed {
-                    why,
-                    wall: None,
-                    proved: false,
-                },
-            });
+            return Err(settle_monitor_failure(
+                failure.why,
+                failure.child,
+                |exited| retire(home, exited, unknown_retire),
+            ));
         }
     };
     let Some(leader) = seen.child.take() else {
@@ -315,6 +316,7 @@ pub(in crate::process) fn settle_drained(
         owned::block_launches();
         return Err(SettleFailed {
             why: missing_exit.to_owned(),
+            retire_why: None,
             wall: seen.wall,
             proved: false,
         });
@@ -326,9 +328,31 @@ pub(in crate::process) fn settle_drained(
         }),
         Err(why) => Err(SettleFailed {
             why,
+            retire_why: None,
             wall: seen.wall,
             proved: false,
         }),
+    }
+}
+
+fn settle_monitor_failure<T>(
+    monitor_why: String,
+    child: T,
+    retire: impl FnOnce(Vec<T>) -> Result<Retire, String>,
+) -> SettleFailed {
+    match retire(vec![child]) {
+        Ok(_) => SettleFailed {
+            why: monitor_why,
+            retire_why: None,
+            wall: None,
+            proved: true,
+        },
+        Err(retire_why) => SettleFailed {
+            why: monitor_why,
+            retire_why: Some(retire_why),
+            wall: None,
+            proved: false,
+        },
     }
 }
 
@@ -404,6 +428,30 @@ fn environment(command: &Command) -> Result<Vec<(String, String)>, Failed> {
         };
     }
     Ok(env.into_iter().collect())
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use super::*;
+
+    #[test]
+    fn dual_monitor_and_retire_failure_preserves_monitor_cause_for_observed_and_retire_for_capture()
+    {
+        let failed = settle_monitor_failure("monitor broke".into(), (), |_| {
+            Err("retirement failed".into())
+        });
+        assert!(!failed.proved);
+        assert_eq!(failed.wall, None);
+        // `run_redirected_observed` reads `failed.why` and marks retirement unproved.
+        assert_eq!(failed.why, "monitor broke");
+        // `finish` and Windows `native_case` call `into_cause()` which prefers retirement error.
+        assert_eq!(failed.into_cause(), "retirement failed");
+
+        let retired = settle_monitor_failure("monitor broke".into(), (), |_| Ok(Retire::Clean));
+        assert!(retired.proved);
+        assert_eq!(retired.why, "monitor broke");
+        assert_eq!(retired.into_cause(), "monitor broke");
+    }
 }
 
 #[cfg(all(test, windows))]
