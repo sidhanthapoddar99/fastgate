@@ -112,36 +112,40 @@ pub struct Workers {
     pub session: Arc<dyn Session>,
 }
 
-/// A launch bound to no database loses every variable that leads to one, the target's and
-/// fastgate's own alike, and keeps the rest. A strict launch inherits nothing to take away, and a
-/// value that is not text is read, not a reason to stop.
 #[cfg(all(test, unix))]
-#[test]
-fn a_binding_to_no_database_takes_away_every_connection() {
-    use fastgate_base::env::LaunchEnv;
-    use std::os::unix::ffi::OsStringExt;
-    let set = BTreeMap::from([
-        ("DATABASE_URL".to_owned(), "postgres://dev/dev".to_owned()),
-        ("OTHER".to_owned(), "postgres://u:p@h/d".to_owned()),
-        ("OWN".to_owned(), "own".to_owned()),
-    ]);
-    let not_text = OsString::from_vec(vec![b'x', 0xff]);
-    let inherited = || {
-        [
-            (OsString::from("PGSERVICE"), OsString::from("dev")),
-            (OsString::from("ODD"), not_text.clone()),
-        ]
-    };
-    let names = |env: &LaunchEnv| Copy::none_over(env, inherited()).removed;
-    let inheriting = LaunchEnv {
-        set: set.clone(),
-        ..LaunchEnv::default()
-    };
-    assert_eq!(names(&inheriting), ["DATABASE_URL", "OTHER", "PGSERVICE"]);
-    let strict = LaunchEnv {
-        set,
-        isolated: true,
-        removed: Vec::new(),
-    };
-    assert_eq!(names(&strict), ["DATABASE_URL", "OTHER"]);
+mod tests {
+    use super::*;
+
+    /// A launch bound to no database loses every variable that leads to one, the target's and
+    /// fastgate's own alike, and keeps the rest. A strict launch inherits nothing to take away, and a
+    /// value that is not text is read, not a reason to stop.
+    #[test]
+    fn a_binding_to_no_database_takes_away_every_connection() {
+        use fastgate_base::env::LaunchEnv;
+        use std::os::unix::ffi::OsStringExt;
+        let set = BTreeMap::from([
+            ("DATABASE_URL".to_owned(), "postgres://dev/dev".to_owned()),
+            ("OTHER".to_owned(), "postgres://u:p@h/d".to_owned()),
+            ("OWN".to_owned(), "own".to_owned()),
+        ]);
+        let not_text = OsString::from_vec(vec![b'x', 0xff]);
+        let inherited = || {
+            [
+                (OsString::from("PGSERVICE"), OsString::from("dev")),
+                (OsString::from("ODD"), not_text.clone()),
+            ]
+        };
+        let names = |env: &LaunchEnv| Copy::none_over(env, inherited()).removed;
+        let inheriting = LaunchEnv {
+            set: set.clone(),
+            ..LaunchEnv::default()
+        };
+        assert_eq!(names(&inheriting), ["DATABASE_URL", "OTHER", "PGSERVICE"]);
+        let strict = LaunchEnv {
+            set,
+            isolated: true,
+            removed: Vec::new(),
+        };
+        assert_eq!(names(&strict), ["DATABASE_URL", "OTHER"]);
+    }
 }
