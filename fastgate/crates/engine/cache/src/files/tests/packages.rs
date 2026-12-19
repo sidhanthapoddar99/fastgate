@@ -291,3 +291,27 @@ fn a_system_python_counts_by_the_names_and_times_of_its_packages() {
     fs::create_dir(site.join("yaml")).expect("a folder");
     assert_ne!(state(), Ok(was));
 }
+
+#[test]
+fn a_named_file_inside_generated_code_shares_the_listing_and_keeps_its_siblings() {
+    let fixture = ignoring("node_modules\n");
+    let folder = "node_modules/.generated";
+    fixture.write("node_modules/.package-lock.json", "{}");
+    fixture.write("node_modules/.generated/one.js", "named");
+    let sibling = "node_modules/.generated/two.log";
+    fixture.write(sibling, "before");
+    let wanted = Wanted {
+        also: crate::globs::tests::globs(&["node_modules/.generated/one.js"]),
+        ..all()
+    };
+    IGNORED_LISTS.take();
+    let before = ignored(&fixture, &wanted);
+    let listed = IGNORED_LISTS.take();
+    assert_eq!(
+        listed.iter().filter(|name| *name == folder).count(),
+        1,
+        "{listed:?}"
+    );
+    fixture.write(sibling, "after");
+    assert_ne!(before.files(), ignored(&fixture, &wanted).files());
+}

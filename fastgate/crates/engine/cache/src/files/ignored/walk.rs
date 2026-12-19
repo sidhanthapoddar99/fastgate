@@ -1,8 +1,9 @@
-//! The walk over the folders that Git ignores. It stops at a bound, so a folder of a million files
-//! costs a moment: its target then runs fresh, and the reason names the folder.
+//! Select ignored inputs within a shared entry budget and deadline.
+//! A target runs fresh if the walk cannot finish within both limits.
 
 mod kind;
 mod links;
+mod list;
 pub(super) use links::Chain;
 
 use super::cover::Cover;
@@ -11,25 +12,14 @@ use super::packages::Packages;
 use super::{Wanted, excluded, name, node, noise, python};
 use crate::files::Stop;
 use crate::files::seen::Look;
-use crate::files::stamp::{refused, unreadable};
+use crate::files::stamp::refused;
 use crate::outputs::{Outputs, Proof};
 use fastgate_workspace::git::Repo;
-use kind::{Child, Kind, known, runs};
+use kind::{Child, Kind, known};
+use list::CargoFolder;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
-
-/// The retained entries of all the ignored folders share one budget.
-/// The deadline applies to every inspection, even when nothing is kept.
-const MOST_ENTRIES: usize = 50_000;
-
-/// Both can hold programs. Only a platform can contain another profile.
-#[derive(Clone, Copy, PartialEq)]
-enum CargoFolder {
-    Profile,
-    Platform,
-}
 
 /// Which files of a folder count.
 #[derive(Clone, Copy, PartialEq)]
@@ -76,6 +66,8 @@ pub(super) struct Walk<'a> {
     resolved: BTreeMap<String, Option<PathBuf>>,
     /// Pending Cargo listings. A platform can also hold profile folders.
     programs: BTreeMap<String, CargoFolder>,
+    /// Generated package folders count in full, even inside a narrower read.
+    generated: BTreeSet<String>,
     /// The folders the walk listed and what they held.
     pub(super) cover: Cover,
     /// How many entries the walk kept in all.
@@ -104,6 +96,7 @@ impl<'a> Walk<'a> {
             file_links: BTreeMap::new(),
             resolved: BTreeMap::new(),
             programs: BTreeMap::new(),
+            generated: BTreeSet::new(),
             cover: Cover::default(),
             entries: 0,
         }
@@ -161,7 +154,15 @@ impl<'a> Walk<'a> {
             ..Folder::default()
         });
         let mut next = vec![(top, take)];
-        while let Some((path, take)) = next.pop() {
+        loop {
+            let (path, take) = if let Some((path, take)) = next.pop() {
+                let whole = self.generated.remove(&path);
+                (path, if whole { Take::Whole } else { take })
+            } else if let Some(path) = self.generated.pop_first() {
+                (path, Take::Whole)
+            } else {
+                break;
+            };
             self.check_time(&path)?;
             self.visit(&path, take, &mut next)?;
         }
@@ -225,7 +226,7 @@ impl<'a> Walk<'a> {
         }
         if kind != Kind::Files {
             if take != Take::Named {
-                self.known(kind, (path, take), &children, next)?;
+                self.known(kind, path, take, &children)?;
             }
             if !spelled {
                 return Ok(());
@@ -359,9 +360,9 @@ impl<'a> Walk<'a> {
     fn known(
         &mut self,
         kind: Kind,
-        (path, take): (&str, Take),
+        path: &str,
+        take: Take,
         children: &[Child],
-        next: &mut Vec<(String, Take)>,
     ) -> Result<(), Stop> {
         let whole = take == Take::Whole;
         match kind {
@@ -372,7 +373,7 @@ impl<'a> Walk<'a> {
             Kind::Node if whole || self.wanted.node => {
                 let none = BTreeSet::new();
                 let generated = node::installed(self.look, path, &none, &mut self.packages, whole)?;
-                next.extend(generated.into_iter().map(|path| (path, Take::Whole)));
+                self.generated.extend(generated);
                 self.installed.push(path.to_owned());
             }
             Kind::Python if whole || self.wanted.python => {
@@ -391,92 +392,10 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// The programs that Cargo left for people to start: `target/debug/app`, and the same for each
-    /// platform. The rest of its folder only speeds up the next build.
-    fn programs(&mut self, path: &str, children: &[Child]) {
-        for child in children {
-            if child.folder && !child.name.starts_with('.') {
-                let kind = if child.name.matches('-').count() >= 2 {
-                    CargoFolder::Platform
-                } else {
-                    CargoFolder::Profile
-                };
-                self.programs.insert(format!("{path}/{}", child.name), kind);
-            }
-        }
-    }
-
     fn add(&mut self, path: String, size: u64) {
         let folder = self.folders.last_mut().expect("a folder is walked");
         folder.files.push(path);
         folder.bytes += size;
-    }
-
-    /// The entries of a folder. A link to a folder outside the checkout is a folder here, because
-    /// nothing else looks at what it leads to.
-    fn list(
-        &mut self,
-        path: &str,
-        programs: Option<CargoFolder>,
-        mut children: Option<&mut Vec<Child>>,
-    ) -> Result<(), Stop> {
-        let failed = |why| unreadable(path, &why);
-        for entry in fs::read_dir(self.look.root.join(path)).map_err(failed)? {
-            let entry = entry.map_err(failed)?;
-            self.check_time(path)?;
-            let name = entry.file_name().into_string();
-            let name = name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
-            let kind = entry.file_type().map_err(failed)?;
-            if !kind.is_dir() && !kind.is_file() && !kind.is_symlink() {
-                continue;
-            }
-            let meta = entry.metadata().ok();
-            let to_folder = || fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir());
-            let folder_link = kind.is_symlink() && to_folder();
-            let away = folder_link && self.leads_away(&format!("{path}/{name}"), &name);
-            let folder = kind.is_dir() || away;
-            let size = meta.as_ref().map_or(0, fs::Metadata::len);
-            let program =
-                programs.is_some() && !folder && meta.is_some_and(|meta| runs(&name, &meta));
-            if program {
-                self.count(path)?;
-                self.add(format!("{path}/{name}"), size);
-            } else if folder && programs == Some(CargoFolder::Platform) {
-                self.programs
-                    .insert(format!("{path}/{name}"), CargoFolder::Profile);
-            }
-            if let Some(children) = &mut children {
-                children.push(Child {
-                    folder,
-                    link: kind.is_symlink(),
-                    folder_link,
-                    size,
-                    program,
-                    name,
-                });
-            }
-        }
-        self.cover.listed(path);
-        Ok(())
-    }
-
-    fn check_time(&self, path: &str) -> Result<(), Stop> {
-        if Instant::now() >= self.look.until {
-            return Err(too_much(path, "could not be looked through in time"));
-        }
-        Ok(())
-    }
-
-    /// Counts one entry against the bound of the whole walk.
-    fn count(&mut self, folder: &str) -> Result<(), Stop> {
-        self.entries += 1;
-        if self.entries > MOST_ENTRIES {
-            return Err(too_much(
-                folder,
-                "took the shared ignored input count over 50,000 entries",
-            ));
-        }
-        Ok(())
     }
 }
 

@@ -1,0 +1,103 @@
+//! One folder listing can supply both Cargo programs and ordinary inputs.
+//! Charge their union to the entry budget and check time even on discarded rows.
+
+use super::kind::{Child, runs};
+use super::{Stop, Walk, too_much};
+use crate::files::stamp::{refused, unreadable};
+use std::fs;
+use std::time::Instant;
+
+/// The retained entries of all the ignored folders share one budget.
+/// The deadline applies to every inspection, even when nothing is kept.
+const MOST_ENTRIES: usize = 50_000;
+
+/// Both can hold programs. Only a platform can contain another profile.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum CargoFolder {
+    Profile,
+    Platform,
+}
+
+impl Walk<'_> {
+    /// The programs that Cargo left for people to start: `target/debug/app`, and the same for each
+    /// platform. The rest of its folder only speeds up the next build.
+    pub(super) fn programs(&mut self, path: &str, children: &[Child]) {
+        for child in children {
+            if child.folder && !child.name.starts_with('.') {
+                let kind = if child.name.matches('-').count() >= 2 {
+                    CargoFolder::Platform
+                } else {
+                    CargoFolder::Profile
+                };
+                self.programs.insert(format!("{path}/{}", child.name), kind);
+            }
+        }
+    }
+
+    /// The entries of a folder. A link to a folder outside the checkout is a folder here, because
+    /// nothing else looks at what it leads to.
+    pub(super) fn list(
+        &mut self,
+        path: &str,
+        programs: Option<CargoFolder>,
+        mut children: Option<&mut Vec<Child>>,
+    ) -> Result<(), Stop> {
+        let failed = |why| unreadable(path, &why);
+        for entry in fs::read_dir(self.look.root.join(path)).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            self.check_time(path)?;
+            let name = entry.file_name().into_string();
+            let name = name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
+            let kind = entry.file_type().map_err(failed)?;
+            if !kind.is_dir() && !kind.is_file() && !kind.is_symlink() {
+                continue;
+            }
+            let meta = entry.metadata().ok();
+            let to_folder = || fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir());
+            let folder_link = kind.is_symlink() && to_folder();
+            let away = folder_link && self.leads_away(&format!("{path}/{name}"), &name);
+            let folder = kind.is_dir() || away;
+            let size = meta.as_ref().map_or(0, fs::Metadata::len);
+            let program =
+                programs.is_some() && !folder && meta.is_some_and(|meta| runs(&name, &meta));
+            if program {
+                self.count(path)?;
+                self.add(format!("{path}/{name}"), size);
+            } else if folder && programs == Some(CargoFolder::Platform) {
+                self.programs
+                    .insert(format!("{path}/{name}"), CargoFolder::Profile);
+            }
+            if let Some(children) = &mut children {
+                children.push(Child {
+                    folder,
+                    link: kind.is_symlink(),
+                    folder_link,
+                    size,
+                    program,
+                    name,
+                });
+            }
+        }
+        self.cover.listed(path);
+        Ok(())
+    }
+
+    pub(super) fn check_time(&self, path: &str) -> Result<(), Stop> {
+        if Instant::now() >= self.look.until {
+            return Err(too_much(path, "could not be looked through in time"));
+        }
+        Ok(())
+    }
+
+    /// Counts one entry against the bound of the whole walk.
+    pub(super) fn count(&mut self, folder: &str) -> Result<(), Stop> {
+        self.entries += 1;
+        if self.entries > MOST_ENTRIES {
+            return Err(too_much(
+                folder,
+                "took the shared ignored input count over 50,000 entries",
+            ));
+        }
+        Ok(())
+    }
+}
