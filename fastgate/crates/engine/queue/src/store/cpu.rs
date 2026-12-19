@@ -241,7 +241,42 @@ fn measure(
     load1: f64,
     unmeasured_cap: Option<(u32, u32)>,
 ) -> fastgate_diag::Result<(f64, Option<u64>)> {
-    let (now, running) = reading(leases)?;
+    measure_from(
+        ring,
+        leases,
+        load1,
+        unmeasured_cap,
+        reading,
+        std::thread::sleep,
+    )
+}
+
+/// As [`measure`], with the machine read through `read` and a window waited out with `wait`.
+fn measure_from(
+    ring: &mut Ring,
+    leases: &mut [Live],
+    load1: f64,
+    unmeasured_cap: Option<(u32, u32)>,
+    mut read: impl FnMut(&[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)>,
+    wait: impl FnOnce(std::time::Duration),
+) -> fastgate_diag::Result<(f64, Option<u64>)> {
+    let (now, running) = read(leases)?;
+    if !holds_fresh(ring, now.boot_ms) && load_would_lower(&now, load1, running, leases) {
+        // The load average trails the machine by a minute, so it still carries a run that just
+        // ended. Measure a short window instead of letting it cut the grant. A quiet machine,
+        // or a ring with a fresh reading, is admitted at once.
+        keep(ring, now);
+        wait(std::time::Duration::from_millis(EVERY_MS));
+        let (later, running) = read(leases)?;
+        return Ok(measure_with(
+            ring,
+            later,
+            leases,
+            load1,
+            running,
+            unmeasured_cap,
+        ));
+    }
     Ok(measure_with(
         ring,
         now,
@@ -288,6 +323,24 @@ fn measure_with(
     };
     keep(ring, now);
     busy
+}
+
+/// Whether the ring holds a reading from the last `KEEP_MS`. One younger than `MIN_MS` was just
+/// taken by another look, which waited for its own window if it needed one.
+fn holds_fresh(ring: &Ring, boot_ms: u64) -> bool {
+    ring.readings.iter().any(|r| {
+        boot_ms
+            .checked_sub(r.boot_ms)
+            .is_some_and(|age| age <= KEEP_MS)
+    })
+}
+
+/// Whether the load fallback would count work outside fastgate, and so lower a grant. Only the
+/// load and the runnable count say so here: the bounded grant of a platform without that count
+/// is a rule, not a reading, and no window is waited for it.
+fn load_would_lower(now: &Reading, load1: f64, running: Option<u32>, leases: &[Live]) -> bool {
+    let (outside, _) = fallback_busy(now.ticks.cpus, load1, running, leases, None);
+    outside >= 0.5
 }
 
 /// Guards an unusually long counter window (`> WINDOW_MS`, up to `KEEP_MS`) against a recent
