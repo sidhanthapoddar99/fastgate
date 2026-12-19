@@ -97,14 +97,21 @@ fn a_holder_that_drops_out_of_the_list_once_main_moved_is_pending() {
 
 #[test]
 fn a_holder_whose_head_cannot_be_read_is_refused_before_main_moves() {
-    use std::os::unix::fs::PermissionsExt;
     let repo = Repo::new();
     linked_main(&repo);
     let base = repo.tip("main");
+    // Git lists a worktree whose HEAD it cannot read with the all-zero ID and no branch; a
+    // malformed HEAD does that for any user, where a file mode would not stop a privileged one.
     let head = common(&repo).join("worktrees/w/HEAD");
-    std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let kept = std::fs::read(&head).unwrap();
+    std::fs::write(&head, "not a ref\n").unwrap();
+    let listed = git(&repo.main, &["worktree", "list", "--porcelain"]);
+    assert!(
+        listed.contains(&"0".repeat(40)),
+        "the fixture hides w's HEAD: {listed}"
+    );
     let ended = Fake::passing().merge(&repo.request("feature"));
-    std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::write(&head, kept).unwrap();
     assert!(ended.report.landed.is_none(), "{:?}", ended.stop);
     assert_eq!(repo.tip("main"), base);
 }

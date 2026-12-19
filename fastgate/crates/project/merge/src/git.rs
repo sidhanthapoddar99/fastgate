@@ -281,6 +281,26 @@ pub(crate) fn require_real_history(dir: &Path, common: &Path) -> fastgate_diag::
     .boxed())
 }
 
+/// The paths whose entry in `checkout`'s index differs from `commit`. It reads the index and
+/// writes nothing.
+pub(crate) fn staged(checkout: &Path, commit: &str) -> fastgate_diag::Result<Vec<String>> {
+    let args = [
+        "diff-index",
+        "--cached",
+        "--name-only",
+        "-z",
+        "--no-renames",
+    ];
+    let args = [&args[..], &["--ignore-submodules=none", commit, "--"]].concat();
+    let listed = run_git(checkout, &args, &[])?.stdout;
+    let names = listed
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty());
+    Ok(names
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect())
+}
+
 /// Stages every change in `checkout`, untracked files that Git does not ignore included, and
 /// returns the tree of its index.
 pub(crate) fn stage_all(checkout: &Path, locks: &[&FileLock]) -> fastgate_diag::Result<String> {

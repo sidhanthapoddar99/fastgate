@@ -378,3 +378,42 @@ fn a_replacement_made_while_the_landing_waits_for_the_main_checkout_is_refused()
     assert!(ended.report.landed.is_none(), "{:?}", ended.stop);
     assert_eq!(repo.tip("main"), base);
 }
+
+#[test]
+fn a_staged_edit_made_while_the_version_command_runs_is_kept_and_nothing_lands() {
+    let repo = Repo::new();
+    let tip = repo.commit_in(&repo.slot, "feature.txt", "new\n", "a feature");
+    let base = repo.tip("main");
+    let pipe = repo.main.with_file_name("version-pipe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut request = repo.request("feature");
+    let script = format!("echo 2 > VERSION; cat '{}' > /dev/null", pipe.display());
+    request.version = ["sh", "-c", &script].map(str::to_owned).to_vec();
+    let gated = std::sync::Arc::new(AtomicBool::new(false));
+    let seen = gated.clone();
+    let (handle, _heard, _) = start(request, move |_, _| {
+        seen.store(true, Ordering::SeqCst);
+        GateVerdict::Passed
+    });
+    // Opening the pipe waits until the version command reads it, after it wrote VERSION.
+    let mut writer = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+    std::fs::write(repo.slot.join("shared.txt"), "valuable\n").unwrap();
+    git(&repo.slot, &["add", "shared.txt"]);
+    let staged = git(&repo.slot, &["rev-parse", ":shared.txt"]);
+    std::fs::write(repo.slot.join("shared.txt"), "one\ntwo\nthree\n").unwrap();
+    std::io::Write::write_all(&mut writer, b"go\n").unwrap();
+    drop(writer);
+    let ended = handle.join().unwrap();
+    assert!(ended.stop.is_some(), "{:?}", ended.report);
+    assert_eq!(
+        git(&repo.slot, &["rev-parse", ":shared.txt"]),
+        staged,
+        "the staged edit stays"
+    );
+    assert_eq!((repo.tip("main"), repo.tip("feature")), (base, tip));
+    assert!(!gated.load(Ordering::SeqCst), "no gate started");
+}

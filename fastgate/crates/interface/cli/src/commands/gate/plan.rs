@@ -67,7 +67,7 @@ pub(super) struct Inputs {
 }
 
 enum Scope {
-    Changed(Changed, Inventory),
+    Changed(Box<Changed>, Inventory),
     All { tracked: Vec<String> },
 }
 
@@ -131,7 +131,7 @@ impl Inputs {
             Some(reference) => {
                 let (changed, inventory) = repo
                     .changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
-                Scope::Changed(changed, inventory)
+                Scope::Changed(Box::new(changed), inventory)
             }
             None => Scope::All {
                 tracked: repo.tracked()?,
@@ -204,7 +204,7 @@ impl Inputs {
                 mode.reference().expect("a change base"),
                 Rung::Test,
                 &self.repo,
-                changed.clone(),
+                (**changed).clone(),
                 Some(&inventory.tracked),
                 None,
             )?;
@@ -239,7 +239,7 @@ impl Inputs {
             _ => None,
         };
         let changed = match &self.scope {
-            Scope::Changed(changed, _) => Some(changed),
+            Scope::Changed(changed, _) => Some(&**changed),
             Scope::All { .. } => all_changes.as_ref(),
         };
         let snapshot = self.snapshot(changed)?;

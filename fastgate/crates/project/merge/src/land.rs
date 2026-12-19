@@ -311,6 +311,19 @@ impl Landing<'_> {
         if dirt.hidden.is_some() {
             return owner::require_clean(checkout, pinned, Untracked::Count);
         }
+        // `git add --all` would replace a staged entry with the file, and someone else's staged
+        // edit lives only in the index, so the merge stages nothing while one is there.
+        let staged = git::staged(checkout, pinned)?;
+        if !staged.is_empty() {
+            return Err(refuse(
+                &code::MERGE_CHECKOUT_DIRTY,
+                format!(
+                    "{} has staged changes to {} after the version command, and the merge stages only the command's unstaged edits, so it left the index as it is and landed nothing; unstage or commit them, then run the merge again",
+                    checkout.display(),
+                    staged.join(", ")
+                ),
+            ));
+        }
         let branch = &self.request.branch;
         let locks = self.locks()?;
         let tree = git::stage_all(checkout, &locks)?;
