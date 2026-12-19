@@ -16,6 +16,11 @@ use std::{
 /// The checkout lock's name in its Git folder.
 const LOCK: &str = "fastgate-checkout.lock";
 
+/// The checkout lock's file in the Git folder `git_dir`.
+pub fn path(git_dir: &Path) -> PathBuf {
+    git_dir.join(LOCK)
+}
+
 /// The checkout lock a gate takes. Returns `WouldBlock` when another process holds it.
 pub fn exclusive(git_dir: &Path) -> io::Result<FileLock> {
     open_lock(&git_dir.join(LOCK), true, false)
@@ -24,7 +29,7 @@ pub fn exclusive(git_dir: &Path) -> io::Result<FileLock> {
 /// The checkout lock, held alone, for a command that changes the checkout's files. When a run or a
 /// gate uses the checkout, `waiting` is called once and this waits for them to end.
 pub fn exclusive_waiting(git_dir: &Path, waiting: impl FnOnce()) -> io::Result<FileLock> {
-    let path = git_dir.join(LOCK);
+    let path = path(git_dir);
     match open_lock(&path, true, false) {
         Err(why) if why.kind() == io::ErrorKind::WouldBlock => {
             waiting();

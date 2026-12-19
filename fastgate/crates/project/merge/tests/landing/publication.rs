@@ -19,10 +19,15 @@ fn diverged(repo: &Repo) -> String {
 
 /// A `reference-transaction` hook that runs `script` once `refs/heads/main` reaches `phase`.
 fn on_main(repo: &Repo, phase: &str, script: &str) {
+    on_ref(repo, "main", phase, script);
+}
+
+/// A `reference-transaction` hook that runs `script` once `refs/heads/<branch>` reaches `phase`.
+fn on_ref(repo: &Repo, branch: &str, phase: &str, script: &str) {
     let hook = repo.hooks.join("reference-transaction");
     std::fs::write(
         &hook,
-        format!("#!/bin/sh\n[ \"$1\" = {phase} ] || exit 0\ngrep -q ' refs/heads/main$' || exit 0\n{script}\n"),
+        format!("#!/bin/sh\n[ \"$1\" = {phase} ] || exit 0\ngrep -q ' refs/heads/{branch}$' || exit 0\n{script}\n"),
     )
     .unwrap();
     executable(&hook);
@@ -50,34 +55,199 @@ fn a_git_writer_killed_after_the_ref_moved_still_lands() {
     assert!(repo.clean(&repo.main), "{}", git(&repo.main, &["status"]));
 }
 
-#[test]
-fn an_ignored_file_made_once_the_branch_moved_is_kept_and_the_finish_is_named() {
-    let repo = Repo::new();
-    let base = diverged(&repo);
-    let exclude =
-        Path::new(&git(&repo.main, &["rev-parse", "--git-common-dir"])).join("info/exclude");
-    let exclude = if exclude.is_absolute() {
-        exclude
-    } else {
-        repo.main.join(exclude)
-    };
-    std::fs::write(&exclude, "feature.txt\n").unwrap();
-    let local = repo.main.join("feature.txt");
-    on_main(
-        &repo,
-        "committed",
-        &format!("echo mine > '{}'", local.display()),
+/// The repository's `info/exclude`, shared by every worktree.
+fn exclude(repo: &Repo, lines: &str) {
+    let common = git(
+        &repo.main,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     );
+    std::fs::write(Path::new(&common).join("info/exclude"), lines).unwrap();
+}
+
+#[test]
+fn ignored_files_made_once_the_branch_moved_are_kept_and_no_raw_finish_is_offered() {
+    let repo = Repo::new();
+    repo.commit_in(&repo.slot, "second.txt", "theirs\n", "a second file");
+    diverged(&repo);
+    exclude(&repo, "feature.txt\nsecond.txt\n");
+    let (first, second) = (repo.main.join("feature.txt"), repo.main.join("second.txt"));
+    let script = format!(
+        "echo mine > '{}'; echo mine > '{}'",
+        first.display(),
+        second.display()
+    );
+    on_main(&repo, "committed", &script);
     let ended = Fake::passing().merge(&repo.request("feature"));
     let landed = ended.report.landed.clone().expect("it landed");
     assert_eq!(repo.tip("main"), landed);
-    assert_eq!(std::fs::read_to_string(&local).unwrap(), "mine\n");
+    for local in [&first, &second] {
+        assert_eq!(std::fs::read_to_string(local).unwrap(), "mine\n");
+    }
+    let said = stop(&ended);
+    assert!(said.contains("FG3029"), "{said}");
+    assert!(
+        !said.contains("read-tree"),
+        "a raw move could overwrite the other file: {said}"
+    );
+    assert!(
+        !said.contains("run the merge again"),
+        "it landed already: {said}"
+    );
+    assert!(said.contains("status"), "{said}");
+}
+
+#[test]
+fn a_held_index_lock_leaves_the_checkout_at_the_old_commit_with_the_finish_named() {
+    let repo = Repo::new();
+    let base = diverged(&repo);
+    let lock = repo.main.join(".git/index.lock");
+    on_main(&repo, "committed", &format!(": > '{}'", lock.display()));
+    let ended = Fake::passing().merge(&repo.request("feature"));
+    let landed = ended.report.landed.clone().expect("it landed");
+    std::fs::remove_file(&lock).unwrap();
     let said = stop(&ended);
     assert!(said.contains("FG3029"), "{said}");
     assert!(
         said.contains(&format!("read-tree -m -u {base} {landed}")),
         "{said}"
     );
+}
+
+#[test]
+fn an_untracked_file_left_during_placement_is_never_committed() {
+    let repo = Repo::new();
+    let base = diverged(&repo);
+    let notes = repo.slot.join("notes.txt");
+    let hook = repo.hooks.join("reference-transaction");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q ' refs/heads/feature$' || exit 0\necho private > '{}'\n",
+        notes.display()
+    );
+    std::fs::write(&hook, script).unwrap();
+    executable(&hook);
+    let mut request = repo.request("feature");
+    request.version = ["true"].map(str::to_owned).to_vec();
+    let ended = Fake::passing().merge(&request);
+    assert!(ended.stop.is_some(), "{:?}", ended.report);
+    assert_eq!(repo.tip("main"), base);
+    assert!(notes.exists());
+    let listed = git(
+        &repo.main,
+        &["ls-tree", "-r", "--name-only", "refs/heads/feature"],
+    );
+    assert!(!listed.contains("notes.txt"), "{listed}");
+}
+
+/// Kills the git that moves `branch` once it moved, with the repository unreadable until
+/// `restore` runs, so no read can say where the branch went.
+fn lost_and_unreadable(repo: &Repo, branch: &str) -> impl Fn() {
+    let head = repo.main.join(".git/HEAD");
+    let aside = repo.main.join(".git/HEAD.aside");
+    let script = format!(
+        "mv '{}' '{}'; kill -9 $PPID",
+        head.display(),
+        aside.display()
+    );
+    on_ref(repo, branch, "committed", &script);
+    move || {
+        if aside.exists() {
+            std::fs::rename(&aside, &head).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_lost_answer_whose_ref_cannot_be_read_back_is_unknown() {
+    let repo = Repo::new();
+    let base = diverged(&repo);
+    let restore = lost_and_unreadable(&repo, "main");
+    let ended = Fake::passing().merge(&repo.request("feature"));
+    restore();
+    let said = stop(&ended);
+    assert!(said.contains("FG3030"), "{said}");
+    assert_eq!(
+        repo.tip("main"),
+        repo.tip("feature"),
+        "the transaction itself went through"
+    );
+    let staged = git(&repo.main, &["diff", "--cached", "--name-only", &base]);
+    assert_eq!(
+        staged, "",
+        "the main checkout's index is still the old commit's"
+    );
+}
+
+#[test]
+fn a_lost_answer_while_placing_the_merge_is_unknown_never_a_moved_branch() {
+    let repo = Repo::new();
+    diverged(&repo);
+    let base = repo.tip("main");
+    let restore = lost_and_unreadable(&repo, "feature");
+    let ended = Fake::passing().merge(&repo.request("feature"));
+    restore();
+    let said = stop(&ended);
+    assert!(said.contains("FG3030"), "{said}");
+    assert_eq!(repo.tip("main"), base, "main never moves past an unknown");
+}
+
+#[test]
+fn a_holder_that_cannot_be_told_after_landing_leaves_the_checkout_pending() {
+    let repo = Repo::new();
+    diverged(&repo);
+    let twin = repo.main.with_file_name("twin");
+    let script = format!(
+        "git -C '{}' worktree add -q -f '{}' main >/dev/null 2>&1",
+        repo.main.display(),
+        twin.display()
+    );
+    on_main(&repo, "committed", &script);
+    let mut request = repo.request("feature");
+    let out = repo.main.with_file_name("after-ran");
+    request.after = ["sh", "-c", &format!(": > '{}'", out.display())]
+        .map(str::to_owned)
+        .to_vec();
+    let ended = Fake::passing().merge(&request);
+    let landed = ended.report.landed.clone().expect("it landed");
+    assert_eq!(repo.tip("main"), landed);
+    let said = stop(&ended);
+    assert!(said.contains("FG3029"), "{said}");
+    assert!(!said.contains("read-tree"), "{said}");
+    assert!(!out.exists(), "the after command did not run");
+}
+
+#[test]
+fn a_checkout_switched_to_another_branch_during_its_file_move_runs_no_after_command() {
+    let repo = Repo::new();
+    repo.commit_in(&repo.slot, "x.sw", "x\n", "a filtered file");
+    repo.commit_in(&repo.slot, "feature.txt", "new\n", "a feature");
+    let main = repo.main.display().to_string();
+    let common = git(
+        &repo.main,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    std::fs::write(
+        Path::new(&common).join("info/attributes"),
+        "*.sw filter=sw\n",
+    )
+    .unwrap();
+    let smudge = format!(
+        "sh -c 'unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE; git -C \"{main}\" branch -f other refs/heads/main && git -C \"{main}\" symbolic-ref HEAD refs/heads/other; cat'"
+    );
+    git(&repo.main, &["config", "filter.sw.smudge", &smudge]);
+    let mut request = repo.request("feature");
+    let out = repo.main.with_file_name("after-ran");
+    request.after = ["sh", "-c", &format!(": > '{}'", out.display())]
+        .map(str::to_owned)
+        .to_vec();
+    let ended = Fake::passing().merge(&request);
+    assert!(ended.report.landed.is_some(), "{:?}", ended.report);
+    assert_eq!(
+        git(&repo.main, &["symbolic-ref", "HEAD"]),
+        "refs/heads/other"
+    );
+    let said = stop(&ended);
+    assert!(said.contains("FG3029"), "{said}");
+    assert!(!out.exists(), "the after command did not run on `other`");
 }
 
 #[test]
@@ -261,6 +431,7 @@ fn an_ignored_file_inside_a_folder_that_becomes_a_file_is_kept() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn the_version_command_holds_the_merge_lease_and_the_checkout_lock() {
     let repo = Repo::new();
     diverged(&repo);

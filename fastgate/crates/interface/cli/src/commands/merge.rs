@@ -178,7 +178,7 @@ fn headline(ended: &fastgate_merge::Ended, request: &Request) -> String {
             checkout.display()
         )),
         (Some(Stop::Unknown { .. }), _) => text.push_str(&format!(
-            "Not known whether {} landed: {into} holds another commit\n",
+            "Not known whether {} landed: git gave no answer, and {into} could not be shown to hold either commit\n",
             request.branch
         )),
         (Some(_), _) => text.push_str(&format!("Nothing landed: {into} did not move\n")),

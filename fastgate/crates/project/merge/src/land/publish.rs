@@ -1,7 +1,7 @@
 //! The landing itself, after a green gate: the receiving branch moves by one ref transaction, and
 //! the checkout that holds it follows.
 
-use super::{Landing, behind_message};
+use super::{Landing, behind_message, unknown};
 use crate::follow::{self, Behind};
 use crate::git::{self, Swap};
 use crate::owner::{self, Untracked};
@@ -34,12 +34,13 @@ impl Landing<'_> {
             follow::ready(&found.main, checkout, &found.into, moves, Untracked::Allow)
                 .map_err(refused)?;
         }
-        let (now, followed) = {
-            let locks: Vec<&FileLock> = self.locks().into_iter().chain(held.as_ref()).collect();
-            self.publish(stage, moves, &locks)?;
-            self.catch_up(receiving, moves, &locks)
-        };
+        let checked = self.locks().map_err(refused)?;
+        let locks: Vec<&FileLock> = checked.into_iter().chain(held.as_ref()).collect();
+        self.publish(stage, moves, &locks)?;
         self.report.landed = Some(moves.1.to_owned());
+        // From here the landing stands: what follows reports, and never refuses.
+        let locks: Vec<&FileLock> = self.writers().into_iter().chain(held.as_ref()).collect();
+        let (now, followed) = self.catch_up(receiving, moves, &locks);
         self.report.into_checkout = now;
         followed
     }
@@ -80,10 +81,32 @@ impl Landing<'_> {
         moves: (&str, &str),
         locks: &[&FileLock],
     ) -> (Option<PathBuf>, Result<(), Stop>) {
-        let now = owner::holder(&self.found().main, &self.found().into)
-            .ok()
-            .flatten();
-        (now.clone(), self.follow_in(receiving, now, moves, locks))
+        let found = self.found();
+        match owner::holder(&found.main, &found.into) {
+            Ok(now) => (now.clone(), self.follow_in(receiving, now, moves, locks)),
+            Err(why) => {
+                let checkout = receiving.unwrap_or_else(|| found.main.clone());
+                let behind = Behind {
+                    why: refuse(
+                        &code::MERGE_CHECKOUT_PENDING,
+                        format!(
+                            "which checkout holds `{}` now could not be told: {}",
+                            found.into, why.cause
+                        ),
+                    ),
+                    finish: None,
+                };
+                let why = behind_message(&found.into, moves.1, &checkout, &behind);
+                (
+                    None,
+                    Err(Stop::Pending {
+                        checkout,
+                        why,
+                        finish: None,
+                    }),
+                )
+            }
+        }
     }
 
     fn follow_in(
@@ -101,10 +124,15 @@ impl Landing<'_> {
         };
         match (receiving, now) {
             (_, None) => Ok(()),
-            (Some(held), Some(now)) if held == now => {
-                follow::follow(&found.main, &now, &found.into, (old, new), locks)
-                    .map_err(|behind| pending(now, behind))
-            }
+            (Some(held), Some(now)) if held == now => follow::follow(
+                &found.main,
+                &now,
+                &found.into,
+                (old, new),
+                Untracked::Allow,
+                locks,
+            )
+            .map_err(|behind| pending(now, behind)),
             (_, Some(now)) => {
                 let behind = follow::untouched(&found.main, &now, &found.into, (old, new));
                 Err(pending(now, behind))
@@ -136,16 +164,6 @@ pub(super) fn moved(into: &str) -> Box<fastgate_diag::Diagnostic> {
         &code::MERGE_TARGET_MOVED,
         format!(
             "{into} moved while the merge ran and kept its new commit; run the merge again, and its gate reuses every pass the new commit did not touch"
-        ),
-    )
-}
-
-fn unknown(into: &str, at: Option<&str>) -> Box<fastgate_diag::Diagnostic> {
-    refuse(
-        &code::MERGE_UNKNOWN,
-        format!(
-            "git gave no answer while it moved `{into}`, which now holds {}; whether the merge landed first is not known, so look at `git reflog {into}` before you run it again",
-            at.unwrap_or("no commit")
         ),
     )
 }

@@ -153,7 +153,13 @@ fn survivors(checkout: &Path, from: &str, folder: &[u8]) -> fastgate_diag::Resul
                 format!("{} cannot be read ({why}), so nothing moved", at.display()),
             )
         })?;
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = entry.map_err(|why| {
+                refuse(
+                    &code::MERGE_CHECKOUT_DIRTY,
+                    format!("{} cannot be listed whole ({why})", at.display()),
+                )
+            })?;
             let mut path = dir.clone();
             path.push(b'/');
             path.extend_from_slice(&name_bytes(&entry.file_name())?);
@@ -231,17 +237,37 @@ fn changes(checkout: &Path, from: &str, to: &str) -> fastgate_diag::Result<Vec<C
         from,
         to,
     ];
-    let ran = run_git(checkout, &args, &[])?;
-    // With -z: `:<old mode> <new mode> <old id> <new id> <status>` NUL `<path>` NUL, per path.
-    let mut fields = ran
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter(|field| !field.is_empty());
-    let mut changed = Vec::new();
-    while let (Some(head), Some(path)) = (fields.next(), fields.next()) {
-        changed.push(change(head, path)?);
+    parse_raw(&run_git(checkout, &args, &[])?.stdout)
+}
+
+/// `git diff-tree -z --raw` output: `:<old mode> <new mode> <old id> <new id> <status>` NUL
+/// `<path>` NUL, per path. Anything cut short is an error, never a shorter list.
+fn parse_raw(stdout: &[u8]) -> fastgate_diag::Result<Vec<Changed>> {
+    let Some(body) = stdout
+        .strip_suffix(b"\0")
+        .or(stdout.is_empty().then_some(stdout))
+    else {
+        return Err(cut_short());
+    };
+    let fields: Vec<&[u8]> = if body.is_empty() {
+        Vec::new()
+    } else {
+        body.split(|byte| *byte == 0).collect()
+    };
+    if !fields.len().is_multiple_of(2) {
+        return Err(cut_short());
     }
-    Ok(changed)
+    fields
+        .chunks(2)
+        .map(|pair| change(pair[0], pair[1]))
+        .collect()
+}
+
+fn cut_short() -> Box<fastgate_diag::Diagnostic> {
+    refuse(
+        &code::GIT_FAILED,
+        "`git diff-tree` printed a record cut short, so the move's paths are not known".into(),
+    )
 }
 
 /// One path's change from its `--raw` line and its path.
@@ -342,7 +368,7 @@ fn in_the_way(checkout: &Path, path: &[u8]) -> Box<fastgate_diag::Diagnostic> {
     refuse(
         &code::MERGE_CHECKOUT_DIRTY,
         format!(
-            "{} has `{}`, which git does not track there, where the merge puts a tracked path; git would overwrite or replace it, so move it aside and run the merge again",
+            "{} has `{}`, which git does not track there, where the move puts a tracked path, and git would overwrite or replace it",
             checkout.display(),
             String::from_utf8_lossy(path)
         ),
@@ -353,11 +379,34 @@ fn submodule(checkout: &Path, path: &[u8], from: &str, to: &str) -> Box<fastgate
     refuse(
         &code::MERGE_CHECKOUT_DIRTY,
         format!(
-            "the submodule `{}` changes between {} and {}, and {} has it checked out; git would move its commit but not its files, so land with that checkout on another branch, or move the submodule by hand",
+            "the submodule `{}` changes between {} and {}, and {} has it checked out, and git would move its commit but not its files",
             String::from_utf8_lossy(path),
             short(from),
             short(to),
             checkout.display()
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_raw;
+
+    const ONE: &[u8] = b":100644 100644 aaaa bbbb M\0a.txt\0";
+
+    #[test]
+    fn whole_records_parse_and_a_record_cut_short_is_an_error() {
+        assert_eq!(parse_raw(b"").unwrap().len(), 0);
+        let parsed = parse_raw(ONE).unwrap();
+        assert_eq!(parsed[0].path, b"a.txt");
+        assert!(parsed[0].lands);
+        assert!(parse_raw(&ONE[..ONE.len() - 1]).is_err(), "no closing NUL");
+        assert!(
+            parse_raw(b":100644 100644 aaaa bbbb M\0").is_err(),
+            "a header with no path"
+        );
+        let mut two = ONE.to_vec();
+        two.extend_from_slice(b":100644 000000 aaaa 0000 D\0");
+        assert!(parse_raw(&two).is_err(), "a second header with no path");
+    }
 }

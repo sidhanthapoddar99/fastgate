@@ -200,13 +200,14 @@ pub(crate) fn transaction(
     if code == Some(0) {
         return Ok(Swap::Done);
     }
-    let now = commit_of(dir, name)?;
     if code.is_none() {
-        // Git was killed, or its answer was lost: only the ref can say what happened.
-        return Ok(match now.as_deref() {
-            Some(at) if at == new => Swap::Done,
-            Some(at) if at == old => Swap::Failed(no_answer(name, new)),
-            _ => Swap::Unknown(now),
+        // Git was killed, or its answer was lost: only the ref can say what happened, and a ref
+        // that cannot be read says nothing.
+        return Ok(match commit_of(dir, name) {
+            Ok(Some(at)) if at == new => Swap::Done,
+            Ok(Some(at)) if at == old => Swap::Failed(no_answer(name, new)),
+            Ok(now) => Swap::Unknown(now),
+            Err(_) => Swap::Unknown(None),
         });
     }
     for (name, commit) in verify.iter().copied().chain([(name, old)]) {

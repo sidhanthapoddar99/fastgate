@@ -188,7 +188,8 @@ fn the_merge_gates_the_config_the_branchs_link_selects() {
 }
 
 /// A hook that runs once main moved puts an ignored file where the branch adds a tracked one: the
-/// landing stands, and the merge says the main checkout's files did not follow and how to finish.
+/// landing stands, and the merge says the main checkout's files did not follow, and how to look,
+/// never a raw move that would overwrite the file.
 #[cfg(unix)]
 #[test]
 fn a_landing_whose_checkout_cannot_follow_says_it_landed() {
@@ -214,7 +215,11 @@ fn a_landing_whose_checkout_cannot_follow_says_it_landed() {
     let landed = doc["merge"]["landed"].as_str().expect("landed");
     assert_eq!(tip(root, "main"), landed, "the landing stands");
     assert_eq!(doc["stopped_at"], "land", "{doc:#}");
-    assert!(doc.to_string().contains("read-tree -m -u"), "{doc:#}");
+    assert!(
+        !doc.to_string().contains("read-tree"),
+        "no raw move past an ignored file: {doc:#}"
+    );
+    assert!(doc.to_string().contains("status"), "{doc:#}");
     let kept = std::fs::read_to_string(root.join("added.txt")).unwrap();
     assert_eq!(kept, "mine\n", "the ignored file is kept");
 }
@@ -247,4 +252,64 @@ fn a_tracked_link_to_an_ignored_config_lands_nothing() {
         "{doc:#}"
     );
     assert_eq!(tip(root, "main"), base, "main did not move");
+}
+
+/// Git moves main, then dies with no answer while the repository cannot be read: the merge says
+/// it does not know, never that nothing landed, and leaves the checkout's index as it was.
+#[cfg(unix)]
+#[test]
+fn a_landing_whose_answer_and_ref_are_lost_is_unknown() {
+    if guard_off() {
+        return;
+    }
+    let diverged = Diverged::new("pass\n");
+    let root = diverged.sample.dir.path();
+    let base = tip(root, "main");
+    let (head, aside) = (root.join(".git/HEAD"), root.join(".git/HEAD.aside"));
+    let hook = format!(
+        "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q ' refs/heads/main$' || exit 0\nmv '{}' '{}'; kill -9 $PPID\n",
+        head.display(),
+        aside.display()
+    );
+    crate::common::write_script(&root.join(".git/hooks/reference-transaction"), &hook);
+    let doc = diverged.merge(3);
+    std::fs::rename(&aside, &head).unwrap();
+    assert_eq!(doc["diagnostics"][0]["code"], "FG3030", "{doc:#}");
+    assert_eq!(doc["stopped_at"], "land", "{doc:#}");
+    assert_ne!(tip(root, "main"), base, "git did move main");
+    let staged = git_command(root, &["diff", "--cached", "--name-only", &base])
+        .output()
+        .unwrap();
+    assert!(
+        staged.status.success() && staged.stdout.is_empty(),
+        "the index is the old commit's"
+    );
+}
+
+/// Once main moved, a second worktree takes it, so which checkout holds main cannot be told: the
+/// landing stands, the main checkout is named as pending, and no command to finish is offered.
+#[cfg(unix)]
+#[test]
+fn a_landing_whose_holder_cannot_be_told_is_pending() {
+    if guard_off() {
+        return;
+    }
+    let diverged = Diverged::new("pass\n");
+    let root = diverged.sample.dir.path();
+    let twin = root.with_file_name(format!(
+        "{}-twin",
+        root.file_name().unwrap().to_string_lossy()
+    ));
+    let hook = format!(
+        "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q ' refs/heads/main$' || exit 0\ngit -C '{}' worktree add -q -f '{}' main >/dev/null 2>&1\n",
+        root.display(),
+        twin.display()
+    );
+    crate::common::write_script(&root.join(".git/hooks/reference-transaction"), &hook);
+    let doc = diverged.merge(1);
+    let _ = std::fs::remove_dir_all(&twin);
+    assert_eq!(doc["diagnostics"][0]["code"], "FG3029", "{doc:#}");
+    let landed = doc["merge"]["landed"].as_str().expect("landed");
+    assert_eq!(tip(root, "main"), landed, "the landing stands");
+    assert!(!doc.to_string().contains("read-tree"), "{doc:#}");
 }

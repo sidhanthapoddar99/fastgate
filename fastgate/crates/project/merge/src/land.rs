@@ -12,7 +12,9 @@ use crate::follow::{self, Behind};
 use crate::git::Swap;
 use crate::owner::{self, Untracked};
 use crate::resolve::{self, Found, refuse};
-use crate::{Driver, Ended, GateVerdict, Report, Request, Stage, Stop, git, lease::Lease, run};
+use crate::{
+    Driver, Ended, GateVerdict, Report, Request, Stage, Stop, bound, git, lease::Lease, run,
+};
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::codes::git as code;
 use fastgate_store::checkout_lock;
@@ -134,6 +136,10 @@ impl Landing<'_> {
             )
         })?;
         self.report.waited_ms = Some(fastgate_base::time::millis(started.elapsed()));
+        let found = self.found();
+        bound::holds(lease.lock(), &crate::lease::path(&common))?;
+        bound::same(&common, found.common_id)?;
+        git::require_real_history(&found.main, &common)?;
         self.lease = Some(lease);
         Ok(())
     }
@@ -201,14 +207,23 @@ impl Landing<'_> {
         let moves = (tip.as_str(), merge.as_str());
         follow::ready(&main, &checkout, &branch, moves, Untracked::Count).map_err(refused)?;
         let full = format!("refs/heads/{branch}");
-        let swap = git::transaction(&main, &[], (&full, &merge, &tip), &self.locks());
+        let locks = self.locks().map_err(refused)?;
+        let swap = git::transaction(&main, &[], (&full, &merge, &tip), &locks);
         swapped(swap, &branch).map_err(refused)?;
-        follow::follow(&main, &checkout, &branch, moves, &self.locks())
+        follow::follow(&main, &checkout, &branch, moves, Untracked::Count, &locks)
             .map_err(|behind| refused(behind_message(&branch, &merge, &checkout, &behind)))
     }
 
-    /// The lease and the held checkout lock, which every git writer holds until it ends.
-    fn locks(&self) -> Vec<&FileLock> {
+    /// The lease and the held checkout lock, which every git writer holds until it ends, once the
+    /// repository is still the one the merge found.
+    fn locks(&self) -> fastgate_diag::Result<Vec<&FileLock>> {
+        let found = self.found();
+        bound::same(&found.common, found.common_id)?;
+        Ok(self.writers())
+    }
+
+    /// The lease and the held checkout lock, unchecked: for the writers that follow a landing.
+    fn writers(&self) -> Vec<&FileLock> {
         let lease = self.lease.as_ref().map(Lease::lock);
         lease.into_iter().chain(self.held.as_ref()).collect()
     }
@@ -216,8 +231,9 @@ impl Landing<'_> {
     /// Takes `checkout`'s lock alone, after any run or gate there ends.
     fn lock(&mut self, checkout: &Path) -> fastgate_diag::Result<FileLock> {
         let git_dir = git::git_dir(checkout)?;
+        let was = bound::id(&git_dir)?;
         let driver = &mut *self.driver;
-        checkout_lock::exclusive_waiting(&git_dir, || {
+        let lock = checkout_lock::exclusive_waiting(&git_dir, || {
             driver.say(&format!(
                 "waiting for the run in {} to end",
                 checkout.display()
@@ -231,7 +247,10 @@ impl Landing<'_> {
                     checkout.display()
                 ),
             )
-        })
+        })?;
+        bound::same(&git_dir, was)?;
+        bound::holds(&lock, &checkout_lock::path(&git_dir))?;
+        Ok(lock)
     }
 
     /// Runs the project's version command on the placed commit, then commits what it changed with
@@ -249,12 +268,15 @@ impl Landing<'_> {
         let (main, checkout) = (self.found().main.clone(), self.found().checkout.clone());
         let branch = self.request.branch.clone();
         let pinned = self.candidate().to_owned();
+        // Anything already in the checkout would be committed as the versions; it is someone
+        // else's work, so it stays where it is and nothing runs.
+        owner::confirm(&main, &checkout, &branch, &pinned, Untracked::Count)?;
         let printed = run::project_command(
             "version",
             &words,
             &checkout,
             &self.variables(),
-            &self.locks(),
+            &self.locks()?,
         )?;
         owner::confirm_holder(&main, &checkout, &branch, &pinned)?;
         if git::commit_of(&checkout, "HEAD")?.as_deref() != Some(pinned.as_str()) {
@@ -280,7 +302,7 @@ impl Landing<'_> {
             return owner::require_clean(checkout, pinned, Untracked::Count);
         }
         let branch = &self.request.branch;
-        let locks = self.locks();
+        let locks = self.locks()?;
         let tree = git::stage_all(checkout, &locks)?;
         let message = run::version_message(branch, printed);
         let commit = git::commit_tree(checkout, &tree, &[pinned], &message)?;
@@ -340,6 +362,17 @@ impl Landing<'_> {
                 ),
             ));
         };
+        let into = &self.found().into;
+        owner::confirm(&self.found().main, &place, into, &landed, Untracked::Allow).map_err(|why| {
+            refuse(
+                &code::MERGE_COMMAND_FAILED,
+                format!(
+                    "{} changed after the landing ({}), so the after-merge command did not run; run it by hand where the landed commit is checked out",
+                    place.display(),
+                    why.cause
+                ),
+            )
+        })?;
         let mut variables = self.variables();
         variables.push(("FASTGATE_MERGE_COMMIT", landed));
         run::project_command("after", &words, &place, &variables, &[]).map(drop)
@@ -390,7 +423,8 @@ fn branch_moved(branch: &str) -> Box<fastgate_diag::Diagnostic> {
 fn swapped(swap: fastgate_diag::Result<Swap>, branch: &str) -> fastgate_diag::Result<()> {
     match swap? {
         Swap::Done => Ok(()),
-        Swap::Stale | Swap::Unknown(_) => Err(branch_moved(branch)),
+        Swap::Stale => Err(branch_moved(branch)),
+        Swap::Unknown(at) => Err(unknown(branch, at.as_deref())),
         Swap::Failed(why) => Err(why),
     }
 }
@@ -414,7 +448,18 @@ fn behind_message(
         behind
             .finish
             .clone()
-            .unwrap_or_else(|| format!("git -C {} status", checkout.display())),
+            .unwrap_or_else(|| follow::inspect(checkout)),
     );
     why
+}
+
+/// A ref transaction whose end git did not report and the ref cannot show.
+pub(super) fn unknown(branch: &str, at: Option<&str>) -> Box<fastgate_diag::Diagnostic> {
+    refuse(
+        &code::MERGE_UNKNOWN,
+        format!(
+            "git gave no answer while it moved `{branch}`, which now holds {}; whether the merge moved it is not known, so look at `git reflog {branch}` before you run the merge again",
+            at.unwrap_or("nothing that could be read")
+        ),
+    )
 }

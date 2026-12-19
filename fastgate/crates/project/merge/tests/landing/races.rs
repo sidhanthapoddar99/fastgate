@@ -312,3 +312,52 @@ fn a_dry_run_leaves_every_index_as_it_was() {
     assert!(handle.join().unwrap().stop.is_none());
     assert_eq!((index(&repo.main), index(&repo.slot)), before);
 }
+
+#[test]
+fn a_repository_replaced_while_the_merge_waits_for_its_lease_is_never_written() {
+    let repo = Repo::new();
+    let tip = repo.commit_in(&repo.slot, "feature.txt", "new\n", "a feature");
+    let base = repo.tip("main");
+    let common = git(
+        &repo.main,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let lease = fastgate_merge::Lease::take(Path::new(&common), "a test", |_| {}).unwrap();
+    let mut request = repo.request("feature");
+    request.version = ["sh", "-c", "echo 2 > VERSION"].map(str::to_owned).to_vec();
+    let (handle, heard, _) = start(request, passing);
+    loop {
+        let line = heard.recv().expect("the landing ended before it waited");
+        if line.starts_with("waiting for the merge lease") {
+            break;
+        }
+    }
+    let aside = repo.main.with_file_name("main-aside");
+    std::fs::rename(&repo.main, &aside).unwrap();
+    std::fs::rename(&repo.slot, repo.slot.with_file_name("slot-aside")).unwrap();
+    git(
+        aside.parent().unwrap(),
+        &[
+            "clone",
+            "-q",
+            aside.to_str().unwrap(),
+            repo.main.to_str().unwrap(),
+        ],
+    );
+    git(&repo.main, &["worktree", "add", "-q", "../slot", "feature"]);
+    drop(lease);
+    let ended = handle.join().unwrap();
+    assert!(ended.stop.is_some(), "{:?}", ended.report);
+    for (dir, name) in [(&aside, "original"), (&repo.main, "second clone")] {
+        assert_eq!(
+            git(dir, &["rev-parse", "refs/heads/main"]),
+            base,
+            "{name}'s main"
+        );
+        assert_eq!(
+            git(dir, &["rev-parse", "refs/heads/feature"]),
+            tip,
+            "{name}'s feature"
+        );
+    }
+}

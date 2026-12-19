@@ -5,6 +5,7 @@
 use crate::Request;
 use crate::git;
 use crate::owner::{self, Untracked};
+use fastgate_base::fs::file::FileId;
 use fastgate_diag::{Diagnostic, codes::git as code};
 use fastgate_workspace::git::{Repo, Worktree};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,9 @@ pub(crate) struct Found {
     pub(crate) main: PathBuf,
     /// The repository's common git folder, which holds its merge lease.
     pub(crate) common: PathBuf,
+    /// What `common` was when the merge found it: a folder replaced at the same path holds
+    /// another repository's refs.
+    pub(crate) common_id: FileId,
 }
 
 pub(crate) fn resolve(request: &Request) -> fastgate_diag::Result<Found> {
@@ -59,11 +63,13 @@ pub(crate) fn resolve(request: &Request) -> fastgate_diag::Result<Found> {
             format!("no worktree has `{branch}` checked out; check it out in one, such as with `git worktree add <folder> {branch}`, and run the merge there"),
         )
     })?;
+    let common = Repo::open(&main)?.common_dir()?;
     let found = Found {
         into_checkout: owner::holder(&main, &into)?,
         into,
         checkout,
-        common: Repo::open(&main)?.common_dir()?,
+        common_id: crate::bound::id(&common)?,
+        common,
         main,
     };
     git::require_real_history(&found.main, &found.common)?;

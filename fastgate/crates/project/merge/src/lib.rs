@@ -7,6 +7,7 @@
 //! undone. A checkout that holds the receiving branch follows it after. This crate runs no check
 //! itself: [`Driver::gate`] is the caller's.
 
+mod bound;
 mod follow;
 mod git;
 mod guard;

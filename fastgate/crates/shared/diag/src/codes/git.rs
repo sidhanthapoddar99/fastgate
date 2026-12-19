@@ -248,8 +248,9 @@ pub const MERGE_CHECKOUT_PENDING: Code = Code {
     explain: "`fastgate merge` moves a branch first, by one ref transaction, and only then moves the files \
 of the checkout that holds it, from the old commit to the new. The branch moved, and is never moved back, \
 but the files could not follow: the message says why. Until they do, that checkout shows the reverse of \
-the move as staged, so commit nothing there. When the checkout's index and tracked files are still \
-exactly the old commit, the message gives the one command that finishes the move once its cause is gone. \
+the move as staged, so commit nothing there. The message gives the one command that finishes the move \
+only when, as it is written, the checkout still holds the branch at the new commit, its index and tracked \
+files are exactly the old commit, and no untracked or ignored file stands where the move writes. \
 Otherwise look at `git status` there and put the files right by hand.",
     next: Some("git status"),
 };
@@ -259,9 +260,9 @@ pub const MERGE_UNKNOWN: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "it is not known whether the branch moved",
     explain: "`fastgate merge` moves a branch by one ref transaction. Git ended without an answer, and the \
-branch now holds a commit that is neither the old one nor the new, so another writer moved it and the \
-merge cannot tell whether its own move came first. Nothing more was written. Look at the branch's log \
-before you run the merge again, so no version is raised twice.",
+branch then held neither the old commit nor the new, or could not be read, so the merge cannot tell \
+whether its own move happened. Nothing more was written. Look at the branch's log before you run the \
+merge again, so no version is raised twice.",
     next: Some("git reflog"),
 };
 
