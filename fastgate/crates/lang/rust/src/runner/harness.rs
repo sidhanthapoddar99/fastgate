@@ -489,8 +489,8 @@ impl Case {
         let mut row = CaseResult::new(self.id.clone(), reported, duration);
         row.message = died;
         row.retries = Some(0);
-        row.within_budget =
-            reported == Reported::Passed && ctx.run.budget.is_some_and(|budget| wall <= budget);
+        // The case's own process ran no longer than this, whatever its report says of its time.
+        row.at_most = (reported == Reported::Passed).then_some(wall);
         if forced_retirement && reported != Reported::TimedOut {
             row.reported = Reported::Failed;
             row.message = Some("the test left processes running and fastgate killed them".into());

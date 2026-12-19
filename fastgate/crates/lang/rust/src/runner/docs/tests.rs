@@ -9,15 +9,10 @@ const FAIL: &str = "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measur
 const EMPTY: &str =
     "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s";
 
-fn scan<'a>(
-    lines: &[&str],
-    selection: Option<&'a str>,
-    policy: RunIgnored,
-    budget: Option<Duration>,
-) -> scan::Scan<'a> {
+fn scan<'a>(lines: &[&str], selection: Option<&'a str>, policy: RunIgnored) -> scan::Scan<'a> {
     static GROUP: std::sync::LazyLock<[String; 1]> =
         std::sync::LazyLock::new(|| ["rustdoc/example".to_owned()]);
-    let mut scan = scan::Scan::new(&*GROUP, false, selection, policy, budget);
+    let mut scan = scan::Scan::new(&*GROUP, false, selection, policy);
     for line in lines {
         scan.line(line);
     }
@@ -37,13 +32,7 @@ fn merged_rustdoc_suites_keep_their_verified_cases_and_budget_proof() {
         PASS,
         "all doctests ran in 0.10s; merged doctests compilation took 0.08s",
     ];
-    let outcome = scan(
-        &lines,
-        None,
-        RunIgnored::Default,
-        Some(Duration::from_millis(20)),
-    )
-    .finish(Some(0), false);
+    let outcome = scan(&lines, None, RunIgnored::Default).finish(Some(0), false);
     let scan::Evidence::Cases(rows) = outcome else {
         panic!("expected complete doctests")
     };
@@ -53,24 +42,15 @@ fn merged_rustdoc_suites_keep_their_verified_cases_and_budget_proof() {
         rows[2].id.0,
         "rustdoc/example src/lib.rs - docs (line 14) - compile fail"
     );
-    assert!(
-        rows[1..]
-            .iter()
-            .all(|row| row.duration.is_none() && row.within_budget)
-    );
+    // Each passed case is bounded by its suite's closing time, rounding included, which the judge
+    // holds to a budget: 0.00s closes within 10 ms, 0.01s within 20 ms.
+    let bounds: Vec<_> = rows[1..]
+        .iter()
+        .map(|row| (row.duration, row.at_most))
+        .collect();
+    let ms = |n| Some(Duration::from_millis(n));
+    assert_eq!(bounds, [(None, ms(10)), (None, ms(20))]);
     assert_eq!(rows[2].retries, Some(0));
-
-    let outcome = scan(
-        &lines,
-        None,
-        RunIgnored::Default,
-        Some(Duration::from_millis(19)),
-    )
-    .finish(Some(0), false);
-    let scan::Evidence::Cases(rows) = outcome else {
-        panic!("expected complete doctests")
-    };
-    assert!(!rows[2].within_budget);
 }
 
 #[test]
@@ -89,7 +69,7 @@ fn the_build_and_closed_counts_are_required_for_a_verdict() {
         vec![BUILD],
     ] {
         assert!(matches!(
-            scan(&lines, None, RunIgnored::Default, None).finish(Some(0), false),
+            scan(&lines, None, RunIgnored::Default).finish(Some(0), false),
             scan::Evidence::Incomplete(..)
         ));
     }
@@ -98,13 +78,12 @@ fn the_build_and_closed_counts_are_required_for_a_verdict() {
             &[r#"{"reason":"build-finished","success":false}"#],
             None,
             RunIgnored::Default,
-            None
         )
         .finish(Some(101), false),
         scan::Evidence::BuildFailed
     ));
     assert!(matches!(
-        scan(&[BUILD, "running 0 tests", EMPTY], None, RunIgnored::Default, None).finish(Some(0), false),
+        scan(&[BUILD, "running 0 tests", EMPTY], None, RunIgnored::Default).finish(Some(0), false),
         scan::Evidence::Cases(rows) if rows.is_empty()
     ));
 }
@@ -125,15 +104,15 @@ fn exit_must_match_validated_failure_rows() {
         FAIL,
     ];
     assert!(matches!(
-        scan(&lines, None, RunIgnored::Default, None).finish(Some(101), false),
+        scan(&lines, None, RunIgnored::Default).finish(Some(101), false),
         scan::Evidence::Cases(rows) if rows[0].reported == Reported::Failed
     ));
     assert!(matches!(
-        scan(&lines, None, RunIgnored::Default, None).finish(Some(0), false),
+        scan(&lines, None, RunIgnored::Default).finish(Some(0), false),
         scan::Evidence::Incomplete(..)
     ));
     assert!(matches!(
-        scan(&lines, None, RunIgnored::Default, None).finish(None, true),
+        scan(&lines, None, RunIgnored::Default).finish(None, true),
         scan::Evidence::Incomplete(rows, _) if rows.len() == 1
     ));
 }
@@ -146,13 +125,12 @@ fn filters_and_ignored_policy_are_checked_against_the_rows() {
             &[BUILD, "running 1 test", "test unrelated ... ok", PASS],
             selection,
             RunIgnored::Default,
-            None
         )
         .finish(Some(0), false),
         scan::Evidence::Incomplete(..)
     ));
     assert!(matches!(
-        scan(&[BUILD, "running 1 test", "test example ... ok", PASS], selection, RunIgnored::Only, None)
+        scan(&[BUILD, "running 1 test", "test example ... ok", PASS], selection, RunIgnored::Only)
             .finish(Some(0), false),
         scan::Evidence::Cases(rows) if rows.len() == 1
     ));
@@ -161,7 +139,7 @@ fn filters_and_ignored_policy_are_checked_against_the_rows() {
 /// What one call over the packages `a` and `b` proves from `lines`.
 fn placed(lines: &[&str], exit: i32) -> scan::Evidence {
     let groups = ["rustdoc/a".to_owned(), "rustdoc/b".to_owned()];
-    let mut scan = scan::Scan::new(&groups, true, None, RunIgnored::Default, None);
+    let mut scan = scan::Scan::new(&groups, true, None, RunIgnored::Default);
     for line in lines {
         scan.line(line);
     }

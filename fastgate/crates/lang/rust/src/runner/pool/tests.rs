@@ -26,7 +26,7 @@ fn ended(id: &str, binary: &Arc<Binary>) -> Msg {
         duration: None,
         cpu: None,
         peak_bytes: None,
-        within_budget: false,
+        at_most: None,
         output: String::new(),
         output_bytes_dropped: 0,
         message: None,
@@ -41,7 +41,7 @@ fn ended(id: &str, binary: &Arc<Binary>) -> Msg {
         row: Some(row),
         faults: Vec::new(),
     };
-    Msg::Done(done, false, Arc::clone(binary))
+    Msg::Done(Box::new(done), false, Arc::clone(binary))
 }
 
 fn ids(names: &[&str]) -> Vec<CaseId> {

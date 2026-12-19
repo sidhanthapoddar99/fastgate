@@ -144,12 +144,13 @@ pub(super) fn case(
         Reported::TimedOut => (CaseStatus::Failed, Some(Why::TimedOut)),
         Reported::Skipped => (CaseStatus::NotRun, Some(Why::NoResult)),
         Reported::Passed if r.flaky() => (CaseStatus::Failed, Some(Why::Flaky)),
-        Reported::Passed => match (r.duration, budget) {
+        // With no time of its own, a case is held to the bound of its time, by the same rule.
+        Reported::Passed => match (r.time_or_bound(), budget) {
             (Some(d), Some(b)) if d > b && over_full => {
                 (CaseStatus::Unjudged, Some(Why::OverBudget))
             }
             (Some(d), Some(b)) if d > b => (CaseStatus::Failed, Some(Why::OverBudget)),
-            (None, Some(_)) if !r.within_budget => (CaseStatus::Unjudged, Some(Why::NoTime)),
+            (None, Some(_)) => (CaseStatus::Unjudged, Some(Why::NoTime)),
             _ => (CaseStatus::Passed, None),
         },
     };
