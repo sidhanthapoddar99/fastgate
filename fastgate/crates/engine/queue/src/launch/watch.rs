@@ -150,12 +150,12 @@ pub(crate) fn check_time(deadline: Option<Instant>, why: Option<&str>) -> GateRe
 }
 
 /// The memory gate for new work that already has its share.
-pub(crate) fn start_block(available: u64, reserve: u64, pressure: Option<f64>) -> Option<String> {
-    if available < reserve {
+pub(crate) fn start_block(available: u64, floor: u64, pressure: Option<f64>) -> Option<String> {
+    if available < floor {
         return Some(format!(
-            "available memory is {}, below the reserve of {}",
+            "available memory is {}, below the memory floor of {}",
             fastgate_base::format::bytes(available),
-            fastgate_base::format::bytes(reserve)
+            fastgate_base::format::bytes(floor)
         ));
     }
     pressure

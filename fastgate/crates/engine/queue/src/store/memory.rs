@@ -463,11 +463,7 @@ impl Store {
 
     fn start_floors(&self, watch: &Watch, scan: &super::Scan) -> Result<()> {
         let kept = scan.leases.iter().filter_map(|l| l.lease.kept);
-        let reserve = kept
-            .map(|k| k.floor.max(k.memory))
-            .max()
-            .unwrap_or(0)
-            .max(watch.floor);
+        let floor = kept.map(|k| k.floor).max().unwrap_or(0).max(watch.floor);
         let (available, pressure) = match watch.fixed_reading() {
             Some(reading) => {
                 let reading = reading.map_err(memory_wait)?;
@@ -478,7 +474,7 @@ impl Store {
                 self.start_pressure(std::path::Path::new(crate::machine::MEMORY_PSI))?,
             ),
         };
-        crate::launch::start_block(available, reserve, pressure)
+        crate::launch::start_block(available, floor, pressure)
             .map_or(Ok(()), |why| Err(memory_wait(why)))
     }
 

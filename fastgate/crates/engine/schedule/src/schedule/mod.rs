@@ -50,6 +50,12 @@ pub struct Live {
 }
 
 impl Live {
+    /// Only a lease present for a whole window can lend idle CPU. Give
+    /// freshly launched work at least one second to start its workers.
+    pub fn can_share_cpu(&self, window_ms: u64) -> bool {
+        self.age_ms >= window_ms.max(1_000) && self.charged_threads() > 0
+    }
+
     pub fn charged_threads(&self) -> u32 {
         let grant = self.lease.grant.threads;
         self.remaining_threads

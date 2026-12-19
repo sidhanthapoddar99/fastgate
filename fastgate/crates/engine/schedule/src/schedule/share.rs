@@ -93,7 +93,9 @@ impl Walk<'_> {
         let now = pace.wall_at(threads);
         let sooner = leases.iter().any(|live| {
             let lease = &live.lease;
-            let more = threads.saturating_add(live.charged_threads()).min(part);
+            let more = threads
+                .saturating_add(self.room.ending_threads(live))
+                .min(part);
             let usual = lease
                 .ticket
                 .pace

@@ -49,14 +49,14 @@ struct Ring {
 
 impl Store {
     /// Measures the CPU over the last window: sets each lease's `cpu_threads`, and returns the
-    /// threads the whole machine kept busy. `spare` is how many of them every waiting run leaves
+    /// busy threads and the window length in ms. `spare` is how many every waiting run leaves
     /// to other work anyway. A caller that shows the number gives none, so it is always measured.
     pub fn sample_cpu(
         &self,
         _: &Admission,
         leases: &mut [Live],
         spare: Option<u32>,
-    ) -> fastgate_diag::Result<f64> {
+    ) -> fastgate_diag::Result<(f64, Option<u64>)> {
         let boot = super::boot_id()?;
         let stored = self.read_stored();
         let mut ring = parse_ring(stored.as_deref(), boot);
@@ -157,18 +157,25 @@ fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
 
 /// Host and lease deltas use the same boot-clock window. A missing baseline contributes
 /// nothing to measured lease use, so it cannot hide unrelated load.
-fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> f64 {
+fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> (f64, Option<u64>) {
     let ticks = to.ticks.total.saturating_sub(from.ticks.total);
     let busy = to.ticks.busy.saturating_sub(from.ticks.busy);
+    let cpus = f64::from(to.ticks.cpus);
+    if ticks == 0
+        || busy > ticks
+        || to.ticks.busy < from.ticks.busy
+        || from.ticks.cpus != to.ticks.cpus
+    {
+        // Discontinuous counters cannot prove that any processor was idle.
+        return (cpus, None);
+    }
     for l in leases {
         l.cpu_threads =
             lease_rate(from, to, &registration_key(l)).or_else(|| new_lease_rate(from, to, l));
     }
-    if ticks == 0 {
-        // No time between the readings tells nothing of the load, so every CPU counts as busy.
-        return f64::from(to.ticks.cpus);
-    }
-    busy as f64 / ticks as f64 * f64::from(to.ticks.cpus)
+    let elapsed = to.boot_ms.saturating_sub(from.boot_ms);
+    let window = (MIN_MS..=KEEP_MS).contains(&elapsed).then_some(elapsed);
+    (busy as f64 / ticks as f64 * cpus, window)
 }
 
 fn lease_rate(from: &Reading, to: &Reading, registration: &str) -> Option<f64> {
@@ -208,7 +215,10 @@ pub struct CpuWindow {
 impl CpuWindow {
     /// Sets each lease's `cpu_threads` and returns the threads the whole machine kept busy, over
     /// the window since this reader's last look. The first look measures a fresh quarter second.
-    pub(crate) fn sample(&mut self, leases: &mut [Live]) -> fastgate_diag::Result<f64> {
+    pub(crate) fn sample(
+        &mut self,
+        leases: &mut [Live],
+    ) -> fastgate_diag::Result<(f64, Option<u64>)> {
         let boot = super::boot_id()?;
         if self.ring.boot_id != boot {
             self.ring = Ring {
@@ -221,7 +231,7 @@ impl CpuWindow {
 
     /// The threads the whole machine kept busy since this reader's last look.
     pub fn machine(&mut self) -> fastgate_diag::Result<f64> {
-        self.sample(&mut [])
+        self.sample(&mut []).map(|(busy, _)| busy)
     }
 }
 
@@ -243,15 +253,23 @@ fn few_running(spare: u32, mut count: impl FnMut() -> Option<u32>) -> Option<u32
 
 /// Measures against the ring's reference, or a fresh window when it has none, and keeps the
 /// new reading.
-fn measure(ring: &mut Ring, leases: &mut [Live], spare: Option<u32>) -> fastgate_diag::Result<f64> {
+fn measure(
+    ring: &mut Ring,
+    leases: &mut [Live],
+    spare: Option<u32>,
+) -> fastgate_diag::Result<(f64, Option<u64>)> {
     let mut now = reading(leases)?;
     let reference = match pick(&ring.readings, now.boot_ms) {
         Some(r) => r.clone(),
         None => {
-            let few = spare.and_then(|spare| few_running(spare, machine::running_threads));
+            // A count alone cannot release an idle grant. After reclamation
+            // or a stale ring, take a fresh interval on the first admission.
+            let few = spare
+                .filter(|_| !leases.iter().any(|live| live.can_share_cpu(FRESH_MS)))
+                .and_then(|spare| few_running(spare, machine::running_threads));
             if let Some(running) = few {
                 keep(ring, now);
-                return Ok(f64::from(running));
+                return Ok((f64::from(running), None));
             }
             let first = now;
             std::thread::sleep(Duration::from_millis(FRESH_MS));

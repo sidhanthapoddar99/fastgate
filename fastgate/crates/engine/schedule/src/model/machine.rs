@@ -19,6 +19,10 @@ pub struct Machine {
     /// The CPU the whole machine kept busy over the queue's last sampling window, in threads.
     /// The probe leaves it 0; the queue's CPU sampler sets it before a plan is made.
     pub busy_threads: f64,
+    /// Length of the measured host interval. A probe or an instantaneous count gives none,
+    /// so the planner cannot mistake a missing reading for an idle machine.
+    #[serde(skip)]
+    pub cpu_window_ms: Option<u64>,
     /// `full avg10` of memory pressure: the share of time every task stalled on memory.
     pub memory_full10: Option<f64>,
 }
@@ -32,6 +36,7 @@ impl Machine {
             memory_available,
             load1: 0.0,
             busy_threads: 0.0,
+            cpu_window_ms: None,
             memory_full10: None,
         }
     }

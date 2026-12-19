@@ -36,7 +36,7 @@ impl Charge {
                 return Ok(());
             }
             if state == Some(State::Ready) {
-                pending = pending.saturating_add(fastgate_run::width::leaf_width(kind).1);
+                pending = pending.saturating_add(fastgate_run::width::leaf_width(kind));
                 if pending >= self.width {
                     return Ok(());
                 }

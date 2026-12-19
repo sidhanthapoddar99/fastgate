@@ -274,7 +274,7 @@ impl Driver<'_, '_> {
         logs: LogDirectory,
         mut launch: impl FnMut(JobId, TargetJob) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
-        let ready = self.widths(batch)?;
+        let ready = self.widths(batch);
         let pools =
             super::build_width::pools(&ready, |id| match batch.build_pools[id].as_ref()? {
                 BuildPool::Group(group) => Some(*group),
@@ -395,10 +395,10 @@ impl Driver<'_, '_> {
         batch.spare.lend(cases, batch.shares.values());
     }
 
-    fn widths(&self, batch: &Batch) -> Result<BTreeMap<JobId, u32>, Failure> {
+    fn widths(&self, batch: &Batch) -> BTreeMap<JobId, u32> {
         let ready = order::longest_first(batch);
         if ready.is_empty() {
-            return Ok(BTreeMap::new());
+            return BTreeMap::new();
         }
         let active = batch.held();
         let window = std::cell::OnceCell::new();
@@ -414,7 +414,7 @@ impl Driver<'_, '_> {
         };
         let ready = ready.into_iter().map(|id| {
             let name = id.run_name();
-            Ok((id.clone(), name, &self.work.loaded.config.runs[name].kind))
+            (id.clone(), &self.work.loaded.config.runs[name].kind)
         });
         let folder = |id: &JobId| match &batch.build_pools[id] {
             Some(BuildPool::Folder(key)) => Some(key),
@@ -599,12 +599,6 @@ fn strand_reason(run: &ObservedRun) -> Option<String> {
     match (&run.exit, run.retired) {
         (Err(Failed::Incomplete(why)), Retired::Unproved) => Some(why.clone()),
         _ => None,
-    }
-}
-
-impl From<fastgate_run::width::TooWide> for Failure {
-    fn from(refused: fastgate_run::width::TooWide) -> Self {
-        fault(refused.to_string())
     }
 }
 

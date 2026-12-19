@@ -6,7 +6,9 @@ Run `fastgate queue` or `fastgate status --machine` from any folder. Project sta
 
 A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself when its share is free. Do not kill it and start it again, because a new run goes to the back of the queue.
 
-A run keeps the width it starts with to its end. So a suite that may take 10 s or more, or one fastgate has not measured yet, waits a moment rather than start on fewer than 2 threads, or a quarter of the most it could get when that is more. It waits at most a twentieth of its best recorded time, between 1 and 10 s, and then starts on what is free. A run alone on an idle machine never waits for this, and a run that will not wait starts on what is free at once.
+The queue shares CPU across runs. Once a run has started and the machine has a full sample, the queue can give idle CPU to another run. Until then it counts the whole grant. It keeps the full memory charge even when the run uses less. A run can also give back threads permanently as targets finish.
+
+A suite that may take 10 s or more, or one fastgate has not measured yet, waits a moment rather than start on fewer than 2 threads, or a quarter of the most it could get when that is more. It waits at most a twentieth of its best recorded time, between 1 and 10 s, and then starts on what is free. A run alone on an idle machine never waits for this, and a run that will not wait starts on what is free at once.
 
 | Command | Shows |
 |---|---|
@@ -40,12 +42,12 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 | Key | Effect |
 |---|---|
 | `[share] cpu` and `[share] memory` | the most that all worktrees of this project may hold at once, such as `cpu = "50%"` or `memory = "32GiB"`. Without them, a project may use everything fastgate may use |
-| `threads` on a `command` target | the exact number of threads it reserves. The command reads it from `FASTGATE_LEASE_THREADS` |
+| `threads` on a `command` target | the most threads the command can receive. Ready commands can share a smaller grant. Read the assigned count from `FASTGATE_LEASE_THREADS` |
 | `threads` on another test target | the most test threads. A run of pytest, Vitest, Jest or Bun targets alone reserves no more than its widest one may use. A target that builds first may reserve more, for its build |
 
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
-fastgate always leaves a part of the machine free: a quarter of the threads, and 8 GiB or a fifth of the memory, whichever is less. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs.
+By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover outstanding grants, the new job and the live memory floor. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs.
 
 ## Run another command in the queue
 

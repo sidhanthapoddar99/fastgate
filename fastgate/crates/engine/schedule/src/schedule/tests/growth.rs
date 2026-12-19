@@ -36,11 +36,11 @@ fn memory_follows_the_threads_that_were_granted() {
     assert_eq!(grants(&plan), [(6, 12)]);
 }
 
-/// 20 GiB stay free past the reserve. The first run takes half of the threads, so it leaves half
+/// 20 GiB stay free past the floor. The first run takes half of the threads, so it leaves half
 /// of the memory, and a run beside it starts as it did before grants could grow.
 #[test]
 fn a_grown_grant_leaves_the_free_threads_their_part_of_the_memory() {
-    let m = Machine::fixed(32, 128 * GIB, 46 * GIB);
+    let m = Machine::fixed(32, 128 * GIB, budget(&machine()).floor + 20 * GIB);
     let plan = run(
         &m,
         &[],
@@ -55,8 +55,8 @@ fn a_grown_grant_leaves_the_free_threads_their_part_of_the_memory() {
 
 #[test]
 fn a_run_that_fits_with_its_least_memory_never_waits_for_more() {
-    let reserve = budget(&machine()).reserve_memory;
-    let m = Machine::fixed(32, 128 * GIB, reserve + 4 * GIB);
+    let floor = budget(&machine()).floor;
+    let m = Machine::fixed(32, 128 * GIB, floor + 4 * GIB);
     let plan = run(&m, &[], vec![growing("a", (24, 24), 0)]);
     assert_eq!(grants(&plan), [(24, 4)]);
 }
@@ -111,7 +111,7 @@ fn growth_stays_inside_a_cgroup_above_the_run() {
 /// the earlier one waits for.
 #[test]
 fn a_run_that_passes_one_waiting_for_memory_takes_only_its_ask() {
-    let m = Machine::fixed(32, 128 * GIB, 66 * GIB);
+    let m = Machine::fixed(32, 128 * GIB, 61 * GIB);
     let first = ticket("first", "q", Class::Suite, (1, 1), 60, 0);
     let plan = run(&m, &[], vec![first, growing("next", (8, 8), 1)]);
     assert!(matches!(reason(&plan, "first"), Reason::Floor { .. }));
@@ -128,25 +128,25 @@ fn a_child_keeps_the_share_it_asked_for() {
     assert_eq!(grants(&plan), [(8, 4)]);
 }
 
-/// An idle machine of 8 threads and 32 GiB, where the system itself holds 1 GiB. An ask for the
-/// whole budget takes what is free, and waits when that is only half of it.
+/// An ask for the whole budget can start at a lower grant to preserve the live floor. Only
+/// a default may shrink, and it still waits when the machine can offer only half its ask.
 #[test]
 fn an_ask_for_the_whole_budget_starts_while_the_system_holds_a_little() {
     let with = |available| Machine::fixed(8, 32 * GIB, available);
     let most = budget(&with(32 * GIB)).memory;
-    let kept = 32 * GIB - most;
+    let kept = budget(&with(32 * GIB)).floor;
     let mut whole = growing("a", (1, 8), 0);
     whole.ask.memory = most;
     whole.policy.kept = budget(&with(32 * GIB)).kept();
     let start = |available, ticket: &Ticket| run(&with(available), &[], vec![ticket.clone()]);
-    let plan = start(31 * GIB, &whole);
+    let plan = start(26 * GIB, &whole);
     let granted = |plan: &Plan| match plan.entries[0].1 {
         Verdict::Granted { memory, .. } => Some(memory),
         Verdict::Waits { .. } => None,
     };
-    assert_eq!(granted(&plan), Some(31 * GIB - kept));
+    assert_eq!(granted(&plan), Some(26 * GIB - kept));
     assert_eq!(granted(&start(kept + most / 2, &whole)), None);
     // A person's own number is never lowered.
     whole.ask.grow = None;
-    assert_eq!(granted(&start(31 * GIB, &whole)), None);
+    assert_eq!(granted(&start(26 * GIB, &whole)), None);
 }

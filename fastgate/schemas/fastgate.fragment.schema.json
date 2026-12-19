@@ -1245,7 +1245,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "description": "For a command target: the exact CPU width to reserve when set.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+          "description": "For a command target: the most threads to assign from the shared grant.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
         },
         "split": {
           "type": "boolean",
@@ -1923,7 +1923,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "description": "For a command target: the exact CPU width to reserve when set.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+          "description": "For a command target: the most threads to assign from the shared grant.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
         },
         "split": {
           "type": "boolean",
