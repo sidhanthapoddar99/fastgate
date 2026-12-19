@@ -2,7 +2,7 @@
 //! private staging folder lives as long as the coordinator's capture session.
 
 use super::super::super::{ShareOf, gate_memory, worker_unit};
-use super::{Batch, Driver, Failure, fault};
+use super::{Batch, Driver, Failure, State, fault};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_exec::process::owned;
 use fastgate_run::session::Preparation;
@@ -39,6 +39,12 @@ impl Driver<'_, '_> {
                 languages,
                 dir,
                 staging,
+                fresh: fastgate_run::verdict_cache::fresh_steps(
+                    config,
+                    &self.work.picked.targets,
+                    recipe,
+                    |name| batch.snapshots.contains_key(name),
+                ),
                 filter: self.work.filter,
             }
             .run(recipe, &share)
@@ -51,6 +57,28 @@ impl Driver<'_, '_> {
             .extend(reports.iter().map(crate::runview::output::step));
         batch.prepared = Some(prepared);
         Ok(())
+    }
+
+    pub(super) fn command_flags(&self, batch: &Batch) {
+        let ready = || {
+            batch
+                .graph
+                .nodes()
+                .filter(|id| batch.graph.state(id) == Some(State::Ready))
+        };
+        if self.interrupt.requested()
+            || batch.prepared.as_ref().is_some_and(|p| p.failed.is_some())
+            || ready().nth(1).is_none()
+        {
+            return;
+        }
+        let project = (self.work.loaded, self.home, self.work.project);
+        let config = &self.work.loaded.config;
+        crate::languages::of_project(project, None, |languages| {
+            for id in ready().filter(|id| !batch.snapshots.contains_key(id.run_name())) {
+                languages.prepare_command_flags(&self.work.loaded.root, config, id);
+            }
+        });
     }
 
     fn preparation_share(&self, builds: &super::BuildFolder) -> Result<ShareOf, Failure> {

@@ -102,6 +102,25 @@ pub(crate) fn tool_replay(
     }
 }
 
+/// A step runs once. It must satisfy every consumer, including parent steps
+/// and a later consumer whose commands have not been inspected yet.
+pub fn fresh_steps(
+    config: &Config,
+    targets: &[String],
+    recipe: &[String],
+    inspected: impl Fn(&str) -> bool,
+) -> bool {
+    !recipe.is_empty()
+        && targets
+            .iter()
+            .flat_map(|name| config.graph.leaves(name).unwrap_or_default())
+            .any(|leaf| {
+                let name = leaf.id.run_name();
+                (config.fresh_results.contains(name) || !inspected(name))
+                    && leaf.prepares.iter().any(|step| recipe.contains(step))
+            })
+}
+
 /// Whether a tree outside the checkout names the target, or a `parts` target that runs it.
 pub(super) fn reads_external(config: &Config, target: &str) -> bool {
     let mut readers = config.external.iter().flat_map(|tree| &tree.targets);

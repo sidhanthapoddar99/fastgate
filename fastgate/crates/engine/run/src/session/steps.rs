@@ -31,6 +31,7 @@ pub struct Preparation<'a> {
     pub languages: &'a crate::language::Languages<'a>,
     pub dir: &'a fastgate_base::fs::claimed::Claimed,
     pub staging: PathBuf,
+    pub fresh: bool,
     pub filter: Option<&'a crate::contract::Filter>,
 }
 
@@ -132,10 +133,14 @@ fn log_name(step: &str) -> String {
 pub(super) fn run_needed(
     req: &Request<'_>,
     run: &Run,
+    cache: Option<&crate::verdict_cache::Run<'_>>,
     done: &mut Done,
     slice: Option<&RunUnit>,
     share: &dyn crate::machine::Share,
 ) -> Option<(String, Option<String>)> {
+    let fresh = crate::verdict_cache::fresh_steps(req.config, req.targets, &run.needs, |name| {
+        cache.is_some_and(|run| run.inspected(name))
+    });
     for name in &run.needs {
         if let Some(prepared) = req.prepared
             && !matches!(done.handoff, Handoff::Local)
@@ -163,6 +168,7 @@ pub(super) fn run_needed(
             languages: req.languages,
             dir: req.dir,
             staging: req.staging(),
+            fresh,
             filter: req.filter,
         };
         if !run_one(&local, name, done, slice, share) {
@@ -231,6 +237,15 @@ fn one(
     }
     if !crate::process::metered_tmpdir() {
         env.insert("TMPDIR".into(), req.staging.to_string_lossy().into_owned());
+    }
+    if req.fresh
+        && let Err(d) = req.languages.go_flags.guard(
+            super::go_flags::Command::step(req.root, step),
+            &mut env,
+            req.config.strict_env,
+        )
+    {
+        return failed(log, d.cause.clone());
     }
     let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice, share)
     {

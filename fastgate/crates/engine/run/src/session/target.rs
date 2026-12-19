@@ -84,9 +84,11 @@ impl In<'_> {
             env = super::environment::strict(req.config, req.languages, root, &self.run.env, env)?;
         }
         if replay == ToolReplay::Off
-            && matches!(self.run.kind, RunKind::Command { .. } | RunKind::PerFile(_))
+            && let Some(command) = super::go_flags::Command::target(req.root, self.run)
         {
-            super::environment::fresh_commands(&mut env, req.config.strict_env)?;
+            req.languages
+                .go_flags
+                .guard(command, &mut env, req.config.strict_env)?;
         }
         Ok(env)
     }

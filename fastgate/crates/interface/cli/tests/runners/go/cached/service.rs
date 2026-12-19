@@ -209,3 +209,5 @@ fn block_store(sample: &Sample) {
     let dir = home.cache_dir(CacheShare::Results, &id).unwrap().0;
     fs::write(dir.join("ordinary-v2"), "occupied").unwrap();
 }
+
+mod defaults;

@@ -180,6 +180,7 @@ impl Driver<'_, '_> {
         };
         self.settle_reused(&mut batch, &dir)?;
         self.prepare(&mut batch, &dir)?;
+        self.command_flags(&batch);
         batch.times = self.times(&batch.graph);
         if !batch.times.is_empty() {
             batch

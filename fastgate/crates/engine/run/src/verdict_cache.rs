@@ -33,6 +33,7 @@ pub use answered::{Answer, Answered, Asked, Moved};
 pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
+pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
@@ -927,6 +928,10 @@ impl Run<'_> {
             "the shared preparation inputs could not be verified",
         );
         Err(mismatch)
+    }
+
+    pub(crate) fn inspected(&self, target: &str) -> bool {
+        self.pending.contains_key(target)
     }
 
     /// What a runner may do with the test programs of `target`, which the run looked up: `None`

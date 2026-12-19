@@ -9,6 +9,7 @@
 mod around;
 mod environment;
 mod fail_fast;
+pub(crate) mod go_flags;
 pub mod graph;
 mod parts;
 mod per_file;
@@ -19,6 +20,7 @@ mod target;
 mod watchers;
 
 pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion};
+pub use go_flags::GoFlags;
 pub(crate) use parts::case_name;
 pub use parts::{PartReport, StopReason};
 pub use reuse::{keyed_environment, may_reuse, reused_report};
@@ -655,7 +657,9 @@ fn run_target(
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
     }
-    if let Some((step, why)) = steps::run_needed(req, t.run, stage.done, t.slice, t.share) {
+    if let Some((step, why)) =
+        steps::run_needed(req, t.run, cache.as_deref(), stage.done, t.slice, t.share)
+    {
         return steps::blocked(req, t.name, &step, why.as_deref());
     }
     launch(req, t, stage, cache).report

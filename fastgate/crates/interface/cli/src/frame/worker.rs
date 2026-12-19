@@ -267,14 +267,14 @@ pub(crate) struct JobEvidence {
     pub stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
 }
 
-/// In a worker, before it checks a seal or writes: takes over what Cargo said to the command so
+/// In a worker, before it checks a seal or writes: takes over what the tools told the command so
 /// far, which its stdout holds from the offset `start` on.
 pub(crate) fn receive_known(ctx: &Ctx, start: usize) {
     if ctx.run_worker.is_some()
         && let Some(handed) = fastgate_link::report::handed()
         && let Some(known) = handed.get(start..)
     {
-        fastgate_lang_rust::cargo::receive(known);
+        crate::languages::receive(known);
     }
 }
 
@@ -315,10 +315,10 @@ impl Recipe {
     }
 
     /// A report sealed with this recipe, for a worker to take as its stdout. It also hands the
-    /// worker what Cargo said to this command so far. `name` tells the reports apart where the link
+    /// worker what the tools told this command so far. `name` tells the reports apart where the link
     /// names them.
     pub(crate) fn report(&self, name: &std::ffi::CStr) -> io::Result<Report> {
-        let known = fastgate_lang_rust::cargo::answers();
+        let known = crate::languages::answers();
         Report::create(Link::host(), name, &self.0, &known)
     }
 

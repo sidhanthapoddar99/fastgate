@@ -369,15 +369,7 @@ impl Reader<'_> {
                 facts.extend(self.reached(run, &reach, reached, listing)?);
             }
         }
-        facts.extend(containers::images(
-            &images,
-            &reach.engines,
-            cwd,
-            &|query| {
-                let limit = containers::LIMIT;
-                self.answers.ask_within(query, environment, launched, limit)
-            },
-        )?);
+        facts.extend(self.image_facts(target, &steps, &images, &reach, (environment, launched))?);
         let outputs = listing.outputs(&request)?;
         if check.is_none() {
             scope(&mut inputs, &request, target, listing, &outputs, &reach)?;
@@ -387,6 +379,38 @@ impl Reader<'_> {
         snapshot.computed = reach.computed;
         snapshot.test_files = test_files;
         Ok(snapshot)
+    }
+
+    fn image_facts(
+        &self,
+        target: &str,
+        steps: &[(&str, &Step)],
+        images: &[&str],
+        reach: &Reach,
+        (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
+    ) -> Result<Facts, Unkeyable> {
+        if images.is_empty() {
+            return Ok(Vec::new());
+        }
+        let config = &self.loaded.config;
+        let root = &self.loaded.root;
+        let cwd = config.runs[target].cwd.as_deref().unwrap_or(root);
+        let mut facts = containers::images(images, &reach.engines, cwd, &|query| {
+            let limit = containers::LIMIT;
+            self.answers.ask_within(query, environment, launched, limit)
+        })?;
+        facts.extend(
+            crate::session::go_flags::image_inputs(
+                self.languages,
+                root,
+                config,
+                target,
+                launched,
+                steps,
+            )
+            .map_err(Unkeyable)?,
+        );
+        Ok(facts)
     }
 
     /// Find computed launches before deciding how much of the checkout to count.
