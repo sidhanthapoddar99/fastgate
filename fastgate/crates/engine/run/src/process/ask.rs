@@ -25,7 +25,10 @@ impl Launcher {
         fallback: Option<Duration>,
         probes: Option<&Probes<'_>>,
     ) -> Option<String> {
-        if !self.wrap.is_empty() || query.cwd != self.root {
+        if !self.wrap.is_empty()
+            || query.cwd != self.root
+            || (probes.is_none() && fallback.is_none())
+        {
             return None;
         }
         let text = |(name, value): (std::ffi::OsString, std::ffi::OsString)| {

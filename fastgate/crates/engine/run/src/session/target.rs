@@ -63,6 +63,9 @@ impl In<'_> {
                 }),
             );
         }
+        if let Some(language) = req.languages.of(self.run) {
+            language.limit_env(self.share, req.queue_job, &mut env);
+        }
         env
     }
 }
@@ -441,7 +444,7 @@ fn launcher(
     let isolated = isolated_env.is_some();
     let mut env = isolated_env.unwrap_or_else(|| t.environment(req));
     if let Some(language) = req.languages.of(t.run) {
-        language.prepare_env(t.run, t.share, req.queue_job, &mut env)?;
+        language.prepare_env(t.run, &mut env)?;
     }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?;
     let redactor = super::run_redactor(req.config, req.filter);

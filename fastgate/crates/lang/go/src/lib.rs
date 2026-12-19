@@ -16,7 +16,6 @@ mod wide;
 use cache::Source;
 use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::language::{Ask, Language, PassInputs, Settles, ToolQuery};
-use fastgate_run::machine::Share;
 use fastgate_workspace::config::{Config, Run, RunKind};
 use fastgate_workspace::select::Changes;
 use runner::GoRunner;
@@ -80,8 +79,6 @@ impl Language for Go<'_> {
     fn prepare_env(
         &self,
         run: &Run,
-        _share: &dyn Share,
-        _queue_job: bool,
         env: &mut BTreeMap<String, String>,
     ) -> fastgate_diag::Result<()> {
         Source::of(&run.env).apply(env, self.shared_cache)?;

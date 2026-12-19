@@ -134,3 +134,24 @@ fn a_process_that_keeps_nothing_on_disk_writes_nothing() {
         "only the workspace"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_missing_initial_answer_keeps_the_bounded_cargo_probe() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = &dir.path().canonicalize().unwrap();
+    write(
+        root,
+        "cargo",
+        "#!/bin/sh\n[ \"$1\" = -vV ] && echo fallback\n",
+    );
+    fs::set_permissions(root.join("cargo"), fs::Permissions::from_mode(0o700)).unwrap();
+    let env = BTreeMap::from([
+        ("PATH".to_owned(), root.as_os_str().to_owned()),
+        ("CARGO_HOME".to_owned(), root.join("home").into_os_string()),
+    ]);
+    let question =
+        Question::keyed("k".into(), root, env, Duration::from_secs(5), |_| None).unwrap();
+    assert_eq!(question.cargo.trim(), "fallback");
+}
