@@ -31,7 +31,7 @@ impl<'a> Plan<'a> {
                 tracked,
             }));
         }
-        let (mut queue, warnings, lease) = self.open_queue()?;
+        let (mut queue, lease) = self.open_queue()?;
         let Some(lease) = lease else {
             if self.role.is_worker() {
                 return Err(machine::unleased());
@@ -40,7 +40,7 @@ impl<'a> Plan<'a> {
                 let _setup = fastgate_base::trace::span("run_setup");
                 checkout::hold(self.work.checkout)?
             };
-            return machine::launch(self.ctx, self.home, &queue, warnings, &self.work, tracked)
+            return machine::launch(self.ctx, self.home, &queue, Vec::new(), &self.work, tracked)
                 .map(Break);
         };
         let checkout = self.verify_worker(&queue, &lease)?;
@@ -57,10 +57,9 @@ impl<'a> Plan<'a> {
         }))
     }
 
-    fn open_queue(&self) -> Result<(Queue, Vec<Diagnostic>, Option<Lease>), Failure> {
+    fn open_queue(&self) -> Result<(Queue, Option<Lease>), Failure> {
         let _setup = fastgate_base::trace::span("run_setup");
-        let (mut queue, mut warnings) = crate::commands::queue::open_for(self.home)?;
-        warnings.retain(|w| !self.work.loaded.warnings.contains(w));
+        let mut queue = crate::commands::queue::open_for(self.home, &self.work.loaded.reserve)?;
         queue
             .disk_paths
             .extend(disks::logs(self.work.loaded, log_flag(self.args)));
@@ -72,7 +71,7 @@ impl<'a> Plan<'a> {
             } => queue.enclosing()?,
             _ => queue.enclosing_for_run(self.role.is_worker())?,
         };
-        Ok((queue, warnings, lease))
+        Ok((queue, lease))
     }
 
     fn verify_worker(&self, queue: &Queue, lease: &Lease) -> Result<PathBuf, Failure> {

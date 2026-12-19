@@ -27,6 +27,7 @@ pub(crate) struct Shown<'a> {
         String,
         std::collections::BTreeMap<String, fastgate_workspace::config::Place>,
     >,
+    pub reserve: &'a fastgate_workspace::config::global::Reserve,
     /// Raw `--set <key>=<value>` overrides passed to this run, in order.
     pub set_overrides: &'a [&'a str],
     pub picked: &'a Picked,
@@ -46,6 +47,11 @@ impl<'a> Shown<'a> {
         let run = self.runs.get(target);
         run.map_or(Folders { root, cwd: root }, |run| Folders::of(root, run))
     }
+}
+
+/// Effective admission settings. An absent memory amount uses the machine-dependent default.
+pub(crate) fn reserve(settings: &fastgate_workspace::config::global::Reserve) -> Value {
+    json!({"cpu":settings.cpu.value,"memory":settings.memory.as_ref().map(|m| &m.value),"memory_floor":settings.memory_floor.value})
 }
 
 /// Case counts of one target or of the run.
@@ -171,6 +177,7 @@ fn fields(
         ("no_work", json!(s.report.no_work)),
         ("stopped", super::stopped::document(s)),
         ("queue", json!(s.report.queue)),
+        ("reserve", reserve(s.reserve)),
         ("width", json!(s.report.width)),
         (
             "machine",

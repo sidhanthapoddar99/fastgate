@@ -136,7 +136,7 @@ fn command() -> Command {
                 )
                 .arg(Arg::new("stop").long("stop").action(ArgAction::SetTrue).help("Stop every server no run holds now, however recently used")),
         )
-        .subcommand(session::command().args(load_args()))
+        .subcommand(session::command().args(load_args()).arg(crate::commands::load_args::set_arg()))
         .subcommand(handout::copy_command())
         .subcommand(handout::drop_command())
 }

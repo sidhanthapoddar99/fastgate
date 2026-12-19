@@ -42,7 +42,7 @@ pub(in crate::commands) fn run(
         .prefix(".reads-audit-")
         .tempdir_in(home.root())
         .map_err(|why| fault(format!("{}: {why}", home.root().display())))?;
-    let (queue, warnings) = crate::commands::queue::open_for(&home)?;
+    let queue = crate::commands::queue::open_for(&home, &loaded.reserve)?;
     let _hold = checkout::hold(&opened)?;
     let command = words(args, &picked.targets, folder.path());
     let run = RunId::generate();
@@ -65,7 +65,7 @@ pub(in crate::commands) fn run(
         reuse: None,
         audit: true,
     };
-    let outcome = machine::launch(&coordinator(ctx), &home, &queue, warnings, &work, None)?;
+    let outcome = machine::launch(&coordinator(ctx), &home, &queue, Vec::new(), &work, None)?;
     Ok((outcome, read(folder.path())?))
 }
 

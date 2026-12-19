@@ -39,6 +39,7 @@ pub(super) fn command() -> Command {
              retirement and exits 130. Under --json its output goes to a log file the report names. The project is the one around the current folder.",
         )
         .arg(config_file_arg())
+        .arg(crate::commands::load_args::set_arg().help("Override reserve.cpu, reserve.memory or reserve.memory-floor for this command"))
         .arg(Arg::new("threads").long("threads").value_name("N|MIN-MAX").default_value("1")
             .help("Threads to ask for: a count, or a range to take as many as fit"))
         .arg(Arg::new("memory").long("memory").value_name("SIZE")
@@ -154,7 +155,13 @@ impl Report {
 }
 
 pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (home, mut queue, mut warnings) = open()?;
+    let flags = m
+        .get_many::<String>("set")
+        .into_iter()
+        .flatten()
+        .map(|raw| fastgate_workspace::config::FlagValue::set(raw.clone()))
+        .collect::<Vec<_>>();
+    let (home, mut queue, mut warnings) = open(&flags)?;
     let logs = home.path(Area::Logs);
     let _activity = ctx
         .json

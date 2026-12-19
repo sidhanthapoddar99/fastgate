@@ -111,6 +111,20 @@ those commits did not reduce the net text line count. Use `--json` for
 structured diagnostics. `[beta.intelligence]` is a separate opt-in
 extension setting for future read-only analyzers.
 
+### Reserve for one command
+
+By default fastgate leaves 25% of CPU threads free. On a dedicated machine,
+`fastgate run --set reserve.cpu=0` allows admission up to the machine's full
+width. Active grants, project limits and the process's own limits still apply.
+Use `--set reserve.memory=10%` or `--set reserve.memory-floor=1GiB` to
+change the memory reserve or minimum free memory for this invocation.
+These settings also work with gate, lint, typecheck, queue exec and db session.
+
+Only the home config can persist `[reserve]`. A project cannot set it.
+`fastgate config show --set reserve.cpu=0` identifies the flag. Both
+`run --json` and the saved report show the admission settings in `reserve`.
+A null memory value uses the automatic reserve.
+
 ### Disk reserve and temporary files
 
 Set `[reserve] disk-floor` in the fastgate home's `fastgate.toml` to a

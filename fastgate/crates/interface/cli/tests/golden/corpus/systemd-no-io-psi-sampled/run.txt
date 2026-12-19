@@ -21,6 +21,11 @@ exit: Some(0)
   "no_work": null,
   "stopped": null,
   "queue": "machine",
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB"
+  },
   "width": 12,
   "machine": {
     "load_max": <live>,
@@ -199,6 +204,11 @@ exit: Some(1)
     "rerun": null
   },
   "queue": "machine",
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB"
+  },
   "width": 12,
   "machine": {
     "load_max": <live>,
@@ -429,6 +439,11 @@ exit: Some(1)
   "base": null,
   "no_work": null,
   "queue": "machine",
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB"
+  },
   "targets": [
     {
       "name": "fail",
@@ -707,6 +722,11 @@ exit: Some(0)
   "no_work": null,
   "stopped": null,
   "queue": "machine",
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB"
+  },
   "width": 0,
   "machine": {
     "load_max": null,
@@ -984,6 +1004,11 @@ exit: Some(0)
   "no_work": null,
   "stopped": null,
   "queue": "machine",
+  "reserve": {
+    "cpu": "25%",
+    "memory": null,
+    "memory_floor": "1.5GiB"
+  },
   "width": 12,
   "machine": {
     "load_max": <live>,

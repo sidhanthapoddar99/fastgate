@@ -8,7 +8,7 @@ use fastgate_diag::Diagnostic;
 use fastgate_queue::{Cancelled, Reached};
 use fastgate_store::ProjectId;
 pub(super) fn cancel(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (_home, queue, warnings) = open()?;
+    let (_home, queue, warnings) = open(&[])?;
     let done = if let Some(project) = m.get_one::<String>("project") {
         queue.cancel_project(ProjectId::explicit(project)?.as_str())?
     } else if let Some(run) = m.get_one::<String>("run") {

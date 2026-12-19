@@ -81,7 +81,7 @@ fn command() -> Command {
              boundary's `include`, any other file in the target's `reads`. It stores no pass. \
              Only Linux can watch, and a file another program reads meanwhile shows up too.",
         )
-        .args(load_args())
+        .args(load_args()).arg(crate::commands::load_args::set_arg())
         .arg(
             Arg::new("reads")
                 .long("reads")

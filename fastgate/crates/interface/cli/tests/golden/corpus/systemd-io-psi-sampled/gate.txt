@@ -140,6 +140,11 @@ exit: Some(0)
         "no_work": null,
         "stopped": null,
         "queue": "machine",
+        "reserve": {
+          "cpu": "25%",
+          "memory": null,
+          "memory_floor": "1.5GiB"
+        },
         "width": 2,
         "machine": {
           "load_max": <live>,
@@ -401,6 +406,11 @@ exit: Some(0)
         "no_work": null,
         "stopped": null,
         "queue": "machine",
+        "reserve": {
+          "cpu": "25%",
+          "memory": null,
+          "memory_floor": "1.5GiB"
+        },
         "width": 0,
         "machine": {
           "load_max": null,
@@ -673,6 +683,11 @@ exit: Some(1)
           "rerun": null
         },
         "queue": "machine",
+        "reserve": {
+          "cpu": "25%",
+          "memory": null,
+          "memory_floor": "1.5GiB"
+        },
         "width": 2,
         "machine": {
           "load_max": <live>,

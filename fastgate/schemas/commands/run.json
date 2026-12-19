@@ -42,6 +42,17 @@
           ],
           "description": "First failure, neighbourhood results and the selection left unrun."
         },
+        "reserve": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cpu", "memory", "memory_floor"],
+          "description": "This command's admission reserve. A null memory amount uses the automatic reserve.",
+          "properties": {
+            "cpu": { "type": "string" },
+            "memory": { "type": ["string", "null"] },
+            "memory_floor": { "type": "string" }
+          }
+        },
         "queue": {
           "type": "string",
           "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."

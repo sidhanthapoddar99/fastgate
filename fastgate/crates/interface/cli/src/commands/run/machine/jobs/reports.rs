@@ -411,6 +411,7 @@ impl<'a> Reports<'a> {
             "base": self.work.picked.base,
             "no_work": null,
             "queue": "machine",
+            "reserve": crate::runview::output::reserve(&self.work.loaded.reserve.effective),
             "targets": self.packets.iter().flat_map(|packet| {
                 packet.worker.document["targets"].as_array().into_iter().flatten().cloned()
             }).collect::<Vec<_>>(),
