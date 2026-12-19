@@ -1,56 +1,90 @@
-//! Return CPU only when the remaining work can never make use of it.
+//! Reconsider CPU funding when a peer releases work or a worker settles.
 
-use super::{Batch, Driver, Failure, RunKind, State};
+use super::{Batch, Driver, Failure, State, WorkerEvent, mpsc};
+use fastgate_queue::lease::CapacityEvents;
 
 pub(super) struct Charge {
-    width: u32,
+    events: Option<CapacityEvents>,
     settled: Option<usize>,
 }
 
 impl Charge {
-    pub(super) fn new(width: u32) -> Self {
+    pub(super) fn new(
+        driver: &Driver<'_, '_>,
+        batch: &Batch,
+        send: mpsc::Sender<WorkerEvent>,
+    ) -> Self {
+        let events = if owns_grant(driver) && driver.parallel_for(batch) {
+            driver.lease.capacity_events(driver.limits, move || {
+                let _ = send.send(WorkerEvent::Capacity);
+            })
+        } else {
+            None
+        };
         Self {
-            width,
+            events,
             settled: None,
         }
     }
 
-    pub(super) fn update(&mut self, driver: &Driver<'_, '_>, batch: &Batch) -> Result<(), Failure> {
-        if self.settled == Some(batch.results.len())
-            || driver.ctx.run_worker.is_none()
-            || driver.lease.run().as_str() != driver.work.run_id
-            || super::super::super::is_gate(driver.lease)
-        {
+    pub(super) fn update(
+        &mut self,
+        driver: &Driver<'_, '_>,
+        batch: &mut Batch,
+    ) -> Result<(), Failure> {
+        let released = std::mem::take(&mut batch.capacity_changed);
+        if !owns_grant(driver) || !released && self.settled == Some(batch.results.len()) {
             return Ok(());
         }
         self.settled = Some(batch.results.len());
-        let mut pending = 0u32;
-        for id in batch.graph.nodes() {
-            let state = batch.graph.state(id);
-            if !matches!(state, Some(State::Ready | State::Submitted)) {
-                continue;
-            }
-            let kind = &driver.work.loaded.config.runs[id.run_name()].kind;
-            // Even a capped Rust target can lend spare slots to another worker.
-            if matches!(kind, RunKind::Rust(_)) {
-                return Ok(());
-            }
-            if state == Some(State::Ready) {
-                pending = pending.saturating_add(fastgate_run::width::leaf_width(kind));
-                if pending >= self.width {
-                    return Ok(());
-                }
-            }
-        }
-        if pending == 0 && batch.active.is_empty() {
+        let needed = demand(driver, batch);
+        if needed == 0 {
             return Ok(());
         }
-        // Includes stranded and pooled shares, and slots still occupied after a worker died.
-        let needed = batch.held().into_iter().fold(pending, u32::saturating_add);
-        if needed < self.width {
+        if needed < batch.width {
             driver.lease.narrow(needed)?;
-            self.width = needed;
+            self.events = None;
+            batch.width = needed;
+        } else if released && let Some(events) = &self.events {
+            batch.width = events.grow(driver.lease, batch.width, needed)?;
+            batch.peak_width = batch.peak_width.max(batch.width);
+            if batch.width >= events.ceiling() {
+                self.events = None;
+            }
         }
         Ok(())
     }
+}
+
+fn owns_grant(driver: &Driver<'_, '_>) -> bool {
+    driver.ctx.run_worker.is_some()
+        && driver.lease.run().as_str() == driver.work.run_id
+        && !super::super::super::is_gate(driver.lease)
+}
+
+/// A queued job can use its ceiling. An already running command keeps
+/// exactly its initial width. The case pool can still use spare slots.
+fn demand(driver: &Driver<'_, '_>, batch: &Batch) -> u32 {
+    let mut pending = 0u32;
+    let pool = driver.can_lend(batch);
+    let mut demand = 0u32;
+    for id in batch.graph.nodes() {
+        let state = batch.graph.state(id);
+        if matches!(state, Some(State::Ready | State::Submitted)) {
+            let kind = &driver.work.loaded.config.runs[id.run_name()].kind;
+            let ceiling = fastgate_run::width::leaf_width(kind);
+            demand = demand.saturating_add(ceiling);
+            if state == Some(State::Ready) {
+                pending = pending.saturating_add(ceiling);
+            }
+        }
+    }
+    if pool {
+        return demand.max(batch.width);
+    }
+    if pending == 0 && batch.active.is_empty() {
+        return 0;
+    }
+    // Includes stranded and pooled shares, and slots occupied after a worker died.
+    batch.held().into_iter().fold(pending, u32::saturating_add)
 }

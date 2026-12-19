@@ -1,7 +1,7 @@
 //! The fewest threads a long suite starts on.
 //!
-//! A lease keeps its width from start to end, and every runner reads that width once, so a suite
-//! started on one thread runs on one thread to its end, even after every other run has ended. The
+//! Running programs read their width at startup. A later release can fund
+//! another job, but cannot give a running program a larger memory limit. The
 //! threads it lacks are often held only for a moment: runs that start together do their own
 //! start-up work outside any lease, and that reads as load outside fastgate for a second or two.
 //! So a long suite offered fewer threads than its floor waits for its settle time, then starts on

@@ -186,7 +186,7 @@ impl Store {
         let now = now_ms();
         let mut scan = Scan::default();
         let mut children = std::collections::BTreeMap::new();
-        for (_, lease, _) in self.entries::<Lease>("leases", &mut scan)? {
+        for (_, mut lease, _) in self.entries::<Lease>("leases", &mut scan)? {
             if let Some(parent) = lease.ticket.allocation_parent() {
                 let total = children.entry(parent.clone()).or_insert(0u32);
                 *total = total.saturating_add(lease.grant.threads);
@@ -202,6 +202,7 @@ impl Store {
                         scan.returned.insert(registration);
                     }
                     if record.registered == Some(lease.ticket.seq) {
+                        record.apply_width(&mut lease)?;
                         remaining_threads = record.remaining_threads;
                     }
                     record.slice_dir

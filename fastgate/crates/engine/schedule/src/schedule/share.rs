@@ -1,6 +1,6 @@
 //! The threads one suite starts on while others wait beside it.
 //!
-//! A run keeps its width from start to end, so a poor first width costs the whole run. A suite
+//! A running command keeps its width, so a poor first width can delay its whole suite. A suite
 //! whose recent runs leave threads idle on the machine to itself divides the threads no run of
 //! fastgate holds evenly with the suites waiting behind it: as many of them at once as ends them all
 //! soonest at its pace, and never so many that one gets fewer than its floor. A moment of load
@@ -91,27 +91,35 @@ impl Walk<'_> {
             return None;
         }
         let now = pace.wall_at(threads);
-        let sooner = leases.iter().any(|live| {
+        let active = leases.iter().filter_map(|live| {
             let lease = &live.lease;
-            let more = threads
-                .saturating_add(self.room.ending_threads(live))
-                .min(part);
-            let usual = lease
-                .ticket
-                .pace
-                .map(|pace| pace.wall_at(lease.grant.threads));
-            let left = usual
-                .or(lease.ticket.expected_ms)
-                .and_then(|usual| left_of(usual, live.age_ms));
-            super::machine_charge(&lease.ticket, leases)
-                && more > threads
-                && left.is_some_and(|left| left.saturating_add(pace.wall_at(more)) < now)
+            if !super::machine_charge(&lease.ticket, leases) {
+                return None;
+            }
+            let expected = usual(&lease.ticket, lease.grant.threads)?;
+            Some((
+                self.room.ending_threads(live),
+                left_of(expected, live.age_ms)?,
+            ))
         });
+        let sooner = active
+            .chain(self.planned.iter().copied())
+            .any(|(released, left)| {
+                let more = threads.saturating_add(released).min(part);
+                more > threads && left.saturating_add(pace.wall_at(more)) < now
+            });
         sooner.then_some(Reason::Threads {
             need: part,
             free: threads,
         })
     }
+}
+
+pub(super) fn usual(ticket: &Ticket, threads: u32) -> Option<u64> {
+    ticket
+        .pace
+        .map(|pace| pace.wall_at(threads))
+        .or(ticket.expected_ms)
 }
 
 /// The time a run that usually takes `usual` still needs. One that runs late is close to its end

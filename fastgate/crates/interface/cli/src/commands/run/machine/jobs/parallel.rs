@@ -88,6 +88,10 @@ struct JobSpan {
 }
 
 struct Batch {
+    /// Current funded width. Only the dispatch thread changes it.
+    width: u32,
+    peak_width: u32,
+    capacity_changed: bool,
     graph: Graph<RunId>,
     steps: Vec<Value>,
     prepared: Option<fastgate_run::session::Prepared>,
@@ -128,6 +132,7 @@ struct Batch {
 }
 
 enum WorkerEvent {
+    Capacity,
     Command(JobId, locks::Probe),
     CaseFailed(JobId, RunId),
     /// A leaf's result, and why its processes could not be shown retired when they could not.
@@ -143,6 +148,9 @@ impl Driver<'_, '_> {
             .ok()
             .and_then(|d| Some((d.as_secs().try_into().ok()?, i64::from(d.subsec_nanos()))));
         let mut batch = Batch {
+            width: self.width,
+            peak_width: self.width,
+            capacity_changed: true,
             graph,
             steps: Vec::new(),
             prepared: None,
@@ -214,7 +222,7 @@ impl Driver<'_, '_> {
         let abort = AtomicBool::new(false);
         thread::scope(|scope| {
             let (send, receive) = mpsc::channel();
-            let mut charge = charge::Charge::new(self.width);
+            let mut charge = charge::Charge::new(self, batch, send.clone());
             let result = (|| {
                 loop {
                     for event in receive.try_iter() {
@@ -407,19 +415,24 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
+    fn can_lend(&self, batch: &Batch) -> bool {
+        batch.active.keys().any(|id| {
+            matches!(
+                self.work.loaded.config.runs[id.run_name()].kind,
+                RunKind::Rust(_)
+            )
+        })
+    }
+
     /// Lends the spare threads to the Rust targets that run, once no target waits to start. A gate
     /// lends no more slots than the cases its memory funds.
     fn lend_spare(&self, batch: &mut Batch) {
         let waits = |id| batch.graph.state(id) == Some(State::Ready);
-        let rust = |id: &JobId| {
-            let kind = &self.work.loaded.config.runs[id.run_name()].kind;
-            matches!(kind, RunKind::Rust(_))
-        };
-        if batch.graph.nodes().any(waits) || !batch.active.keys().any(rust) {
+        if batch.graph.nodes().any(waits) || !self.can_lend(batch) {
             return;
         }
         let memory = super::super::gate_memory(self.lease, &batch.builds);
-        let cases = fastgate_lang_rust::jobs::cases(self.width, memory);
+        let cases = fastgate_lang_rust::jobs::cases(batch.width, memory);
         batch.spare.lend(cases, batch.shares.values());
     }
 
@@ -460,11 +473,12 @@ impl Driver<'_, '_> {
             })
         };
         let parallel = self.parallel_for(batch);
-        fastgate_run::width::split(self.width, &active, parallel, ready, pooled, backfill)
+        fastgate_run::width::split(batch.width, &active, parallel, ready, pooled, backfill)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
         match event {
+            WorkerEvent::Capacity => batch.capacity_changed = true,
             WorkerEvent::Command(id, probe) => {
                 if let Some(span) = batch.spans.get_mut(&id) {
                     span.probe = Some(probe);

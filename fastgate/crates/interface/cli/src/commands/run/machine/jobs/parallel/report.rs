@@ -62,7 +62,7 @@ pub(super) fn render_selection(
         return Err(fault("the receipts do not cover the exact selection"));
     }
     let overlap = reports.overlap();
-    let timing = timings(driver.work, driver.width, reports.take_timings());
+    let timing = timings(driver.work, batch.peak_width, reports.take_timings());
     let mut outcome = reports.finish(dir.path(), warnings, steps, stop, &overlap)?;
     if batch.interrupted {
         let printed = outcome.supervised_output().expect("the combined report");
@@ -611,6 +611,9 @@ mod tests {
         .unwrap()
         .config;
         Batch {
+            width: 1,
+            peak_width: 1,
+            capacity_changed: false,
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
 
             steps: Vec::new(),
