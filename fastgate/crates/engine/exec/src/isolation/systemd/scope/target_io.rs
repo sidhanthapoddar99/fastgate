@@ -115,6 +115,7 @@ impl Slice {
                     name: self.name.clone(),
                     dir: self.dir.clone(),
                     claim: SliceClaim::new(&self.name, &self.logical)?,
+                    bind_scope: None,
                     pin: None,
                 };
                 target
