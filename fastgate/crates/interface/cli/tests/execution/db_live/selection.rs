@@ -82,20 +82,19 @@ fn read_audit_starts_the_database_pool_only_on_its_own_grant() {
             .output()
             .unwrap()
     };
-    let audit = &["check", "--reads", "py", "--json"][..];
+    let audit = &["check", "--reads", "py"][..];
+    let json = &[audit, &["--json"]].concat();
     let outer = ["queue", "exec", "--memory", "4GiB", "--"];
-    let nested = invoke(&[&outer[..], &[env!("CARGO_BIN_EXE_fastgate")], audit].concat());
-    let refused = crate::common::stdout(&nested);
-    assert_eq!(nested.status.code(), Some(3), "{refused}");
-    assert!(
-        refused.contains("error[FG8011]: external memory requires an owned root run slice"),
-        "{refused}"
-    );
+    let nested = invoke(&[&outer[..], &[env!("CARGO_BIN_EXE_fastgate")], json].concat());
+    assert_nested_refusal(&nested);
     assert!(!sample.home.path().join("started").exists());
 
-    let report = assert_json_exit(&invoke(audit), 0);
+    let report = assert_json_exit(&invoke(json), 0);
     assert!(sample.home.path().join("started").exists(), "{report}");
     assert_audited(&report);
+    super::pytest::assert_no_workers(&sample);
+
+    assert_audit_text(&invoke(audit));
     super::pytest::assert_no_workers(&sample);
 
     let normal = assert_json_exit(&invoke(&["run", "py", "--cache", "--json"]), 0);
@@ -105,6 +104,23 @@ fn read_audit_starts_the_database_pool_only_on_its_own_grant() {
         "{why}"
     );
     super::pytest::assert_no_workers(&sample);
+}
+
+fn assert_nested_refusal(out: &std::process::Output) {
+    let refused = crate::common::stdout(out);
+    assert_eq!(out.status.code(), Some(3), "{refused}");
+    assert!(
+        refused.contains("error[FG8011]: external memory requires an owned root run slice"),
+        "{refused}"
+    );
+}
+
+fn assert_audit_text(out: &std::process::Output) {
+    let text = crate::common::stdout(out);
+    assert!(out.status.success(), "{}", crate::common::stderr(out));
+    assert!(text.contains("README.md"), "{text}");
+    assert!(!text.contains("reuses the pass"), "{text}");
+    assert!(text.contains("outside its declared inputs"), "{text}");
 }
 
 fn assert_audited(report: &serde_json::Value) {

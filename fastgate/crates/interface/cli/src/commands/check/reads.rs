@@ -171,12 +171,13 @@ fn text(report: &Report<'_>) -> String {
     }
     if report.files.is_empty() && report.protected == 0 {
         text.push_str(&format!(
-            "`{target}` opened no file that its pass does not count\n"
+            "`{target}` opened no files outside its declared inputs\n"
         ));
     } else if !report.files.is_empty() {
+        let count = report.files.len();
+        let noun = if count == 1 { "file" } else { "files" };
         text.push_str(&format!(
-            "`{target}` opened {} file(s) that its pass does not count, so an edit to them reuses the pass:\n",
-            report.files.len()
+            "`{target}` opened {count} {noun} outside its declared inputs\n"
         ));
         for file in &report.files {
             text.push_str(&format!("  {}  {}\n", file.path, kind(file)));
