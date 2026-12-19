@@ -62,6 +62,9 @@ pub struct ProjectFile {
     /// The rungs `fastgate gate` leaves out on purpose.
     #[serde(default)]
     pub gate: super::gate::GateSection,
+    /// Where `fastgate merge` lands branches, and the project's commands around it.
+    #[serde(default)]
+    pub merge: super::merge::MergeSection,
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
@@ -196,6 +199,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "format",
     "typecheck",
     "gate",
+    "merge",
     "selection",
     "cache",
     "retention",

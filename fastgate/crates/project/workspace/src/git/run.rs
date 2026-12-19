@@ -17,7 +17,7 @@ pub(super) fn fail(
 }
 
 /// What a git command printed, when it exited 0 or with a code the caller expects.
-pub(super) struct Ran {
+pub struct Ran {
     pub code: Option<i32>,
     pub stdout: Vec<u8>,
     /// git's own message, trimmed.
@@ -87,7 +87,7 @@ pub fn command(dir: &Path) -> fastgate_diag::Result<Command> {
 
 /// `git -C <dir> <args>`. An exit code outside `allowed` (0 is always allowed) is an error naming
 /// the command and git's own message.
-pub(super) fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fastgate_diag::Result<Ran> {
+pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fastgate_diag::Result<Ran> {
     git_with(dir, args, allowed, None)
 }
 

@@ -135,6 +135,30 @@ impl FileLock {
         self.0.as_ref().expect("the guard holds the locked file")
     }
 
+    /// Runs `start`, which starts a child process, with this lock's descriptor kept open across
+    /// the child's exec. The child then holds the lock until it ends, also when this process dies
+    /// first, so a writer that must finish under the lock never runs unlocked. Only the children
+    /// that `start` starts get it. On Windows a byte lock cannot pass to a child, so this refuses
+    /// and starts nothing, rather than leave a writer that could outlive its lock.
+    pub fn shared_with_child<R>(&self, start: impl FnOnce() -> R) -> io::Result<R> {
+        #[cfg(unix)]
+        {
+            use rustix::io::{FdFlags, fcntl_setfd};
+            fcntl_setfd(self, FdFlags::empty())?;
+            let started = start();
+            fcntl_setfd(self, FdFlags::CLOEXEC)?;
+            Ok(started)
+        }
+        #[cfg(windows)]
+        {
+            let _ = start;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "on Windows a lock cannot pass to the process that must finish under it",
+            ))
+        }
+    }
+
     pub fn unlock(mut self) -> io::Result<File> {
         let file = self.0.take().expect("the guard holds the locked file");
         file.unlock()?;
@@ -175,6 +199,27 @@ mod tests {
         assert_eq!(held(&path), Some(true));
         drop(owner);
         assert_eq!(held(&path), Some(false));
+    }
+
+    /// A child started inside `shared_with_child` has the lock's descriptor, so it holds the lock;
+    /// a child started after it has none.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_started_while_shared_holds_the_lock_and_a_later_one_does_not() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("lease");
+        let lock = FileLock::exclusive(open_lock_file(&path).expect("the file")).expect("free");
+        let fds = || {
+            let out = std::process::Command::new("sh")
+                .args(["-c", "ls -l /proc/$$/fd"])
+                .output()
+                .expect("sh runs");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let shared = lock.shared_with_child(fds).expect("shared");
+        assert!(shared.contains(path.to_str().unwrap()), "{shared}");
+        let later = fds();
+        assert!(!later.contains(path.to_str().unwrap()), "{later}");
     }
 
     /// A folder's lock is exclusive between two holders, and on Windows, where it is a file in the
