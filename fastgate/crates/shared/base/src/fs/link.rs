@@ -9,10 +9,17 @@ use std::path::{Component, Path, PathBuf};
 /// The place that `path` leads to, or `None` when one step on the way leaves `root`, is missing or
 /// is refused by `step`. `step` gets each place in order, also one that a later `..` takes off the
 /// path, and whether it is a link.
-pub fn within(
+pub fn within(root: &Path, path: &Path, step: impl FnMut(&Path, bool) -> bool) -> Option<PathBuf> {
+    trace_within(root, path, step, |_, _, _| true)
+}
+
+/// As `within`, with the metadata and exact text of each link used by the
+/// walk. A caller that cannot record a hop can reject the resolution.
+pub fn trace_within(
     root: &Path,
     path: &Path,
     mut step: impl FnMut(&Path, bool) -> bool,
+    mut hop: impl FnMut(&Path, &std::fs::Metadata, &Path) -> bool,
 ) -> Option<PathBuf> {
     let mut pending: VecDeque<_> = components(path.strip_prefix(root).ok()?).collect();
     let mut at = root.to_path_buf();
@@ -25,7 +32,8 @@ pub fn within(
             continue;
         }
         at.push(next);
-        let link = at.symlink_metadata().ok()?.is_symlink();
+        let meta = at.symlink_metadata().ok()?;
+        let link = meta.is_symlink();
         if !step(&at, link) {
             return None;
         }
@@ -37,6 +45,9 @@ pub fn within(
             return None;
         }
         let target = at.read_link().ok()?;
+        if !hop(&at, &meta, &target) {
+            return None;
+        }
         at.pop();
         let rest = if target.is_absolute() {
             at = root.to_path_buf();
