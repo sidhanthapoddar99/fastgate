@@ -233,12 +233,14 @@ fn fail_unlink(db: &Database) -> RunFile {
 }
 
 /// A collection after a crash reads only the run file, and its before-drop hook still starts from
-/// what the run's launches started from, also what they inherited, without the secrets the file
-/// never holds. The collection runs in a process of its own whose inherited variable differs, and
-/// the hook sees the run's value, so it never acts on the collector's resources.
+/// what the run's launches started from, also what they inherited. The collection runs in a process
+/// of its own whose inherited variable differs, and the hook sees the run's value, so it never acts
+/// on the collector's resources. A secret the file never holds comes from the collector, and only
+/// when the file's keyed hash proves it the run's: without it the hook, which would fall back to a
+/// default resource, does not run, and the copy stays for a collection that has it.
 pub(super) fn a_hook_after_a_crash_starts_from_the_run_it_belonged_to(root: &Path) {
     let (marks, mut db) = scenario(root);
-    let script = "printf '%s|%s|%s' \"${FIXTURE_RUN_MARK:-}\" \"${FIXTURE_TOKEN:-}\" \"${FG_DB_INTEGRATION_CASE:-}\" > \"$FG_MARKS/crash-hook\"";
+    let script = "printf '%s|%s' \"${FIXTURE_RUN_MARK:-}\" \"${FG_DB_INTEGRATION_CASE:-}\" > \"$FG_MARKS/crash-hook-${FIXTURE_TOKEN:-default}\"";
     db.before_drop = Some(Hook {
         expand: Default::default(),
         command: vec!["sh".into(), "-c".into(), script.into()],
@@ -279,21 +281,43 @@ pub(super) fn a_hook_after_a_crash_starts_from_the_run_it_belonged_to(root: &Pat
     // What a collection after a crash reads: the run file alone, with no live session, in a
     // process of its own. A collection does this once the queue proved the run's tree retired.
     let rf = RunFile::read(&file).expect("the run file reads");
-    let collected = std::process::Command::new(me())
-        .args(helper_args(HELPER))
-        .env("FG_HELPER", "collect")
-        .env("FG_RUN_FILE", &file)
-        .env("FG_LEASE", Lease::path(&rf.cases_dir, &copy))
-        .env("FG_DB_INTEGRATION_CASE", "the-collector")
-        .output()
-        .expect("the collector");
+    let collect = |token: Option<&str>| {
+        let mut collector = std::process::Command::new(me());
+        collector
+            .args(helper_args(HELPER))
+            .env("FG_HELPER", "collect")
+            .env("FG_RUN_FILE", &file)
+            .env("FG_LEASE", Lease::path(&rf.cases_dir, &copy))
+            .env("FG_DB_INTEGRATION_CASE", "the-collector")
+            .env_remove("FIXTURE_TOKEN");
+        if let Some(token) = token {
+            collector.env("FIXTURE_TOKEN", token);
+        }
+        collector.output().expect("the collector")
+    };
+    for token in [None, Some("fixture-other-9")] {
+        let refused = collect(token);
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success(), "{token:?} ran the hook: {said}");
+        assert!(
+            said.contains("FIXTURE_TOKEN") && !said.contains("fixture-sentinel-417"),
+            "{said}"
+        );
+        assert!(
+            !marks.join("crash-hook-default").exists(),
+            "the default was touched"
+        );
+        assert!(Lease::path(&rf.cases_dir, &copy).exists(), "the copy stays");
+    }
+    let collected = collect(Some("fixture-sentinel-417"));
     assert!(
         collected.status.success(),
         "{}",
         String::from_utf8_lossy(&collected.stderr)
     );
-    let seen = std::fs::read_to_string(marks.join("crash-hook")).expect("the hook ran");
-    assert_eq!(seen, "the-run||live_lifecycle::lifecycle_live");
+    let seen = std::fs::read_to_string(marks.join("crash-hook-fixture-sentinel-417"))
+        .expect("the hook ran with the run's value");
+    assert_eq!(seen, "the-run|live_lifecycle::lifecycle_live");
     assert!(target.close().is_empty());
 }
 
@@ -302,5 +326,8 @@ pub(super) fn collect() {
     let rf = RunFile::read(Path::new(&std::env::var_os("FG_RUN_FILE").unwrap())).unwrap();
     let lease = Lease::read(Path::new(&std::env::var_os("FG_LEASE").unwrap())).unwrap();
     let cleaned = lifecycle::cleanup(&rf, &lease);
-    assert!(cleaned.result.is_ok(), "{:?}", cleaned.result);
+    if let Err(e) = cleaned.result {
+        eprintln!("{e:?}");
+        std::process::exit(1);
+    }
 }

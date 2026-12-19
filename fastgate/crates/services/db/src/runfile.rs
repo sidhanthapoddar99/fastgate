@@ -60,6 +60,10 @@ pub struct RunFile {
     /// collection after a crash gives a before-drop hook the run's own folder and settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) launch: Option<fastgate_base::env::LaunchEnv>,
+    /// A keyed hash of each value `launch` left out as a secret, by name. A collection gives the
+    /// hook its own value of each name only when the hash proves it the run's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) withheld: BTreeMap<String, String>,
     /// Where each case writes its record and its hooks' logs.
     pub cases_dir: PathBuf,
 }
@@ -240,6 +244,7 @@ impl RunFile {
             worker_scope: None,
             within: None,
             launch: None,
+            withheld: BTreeMap::new(),
             cases_dir: dir.join("identity/runs/0123456789abcdef"),
         }
     }

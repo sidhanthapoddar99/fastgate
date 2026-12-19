@@ -27,8 +27,20 @@ pub fn cleanup(rf: &RunFile, lease: &Lease) -> Cleaned {
 }
 
 pub(crate) fn cleanup_with_stop(rf: &RunFile, lease: &Lease, stop: Option<&AtomicBool>) -> Cleaned {
-    let bound = bound_for(rf, &urls(rf, lease), lease).ok();
-    clean(rf, lease, bound.as_ref(), stop)
+    let hooked = rf
+        .before_drop
+        .as_ref()
+        .filter(|hook| !lease.before_drop_done && hook.matches(lease.case.as_deref()));
+    let whole = match hooked.map(|_| crate::withheld::restored(rf, std::env::vars_os())) {
+        Some(Err(notes)) => {
+            let e = super::hook_error("before-drop", &urls(rf, lease), notes);
+            return clean_without_sql(Err(e));
+        }
+        Some(Ok(whole)) => whole,
+        None => std::borrow::Cow::Borrowed(rf),
+    };
+    let bound = bound_for(&whole, &urls(rf, lease), lease).ok();
+    clean(&whole, lease, bound.as_ref(), stop)
 }
 
 fn clean(rf: &RunFile, lease: &Lease, bound: Option<&Bound>, stop: Option<&AtomicBool>) -> Cleaned {

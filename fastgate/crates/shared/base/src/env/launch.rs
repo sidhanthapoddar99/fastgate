@@ -17,24 +17,29 @@ pub struct LaunchEnv {
 impl LaunchEnv {
     /// What a cleanup after a crash starts from, to be written down: the variables the launches
     /// inherit of `inherited`, fastgate's own now, under the run's own, and nothing of the
-    /// collector's, so a hook never acts on the collector's resources. A value that holds a secret
-    /// by the rule the logs follow, or that leads to a database, is left out: a hook that needs one
-    /// fails, and that failure is told, rather than reaching for another credential.
-    pub fn recorded(&self, inherited: impl IntoIterator<Item = (OsString, OsString)>) -> Self {
+    /// collector's, so a hook never acts on the collector's resources. A value that leads to a
+    /// database is left out, because a copy's hook never sees one. A value that holds a secret by
+    /// the rule the logs follow is left out too, and returned apart, by name: the caller keeps
+    /// only a proof of each, which a collection holds its own values against.
+    pub fn recorded(
+        &self,
+        inherited: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> (Self, BTreeMap<String, String>) {
         let mut set: BTreeMap<String, String> = self
             .inherits(inherited)
             .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
             .collect();
         set.extend(self.set.clone());
-        set.retain(|name, value| {
-            crate::secret::values(std::iter::once((name.as_str(), value.as_str()))).is_empty()
-                && !super::leads_to_database(name, value)
+        set.retain(|name, value| !super::leads_to_database(name, value));
+        let (withheld, set) = set.into_iter().partition(|(name, value)| {
+            !crate::secret::values(std::iter::once((name.as_str(), value.as_str()))).is_empty()
         });
-        Self {
+        let launch = Self {
             set,
             isolated: true,
             removed: Vec::new(),
-        }
+        };
+        (launch, withheld)
     }
 
     /// What a launch inherits of `inherited`, fastgate's own variables: nothing when isolated,
@@ -95,7 +100,17 @@ mod tests {
             ("SHADOWED", "ambient"),
         ]
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
-        let kept = env.recorded(ambient);
+        let (kept, withheld) = env.recorded(ambient);
+        let withheld: Vec<_> = withheld.into_iter().collect();
+        let token = (
+            "FIXTURE_TOKEN".to_owned(),
+            "fixture-sentinel-417".to_owned(),
+        );
+        assert_eq!(
+            withheld,
+            [token],
+            "a secret is returned apart, a connection not at all"
+        );
         assert!(kept.isolated, "a collection inherits nothing of its own");
         let kept: Vec<_> = kept.set.into_iter().collect();
         let pairs = [

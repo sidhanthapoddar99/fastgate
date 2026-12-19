@@ -20,6 +20,13 @@ pub(super) fn write_run_file(
         let timings = cases_dir.join(crate::timing::HANDOUT_DIR);
         let _ = fastgate_base::fs::atomic::create_dir(&timings)?;
     }
+    let (launch, withheld) = match within {
+        Some(within) => {
+            let (launch, values) = within.env.recorded(std::env::vars_os());
+            (Some(launch), crate::withheld::proofs(&server.dir, &values)?)
+        }
+        None => (None, Default::default()),
+    };
     let file = RunFile {
         format: FORMAT,
         run: row.run.clone(),
@@ -46,7 +53,8 @@ pub(super) fn write_run_file(
         hook_socket: worker,
         worker_scope,
         within: None,
-        launch: within.map(|within| within.env.recorded(std::env::vars_os())),
+        launch,
+        withheld,
         cases_dir,
     };
     let path = runs.join(format!("{}.json", row.run));
