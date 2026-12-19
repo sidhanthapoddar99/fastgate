@@ -157,3 +157,34 @@ fn a_shell_counter_is_not_a_computed_command() {
     assert!(!run("nested.sh").computed.is_empty());
     assert!(!run("program.sh").computed.is_empty());
 }
+
+#[test]
+fn exception_handlers_can_run_an_uncaught_message() {
+    let dir = checkout(&[
+        (
+            "ordinary.js",
+            "process.on('exit',done); throw new Error('docker info')",
+        ),
+        (
+            "handler.js",
+            "process.on('uncaughtException',e=>execSync(e.message)); throw new Error('docker info')",
+        ),
+        (
+            "monitor.js",
+            "process.once('uncaughtExceptionMonitor',e=>execSync(e.message)); throw new Error('docker info')",
+        ),
+        (
+            "name.js",
+            "const event='uncaughtException'; process.prependListener(event,e=>execSync(e.message)); throw new Error('docker info')",
+        ),
+        (
+            "capture.js",
+            "process.setUncaughtExceptionCaptureCallback(e=>execSync(e.message)); throw new Error('docker info')",
+        ),
+    ]);
+    assert!(from(dir.path(), "", &["node", "ordinary.js"]).is_ok());
+    for script in ["handler.js", "monitor.js", "name.js", "capture.js"] {
+        let why = from(dir.path(), "", &["node", script]).unwrap_err();
+        assert!(why.contains("docker"), "{script}: {why}");
+    }
+}

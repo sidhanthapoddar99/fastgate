@@ -38,6 +38,29 @@ fn may_escape(node: AstKind<'_>) -> bool {
     }
 }
 
+/// An uncaught error can still deliver its message to a process handler.
+/// A literal unrelated event does not intercept the throw.
+fn intercepts_error(call: &CallExpression<'_>) -> bool {
+    match call.callee_name() {
+        Some("setUncaughtExceptionCaptureCallback") => true,
+        Some("on" | "once" | "addListener" | "prependListener" | "prependOnceListener") => {
+            let event = call
+                .arguments
+                .first()
+                .and_then(Argument::as_expression)
+                .and_then(super::javascript::literal);
+            match event {
+                Some(name) => matches!(name, "uncaughtException" | "uncaughtExceptionMonitor"),
+                None => call
+                    .callee
+                    .as_member_expression()
+                    .is_some_and(|member| member.object().is_specific_id("process")),
+            }
+        }
+        _ => false,
+    }
+}
+
 impl Uses {
     pub(super) fn note(&mut self, node: AstKind<'_>) {
         if may_escape(node) {
@@ -46,6 +69,7 @@ impl Uses {
         match node {
             AstKind::BindingIdentifier(id) => self.indirect |= id.name == "Error",
             AstKind::IdentifierReference(id) => self.indirect |= id.name == "eval",
+            AstKind::CallExpression(call) => self.indirect |= intercepts_error(call),
             AstKind::ThrowStatement(stmt) if self.enclosing == 0 => {
                 if let Expression::NewExpression(call) = &stmt.argument
                     && call.callee.is_specific_id("Error")
