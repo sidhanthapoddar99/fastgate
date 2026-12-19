@@ -92,6 +92,9 @@ pub(super) struct Earlier {
     /// the coordinator; only consulted when `self.files` is pointer-identical to the after look and
     /// every binary and state stamp still verifies live.
     shared_stamps: Option<SharedMetadata>,
+    /// True only during warm-hit confirmation (before any commands run), where stamped workspace
+    /// metadata may be re-verified by file identity instead of re-running Cargo.
+    confirming: bool,
 }
 
 impl Earlier {
@@ -103,6 +106,7 @@ impl Earlier {
         shared: BTreeSet<Asked>,
         stamps: BTreeMap<Asked, SharedEntry>,
         shared_stamps: Option<SharedMetadata>,
+        confirming: bool,
     ) -> Option<Self> {
         let Moment::One { files, ignored } = moment else {
             return None;
@@ -122,6 +126,7 @@ impl Earlier {
             shared,
             stamps,
             shared_stamps,
+            confirming,
         })
     }
 
@@ -152,7 +157,11 @@ impl Earlier {
             return None;
         }
         if let Some(entry) = self.stamps.get(asked) {
-            let outcome = shared::verify_tool_entry(entry, query, launched)?;
+            let outcome = if self.confirming {
+                shared::verify_confirm_entry(entry, query, launched)?
+            } else {
+                shared::verify_tool_entry(entry, query, launched)?
+            };
             return Some((outcome, entry.clone()));
         }
         self.shared_stamps

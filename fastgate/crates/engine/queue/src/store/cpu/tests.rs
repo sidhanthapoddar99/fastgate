@@ -48,12 +48,24 @@ fn schedule_single(
     load1: f64,
     now_ms: u64,
 ) -> fastgate_schedule::schedule::Verdict {
+    schedule_with((6, 2), &[], true, busy, window, load1, now_ms)
+}
+
+fn schedule_with(
+    (budget_threads, reserve_threads): (u32, u32),
+    leases: &[Live],
+    waits: bool,
+    busy: f64,
+    window: Option<u64>,
+    load1: f64,
+    now_ms: u64,
+) -> fastgate_schedule::schedule::Verdict {
     use fastgate_schedule::model::{Budget, Machine, Ticket};
     use fastgate_schedule::schedule::{Waiter, plan};
 
     let budget = Budget {
-        threads: 6,
-        reserve_threads: 2,
+        threads: budget_threads,
+        reserve_threads,
         memory: 12 << 30,
         reserve_memory: 2 << 30,
         floor: 1 << 30,
@@ -68,14 +80,14 @@ fn schedule_single(
         cpu_window_ms: window,
         memory_full10: None,
     };
-    let mut ticket = Ticket::fixture("ask", 6, 1);
+    let mut ticket = Ticket::fixture("ask", budget_threads, 1);
     ticket.ask.threads_min = 1;
     let waiter = Waiter {
         ticket,
         bounds: Vec::new(),
-        waits: true,
+        waits,
     };
-    plan(&budget, &machine, &[], &[waiter], now_ms)
+    plan(&budget, &machine, leases, &[waiter], now_ms)
         .entries
         .into_iter()
         .next()
@@ -95,7 +107,7 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
         boot_id: "boot".into(),
     };
     let now = sample_at(3_601_000, 16_000, 2_980_000);
-    let (busy, window) = measure_with(&mut ring, now, &mut [], 2.3, Some(9));
+    let (busy, window) = measure_with(&mut ring, now, &mut [], 2.3, Some(9), Some((6, 2)));
     assert!(window.is_none());
     assert!((busy - 8.0).abs() < 1e-9, "{busy}");
     let verdict = schedule_single(busy, window, 2.3, 3_601_000);
@@ -112,7 +124,7 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
         boot_id: "boot".into(),
     };
     let t0 = sample_at(3_601_000, 2_960_000, 2_980_000);
-    let (busy, window) = measure_with(&mut ring, t0, &mut [], 5.5, Some(1));
+    let (busy, window) = measure_with(&mut ring, t0, &mut [], 5.5, Some(1), Some((6, 2)));
     assert!(window.is_none());
     let verdict = schedule_single(busy, window, 5.5, 3_601_000);
     assert!(
@@ -120,7 +132,7 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
         "busy-to-idle gap should give bounded initial grant: {verdict:?}"
     );
     let t1 = sample_at(3_601_500, 2_960_000, 2_980_400);
-    let (busy, window) = measure_with(&mut ring, t1, &mut [], 5.0, Some(1));
+    let (busy, window) = measure_with(&mut ring, t1, &mut [], 5.0, Some(1), Some((6, 2)));
     assert_eq!(window, Some(500));
     assert!((busy - 0.0).abs() < 1e-9, "{busy}");
     let verdict = schedule_single(busy, window, 5.0, 3_601_500);
@@ -142,6 +154,7 @@ fn empty_ring_and_warm_reclaim_schedule_from_live_signal() {
         &mut [],
         1.0,
         Some(9),
+        Some((6, 2)),
     );
     let verdict = schedule_single(busy, window, 1.0, 5_000);
     assert!(matches!(verdict, Verdict::Waits { .. }), "{verdict:?}");
@@ -153,6 +166,7 @@ fn empty_ring_and_warm_reclaim_schedule_from_live_signal() {
         &mut [],
         0.0,
         Some(1),
+        Some((6, 2)),
     );
     let verdict = schedule_single(busy, window, 0.0, 5_000);
     assert!(
@@ -167,12 +181,184 @@ fn empty_ring_and_warm_reclaim_schedule_from_live_signal() {
         &mut [],
         0.0,
         Some(1),
+        Some((6, 2)),
     );
     assert_eq!(window, Some(500));
     let verdict = schedule_single(busy, window, 0.0, 5_500);
     assert!(
         matches!(verdict, Verdict::Granted { threads: 6, .. }),
         "{verdict:?}"
+    );
+}
+
+#[test]
+fn unavailable_running_count_allows_bounded_initial_grant_and_no_wait() {
+    use fastgate_schedule::schedule::Verdict;
+
+    // Empty ring on a host with CPU counters but no live runnable count (e.g. Windows):
+    // must allow a bounded initial grant (3 of 6) and let --no-wait succeed.
+    let mut empty = Ring::default();
+    let (busy, window) = measure_with(
+        &mut empty,
+        sample_at(5_000, 0, 10_000),
+        &mut [],
+        0.0,
+        None,
+        Some((6, 2)),
+    );
+    assert!(window.is_none());
+    assert!(matches!(
+        schedule_with((6, 2), &[], true, busy, window, 0.0, 5_000),
+        Verdict::Granted { threads: 3, .. }
+    ));
+    assert!(matches!(
+        schedule_with((6, 2), &[], false, busy, window, 0.0, 5_000),
+        Verdict::Granted { threads: 3, .. }
+    ));
+
+    // Expired 1-hour ring with running=None also gives a bounded initial grant (and --no-wait).
+    let mut expired = Ring {
+        format: fastgate_schedule::model::FORMAT,
+        readings: vec![sample_at(1_000, 0, 100_000)],
+        boot_id: "boot".into(),
+    };
+    let (busy, window) = measure_with(
+        &mut expired,
+        sample_at(3_601_000, 16_000, 2_980_000),
+        &mut [],
+        0.0,
+        None,
+        Some((6, 2)),
+    );
+    assert!(window.is_none());
+    assert!(matches!(
+        schedule_with((6, 2), &[], false, busy, window, 0.0, 3_601_000),
+        Verdict::Granted { threads: 3, .. }
+    ));
+
+    // Tight 1-thread budget with zero reserve still admits a --no-wait 1-thread request.
+    let mut tight = Ring::default();
+    let (busy, window) = measure_with(
+        &mut tight,
+        sample_at(5_000, 0, 10_000),
+        &mut [],
+        0.0,
+        None,
+        Some((1, 0)),
+    );
+    assert!(matches!(
+        schedule_with((1, 0), &[], false, busy, window, 0.0, 5_000),
+        Verdict::Granted { threads: 1, .. }
+    ));
+}
+
+fn fixture_lease(run: &str, threads: u32) -> fastgate_schedule::model::Lease {
+    use fastgate_schedule::model::{Class, Lease, Ticket};
+    let mut ticket = Ticket::fixture(run, threads, 256 << 20);
+    ticket.who.class = Class::Edit;
+    Lease::fixture(ticket, threads)
+}
+
+#[test]
+fn unavailable_running_count_respects_existing_grants_and_load1() {
+    use fastgate_schedule::schedule::Verdict;
+
+    let mut held = vec![Live {
+        lease: fixture_lease("peer", 2),
+        memory_now: None,
+        cpu_threads: None,
+        remaining_threads: None,
+        age_ms: 5_000,
+        slice: None,
+    }];
+    let mut empty = Ring::default();
+    let (busy, window) = measure_with(
+        &mut empty,
+        sample_at(5_000, 0, 10_000),
+        &mut held,
+        0.0,
+        None,
+        Some((6, 2)),
+    );
+    assert!(matches!(
+        schedule_with((6, 2), &held, false, busy, window, 0.0, 5_000),
+        Verdict::Granted { threads: 1, .. }
+    ));
+
+    // High load1 still causes waiting even when running=None.
+    let mut loaded = Ring::default();
+    let (busy, window) = measure_with(
+        &mut loaded,
+        sample_at(5_000, 0, 10_000),
+        &mut [],
+        8.0,
+        None,
+        Some((6, 2)),
+    );
+    assert!(matches!(
+        schedule_with((6, 2), &[], true, busy, window, 8.0, 5_000),
+        Verdict::Waits { .. }
+    ));
+}
+
+#[test]
+fn long_window_just_inside_cutoff_respects_live_runnable_count() {
+    use fastgate_schedule::schedule::Verdict;
+
+    // 9-second window (just inside 10s KEEP_MS): idle 8s then 8-thread saturation for 1s.
+    // Raw 9s average is 8_000 / 72_000 * 8 = 0.89 threads, which the reserve would hide.
+    let mut ring = Ring {
+        format: fastgate_schedule::model::FORMAT,
+        readings: vec![sample_at(1_000, 0, 100_000)],
+        boot_id: "boot".into(),
+    };
+    let (busy, window) = measure_with(
+        &mut ring,
+        sample_at(10_000, 8_000, 172_000),
+        &mut [],
+        1.0,
+        Some(9),
+        Some((6, 2)),
+    );
+    assert_eq!(window, Some(9_000));
+    let verdict = schedule_single(busy, window, 1.0, 10_000);
+    assert!(
+        matches!(verdict, Verdict::Waits { .. }),
+        "9s window with live saturation (running=9) must wait instead of granting all 6: busy={busy}, {verdict:?}"
+    );
+
+    // Active fastgate lease of 4 threads started 500 ms ago with running=5 (no outside work)
+    // is not double-charged.
+    let mut held = vec![Live {
+        lease: fixture_lease("peer", 4),
+        memory_now: None,
+        cpu_threads: None,
+        remaining_threads: None,
+        age_ms: 500,
+        slice: None,
+    }];
+    let mut ring_lease = Ring {
+        format: fastgate_schedule::model::FORMAT,
+        readings: vec![sample_at(1_000, 0, 100_000)],
+        boot_id: "boot".into(),
+    };
+    let (busy, window) = measure_with(
+        &mut ring_lease,
+        sample_at(10_000, 4_000, 172_000),
+        &mut held,
+        0.5,
+        Some(5),
+        Some((6, 2)),
+    );
+    assert_eq!(window, Some(9_000));
+    assert!(
+        (busy - 4_000.0 / 72_000.0 * 8.0).abs() < 1e-9,
+        "live fastgate lease must not inflate host busy on a long window: {busy}"
+    );
+    let verdict = schedule_with((6, 2), &held, true, busy, window, 0.5, 10_000);
+    assert!(
+        matches!(verdict, Verdict::Granted { threads: 2.., .. }),
+        "live fastgate lease must not be double-charged on a long window: busy={busy}, {verdict:?}"
     );
 }
 
@@ -399,7 +585,9 @@ mod machine_counters {
         };
         store.write_ring(&ring, None).expect("seed");
         let started = std::time::Instant::now();
-        let (_, window) = store.sample_cpu(&admission, &mut [], 0.0).expect("sample");
+        let (_, window) = store
+            .sample_cpu(&admission, &mut [], 0.0, None)
+            .expect("sample");
         assert!(
             started.elapsed() < std::time::Duration::from_millis(100),
             "delta from stored reading must not sleep"
@@ -413,7 +601,7 @@ mod machine_counters {
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let admission = store.admission().expect("admission");
         store
-            .sample_cpu(&admission, &mut [], 0.0)
+            .sample_cpu(&admission, &mut [], 0.0, None)
             .expect("first look");
         let boot = crate::store::boot_id().expect("boot");
         let kept = parse_ring(store.read_stored().as_deref(), boot);
@@ -422,7 +610,9 @@ mod machine_counters {
         let started = std::time::Instant::now();
         let looks = 20;
         for _ in 0..looks {
-            store.sample_cpu(&admission, &mut [], 0.0).expect("look");
+            store
+                .sample_cpu(&admission, &mut [], 0.0, None)
+                .expect("look");
         }
         let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let written = u64::try_from(writes() - before).expect("small");
@@ -451,7 +641,7 @@ mod machine_counters {
         };
         let started = std::time::Instant::now();
         store
-            .sample_cpu(&admission, std::slice::from_mut(&mut live), 0.0)
+            .sample_cpu(&admission, std::slice::from_mut(&mut live), 0.0, None)
             .expect("cold admission look");
         assert!(
             started.elapsed() < max_allowed,
@@ -463,7 +653,7 @@ mod machine_counters {
         // must also take no fixed sleep.
         let started = std::time::Instant::now();
         store
-            .sample_cpu(&admission, &mut [], 0.0)
+            .sample_cpu(&admission, &mut [], 0.0, None)
             .expect("follow-up look");
         assert!(
             started.elapsed() < max_allowed,
@@ -484,7 +674,7 @@ mod machine_counters {
         );
         let started = std::time::Instant::now();
         store
-            .sample_cpu(&admission, &mut [], 0.0)
+            .sample_cpu(&admission, &mut [], 0.0, None)
             .expect("post-reclaim look");
         assert!(
             started.elapsed() < max_allowed,

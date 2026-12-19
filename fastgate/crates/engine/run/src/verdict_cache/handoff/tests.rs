@@ -525,6 +525,20 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
         "exceeding the byte cap must return None before writing"
     );
 
+    // Early termination: a small budget stops exporting before visiting all 4 targets.
+    let mut visited = 0usize;
+    let tight_budget = handoff.files_bin.len() + handoff.checkout_wide_bin.len() + 64;
+    assert!(
+        coord
+            .before_handoff_with_budget(tight_budget, |_| visited += 1)
+            .is_none(),
+        "tight budget must fail fast"
+    );
+    assert!(
+        visited < 4,
+        "budget check must stop early instead of encoding all 4 targets (visited={visited})"
+    );
+
     // Round-trip into a worker for t1 succeeds cleanly.
     let (worker_dir, opts2) = make_run("worker");
     let mut worker = Run::new(
@@ -546,6 +560,384 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
     worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
     let decided = worker.decide_all(&[("t1".to_owned(), env)]);
     assert!(decided.snapshots.contains_key("t1"));
+}
+
+#[cfg(all(test, unix))]
+mod manager_handoff {
+    use super::*;
+
+    use crate::verdict_cache::{Scope, check::Checks, decide::Decided};
+
+    #[test]
+    fn r2_warm_confirmation_reasks_version_manager_between_looks() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("repo");
+        let rbenv_root = dir.path().join(".rbenv");
+        let shims = rbenv_root.join("shims");
+        let rbenv_bin = rbenv_root.join("bin");
+        let installs = dir.path().join("installs");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&shims).unwrap();
+        fs::create_dir_all(&rbenv_bin).unwrap();
+        fs::create_dir_all(&installs).unwrap();
+        fs::write(root.join("a.txt"), "ok\n").unwrap();
+
+        let perm = fs::metadata(std::env::current_exe().unwrap())
+            .unwrap()
+            .permissions();
+        let write_exe = |path: &Path, body: &str| {
+            fs::write(path, body).unwrap();
+            fs::set_permissions(path, perm.clone()).unwrap();
+        };
+        let ruby_a = installs.join("ruby-a");
+        let ruby_b = installs.join("ruby-b");
+        write_exe(&ruby_a, "#!/bin/sh\nexit 0\n");
+        write_exe(&ruby_b, "#!/bin/sh\nexit 1\n");
+        write_exe(&shims.join("ruby"), "#!/bin/sh\nexit 0\n");
+
+        let global_file = rbenv_root.join("version");
+        fs::write(&global_file, format!("{}\n", ruby_a.display())).unwrap();
+        write_exe(
+            &rbenv_bin.join("rbenv"),
+            &format!(
+                "#!/bin/sh\nIFS= read -r line < '{}'\nprintf '%s\\n' \"$line\"\n",
+                global_file.display()
+            ),
+        );
+
+        fastgate_workspace::config::migrate::write_test_project(
+            root.join("fastgate.toml"),
+            "[boundary.b1]\npaths = ['a.txt']\n\
+         [target.t1]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['ruby']\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .env("GIT_AUTHOR_NAME", "test")
+                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                    .env("GIT_COMMITTER_NAME", "test")
+                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        let home = Home::fixture(dir.path().join("home"));
+        let loaded = load(&LoadOptions::files_only(Find::File(
+            root.join("fastgate.toml"),
+        )))
+        .unwrap();
+        let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
+        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let base_path = env.get("PATH").cloned().unwrap_or_default();
+        env.insert(
+            "PATH".into(),
+            format!("{}:{}:{base_path}", shims.display(), rbenv_bin.display()),
+        );
+        let langs = Languages::new();
+        let options = loaded.options.clone();
+        let asked = vec![("t1".to_owned(), env)];
+
+        // Run 1: store a real pass under ruby-a.
+        let d1 = Folder::claim(&dir.path().join("run1")).unwrap();
+        let opts1 = options.clone();
+        let mut run1 = Run::new(
+            Scope {
+                loaded: &loaded,
+                scoped: &NONE_EMPTY,
+                home: &home,
+                project: &project,
+                run_id: "r2-1",
+                dir: &d1,
+                languages: &langs,
+                shadow: false,
+                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
+            },
+            Box::new(move || Some(opts1.clone())),
+        )
+        .unwrap();
+        run1.checks = Checks::Drawn;
+        let _ = run1.decide_all(&asked);
+        let finished = run1.finish(&passing_report("t1"), Ok(()));
+        assert!(
+            finished.notes["t1"]
+                .why
+                .contains("a verified pass was stored"),
+            "run 1 must store a pass under ruby-a: {:?}",
+            finished.notes["t1"]
+        );
+
+        // Run 2: switch rbenv version from ruby-a to ruby-b between first look and confirmation.
+        let d2 = Folder::claim(&dir.path().join("run2")).unwrap();
+        let opts2 = options.clone();
+        let mut run2 = Run::new(
+            Scope {
+                loaded: &loaded,
+                scoped: &NONE_EMPTY,
+                home: &home,
+                project: &project,
+                run_id: "r2-2",
+                dir: &d2,
+                languages: &langs,
+                shadow: false,
+                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
+            },
+            Box::new(move || Some(opts2.clone())),
+        )
+        .unwrap();
+        run2.checks = Checks::Drawn;
+        let decided = run2.decide_all_with(&asked, || {
+            fs::write(&global_file, format!("{}\n", ruby_b.display())).unwrap();
+        });
+        assert!(
+            decided.reused.is_empty(),
+            "warm confirmation must re-ask version manager between looks and refuse reuse: {:?}",
+            decided.reused.keys().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn r1_compiled_mise_winner_switch_with_old_binary_intact_stores_no_pass_and_never_reuses() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("repo");
+        let bin = dir.path().join("bin");
+        let shims = dir.path().join("shims");
+        let installs = dir.path().join("installs");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&shims).unwrap();
+        fs::create_dir_all(&installs).unwrap();
+        fs::write(root.join("a.txt"), "ok\n").unwrap();
+
+        let perm = fs::metadata(std::env::current_exe().unwrap())
+            .unwrap()
+            .permissions();
+        let write_exe = |path: &Path, body: &str| {
+            fs::write(path, body).unwrap();
+            fs::set_permissions(path, perm.clone()).unwrap();
+        };
+        let node_a = installs.join("node-20.1.0");
+        let node_b = installs.join("node-20.2.0");
+        write_exe(&node_a, "#!/bin/sh\nexit 1\n");
+        write_exe(&node_b, "#!/bin/sh\nexit 0\n");
+
+        // Compile a real (non-script) fake `mise` binary that reads a sibling state file (`winner`)
+        // not covered by `mise.toml` stamps, modelling prefix resolution or an adjacent lockfile.
+        let winner = dir.path().join("winner");
+        let calls_log = dir.path().join("mise-calls.log");
+        fs::write(&winner, format!("{}\n", node_a.display())).unwrap();
+        let mise_src = dir.path().join("fake_mise.rs");
+        fs::write(
+        &mise_src,
+        format!(
+            "use std::io::Write;\n\
+             fn main() {{\n\
+                 let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\
+                 writeln!(f, \"call\").unwrap();\n\
+                 print!(\"{{}}\", std::fs::read_to_string({:?}).unwrap());\n\
+             }}\n",
+            calls_log, winner
+        ),
+    )
+    .unwrap();
+        let mise_bin = bin.join("mise");
+        assert!(
+            Command::new("rustc")
+                .args(["-C", "opt-level=0", "-o"])
+                .arg(&mise_bin)
+                .arg(&mise_src)
+                .status()
+                .expect("compile fake mise")
+                .success()
+        );
+        fastgate_base::fs::link::symlink(&mise_bin, &shims.join("node")).unwrap();
+
+        fastgate_workspace::config::migrate::write_test_project(
+            root.join("fastgate.toml"),
+            "[boundary.b1]\npaths = ['a.txt']\n\
+         [target.t1]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['node']\n\
+         [target.t2]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['node']\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .env("GIT_AUTHOR_NAME", "test")
+                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                    .env("GIT_COMMITTER_NAME", "test")
+                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        let home = Home::fixture(dir.path().join("home"));
+        let loaded = load(&LoadOptions::files_only(Find::File(
+            root.join("fastgate.toml"),
+        )))
+        .unwrap();
+        let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
+        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let base_path = env.get("PATH").cloned().unwrap_or_default();
+        env.insert(
+            "PATH".into(),
+            format!("{}:{}:{base_path}", shims.display(), bin.display()),
+        );
+        let langs = Languages::new();
+        let options = loaded.options.clone();
+        let asked_both = vec![
+            ("t1".to_owned(), env.clone()),
+            ("t2".to_owned(), env.clone()),
+        ];
+
+        // Phase 1: coordinator snapshots t1 & t2 under node-20.1.0 (deduplicates within phase,
+        // exports neither shared metadata nor before-handoff for manager-backed targets).
+        let d1 = Folder::claim(&dir.path().join("run1")).unwrap();
+        let opts1 = options.clone();
+        let mut run1 = Run::new(
+            Scope {
+                loaded: &loaded,
+                scoped: &NONE_EMPTY,
+                home: &home,
+                project: &project,
+                run_id: "r1-1",
+                dir: &d1,
+                languages: &langs,
+                shadow: false,
+                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
+            },
+            Box::new(move || Some(opts1.clone())),
+        )
+        .unwrap();
+        run1.checks = Checks::Drawn;
+        run1.record_shared_metadata();
+        let _ = run1.decide_all(&asked_both);
+        assert_eq!(
+            fs::read_to_string(&calls_log).unwrap().lines().count(),
+            1,
+            "two targets in the same phase must deduplicate mise which to a single probe"
+        );
+        let handoff = run1
+            .before_handoff()
+            .expect("before_handoff carries manager verification checks");
+        let handoff_bytes = handoff.to_bytes().expect("encode");
+        assert!(
+            run1.shared_metadata().is_empty(),
+            "mise which must never be exported in shared metadata"
+        );
+
+        // Imported path 1: if mise switches from A to B (keeping A intact) before the worker imports
+        // the handoff, the worker verifies mise fresh, rejects the handoff, and never accepts A.
+        fs::write(&winner, format!("{}\n", node_b.display())).unwrap();
+        let dw1 = Folder::claim(&dir.path().join("worker-switched-before")).unwrap();
+        let optsw1 = options.clone();
+        let mut worker1 = Run::new(
+            Scope {
+                loaded: &loaded,
+                scoped: &NONE_EMPTY,
+                home: &home,
+                project: &project,
+                run_id: "r1-w1",
+                dir: &dw1,
+                languages: &langs,
+                shadow: false,
+                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
+            },
+            Box::new(move || Some(optsw1.clone())),
+        )
+        .unwrap();
+        worker1.checks = Checks::Drawn;
+        worker1.with_before_handoff(BeforeHandoff::from_bytes(&handoff_bytes).expect("decode"));
+        let mut decided_w1 = Decided::default();
+        assert!(
+            !worker1.try_apply_handoff(&[("t1".to_owned(), env.clone())], &mut decided_w1),
+            "worker must reject handoff when mise switched from A to B before worker start"
+        );
+
+        // Imported path 2: when mise still returns A at worker start, worker verifies A fresh, then
+        // switches to B during the run (A still intact) -> post-run asks mise fresh and stores no pass.
+        fs::write(&winner, format!("{}\n", node_a.display())).unwrap();
+        let dw2 = Folder::claim(&dir.path().join("worker-switched-during")).unwrap();
+        let optsw2 = options.clone();
+        let mut worker2 = Run::new(
+            Scope {
+                loaded: &loaded,
+                scoped: &NONE_EMPTY,
+                home: &home,
+                project: &project,
+                run_id: "r1-w2",
+                dir: &dw2,
+                languages: &langs,
+                shadow: false,
+                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
+            },
+            Box::new(move || Some(optsw2.clone())),
+        )
+        .unwrap();
+        worker2.checks = Checks::Drawn;
+        worker2.with_before_handoff(BeforeHandoff::from_bytes(&handoff_bytes).expect("decode"));
+        let _ = worker2.decide_all(&[("t1".to_owned(), env.clone())]);
+        fs::write(&winner, format!("{}\n", node_b.display())).unwrap();
+        let finished_w2 = worker2.finish(&passing_report("t1"), Ok(()));
+        assert!(
+            !finished_w2.notes["t1"]
+                .why
+                .contains("a verified pass was stored"),
+            "imported worker must re-ask mise post-run and store no pass when winner changed to B: {:?}",
+            finished_w2.notes["t1"]
+        );
+
+        // Local path: switch mise's winner from A to B while keeping A installed and unchanged,
+        // then finish run1 with a passing report -> post-run asks mise fresh and stores no pass.
+        let finished = run1.finish(&passing_report("t1"), Ok(()));
+        assert!(
+            !finished.notes["t1"]
+                .why
+                .contains("a verified pass was stored"),
+            "switching mise's winner mid-run with A intact must store no pass: {:?}",
+            finished.notes["t1"]
+        );
+
+        // Switch back to node-20.1.0: no stored pass may be reused.
+        fs::write(&winner, format!("{}\n", node_a.display())).unwrap();
+        let d2 = Folder::claim(&dir.path().join("run2")).unwrap();
+        let opts2 = options.clone();
+        let mut run2 = Run::new(
+            Scope {
+                loaded: &loaded,
+                scoped: &NONE_EMPTY,
+                home: &home,
+                project: &project,
+                run_id: "r1-2",
+                dir: &d2,
+                languages: &langs,
+                shadow: false,
+                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
+            },
+            Box::new(move || Some(opts2.clone())),
+        )
+        .unwrap();
+        run2.checks = Checks::Drawn;
+        let decided = run2.decide_all(&[("t1".to_owned(), env)]);
+        assert!(
+            decided.reused.is_empty(),
+            "returning to A after a B pass must never reuse: {:?}",
+            decided.reused.keys().collect::<Vec<_>>()
+        );
+    }
 }
 
 static NONE_EMPTY: BTreeMap<String, TargetConfig> = BTreeMap::new();

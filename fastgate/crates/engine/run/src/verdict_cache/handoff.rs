@@ -10,7 +10,9 @@
 use super::decide::{Decided, Looked};
 use super::key::{Built, action, effective_environment, settings};
 use super::snapshot::{Snapshot, until};
+use super::tools::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
 use super::{CheckoutIdentity, Pending, Run, around, boundary};
+use fastgate_base::bounded_io::{BoundedWriter, ByteCounter};
 use fastgate_base::fs::file::FileId;
 use fastgate_cache::{
     declared::RunInputsHandoff,
@@ -53,6 +55,8 @@ struct TargetBundle {
     common_git_dir: PathBuf,
     checkout_id: CheckoutIdentityDto,
     exclude: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    manager_checks: Vec<ManagerCheck>,
     entries: Vec<TargetHandoff>,
 }
 
@@ -128,7 +132,8 @@ impl BeforeHandoff {
         self.to_bytes_bounded(Self::MAX_BYTES)
     }
 
-    /// Like [`Self::to_bytes`] with an explicit byte cap enforced before building the final buffer.
+    /// Like [`Self::to_bytes`] with an explicit byte cap enforced incrementally while serializing
+    /// so oversized bundles fail fast without allocating the full JSON buffer.
     pub fn to_bytes_bounded(&self, max_bytes: usize) -> Option<Vec<u8>> {
         let prefix_len = WIRE_MAGIC
             .len()
@@ -138,19 +143,18 @@ impl BeforeHandoff {
         if prefix_len > max_bytes {
             return None;
         }
-        let json = serde_json::to_vec(&self.bundle).ok()?;
-        let total = prefix_len.checked_add(json.len())?;
-        if total > max_bytes {
-            return None;
-        }
-        let mut out = Vec::with_capacity(total);
-        out.extend_from_slice(WIRE_MAGIC);
-        out.extend_from_slice(&(self.files_bin.len() as u64).to_le_bytes());
-        out.extend_from_slice(&self.files_bin);
-        out.extend_from_slice(&(self.checkout_wide_bin.len() as u64).to_le_bytes());
-        out.extend_from_slice(&self.checkout_wide_bin);
-        out.extend_from_slice(&json);
-        Some(out)
+        let mut writer = BoundedWriter::new(max_bytes, prefix_len);
+        writer.buf.extend_from_slice(WIRE_MAGIC);
+        writer
+            .buf
+            .extend_from_slice(&(self.files_bin.len() as u64).to_le_bytes());
+        writer.buf.extend_from_slice(&self.files_bin);
+        writer
+            .buf
+            .extend_from_slice(&(self.checkout_wide_bin.len() as u64).to_le_bytes());
+        writer.buf.extend_from_slice(&self.checkout_wide_bin);
+        serde_json::to_writer(&mut writer, &self.bundle).ok()?;
+        Some(writer.buf)
     }
 
     /// Decodes a bundle previously encoded by [`Self::to_bytes`].
@@ -181,8 +185,23 @@ impl Run<'_> {
     }
 
     /// Exports the coordinator's shared checkout look and pending (missed or sampled) targets'
-    /// `before` snapshots for wave-0 workers. Returns `None` if nothing can be handed off safely.
+    /// `before` snapshots for wave-0 workers. Returns `None` if nothing can be handed off safely
+    /// or the bundle would exceed [`BeforeHandoff::MAX_BYTES`].
     pub fn before_handoff(&self) -> Option<BeforeHandoff> {
+        self.before_handoff_bounded(BeforeHandoff::MAX_BYTES)
+    }
+
+    /// Like [`Self::before_handoff`] with an explicit byte budget enforced incrementally while
+    /// exporting targets, stopping as soon as the budget is exhausted.
+    pub fn before_handoff_bounded(&self, max_bytes: usize) -> Option<BeforeHandoff> {
+        self.before_handoff_with_budget(max_bytes, |_| {})
+    }
+
+    fn before_handoff_with_budget(
+        &self,
+        max_bytes: usize,
+        mut visited: impl FnMut(&str),
+    ) -> Option<BeforeHandoff> {
         if self.audit
             || self.shadow.is_some()
             || !self.checked.is_empty()
@@ -192,8 +211,14 @@ impl Run<'_> {
             return None;
         }
         let base_files = self.files.as_ref()?;
+        let files_bin = base_files.export_handoff();
+        let mut budget = max_bytes.checked_sub(WIRE_MAGIC.len().checked_add(16)?)?;
+        budget = budget.checked_sub(files_bin.len())?;
+
+        let mut checkout_wide_bin: Option<Vec<u8>> = None;
         let mut entries = Vec::with_capacity(self.pending.len());
         for (target, pending) in &self.pending {
+            visited(target);
             if !Arc::ptr_eq(&pending.before.files, base_files) {
                 continue;
             }
@@ -211,7 +236,12 @@ impl Run<'_> {
             let Some(inputs) = pending.before.inputs().to_handoff(base_files, target) else {
                 continue;
             };
-            entries.push(TargetHandoff {
+            if inputs.uses_checkout_wide() && checkout_wide_bin.is_none() {
+                let wide = base_files.export_widened("")?;
+                budget = budget.checked_sub(wide.len())?;
+                checkout_wide_bin = Some(wide);
+            }
+            let entry = TargetHandoff {
                 target: target.clone(),
                 key_digest,
                 warning: pending.before.warning.clone(),
@@ -228,25 +258,30 @@ impl Run<'_> {
                 looked: pending.looked,
                 sampled: pending.sampled.clone(),
                 note: note.clone(),
-            });
+            };
+            let mut counter = ByteCounter::new(budget);
+            serde_json::to_writer(&mut counter, &entry).ok()?;
+            budget = budget.checked_sub(counter.written)?;
+            entries.push(entry);
         }
         if entries.is_empty() {
             return None;
         }
-        let checkout_wide_bin = if entries.iter().any(|e| e.inputs.uses_checkout_wide()) {
-            base_files.export_widened("")?
-        } else {
-            Vec::new()
-        };
+        let manager_checks = self.answers.export_manager_checks();
+        if !manager_checks.is_empty() {
+            let mut counter = ByteCounter::new(budget);
+            serde_json::to_writer(&mut counter, &manager_checks).ok()?;
+        }
         Some(BeforeHandoff {
-            files_bin: base_files.export_handoff(),
-            checkout_wide_bin,
+            files_bin,
+            checkout_wide_bin: checkout_wide_bin.unwrap_or_default(),
             bundle: TargetBundle {
                 root: self.loaded.root.clone(),
                 prefix: self.place.repo.prefix.clone(),
                 common_git_dir: self.common_git_dir.clone(),
                 checkout_id: self.checkout_id.into(),
                 exclude: self.place.exclude.clone(),
+                manager_checks,
                 entries,
             },
         })
@@ -276,6 +311,9 @@ impl Run<'_> {
         let Some(matched) = self.match_handoff_entries(asked, &handoff.bundle.entries) else {
             return false;
         };
+        if !self.verify_manager_checks(&matched, &handoff.bundle.manager_checks) {
+            return false;
+        }
         let Some(base_files) =
             Files::import_handoff(&handoff.files_bin, &self.place, &self.loaded.project)
         else {
@@ -320,6 +358,37 @@ impl Run<'_> {
             && bundle.common_git_dir == self.common_git_dir
             && bundle.checkout_id == CheckoutIdentityDto::from(self.checkout_id)
             && bundle.exclude == self.place.exclude
+    }
+
+    /// Re-runs every recorded version-manager `which` probe fresh for the matched targets and
+    /// rejects the handoff unless every manager still selects the coordinator's exact answer.
+    fn verify_manager_checks(
+        &self,
+        matched: &[MatchedHandoff<'_>],
+        checks: &[ManagerCheck],
+    ) -> bool {
+        if checks.is_empty() {
+            return true;
+        }
+        let keys = self.answers.keys();
+        for (_, effective, launched, _) in matched {
+            let env_dig = env_digest(keys, effective);
+            for check in checks.iter().filter(|c| c.env_digest == env_dig) {
+                let query = check.query();
+                if !is_manager_which(&query)
+                    || fastgate_base::path::resolve_guarded(Path::new(&query.program)).is_none()
+                {
+                    return false;
+                }
+                let current = self.answers.ask(&query, effective, launched);
+                if manager_answer_digest(keys, &current).as_deref()
+                    != Some(check.answer_digest.as_str())
+                {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     fn match_handoff_entries<'h>(

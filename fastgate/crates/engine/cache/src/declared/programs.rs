@@ -128,11 +128,11 @@ fn locate(
     mut seen: impl FnMut(&Path),
 ) -> Result<Option<PathBuf>, Unkeyable> {
     for path in candidates(cwd, search, name) {
-        if forbidden(&path) {
+        let Some(resolved) = fastgate_base::path::resolve_guarded(&path) else {
             continue;
-        }
+        };
         seen(&path);
-        if !is_executable(&path) {
+        if !is_executable(&resolved) {
             continue;
         }
         match managers::classify(&path, (cwd, search), which)? {
@@ -171,4 +171,40 @@ fn default_search() -> OsString {
 #[cfg(windows)]
 fn default_search() -> OsString {
     std::env::var_os("PATH").unwrap_or_default()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locate_skips_benign_path_entry_linked_into_forbidden_dir_before_seeing_or_stating_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join(".env");
+        let benign_link = dir.path().join("bin-link");
+        let real_bin = dir.path().join("real-bin");
+        std::fs::create_dir_all(&secret).unwrap();
+        std::fs::create_dir_all(&real_bin).unwrap();
+        let perm = std::fs::metadata(std::env::current_exe().unwrap())
+            .unwrap()
+            .permissions();
+        std::fs::write(secret.join("mytool"), "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(secret.join("mytool"), perm.clone()).unwrap();
+        std::fs::write(real_bin.join("mytool"), "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(real_bin.join("mytool"), perm).unwrap();
+        fastgate_base::fs::link::symlink(&secret, &benign_link).unwrap();
+
+        let search = OsString::from(format!("{}:{}", benign_link.display(), real_bin.display()));
+        let mut observed = Vec::new();
+        let found = locate(dir.path(), &search, "mytool", None, |p| {
+            observed.push(p.to_path_buf());
+        })
+        .unwrap();
+        assert_eq!(found, Some(real_bin.join("mytool")));
+        assert_eq!(
+            observed,
+            vec![real_bin.join("mytool")],
+            "benign symlink pointing into a forbidden dir must be rejected before seen/is_executable"
+        );
+    }
 }

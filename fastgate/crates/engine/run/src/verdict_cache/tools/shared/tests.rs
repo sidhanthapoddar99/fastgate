@@ -175,7 +175,7 @@ fn pre_post_probe_state_mismatch_refuses_stamp() {
 }
 
 #[test]
-fn manager_which_probe_shares_answer_and_idle_and_invalidates_on_change() {
+fn manager_which_probes_are_never_shared_or_handed_off() {
     let dir = tempfile::tempdir().unwrap();
     let keys = test_keys(&dir.path().join("home"));
     let bin = dir.path().join("bin");
@@ -183,60 +183,32 @@ fn manager_which_probe_shares_answer_and_idle_and_invalidates_on_change() {
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(target.parent().unwrap()).unwrap();
     let mise = bin.join("mise");
+    let rustup = bin.join("rustup");
     make_compiled_executable(&mise);
+    make_compiled_executable(&rustup);
     make_executable(&target, "#!/bin/sh\necho cargo\n");
 
     let mut env = BTreeMap::new();
     env.insert("PATH".into(), bin.to_string_lossy().into_owned());
-    let query = ToolQuery::new(mise.to_string_lossy(), ["which", "cargo"], dir.path());
-    let idle_query = ToolQuery::new(mise.to_string_lossy(), ["which", "cmake"], dir.path());
     let answer = format!("{}\n", target.display());
-    let idle_err = Err(format!("`{} which cmake` {NO_ANSWER}", mise.display()));
 
     let mut shared = SharedMetadata::default();
-    shared.record(&keys, &query, &effective(&env), &env, &ok(&answer));
-    shared.record(&keys, &idle_query, &effective(&env), &env, &idle_err);
-    assert_eq!(
-        shared.lookup(&keys, &query, &effective(&env), &env),
-        Some(ok(&answer))
-    );
-    assert_eq!(
-        shared.lookup(&keys, &idle_query, &effective(&env), &env),
-        None,
-        "negative manager answers must never be shared"
-    );
+    for manager in [&mise, &rustup] {
+        let query = ToolQuery::new(manager.to_string_lossy(), ["which", "cargo"], dir.path());
+        shared.record(&keys, &query, &effective(&env), &env, &ok(&answer));
+        assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
+        assert!(blocks_before_handoff(&query));
 
-    // Changing the resolved target binary invalidates the shared `which` answer.
-    make_executable(&target, "#!/bin/sh\necho cargo-v2\n");
-    assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
-
-    // Symlinked targets (such as `~/.cargo/bin/cargo -> rustup`) also share and invalidate on
-    // retargeting.
-    let link_target_a = dir.path().join("installs").join("rustup-a");
-    let link_target_b = dir.path().join("installs").join("rustup-b");
-    make_executable(&link_target_a, "#!/bin/sh\necho a\n");
-    make_executable(&link_target_b, "#!/bin/sh\necho b-longer\n");
-    let link = dir.path().join("installs").join("cargo-link");
-    fastgate_base::fs::link::symlink(&link_target_a, &link).unwrap();
-    let link_q = ToolQuery::new(mise.to_string_lossy(), ["which", "cargo-link"], dir.path());
-    let link_ans = format!("{}\n", link.display());
-    shared.record(&keys, &link_q, &effective(&env), &env, &ok(&link_ans));
-    assert_eq!(
-        shared.lookup(&keys, &link_q, &effective(&env), &env),
-        Some(ok(&link_ans))
-    );
-    fs::remove_file(&link).unwrap();
-    fastgate_base::fs::link::symlink(&link_target_b, &link).unwrap();
-    assert_eq!(shared.lookup(&keys, &link_q, &effective(&env), &env), None);
-
-    // Non-NO_ANSWER errors (e.g. timeouts) are never recorded.
-    let timeout_query = ToolQuery::new(mise.to_string_lossy(), ["which", "go"], dir.path());
-    let timeout_err = Err("`mise which go` did not finish in time".to_owned());
-    shared.record(&keys, &timeout_query, &effective(&env), &env, &timeout_err);
-    assert_eq!(
-        shared.lookup(&keys, &timeout_query, &effective(&env), &env),
-        None
-    );
+        let idle_query = ToolQuery::new(manager.to_string_lossy(), ["which", "cmake"], dir.path());
+        let idle_err = Err(format!("`{} which cmake` {NO_ANSWER}", manager.display()));
+        shared.record(&keys, &idle_query, &effective(&env), &env, &idle_err);
+        assert_eq!(
+            shared.lookup(&keys, &idle_query, &effective(&env), &env),
+            None
+        );
+        assert!(blocks_before_handoff(&idle_query));
+    }
+    assert!(shared.is_empty());
 }
 
 #[test]
@@ -765,8 +737,8 @@ mod recording {
         let first = local.ask(&script_q, &eff, &env).unwrap();
         assert_eq!(first.trim(), ruby_a.to_string_lossy());
         assert!(
-            local.has_unshareable_probe(),
-            "unstamped manager probe must block before_handoff"
+            !local.export_manager_checks().is_empty(),
+            "manager probe must record a live verification check for any worker handoff"
         );
 
         fs::write(&version_file, format!("{}\n", ruby_b.display())).unwrap();
@@ -984,5 +956,44 @@ mod recording {
             state::stamp_optional(&link_parent.join("settings.toml")).is_none(),
             "symlinked parent pointing into a forbidden path must be rejected"
         );
+    }
+
+    #[test]
+    fn r1_compiled_mise_which_and_mise_delegated_rustc_are_never_shared_across_phases() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = test_keys(&dir.path().join("home"));
+        let bin = dir.path().join("bin");
+        let installs = dir.path().join("installs");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&installs).unwrap();
+        let mise = bin.join("mise");
+        make_compiled_executable(&mise);
+        let rustc_shim = bin.join("rustc");
+        fastgate_base::fs::link::symlink(&mise, &rustc_shim).unwrap();
+        let node_a = installs.join("node-20.1.0");
+        make_executable(&node_a, "#!/bin/sh\nexit 1\n");
+
+        let mut env = BTreeMap::new();
+        env.insert("PATH".into(), bin.to_string_lossy().into_owned());
+        env.insert("HOME".into(), dir.path().to_string_lossy().into_owned());
+        let eff = effective(&env);
+
+        let mise_q = ToolQuery::new(mise.to_string_lossy(), ["which", "node"], dir.path());
+        let rustc_q = ToolQuery::new("rustc", ["-vV"], dir.path());
+        let mut shared = SharedMetadata::default();
+        shared.record(
+            &keys,
+            &mise_q,
+            &eff,
+            &env,
+            &ok(&format!("{}\n", node_a.display())),
+        );
+        shared.record(&keys, &rustc_q, &eff, &env, &ok("rustc 1.88.0\n"));
+        assert!(
+            shared.is_empty(),
+            "compiled mise which and mise-delegated rustc must never be shared or stamped across phases"
+        );
+        assert!(blocks_before_handoff(&mise_q));
+        assert!(blocks_before_handoff(&rustc_q));
     }
 }

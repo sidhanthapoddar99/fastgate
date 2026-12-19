@@ -3,33 +3,34 @@
 //! Each entry is keyed by an HMAC-SHA256 digest (using the store's private `case-key`) over the
 //! query and effective environment, the executable path found on `PATH` and its canonical target
 //! with their file identities, and every selector/state file the answer depends on (or its
-//! absence). Only managers whose selector files are completely covered (`mise`, `rustup`) and
-//! non-script binaries are shared or stamp-verified across phases, positive answers only, with
-//! matching state captured on both sides of the probe.
+//! absence). Version managers (`<manager> which`, and tools delegated through managers such as
+//! `mise`), Go probes, scripts, and negative answers are never shared or stamp-verified across
+//! phases; they are deduplicated only within a single phase and asked fresh in every new phase.
 
 mod state;
 
 use crate::language::ToolQuery;
 use fastgate_base::fs::inspect::Identity;
+use fastgate_base::path::resolve_guarded;
 use fastgate_store::CaseKeys;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use state::{
-    append_manager_state, metadata_manifests, mise_state_files, resolve_guarded, rust_state_files,
-    stamp_optional,
-};
+use state::{metadata_manifests, rust_state_files, stamp_optional};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Version managers whose selector state is completely covered and may be shared pre-run.
-const SUPPORTED_MANAGERS: [&str; 2] = ["mise", "rustup"];
-
-/// All known version managers; any `<manager> which` probe that cannot be stamped prevents
-/// before-snapshot handoff so workers re-check manager selection fresh.
+/// Known version managers; any `<manager> which` probe is deduplicated only within a phase and
+/// blocks before-snapshot handoff so workers always verify manager selection fresh.
 const ALL_MANAGERS: [&str; 9] = [
     "asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv", "rustup", "volta",
+];
+
+/// Version managers whose delegation cannot be stamped for `rustc`/`cargo -vV` (prefix resolution,
+/// lockfiles, or external tool state outside rustup's override files).
+const UNSTAMPABLE_DELEGATORS: [&str; 8] = [
+    "asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv", "volta",
 ];
 
 /// Serializable set of pre-run tool probe answers captured by one coordinator.
@@ -39,13 +40,34 @@ pub struct SharedMetadata {
     entries: Vec<SharedEntry>,
 }
 
+/// Keyed verification record for a version-manager `which` probe captured by a coordinator.
+/// Workers importing a before-snapshot re-run each matching query fresh and reject the handoff
+/// unless the manager still selects the same answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::verdict_cache) struct ManagerCheck {
+    pub(in crate::verdict_cache) program: String,
+    pub(in crate::verdict_cache) args: Vec<String>,
+    pub(in crate::verdict_cache) cwd: PathBuf,
+    pub(in crate::verdict_cache) env_digest: String,
+    pub(in crate::verdict_cache) answer_digest: String,
+}
+
+impl ManagerCheck {
+    pub(in crate::verdict_cache) fn query(&self) -> ToolQuery {
+        ToolQuery {
+            program: self.program.clone(),
+            args: self.args.clone(),
+            cwd: self.cwd.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SharedEntry {
     key_digest: String,
     tool: ToolIdentity,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    target_tool: Option<ToolIdentity>,
     files: Vec<(PathBuf, Option<Identity>)>,
     answer: String,
 }
@@ -70,7 +92,6 @@ pub(super) struct PreProbeState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProbeKind {
     CargoMetadata,
-    ManagerWhich,
     RustVersion,
 }
 
@@ -156,14 +177,61 @@ impl SharedMetadata {
     }
 }
 
+/// Whether `query` is a `<manager> which <tool>` probe for a known version manager.
+pub(in crate::verdict_cache) fn is_manager_which(query: &ToolQuery) -> bool {
+    let Some(stem) = Path::new(&query.program)
+        .file_stem()
+        .and_then(OsStr::to_str)
+    else {
+        return false;
+    };
+    Path::new(&query.program).is_absolute()
+        && query.args.len() == 2
+        && query.args[0] == "which"
+        && ALL_MANAGERS.iter().any(|m| stem.eq_ignore_ascii_case(m))
+}
+
+/// Keyed HMAC-SHA256 digest of an effective environment for matching [`ManagerCheck`] records.
+pub(in crate::verdict_cache) fn env_digest(
+    keys: &CaseKeys,
+    effective: &[(OsString, OsString)],
+) -> String {
+    let mut hasher = Sha256::new();
+    hash_len(&mut hasher, effective.len());
+    for (name, value) in effective {
+        hash_bytes(&mut hasher, name.as_encoded_bytes());
+        hash_bytes(&mut hasher, value.as_encoded_bytes());
+    }
+    let raw: [u8; 32] = hasher.finalize().into();
+    fastgate_base::hex::encode(keys.for_result(&raw))
+}
+
+/// Keyed HMAC-SHA256 digest of a manager `which` probe's outcome (`Ok(path)` or `NO_ANSWER`),
+/// returning `None` for unexpected errors such as timeouts.
+pub(in crate::verdict_cache) fn manager_answer_digest(
+    keys: &CaseKeys,
+    result: &Result<String, String>,
+) -> Option<String> {
+    let mut hasher = Sha256::new();
+    match result {
+        Ok(answer) => {
+            hasher.update([1u8]);
+            hash_bytes(&mut hasher, answer.as_bytes());
+        }
+        Err(why) if why.ends_with(super::NO_ANSWER) => {
+            hasher.update([0u8]);
+        }
+        Err(_) => return None,
+    }
+    let raw: [u8; 32] = hasher.finalize().into();
+    Some(fastgate_base::hex::encode(keys.for_result(&raw)))
+}
+
 /// Whether failing to stamp `query` means a coordinator's before-snapshot cannot safely be handed
-/// to workers (for example, a script wrapper around `rustc`/a manager, an unsupported manager such
-/// as `rbenv`, Go version/env probes that depend on parent `go.work`, or a container daemon).
+/// to workers (for example, a script or mise-delegated `rustc`, Go version/env probes that depend
+/// on parent `go.work`, or a container daemon).
 pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
-    if matches!(
-        classify_probe(query),
-        Some(ProbeKind::RustVersion | ProbeKind::ManagerWhich)
-    ) {
+    if matches!(classify_probe(query), Some(ProbeKind::RustVersion)) {
         return true;
     }
     let Some(stem) = Path::new(&query.program)
@@ -172,11 +240,7 @@ pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
     else {
         return false;
     };
-    if Path::new(&query.program).is_absolute()
-        && query.args.len() == 2
-        && query.args[0] == "which"
-        && ALL_MANAGERS.iter().any(|m| stem.eq_ignore_ascii_case(m))
-    {
+    if is_manager_which(query) {
         return true;
     }
     if stem.eq_ignore_ascii_case("go")
@@ -200,16 +264,19 @@ pub(super) fn capture_pre_state(
         return None;
     }
     let tool = resolve_tool(query, launched)?;
-    if is_script(&tool.resolved_path) != Some(false) {
+    if is_script(&tool.resolved_path) != Some(false)
+        || is_unstampable_delegator(&tool.resolved_path)
+    {
         return None;
     }
-    let files = selector_state(kind, query, &tool, launched)?;
+    let files = rust_state_files(&query.cwd, launched)?;
     Some(PreProbeState { tool, files })
 }
 
 /// Captures a stampable tool probe outcome (for coordinator sharing or post-run stamp
-/// verification). Returns `None` for unsupported queries, script wrappers, negative answers,
-/// mid-probe selector changes, or any path that is forbidden or cannot be cleanly identified.
+/// verification). Returns `None` for unsupported queries, script wrappers, manager shims, negative
+/// answers, mid-probe selector changes, or any path that is forbidden or cannot be cleanly
+/// identified.
 pub(super) fn capture_entry(
     keys: &CaseKeys,
     query: &ToolQuery,
@@ -223,18 +290,18 @@ pub(super) fn capture_entry(
         return None;
     };
     let tool = resolve_tool(query, launched)?;
-    if matches!(kind, ProbeKind::RustVersion | ProbeKind::ManagerWhich)
-        && is_script(&tool.resolved_path) != Some(false)
+    if kind == ProbeKind::RustVersion
+        && (is_script(&tool.resolved_path) != Some(false)
+            || is_unstampable_delegator(&tool.resolved_path))
     {
         return None;
     }
-    let captured = capture_state(kind, query, &tool, launched, answer, pre)?;
+    let files = capture_state(kind, query, &tool, launched, answer, pre)?;
     let key_digest = key_digest(keys, query, effective);
     Some(SharedEntry {
         key_digest,
         tool,
-        target_tool: captured.target_tool,
-        files: captured.files,
+        files,
         answer: answer.clone(),
     })
 }
@@ -253,36 +320,27 @@ pub(super) fn verify_tool_entry(
     verify_entry(entry, query, launched).then(|| Ok(entry.answer.clone()))
 }
 
-struct CapturedState {
-    target_tool: Option<ToolIdentity>,
-    files: Vec<(PathBuf, Option<Identity>)>,
+/// Re-verifies a sound local stamp during warm-hit confirmation (before any commands run), when
+/// the checkout look is unchanged. Managers, Go probes, scripts, and mise-delegated compilers
+/// never produce stamps, so they are always asked fresh on confirmation.
+pub(super) fn verify_confirm_entry(
+    entry: &SharedEntry,
+    query: &ToolQuery,
+    launched: &BTreeMap<String, String>,
+) -> Option<Result<String, String>> {
+    classify_probe(query)?;
+    verify_entry(entry, query, launched).then(|| Ok(entry.answer.clone()))
 }
 
-fn selector_state(
-    kind: ProbeKind,
-    query: &ToolQuery,
-    tool: &ToolIdentity,
-    launched: &BTreeMap<String, String>,
-) -> Option<Vec<(PathBuf, Option<Identity>)>> {
-    let is_mise = Path::new(&tool.resolved_path)
+fn is_unstampable_delegator(resolved: &Path) -> bool {
+    resolved
         .file_stem()
         .and_then(OsStr::to_str)
-        .is_some_and(|s| s.eq_ignore_ascii_case("mise"));
-    match kind {
-        ProbeKind::ManagerWhich => {
-            let mut files = Vec::new();
-            append_manager_state(&query.program, &query.cwd, launched, &mut files)?;
-            Some(files)
-        }
-        ProbeKind::RustVersion => {
-            let mut files = rust_state_files(&query.cwd, launched)?;
-            if is_mise {
-                files.extend(mise_state_files(&query.cwd, launched)?);
-            }
-            Some(files)
-        }
-        ProbeKind::CargoMetadata => Some(Vec::new()),
-    }
+        .is_some_and(|stem| {
+            UNSTAMPABLE_DELEGATORS
+                .iter()
+                .any(|m| stem.eq_ignore_ascii_case(m))
+        })
 }
 
 fn capture_state(
@@ -292,44 +350,22 @@ fn capture_state(
     launched: &BTreeMap<String, String>,
     answer: &str,
     pre: Option<&PreProbeState>,
-) -> Option<CapturedState> {
+) -> Option<Vec<(PathBuf, Option<Identity>)>> {
     match kind {
         ProbeKind::CargoMetadata => {
             let manifests = metadata_manifests(query, answer)?;
             if manifests.is_empty() {
                 return None;
             }
-            Some(CapturedState {
-                target_tool: None,
-                files: manifests,
-            })
-        }
-        ProbeKind::ManagerWhich => {
-            let pre = pre?;
-            let chosen = PathBuf::from(answer.trim());
-            if !chosen.is_absolute() {
-                return None;
-            }
-            let target = resolve_path(chosen)?;
-            let files = selector_state(kind, query, tool, launched)?;
-            if pre.tool != *tool || pre.files != files {
-                return None;
-            }
-            Some(CapturedState {
-                target_tool: Some(target),
-                files,
-            })
+            Some(manifests)
         }
         ProbeKind::RustVersion => {
             let pre = pre?;
-            let files = selector_state(kind, query, tool, launched)?;
+            let files = rust_state_files(&query.cwd, launched)?;
             if pre.tool != *tool || pre.files != files {
                 return None;
             }
-            Some(CapturedState {
-                target_tool: None,
-                files,
-            })
+            Some(files)
         }
     }
 }
@@ -345,11 +381,6 @@ fn verify_entry(
     if tool != entry.tool {
         return false;
     }
-    if let Some(expected) = &entry.target_tool
-        && resolve_path(expected.found_path.clone()).as_ref() != Some(expected)
-    {
-        return false;
-    }
     entry.files.iter().all(|(path, expected)| {
         stamp_optional(path).is_some_and(|(_, current)| current == *expected)
     })
@@ -363,15 +394,6 @@ fn classify_probe(query: &ToolQuery) -> Option<ProbeKind> {
         && query.args.first().map(String::as_str) == Some("metadata")
     {
         return Some(ProbeKind::CargoMetadata);
-    }
-    if Path::new(&query.program).is_absolute()
-        && query.args.len() == 2
-        && query.args[0] == "which"
-        && SUPPORTED_MANAGERS
-            .iter()
-            .any(|m| stem.eq_ignore_ascii_case(m))
-    {
-        return Some(ProbeKind::ManagerWhich);
     }
     if (stem.eq_ignore_ascii_case("cargo") || stem.eq_ignore_ascii_case("rustc"))
         && query.args == ["-vV"]
@@ -418,11 +440,6 @@ fn resolve_tool(query: &ToolQuery, launched: &BTreeMap<String, String>) -> Optio
         }
     }
     None
-}
-
-fn resolve_path(found_path: PathBuf) -> Option<ToolIdentity> {
-    let resolved_path = resolve_guarded(&found_path)?;
-    resolve_path_with(found_path, resolved_path)
 }
 
 fn resolve_path_with(found_path: PathBuf, resolved_path: PathBuf) -> Option<ToolIdentity> {

@@ -101,9 +101,12 @@ pub fn cpu_ticks() -> fastgate_diag::Result<CpuTicks> {
         .ok_or_else(|| unreadable(Path::new(STAT), "no `cpu` line with 8 fields"))
 }
 
-/// The threads that run or wait for a CPU at this moment, this one included.
-pub fn running_threads() -> Option<u32> {
-    kernel_files::running_threads(&read(Path::new(STAT)).ok()?)
+/// The machine's CPU time so far and currently runnable thread count, from one `/proc/stat` read.
+pub fn cpu_ticks_and_running() -> fastgate_diag::Result<(CpuTicks, Option<u32>)> {
+    let text = read(Path::new(STAT))?;
+    let ticks = kernel_files::cpu_stat(&text)
+        .ok_or_else(|| unreadable(Path::new(STAT), "no `cpu` line with 8 fields"))?;
+    Ok((ticks, kernel_files::running_threads(&text)))
 }
 
 pub(crate) fn memory_pressure() -> fastgate_diag::Result<Option<f64>> {
