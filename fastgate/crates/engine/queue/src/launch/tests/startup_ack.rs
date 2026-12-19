@@ -273,9 +273,46 @@ fn verify_retained_charge(
     assert!(store.scan().unwrap().registered(&registration).is_some());
     let (owner, handles) = store.abandoned_services().unwrap().pop().unwrap();
     assert_eq!(owner, registration);
+    // Even after systemd has released the slice the service still needs its grant.
+    assert!(store.scan().unwrap().registered(&registration).is_some());
     let mut other = owner.clone();
     other.seq += 1;
     assert!(store.services_retired(&other, &handles).is_err());
     store.services_retired(&owner, &handles).unwrap();
     assert!(store.scan().unwrap().registered(&registration).is_none());
+}
+
+#[test]
+fn external_service_gc_retires_a_dead_starters_empty_slice_in_one_call() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, lease, slice) = planned(root.path());
+    let registration = lease.registration();
+    let monitor = super::Monitor::accepted(&slice, "external-gc", lease.memory(), 100);
+    let mut record = store.registered_launch(&registration).unwrap();
+    record.stage = crate::store::Stage::Running;
+    record.slice = Some(slice.name.clone());
+    record.slice_dir = Some(slice.dir());
+    record.slice_ownership = slice.bind_ownership(&monitor.owner).unwrap();
+    record.external_memory = std::num::NonZeroU64::new(EXTERNAL);
+    record.external_services.insert("fixture".into());
+    store
+        .write_launch(&store.admission().unwrap(), lease.run(), &record)
+        .unwrap();
+
+    // An empty slice is not abandoned while the starter still holds its lease.
+    assert!(store.abandoned_services().unwrap().is_empty());
+    assert_eq!(
+        store.launch_presence(&record),
+        crate::store::Presence::Retiring
+    );
+    lease.release().unwrap();
+    let scan = store.scan().unwrap();
+    assert_eq!(scan.retiring, [store.lease_path(&registration.run)]);
+    assert!(scan.unattended.is_empty());
+
+    verify_retained_charge(&store, registration);
+    assert_eq!(
+        store.launch_presence(&record),
+        crate::store::Presence::Absent
+    );
 }

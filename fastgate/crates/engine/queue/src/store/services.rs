@@ -48,21 +48,57 @@ impl Lease {
 impl Store {
     /// Recoverable services after both the starter lock and the worker tree are gone.
     pub fn abandoned_services(&self) -> Result<Vec<(Registration, BTreeSet<String>)>> {
-        let _lock = self.admission()?;
+        let lock = self.admission()?;
+        let scan = self.scan()?;
         let mut abandoned = Vec::new();
-        for path in self.scan()?.unattended {
+        let mut retiring = Vec::new();
+        for path in scan.unattended.into_iter().chain(scan.retiring) {
             let Some(lease) = self.read_lease(&path)? else {
                 continue;
             };
             let registration = lease.ticket.registration();
             let launch = self.service_launch(&registration)?;
-            if !launch.external_services.is_empty()
-                && self.launch_presence(&launch) == Presence::Absent
-            {
-                abandoned.push((registration, launch.external_services));
+            if launch.external_services.is_empty() {
+                continue;
+            }
+            match self.launch_presence(&launch) {
+                Presence::Absent => abandoned.push((registration, launch.external_services)),
+                Presence::Retiring => retiring.push((registration, launch)),
+                Presence::Present | Presence::Unknown(_) => {}
             }
         }
+        drop(lock);
+        for (registration, launch) in retiring {
+            let handles = self.retire_service_slice(&registration, &launch)?;
+            abandoned.push((registration, handles));
+        }
         Ok(abandoned)
+    }
+
+    /// The starter died before removing its empty slice. Stop only its verified
+    /// activation outside admission, then prove the same grant is still abandoned.
+    fn retire_service_slice(
+        &self,
+        owner: &Registration,
+        launch: &LaunchRecord,
+    ) -> Result<BTreeSet<String>> {
+        if !launch.stop_verified_slice() {
+            return Err(unknown(
+                &owner.run,
+                "could not retire the service worker's empty slice",
+            ));
+        }
+        let _lock = self.admission()?;
+        let current = self.registered_launch(owner)?;
+        if liveness(&self.lease_path(&owner.run)) != Liveness::Dead
+            || self.launch_presence(&current) != Presence::Absent
+        {
+            return Err(unknown(
+                &owner.run,
+                "service worker retirement is unverified",
+            ));
+        }
+        Ok(current.external_services)
     }
 
     /// A remote engine may outlive the local boot. Read the original registration

@@ -74,7 +74,7 @@ fn check(sample: &Sample, exit: i32) {
 #[test]
 fn killed_pool_worker_returns_no_live_servers_to_the_queue() {
     let (sample, _fixture) = database_sample();
-    configure_kill(&sample);
+    configure_kill(&sample, false);
     let out = sample
         .kept_command()
         .env("FG_TEST_COLD_MEMORY_MIB", "4096")
@@ -89,6 +89,55 @@ fn killed_pool_worker_returns_no_live_servers_to_the_queue() {
     );
     assert!(!out.status.success());
     assert_no_workers(&sample);
+}
+
+#[test]
+fn standalone_gc_releases_the_private_servers_of_a_killed_starter() {
+    use fastgate_queue::store::Liveness;
+    let (sample, _fixture) = database_sample();
+    configure_kill(&sample, true);
+    let host = docker_host();
+    let root = sample.dir.path();
+    let mut command = sample.kept_command();
+    command
+        .env("FG_TEST_COLD_MEMORY_MIB", "4096")
+        .env("DOCKER_HOST", &host)
+        .args(["run", "py", "--json", "--no-fail-fast"]);
+    let mut starter = Starter::spawn(&mut command, root);
+    starter.wait_for(&root.join("ready"), "the private servers to start");
+    let queue = store(&sample);
+    let run = queue.scan().unwrap().leases[0].lease.run().clone();
+    let lease = queue.lease_path(&run);
+    kill_starter_then_worker(&mut starter, root);
+    wait_until(
+        || (queue.lease_liveness(&lease) == Liveness::Retiring).then_some(()),
+        || {
+            format!(
+                "expected an empty slice, got {:?}",
+                queue.lease_liveness(&lease)
+            )
+        },
+    );
+    let report = collect(&sample, &host);
+    assert_eq!(
+        report["removed_containers"].as_array().unwrap().len(),
+        2,
+        "{report}"
+    );
+    assert!(queue.scan().unwrap().leases.is_empty());
+    assert_no_workers(&sample);
+}
+
+fn kill_starter_then_worker(starter: &mut Starter, root: &Path) {
+    use std::io::Write;
+    let mut release = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(root.join("release"))
+        .unwrap();
+    starter.child.kill().unwrap();
+    starter.child.wait().unwrap();
+    writeln!(release, "release").unwrap();
 }
 
 fn assert_no_workers(sample: &Sample) {
@@ -119,7 +168,10 @@ fn assert_no_workers(sample: &Sample) {
     );
 }
 
-fn configure_kill(sample: &Sample) {
+fn configure_kill(sample: &Sample, wait: bool) {
+    if wait {
+        sample.write("hold", "");
+    }
     let binary = env!("CARGO_BIN_EXE_fastgate");
     let config = format!(
         r#"
@@ -143,6 +195,12 @@ build-template = ["sh", "kill-worker.sh", "{binary}"]
         "kill-worker.sh",
         r#"
 set -eu
+if test -e hold; then
+    mkfifo release
+    echo ready > ready
+    read -r token < release
+    test "$token" = release
+fi
 test "/proc/$PPID/exe" -ef "$1"
 echo killed > killed
 kill -KILL "$PPID"
