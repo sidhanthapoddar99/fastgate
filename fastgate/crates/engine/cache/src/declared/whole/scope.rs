@@ -12,6 +12,40 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl RunInputs {
+    /// Keep the complete content and revision proof, including the files
+    /// Git would add. Only a proven output may be omitted from those files.
+    pub fn scope_to_checkout(
+        &mut self,
+        listing: &super::Listing<'_>,
+        outputs: &Outputs,
+    ) -> Result<(), Unkeyable> {
+        let whole = self
+            .whole
+            .as_mut()
+            .ok_or_else(|| refusal("a computed program needs a checkout inventory"))?;
+        if listing.files().is_scoped() {
+            return Err(refusal("the computed program has only a partial inventory"));
+        }
+        let files = listing.files();
+        let made = files
+            .untracked()
+            .iter()
+            .map(PathBuf::from)
+            .filter(|path| outputs.untracked(path).is_some())
+            .collect::<BTreeSet<_>>();
+        if !made.is_empty() {
+            let without = files
+                .paths()
+                .filter(|p| !whole.kept.holds(p) || made.contains(*p))
+                .map(Path::to_owned)
+                .collect();
+            whole.kept = Kept::new(files, without);
+        }
+        let behind = whole.linked(&|_| true, Path::new(&listing.place.repo.prefix))?;
+        self.include(behind);
+        Ok(())
+    }
+
     /// Count the target's paths and transitive dependencies plus its reads and
     /// tool inputs. A file that Git would add and that `outputs` proves an output is not counted.
     /// The files Git lists behind a link that the target reaches count too.

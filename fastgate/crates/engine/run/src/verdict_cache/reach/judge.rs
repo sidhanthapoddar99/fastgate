@@ -13,9 +13,18 @@ impl Reader<'_> {
             .map(|from| format!(" in `{from}`"))
             .unwrap_or_default();
         let mut add = |reason| {
-            self.reasons.insert((line.from.clone(), reason));
+            self.reasons.insert((line.caller(), reason));
         };
-        for choice in self_selecting::choices(&words, line.certain) {
+        // Unknown argv[0] cannot erase a literal Git selection in its arguments.
+        let mut selection = words.clone();
+        if selection[0].is_empty()
+            && selection
+                .iter()
+                .any(|w| matches!(*w, "--name-only" | "--name-status" | "merge-base"))
+        {
+            selection[0] = "git";
+        }
+        for choice in self_selecting::choices(&selection, line.certain) {
             add(format!(
                 "`{choice}`{place} chooses its tests by Git's history or the last run"
             ));

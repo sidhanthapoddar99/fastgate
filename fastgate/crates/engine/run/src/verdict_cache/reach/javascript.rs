@@ -1,4 +1,5 @@
 //! Read program arguments of JS and TS process launches, without running the module.
+mod launch;
 use super::{Commands, shell};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
@@ -15,6 +16,7 @@ pub(super) fn parse(path: &Path, text: &str) -> Commands {
     let mut js = Launches {
         text,
         aliases: BTreeMap::new(),
+        constants: BTreeMap::new(),
         commands: Commands::default(),
     };
     js.commands.unknown = !parsed.diagnostics.is_empty();
@@ -25,11 +27,15 @@ pub(super) fn parse(path: &Path, text: &str) -> Commands {
 struct Launches<'a> {
     text: &'a str,
     aliases: BTreeMap<String, String>,
+    constants: BTreeMap<String, String>,
     commands: Commands,
 }
 
 impl<'a> Visit<'a> for Launches<'_> {
     fn visit_import_declaration(&mut self, import: &ImportDeclaration<'a>) {
+        if !import.import_kind.is_type() {
+            self.import(import.source.value.as_str(), import.span.start);
+        }
         if matches!(
             import.source.value.as_str(),
             Some("bun" | "node:child_process" | "child_process")
@@ -47,6 +53,34 @@ impl<'a> Visit<'a> for Launches<'_> {
                 }
             }
         }
+    }
+
+    fn visit_import_expression(&mut self, node: &ImportExpression<'a>) {
+        self.import(literal(&node.source), node.span.start);
+        walk::walk_import_expression(self, node);
+    }
+    fn visit_export_from_declaration(&mut self, node: &ExportFromDeclaration<'a>) {
+        if !node.export_kind.is_type() {
+            self.import(node.source.value.as_str(), node.span.start);
+        }
+    }
+    fn visit_export_all_declaration(&mut self, node: &ExportAllDeclaration<'a>) {
+        if !node.export_kind.is_type() {
+            self.import(node.source.value.as_str(), node.span.start);
+        }
+    }
+
+    fn visit_variable_declaration(&mut self, decl: &VariableDeclaration<'a>) {
+        if decl.kind == VariableDeclarationKind::Const {
+            for variable in &decl.declarations {
+                if let BindingPattern::BindingIdentifier(id) = &variable.id
+                    && let Some(value) = variable.init.as_ref().and_then(literal)
+                {
+                    self.constants.insert(id.name.to_string(), value.into());
+                }
+            }
+        }
+        walk::walk_variable_declaration(self, decl);
     }
 
     fn visit_variable_declarator(&mut self, var: &VariableDeclarator<'a>) {
@@ -78,13 +112,13 @@ impl<'a> Visit<'a> for Launches<'_> {
             let name = self.aliases.get(name).map_or(name, String::as_str);
             let arg = call.arguments.first().and_then(Argument::as_expression);
             match name {
-                "spawn" | "spawnSync" | "execFile" | "execFileSync" | "fork" => {
-                    self.spawn(call, arg)
+                "require" => self.import(arg.and_then(literal), call.span.start),
+                "spawn" | "spawnSync" | "execFile" | "execFileSync" | "fork" | "exec"
+                | "execSync" => {
+                    let fork = name == "fork";
+                    let shell = matches!(name, "exec" | "execSync");
+                    self.spawn(call, arg, fork, shell);
                 }
-                "exec" | "execSync" => match arg.and_then(literal) {
-                    Some(script) => self.commands.append(shell::parse(script)),
-                    None => self.computed(call.span.start),
-                },
                 _ => {}
             }
         }
@@ -103,15 +137,16 @@ impl<'a> Visit<'a> for Launches<'_> {
                 text.push_str(quasi.value.raw.as_str());
             }
             let mut commands = shell::parse(&text);
-            commands.calls.retain(|argv| {
-                let dynamic = argv
-                    .first()
-                    .is_some_and(|word| word.contains("__interpolation__"));
-                if dynamic {
+            for call in &mut commands.calls {
+                for word in &mut call.words {
+                    if word.contains("__interpolation__") {
+                        word.clear();
+                    }
+                }
+                if launch::indirect(&call.words) {
                     self.computed(tag.span.start);
                 }
-                !dynamic
-            });
+            }
             self.commands.append(commands);
         }
         walk::walk_tagged_template_expression(self, tag);
@@ -153,46 +188,16 @@ impl Launches<'_> {
         );
     }
 
-    fn spawn(&mut self, call: &CallExpression<'_>, arg: Option<&Expression<'_>>) {
-        let arg = match arg {
-            Some(Expression::ObjectExpression(object)) => object.properties.iter().find_map(|p| {
-                if let ObjectPropertyKind::ObjectProperty(prop) = p
-                    && prop.key.static_name().is_some_and(|name| name == "cmd")
-                {
-                    return Some(&prop.value);
-                }
-                None
-            }),
-            _ => arg,
-        };
-        let mut argv = Vec::new();
-        match arg {
-            Some(Expression::ArrayExpression(args)) => arguments(&mut argv, args),
-            Some(program) => {
-                argv.push(argument(program));
-                if let Some(Argument::ArrayExpression(args)) = call.arguments.get(1) {
-                    arguments(&mut argv, args);
-                }
-            }
+    fn import(&mut self, name: Option<&str>, start: u32) {
+        match name {
+            Some(path) if path.starts_with('.') => self
+                .commands
+                .calls
+                .push(vec!["node".to_owned(), path.into()].into()),
+            None => self.computed(start),
             _ => {}
         }
-        if call.callee_name() == Some("fork") {
-            argv.insert(0, "node".into());
-        }
-        if argv.first().is_none_or(String::is_empty) {
-            self.computed(call.span.start);
-        } else {
-            self.commands.calls.push(argv);
-        }
     }
-}
-
-fn arguments(argv: &mut Vec<String>, args: &ArrayExpression<'_>) {
-    argv.extend(
-        args.elements
-            .iter()
-            .map(|a| a.as_expression().map(argument).unwrap_or_default()),
-    );
 }
 
 fn child_process(call: &CallExpression<'_>) -> bool {
@@ -212,22 +217,4 @@ fn literal<'a>(expr: &Expression<'a>) -> Option<&'a str> {
         Expression::TemplateLiteral(t) => t.single_quasi()?.as_str(),
         _ => None,
     }
-}
-
-fn argument(expr: &Expression<'_>) -> String {
-    if let Expression::CallExpression(call) = expr
-        && matches!(call.callee_name(), Some("join" | "resolve"))
-    {
-        // Try the literal suffix from each possible working directory.
-        let mut suffix = Vec::new();
-        for arg in call.arguments.iter().rev() {
-            let Some(part) = arg.as_expression().and_then(literal) else {
-                break;
-            };
-            suffix.push(part);
-        }
-        suffix.reverse();
-        return suffix.join("/");
-    }
-    literal(expr).unwrap_or_default().to_owned()
 }

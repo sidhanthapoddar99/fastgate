@@ -12,6 +12,7 @@ pub(super) fn parse(text: &str) -> Commands {
     Shell {
         commands: &mut commands,
         nested: 0,
+        assigned: Default::default(),
     }
     .parse(text);
     // Only an engine setting changes the meaning of a later command.
@@ -24,6 +25,7 @@ pub(super) fn parse(text: &str) -> Commands {
 struct Shell<'a> {
     commands: &'a mut Commands,
     nested: usize,
+    assigned: std::collections::BTreeMap<String, String>,
 }
 
 impl Shell<'_> {
@@ -57,8 +59,14 @@ impl Shell<'_> {
     fn command(&mut self, command: &Command) {
         match command {
             Command::Simple(simple) => self.simple(simple),
-            Command::Compound(body, _) => self.compound(body),
-            Command::Function(function) => self.compound(&function.body.0),
+            Command::Compound(body, redirects) => {
+                self.compound(body);
+                self.redirects(redirects.as_ref());
+            }
+            Command::Function(function) => {
+                self.compound(&function.body.0);
+                self.redirects(function.body.1.as_ref());
+            }
         }
     }
 
@@ -67,11 +75,30 @@ impl Shell<'_> {
         match body {
             BraceGroup(group) => self.list(&group.list),
             Subshell(shell) => self.list(&shell.list),
-            ForClause(clause) => self.list(&clause.body.list),
-            ArithmeticForClause(clause) => self.list(&clause.body.list),
+            ForClause(clause) => {
+                for value in clause.values.iter().flatten() {
+                    self.word(value);
+                }
+                self.list(&clause.body.list);
+            }
+            ArithmeticForClause(clause) => {
+                for expr in [&clause.initializer, &clause.condition, &clause.updater]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.expansions(&expr.value);
+                }
+                self.list(&clause.body.list);
+            }
             CaseClause(clause) => {
-                for list in clause.cases.iter().filter_map(|case| case.cmd.as_ref()) {
-                    self.list(list);
+                self.word(&clause.value);
+                for case in &clause.cases {
+                    for pattern in &case.patterns {
+                        self.word(pattern);
+                    }
+                    if let Some(list) = &case.cmd {
+                        self.list(list);
+                    }
                 }
             }
             IfClause(clause) => {
@@ -89,21 +116,22 @@ impl Shell<'_> {
                 self.list(&clause.1.list);
             }
             Coprocess(process) => self.command(&process.body),
-            ExtendedTest(_) | Arithmetic(_) => {}
+            ExtendedTest(test) => self.test(&test.expr),
+            Arithmetic(expr) => {
+                self.expansions(&expr.expr.value);
+            }
         }
     }
 
     fn simple(&mut self, simple: &SimpleCommand) {
         let mut argv = Vec::new();
-        self.commands.unknown |= simple
-            .word_or_name
-            .as_ref()
-            .is_some_and(|w| matches!(w.value.as_str(), "." | "source" | "sh" | "bash"))
-            && simple.suffix.iter().flat_map(|s| &s.0).any(
-                |item| matches!(item, CommandPrefixOrSuffixItem::Word(w) if w.value.contains('$')),
-            );
         for item in simple.prefix.iter().flat_map(|p| &p.0) {
             if let Some(value) = self.item(item) {
+                if let Some((name, rhs)) = value.split_once('=')
+                    && simple.word_or_name.is_none()
+                {
+                    self.assigned.insert(name.into(), rhs.into());
+                }
                 self.commands.settings.push(value);
             }
         }
@@ -119,7 +147,73 @@ impl Shell<'_> {
             self.commands.settings.extend_from_slice(&argv[1..]);
         }
         if !argv.is_empty() {
-            self.commands.calls.push(argv);
+            let at = simple
+                .word_or_name
+                .as_ref()
+                .and_then(|w| w.loc.as_ref())
+                .map_or(1, |s| s.start.line);
+            self.resolve(&mut argv, at);
+            self.commands.calls.push(argv.into());
+        }
+    }
+
+    fn resolve(&mut self, argv: &mut [String], at: usize) {
+        use super::argv::{self, Action};
+        let command = argv::program(argv);
+        let dynamic = |word: &str| word.is_empty() || word.contains('$');
+        let operand = match argv::action(command) {
+            Action::Shell(body) | Action::Script(body) => dynamic(body),
+            Action::None => false,
+        };
+        if dynamic(&command[0]) || operand {
+            self.commands.computed.insert(at);
+        }
+        for word in argv {
+            if let Some(name) = word.strip_prefix('$')
+                && let Some(value) = self.assigned.get(name)
+            {
+                *word = value.clone();
+            }
+        }
+    }
+
+    fn redirects(&mut self, redirects: Option<&RedirectList>) {
+        for redirect in redirects.into_iter().flat_map(|r| &r.0) {
+            self.redirect(redirect);
+        }
+    }
+
+    fn redirect(&mut self, redirect: &IoRedirect) {
+        use IoFileRedirectTarget::*;
+        match redirect {
+            IoRedirect::File(_, _, Filename(w) | Duplicate(w))
+            | IoRedirect::HereString(_, w)
+            | IoRedirect::OutputAndError(w, _) => {
+                self.word(w);
+            }
+            IoRedirect::File(_, _, ProcessSubstitution(_, sub)) => self.list(&sub.list),
+            IoRedirect::HereDocument(_, here) if here.requires_expansion => {
+                self.word(&here.doc);
+            }
+            _ => {}
+        }
+    }
+
+    fn test(&mut self, test: &ExtendedTestExpr) {
+        use ExtendedTestExpr::*;
+        match test {
+            And(a, b) | Or(a, b) => {
+                self.test(a);
+                self.test(b);
+            }
+            Not(expr) | Parenthesized(expr) => self.test(expr),
+            UnaryTest(_, word) => {
+                self.word(word);
+            }
+            BinaryTest(_, left, right) => {
+                self.word(left);
+                self.word(right);
+            }
         }
     }
 
@@ -128,13 +222,16 @@ impl Shell<'_> {
         match item {
             Word(word) | AssignmentWord(_, word) => return Some(self.word(word)),
             ProcessSubstitution(_, sub) => self.list(&sub.list),
-            IoRedirect(_) => {}
+            IoRedirect(redirect) => self.redirect(redirect),
         }
         None
     }
 
     fn word(&mut self, word: &Word) -> String {
-        let value = &word.value;
+        self.expansions(&word.value)
+    }
+
+    fn expansions(&mut self, value: &str) -> String {
         if (value.contains("$(") || value.contains(char::from(96)))
             && let Ok(pieces) = word::parse(value, &ParserOptions::default())
         {

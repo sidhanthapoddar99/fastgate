@@ -59,6 +59,11 @@ pub(super) fn refusal(loaded: &Loaded, target: &str) -> Option<Reason> {
         message = format!("{} · {}. {}", code.id, code.title, code.explain);
         reasons.push(&message);
     }
+    if !reasons.is_empty() {
+        reasons.push(
+            "commands and their scripts were not inspected because the target already runs fresh",
+        );
+    }
     (!reasons.is_empty()).then(|| Reason {
         why: reasons.join("\n"),
         code,

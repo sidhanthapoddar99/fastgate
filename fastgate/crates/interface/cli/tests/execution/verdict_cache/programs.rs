@@ -50,3 +50,143 @@ fn why_lists_each_command_that_keeps_a_pass_from_being_stored() {
         }
     }
 }
+
+fn computed_project() -> Project {
+    let project = Project::command(&format!(
+        "[boundary.script]\npaths = ['note','launch.ts']\n{COMMAND}boundary = 'script'\n"
+    ));
+    project.write(
+        "note",
+        &format!("{NOTE}name=$(printf sh)\n\"$name\" data/helper.sh\n"),
+    );
+    project.write(".gitignore", "data/local.in\n");
+    project.write("data/input.txt", "bad");
+    commit(project.root(), "a narrow command with a computed child");
+    project.write("data/helper.sh", "true");
+    project
+}
+
+#[test]
+fn computed_programs_count_untracked_and_ignored_inputs_beyond_the_boundary() {
+    let project = computed_project();
+    project.fresh_once("untracked helper");
+    project.write("data/helper.sh", "cat data/local.in >/dev/null");
+    project.write("data/local.in", "one");
+    project.fresh_once("changed untracked helper and new ignored input");
+    project.write("data/local.in", "two");
+    project.fresh_once("changed ignored input");
+    project.write(
+        "data/helper.sh",
+        "test ! -f data/local.in || cat data/local.in >/dev/null",
+    );
+    project.fresh_once("untracked helper changed again");
+    std::fs::remove_file(project.root().join("data/local.in")).unwrap();
+    project.fresh_once("ignored input removed");
+}
+
+#[test]
+fn restored_input_outside_the_boundary_cannot_publish_a_computed_pass() {
+    let project = computed_project();
+    project.write(
+        "data/helper.sh",
+        "test \"$(cat data/input.txt)\" = good || exit 1\nprintf bad >data/input.txt\n",
+    );
+    let report = project.run_held(|project| project.write("data/input.txt", "good"));
+    assert!(
+        !super::whole::why(&report).contains("a verified pass was stored"),
+        "{report}"
+    );
+    let out = project
+        .sample
+        .kept_command()
+        .args(["run", "t", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(project.ran(), 2);
+}
+
+#[test]
+fn why_says_when_an_explicit_policy_skipped_command_discovery() {
+    let project = Project::command(&format!("{COMMAND}cache-inputs = 'never'\n"));
+    project.write(
+        "note",
+        &format!("{NOTE}if false; then ssh host; docker info; fi\n"),
+    );
+    let report = project.fresh("never");
+    let id = report["run_id"].as_str().unwrap();
+    for args in [vec!["why", "t"], vec!["why", "t", "--run", id, "--json"]] {
+        let out = project.sample.kept_command().args(&args).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            text.contains("never") && text.contains("not inspected"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn shell_child_observes_a_staged_change_with_identical_working_bytes() {
+    let project = Project::command(COMMAND);
+    project.write("note", &format!("{NOTE}bun --no-env-file launch.ts\n"));
+    project.write(
+        "launch.ts",
+        r#"import {spawnSync} from "node:child_process";
+const result=spawnSync("git diff --cached --quiet", {shell:true});
+process.exit(result.status ?? 2);"#,
+    );
+    commit(project.root(), "literal shell child");
+    project.write("data/input.txt", "unstaged");
+    project.fresh_once("no staged changes");
+    crate::common::git(project.root(), &["add", "data/input.txt"]);
+    let out = project
+        .sample
+        .kept_command()
+        .args(["run", "t", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(project.ran(), 2);
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn a_constant_git_child_cannot_reuse_a_selection_after_the_comparison_ref_moves() {
+    let project = Project::command(COMMAND);
+    project.write("note", &format!("{NOTE}bun --no-env-file launch.ts\n"));
+    project.write(
+        "launch.ts",
+        r#"const tool="git";
+const result=Bun.spawnSync([tool,"diff","--name-only","comparison"]);
+process.exit(result.exitCode || (result.stdout.length ? 1 : 0));"#,
+    );
+    commit(project.root(), "a comparison ref");
+    crate::common::git(project.root(), &["branch", "comparison"]);
+    let doc = project.fresh("the reference points at the current revision");
+    assert!(super::whole::why(&doc).contains("git diff"), "{doc}");
+    crate::common::git(project.root(), &["branch", "-f", "comparison", "HEAD~1"]);
+    let out = project
+        .sample
+        .kept_command()
+        .args(["run", "t", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(project.ran(), 2);
+}

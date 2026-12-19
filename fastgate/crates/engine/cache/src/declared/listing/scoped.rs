@@ -172,21 +172,40 @@ impl<'a> Listing<'a> {
         if self.files().covers_whole(target) {
             return Ok(None);
         }
+        self.extended(target, until, || {
+            Scopes::of(&self.place, project, ([target], true))
+                .map(Arc::new)
+                .map(Some)
+        })
+    }
+
+    /// All computed launches share one full look per moment, even when
+    /// their individual targets would otherwise widen different scopes.
+    pub fn checkout(&self, until: Instant) -> Result<Option<Arc<Self>>, Unkeyable> {
+        if !self.files.is_scoped() {
+            return Ok(None);
+        }
+        // An empty name cannot identify a configured target.
+        self.extended("", until, || Ok(None))
+    }
+
+    fn extended(
+        &self,
+        target: &str,
+        until: Instant,
+        scope: impl FnOnce() -> Result<Option<Arc<Scopes>>, Unkeyable>,
+    ) -> Result<Option<Arc<Self>>, Unkeyable> {
         let cell = {
             let mut cells = self.wide.lock().unwrap_or_else(PoisonError::into_inner);
             Arc::clone(cells.entry(target.to_owned()).or_default())
         };
         let look = || {
-            let scopes = Scopes::of(&self.place, project, ([target], true))?;
+            let scopes = scope()?;
             let earlier = self
                 .earlier
                 .as_ref()
                 .and_then(|files| files.widened(target));
-            let files = Arc::new(self.files().widen(
-                Some(Arc::new(scopes)),
-                earlier.as_deref(),
-                until,
-            )?);
+            let files = Arc::new(self.files().widen(scopes, earlier.as_deref(), until)?);
             let moved = match &earlier {
                 Some(earlier) => files.moved_since(earlier),
                 None => self.moved().to_vec(),
@@ -195,34 +214,5 @@ impl<'a> Listing<'a> {
             Ok(Arc::new(Self::of(Arc::clone(&self.place), files, moved)))
         };
         cell.get_or_init(look).clone().map(Some)
-    }
-
-    /// A computed program may read beyond its target's boundaries. Extend
-    /// this listing once, without asking Git again or re-reading known rows.
-    pub fn tracked_digest(&self, until: Instant) -> Result<[u8; 32], Unkeyable> {
-        self.tracked
-            .get_or_init(|| {
-                let full;
-                let files = if self.files.is_scoped() {
-                    full = self.files.widen(None, None, until)?;
-                    &full
-                } else {
-                    self.files.as_ref()
-                };
-                let tracked =
-                    |path: &Path| path.to_str().is_none_or(|name| !files.is_untracked(name));
-                if let Some((path, why)) = files.refused().find(|(path, _)| tracked(path)) {
-                    return Err(Unkeyable(format!(
-                        "could not check {} for a computed program: {why}",
-                        path.display()
-                    )));
-                }
-                Ok(if files.untracked().is_empty() {
-                    files.whole()
-                } else {
-                    files.digest(&tracked)
-                })
-            })
-            .clone()
     }
 }

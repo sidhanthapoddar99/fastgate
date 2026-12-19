@@ -1,3 +1,5 @@
+mod commands;
+
 use super::{Reach, reach};
 use fastgate_cache::files::Files;
 use fastgate_workspace::git::Repo;
@@ -291,96 +293,5 @@ fn a_command_that_reaches_a_database_session_always_runs() {
         &["fastgate", "run", "db"],
     ] {
         assert_eq!(says(argv), "", "{argv:?}");
-    }
-}
-
-#[test]
-fn command_positions_distinguish_programs_from_messages() {
-    let dir = checkout(&[
-        ("entry", "#!/bin/bash\nsource \"$ROOT/lib.sh\"\n"),
-        ("lib.sh", "docker info\n"),
-        (
-            "note.ts",
-            r#"// Bun.spawn(["./entry"])
-            const note: string = "An entry blocked the build";
-            console.log("docker", "entry");"#,
-        ),
-        ("call.ts", r#"Bun.spawn(["bash", "entry", "check"]);"#),
-        (
-            "call.js",
-            r#"import {spawn} from "node:child_process"; spawn("./entry", []);"#,
-        ),
-        ("note.sh", "echo 'entry'; printf '%s' docker # ./entry\n"),
-        ("call.sh", "if true; then exec ./entry; fi\n"),
-        (
-            "package.json",
-            r#"{"scripts":{"note":"echo entry","call":"./entry"}}"#,
-        ),
-    ]);
-    for argv in [
-        &["bun", "note.ts"][..],
-        &["bash", "note.sh"],
-        &["printf", "entry"],
-        &["npm", "run", "note"],
-        &["sh", "-c", "echo 'entry'"],
-    ] {
-        assert!(from(dir.path(), "", argv).is_ok(), "{argv:?}");
-    }
-    for argv in [
-        &["bun", "call.ts"][..],
-        &["node", "call.js"],
-        &["bash", "call.sh"],
-        &["npm", "run", "call"],
-        &["sh", "-c", "echo ok && ./entry"],
-    ] {
-        let why = from(dir.path(), "", argv).unwrap_err();
-        assert!(why.contains("`docker` in `lib.sh`"), "{argv:?}: {why}");
-    }
-}
-
-#[test]
-fn only_program_arguments_and_real_substitutions_launch_commands() {
-    let dir = checkout(&[
-        ("danger", "docker info"),
-        (
-            "package.json",
-            r#"{"scripts":{"show":"echo hi","danger":"./danger"}}"#,
-        ),
-        (
-            "test.ts",
-            r#"import {execFile as run} from "node:child_process";
-            run("./danger", ["name"]);"#,
-        ),
-        (
-            "test.cjs",
-            r#"const cp = require("child_process"); cp.exec("echo ok && ./danger")"#,
-        ),
-        (
-            "launch.ts",
-            r#"Bun.spawn({cmd:["bun",join(import.meta.dir,"test.ts")]})"#,
-        ),
-        (
-            "text.ts",
-            r#"const message = "exec('./danger')"; /danger/.exec(message);
-            const task = {spawn(s: string){}}; task.spawn("danger");"#,
-        ),
-        ("script.sh", "source \"$(dirname \"$0\")/danger\""),
-    ]);
-    for argv in [
-        &["npm", "run", "show", "--", "danger"][..],
-        &["bun", "text.ts"],
-        &["sh", "-c", "echo '$(./danger)'"],
-        &["sh", "-c", "command -v danger"],
-    ] {
-        assert!(from(dir.path(), "", argv).is_ok(), "{argv:?}");
-    }
-    for argv in [
-        &["bun", "launch.ts"][..],
-        &["node", "test.cjs"],
-        &["sh", "script.sh"],
-        &["sh", "-c", "out=$(./danger)"],
-    ] {
-        let why = from(dir.path(), "", argv).unwrap_err();
-        assert!(why.contains("`docker` in `danger`"), "{argv:?}: {why}");
     }
 }

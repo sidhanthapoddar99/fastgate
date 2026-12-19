@@ -41,16 +41,28 @@ pub(super) struct Reach {
     /// A command may ask Git something, so the state of the repository is an input.
     pub(super) git: bool,
     pub(super) computed: BTreeSet<String>,
+    /// A literal script was listed, but outside the original content scope.
+    pub(super) omitted: bool,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,
 }
 
 #[derive(Default)]
 struct Commands {
-    calls: Vec<Vec<String>>,
+    calls: Vec<Call>,
     settings: Vec<String>,
     computed: BTreeSet<usize>,
     unknown: bool,
+}
+
+struct Call {
+    words: Vec<String>,
+    cwd: Option<String>,
+}
+impl From<Vec<String>> for Call {
+    fn from(words: Vec<String>) -> Self {
+        Self { words, cwd: None }
+    }
 }
 
 impl Commands {
@@ -73,8 +85,19 @@ struct Line {
     depth: u8,
     /// The file that holds it. `None` for the config's own words.
     from: Option<String>,
+    task: Option<String>,
     /// The words run whenever the target does, as a script may hold some that never do.
     certain: bool,
+}
+
+impl Line {
+    fn caller(&self) -> Option<String> {
+        let path = self.from.as_ref()?;
+        Some(match &self.task {
+            Some(name) => format!("{path}#{name}"),
+            None => path.clone(),
+        })
+    }
 }
 
 struct Reader<'a> {
@@ -122,6 +145,7 @@ pub(super) fn reach(
             folders: vec![folder.to_owned()],
             depth: 0,
             from: None,
+            task: None,
             certain: true,
         });
     }
@@ -138,6 +162,14 @@ pub(super) fn reach(
 }
 
 impl Reader<'_> {
+    fn uncertain(&mut self, line: &Line, at: usize) {
+        self.found.git = true;
+        self.found.computed.insert(format!(
+            "{}:{at}",
+            line.from.as_deref().unwrap_or("command")
+        ));
+    }
+
     fn enqueue(&mut self, mut line: Line) {
         if line.words.is_empty() {
             return;
@@ -155,9 +187,19 @@ impl Reader<'_> {
             if let argv::Action::Shell(body) = argv::action(&line.words) {
                 if line.depth < DEEPEST {
                     line.depth += 1;
+                    let expanded;
+                    let body = if body.starts_with('$') && !body.contains(char::is_whitespace) {
+                        expanded = expand(body, self.env);
+                        if expanded.is_empty() {
+                            self.uncertain(&line, 1);
+                        }
+                        expanded.as_str()
+                    } else {
+                        body
+                    };
                     self.commands(&line, &self.sources.shell(body));
                 } else {
-                    self.found.git = true;
+                    self.uncertain(&line, 1);
                 }
                 return;
             }
@@ -171,23 +213,29 @@ impl Reader<'_> {
     }
 
     fn commands(&mut self, parent: &Line, commands: &Commands) {
-        self.found.git |= commands.unknown;
-        if let Some(path) = &parent.from {
-            for at in &commands.computed {
-                self.found.computed.insert(format!("{path}:{at}"));
-            }
+        if commands.unknown {
+            self.uncertain(parent, 1);
+        }
+        let mut settings = parent.settings.clone();
+        settings.extend(commands.settings.iter().cloned());
+        for &at in &commands.computed {
+            self.uncertain(parent, at);
         }
         let mut folders = parent.folders.clone();
-        for argv in &commands.calls {
+        for Call { words: argv, cwd } in &commands.calls {
             if let [cd, dir, ..] = argv.as_slice()
                 && cd == "cd"
             {
                 folders.extend(parent.folders.iter().filter_map(|p| follow::joined(p, dir)));
             }
+            let mut at = folders.clone();
+            if let Some(cwd) = cwd {
+                at.extend(folders.iter().filter_map(|dir| follow::joined(dir, cwd)));
+            }
             self.enqueue(Line {
                 words: argv.clone(),
-                folders: folders.clone(),
-                settings: commands.settings.clone(),
+                folders: at,
+                settings: settings.clone(),
                 ..parent.clone()
             });
         }

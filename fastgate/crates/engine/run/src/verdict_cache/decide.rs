@@ -490,7 +490,7 @@ impl<'a> Run<'a> {
         };
         for site in &before.computed {
             let cause = format!(
-                "{site} computes a program name, so every tracked file counts. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
+                "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
             );
             let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
             if !self.wrong.iter().any(|d| d.cause == cause) {

@@ -46,11 +46,13 @@ const PYTEST: [&str; 5] = [
 ];
 
 /// Programs that run the scripts of a `package.json`.
-const PACKAGES: [&str; 8] = [
+const PACKAGES: [&str; 10] = [
     "bun",
     "lerna",
     "npm",
     "npm-run-all",
+    "run-s",
+    "run-p",
     "nx",
     "pnpm",
     "turbo",
@@ -77,22 +79,22 @@ impl Reader<'_> {
         let words: BTreeSet<&str> = line.words.iter().map(String::as_str).collect();
         let folders = self.folders(line, &words);
         let program = &line.words[0];
-        let runs = |name: &str| base(program) == name;
-        if line.opaque {
-            return;
-        }
-        let mut scripts = vec![program.as_str()];
+        let runs = |name: &str| {
+            base(program) == name || line.opaque && words.iter().any(|w| base(w) == name)
+        };
+        // Without a parser for the source language, retain conservative script recursion.
+        let mut scripts = if line.opaque {
+            words.iter().copied().collect()
+        } else {
+            vec![program.as_str()]
+        };
+        scripts.extend(argv::preloads(&line.words));
         if let argv::Action::Script(path) = argv::action(&line.words) {
             scripts.push(path);
         }
         for folder in &folders {
             for word in &scripts {
-                if let Some(path) = joined(folder, word.trim_start_matches('/'))
-                    && self.lists(&path)
-                    && self.is_script(&path)
-                {
-                    self.read(&path, line, Mode::Script);
-                }
+                self.script_in(folder, word, line);
             }
             for (tool, names) in RUNNERS {
                 if runs(tool) {
@@ -117,6 +119,29 @@ impl Reader<'_> {
         }
     }
 
+    fn script_in(&mut self, folder: &Path, word: &str, line: &Line) {
+        let Some(path) = joined(folder, word.trim_start_matches('/')) else {
+            return;
+        };
+        if self.lists(&path) && self.is_script(&path) {
+            self.read(&path, line, Mode::Script);
+        } else if word.starts_with('.')
+            && path.extension().is_none()
+            && matches!(base(&line.words[0]), "node" | "bun" | "deno")
+        {
+            for ext in ["js", "ts", "cjs", "mjs", "tsx", "jsx"] {
+                for candidate in [
+                    path.with_extension(ext),
+                    path.join("index").with_extension(ext),
+                ] {
+                    if self.lists(&candidate) {
+                        self.read(&candidate, line, Mode::Script);
+                    }
+                }
+            }
+        }
+    }
+
     /// The line's own folders, and each one that a word names.
     fn folders(&self, line: &Line, words: &BTreeSet<&str>) -> Vec<PathBuf> {
         let mut folders = line.folders.clone();
@@ -136,7 +161,10 @@ impl Reader<'_> {
 
     fn lists(&self, path: &Path) -> bool {
         let file = self.files.file(path);
-        file.is_some_and(|file| matches!(file.kind, Kind::File | Kind::Link))
+        match file {
+            Some(file) => matches!(file.kind, Kind::File | Kind::Link),
+            None => self.files.lists(path) && !fastgate_base::forbidden(path),
+        }
     }
 
     fn is_script(&self, path: &Path) -> bool {
@@ -150,19 +178,22 @@ impl Reader<'_> {
             return;
         }
         if parent.depth >= DEEPEST {
-            self.found.git = true;
+            self.uncertain(parent, 1);
             return;
         }
         let Some(source) = self.sources.get(self.files, path) else {
-            self.found.git = true;
+            self.found.omitted |= self.files.file(path).is_none();
+            self.uncertain(parent, 1);
             return;
         };
         let shown = path.to_string_lossy().into_owned();
-        if let Some(caller) = &parent.from {
+        if !matches!(mode, Mode::Package)
+            && let Some(caller) = parent.caller()
+        {
             self.callers
                 .entry(shown.clone())
                 .or_default()
-                .insert(caller.clone());
+                .insert(caller);
         }
         let mut folders = parent.folders.clone();
         let own = path.parent().unwrap_or(Path::new("")).to_owned();
@@ -171,22 +202,41 @@ impl Reader<'_> {
         }
         let line = Line {
             words: Vec::new(),
-            settings: Vec::new(),
+            settings: parent.settings.clone(),
             folders,
             depth: parent.depth + 1,
             certain: parent.certain && matches!(mode, Mode::Package),
             from: Some(shown.clone()),
+            task: None,
             opaque: false,
         };
         match source.as_ref() {
             Source::Package(scripts) if matches!(mode, Mode::Package) => {
+                let tasks = argv::tasks(&parent.words);
+                let dynamic = tasks
+                    .iter()
+                    .any(|s| s.is_empty() || s.contains(['*', '?', '$']));
+                if dynamic {
+                    self.uncertain(parent, 1);
+                }
                 for (name, script) in scripts {
-                    if named(name, &parent.words) && self.seen.insert(format!("{shown}\n{name}")) {
-                        self.commands(&line, script.calls());
+                    if !dynamic && !named(name, &tasks) {
+                        continue;
+                    }
+                    let task = Line {
+                        task: Some(name.clone()),
+                        ..line.clone()
+                    };
+                    let key = task.caller().expect("a script has a manifest");
+                    if let Some(caller) = parent.caller() {
+                        self.callers.entry(key.clone()).or_default().insert(caller);
+                    }
+                    if self.seen.insert(format!("{key}\n{:?}", line.settings)) {
+                        self.commands(&task, script.calls());
                     }
                 }
             }
-            Source::Program(calls) if self.seen.insert(shown.clone()) => {
+            Source::Program(calls) if self.seen.insert(format!("{shown}\n{:?}", line.settings)) => {
                 self.commands(&line, calls)
             }
             Source::Other(text) => self.other(&line, mode, text, &parent.words),
@@ -251,13 +301,14 @@ impl Reader<'_> {
     }
 }
 
-fn named(name: &str, words: &[String]) -> bool {
+fn named(name: &str, tasks: &[&str]) -> bool {
     let task = name
         .strip_prefix("pre")
         .or_else(|| name.strip_prefix("post"))
         .unwrap_or(name);
-    argv::task(words)
-        .is_some_and(|word| word == name || word == task || task == "test" && word == "t")
+    tasks
+        .iter()
+        .any(|&word| word == name || word == task || task == "test" && word == "t")
 }
 
 /// The options that a config file adds to every call of pytest.

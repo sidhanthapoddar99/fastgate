@@ -146,7 +146,11 @@ impl Run<'_> {
             return;
         };
         let prefix = &self.place.repo.prefix;
-        let reach = watch::Reach::of(&self.loaded.project, prefix, target);
+        let reach = if before.computed.is_empty() {
+            watch::Reach::of(&self.loaded.project, prefix, target)
+        } else {
+            watch::Reach::checkout()
+        };
         let root = before.files.root();
         pending.watch = Watch::plan(root, whole.uncovered(), &before.outputs, &reach);
     }

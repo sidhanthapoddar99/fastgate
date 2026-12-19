@@ -83,20 +83,64 @@ pub(super) fn action(words: &[String]) -> Action<'_> {
     Action::None
 }
 
-/// The name before a script's own arguments. In particular, an argument
-/// after `npm run task --` cannot select another task.
-pub(super) fn task(words: &[String]) -> Option<&str> {
-    let mut args = words.get(1..)?.iter();
+/// Separate workspace selectors and task names from arguments passed to
+/// the chosen task. Multi-task runners schedule more than one name.
+pub(super) fn tasks(words: &[String]) -> Vec<&str> {
+    let program = base(&words[0]);
+    let many = matches!(program, "npm-run-all" | "run-p" | "run-s" | "turbo");
+    let mut tasks = Vec::new();
+    let mut args = words[1..].iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--prefix" | "--cwd" | "-C" | "--filter" | "--workspace" | "-w" | "-F" | "--dir" => {
+            "workspace" if matches!(program, "yarn" | "lerna") => {
+                args.next();
+            }
+            "workspaces" | "foreach" if program == "yarn" => {}
+            "--prefix" | "--cwd" | "-C" | "--filter" | "--workspace" | "-w" | "-F" | "--dir"
+            | "--scope" | "--max-parallel" => {
                 args.next();
             }
             "run" | "run-script" | "--run" => {}
             "--" => break,
             opt if opt.starts_with('-') => {}
-            name => return Some(name),
+            name => {
+                tasks.push(name.split_whitespace().next().unwrap_or_default());
+                if !many {
+                    break;
+                }
+            }
         }
     }
-    None
+    tasks
+}
+
+/// Preloads execute even when the entry module is empty.
+pub(super) fn preloads(words: &[String]) -> Vec<&str> {
+    if !matches!(base(&words[0]), "node" | "bun" | "deno") {
+        return Vec::new();
+    }
+    let mut paths = Vec::new();
+    let mut args = words[1..].iter();
+    while let Some(arg) = args.next() {
+        let (flag, value) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        match flag {
+            "--require"
+            | "-r"
+            | "--import"
+            | "--preload"
+            | "--loader"
+            | "--experimental-loader" => {
+                paths.extend(value.or_else(|| args.next().map(String::as_str)));
+            }
+            "--cwd" | "--config" | "--env-file" if value.is_none() => {
+                args.next();
+            }
+            "--" => break,
+            _ if !arg.starts_with('-') => break,
+            _ => {}
+        }
+    }
+    paths
 }
