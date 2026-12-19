@@ -53,13 +53,17 @@ reads = [
 ]
 
 # One unit per target in `fastgate/rust-toolchain.toml`, with warnings denied as the lint rung
-# denies them, and without default features, because bundled SQLite needs a C cross compiler.
+# denies them on top of any inherited RUSTFLAGS, as `ctl gate` does, and without default
+# features, because bundled SQLite needs a C cross compiler. Plain `cargo check` trusts Cargo's
+# freshness, which a restored file time can fool; a Clippy unit with `args = ["--target=<t>"]`
+# runs under fastgate's stale-build guard and replaces these once the installed fastgate takes
+# that option.
 [target.cross-check-macos]
 runner = "command"
 rung = "typecheck"
 selection = "default"
 cwd = "fastgate"
-command = ["env", "RUSTFLAGS=-D warnings", "cargo", "check", "--workspace", "--all-targets", "--no-default-features", "--target", "aarch64-apple-darwin"]
+command = ["/bin/sh", "-c", "RUSTFLAGS=\"${RUSTFLAGS:+$RUSTFLAGS }-D warnings\" exec cargo check --workspace --all-targets --no-default-features --target \"$1\"", "sh", "aarch64-apple-darwin"]
 cache-inputs = "declared"
 reads = [
     "fastgate/crates/**",
@@ -76,7 +80,7 @@ runner = "command"
 rung = "typecheck"
 selection = "default"
 cwd = "fastgate"
-command = ["env", "RUSTFLAGS=-D warnings", "cargo", "check", "--workspace", "--all-targets", "--no-default-features", "--target", "x86_64-pc-windows-msvc"]
+command = ["/bin/sh", "-c", "RUSTFLAGS=\"${RUSTFLAGS:+$RUSTFLAGS }-D warnings\" exec cargo check --workspace --all-targets --no-default-features --target \"$1\"", "sh", "x86_64-pc-windows-msvc"]
 cache-inputs = "declared"
 reads = [
     "fastgate/crates/**",
