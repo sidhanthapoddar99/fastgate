@@ -89,26 +89,46 @@ impl Lending {
     }
 }
 
-/// A wake for the moment the run has a target waiting: a thread blocks on a shared lock of the
-/// run's lending file, which it gets only once the coordinator lets the file go. `None` when the
-/// run keeps no lending file, as a run with one target does.
-fn waiter(dir: &Path) -> Option<std::sync::mpsc::Receiver<()>> {
+/// The wake of a member that lends: for the moment the run has a target waiting.
+enum Wake {
+    /// The run keeps no lending file, as a run with one target does: no target ever waits.
+    Never,
+    /// Sends once the coordinator lets the file go. A wake that ends without sending could not
+    /// keep looking, so it counts as one.
+    Armed(std::sync::mpsc::Receiver<()>),
+    /// The look could not be set up, so a target could wait unseen.
+    Failed,
+}
+
+/// Starts a thread on `spawn` that blocks on a shared lock of the run's lending file, which it gets
+/// only once the coordinator lets the file go.
+fn waiter(dir: &Path, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>) -> Wake {
     let path = dir.join(LENDING);
     if !path.exists() {
-        return None;
+        return Wake::Never;
     }
-    let file = open_lock_file(&path).ok()?;
+    let Ok(file) = open_lock_file(&path) else {
+        return Wake::Failed;
+    };
     let (send, woken) = std::sync::mpsc::channel();
+    let look = Box::new(move || {
+        if file.lock_shared().is_ok() {
+            let _ = file.unlock();
+            let _ = send.send(());
+        }
+    });
+    match spawn(look) {
+        Ok(()) => Wake::Armed(woken),
+        Err(_) => Wake::Failed,
+    }
+}
+
+/// Starts `look` on a thread of its own.
+fn thread(look: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("fastgate lending wake".into())
-        .spawn(move || {
-            if file.lock_shared().is_ok() {
-                let _ = file.unlock();
-                let _ = send.send(());
-            }
-        })
-        .ok()?;
-    Some(woken)
+        .spawn(look)
+        .map(drop)
 }
 
 /// Threads of the run that no target holds, which the run's coordinator lends as test slots until
@@ -401,14 +421,28 @@ impl Member {
     /// unless it runs on a slot of this member. Gives the time it stayed, or zero when it did not
     /// wait.
     pub(in crate::runner) fn linger(&self, stop: impl Fn() -> bool) -> Duration {
+        self.linger_on(stop, thread)
+    }
+
+    /// [`Member::linger`], with its wake started on `spawn`. A member whose wake cannot be set up
+    /// lends nothing, because a target could then wait for its width unseen until its deadline.
+    fn linger_on(
+        &self,
+        stop: impl Fn() -> bool,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+    ) -> Duration {
         let Some(dir) = self.dir.as_ref() else {
             return Duration::ZERO;
         };
         if lock(&self.member).is_none() || self.run_waits() {
             return Duration::ZERO;
         }
+        let woken = match waiter(dir, spawn) {
+            Wake::Failed => return Duration::ZERO,
+            Wake::Never => None,
+            Wake::Armed(woken) => Some(woken),
+        };
         self.give_all();
-        let woken = waiter(dir);
         let mut started = None;
         // The wants come first: a borrower takes a slot before it stops wanting one, so a slot
         // taken between the two looks is seen by the second.
@@ -419,11 +453,9 @@ impl Member {
             started.get_or_insert_with(Instant::now);
             fastgate_base::trace::record_poll_wakeup();
             match woken.as_ref().map(|woken| woken.recv_timeout(LINGER_TICK)) {
-                Some(Ok(())) => break,
+                Some(Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) => break,
                 Some(Err(std::sync::mpsc::RecvTimeoutError::Timeout)) => {}
-                Some(Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) | None => {
-                    std::thread::sleep(LINGER_TICK);
-                }
+                None => std::thread::sleep(LINGER_TICK),
             }
         }
         started.map_or(Duration::ZERO, |started| started.elapsed())

@@ -316,7 +316,12 @@ fn a_member_stops_lingering_once_the_run_has_a_target_waiting() {
     b.wants(true);
     std::thread::scope(|scope| {
         let lingering = scope.spawn(|| a.linger(|| false));
-        std::thread::sleep(Duration::from_millis(80));
+        // `a` gives its slot only after its wake is armed, so a lent slot shows both.
+        let until = Instant::now() + Duration::from_secs(10);
+        while !matches!(*lock(&a.own[0]), Own::Lent(_)) {
+            assert!(Instant::now() < until, "a never lent its slot");
+            std::thread::yield_now();
+        }
         assert!(!lingering.is_finished(), "a lends while no target waits");
         let asked = Instant::now();
         lending.set(true);
@@ -334,15 +339,50 @@ fn a_member_stops_lingering_once_the_run_has_a_target_waiting() {
 fn the_run_wakes_a_waiting_look_when_a_target_starts_to_wait() {
     let dir = pool();
     let mut lending = Lending::at(dir.path().to_owned()).expect("the run lends");
-    let woken = waiter(dir.path()).expect("the run's lending file");
+    let armed = |dir: &std::path::Path| match waiter(dir, thread) {
+        Wake::Armed(woken) => woken,
+        _ => panic!("the run's lending file arms a wake"),
+    };
+    let woken = armed(dir.path());
     assert!(woken.try_recv().is_err(), "no target waits yet");
     lending.set(true);
-    assert!(woken.recv().is_ok(), "the release wakes the look");
+    let wait = Duration::from_secs(10);
+    assert!(
+        woken.recv_timeout(wait).is_ok(),
+        "the release wakes the look"
+    );
     lending.set(false);
-    let woken = waiter(dir.path()).expect("the run's lending file");
+    let woken = armed(dir.path());
     assert!(woken.try_recv().is_err(), "the run lends again");
     assert!(
-        waiter(&dir.path().join("none")).is_none(),
+        matches!(waiter(&dir.path().join("none"), thread), Wake::Never),
         "no run, no wake"
     );
+}
+
+/// A member whose wake cannot be set up, or whose wake ends without a word, stops lending at once
+/// while a borrower still asks, because a target could wait for its width unseen.
+#[test]
+fn a_member_whose_wake_fails_stops_lending() {
+    let dir = pool();
+    let _lending = Lending::at(dir.path().to_owned()).expect("the run lends");
+    let refused = |_: Box<dyn FnOnce() + Send>| Err(std::io::Error::other("no thread"));
+    let dropped = |look: Box<dyn FnOnce() + Send>| {
+        drop(look);
+        Ok(())
+    };
+    let failures: [&dyn Fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()>; 2] =
+        [&refused, &dropped];
+    for spawn in failures {
+        let a = member_until(dir.path(), 1, Instant::now() + Duration::from_secs(30));
+        let b = member(dir.path(), 1);
+        b.wants(true);
+        let asked = Instant::now();
+        a.linger_on(|| false, spawn);
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "a stopped lending, not at its deadline"
+        );
+        b.wants(false);
+    }
 }
