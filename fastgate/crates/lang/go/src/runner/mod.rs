@@ -12,7 +12,7 @@ mod selection;
 use crate::{Folder, cache::Source, cache::headers, listed, trust::Trust};
 use command::Options;
 use fastgate_run::contract::{
-    Capabilities, Executed, Filter, Grain, Listing, ResultSink, RunCtx, Runner,
+    Capabilities, Executed, Filter, Grain, Listing, ResultSink, RunCtx, Runner, ToolReplay,
 };
 use fastgate_run::process::Ended;
 use fastgate_run::session::Phase;
@@ -120,12 +120,19 @@ impl GoRunner<'_> {
         selection: &Selection,
     ) -> Option<Trust> {
         let one_case = matches!(filter, Some(Filter::Case(_)));
-        if self.fresh || one_case || !ctx.run.wrap.is_empty() || options.unkeyed_flag() {
+        if self.fresh
+            || ctx.replay == ToolReplay::Off
+            || one_case
+            || !ctx.run.wrap.is_empty()
+            || options.unkeyed_flag()
+        {
             return None;
         }
         let packages = &selection.packages;
         self.cache(ctx)
-            .and_then(|cache| Trust::start(&cache, ctx.root, packages, !ctx.replay))
+            .and_then(|cache| {
+                Trust::start(&cache, ctx.root, packages, ctx.replay == ToolReplay::Forget)
+            })
             .map_err(|why| {
                 ctx.launcher
                     .note(&format!("every package runs, because {why}"));

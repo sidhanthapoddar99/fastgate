@@ -24,7 +24,7 @@ pub use parts::{PartReport, StopReason};
 pub use reuse::{keyed_environment, may_reuse, reused_report};
 pub use steps::{Preparation, Prepared};
 
-use crate::contract::{BuilderCompiler, CasePriority, Filter};
+use crate::contract::{BuilderCompiler, CasePriority, Filter, ToolReplay};
 use crate::driver::Event;
 use crate::machine::{LoadWatch, Machine, Seen, Share};
 use crate::skips::SkipList;
@@ -696,8 +696,16 @@ fn launch(
     } else {
         None
     };
-    let eligible = |cache: &&mut verdict_cache::Run<'_>| reuse::eligible(req, t, cache);
-    let mut cache = cache.filter(eligible);
+    let (mut cache, replay) = match cache {
+        Some(cache) if reuse::eligible(req, t, cache) => {
+            let replay = cache.replay(t.name);
+            (Some(cache), replay)
+        }
+        // A target excluded from lookup has no command inspection to
+        // establish that its runner can rely on a file-only result.
+        Some(_) => (None, ToolReplay::Off),
+        None => (None, ToolReplay::Allow),
+    };
     if let Some(cache) = cache.as_deref_mut() {
         cache.target_starts(t.name);
     }
@@ -705,8 +713,10 @@ fn launch(
         .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
-    let programs = cache.as_deref().and_then(|cache| cache.programs(t.name));
-    let replay = cache.as_deref().is_none_or(|cache| cache.replays(t.name));
+    let programs = cache
+        .as_deref()
+        .filter(|_| replay != ToolReplay::Off)
+        .and_then(|cache| cache.programs(t.name));
     let watch = (stage.watch, programs.as_ref(), replay);
     let started = target::In { compiler, ..*t };
     // Parts may follow their parent's steps or another part. Even the target's own steps

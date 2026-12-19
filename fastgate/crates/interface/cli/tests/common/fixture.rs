@@ -193,3 +193,26 @@ pub(crate) fn shim(folder: &Path, tool: &str, body: &str) -> String {
     let path = std::env::var("PATH").unwrap_or_default();
     format!("{}:{path}", bin.display())
 }
+
+/// A setup step with a client outside the checkout. Changing the image changes
+/// the service response without changing the command, the test or its files.
+pub(crate) fn container_step(dir: &Path) -> String {
+    let client = dir.join("docker");
+    super::write_script(
+        &client,
+        r#"#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+case "$1" in
+  run) cp image response ;;
+  image) test "$2" = inspect && cat image ;;
+  *) exit 2 ;;
+esac
+"#,
+    );
+    std::fs::write(dir.join("image"), "good").unwrap();
+    format!(
+        "[step.service]\ncommand = ['{}', 'run', 'fixture:1']\n",
+        client.display()
+    )
+}

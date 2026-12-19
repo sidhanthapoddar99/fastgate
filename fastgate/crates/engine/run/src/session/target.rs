@@ -142,7 +142,11 @@ fn outcome(pass: &Pass) -> Outcome {
 pub(super) fn run(
     req: &Request<'_>,
     t: &In<'_>,
-    (watch, programs, replay): (&LoadWatch, Option<&crate::contract::Programs>, bool),
+    (watch, programs, replay): (
+        &LoadWatch,
+        Option<&crate::contract::Programs>,
+        crate::contract::ToolReplay,
+    ),
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
     isolated_env: Option<BTreeMap<String, String>>,

@@ -194,6 +194,7 @@ pub(super) struct Reader<'a> {
     languages: &'a Languages<'a>,
     answers: &'a tools::Answers,
     sources: &'a super::reach::Sources,
+    external: &'a std::sync::Mutex<BTreeSet<String>>,
     configs: &'a [PathBuf],
     above: &'a BTreeMap<String, Vec<String>>,
     checked: &'a BTreeMap<String, Check>,
@@ -210,6 +211,7 @@ impl<'a> Run<'a> {
             languages: self.languages,
             answers: &self.answers,
             sources: &self.sources,
+            external: &self.external,
             configs: &self.configs,
             above: &self.above,
             checked: &self.checked,
@@ -277,7 +279,10 @@ impl Reader<'_> {
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
         let inspect = !compiles || !beside_it.is_empty() || !run.wrap.is_empty();
         let reach = if inspect && check.is_none() {
-            self.commands(run, (beside_it, !images.is_empty()), launched, listing)?
+            self.commands(run, (beside_it, !images.is_empty()), launched, listing)
+                .inspect_err(|_| {
+                    fastgate_base::sync::lock(self.external).insert(target.to_owned());
+                })?
         } else {
             Reach::default()
         };

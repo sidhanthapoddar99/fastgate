@@ -239,3 +239,37 @@ fn a_test_that_writes_into_another_s_folder_keeps_it_from_storing_a_pass() {
         "b's folder changed while it ran"
     );
 }
+
+#[test]
+fn external_service_state_bypasses_ctest_results_but_keeps_the_build_cache() {
+    let Some(programs) = Programs::new(Some(EVERY)) else {
+        return;
+    };
+    let folder = programs.project.tools.path();
+    let step = crate::common::fixture::container_step(folder);
+    programs.config(&format!("{step}{CONFIG}needs = ['service']\n"), "");
+    let source = test("a").replace(
+        "return part_a()",
+        &format!(
+            "FILE *response = fopen(\"{}\", \"r\"); if (!response || fgetc(response) != 'g') return 1; return part_a()",
+            folder.join("response").display()
+        ),
+    );
+    programs.edit("test_a.c", &source);
+    crate::common::commit(programs.project.sample.dir.path(), "require a service");
+    let (first, exit) = programs.run(&[]);
+    assert_eq!(exit, 0, "{first}");
+    assert_eq!(programs.said(), ["a", "b"]);
+    assert!(
+        first["targets"][0]["cache"].to_string().contains("docker"),
+        "{first}"
+    );
+    fs::write(folder.join("image"), "bad").unwrap();
+    let (doc, exit) = programs.run(&[]);
+    assert_eq!(fs::read_to_string(folder.join("response")).unwrap(), "bad");
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["cases"]["failed"], 1, "{doc}");
+    // CTest retries the failed case once. Neither executable was rebuilt.
+    assert_eq!(programs.said(), ["a", "a", "b"]);
+    assert!(programs.project.compiled().is_empty());
+}

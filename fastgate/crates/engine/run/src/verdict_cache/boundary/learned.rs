@@ -4,6 +4,7 @@
 //! pass. A missing or stale record costs nothing but this protection.
 
 use super::observed::{BOUND, exclude_name, stamp_unchanged};
+use crate::contract::ToolReplay;
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use crate::verdict_cache::{Pending, Run, snapshot::Snapshot};
@@ -68,16 +69,31 @@ impl Run<'_> {
         };
     }
 
-    /// Whether the target's own tool may answer from results it saved itself. Not while a file
-    /// the target's pass counts and Git never lists is other than the pass recorded it, because
-    /// such a tool keys a file by its size and time, which an edit can keep.
-    pub(crate) fn replays(&self, target: &str) -> bool {
-        let top = &self.place.repo.top;
+    /// Neither the runner's result cache nor a program pass holds external
+    /// state, even when image inspection could key the whole target.
+    pub(crate) fn replay(&mut self, target: &str) -> ToolReplay {
+        let images = self
+            .loaded
+            .project
+            .target
+            .get(target)
+            .is_some_and(|def| !def.value.container_images.is_empty());
+        let external = self
+            .external
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if images || external.contains(target) {
+            return ToolReplay::Off;
+        }
         let record = self
             .pending
             .get(target)
             .and_then(|p| p.learned.record.as_ref());
-        record.is_none_or(|record| record.moved(top).next().is_none())
+        if record.is_some_and(|record| record.moved(&self.place.repo.top).next().is_some()) {
+            ToolReplay::Forget
+        } else {
+            ToolReplay::Allow
+        }
     }
 
     /// Looks again at the learned files of a target that passed, after its run. One that is not as

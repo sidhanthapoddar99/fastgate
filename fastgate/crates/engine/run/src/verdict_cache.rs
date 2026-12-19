@@ -95,6 +95,9 @@ pub struct Run<'a> {
     languages: &'a Languages<'a>,
     answers: tools::Answers,
     sources: reach::Sources,
+    /// A command reached state that a file-only result cache cannot verify.
+    /// Snapshot workers can discover this before a target has a pending key.
+    external: std::sync::Mutex<BTreeSet<String>>,
     redactor: std::sync::OnceLock<crate::process::redact::Redactor>,
     reload: Reload<'a>,
     run_id: &'a str,
@@ -261,6 +264,7 @@ impl<'a> Run<'a> {
             answers: tools::Answers::new(keys),
             redactor: std::sync::OnceLock::new(),
             sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
+            external: Default::default(),
             reload,
             run_id: run.run_id,
             dir: run.dir,
