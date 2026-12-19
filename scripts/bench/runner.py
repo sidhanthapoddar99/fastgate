@@ -58,6 +58,7 @@ import broken  # noqa: E402
 from checkouts import cleanup_worktrees, edit_file, git_status, new_worktree, setup_repo  # noqa: E402
 import jobs  # noqa: E402
 from jobs import LIMITS, MEASURE, limited, limited_adapter, log, measure, run_line, warm_up  # noqa: E402
+import preflight  # noqa: E402
 import samples  # noqa: E402
 
 
@@ -233,6 +234,8 @@ def block_tools(block):
 def plan_faults(plan):
     """What would fail hours later: an unknown repo, scenario or tool, or a config that is not there.
     An unknown own tool is the worst, because an adapter's `case` without a match is a pass in no time."""
+    if not isinstance(plan, list) or not plan:
+        return ["expected a nonempty runner plan, not a fleet manifest"]
     faults = []
     for block in plan:
         repo = block["repo"]
@@ -243,11 +246,16 @@ def plan_faults(plan):
             faults.append(f"{repo}: its adapter does not load: {error}")
             continue
         for tool in tools:
-            if is_fastgate(tool) and project_root(repo) == PROJECTS:
-                name = adapter_value(repo, f'"$(config_name {shlex.quote(repo)} {shlex.quote(tool)})"')[0]
-                if not (PROJECTS / "configs" / f"{name}.fastgate.toml").is_file():
-                    faults.append(f"{repo}: {tool} has no config {name}.fastgate.toml")
-            elif not is_fastgate(tool) and tool not in known:
+            if is_fastgate(tool):
+                try:
+                    name = adapter_call(repo, shlex.join(["config_name", repo, tool]), capture=True).stdout.strip()
+                    root = project_root(repo) / "configs"
+                    preflight.layout(root / name)
+                    if tool.startswith("fastgate-arm-"):
+                        preflight.split_profile((root / "homes" / f"{tool}.toml").read_text())
+                except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                    faults.append(f"{repo}/{tool}: {error}")
+            elif tool not in known:
                 faults.append(f"{repo}: the adapter names no tool {tool}")
         names = [*block["scenarios"], *block.get("scenario_tools", {}), *block.get("samples", {})]
         faults += [f"{repo}: no scenario {name}" for name in dict.fromkeys(names) if name not in SCENARIOS]
@@ -260,8 +268,13 @@ def plan_faults(plan):
 
 def check_first(block, repo, tools):
     """The block's own stops, after its checkouts are ready and before its first scenario."""
+    for tool in tools:
+        if is_fastgate(tool) and tool not in jobs.BLOCK.dropped:
+            try:
+                preflight.installed(tool_dir(repo, tool), tool_home(repo, tool))
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                raise Stop(f"{repo}/{tool} preflight: {error} {getattr(error, 'stderr', '')}") from error
     if "preflight" in block:
-        import preflight  # only a plan that asks for it needs the module
         problems, facts = preflight.check({tool: (tool_dir(repo, tool), tool_home(repo, tool)) for tool in tools},
                                           project_root(repo) / "configs" / "homes", RESULTS / "configs", **block["preflight"])
         log("preflight", repo=repo, ok=not problems, problems=problems, **facts)

@@ -1,0 +1,9 @@
+paths = [
+    "rules/*",
+    "rules/testdata/**",
+]
+uses = ["pkg-model-rulefmt", "pkg-notifier", "pkg-tsdb-agent"]
+
+[target.go-rules]
+runner = "go"
+packages = ["./rules"]

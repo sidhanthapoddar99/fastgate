@@ -1,0 +1,9 @@
+paths = [
+    "model/rulefmt/*",
+    "model/rulefmt/testdata/**",
+]
+uses = ["pkg-template", "pkg-util-namevalidationutil"]
+
+[target.go-model-rulefmt]
+runner = "go"
+packages = ["./model/rulefmt"]

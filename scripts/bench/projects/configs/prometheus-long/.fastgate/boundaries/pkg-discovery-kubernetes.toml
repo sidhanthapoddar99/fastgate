@@ -1,0 +1,9 @@
+paths = [
+    "discovery/kubernetes/*",
+    "discovery/kubernetes/testdata/**",
+]
+uses = ["pkg-discovery", "pkg-util-strutil"]
+
+[target.go-discovery-kubernetes]
+runner = "go"
+packages = ["./discovery/kubernetes"]

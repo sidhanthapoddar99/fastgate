@@ -1,8 +1,0 @@
-# fastgate.toml for sphinx v9.2.0: the pytest suite.
-
-[boundary.suite]
-paths = ["**"]
-
-[target.python]
-boundary = "suite"
-runner = "pytest"

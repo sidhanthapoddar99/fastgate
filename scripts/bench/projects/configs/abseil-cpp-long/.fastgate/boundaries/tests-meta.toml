@@ -1,0 +1,11 @@
+paths = ["absl/meta/**/*_test.cc"]
+uses = ["configuration", "lib-algorithm", "lib-base", "lib-cleanup", "lib-container", "lib-crc", "lib-debugging", "lib-flags", "lib-functional", "lib-hash", "lib-log", "lib-memory", "lib-meta", "lib-numeric", "lib-profiling", "lib-status", "lib-strings", "lib-synchronization", "lib-time", "lib-types", "lib-utility"]
+
+[target.meta]
+runner = "command"
+command = ["sh", "-c", "export TZDIR=\"$PWD/absl/time/internal/cctz/testdata/zoneinfo\"; cmake --build build -j\"$FASTGATE_LEASE_THREADS\" && ctest --test-dir build/absl/meta -j\"$FASTGATE_LEASE_THREADS\" --output-junit \"$FASTGATE_JUNIT.ctest.xml\"; e=$?; python3 \"$(getent passwd \"$(id -u)\" | cut -d: -f6)/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" \"$FASTGATE_JUNIT.ctest.xml\"; exit $e"]
+junit = true
+threads = 8
+timeout = "90m"
+path-independent = true
+description = "CTest tests under absl/meta"

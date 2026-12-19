@@ -1,0 +1,2 @@
+paths = ["absl/synchronization/**"]
+ignore = ["absl/synchronization/**/*_test.cc"]

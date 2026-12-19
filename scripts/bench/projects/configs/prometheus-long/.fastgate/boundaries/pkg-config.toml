@@ -1,0 +1,40 @@
+paths = [
+    "config/*",
+    "config/testdata/**",
+]
+uses = [
+  "pkg-discovery-aws",
+  "pkg-discovery-azure",
+  "pkg-discovery-consul",
+  "pkg-discovery-digitalocean",
+  "pkg-discovery-dns",
+  "pkg-discovery-eureka",
+  "pkg-discovery-file",
+  "pkg-discovery-hetzner",
+  "pkg-discovery-http",
+  "pkg-discovery-ionos",
+  "pkg-discovery-kubernetes",
+  "pkg-discovery-linode",
+  "pkg-discovery-marathon",
+  "pkg-discovery-moby",
+  "pkg-discovery-nomad",
+  "pkg-discovery-oci",
+  "pkg-discovery-openstack",
+  "pkg-discovery-outscale",
+  "pkg-discovery-ovhcloud",
+  "pkg-discovery-puppetdb",
+  "pkg-discovery-scaleway",
+  "pkg-discovery-stackit",
+  "pkg-discovery-triton",
+  "pkg-discovery-uyuni",
+  "pkg-discovery-vultr",
+  "pkg-discovery-xds",
+  "pkg-discovery-zookeeper",
+  "pkg-model-relabel",
+  "pkg-storage-remote-azuread",
+  "pkg-storage-remote-googleiam",
+]
+
+[target.go-config]
+runner = "go"
+packages = ["./config"]

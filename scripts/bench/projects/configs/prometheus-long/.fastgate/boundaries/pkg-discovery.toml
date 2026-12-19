@@ -1,0 +1,9 @@
+paths = [
+    "discovery/*",
+    "discovery/testdata/**",
+]
+uses = ["pkg-discovery-targetgroup", "pkg-model-labels", "pkg-util-features", "pkg-util-testutil"]
+
+[target.go-discovery]
+runner = "go"
+packages = ["./discovery"]

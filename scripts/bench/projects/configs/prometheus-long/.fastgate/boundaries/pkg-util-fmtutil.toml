@@ -1,0 +1,9 @@
+paths = [
+    "util/fmtutil/*",
+    "util/fmtutil/testdata/**",
+]
+uses = ["pkg-model-exemplar", "pkg-model-histogram", "pkg-prompb"]
+
+[target.go-util-fmtutil]
+runner = "go"
+packages = ["./util/fmtutil"]

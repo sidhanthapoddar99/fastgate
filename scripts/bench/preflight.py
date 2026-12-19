@@ -64,18 +64,17 @@ def profile_lines(shown):
 def check_checkout(checkout, commit):
     problems = []
     # The tool's checkout commits its fastgate.toml (install_config says why), so HEAD may sit above
-    # the pinned commit, but only by changes to that one file.
-    dirty = [line for line in output("git", "status", "--porcelain", cwd=checkout).splitlines()
-             if line[3:] != CONFIG]
+    # the pinned commit, but only by changes to the installed configuration.
+    dirty = output("git", "status", "--porcelain", cwd=checkout).splitlines()
     if dirty:
-        problems.append(f"git status shows more than {CONFIG}: {dirty[:5]}")
+        problems.append(f"git status is dirty: {dirty[:5]}")
     above = subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=checkout,
                            capture_output=True, check=False)
     if above.returncode:
         problems.append(f"the checkout is not at commit {commit}")
     else:
         changed = output("git", "diff", "--name-only", commit, "HEAD", cwd=checkout).splitlines()
-        if set(changed) - {CONFIG}:
+        if set(changed) - {str(p) for p in files(checkout)}:
             problems.append(f"HEAD differs from commit {commit} in {changed[:5]}")
     if (checkout / "fastgate.local.toml").exists():  # Git ignores it, so git status would not say
         problems.append("the checkout holds a fastgate.local.toml")
@@ -110,7 +109,7 @@ def check(arms, homes, keep, version, commit):
             if used != flat(profile):
                 found.append(f"fastgate applies {used or 'no profile'}, not the arm's own")
             seen[tool] = {"fastgate": f"{path} {hashlib.sha256(open(path, 'rb').read()).hexdigest()}",
-                          "project config": (checkout / CONFIG).read_text(), "home config": home, "profile": profile}
+                          "project config": {str(p): (checkout / p).read_text() for p in files(checkout)}, "home config": home, "profile": profile}
         except (OSError, ValueError, IndexError, subprocess.CalledProcessError) as error:
             found.append(f"could not be checked: {error} {getattr(error, 'stderr', None) or ''}".strip())
         problems += [f"{tool}: {problem}" for problem in found]
@@ -126,7 +125,75 @@ def check(arms, homes, keep, version, commit):
     if not problems:
         for tool, (checkout, cache_home) in arms.items():
             (keep / tool).mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(checkout / CONFIG, keep / tool / "project.fastgate.toml")
+            for rel in files(checkout):
+                dest = keep / tool / ("project.fastgate.toml" if str(rel) == CONFIG else rel)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(checkout / rel, dest)
             shutil.copyfile(cache_home / "fastgate" / CONFIG, keep / tool / "home.fastgate.toml")
     return problems, {"profiles": {tool: seen[tool]["profile"] for tool in tools},
                       "binary": seen[tools[0]]["fastgate"] if tools else None}
+
+
+def files(root):
+    """Every installed project input, including the optional reads and ignore files."""
+    paths = [root / CONFIG, *sorted(root.glob(".fastgate/boundaries/*.toml")),
+             root / ".fastgate/.fastignore", root / ".fastgate/reads.toml"]
+    return [p.relative_to(root) for p in paths if p.is_file()]
+
+
+def layout(root):
+    """Catch structural errors in every selected config before setting up any checkout."""
+    if not (root / CONFIG).is_file():
+        raise ValueError(f"{root}: missing config directory or historical design")
+    main = tomllib.loads((root / CONFIG).read_text())
+    if {"boundary", "target", "ignore"} & main.keys():
+        raise ValueError(f"{root}: legacy inline configuration")
+    targets = {}
+    for p in root.glob(".fastgate/boundaries/*.toml"):
+        boundary = tomllib.loads(p.read_text())
+        for key in ("paths", "include", "uses"):
+            values = boundary.get(key, [])
+            if len(values) != len(set(values)):
+                raise ValueError(f"{p}: duplicate {key}")
+        for name, target in boundary.get("target", {}).items():
+            if name in targets:
+                raise ValueError(f"{p}: duplicate target {name}")
+            targets[name] = target
+    if not targets:
+        raise ValueError(f"{root}: no targets")
+    return list(targets.values())
+
+
+def cargo_inventory(metadata, profile, targets=()):
+    members = set(metadata["workspace_members"])
+    packages = {p["name"]: p for p in metadata["packages"] if p["id"] in members}
+    missing = set(profile.get("package", {})) - packages.keys()
+    if missing:
+        raise ValueError(f"profile names absent packages {sorted(missing)}")
+    for target in targets:
+        names = target.get("packages") or list(packages)
+        unknown = set(names) - packages.keys()
+        if unknown:
+            raise ValueError(f"absent packages {sorted(unknown)}")
+        for feature in target.get("features", []):
+            package, _, flag = feature.rpartition("/")
+            if not any(flag in packages[n]["features"] for n in names if not package or n == package):
+                raise ValueError(f"unknown feature {feature}")
+        tests = target.get("tests")
+        if isinstance(tests, list):
+            available = {t["name"] for n in names for t in packages[n]["targets"] if "test" in t["kind"]}
+            if set(tests) - available:
+                raise ValueError(f"unknown integration tests {sorted(set(tests) - available)}")
+
+
+def installed(checkout, home):
+    """Ask the actual binary and toolchain before starting the timer."""
+    targets = layout(checkout)
+    env = dict(os.environ, FASTGATE_HOME=str(home / "fastgate"))
+    output("fastgate", "config", "show", cwd=checkout, env=env)
+    rust = [t for t in targets if t.get("runner") == "rust"]
+    if rust:
+        profile = split_profile((home / "fastgate" / CONFIG).read_text())[1]
+        data = output("cargo", "metadata", "--no-deps", "--locked", "--offline",
+                      "--format-version", "1", cwd=checkout, env=env)
+        cargo_inventory(json.loads(data), profile, rust)

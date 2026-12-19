@@ -1,0 +1,9 @@
+paths = [
+    "tracing/*",
+    "tracing/testdata/**",
+]
+uses = ["pkg-config"]
+
+[target.go-tracing]
+runner = "go"
+packages = ["./tracing"]

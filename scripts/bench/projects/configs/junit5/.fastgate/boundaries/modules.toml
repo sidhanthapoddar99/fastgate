@@ -1,0 +1,9 @@
+paths = [
+    "junit-*/**",
+    "gradle/**",
+    "*.gradle.kts",
+    "gradle.properties",
+    "gradlew",
+    "gradlew.bat",
+]
+ignore = ["junit-vintage-engine/src/test/**"]

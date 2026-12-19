@@ -24,7 +24,7 @@ os.environ["FG_LAB"] = "/nonexistent-lab"       # the modules below read it once
 sys.path.insert(0, str(SCRIPTS))
 import sweep  # noqa: E402
 
-CONFIG = '[target.all]\nrunner = "command"\n'
+CONFIG = "# toy\n"
 
 
 def until(condition, seconds, what):
@@ -58,7 +58,10 @@ class Lab(unittest.TestCase):
             subprocess.run(["git", "-C", str(source), *words], check=True)
         shutil.copyfile(HERE / "toy.sh", private / "repos/toy.sh")
         shutil.copy(HERE / "fake-fastgate.py", self.lab / "bin/fastgate")
-        self.config = private / "configs/toy.fastgate.toml"
+        self.config = private / "configs/toy/fastgate.toml"
+        boundaries = self.config.parent / ".fastgate/boundaries"
+        boundaries.mkdir(parents=True)
+        (boundaries / "data.toml").write_text('paths = ["data/**"]\n[target.all]\nrunner = "command"\ncommand = ["true"]\n')
         self.config.write_text(CONFIG)
         self.env = {**os.environ, "FG_LAB": str(self.lab), "FG_RESULTS": str(self.lab / "results"), "FG_REFERENCE": "0",
                     "BENCH_PRIVATE_DIR": str(private), "FG_INSTANCE": "test", "PYTHONDONTWRITEBYTECODE": "1",

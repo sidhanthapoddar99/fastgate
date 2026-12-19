@@ -1,0 +1,14 @@
+paths = [
+    "util/zeropool/*",
+    "util/zeropool/testdata/**",
+]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[target.go-util-zeropool]
+runner = "go"
+packages = ["./util/zeropool"]

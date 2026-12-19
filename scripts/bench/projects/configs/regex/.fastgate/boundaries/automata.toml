@@ -1,0 +1,9 @@
+paths = ["regex-automata/**"]
+uses = ["syntax", "harness"]
+
+[target.regex-automata]
+runner = "command"
+command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex-automata", "--", "--skip", "util::pool::tests::thread_owner"]
+env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
+threads = 8
+description = "regex-automata's tests on wasm32-wasip1"

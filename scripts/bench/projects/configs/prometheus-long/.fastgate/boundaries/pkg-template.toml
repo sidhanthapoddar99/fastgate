@@ -1,0 +1,9 @@
+paths = [
+    "template/*",
+    "template/testdata/**",
+]
+uses = ["storage-and-query"]
+
+[target.go-template]
+runner = "go"
+packages = ["./template"]

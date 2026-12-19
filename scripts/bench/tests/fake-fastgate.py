@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 
+if sys.argv[1:3] == ["config", "show"]:
+    sys.exit(0)
 if "--version" in sys.argv:
     print("fastgate 0.0.0-fake")
     sys.exit(0)

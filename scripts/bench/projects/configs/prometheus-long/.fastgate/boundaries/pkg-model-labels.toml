@@ -1,0 +1,14 @@
+paths = [
+    "model/labels/*",
+    "model/labels/testdata/**",
+]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[target.go-model-labels]
+runner = "go"
+packages = ["./model/labels"]

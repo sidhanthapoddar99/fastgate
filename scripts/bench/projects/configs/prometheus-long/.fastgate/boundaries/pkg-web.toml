@@ -1,0 +1,9 @@
+paths = [
+    "web/*",
+    "web/testdata/**",
+]
+uses = ["pkg-util-netconnlimit", "pkg-web-api-v1", "pkg-web-ui"]
+
+[target.go-web]
+runner = "go"
+packages = ["./web"]

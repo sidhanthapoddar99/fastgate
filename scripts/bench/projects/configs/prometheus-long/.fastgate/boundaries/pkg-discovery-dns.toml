@@ -1,0 +1,9 @@
+paths = [
+    "discovery/dns/*",
+    "discovery/dns/testdata/**",
+]
+uses = ["pkg-discovery-refresh"]
+
+[target.go-discovery-dns]
+runner = "go"
+packages = ["./discovery/dns"]

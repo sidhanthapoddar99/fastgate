@@ -16,15 +16,15 @@ declare -ga BREAKS=() MORE_TOOLS=()
 # before every run that the checkout still holds what configs/ holds now, and install it again if not.
 install_config() {      # $1 = checkout, $2 = the config's name, $3... = extra files
   local checkout=$1 repo=$2 file; shift 2
-  local own=(fastgate.toml)
-  cp "$CONFIGS/$repo.fastgate.toml" "$checkout/fastgate.toml"
-  # The project's reads table, when the benchmark keeps one for this config.
-  if [[ -f $CONFIGS/$repo.reads.toml ]]; then
-    mkdir -p "$checkout/.fastgate"
-    cp "$CONFIGS/$repo.reads.toml" "$checkout/.fastgate/reads.toml"
-    own+=(.fastgate/reads.toml)
-  fi
-  for file in "$@"; do cp "$CONFIGS/files/$file" "$checkout/$file"; done
+  local source="$CONFIGS/$repo" own=(fastgate.toml)
+  [[ -f "$source/fastgate.toml" ]] || { echo "missing or historical config: $repo" >&2; return 1; }
+  for file in "$source"/.fastgate/boundaries/*.toml "$source"/.fastgate/{.fastignore,reads.toml}; do
+    [[ -f $file ]] || continue
+    own+=("${file#"$source"/}")
+  done
+  mkdir -p "$checkout/.fastgate/boundaries" || return 1
+  for file in "${own[@]}"; do cp "$source/$file" "$checkout/$file" || return 1; done
+  for file in "$@"; do cp "$CONFIGS/files/$file" "$checkout/$file" || return 1; done
   if [[ -n $(git -C "$checkout" status --porcelain --ignored -- "${own[@]}" "$@") ]]; then
     git -C "$checkout" add -f "${own[@]}" "$@"
     git -C "$checkout" -c user.name=fastgate-bench -c user.email=bench@localhost \

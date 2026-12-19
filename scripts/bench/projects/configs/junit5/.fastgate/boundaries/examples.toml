@@ -1,0 +1,10 @@
+paths = ["documentation/**"]
+uses = ["modules"]
+
+[target.documentation]
+runner = "command"
+command = ["bash", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; rm -rf documentation/build/test-results/test; ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :documentation:test --rerun --console=plain; e=$?; python3 \"$HOME/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" 'documentation/build/test-results/test/*.xml'; exit $e"]
+junit = true
+threads = 8
+path-independent = true
+description = "The user guide's example tests"
