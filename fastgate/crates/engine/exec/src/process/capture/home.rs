@@ -161,14 +161,20 @@ impl Session {
             &mut kill,
             Some(&mut poll),
         );
-        let mut seen = match drained {
-            Ok(seen) => seen,
+        let settled = match settle_drained(
+            &home,
+            drained,
+            "the child's exit could not be confirmed",
+            "process retirement could not be confirmed",
+        ) {
+            Ok(settled) => settled,
             Err(failure) => {
-                let proved = retire(&home, vec![failure.child]).is_ok();
                 return ObservedRun {
                     exit: Err(Failed::Incomplete(failure.why)),
-                    wall: None,
-                    retired: if proved {
+                    wall: failure
+                        .wall
+                        .map(|wall| wall.saturating_sub(spawned - started)),
+                    retired: if failure.proved {
                         Retired::Proved
                     } else {
                         Retired::Unproved
@@ -176,53 +182,36 @@ impl Session {
                 };
             }
         };
+        let mut seen = settled.drained;
         let wall = seen.wall.map(|wall| wall.saturating_sub(spawned - started));
-        let Some(leader) = seen.child.take() else {
-            let _ = home.kill();
-            owned::block_launches();
-            return ObservedRun {
-                exit: Err(Failed::Incomplete(
-                    "the child's exit could not be confirmed".into(),
-                )),
-                wall,
-                retired: Retired::Unproved,
-            };
-        };
-        let retired = retire(&home, vec![leader]);
-        let proved = retired.is_ok();
         let stopped = seen.termination == drain::Termination::Stopped;
-        let exit = retired
-            .and_then(|_| match seen.unread.take().or(seen.unseen.take()) {
-                Some(why) => Err(Failed::Incomplete(why)),
-                None => Ok(()),
-            })
-            .and_then(|()| {
-                let [out, _] = std::mem::take(&mut seen.captured);
-                let out = out.ok_or_else(|| {
-                    Failed::Incomplete("the report stream did not reach its end".into())
+        let exit = match seen.unread.take().or(seen.unseen.take()) {
+            Some(why) => Err(Failed::Incomplete(why)),
+            None => Ok(()),
+        }
+        .and_then(|()| {
+            let [out, _] = std::mem::take(&mut seen.captured);
+            let out = out.ok_or_else(|| {
+                Failed::Incomplete("the report stream did not reach its end".into())
+            })?;
+            if let Some(mut report) = report {
+                super::sealed::keep(&mut report, &out).map_err(|e| {
+                    Failed::Incomplete(format!("the report could not be kept: {e}"))
                 })?;
-                if let Some(mut report) = report {
-                    super::sealed::keep(&mut report, &out).map_err(|e| {
-                        Failed::Incomplete(format!("the report could not be kept: {e}"))
-                    })?;
-                }
-                Ok(())
-            })
-            .map(|()| {
-                if stopped {
-                    ObservedExit::Stopped
-                } else {
-                    ObservedExit::Exited(seen.exit)
-                }
-            });
+            }
+            Ok(())
+        })
+        .map(|()| {
+            if stopped {
+                ObservedExit::Stopped
+            } else {
+                ObservedExit::Exited(seen.exit)
+            }
+        });
         ObservedRun {
             exit,
             wall,
-            retired: if proved {
-                Retired::Proved
-            } else {
-                Retired::Unproved
-            },
+            retired: Retired::Proved,
         }
     }
 }
@@ -259,27 +248,18 @@ fn finish(
     drained: Result<drain::Drained, drain::MonitorFailed>,
     limit: Duration,
 ) -> Result<Output, Failed> {
-    let mut seen = match drained {
-        Ok(seen) => seen,
-        Err(failure) => {
-            retire(home, vec![failure.child])?;
-            return Err(Failed::Incomplete(failure.why));
-        }
-    };
-    let Some(leader) = seen.child.take() else {
-        // The exit watcher still owns the leader, so the home cannot be shown empty: end what
-        // it holds and keep later starts away.
-        let _ = home.kill();
-        owned::block_launches();
-        return Err(Failed::Incomplete(
-            "the child's exit could not be confirmed".into(),
-        ));
-    };
-    let retired = retire(home, vec![leader])?;
+    let settled = settle_drained(
+        home,
+        drained,
+        "the child's exit could not be confirmed",
+        "process retirement could not be confirmed",
+    )
+    .map_err(|failure| Failed::Incomplete(failure.why))?;
+    let seen = settled.drained;
     if let Some(why) = seen.unread.or(seen.unseen) {
         return Err(Failed::Incomplete(why));
     }
-    verify_completion(seen.termination, limit, retired, seen.abandoned)?;
+    verify_completion(seen.termination, limit, settled.retire, seen.abandoned)?;
     let [stdout, stderr] = seen.captured;
     Ok(Output {
         code: seen.exit,
@@ -288,17 +268,77 @@ fn finish(
     })
 }
 
-/// Reaps the leaders and proves the home empty; a tree that cannot be shown gone fails the
-/// capture, and the home has already blocked later starts.
-fn retire(home: &Home, exited: Vec<Exited>) -> Result<Retire, Failed> {
+/// Settled result after draining a producer and proving its exclusive home empty.
+pub(in crate::process) struct Settled {
+    pub(in crate::process) drained: drain::Drained,
+    pub(in crate::process) retire: Retire,
+}
+
+/// Failure from settling a drained producer, keeping whether retirement itself was proved and the
+/// observed wall time if the drain produced one.
+pub(in crate::process) struct SettleFailed {
+    pub(in crate::process) why: String,
+    pub(in crate::process) wall: Option<Duration>,
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(in crate::process) proved: bool,
+}
+
+/// Reaps the drained leader and proves `home` empty. When the exit watcher kept the leader, ends
+/// what the home holds and blocks later starts.
+pub(in crate::process) fn settle_drained(
+    home: &Home,
+    drained: Result<drain::Drained, drain::MonitorFailed>,
+    missing_exit: &str,
+    unknown_retire: &str,
+) -> Result<Settled, SettleFailed> {
+    let mut seen = match drained {
+        Ok(seen) => seen,
+        Err(failure) => {
+            return Err(match retire(home, vec![failure.child], unknown_retire) {
+                Ok(_) => SettleFailed {
+                    why: failure.why,
+                    wall: None,
+                    proved: true,
+                },
+                Err(why) => SettleFailed {
+                    why,
+                    wall: None,
+                    proved: false,
+                },
+            });
+        }
+    };
+    let Some(leader) = seen.child.take() else {
+        // The exit watcher still owns the leader, so the home cannot be shown empty: end what
+        // it holds and keep later starts away.
+        let _ = home.kill();
+        owned::block_launches();
+        return Err(SettleFailed {
+            why: missing_exit.to_owned(),
+            wall: seen.wall,
+            proved: false,
+        });
+    };
+    match retire(home, vec![leader], unknown_retire) {
+        Ok(retire) => Ok(Settled {
+            drained: seen,
+            retire,
+        }),
+        Err(why) => Err(SettleFailed {
+            why,
+            wall: seen.wall,
+            proved: false,
+        }),
+    }
+}
+
+/// Reaps the leaders and proves the home empty; a tree that cannot be shown gone fails with
+/// `unknown_retire` (or the home's own fault), and the home has already blocked later starts.
+fn retire(home: &Home, exited: Vec<Exited>, unknown_retire: &str) -> Result<Retire, String> {
     let retired = home.retire(exited, Sharing::Exclusive);
     match (retired.retire, retired.fault) {
-        (Retire::Unknown, fault) => {
-            Err(Failed::Incomplete(fault.unwrap_or_else(|| {
-                "process retirement could not be confirmed".into()
-            })))
-        }
-        (_, Some(why)) => Err(Failed::Incomplete(why)),
+        (Retire::Unknown, fault) => Err(fault.unwrap_or_else(|| unknown_retire.to_owned())),
+        (_, Some(why)) => Err(why),
         (retire, None) => Ok(retire),
     }
 }
