@@ -529,10 +529,19 @@ fn external_package_edit(project: &Project, home: &Path) {
 
 #[test]
 fn program_resolution_tracks_an_absolute_uv_environment() {
+    uv_environment("uv");
+}
+
+#[test]
+fn program_resolution_tracks_an_uppercase_uv_executable() {
+    uv_environment("UV.EXE");
+}
+
+fn uv_environment(program: &str) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("venv");
     environment(&home, "1");
-    let uv = dir.path().join("uv");
+    let uv = dir.path().join(program);
     crate::common::write_script(&uv, "#!/bin/sh\nexec sh note\n");
     let command = words(&format!("'{}', 'run', 'note'", uv.display()));
     let project = Project::command(&format!(
@@ -544,20 +553,31 @@ fn program_resolution_tracks_an_absolute_uv_environment() {
 
 #[test]
 fn program_resolution_tracks_a_script_shim_and_a_manager_link() {
+    managed_environment("pytest");
+}
+
+#[test]
+fn program_resolution_asks_for_the_full_dotted_shim_name() {
+    for program in ["python3.12", "py.test"] {
+        managed_environment(program);
+    }
+}
+
+fn managed_environment(program: &str) {
     for link in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("venv");
         environment(&home, "1");
-        let tool = home.join("bin/pytest");
+        let tool = home.join("bin").join(program);
         crate::common::write_script(&tool, "#!/bin/sh\nexec sh note\n");
         let owner = dir.path().join(if link { ".mise" } else { ".pyenv" });
-        let shim = owner.join("shims/pytest");
+        let shim = owner.join("shims").join(program);
         let manager = owner.join(if link { "bin/mise" } else { "bin/pyenv" });
         fs::create_dir_all(shim.parent().unwrap()).unwrap();
         fs::create_dir_all(manager.parent().unwrap()).unwrap();
         let run = format!("exec '{}' \"$@\"\n", tool.display());
         let body = format!(
-            "#!/bin/sh\nif [ \"$1 $2\" = 'which pytest' ]; then echo '{}'; exit; fi\n{run}",
+            "#!/bin/sh\nif [ \"$1 $2\" = 'which {program}' ]; then echo '{}'; exit; fi\n{run}",
             tool.display()
         );
         crate::common::write_script(&manager, &body);

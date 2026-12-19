@@ -28,6 +28,20 @@ pub(super) enum Program {
     Idle,
 }
 
+/// A dot can be part of the requested tool or version, as in py.test or python3.12.
+fn program_name(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    if cfg!(windows)
+        && let Some((program, suffix)) = name.rsplit_once('.')
+        && ["exe", "cmd", "bat", "com"]
+            .iter()
+            .any(|ext| suffix.eq_ignore_ascii_case(ext))
+    {
+        return Some(program);
+    }
+    Some(name)
+}
+
 /// What `path`, which the search in `cwd` along `search` found, is. Without a way to ask, a
 /// stand-in is an error, because its version cannot be known.
 pub(super) fn classify(
@@ -35,7 +49,7 @@ pub(super) fn classify(
     (cwd, search): (&Path, &OsStr),
     which: Option<&Which<'_>>,
 ) -> Result<Program, Unkeyable> {
-    let Some(name) = path.file_stem().and_then(OsStr::to_str) else {
+    let Some(name) = program_name(path) else {
         return Ok(Program::Itself);
     };
     let Some(manager) = manager(path, name, (cwd, search))? else {
@@ -66,7 +80,7 @@ fn manager(
 ) -> Result<Option<PathBuf>, Unkeyable> {
     let real = fastgate_base::path::canonical(path)
         .map_err(|_| refusal("an executable could not be resolved"))?;
-    let stem = real.file_stem().and_then(OsStr::to_str).unwrap_or_default();
+    let stem = program_name(&real).unwrap_or_default();
     if stem == "mise" && name != "mise" {
         return Ok(Some(real));
     }

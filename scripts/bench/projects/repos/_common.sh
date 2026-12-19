@@ -18,6 +18,12 @@ install_config() {      # $1 = checkout, $2 = the config's name, $3... = extra f
   local checkout=$1 repo=$2 file; shift 2
   local source="$CONFIGS/$repo" own=(fastgate.toml)
   [[ -f "$source/fastgate.toml" ]] || { echo "missing or historical config: $repo" >&2; return 1; }
+  # A config can declare its helpers so a warm checkout also sees additions.
+  if [[ -f "$source/extra-files" ]]; then
+    local -a helpers
+    mapfile -t helpers < "$source/extra-files" || return 1
+    set -- "${helpers[@]}"
+  fi
   for file in "$source"/.fastgate/boundaries/*.toml "$source"/.fastgate/{.fastignore,reads.toml}; do
     [[ -f $file ]] || continue
     own+=("${file#"$source"/}")

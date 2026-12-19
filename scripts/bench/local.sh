@@ -6,7 +6,6 @@
 #   --cpus   the cores the whole run may use; give it the count the plan's server has
 #   --lab    holds the checkouts, homes and results (default: /var/tmp/fastgate-lab)
 #   --one    one sample per cell, to try the scripts; it still builds and tests
-# junit5 and abseil-cpp run on the server only: their configs name a script at its path there.
 set -euo pipefail
 BENCH_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$BENCH_DIR/../common/_lib.sh"
@@ -16,7 +15,7 @@ source "$BENCH_DIR/_projects.sh"
 plan='' binary='' cpus=0-7 lab=/var/tmp/fastgate-lab one=()
 while (( $# )); do
   case $1 in
-    -h|--help) sed -n '2,9s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,8s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
     --fastgate) binary=${2:-}; shift 2 ;;
     --cpus) cpus=${2:-}; shift 2 ;;
     --lab) lab=${2:-}; shift 2 ;;

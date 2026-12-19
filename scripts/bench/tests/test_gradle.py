@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -26,6 +27,41 @@ printf '%s\n' "$HOME" "${GRADLE_USER_HOME-}"
                                            env=dict(os.environ, HOME=str(root)), text=True)
             for home in text.splitlines():
                 self.assertTrue(Path(home).is_relative_to(tool), home)
+
+    def test_warm_up_preserves_the_mise_installation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            command = r"""
+set -euo pipefail
+original=$HOME
+mise() {
+    [[ $HOME == "$original" ]] || return 99
+    if [[ $1 == where ]]; then echo "$HOME/java"; fi
+}
+source "$1/repos/junit5.sh"
+tool_env fastgate "$2"
+first=$JAVA_HOME
+tool_env fastgate "$2"
+[[ $JAVA_HOME == "$first" && $HOME == "$2/home" ]]
+"""
+            subprocess.run(["bash", "-c", command, "_", PROJECTS, Path(tmp) / "cache"],
+                           env=dict(os.environ, HOME=tmp), check=True)
+
+    def test_warm_checkout_updates_the_previous_extra_file_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q", root], check=True)
+            probe = r"""
+from pathlib import Path
+import adapter, sys
+root = Path(sys.argv[1])
+(root / ".git/fastgate-bench-config").write_text("junit5\n")
+assert adapter.config_state("junit5", "fastgate", root)["config_reinstalled"]
+assert not adapter.config_state("junit5", "fastgate", root)["config_reinstalled"]
+"""
+            subprocess.run([sys.executable, "-B", "-c", probe, root], cwd=PROJECTS.parent,
+                           env=dict(os.environ, BENCH_PRIVATE_DIR=""), check=True)
+            for name in ("bench.init.gradle.kts", "junit-merge.py"):
+                self.assertEqual((root / name).read_bytes(), (PROJECTS / "configs/files" / name).read_bytes())
 
     def test_lock_held_during_the_task_and_merge_and_failures_propagate(self):
         config = PROJECTS / "configs/junit5/.fastgate/boundaries/examples.toml"

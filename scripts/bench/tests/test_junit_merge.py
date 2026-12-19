@@ -29,6 +29,14 @@ class Merge(unittest.TestCase):
                 self.assertNotEqual(self.merge("first.xml", "second.xml").returncode, 0)
                 self.assertFalse(self.out.exists())
 
+    def test_explicit_empty_outer_suite_is_valid_beside_real_cases_only(self):
+        outer = self.root / "outer.xml"
+        outer.write_text('<testsuite tests="0" failures="0" errors="0" skipped="0"/>')
+        self.assertNotEqual(self.merge("outer.xml").returncode, 0)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.merge("outer.xml", "first.xml").returncode, 0)
+        self.assertEqual(len(ET.parse(self.out).findall(".//testcase")), 1)
+
     def test_overlapping_patterns_do_not_duplicate_cases(self):
         self.assertNotEqual(self.merge("first.xml", "first*.xml").returncode, 0)
 

@@ -179,10 +179,10 @@ impl Place<'_> {
             }
         }
         let told = self.env.get("UV_PROJECT_ENVIRONMENT").filter(|_| {
-            reach
-                .words
-                .iter()
-                .any(|word| matches!(base(word), "uv" | "uv.exe"))
+            reach.words.iter().any(|word| {
+                let name = base(word);
+                name.eq_ignore_ascii_case("uv") || name.eq_ignore_ascii_case("uv.exe")
+            })
         });
         let told = told.map(|home| self.files.root().join(home));
         found.environments.extend(told.filter(|home| home.is_dir()));

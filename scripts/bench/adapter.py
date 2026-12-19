@@ -95,10 +95,12 @@ def config_state(repo, tool, checkout):
         if is_fastgate(tool):
             raise RuntimeError(f"{repo}/{tool}: the adapter installed no config in {checkout}")
         return {}
-    name, *extra = note.read_text().split()
+    name, *recorded = note.read_text().split()
     configs = project_root(repo) / "configs"
     import preflight
     root = configs / name
+    manifest = root / "extra-files"
+    extra = manifest.read_text().splitlines() if manifest.is_file() else recorded
     paths = preflight.files(root)
     expected = {str(file): sha256(root / file) for file in paths}
     expected.update({file: sha256(configs / "files" / file) for file in extra})
@@ -110,7 +112,7 @@ def config_state(repo, tool, checkout):
                    if not (Path(checkout) / file).is_file() or digest != sha256(Path(checkout) / file)]
         return differs or git(checkout, "status", "--porcelain", "--", *expected).splitlines()
 
-    again = bool(stale())
+    again = extra != recorded or bool(stale())
     if again:
         adapter_call(repo, shlex.join(["install_config", str(checkout), name, *extra]), capture=True)
         if left := stale():

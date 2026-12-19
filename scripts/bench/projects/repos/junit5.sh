@@ -20,12 +20,19 @@ COMMENT='//'
 # Gradle's daemon JVM is Java 25 (gradle/gradle-daemon-jvm.properties).
 
 repo_setup() {
-  install_config "$1" junit5 bench.init.gradle.kts junit-merge.py
+  install_config "$1" junit5
 }
 
+# Warm-up calls tool_env twice in the same shell. Resolve the JDK once,
+# while mise can still see its own installation under the original HOME.
+bench_jdk=''
 tool_env() {            # $1 = tool, $2 = cache home
-  mise install -q java@temurin-25 > /dev/null || return 1
-  export JAVA_HOME; JAVA_HOME="$(mise where java@temurin-25)" || return 1
+  if [[ -z $bench_jdk ]]; then
+    mise install -q java@temurin-25 > /dev/null || return 1
+    bench_jdk=$(mise where java@temurin-25) || return 1
+    [[ -n $bench_jdk ]] || return 1
+  fi
+  export JAVA_HOME="$bench_jdk"
   if is_fastgate "$1"; then fastgate_env "$2" "$1" || return 1; fi
   export HOME="${2:?}/home" GRADLE_USER_HOME="$2/gradle-home"
   mkdir -p "$HOME" "$GRADLE_USER_HOME"

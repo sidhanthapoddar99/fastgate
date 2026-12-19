@@ -16,14 +16,16 @@ def suites(path):
     if root.tag not in {"testsuite", "testsuites"}:
         raise ValueError(f"{path} is not a JUnit report")
     result = [root] if root.tag == "testsuite" else root.findall("testsuite")
-    if not result or not any(s.find(".//testcase") is not None for s in result):
-        raise ValueError(f"{path} has no test cases")
+    if not result:
+        raise ValueError(f"{path} has no test suites")
     if root.tag == "testsuites" and any(child.tag != "testsuite" for child in root):
         raise ValueError(f"{path} has unexpected content outside its suites")
     for suite in root.iter():
         if suite.tag not in {"testsuite", "testsuites"}:
             continue
         cases = list(suite.iter("testcase"))
+        if not cases and suite.tag == "testsuite" and "tests" not in suite.attrib:
+            raise ValueError(f"{path} has no test cases or explicit zero count")
         counts = {"tests": len(cases)}
         for tag, attr in (("failure", "failures"), ("error", "errors"), ("skipped", "skipped")):
             counts[attr] = sum(c.find(tag) is not None for c in cases)
@@ -46,8 +48,8 @@ def merge(out, patterns):
                 raise ValueError(f"duplicate report or output in inputs: {path}")
             seen.add(path)
             combined.extend(suites(path))
-    if not seen:
-        raise ValueError("no report patterns supplied")
+    if combined.find(".//testcase") is None:
+        raise ValueError("no test cases across the reports")
     with tempfile.NamedTemporaryFile(dir=out.parent, delete=False) as result:
         ET.ElementTree(combined).write(result, encoding="utf-8", xml_declaration=True)
     Path(result.name).replace(out)
