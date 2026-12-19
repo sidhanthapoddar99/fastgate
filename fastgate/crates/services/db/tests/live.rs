@@ -228,6 +228,12 @@ fn gc_drops_only_retired_runs(session: &Session, marks: &Path) {
     let (nothing, leased, unleased) = (id(), id(), id());
     let (nothing, leased, unleased) = (nothing.as_str(), leased.as_str(), unleased.as_str());
     let mut rf = session.file.clone();
+    // The borrower must be live while after-copy runs. Closing its stdin
+    // retires it deterministically before collection sees the orphan.
+    let mut owner = fastgate_base::launch::spawn(
+        std::process::Command::new("cat").stdin(std::process::Stdio::piped()),
+    )
+    .expect("copy owner");
     for run in [nothing, leased, unleased] {
         let queue_lease = common::admit(&db_dir(), marks);
         let queue_run = queue_lease.run().clone();
@@ -240,7 +246,7 @@ fn gc_drops_only_retired_runs(session: &Session, marks: &Path) {
             database: "good".into(),
             project_root: "/x".into(),
             queue_run,
-            pid: 2_000_000_000,
+            pid: owner.id(),
             started_at: String::new(),
         };
         records::reserve_run(&mut mgmt, &row, 1).expect("recorded");
@@ -250,9 +256,10 @@ fn gc_drops_only_retired_runs(session: &Session, marks: &Path) {
     std::fs::create_dir_all(&rf.cases_dir).expect("mkdir");
     rf.write(&rf.cases_dir.with_extension("json"))
         .expect("run file");
-    let orphan = fastgate_db::lifecycle::open(&rf, Some("live::helper"), By::Wrap, 2_000_000_000)
-        .expect("a leased copy")
-        .lease;
+    let copy = fastgate_db::lifecycle::open(&rf, Some("live::helper"), By::Wrap, owner.id());
+    assert!(owner.wait().expect("reap the copy owner").success());
+    let orphan = copy.expect("a leased copy").lease;
+    assert!(marks.join(&orphan.name).is_file(), "after-copy ran");
     let target = |db: &str| session.file.target(0, db);
     let (template, schemas) = (&session.file.template, &session.file.schemas);
     let stray =
