@@ -164,6 +164,7 @@ pub struct Started {
     began: Instant,
     startup: StartTimers,
     foreground: Option<handoff::Foreground>,
+    owner_hold: Option<handoff::OwnerHold>,
     progress: Option<wait::CommandObserver>,
     /// The launcher's scope, pinned once it was proved to hold the launcher, so its kills and
     /// systemd-oomd marks can still be read once the launcher is lost and the scope collected.
@@ -375,6 +376,7 @@ impl Lease {
             began: Instant::now(),
             startup,
             foreground,
+            owner_hold: None,
             progress: None,
             launcher_scope: None,
         })))

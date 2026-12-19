@@ -10,6 +10,7 @@ fn run_slice(id: &str) -> RunSlice {
     RunSlice {
         dir: PathBuf::from("/sys/fs/cgroup/x").join(&name),
         claim: SliceClaim::new(&name, id).expect("claim"),
+        bind_scope: None,
         pin: None,
         name,
     }
@@ -234,11 +235,13 @@ fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
     let dir = manager::find_manager(root, Some(&session), Some(uid)).expect("real sibling manager");
     let name = format!("fastgate_login_probe_{}.slice", std::process::id());
     let claim = SliceClaim::new(&name, &name).expect("claim");
-    start_transient(&claim, client::default_deadline()).expect("real StartTransientUnit call");
+    start_transient(&claim, None, client::default_deadline())
+        .expect("real StartTransientUnit call");
     let slice = RunSlice {
         dir: dir.join(&name),
         name,
         claim,
+        bind_scope: None,
         pin: None,
     };
     let confirmed = slice.confirm(client::default_deadline());
@@ -295,7 +298,7 @@ struct LiveRunner(RunSlice);
 
 impl LiveRunner {
     fn create(slice: RunSlice) -> Self {
-        start_transient(&slice.claim, client::default_deadline())
+        start_transient(&slice.claim, None, client::default_deadline())
             .expect("manager accepted the test slice");
         let mut owned = Self(slice);
         let (pin, identity) = owned
@@ -470,7 +473,7 @@ fn a_runner_create_collision_and_sweep_leave_the_other_unit_intact() {
     };
     let before = inode();
     assert!(matches!(
-        start_transient(&pending.claim, client::default_deadline()),
+        start_transient(&pending.claim, None, client::default_deadline()),
         Err(StartFailure::Uncertain(_))
     ));
     sweep_runner_claims(root);

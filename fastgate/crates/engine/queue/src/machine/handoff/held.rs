@@ -112,8 +112,114 @@ fn timeout() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "launch handoff deadline elapsed")
 }
 
-/// The starter's side of the foreground permission. Nothing listens here: the starter's interrupt
-/// reaches the launcher as the run's cancel mark, so the launcher never asks.
+/// What `Foreground::answer` decided for a waiting launcher.
+#[derive(Debug)]
+pub(crate) enum ForegroundReply {
+    #[allow(dead_code)]
+    Waiting,
+    #[allow(dead_code)]
+    Denied,
+    Granted(OwnerHold),
+}
+
+/// Starter-side handle kept for signature parity with Linux; macOS and Windows watch the
+/// starter's kernel identity directly via `ExitWaiter`.
+#[derive(Debug)]
+pub(crate) struct OwnerHold;
+
+/// Launcher-side event watch over the foreground starter (and optional private-queue test owner)
+/// backed by `kqueue NOTE_EXIT` on macOS and `WaitForSingleObject` on Windows.
+pub(crate) struct OwnerLife {
+    gone: Arc<AtomicBool>,
+}
+
+/// What woke the supervisor while waiting on the payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WaitEvent {
+    ChildExited,
+    OwnerGone,
+    Timeout,
+}
+
+impl OwnerLife {
+    fn from_identity(pid: u32, birth: u64) -> Self {
+        let gone = Arc::new(AtomicBool::new(false));
+        Self::watch_identity(&gone, pid, birth);
+        Self { gone }
+    }
+
+    fn watch_identity(gone: &Arc<AtomicBool>, pid: u32, birth: u64) {
+        let waiter = fastgate_base::process::Identity::of(pid)
+            .ok()
+            .flatten()
+            .filter(|who| who.birth.number() == birth)
+            .and_then(|who| fastgate_base::process::ExitWaiter::new(&who).ok());
+        let Some(waiter) = waiter else {
+            gone.store(true, std::sync::atomic::Ordering::Release);
+            return;
+        };
+        let flag = Arc::clone(gone);
+        let spawned = std::thread::Builder::new()
+            .name("fastgate-owner-watch".into())
+            .spawn(move || {
+                // Block on kernel exit event with no polling; exits when the process ends or
+                // when this launcher exits.
+                while waiter
+                    .wait(Instant::now() + Duration::from_secs(24 * 3600))
+                    .ok()
+                    == Some(false)
+                {}
+                flag.store(true, std::sync::atomic::Ordering::Release);
+            });
+        if spawned.is_err() {
+            gone.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Attaches the test harness's owner process when running under a private test runtime.
+    pub(crate) fn with_test_owner(owner: Option<Self>) -> Option<Self> {
+        let Some((pid, birth)) = test_owner_from_env() else {
+            return owner;
+        };
+        let life = owner.unwrap_or_else(|| Self {
+            gone: Arc::new(AtomicBool::new(false)),
+        });
+        Self::watch_identity(&life.gone, pid, birth);
+        Some(life)
+    }
+
+    fn is_gone(&self) -> bool {
+        self.gone.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+fn test_owner_from_env() -> Option<(u32, u64)> {
+    std::env::var_os("FG_TEST_RUNTIME")?;
+    let raw = std::env::var("FG_TEST_OWNER").ok()?;
+    let (pid, birth) = raw.split_once(':')?;
+    Some((pid.parse().ok()?, birth.parse().ok()?))
+}
+
+pub(crate) fn wait_child_or_owner(
+    pinned: &crate::machine::procs::Pinned,
+    owner: Option<&OwnerLife>,
+    wait: Duration,
+) -> Result<WaitEvent, String> {
+    if owner.is_some_and(OwnerLife::is_gone) {
+        return Ok(WaitEvent::OwnerGone);
+    }
+    if crate::machine::procs::exited_within(pinned, wait)? {
+        return Ok(WaitEvent::ChildExited);
+    }
+    if owner.is_some_and(OwnerLife::is_gone) {
+        Ok(WaitEvent::OwnerGone)
+    } else {
+        Ok(WaitEvent::Timeout)
+    }
+}
+
+/// The starter's side of the foreground permission. Carries the starter's verified identity so
+/// the launcher can watch for starter death via the OS kernel.
 #[derive(Debug)]
 pub(crate) struct Foreground {
     pub(crate) name: String,
@@ -125,15 +231,16 @@ impl Foreground {
         let (_, nonce) = crate::launch::ack_name(ack)
             .split_once('+')
             .ok_or_else(|| io::Error::other("the receipt has no launch nonce"))?;
+        let me = fastgate_base::process::Identity::this()?;
         Ok(Self {
-            name: format!("fastgate-start-{}-{nonce}", std::process::id()),
+            name: format!("fastgate-start-{}:{}-{nonce}", me.pid, me.birth.number()),
         })
     }
 
-    /// No launcher asks here, so the decision counts as delivered.
-    pub(crate) fn answer(&self, launcher: u32) -> io::Result<bool> {
+    /// No launcher asks over a socket here, so the decision counts as delivered immediately.
+    pub(crate) fn answer(&self, launcher: u32) -> io::Result<ForegroundReply> {
         let _ = launcher;
-        Ok(true)
+        Ok(ForegroundReply::Granted(OwnerHold))
     }
 
     pub(crate) fn exited_within(
@@ -145,14 +252,26 @@ impl Foreground {
     }
 }
 
-/// The launcher's side of the foreground permission: the starter's interrupt arrives as the
-/// cancel mark, which the launcher reads under admission just before it authorizes the start.
-pub(crate) fn foreground_permits(name: &str, deadline: Option<Instant>) -> io::Result<bool> {
-    let _ = name;
+/// The launcher's side of the foreground permission: binds an event-driven kernel exit watch to
+/// the starter's identity.
+pub(crate) fn foreground_permits(
+    name: &str,
+    deadline: Option<Instant>,
+) -> io::Result<Option<OwnerLife>> {
     if deadline.is_some_and(|end| Instant::now() >= end) {
         return Err(timeout());
     }
-    Ok(true)
+    let identity = name
+        .strip_prefix("fastgate-start-")
+        .and_then(|rest| rest.split_once('-'))
+        .and_then(|(id, _)| id.split_once(':'))
+        .and_then(|(pid, birth)| Some((pid.parse().ok()?, birth.parse().ok()?)))
+        .ok_or_else(|| io::Error::other("the foreground starter identity is invalid"))?;
+    let life = OwnerLife::from_identity(identity.0, identity.1);
+    if life.is_gone() {
+        return Ok(None);
+    }
+    Ok(Some(life))
 }
 
 /// The launcher's side of the payload gate: the run's unit, ready to take the payload. A launch

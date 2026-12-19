@@ -15,6 +15,7 @@ fn fixed_run() -> RunSlice {
         dir: PathBuf::from("/sys/fs/cgroup/fixture-manager/app.slice/app-qfixture.slice")
             .join(&name),
         claim: SliceClaim::new(&name, id).expect("claim"),
+        bind_scope: None,
         pin: None,
         name,
     }
@@ -78,7 +79,7 @@ fn a_target_scope_starts_with_the_pinned_words() {
 fn run_slice_snapshot() -> String {
     let run = fixed_run();
     let deadline = Instant::now() + std::time::Duration::from_secs(30);
-    let cmd = super::start::transient_command(&run.claim, deadline);
+    let cmd = super::start::transient_command(&run.claim, None, deadline);
     let mut out = String::from("== run slice start\n");
     let _ = writeln!(
         out,
@@ -105,4 +106,27 @@ fn the_run_slice_starts_with_the_pinned_busctl_call() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/isolation/systemd/scope/argv_snapshot/run-slice.txt");
     crate::snapshot::check(path, &run_slice_snapshot(), "the run slice start call");
+}
+
+#[test]
+fn bound_run_slice_includes_binds_to_and_after_properties() {
+    let run = fixed_run();
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    let cmd = super::start::transient_command(&run.claim, Some("lfixture.scope"), deadline);
+    let words: Vec<String> = cmd
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        words
+            .windows(4)
+            .any(|w| w == ["BindsTo", "as", "1", "lfixture.scope"]),
+        "{words:?}"
+    );
+    assert!(
+        words
+            .windows(4)
+            .any(|w| w == ["After", "as", "1", "lfixture.scope"]),
+        "{words:?}"
+    );
 }

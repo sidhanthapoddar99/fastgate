@@ -7,30 +7,50 @@ use std::time::Instant;
 
 /// Starts the transient slice `name` with swap off, in one D-Bus call, which leaves no drop-in
 /// file behind and goes away when the slice stops.
-pub(super) fn start_transient(claim: &SliceClaim, deadline: Instant) -> Result<(), StartFailure> {
-    let mut cmd = transient_command(claim, deadline);
+pub(super) fn start_transient(
+    claim: &SliceClaim,
+    bind_scope: Option<&str>,
+    deadline: Instant,
+) -> Result<(), StartFailure> {
+    let mut cmd = transient_command(claim, bind_scope, deadline);
     start_with(&mut cmd, claim.name(), deadline)
 }
 
 /// The `busctl` call that starts the run's slice for `claim`, swap off.
-pub(super) fn transient_command(claim: &SliceClaim, deadline: Instant) -> Command {
+pub(super) fn transient_command(
+    claim: &SliceClaim,
+    bind_scope: Option<&str>,
+    deadline: Instant,
+) -> Command {
     let mut cmd = manager_command("busctl");
     let description = claim.description();
-    crate::isolation::systemd::cgroup::transient::call(
-        &mut cmd,
-        deadline,
-        claim.name(),
-        &[
-            ["Description", "s", &description],
-            ["MemorySwapMax", "t", "0"],
-            // A slice asks for I/O accounting itself, so the manager keeps the `io` controller on
-            // for it until the slice stops. Otherwise it turns `io` off when the last scope that
-            // asked for it ends, which deletes the slice's `io.stat` before its writes are read
-            // and makes a new one, with a new counter, when the next scope starts. A manager that
-            // does not delegate `io` accepts the setting and counts nothing.
-            ["IOAccounting", "b", "true"],
-        ],
-    );
+    let properties = [
+        ["Description", "s", &description],
+        ["MemorySwapMax", "t", "0"],
+        // A slice asks for I/O accounting itself, so the manager keeps the `io` controller on
+        // for it until the slice stops. Otherwise it turns `io` off when the last scope that
+        // asked for it ends, which deletes the slice's `io.stat` before its writes are read
+        // and makes a new one, with a new counter, when the next scope starts. A manager that
+        // does not delegate `io` accepts the setting and counts nothing.
+        ["IOAccounting", "b", "true"],
+    ];
+    if let Some(scope) = bind_scope {
+        let scopes = [scope];
+        crate::isolation::systemd::cgroup::transient::call_with_lists(
+            &mut cmd,
+            deadline,
+            claim.name(),
+            &properties,
+            &[("BindsTo", &scopes), ("After", &scopes)],
+        );
+    } else {
+        crate::isolation::systemd::cgroup::transient::call(
+            &mut cmd,
+            deadline,
+            claim.name(),
+            &properties,
+        );
+    }
     cmd
 }
 
