@@ -212,7 +212,7 @@ fn a_quiet_machine_with_a_stale_ring_is_admitted_without_a_wait() {
 #[test]
 fn a_peers_own_load_takes_no_wait() {
     let mut live = Live {
-        lease: super::super::entries::tests::lease("peer", 8, 256 << 20),
+        lease: fixture_lease("peer", 8),
         memory_now: None,
         cpu_threads: None,
         remaining_threads: None,
