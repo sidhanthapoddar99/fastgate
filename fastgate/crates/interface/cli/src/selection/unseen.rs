@@ -10,12 +10,49 @@ use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Changes, Reason, Unseen, Why};
+use std::cell::OnceCell;
 use std::path::Path;
 
+/// Both declared reads and step inputs use the same Git listing, only when needed.
+pub(crate) struct Candidates<'a> {
+    repo: &'a Repo,
+    ignored: OnceCell<Option<Vec<String>>>,
+    members: OnceCell<Option<Vec<String>>>,
+}
+
+impl<'a> Candidates<'a> {
+    pub(crate) fn new(repo: &'a Repo) -> Self {
+        Self {
+            repo,
+            ignored: OnceCell::new(),
+            members: OnceCell::new(),
+        }
+    }
+
+    fn ignored(&self) -> Option<&[String]> {
+        self.ignored
+            .get_or_init(|| self.repo.ignored_candidates().ok())
+            .as_deref()
+    }
+
+    pub(super) fn step_entries(&self) -> Option<impl Iterator<Item = &String>> {
+        let members = self
+            .members
+            .get_or_init(|| self.repo.unverified_members())
+            .as_deref()?;
+        Some(members.iter().chain(self.ignored()?))
+    }
+}
+
 /// Each target and the reason a file Git never lists gives to look it up.
-pub(crate) fn unseen(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec<(String, Reason)> {
+pub(crate) fn unseen(
+    loaded: &Loaded,
+    candidates: &Candidates<'_>,
+    changes: &Changes,
+) -> Vec<(String, Reason)> {
+    let repo = candidates.repo;
     let records = records(loaded, repo);
-    let mut found = declared(loaded, repo, &records);
+    let mut found = declared(loaded, candidates, &records);
     if records.is_empty() {
         return found;
     }
@@ -53,8 +90,12 @@ pub(crate) fn unseen(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec<(St
 }
 
 /// The targets whose config names ignored files, for themselves or for the whole project.
-fn declared(loaded: &Loaded, repo: &Repo, records: &Records) -> Vec<(String, Reason)> {
-    let candidates = std::cell::OnceCell::new();
+fn declared(
+    loaded: &Loaded,
+    candidates: &Candidates<'_>,
+    records: &Records,
+) -> Vec<(String, Reason)> {
+    let repo = candidates.repo;
     let names = |name: &&String| {
         if loaded.project.fastignore.has_exceptions() {
             return true;
@@ -72,7 +113,7 @@ fn declared(loaded: &Loaded, repo: &Repo, records: &Records) -> Vec<(String, Rea
         if reads.iter().all(known) {
             return false;
         }
-        let Ok(entries) = candidates.get_or_init(|| repo.ignored_candidates()) else {
+        let Some(entries) = candidates.ignored() else {
             return true;
         };
         fastgate_cache::declared::may_read_ignored(reads, entries)

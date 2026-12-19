@@ -236,6 +236,7 @@ impl<'a> Run<'a> {
         let jobs = self.prepare_jobs(asked);
         let taken = self.take(&jobs, &listing);
         for (job, outcome) in jobs.into_iter().zip(taken) {
+            self.observe_preparation(&job.target, outcome.as_ref().ok());
             if let Ok(before) = outcome {
                 digests.insert(job.target, before.digest().to_owned());
             }
@@ -323,6 +324,7 @@ impl<'a> Run<'a> {
         let taken = self.take(&jobs, lookups);
         let mut matched = Vec::new();
         for (job, outcome) in jobs.into_iter().zip(taken) {
+            self.observe_preparation(&job.target, outcome.as_ref().ok());
             match self.finish_lookup(job, outcome, lookups, snapshots) {
                 Ok(Some(found)) => matched.push(found),
                 Ok(None) => {}
@@ -563,7 +565,7 @@ impl<'a> Run<'a> {
     /// would, then runs fresh to compare.
     fn sort(&mut self, looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
         // A read audit runs every target fresh, whatever the store holds.
-        if self.audit {
+        if self.audit || self.preparation.contains_key(&looked.target) {
             self.wait(looked, None);
             return None;
         }

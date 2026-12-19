@@ -369,7 +369,7 @@ pub struct PerFileDef {
 }
 
 /// A step several targets share, such as staging a build their tests read. It runs from the
-/// project root, at most once per run, before the first target that needs it.
+/// project root before its consumers. A shared recipe can retry once in fresh staging.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]

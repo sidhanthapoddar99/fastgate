@@ -81,12 +81,25 @@ impl Run<'_> {
     /// Decides each of `asked` before the run has a grant, and keeps the note of each one settled.
     pub fn answer(
         mut self,
+        selected: &[String],
         asked: &[(String, BTreeMap<String, String>)],
         inspected: impl FnOnce(&fastgate_cache::files::Files),
     ) -> Answered {
         let at = unix_now();
         self.draw_test_samples();
-        let decided = self.decide_all(asked);
+        let mut decided = self.decide_all(asked);
+        // A partial answer travels under a size limit. Even a hit can be
+        // left behind for its worker, making its recipe necessary. Leave
+        // stepped targets together until the coordinator knows the demand.
+        if decided.reused.len() < selected.len() {
+            decided.reused.retain(|name, _| {
+                if self.loaded.config.runs[name].needs.is_empty() {
+                    return true;
+                }
+                self.forget(name);
+                false
+            });
+        }
         if let Some(files) = self.files.as_deref() {
             inspected(files);
         }
@@ -157,6 +170,18 @@ impl Run<'_> {
                 self.store.remember_failure(&keys.failed, self.run_id);
             }
         }
+    }
+
+    /// Check whether a common recipe has any work left. The worker still
+    /// decides each part and publishes the only note under its actual grant.
+    pub fn probe_parts(&mut self, asked: Vec<Asked>) -> super::Decided {
+        let jobs = self.placed(asked);
+        let decided = self.decide_all(&jobs);
+        for (name, _) in jobs {
+            self.forget(&name);
+            self.above.remove(&name);
+        }
+        decided
     }
 
     /// A worker runs one part. Its key also includes the steps of the selected parent.
@@ -253,6 +278,7 @@ mod tests {
                 why: "it matches".into(),
                 changed: Vec::new(),
                 changed_ignored: None,
+                preparation: None,
                 ignored_pass: None,
                 changed_environment: Default::default(),
                 origin: Some("run-1".into()),

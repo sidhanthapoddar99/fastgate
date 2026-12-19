@@ -220,7 +220,7 @@
       "additionalProperties": {
         "$ref": "#/$defs/StepDef"
       },
-      "description": "Steps several targets share, by name, such as staging a build that their tests read. A\ntarget that `needs` a step runs after it, and a step runs at most once per run.",
+      "description": "Steps several targets share, by name, such as staging a build that their tests read. A\ntarget that `needs` a step waits for it. Shared setup retries once if inputs move.",
       "default": {},
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
@@ -470,7 +470,7 @@
       "required": [
         "command"
       ],
-      "description": "A step several targets share, such as staging a build their tests read. It runs from the\nproject root, at most once per run, before the first target that needs it."
+      "description": "A step several targets share, such as staging a build their tests read. It runs from the\nproject root before its consumers. A shared recipe can retry once in fresh staging."
     },
     "GroupDef": {
       "type": "object",

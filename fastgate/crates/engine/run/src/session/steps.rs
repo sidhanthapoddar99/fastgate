@@ -1,4 +1,4 @@
-//! The steps a target needs, each run at most once per run, before the first target that needs it.
+//! The steps a target needs, each run once per preparation attempt.
 //! A step passes only when its command exits 0 inside its time limit and its whole tree ends by
 //! itself, because a target that reads a step's output must not start while the step still writes.
 
@@ -20,6 +20,8 @@ use std::time::Duration;
 pub struct Prepared {
     staging: PathBuf,
     serial: bool,
+    #[serde(default)]
+    pub seal: crate::verdict_cache::preparation::Seal,
     pub passed: Vec<String>,
     pub failed: Option<(String, Option<String>)>,
 }
@@ -65,6 +67,7 @@ pub(super) fn shared(
     let mut result = Prepared {
         staging: preparation.staging.clone(),
         serial: false,
+        seal: Default::default(),
         passed: Vec::new(),
         failed: None,
     };
@@ -100,7 +103,6 @@ enum Handoff {
     #[default]
     Pending,
     Installed,
-    Local,
     Changed,
 }
 
@@ -120,6 +122,7 @@ impl Prepared {
         Self {
             staging,
             serial: false,
+            seal: Default::default(),
             passed: Vec::new(),
             failed: Some((step.to_owned(), Some(STOPPED.to_owned()))),
         }
@@ -127,15 +130,16 @@ impl Prepared {
 }
 
 impl Done {
-    pub(super) fn unverified(&mut self, mismatch: crate::verdict_cache::PreparationMismatch) {
-        use crate::verdict_cache::PreparationMismatch;
-        self.handoff = match mismatch {
-            PreparationMismatch::Changed => Handoff::Changed,
-            PreparationMismatch::Unproven => Handoff::Local,
-        };
+    pub(super) fn unverified(&mut self) {
+        self.handoff = Handoff::Changed;
     }
 
     fn install(&mut self, req: &Request<'_>, prepared: &Prepared) -> Result<(), String> {
+        if prepared.seal.blocked()
+            && let Some(change) = &prepared.seal.change
+        {
+            return Err(change.message());
+        }
         match self.handoff {
             Handoff::Changed => return Err("inputs changed during shared preparation".into()),
             Handoff::Pending if !prepared.serial => {
@@ -169,9 +173,7 @@ pub(super) fn run_needed(
         cache.is_some_and(|run| run.inspected(name))
     });
     for name in &run.needs {
-        if let Some(prepared) = req.prepared
-            && !matches!(done.handoff, Handoff::Local)
-        {
+        if let Some(prepared) = req.prepared {
             if prepared.passed.contains(name) {
                 if let Err(why) = done.install(req, prepared) {
                     return Some((name.clone(), Some(why)));
@@ -369,12 +371,13 @@ pub(super) fn blocked(
         req.dir
     };
     let log = dir.path().join(log_name(step));
+    let reason = match req.prepared.and_then(|p| p.seal.change.as_ref()) {
+        Some(change) if req.prepared.is_some_and(|p| p.seal.blocked()) => change.message(),
+        _ => failed_text(step, why, &log),
+    };
     let d = Diagnostic::error(
         &code::STEP_FAILED,
-        format!(
-            "target `{name}` did not run: {}",
-            failed_text(step, why, &log)
-        ),
+        format!("target `{name}` did not run: {reason}"),
     );
     faulted(name, log, d)
 }

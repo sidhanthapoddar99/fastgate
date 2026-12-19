@@ -26,3 +26,11 @@ fn go_sources(target: &str, runs: &BTreeMap<String, Run>) -> Vec<String> {
         _ => Vec::new(),
     }
 }
+
+/// Render the same bounded comparison in a run and a retained explanation.
+pub(crate) fn preparation(cache: &serde_json::Value) -> Option<String> {
+    let detail = cache.get("preparation")?;
+    let change: fastgate_cache::ordinary::PreparationChange =
+        serde_json::from_value(detail.clone()).ok()?;
+    Some(change.message())
+}

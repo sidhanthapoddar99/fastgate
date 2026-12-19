@@ -15,6 +15,8 @@ mod left;
 mod narrowed;
 mod outside;
 mod permit;
+pub mod preparation;
+pub mod preparation_note;
 mod proof;
 mod python;
 mod reach;
@@ -24,11 +26,6 @@ mod shadow;
 mod snapshot;
 mod suites;
 mod tools;
-
-pub(crate) enum PreparationMismatch {
-    Changed,
-    Unproven,
-}
 
 pub use answered::{Answer, Answered, Asked, Moved};
 pub use boundary::{Audit, Unclaimed, platform_warning};
@@ -132,7 +129,10 @@ pub struct Run<'a> {
     contracts: boundary::Contracts,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
-    /// Starting snapshot digests captured before the run started any target, keyed by target name.
+    /// Shared setup evidence is separate from the bounded diagnostic notes.
+    revisions: Option<preparation::Revisions>,
+    preparation: BTreeMap<String, fastgate_cache::ordinary::PreparationChange>,
+    /// The accepted starting snapshot for each target, before its build.
     starting_snapshots: BTreeMap<String, String>,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
     /// or `None` when it took none. A file that changed later is named when a shared build is
@@ -295,6 +295,8 @@ impl<'a> Run<'a> {
             wrong: Vec::new(),
             contracts: boundary::Contracts::default(),
             drawn: BTreeSet::new(),
+            revisions: None,
+            preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
@@ -413,6 +415,7 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                note.preparation = self.preparation.get(&name).cloned();
                 if let Some(changes) = &mut note.changed_ignored {
                     changes.redact(|name| redactor.protects(name));
                 }
@@ -930,23 +933,21 @@ impl Run<'_> {
         &mut self,
         target: &str,
         now: Option<&String>,
-    ) -> Result<(), PreparationMismatch> {
+        seal: &preparation::Seal,
+    ) -> Result<(), Unkeyable> {
         let prior = self.starting_snapshots.get(target);
-        // An unkeyable worker with no snapshot at either end has no pass to publish.
-        if prior == now {
+        if prior.is_some() && prior == now && self.confirms(target, seal) {
             return Ok(());
         }
-        let mismatch = match prior {
-            Some(_) => PreparationMismatch::Changed,
-            None => PreparationMismatch::Unproven,
-        };
+        if prior.is_none() && now.is_none() && !seal.blocked() && !self.requires_preparation(target)
+        {
+            return Ok(());
+        }
         self.forget(target);
         self.settled.remove(target);
-        self.refuse(
-            target,
-            "the shared preparation inputs could not be verified",
-        );
-        Err(mismatch)
+        let why = "the shared preparation inputs could not be verified";
+        self.refuse(target, why);
+        Err(Unkeyable(why.into()))
     }
 
     pub(crate) fn inspected(&self, target: &str) -> bool {
@@ -1060,6 +1061,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         why: why.into(),
         changed: Vec::new(),
         changed_ignored: None,
+        preparation: None,
         ignored_pass: None,
         changed_environment: ChangedEnvironment::Unchanged,
         origin: None,
