@@ -9,13 +9,13 @@ use super::{
     output_fault,
 };
 use crate::frame::LogDirectory;
-use crate::frame::emit;
+use crate::frame::emit::{self, JobPacket};
 use crate::frame::worker::SharedSteps;
 use fastgate_base::RunId;
 use fastgate_run::session::{Prepared, graph::State};
 use fastgate_workspace::config::{Config, JobId};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The shared steps of a run, ready to start.
 pub(super) struct Steps<'a> {
@@ -153,25 +153,32 @@ impl Driver<'_, '_> {
 /// it left for the leaves, and each step's report.
 fn steps_report(job: &TargetJob, report: std::fs::File, exit: i32) -> Done {
     let (packet, _) = emit::read_job_packet(report).map_err(output_fault)?;
-    let doc = &packet.document;
-    let prepared = packet.evidence.and_then(|evidence| evidence.prepared);
-    // The result names the staging folder the coordinator made, because every leaf that needs the
-    // steps takes its files from there.
     let staging = job.steps.as_ref().map(|steps| steps.staging.as_path());
-    match prepared {
-        Some(prepared)
-            if doc["run_id"] == job.run.as_str()
-                && doc["exit_code"] == exit
-                && Some(prepared.staging()) == staging =>
-        {
-            let steps = doc["steps"].as_array().cloned().unwrap_or_default();
-            Ok((prepared, steps))
-        }
-        _ => Err(fault(format!(
-            "the shared steps' worker exited {exit} without their result: {}",
-            packet.diagnostics.trim()
-        ))),
+    judged(packet, (job.run.as_str(), staging), exit)
+}
+
+/// The steps' result in `packet`, from the worker of run `run` that exited with `exit`. It must
+/// name the staging folder the coordinator made, because every leaf that needs the steps takes its
+/// files from there. A worker that exits other than 0 though no step failed met a fault of its
+/// own, such as a tree not shown ended, so its files are not used and the run ends with its error.
+fn judged(packet: JobPacket, (run, staging): (&str, Option<&Path>), exit: i32) -> Done {
+    let doc = &packet.document;
+    let ours = doc["run_id"] == run && doc["exit_code"] == exit;
+    let prepared = packet.evidence.and_then(|evidence| evidence.prepared);
+    let why = packet.diagnostics.trim();
+    let Some(prepared) = prepared.filter(|prepared| ours && Some(prepared.staging()) == staging)
+    else {
+        return Err(fault(format!(
+            "the shared steps' worker exited {exit} without their result: {why}"
+        )));
+    };
+    if exit != 0 && prepared.failed.is_none() {
+        return Err(fault(format!(
+            "the shared steps' worker exited {exit} though no step failed: {why}"
+        )));
     }
+    let steps = doc["steps"].as_array().cloned().unwrap_or_default();
+    Ok((prepared, steps))
 }
 
 /// Panics once the steps ran, in a test build's run that asks for it, so a test can prove that a
@@ -181,5 +188,51 @@ fn panic_for_test() {
         && std::env::var_os("FG_TEST_PANIC_IN_STEPS").is_some()
     {
         panic!("the test asked the shared steps' supervisor to panic");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JobPacket, judged};
+    use serde_json::json;
+    use std::path::Path;
+
+    /// The packet of a steps worker of run `run` that left its files in `staging` with every step
+    /// passed, exited `exit` and said `why`.
+    fn packet(staging: &str, exit: i32, why: &str) -> JobPacket {
+        serde_json::from_value(json!({
+            "document": {"run_id": "r1", "exit_code": exit, "steps": [{"name": "gen", "status": "passed"}]},
+            "diagnostics": why,
+            "evidence": {
+                "reason": null,
+                "filter_missed": false,
+                "cases": [],
+                "prepared": {"staging": staging, "serial": false, "passed": ["gen"], "failed": null},
+            },
+        }))
+        .expect("a packet")
+    }
+
+    #[test]
+    fn a_steps_worker_that_failed_with_every_step_passed_releases_no_files() {
+        let why = "error[FG8010]: the run's slice did not stop";
+        let Err(failure) = judged(packet("/s", 3, why), ("r1", Some(Path::new("/s"))), 3) else {
+            panic!("a worker fault must not release the steps' files");
+        };
+        assert!(format!("{failure:?}").contains("FG8010"), "{failure:?}");
+        let passed = judged(packet("/s", 0, ""), ("r1", Some(Path::new("/s"))), 0);
+        assert!(
+            passed.is_ok_and(|(prepared, steps)| prepared.failed.is_none() && steps.len() == 1)
+        );
+    }
+
+    #[test]
+    fn a_steps_result_that_names_another_staging_folder_is_refused() {
+        let other = judged(
+            packet("/elsewhere", 0, ""),
+            ("r1", Some(Path::new("/s"))),
+            0,
+        );
+        assert!(other.is_err());
     }
 }
