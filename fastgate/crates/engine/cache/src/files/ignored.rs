@@ -112,6 +112,54 @@ pub struct Ignored {
     named: Vec<String>,
 }
 
+/// Serializable ignored-state inventory for coordinator-to-worker handoff inside one run.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct IgnoredHandoff {
+    installed: Digests,
+    files: Digests,
+    revisions: Digests,
+    folders: Vec<String>,
+    packages: Vec<String>,
+    unwatched: Vec<PathBuf>,
+    uncovered: Vec<PathBuf>,
+    unopened: Vec<PathBuf>,
+    links: Vec<(PathBuf, PathBuf)>,
+    named: Vec<String>,
+}
+
+impl Ignored {
+    pub(crate) fn to_handoff(&self) -> IgnoredHandoff {
+        IgnoredHandoff {
+            installed: self.installed.clone(),
+            files: self.files.clone(),
+            revisions: self.revisions.clone(),
+            folders: self.folders.clone(),
+            packages: self.packages.clone(),
+            unwatched: self.unwatched.clone(),
+            uncovered: self.uncovered.clone(),
+            unopened: self.unopened.clone(),
+            links: self.links.clone(),
+            named: self.named.clone(),
+        }
+    }
+
+    pub(crate) fn from_handoff(handoff: IgnoredHandoff) -> Self {
+        Self {
+            installed: handoff.installed,
+            files: handoff.files,
+            revisions: handoff.revisions,
+            folders: handoff.folders,
+            packages: handoff.packages,
+            unwatched: handoff.unwatched,
+            uncovered: handoff.uncovered,
+            unopened: handoff.unopened,
+            links: handoff.links,
+            named: handoff.named,
+        }
+    }
+}
+
 type Digests = BTreeMap<String, [u8; 32]>;
 
 /// What Git ignored in a checkout at one moment, so that several questions about that moment ask

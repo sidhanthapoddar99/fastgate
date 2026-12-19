@@ -35,7 +35,7 @@ pub(super) struct Tree {
 /// When HEAD last moved. A branch that was checked out and left again leaves every file as it was,
 /// but not these two files of Git's own.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Head([Option<Stamp>; 2]);
+pub(super) struct Head(pub(super) [Option<Stamp>; 2]);
 
 /// A path in Git's index.
 pub(super) enum Tracked {

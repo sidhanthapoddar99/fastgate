@@ -65,7 +65,9 @@ pub(super) fn classify(
         return Ok(Program::Idle);
     };
     let chosen = PathBuf::from(answer.trim());
-    if !chosen.is_absolute() || fastgate_base::forbidden(&chosen) || !is_executable(&chosen) {
+    if !chosen.is_absolute()
+        || fastgate_base::path::resolve_guarded(&chosen).is_none_or(|r| !is_executable(&r))
+    {
         return Err(unknown("its answer names no program"));
     }
     Ok(Program::StandsFor(chosen))
@@ -102,9 +104,8 @@ fn manager(
         return Ok(None);
     };
     candidates(cwd, search, owner.1)
-        .filter(|path| !fastgate_base::forbidden(path))
         .chain(["bin", "libexec"].map(|folder| owner.0.join(folder).join(owner.1)))
-        .find(|path| is_executable(path))
+        .find(|path| fastgate_base::path::resolve_guarded(path).is_some_and(|r| is_executable(&r)))
         .map(Some)
         .ok_or_else(|| absent(owner.1))
 }
