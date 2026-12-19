@@ -35,7 +35,7 @@ TypeScript and the gate
 Inside fastgate
 
 - This repository now uses `fastgate gate` to check changes and `fastgate merge` to land them. Its old `ctl gate`, `ctl test` and `ctl merge` commands are gone. Release checks run the underlying tools directly. Other projects need no change to their own gate scripts.
-- The release checks caught 49 CLI regressions during development. The fixes cover optional inputs, native checks through links, shared builds, ignore migration and the diagnostics and Git calls those changes affected. The regression tests also check that stable inputs still reuse a pass.
+- After the merges and before release, a full `fastgate run cli-tests` on `main` caught 49 CLI regressions. The fixes cover optional inputs, native checks through links, shared builds, ignore migration and the diagnostics and Git calls those changes affected. The regression tests also check that stable inputs still reuse a pass.
 
 ## 0.4.1
 
