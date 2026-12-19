@@ -140,6 +140,16 @@ impl Scopes {
                 .is_none_or(|name| self.targets.values().any(|scope| scope.may_contain(&name)))
     }
 
+    pub(crate) fn restores_children(&self, path: &Path) -> bool {
+        let Ok(own) = path.strip_prefix(&self.prefix) else {
+            return self.prefix.starts_with(path);
+        };
+        self.reads.includes(own)
+            || self.reads.can_contain(own)
+            || fastgate_base::path::slashes(own)
+                .is_none_or(|name| self.targets.values().any(|scope| scope.forces_below(&name)))
+    }
+
     /// Explicit reads override output exclusions even for a file Git would add.
     pub(crate) fn reads(&self, path: &Path) -> bool {
         path.strip_prefix(&self.prefix)

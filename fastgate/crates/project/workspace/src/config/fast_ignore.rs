@@ -4,7 +4,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -20,8 +20,16 @@ pub struct FastIgnore {
 struct Rules {
     files: BTreeMap<String, String>,
     folders: BTreeMap<PathBuf, Gitignore>,
-    exceptions: Vec<PathBuf>,
+    exceptions: Vec<Exception>,
+    /// A literal directory followed by a rule excluding all its children.
+    children: BTreeSet<PathBuf>,
     digest: [u8; 32],
+}
+
+#[derive(Debug)]
+struct Exception {
+    fixed: PathBuf,
+    exact: bool,
 }
 
 // The execution recipe uses Debug across processes. A compiled matcher contains
@@ -70,6 +78,7 @@ impl FastIgnore {
         }
         let mut folders = BTreeMap::new();
         let mut exceptions = Vec::new();
+        let mut children = BTreeSet::new();
         let mut hash = Sha256::new();
         for (file, text) in &files {
             let base = Path::new(file).parent().unwrap_or(Path::new(""));
@@ -77,7 +86,7 @@ impl FastIgnore {
                 hash.update((part.len() as u64).to_le_bytes());
                 hash.update(part.as_bytes());
             }
-            let matcher = compile(file, text, base, &mut exceptions)?;
+            let matcher = compile(file, text, base, &mut exceptions, &mut children)?;
             folders.insert(base.to_owned(), matcher);
         }
         Ok(Self {
@@ -86,6 +95,7 @@ impl FastIgnore {
                 files,
                 folders,
                 exceptions,
+                children,
                 digest: hash.finalize().into(),
             }),
         })
@@ -126,8 +136,32 @@ impl FastIgnore {
         self.rules
             .exceptions
             .iter()
-            .any(|p| p.starts_with(local) || local.starts_with(p))
+            .any(|p| p.fixed.starts_with(local) || local.starts_with(&p.fixed))
             && !self.skips(path, true)
+    }
+
+    /// A new child cannot count in a pruned tree, or under a blanket
+    /// exclusion whose only exceptions already have their own file proof.
+    /// A wildcard exception or an absent kept file still needs the parent.
+    pub fn excludes_new_children(&self, dir: &Path, stamped: impl Fn(&Path) -> bool) -> bool {
+        if self.skips(dir, true) {
+            return true;
+        }
+        let Ok(local) = dir.strip_prefix(&self.prefix) else {
+            return false;
+        };
+        self.rules.children.contains(local)
+            && self.rules.exceptions.iter().all(|rule| {
+                let fixed = &rule.fixed;
+                if rule.exact && local.starts_with(fixed) {
+                    // Reopening the directory does not reopen its children.
+                    return true;
+                }
+                if !cfg!(windows) && !local.starts_with(fixed) && !fixed.starts_with(local) {
+                    return true;
+                }
+                rule.exact && fixed.parent() == Some(local) && stamped(&self.prefix.join(fixed))
+            })
     }
 
     fn decision(&self, path: &Path, dir: bool) -> Option<bool> {
@@ -173,7 +207,8 @@ fn compile(
     file: &str,
     text: &str,
     base: &Path,
-    exceptions: &mut Vec<PathBuf>,
+    exceptions: &mut Vec<Exception>,
+    children: &mut BTreeSet<PathBuf>,
 ) -> Result<Gitignore, (fastgate_diag::Location, String)> {
     let error = |i: usize, e: String| (fastgate_diag::Location::file(file).at(i as u32 + 1, 1), e);
     let mut builder = GitignoreBuilder::new("");
@@ -186,18 +221,30 @@ fn compile(
             .filter(|p| !p.trim_end().trim_matches('/').is_empty())
         {
             let mut fixed = base.to_owned();
-            if pattern.trim_end_matches('/').contains('/') {
+            let mut exact = pattern.trim_end_matches('/').contains('/');
+            if exact {
                 for p in pattern.trim_matches('/').split('/') {
                     if p.contains(['*', '?', '[', '\\']) || p.ends_with(' ') {
+                        exact = false;
                         break;
                     }
                     fixed.push(p);
                 }
             }
-            exceptions.push(fixed);
-        }
-        if line.starts_with('#') {
+            exceptions.push(Exception { fixed, exact });
+        } else if line.starts_with('#') {
             continue;
+        } else if let Some(dir) = line.strip_suffix("/*").or_else(|| line.strip_suffix("/**")) {
+            // Only prove the simple anchored forms. Escapes, wildcard
+            // parents and ambiguous components keep full observation.
+            let dir = dir.strip_prefix('/').unwrap_or(dir);
+            if !dir.is_empty()
+                && dir
+                    .split('/')
+                    .all(|p| !matches!(p, "" | "." | "..") && !p.contains(['*', '?', '[', '\\']))
+            {
+                children.insert(base.join(dir));
+            }
         }
         // Git treats braces literally, even where globset would expand alternatives.
         let mut escaped = false;

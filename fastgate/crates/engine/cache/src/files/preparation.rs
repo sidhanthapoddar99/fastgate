@@ -217,7 +217,6 @@ impl Directories {
             directories.insert(name.trim_end_matches('/').into());
         }
         directories.extend(ignored.visited.iter().map(PathBuf::from));
-        directories.extend(ignored.read_parents.keys().map(PathBuf::from));
         let project = files.root.join(&files.repo.prefix);
         add_stamps(&mut rows, stamps, &project, files.root());
         for name in rows.keys().filter(|p| !p.starts_with("..")) {
@@ -227,6 +226,20 @@ impl Directories {
                 }
             }
         }
+        // A tracked file can keep a directory in Git even when all
+        // possible scratch entries are excluded. Keep the file proof.
+        if !files.exclude.is_empty() {
+            let stamped = |path: &Path| {
+                rows.contains_key(path) && files.file(path).is_some_and(|f| f.kind == Kind::File)
+            };
+            directories.retain(|dir| {
+                !files.exclude.excludes_new_children(dir, stamped)
+                    || scope.is_some_and(|s| s.restores_children(dir))
+            });
+        }
+        // Explicit reads reach through project exclusions, even when the
+        // declared file is absent or a glob has no matches at either look.
+        directories.extend(ignored.read_parents.keys().map(PathBuf::from));
         let directories = self.observe(files.root(), directories, until)?;
         Ok(Preparation {
             files: rows,
