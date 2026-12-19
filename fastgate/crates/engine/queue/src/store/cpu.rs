@@ -2,8 +2,7 @@
 //! seconds: the one-minute load average lags, and a reserve read from it can be overcommitted for
 //! a minute. So every admission of a run that has no parent reads `/proc/stat` and each running
 //! lease's cgroup CPU time, keeps the reading in a short ring in `cpu.json`, and measures against
-//! the newest reading at least a second old. With none old enough, it measures a fresh quarter
-//! second, unless so few threads run that the reserve already leaves room for them.
+//! a stored reading without ever sleeping for a fixed window.
 
 use super::{Admission, Store, io};
 use crate::clock::boot_ms;
@@ -12,19 +11,13 @@ use fastgate_base::kernel_files::CpuTicks;
 use fastgate_schedule::schedule::Live;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 const FILE: &str = "cpu.json";
 /// A window at least this long gives a steady rate.
 const WINDOW_MS: u64 = 1_000;
 /// The shortest window used at all.
 const MIN_MS: u64 = 200;
-/// The fresh window measured when the ring holds nothing old enough.
-const FRESH_MS: u64 = 250;
-/// How often the running threads are counted before that window is left out, and how far apart.
-const COUNTS: usize = 5;
-const APART: Duration = Duration::from_millis(2);
-/// Readings older than this are dropped.
+/// Readings older than this are dropped once newer ones arrive.
 const KEEP_MS: u64 = 10_000;
 /// A new reading joins the ring only this long after the newest one.
 const EVERY_MS: u64 = 250;
@@ -39,7 +32,7 @@ struct Reading {
 }
 
 /// The ring. It is a cache of measurements, not a record of anyone's room, so one that cannot be
-/// read is replaced, at the cost of one fresh window.
+/// read is replaced on the next look without blocking admission.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Ring {
     format: u32,
@@ -48,30 +41,23 @@ struct Ring {
 }
 
 impl Store {
-    /// Measures the CPU over the last window: sets each lease's `cpu_threads`, and returns the
-    /// busy threads and the window length in ms. `spare` is how many every waiting run leaves
-    /// to other work anyway. A caller that shows the number gives none, so it is always measured.
+    /// Measures the CPU over the last stored window without sleeping: sets each lease's
+    /// `cpu_threads`, and returns the busy threads and the window length in ms. When no stored
+    /// baseline is old enough yet, records one now and leaves the reserve to guard other work.
     pub fn sample_cpu(
         &self,
         _: &Admission,
         leases: &mut [Live],
-        spare: Option<u32>,
+        _spare: Option<u32>,
     ) -> fastgate_diag::Result<(f64, Option<u64>)> {
         let boot = super::boot_id()?;
         let stored = self.read_stored();
         let mut ring = parse_ring(stored.as_deref(), boot);
         ring.format = fastgate_schedule::model::FORMAT;
         ring.boot_id = boot.to_owned();
-        let busy = measure(&mut ring, leases, spare)?;
+        let busy = measure(&mut ring, leases)?;
         self.write_ring(&ring, stored.as_deref())?;
         Ok(busy)
-    }
-
-    /// Drops every reading, because a lease has ended. No later look names it, so what it used since
-    /// an older reading would count as work outside fastgate, and the next run would start on too
-    /// few threads for its whole life.
-    pub(super) fn forget_cpu(&self) -> fastgate_diag::Result<()> {
-        super::entries::remove(&self.root.join(FILE))
     }
 
     /// The ring's bytes, read without following a link or blocking, and bounded. A file that
@@ -102,7 +88,7 @@ impl Store {
 }
 
 /// The readings kept, when `stored` holds a ring of this format from this boot. Anything else
-/// gives no reading, so a fresh window is measured.
+/// gives an empty ring.
 fn parse_ring(stored: Option<&[u8]>, boot: &str) -> Ring {
     stored
         .and_then(|b| serde_json::from_slice::<Ring>(b).ok())
@@ -137,7 +123,9 @@ fn lease_counters(leases: &[Live]) -> BTreeMap<String, u64> {
         .collect()
 }
 
-/// The newest reading at least a window old, else the oldest at least the shortest window old.
+/// The newest reading at least a window old within `KEEP_MS`, else the oldest at least `MIN_MS`
+/// within `KEEP_MS`, else the newest older reading from this boot. Readings younger than `MIN_MS`
+/// are skipped in favour of an older stored reading rather than waiting.
 fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
     let age = |r: &Reading| boot_ms.checked_sub(r.boot_ms).unwrap_or(u64::MAX);
     let fresh = |r: &&Reading| age(r) <= KEEP_MS;
@@ -152,6 +140,12 @@ fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
                 .filter(fresh)
                 .filter(|r| age(r) >= MIN_MS)
                 .min_by_key(|r| r.boot_ms)
+        })
+        .or_else(|| {
+            readings
+                .iter()
+                .filter(|r| boot_ms >= r.boot_ms && age(r) >= MIN_MS)
+                .max_by_key(|r| r.boot_ms)
         })
 }
 
@@ -214,7 +208,7 @@ pub struct CpuWindow {
 
 impl CpuWindow {
     /// Sets each lease's `cpu_threads` and returns the threads the whole machine kept busy, over
-    /// the window since this reader's last look. The first look measures a fresh quarter second.
+    /// the window since this reader's last look, without sleeping.
     pub(crate) fn sample(
         &mut self,
         leases: &mut [Live],
@@ -226,7 +220,7 @@ impl CpuWindow {
                 ..Ring::default()
             };
         }
-        measure(&mut self.ring, leases, None)
+        measure(&mut self.ring, leases)
     }
 
     /// The threads the whole machine kept busy since this reader's last look.
@@ -235,63 +229,36 @@ impl CpuWindow {
     }
 }
 
-/// The threads that ran beside this one in the middle one of a few counts, when that is no more
-/// than `spare`. Other work shrinks the plan only by what it uses past the reserve, so a measured
-/// rate would change nothing then. A thread that only woke for a moment shows in few counts and is
-/// no load. Work that happens to pause during most counts costs time, never a result.
-fn few_running(spare: u32, mut count: impl FnMut() -> Option<u32>) -> Option<u32> {
-    let mut counts = [0; COUNTS];
-    for (n, running) in counts.iter_mut().enumerate() {
-        if n > 0 {
-            std::thread::sleep(APART);
-        }
-        *running = count()?.saturating_sub(1);
-    }
-    counts.sort_unstable();
-    Some(counts[COUNTS / 2]).filter(|middle| *middle <= spare)
-}
-
-/// Measures against the ring's reference, or a fresh window when it has none, and keeps the
-/// new reading.
-fn measure(
-    ring: &mut Ring,
-    leases: &mut [Live],
-    spare: Option<u32>,
-) -> fastgate_diag::Result<(f64, Option<u64>)> {
-    let mut now = reading(leases)?;
-    let reference = match pick(&ring.readings, now.boot_ms) {
-        Some(r) => r.clone(),
-        None => {
-            // A count alone cannot release an idle grant. After reclamation
-            // or a stale ring, take a fresh interval on the first admission.
-            let few = spare
-                .filter(|_| !leases.iter().any(|live| live.can_share_cpu(FRESH_MS)))
-                .and_then(|spare| few_running(spare, machine::running_threads));
-            if let Some(running) = few {
-                keep(ring, now);
-                return Ok((f64::from(running), None));
-            }
-            let first = now;
-            std::thread::sleep(Duration::from_millis(FRESH_MS));
-            now = reading(leases)?;
-            ring.readings.push(first.clone());
-            first
-        }
+/// Measures against the ring's stored reference without sleeping, keeping `now` in the ring.
+fn measure(ring: &mut Ring, leases: &mut [Live]) -> fastgate_diag::Result<(f64, Option<u64>)> {
+    let now = reading(leases)?;
+    let busy = match pick(&ring.readings, now.boot_ms) {
+        Some(reference) => rates(reference, &now, leases),
+        None => (0.0, None),
     };
-    let busy = rates(&reference, &now, leases);
     keep(ring, now);
     Ok(busy)
 }
 
-/// Adds `now` to the ring when the newest reading is old enough, and drops old ones.
+/// Adds `now` to the ring when the ring is empty or the newest reading is old enough, and drops
+/// readings older than `KEEP_MS` while keeping at least the newest reading.
 fn keep(ring: &mut Ring, now: Reading) {
-    let newest = ring.readings.iter().map(|r| r.boot_ms).max().unwrap_or(0);
     let at = now.boot_ms;
-    if at.saturating_sub(newest) >= EVERY_MS {
+    let should_push = ring
+        .readings
+        .iter()
+        .map(|r| r.boot_ms)
+        .max()
+        .is_none_or(|newest| at.saturating_sub(newest) >= EVERY_MS);
+    if should_push {
         ring.readings.push(now);
     }
-    ring.readings
-        .retain(|r| at.checked_sub(r.boot_ms).is_some_and(|age| age <= KEEP_MS));
+    if ring.readings.len() > 1 {
+        let newest = ring.readings.iter().map(|r| r.boot_ms).max().unwrap_or(at);
+        ring.readings.retain(|r| {
+            r.boot_ms == newest || at.checked_sub(r.boot_ms).is_some_and(|age| age <= KEEP_MS)
+        });
+    }
 }
 
 #[cfg(test)]

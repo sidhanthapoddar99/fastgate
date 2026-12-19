@@ -18,21 +18,12 @@ fn the_newest_reading_a_window_old_is_the_reference() {
     let ring = [at(1_000, 0, 0), at(9_000, 0, 0), at(9_800, 0, 0)];
     assert_eq!(pick(&ring, 10_000).map(|r| r.boot_ms), Some(9_000));
     assert_eq!(pick(&ring[2..], 10_000).map(|r| r.boot_ms), Some(9_800));
+    // A reading younger than MIN_MS is skipped in favour of an older stored reading rather than waiting.
+    let young_and_old = [at(1_000, 0, 0), at(9_950, 0, 0)];
+    assert_eq!(pick(&young_and_old, 10_000).map(|r| r.boot_ms), Some(1_000));
     assert!(pick(&ring[2..], 9_900).is_none(), "100 ms is too short");
-    assert!(pick(&ring[..1], 20_000).is_none(), "19 s is too old");
-}
-
-#[test]
-fn only_a_count_within_the_reserve_replaces_the_fresh_window() {
-    let counted = |spare, counts: &[u32]| {
-        let mut left = counts.iter().copied();
-        few_running(spare, || left.next())
-    };
-    assert_eq!(counted(2, &[1, 3, 3, 2, 3]), Some(2), "this thread is one");
-    assert_eq!(counted(0, &[1, 4, 1, 1, 2]), Some(0), "two short bursts");
-    assert_eq!(counted(0, &[2, 1, 2, 1, 2]), None, "a thread that stays");
-    assert_eq!(counted(2, &[4, 1, 5, 4, 1]), None, "more than the reserve");
-    assert_eq!(counted(8, &[1, 1]), None, "a count that cannot be read");
+    // Older than KEEP_MS still answers from the stored reading rather than sleeping.
+    assert_eq!(pick(&ring[..1], 20_000).map(|r| r.boot_ms), Some(1_000));
 }
 
 #[test]
@@ -189,30 +180,38 @@ fn a_ring_is_written_only_when_a_reading_is_added_or_dropped() {
 mod machine_counters {
     use super::*;
 
-    /// Ends `lease`, sets it aside, and says whether the readings taken while it ran are still there.
-    fn readings_outlive(lease: &fastgate_schedule::model::Lease) -> bool {
+    /// Ends `lease`, sets it aside, and returns the readings left in `cpu.json`.
+    fn readings_after_reclaim(lease: &fastgate_schedule::model::Lease) -> Vec<Reading> {
         let temp = tempfile::tempdir().expect("temp");
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let admission = store.admission().expect("admission");
         let held = store.write_lease(&admission, lease).expect("lease");
+        let boot = crate::store::boot_id().expect("boot");
         let ring = Ring {
+            format: fastgate_schedule::model::FORMAT,
             readings: vec![sample(1_000)],
-            ..Ring::default()
+            boot_id: boot.to_owned(),
         };
         store.write_ring(&ring, None).expect("reading");
         held.release().expect("ended");
         let scan = store.scan().expect("scan");
         assert_eq!(scan.dead, [store.lease_path(lease.run())], "it has ended");
         store.reclaim(&admission, &scan.dead).expect("set aside");
-        store.root.join(FILE).exists()
+        assert!(
+            store.root.join(FILE).exists(),
+            "cpu.json must be kept after reclaim"
+        );
+        parse_ring(store.read_stored().as_deref(), boot).readings
     }
 
     #[test]
-    fn a_lease_that_ended_takes_the_readings_from_its_time_with_it() {
+    fn reclaiming_a_lease_keeps_the_stored_cpu_readings() {
         let mut lease = super::super::super::entries::tests::lease("ended", 1, 256 << 20);
-        assert!(
-            !readings_outlive(&lease),
-            "its CPU would count as outside work"
+        let after_top = readings_after_reclaim(&lease);
+        assert_eq!(after_top.len(), 1);
+        assert_eq!(
+            after_top[0].boot_ms, 1_000,
+            "top-level reclaim keeps cpu.json intact so the next admission computes a delta without sleeping"
         );
         lease.ticket.seq = 2;
         lease.ticket.parent = Some(fastgate_schedule::model::Registration {
@@ -220,58 +219,42 @@ mod machine_counters {
             seq: 1,
             ledger_root: None,
         });
-        assert!(readings_outlive(&lease), "its parent still counts it");
+        let after_child = readings_after_reclaim(&lease);
+        assert_eq!(
+            after_child[0].boot_ms, 1_000,
+            "a child lease leaves stored readings intact"
+        );
     }
 
     #[test]
-    fn a_live_lease_can_share_cpu_on_the_first_look_after_reclamation() {
-        let temp = tempfile::tempdir().unwrap();
-        let store = Store::at(&temp.path().join("queue")).unwrap();
-        let admission = store.admission().unwrap();
-        let mut live = Live {
-            lease: super::super::super::entries::tests::lease("idle", 8, 256 << 20),
-            memory_now: None,
-            cpu_threads: None,
-            remaining_threads: None,
-            age_ms: 0,
-            slice: None,
-        };
-        // Both observations fit the shortcut's outside-load test. Only a
-        // brand-new lease can still be charged in full without a sample.
-        for (age, measured) in [(0, false), (5_000, true)] {
-            store.forget_cpu().unwrap();
-            live.age_ms = age;
-            let (_, window) = store
-                .sample_cpu(&admission, std::slice::from_mut(&mut live), Some(u32::MAX))
-                .unwrap();
-            assert_eq!(window.is_some(), measured, "lease age {age} ms");
-        }
-    }
-
-    #[test]
-    fn a_reserve_that_covers_the_running_threads_waits_for_no_window() {
+    fn a_stored_baseline_older_than_min_ms_measures_without_sleeping() {
         let temp = tempfile::tempdir().expect("temp");
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let admission = store.admission().expect("admission");
-        let timed = |spare| {
-            store.forget_cpu().expect("no readings");
-            let started = std::time::Instant::now();
-            store
-                .sample_cpu(&admission, &mut [], spare)
-                .expect("a look");
-            started.elapsed()
-        };
-        let window = Duration::from_millis(FRESH_MS);
-        // No host runs this many threads at once, so the count always fits.
-        assert!(timed(Some(u32::MAX)) < window);
         let boot = crate::store::boot_id().expect("boot");
-        let kept = parse_ring(store.read_stored().as_deref(), boot);
-        assert_eq!(
-            kept.readings.len(),
-            1,
-            "the next look can measure from here"
+        let mut ticks = machine::cpu_ticks().expect("ticks");
+        ticks.total = ticks.total.saturating_sub(100);
+        ticks.busy = ticks.busy.saturating_sub(25);
+        let now_ms = crate::clock::boot_ms();
+        let older = Reading {
+            boot_ms: now_ms.saturating_sub(500),
+            ticks,
+            before: BTreeMap::new(),
+            after: BTreeMap::new(),
+        };
+        let ring = Ring {
+            format: fastgate_schedule::model::FORMAT,
+            readings: vec![older],
+            boot_id: boot.to_owned(),
+        };
+        store.write_ring(&ring, None).expect("seed");
+        let started = std::time::Instant::now();
+        let (_, window) = store.sample_cpu(&admission, &mut [], None).expect("sample");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(100),
+            "delta from stored reading must not sleep"
         );
-        assert!(timed(None) >= window, "a shown number is measured");
+        assert!(window.is_some_and(|w| w >= MIN_MS), "{window:?}");
     }
 
     #[test]
@@ -296,6 +279,67 @@ mod machine_counters {
         assert!(
             written <= 1 + elapsed / EVERY_MS,
             "{written} writes in {looks} looks over {elapsed} ms"
+        );
+    }
+
+    #[test]
+    fn admission_takes_no_fixed_sleep_for_cpu_reading() {
+        let temp = tempfile::tempdir().expect("temp");
+        let store = Store::at(&temp.path().join("queue")).expect("store");
+        let admission = store.admission().expect("admission");
+        let max_allowed = std::time::Duration::from_millis(120);
+
+        // Cold queue with zero reserve (`spare = Some(0)`) and an aged live lease: must not sleep
+        // for a fixed sampling window.
+        let mut live = Live {
+            lease: super::super::super::entries::tests::lease("peer", 8, 256 << 20),
+            memory_now: None,
+            cpu_threads: None,
+            remaining_threads: None,
+            age_ms: 5_000,
+            slice: None,
+        };
+        let started = std::time::Instant::now();
+        store
+            .sample_cpu(&admission, std::slice::from_mut(&mut live), Some(0))
+            .expect("cold admission look");
+        assert!(
+            started.elapsed() < max_allowed,
+            "cold admission with aged lease slept {:?}",
+            started.elapsed()
+        );
+
+        // Immediate follow-up while the stored reading is younger than MIN_MS (with spare = None
+        // as `explain()` uses): must also take no fixed sleep.
+        let started = std::time::Instant::now();
+        store
+            .sample_cpu(&admission, &mut [], None)
+            .expect("follow-up look");
+        assert!(
+            started.elapsed() < max_allowed,
+            "follow-up look with young reading slept {:?}",
+            started.elapsed()
+        );
+
+        // Reclaiming a dead top-level lease keeps cpu.json rather than deleting it, and the next
+        // admission look takes no fixed sleep.
+        let ended = super::super::super::entries::tests::lease("done", 2, 256 << 20);
+        let held = store.write_lease(&admission, &ended).expect("lease");
+        held.release().expect("ended");
+        let scan = store.scan().expect("scan");
+        store.reclaim(&admission, &scan.dead).expect("reclaim");
+        assert!(
+            store.root.join(FILE).exists(),
+            "reclaim must keep cpu.json rather than forcing the next run to sleep"
+        );
+        let started = std::time::Instant::now();
+        store
+            .sample_cpu(&admission, &mut [], Some(0))
+            .expect("post-reclaim look");
+        assert!(
+            started.elapsed() < max_allowed,
+            "post-reclaim admission slept {:?}",
+            started.elapsed()
         );
     }
 }
