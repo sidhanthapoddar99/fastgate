@@ -167,7 +167,8 @@ def layout(root):
 def cargo_inventory(metadata, profile, targets=()):
     members = set(metadata["workspace_members"])
     packages = {p["name"]: p for p in metadata["packages"] if p["id"] in members}
-    missing = set(profile.get("package", {})) - packages.keys()
+    available = {p["name"]: p for p in metadata["packages"]}
+    missing = set(profile.get("package", {})) - available.keys() - {"*"}
     if missing:
         raise ValueError(f"profile names absent packages {sorted(missing)}")
     for target in targets:
@@ -177,7 +178,13 @@ def cargo_inventory(metadata, profile, targets=()):
             raise ValueError(f"absent packages {sorted(unknown)}")
         for feature in target.get("features", []):
             package, _, flag = feature.rpartition("/")
-            if not any(flag in packages[n]["features"] for n in names if not package or n == package):
+            choices = set(names)
+            if package:
+                prefix = package.removesuffix("?")
+                choices = {prefix} & set(names)
+                choices.update(dep["name"] for name in names for dep in packages[name].get("dependencies", [])
+                               if (dep.get("rename") or dep["name"]) == prefix)
+            if not any(flag in available[n]["features"] for n in choices if n in available):
                 raise ValueError(f"unknown feature {feature}")
         tests = target.get("tests")
         if isinstance(tests, list):
@@ -186,14 +193,21 @@ def cargo_inventory(metadata, profile, targets=()):
                 raise ValueError(f"unknown integration tests {sorted(set(tests) - available)}")
 
 
-def installed(checkout, home):
-    """Ask the actual binary and toolchain before starting the timer."""
+def installed(checkout, home, run):
+    """Ask the timed adapter's binary in the target's own working directory."""
     targets = layout(checkout)
-    env = dict(os.environ, FASTGATE_HOME=str(home / "fastgate"))
-    output("fastgate", "config", "show", cwd=checkout, env=env)
-    rust = [t for t in targets if t.get("runner") == "rust"]
-    if rust:
-        profile = split_profile((home / "fastgate" / CONFIG).read_text())[1]
-        data = output("cargo", "metadata", "--no-deps", "--locked", "--offline",
-                      "--format-version", "1", cwd=checkout, env=env)
-        cargo_inventory(json.loads(data), profile, rust)
+    run(checkout, ["fastgate", "config", "show"])
+    home_file = home / "fastgate" / CONFIG
+    profile = split_profile(home_file.read_text())[1] if home_file.is_file() else {}
+    groups = {}
+    for target in targets:
+        if target.get("runner") == "rust":
+            cwd = checkout / target.get("cwd", ".")
+            manifest = checkout / target["manifest"] if "manifest" in target else cwd / "Cargo.toml"
+            groups.setdefault((cwd, manifest), []).append(target)
+    for (cwd, manifest), rust in groups.items():
+        words = ["cargo", "metadata", "--locked", "--offline", "--format-version", "1",
+                 "--manifest-path", str(manifest)]
+        if not profile.get("package") and not any("/" in f for t in rust for f in t.get("features", [])):
+            words.append("--no-deps")
+        cargo_inventory(json.loads(run(cwd, words)), profile, rust)

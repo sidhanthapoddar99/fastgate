@@ -17,7 +17,7 @@ targets share counts once.
 
 Flags, each a reason not to roll a config out to the fleet:
   NARROW   in a cold cell, effective_width (the cores a run kept busy, on average) under half the
-           machine's cores (--cores, default 8): the one-core trap's mark. Not width, which is only the
+           measured capacity (capped at the reported width): the one-core trap's mark. Not width, which is only the
            most test processes that one target ran at once, and 1 is common in a healthy run
   WIDTH    effective_width under a quarter of width (idle cores, a lock, or the width accounting)
   PROFILE  a tool whose profile turns debug info off (*-profile, or an arm whose home config, kept in
@@ -87,14 +87,20 @@ def cargo_text(sample, fastgate):
     return read(sample / "stderr.log") + read(sample / "stdout.log"), None
 
 
-def debug_off(sample, tool):
-    """Whether the tool's own profile builds without debug info."""
-    home = sample.resolve().parents[3] / "configs" / tool / "home.fastgate.toml"
-    if not home.is_file():
-        return tool.endswith("-profile")
-    rust = tomllib.loads(home.read_text()).get("rust", {})
-    profile = rust.get("test", {}).get("profile") or rust.get("test-profile", {})
-    return profile.get("debug") in (0, False, "none")
+def debug_off(sample, tool, targets):
+    """Use the measured setting. A project-defined profile makes no promise about debug info."""
+    if not tool.startswith("fastgate"):
+        return None
+    debug = {t["settings"]["build"]["profile"]["debug"] for t in targets
+             if "debug" in (((t.get("settings") or {}).get("build") or {}).get("profile") or {})}
+    if not debug:
+        home = sample.resolve().parents[3] / "configs" / tool / "home.fastgate.toml"
+        rust = tomllib.loads(home.read_text()).get("rust", {}) if home.is_file() else {}
+        profile = rust.get("test", {}).get("profile") or rust.get("test-profile", {})
+        debug.add(profile.get("debug", 0))
+    if len(debug) != 1 or "project" in debug or None in debug:
+        return None
+    return debug.pop() in (0, False, "none", "0")
 
 
 def passed(report):
@@ -106,7 +112,7 @@ def passed(report):
             and all(cases.get(k) == 0 for k in ("failed", "not_run", "unjudged")))
 
 
-def check(sample, cores):
+def check(sample, cores=None):
     parts = sample.resolve().parts
     repo, scenario, tool, index = parts[-4:]
     fastgate = tool.startswith("fastgate")
@@ -148,7 +154,10 @@ def check(sample, cores):
         flags.append("REPORT")
     if row["width"] and row["effective_width"] is not None and row["effective_width"] < row["width"] / 4:
         flags.append("WIDTH")
-    if scenario in FRESH and row["effective_width"] is not None and row["effective_width"] < cores / 2:
+    capacity = metrics.get("cores") or cores
+    if capacity and row["width"]:
+        capacity = min(capacity, row["width"])
+    if capacity and scenario in FRESH and row["effective_width"] is not None and row["effective_width"] < capacity / 2:
         flags.append("NARROW")
     fresh = scenario in FRESH or tool.endswith("-nocache")
     if fastgate and (set(row["cache_state"]) - {"None", "fresh"} if fresh else "None" in row["cache_state"]):
@@ -157,7 +166,7 @@ def check(sample, cores):
         flags.append("NO-LOGS")
     if profiles:
         debug = any("debuginfo" in p for p in profiles)
-        if debug_off(sample, tool) == debug:
+        if debug_off(sample, tool, targets) == debug:
             flags.append("PROFILE")
     row["flags"] = flags
     return row
@@ -184,7 +193,7 @@ def main():
     parser.add_argument("samples", nargs="*", type=Path)
     parser.add_argument("--results", type=Path)
     parser.add_argument("--csv", type=Path)
-    parser.add_argument("--cores", type=int, default=8, help="the machine's cores (default 8)")
+    parser.add_argument("--cores", type=int, help="fallback core count for older samples")
     args = parser.parse_args()
     samples = list(args.samples)
     if args.results:

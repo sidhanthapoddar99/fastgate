@@ -30,6 +30,30 @@ class Layout(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate"):
                 preflight.layout(root)
 
+    def test_external_package_and_optional_dependency_feature(self):
+        data = {"packages": [{"name": "app", "id": "p", "dependencies": [{"name": "lib", "rename": "dep"}],
+                              "features": {}, "targets": []}, {"name": "lib", "id": "d", "features": {"tls": []}}],
+                "workspace_members": ["p"]}
+        preflight.cargo_inventory(data, {"package": {"lib": {}}}, [{"packages": ["app"], "features": ["dep?/tls"]}])
+
+    def test_preflight_uses_the_runner_environment_and_manifest_without_a_home_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fastgate.toml").touch()
+            (root / "sub").mkdir()
+            folder = root / ".fastgate/boundaries"
+            folder.mkdir(parents=True)
+            (folder / "rust.toml").write_text("[target.one]\nrunner='rust'\ncwd='sub'\nmanifest='sub/Cargo.toml'\n")
+            calls = []
+            def run(cwd, words):
+                calls.append((cwd, words))
+                return '{"packages": [], "workspace_members": []}'
+            preflight.installed(root, root / "no-home", run)
+            self.assertEqual(calls[0], (root, ["fastgate", "config", "show"]))
+            cwd, words = calls[1]
+            self.assertEqual(cwd, root / "sub")
+            self.assertEqual(words[words.index("--manifest-path") + 1], str(root / "sub/Cargo.toml"))
+
     def test_profile_packages_must_belong_to_the_workspace(self):
         profile = {"package": {"missing": {"opt-level": 0}}}
         with self.assertRaisesRegex(ValueError, "missing"):

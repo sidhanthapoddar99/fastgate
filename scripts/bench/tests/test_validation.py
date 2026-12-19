@@ -27,6 +27,25 @@ class Validation(unittest.TestCase):
         (self.sample / "metrics.json").write_text(json.dumps(dict(exit=0, wall_s=1, **metrics)))
         return CHECK.check(self.sample, 8)["flags"]
 
+    def test_default_debug_and_reported_profile(self):
+        log = self.sample / "fastgate-run/run/t.log"
+        log.write_text("Finished `test` profile [unoptimized] in 1s\n")
+        self.assertEqual(self.flags(), [])
+        self.report["targets"][0]["settings"] = {"build": {"profile": {"debug": 2}}}
+        self.assertIn("PROFILE", self.flags())
+        log.write_text("Finished `test` profile [unoptimized + debuginfo] in 1s\n")
+        self.assertEqual(self.flags(), [])
+        self.report["targets"][0]["settings"]["build"]["profile"]["debug"] = "project"
+        self.assertEqual(self.flags(), [])
+
+    def test_use_measured_capacity_for_a_cold_sample(self):
+        self.sample = self.sample.parents[2] / "cold/fastgate/01"
+        (self.sample / "fastgate-run/run").mkdir(parents=True)
+        (self.sample / "fastgate-run/run/t.log").touch()
+        self.report.update(width=4, effective_width=1.5)
+        self.assertEqual(self.flags(cores=2), [])
+        self.assertIn("NARROW", self.flags(cores=8))
+
     def test_zero_exit_does_not_hide_a_bad_report(self):
         self.assertEqual(self.flags(), [])
         self.report["targets"][0]["status"] = "failed"

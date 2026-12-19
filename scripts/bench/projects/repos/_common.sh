@@ -22,15 +22,43 @@ install_config() {      # $1 = checkout, $2 = the config's name, $3... = extra f
     [[ -f $file ]] || continue
     own+=("${file#"$source"/}")
   done
+  # Only retire files listed by the previous successful install in this worktree.
+  local note old
+  note=$(git -C "$checkout" rev-parse --path-format=absolute --git-path fastgate-bench-config) || return 1
+  local -a removed=()
+  # Older receipts only recorded the config name. Recover ownership from the
+  # installer commit, leaving files supplied by the project untouched.
+  if [[ -f $note && ! -f $note.files ]]; then
+    for file in "$checkout"/.fastgate/boundaries/*.toml "$checkout"/.fastgate/{.fastignore,reads.toml}; do
+      [[ -f $file && ! -e $source/${file#"$checkout"/} ]] || continue
+      old=${file#"$checkout"/}
+      if [[ $(git -C "$checkout" log -1 --format='%an %s' -- "$old") == 'fastgate-bench fastgate config for the benchmark' ]]; then
+        removed+=("$old")
+      fi
+    done
+  elif [[ -f $note.files ]]; then
+    while IFS= read -r old; do
+      case $old in
+        .fastgate/boundaries/*.toml|.fastgate/.fastignore|.fastgate/reads.toml)
+          [[ $old != *..* && ! -e $source/$old ]] || continue
+          removed+=("$old")
+          ;;
+      esac
+    done < "$note.files"
+  fi
+  if (( ${#removed[@]} )); then
+    git -C "$checkout" rm -q --ignore-unmatch -- "${removed[@]}" || return 1
+  fi
   mkdir -p "$checkout/.fastgate/boundaries" || return 1
   for file in "${own[@]}"; do cp "$source/$file" "$checkout/$file" || return 1; done
   for file in "$@"; do cp "$CONFIGS/files/$file" "$checkout/$file" || return 1; done
-  if [[ -n $(git -C "$checkout" status --porcelain --ignored -- "${own[@]}" "$@") ]]; then
+  if (( ${#removed[@]} )) || [[ -n $(git -C "$checkout" status --porcelain --ignored -- "${own[@]}" "$@") ]]; then
     git -C "$checkout" add -f "${own[@]}" "$@"
     git -C "$checkout" -c user.name=fastgate-bench -c user.email=bench@localhost \
-      commit -q --no-verify -m "fastgate config for the benchmark" -- "${own[@]}" "$@"
+      commit -q --no-verify -m "fastgate config for the benchmark" -- "${own[@]}" "${removed[@]}" "$@" || return 1
   fi
-  printf '%s\n' "$repo" "$@" > "$(git -C "$checkout" rev-parse --path-format=absolute --git-path fastgate-bench-config)"
+  printf '%s\n' "$repo" "$@" > "$note"
+  printf '%s\n' "${own[@]}" > "$note.files"
 }
 
 # The config a tool runs: <repo> for fastgate and for the own commands, <repo>-long for fastgate-long,
@@ -137,3 +165,7 @@ fastgate_run() {        # $1 = tool
 }
 
 tree_dirty() { [[ -n $(git status --porcelain --untracked-files=no) ]]; }
+
+
+# A toolchain manager may supply the commands in both preflight and timed runs.
+bench_exec() { "$@"; }

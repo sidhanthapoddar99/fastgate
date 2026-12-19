@@ -225,6 +225,27 @@ class BrokenEdit(Lab):
 
 
 class Config(Lab):
+    def test_renaming_a_boundary_retires_old_files_in_a_warm_checkout(self):
+        folder = self.config.parent / ".fastgate"
+        (folder / ".fastignore").write_text("scratch\n")
+        (folder / "reads.toml").write_text("# old\n")
+        self.run_plan(["cold"], tools=["fastgate"])
+        (folder / ".fastignore").unlink()
+        (folder / "reads.toml").unlink()
+        (folder / "boundaries/data.toml").rename(folder / "boundaries/new.toml")
+        self.run_plan(["unchanged"], tools=["fastgate"])
+        checkout = self.lab / "tools/toy/fastgate"
+        self.assertEqual(sorted(p.name for p in (checkout / ".fastgate").rglob("*") if p.is_file()), ["new.toml"])
+        self.assertFalse(subprocess.check_output(["git", "-C", checkout, "status", "--porcelain", "--", ".fastgate"]))
+        # A checkout installed before file inventories were added has only the original receipt.
+        receipt = subprocess.check_output(["git", "-C", checkout, "rev-parse", "--path-format=absolute",
+                                           "--git-path", "fastgate-bench-config"], text=True).strip()
+        Path(receipt + ".files").unlink()
+        (folder / "boundaries/new.toml").rename(folder / "boundaries/data.toml")
+        self.run_plan(["unchanged"], tools=["fastgate"])
+        self.assertFalse((checkout / ".fastgate/boundaries/new.toml").exists())
+
+
     def test_a_changed_config_is_installed_again_and_its_hash_recorded(self):
         self.run_plan(["cold"], tools=["fastgate"])
         before = self.metrics("cold")

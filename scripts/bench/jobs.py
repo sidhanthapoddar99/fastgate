@@ -140,8 +140,10 @@ def own_facts(out, tool):
 
 def quarantine(out):
     """Keep the evidence but remove a contaminated sample from numbered results."""
-    if out.exists():
-        out.rename(out.with_name(f"{out.name}.void-cleanup-{time.time_ns()}"))
+    prefix = f"{out.name}.void-cleanup-{time.time_ns()}"
+    for item in [out, out.with_suffix(".sampler"), *out.parent.glob(f"{out.name}.lanes*")]:
+        if item.exists():
+            item.rename(out.with_name(prefix + item.name[len(out.name):]))
 
 
 def measure(repo, scenario, tool, index, checkout, bash_body, disk_checkouts=None, **facts):
@@ -208,7 +210,7 @@ def add_facts(out, repo, scenario, tool, index, places, **facts):
         sizes.update(disk_kept(repo, tool, place))
     language, own = adapter_value(repo, '"${LANGUAGE:-}" "${TOOLS[0]}"')
     left = {pid: sweep.command_of(pid) for pid in sweep.find(LAB)}
-    metrics.update(facts, disk_kept_paths=sizes, disk_kept_bytes=sum(sizes.values()), left_running=left,
+    metrics.update(facts, cores=len(os.sched_getaffinity(0)), disk_kept_paths=sizes, disk_kept_bytes=sum(sizes.values()), left_running=left,
                    repo=repo, language=language or repo, own_tool=own, scenario=scenario, tool=tool, sample=index,
                    as_user=BLOCK.as_user, warm_up_exit=BLOCK.warm.get(tool),
                    instance=os.environ.get("FG_INSTANCE", "unknown"))

@@ -81,7 +81,7 @@ def new_worktree(repo, tool, name):
 
 def cleanup_worktrees(repo, paths, sample=None):
     """Free a finished sample's worktrees: the adapter's worktree_cleanup when it has one
-    (ns-default stops containers, abseil-cpp stops Bazel), else `git worktree remove`. Kept
+    to retire its services, otherwise use `git worktree remove`. Kept
     worktrees once filled a 300 GB disk: each holds a whole target folder."""
     failure = None
     for path in paths:
@@ -96,4 +96,5 @@ def cleanup_worktrees(repo, paths, sample=None):
     if failure:
         if sample is not None:
             jobs.quarantine(sample)
+            jobs.BLOCK.drop(sample.parent.name, "worktree cleanup failed")
         raise failure

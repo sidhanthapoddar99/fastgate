@@ -98,7 +98,7 @@ def phase_sums(found, own):
 
 def judge(sample, expect):
     """Every number of one sample, and why it failed, if it did."""
-    row = CHECK.check(sample, 8)
+    row = CHECK.check(sample)
     metrics = json.loads(CHECK.read(sample / "metrics.json") or "{}")
     found = samples.fastgate_reports(sample)
     report = found[0] if len(found) == 1 else {}

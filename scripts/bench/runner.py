@@ -53,7 +53,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from adapter import (PROJECTS, RESULTS, SCRIPTS, adapter_call, adapter_value, is_fastgate,  # noqa: E402
-                     project_root, tool_dir, tool_home)
+                     project_root, sample_env, tool_dir, tool_home)
 import broken  # noqa: E402
 from checkouts import cleanup_worktrees, edit_file, git_status, new_worktree, setup_repo  # noqa: E402
 import jobs  # noqa: E402
@@ -271,7 +271,14 @@ def check_first(block, repo, tools):
     for tool in tools:
         if is_fastgate(tool) and tool not in jobs.BLOCK.dropped:
             try:
-                preflight.installed(tool_dir(repo, tool), tool_home(repo, tool))
+                checkout, home = tool_dir(repo, tool), tool_home(repo, tool)
+
+                def run(cwd, words):
+                    setup = shlex.join(["tool_env", tool, str(home)])
+                    body = f"{setup} >&2; cd {shlex.quote(str(cwd))}; " + shlex.join(["bench_exec", *words])
+                    return adapter_call(repo, body, cwd=checkout, capture=True, env=sample_env(repo, tool)).stdout
+
+                preflight.installed(checkout, home, run)
             except (OSError, ValueError, subprocess.CalledProcessError) as error:
                 raise Stop(f"{repo}/{tool} preflight: {error} {getattr(error, 'stderr', '')}") from error
     if "preflight" in block:
