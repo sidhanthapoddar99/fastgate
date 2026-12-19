@@ -69,10 +69,10 @@ Runs four rungs in order, under one share of the machine:
 
 | Rung | What it runs |
 |---|---|
-| lint | the selected lint and format units (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`) |
-| typecheck | the selected typecheck units (`mypy`, `ty`, `tsc`, `clippy`), over their full scope |
+| lint | the selected lint and format units (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`), and command targets with `rung = "lint"` |
+| typecheck | the selected typecheck units (`mypy`, `ty`, `tsc`, `clippy`), over their full scope, and command targets with `rung = "typecheck"` |
 | test | the selected test targets, as `fastgate run` would |
-| check | the full `fastgate check` |
+| check | the full `fastgate check`, and command targets with `rung = "check"`, selected from the tree as it stands when the tests end |
 
 | A rung ends as | Meaning | The gate |
 |---|---|---|
