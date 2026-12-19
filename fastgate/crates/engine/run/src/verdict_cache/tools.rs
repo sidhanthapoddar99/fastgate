@@ -9,7 +9,9 @@ mod databases;
 mod kept;
 mod shared;
 
+use shared::SharedEntry;
 pub use shared::SharedMetadata;
+pub(super) use shared::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
 
 use crate::language::{SettledAnswer, Settles, ToolQuery};
 use fastgate_cache::declared::Listing;
@@ -21,7 +23,8 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::process::{Command, Stdio};
 #[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -66,9 +69,16 @@ pub(super) struct Answers {
     earlier: Option<Earlier>,
     /// The state of each test database at each look.
     databases: databases::States,
-    /// Settled questions and their settling probes asked in this phase, so confirmation refreshes
-    /// only those probes while leaving non-settling probes and coordinator records intact.
-    settled_keys: Mutex<BTreeSet<Asked>>,
+    /// Questions answered in this phase from `shared` rather than executed locally.
+    shared_keys: Mutex<BTreeSet<Asked>>,
+    /// Verified tool-probe stamps from this phase, moved into `earlier` on `next_phase()`.
+    stamps: Mutex<BTreeMap<Asked, SharedEntry>>,
+    /// Set when a coordinator phase ran a probe (such as a script wrapper or container engine)
+    /// whose output cannot be stamped, preventing before-snapshot handoff to workers.
+    unshareable_probe: AtomicBool,
+    /// Version-manager `which` answers recorded by the coordinator so workers importing a
+    /// before-snapshot re-verify every manager choice fresh before accepting the handoff.
+    manager_checks: Mutex<Vec<ManagerCheck>>,
     #[cfg(test)]
     calls: AtomicUsize,
     #[cfg(test)]
@@ -101,8 +111,25 @@ impl Probes<'_> {
             return None;
         }
         let asked = (query.clone(), self.effective.to_vec());
-        let local = self.answers.local.lock().ok()?;
-        local.get(&asked)?.get()?.as_ref().ok().cloned()
+        if let Some(found) = self
+            .answers
+            .local
+            .lock()
+            .ok()?
+            .get(&asked)
+            .and_then(|cell| cell.get())
+            .and_then(|res| res.as_ref().ok())
+            .cloned()
+        {
+            return Some(found);
+        }
+        self.answers
+            .shared
+            .as_ref()
+            .and_then(|shared| {
+                shared.lookup_entry(&self.answers.keys, query, self.effective, self.launched)
+            })
+            .and_then(|(res, _)| res.ok())
     }
 }
 
@@ -116,12 +143,30 @@ impl Answers {
             moment: Mutex::default(),
             earlier: None,
             databases: databases::States::default(),
-            settled_keys: Mutex::default(),
+            shared_keys: Mutex::default(),
+            stamps: Mutex::default(),
+            unshareable_probe: AtomicBool::new(false),
+            manager_checks: Mutex::default(),
             #[cfg(test)]
             calls: AtomicUsize::new(0),
             #[cfg(test)]
             run_delay: Duration::ZERO,
         }
+    }
+
+    pub(super) fn keys(&self) -> &CaseKeys {
+        &self.keys
+    }
+
+    pub(super) fn has_unshareable_probe(&self) -> bool {
+        self.unshareable_probe.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn export_manager_checks(&self) -> Vec<ManagerCheck> {
+        self.manager_checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     #[cfg(test)]
@@ -159,53 +204,40 @@ impl Answers {
 
     /// Begins confirming matched warm passes without ending the coordinator's recording phase.
     /// Workers using imported metadata reset completely so they ask tools fresh. Local lookups
-    /// move only settled questions and their settling probes into `earlier`, preserving recorded
-    /// coordinator metadata and avoiding repeated probes for non-settling languages.
+    /// move all cached answers into `earlier` alongside only sound stamps, so unstamped probes
+    /// (such as version managers and Go settings) are asked fresh on confirmation while sound
+    /// stamps and settled questions can verify cleanly.
     pub(super) fn begin_confirmation(&mut self) {
         self.databases.forget();
         if self.has_shared() {
             self.reset();
             return;
         }
-        let keys = std::mem::take(
-            self.settled_keys
+        let moment = std::mem::take(
+            self.moment
                 .get_mut()
                 .unwrap_or_else(PoisonError::into_inner),
         );
-        if keys.is_empty() {
-            return;
-        }
-        let moment = self
-            .moment
+        let local = std::mem::take(self.local.get_mut().unwrap_or_else(PoisonError::into_inner));
+        let stamps = self
+            .stamps
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
-        let mut moved = BTreeMap::new();
-        for key in keys {
-            if let Some(cell) = local.remove(&key) {
-                moved.insert(key, cell);
-            }
-        }
-        if !moved.is_empty() {
-            self.earlier = Earlier::of(moment, moved);
+        if !matches!(moment, Moment::Unseen) || !local.is_empty() {
+            self.earlier = Earlier::of(moment, local, BTreeSet::new(), stamps, None, true);
         }
     }
 
-    /// Discards settled probes after a failed confirmation while keeping coordinator records
+    /// Discards confirmation state after a failed confirmation while keeping coordinator records
     /// captured for unrelated missed siblings intact.
     pub(super) fn discard_confirmation(&mut self) {
         self.databases.forget();
         self.earlier = None;
-        let keys = std::mem::take(
-            self.settled_keys
-                .get_mut()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
-        let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
-        for key in keys {
-            local.remove(&key);
-        }
+        self.local
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     /// Begins a new phase, once commands ran that may have changed a tool: every question is asked
@@ -220,14 +252,20 @@ impl Answers {
             .unwrap_or_else(PoisonError::into_inner);
         let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
         let (moment, local) = (std::mem::take(moment), std::mem::take(local));
-        self.settled_keys
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        let shared = std::mem::take(
+            self.shared_keys
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let stamps = std::mem::take(
+            self.stamps
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let shared_stamps = self.shared.take();
         if !matches!(moment, Moment::Unseen) || !local.is_empty() {
-            self.earlier = Earlier::of(moment, local);
+            self.earlier = Earlier::of(moment, local, shared, stamps, shared_stamps, false);
         }
-        self.shared = None;
         self.recorded = None;
     }
 
@@ -289,7 +327,6 @@ impl Answers {
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         (files, settled_by): (&Arc<Files>, &[Settles]),
     ) -> Result<String, String> {
-        self.note_settled(query, effective, settled_by);
         let kept = || {
             self.kept(
                 query,
@@ -312,7 +349,6 @@ impl Answers {
         answer_rests_on: impl FnOnce(&str, &[(&ToolQuery, &str)]) -> Option<SettledAnswer>,
     ) -> Result<String, String> {
         if !settled_by.is_empty() {
-            self.note_settled(query, effective, settled_by);
             let needs = {
                 let moment = self.moment.lock().unwrap_or_else(PoisonError::into_inner);
                 moment.needs_ignored(listing.files())
@@ -335,25 +371,6 @@ impl Answers {
         self.answer(query, (effective, env), LIMIT, kept)
     }
 
-    fn note_settled(
-        &self,
-        query: &ToolQuery,
-        effective: &[(OsString, OsString)],
-        settled_by: &[Settles],
-    ) {
-        if settled_by.is_empty() {
-            return;
-        }
-        let mut keys = self
-            .settled_keys
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        keys.insert((query.clone(), effective.to_vec()));
-        for by in settled_by {
-            keys.insert((by.query.clone(), effective.to_vec()));
-        }
-    }
-
     /// The answer of the phase before to `query`, when it still holds.
     fn kept(
         &self,
@@ -370,7 +387,11 @@ impl Answers {
         }
         let earlier = self.earlier.as_ref()?;
         let asked = |query: &ToolQuery| (query.clone(), effective.to_vec());
-        let answer = earlier.answer(&asked(query), files)?;
+        let key = asked(query);
+        if earlier.was_shared(&key) {
+            return None;
+        }
+        let answer = earlier.answer(&key, files)?;
         let mut fresh = Vec::with_capacity(settled_by.len());
         for by in settled_by {
             let was = earlier.answer(&asked(&by.query), files)?;
@@ -406,18 +427,44 @@ impl Answers {
         let asked = (query.clone(), effective.to_vec());
         let cell = {
             let mut local = self.local.lock().unwrap_or_else(PoisonError::into_inner);
-            Arc::clone(local.entry(asked).or_default())
+            Arc::clone(local.entry(asked.clone()).or_default())
         };
         cell.get_or_init(|| {
             if let Some(answer) = kept() {
                 return Ok(answer);
             }
-            if let Some(answer) = self
+            if let Some(earlier) = &self.earlier {
+                let current_files = self
+                    .moment
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .files()
+                    .cloned();
+                if let Some(files) = current_files
+                    && let Some((outcome, entry)) =
+                        earlier.verified_stamp(&self.keys, &asked, query, env, &files)
+                {
+                    self.stamps
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(asked, entry);
+                    return outcome;
+                }
+            }
+            if let Some((outcome, entry)) = self
                 .shared
                 .as_ref()
-                .and_then(|shared| shared.lookup(&self.keys, query, effective, env))
+                .and_then(|shared| shared.lookup_entry(&self.keys, query, effective, env))
             {
-                return Ok(answer);
+                self.shared_keys
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(asked.clone());
+                self.stamps
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(asked, entry);
+                return outcome;
             }
             #[cfg(test)]
             {
@@ -426,12 +473,51 @@ impl Answers {
                     std::thread::sleep(self.run_delay);
                 }
             }
+            let pre = shared::capture_pre_state(query, env);
             let result = run(query, env, limit);
-            if let Ok(answer) = &result
-                && let Some(recorded) = &self.recorded
+            if let Some(entry) =
+                shared::capture_entry(&self.keys, query, effective, env, &result, pre.as_ref())
             {
-                let mut recorded = recorded.lock().unwrap_or_else(PoisonError::into_inner);
-                recorded.record(&self.keys, query, effective, env, answer);
+                if let Some(recorded) = &self.recorded {
+                    recorded
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(entry.clone());
+                }
+                self.stamps
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(asked, entry);
+            } else if self.recorded.is_some() && shared::is_manager_which(query) {
+                if let Some(answer_digest) = shared::manager_answer_digest(&self.keys, &result) {
+                    let env_digest = shared::env_digest(&self.keys, effective);
+                    let mut checks = self
+                        .manager_checks
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if let Some(existing) = checks.iter().find(|c| {
+                        c.program == query.program
+                            && c.args == query.args
+                            && c.cwd == query.cwd
+                            && c.env_digest == env_digest
+                    }) {
+                        if existing.answer_digest != answer_digest {
+                            self.unshareable_probe.store(true, Ordering::Relaxed);
+                        }
+                    } else {
+                        checks.push(ManagerCheck {
+                            program: query.program.clone(),
+                            args: query.args.clone(),
+                            cwd: query.cwd.clone(),
+                            env_digest,
+                            answer_digest,
+                        });
+                    }
+                } else {
+                    self.unshareable_probe.store(true, Ordering::Relaxed);
+                }
+            } else if self.recorded.is_some() && shared::blocks_before_handoff(query) {
+                self.unshareable_probe.store(true, Ordering::Relaxed);
             }
             result
         })
@@ -501,59 +587,4 @@ pub fn run(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fastgate_store::Home;
-    use std::sync::Barrier;
-
-    #[test]
-    fn many_threads_asking_the_same_question_run_the_tool_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let keys = Home::fixture(dir.path().join("home")).case_keys().unwrap();
-
-        let query = ToolQuery {
-            program: "git".into(),
-            args: vec!["--version".into()],
-            cwd: dir.path().to_owned(),
-        };
-        let path = std::env::var("PATH").unwrap_or_default();
-        let mut env = BTreeMap::new();
-        env.insert("PATH".into(), path.clone());
-        let effective = vec![(OsString::from("PATH"), OsString::from(path))];
-        let mut answers = Answers::new(keys);
-        answers.set_run_delay(Duration::from_millis(50));
-
-        let threads = 8;
-        let barrier = Barrier::new(threads);
-        let results: Vec<_> = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..threads)
-                .map(|_| {
-                    let query = &query;
-                    let effective = &effective;
-                    let env = &env;
-                    let answers = &answers;
-                    let barrier = &barrier;
-                    scope.spawn(move || {
-                        barrier.wait();
-                        answers.ask(query, effective, env)
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().unwrap())
-                .collect()
-        });
-
-        let first = results[0].as_ref().expect("git --version succeeded");
-        assert!(first.contains("git version"), "{first:?}");
-        for result in &results {
-            assert_eq!(result.as_ref().ok(), Some(first));
-        }
-        assert_eq!(
-            answers.calls(),
-            1,
-            "tool must run exactly once across concurrent callers"
-        );
-    }
-}
+mod tests;

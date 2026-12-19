@@ -61,14 +61,13 @@ fn a_target_sees_the_same_variables_whether_or_not_it_may_reuse_a_pass() {
             &format!("{print_environment} > \"$git_dir/eligible-env\"\n{tally}"),
         ),
     );
-    f.write(
-        "ambient",
+    crate::common::write_script(
+        &f.root().join("ambient"),
         &REPORTER.replace(
             tally,
             &format!("{print_environment} > \"$git_dir/ambient-env\""),
         ),
     );
-    fs::set_permissions(f.root().join("ambient"), fs::Permissions::from_mode(0o700)).unwrap();
     let invoke = |cached| {
         let mut cmd = f.command("one");
         cmd.envs([

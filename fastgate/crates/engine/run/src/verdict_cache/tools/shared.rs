@@ -1,36 +1,74 @@
-//! Pre-run `cargo metadata` answers shared from a coordinator to its workers inside one run.
-//!
-//! Only `cargo metadata` is shared: compiler and Cargo version probes (`rustc -vV`, `cargo -vV`)
-//! can run through shims or proxies whose file identity does not change when the selected
-//! toolchain changes, so every worker asks those for itself.
+//! Pre-run tool probe answers shared from a coordinator to its workers inside one run.
 //!
 //! Each entry is keyed by an HMAC-SHA256 digest (using the store's private `case-key`) over the
-//! query and effective environment, the `cargo` executable path found on `PATH` and its canonical
-//! target with their file identities, and every manifest file the answer names. A worker that
-//! cannot verify every part asks Cargo itself.
+//! query and effective environment, the executable path found on `PATH` and its canonical target
+//! with their file identities, and every selector/state file the answer depends on (or its
+//! absence). Version managers (`<manager> which`, and tools delegated through managers such as
+//! `mise`), Go probes, scripts, and negative answers are never shared or stamp-verified across
+//! phases; they are deduplicated only within a single phase and asked fresh in every new phase.
+
+mod state;
 
 use crate::language::ToolQuery;
 use fastgate_base::fs::inspect::Identity;
+use fastgate_base::path::resolve_guarded;
 use fastgate_store::CaseKeys;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use state::{metadata_manifests, rust_state_files, stamp_optional};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Serializable set of pre-run `cargo metadata` answers captured by one coordinator.
+/// Known version managers; any `<manager> which` probe is deduplicated only within a phase and
+/// blocks before-snapshot handoff so workers always verify manager selection fresh.
+const ALL_MANAGERS: [&str; 9] = [
+    "asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv", "rustup", "volta",
+];
+
+/// Version managers whose delegation cannot be stamped for `rustc`/`cargo -vV` (prefix resolution,
+/// lockfiles, or external tool state outside rustup's override files).
+const UNSTAMPABLE_DELEGATORS: [&str; 8] = [
+    "asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv", "volta",
+];
+
+/// Serializable set of pre-run tool probe answers captured by one coordinator.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SharedMetadata {
     entries: Vec<SharedEntry>,
 }
 
+/// Keyed verification record for a version-manager `which` probe captured by a coordinator.
+/// Workers importing a before-snapshot re-run each matching query fresh and reject the handoff
+/// unless the manager still selects the same answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::verdict_cache) struct ManagerCheck {
+    pub(in crate::verdict_cache) program: String,
+    pub(in crate::verdict_cache) args: Vec<String>,
+    pub(in crate::verdict_cache) cwd: PathBuf,
+    pub(in crate::verdict_cache) env_digest: String,
+    pub(in crate::verdict_cache) answer_digest: String,
+}
+
+impl ManagerCheck {
+    pub(in crate::verdict_cache) fn query(&self) -> ToolQuery {
+        ToolQuery {
+            program: self.program.clone(),
+            args: self.args.clone(),
+            cwd: self.cwd.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SharedEntry {
+pub(super) struct SharedEntry {
     key_digest: String,
-    cargo: ToolIdentity,
-    manifests: Vec<(PathBuf, Identity)>,
+    tool: ToolIdentity,
+    files: Vec<(PathBuf, Option<Identity>)>,
     answer: String,
 }
 
@@ -43,62 +81,292 @@ struct ToolIdentity {
     resolved_identity: Identity,
 }
 
+/// Selector and binary state captured immediately before running a stampable tool probe, compared
+/// against the post-probe state so a switch during the probe never pairs an old answer with a new
+/// stamp.
+pub(super) struct PreProbeState {
+    tool: ToolIdentity,
+    files: Vec<(PathBuf, Option<Identity>)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProbeKind {
+    CargoMetadata,
+    RustVersion,
+}
+
 impl SharedMetadata {
-    /// Whether this bundle carries no shared metadata answers.
+    /// Whether this bundle carries no shared answers.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// Returns a matching shared `cargo metadata` answer if the keyed query/environment digest,
-    /// resolved `cargo` path and identity, and every manifest identity all still hold.
+    /// Returns a matching shared answer if the keyed query/environment digest, resolved executable
+    /// path and identity, and every watched file state all still hold.
+    #[cfg(test)]
     pub(super) fn lookup(
         &self,
         keys: &CaseKeys,
         query: &ToolQuery,
         effective: &[(OsString, OsString)],
         launched: &BTreeMap<String, String>,
-    ) -> Option<String> {
-        if !is_cargo_metadata(query) {
-            return None;
-        }
-        let digest = key_digest(keys, query, effective);
-        let entry = self.entries.iter().find(|e| e.key_digest == digest)?;
-        verify_entry(entry, query, launched).then(|| entry.answer.clone())
+    ) -> Option<Result<String, String>> {
+        self.lookup_entry(keys, query, effective, launched)
+            .map(|(outcome, _)| outcome)
     }
 
-    /// Records a successful `cargo metadata` answer when `cargo` and every manifest it names can
-    /// be identified cleanly. Non-metadata probes (such as `rustc -vV` and `cargo -vV`) are never
+    /// Like [`Self::lookup`], also returning the verified entry so a later phase in the same
+    /// process can re-verify its binary and state stamps without spawning the tool again.
+    pub(super) fn lookup_entry(
+        &self,
+        keys: &CaseKeys,
+        query: &ToolQuery,
+        effective: &[(OsString, OsString)],
+        launched: &BTreeMap<String, String>,
+    ) -> Option<(Result<String, String>, SharedEntry)> {
+        classify_probe(query)?;
+        let digest = key_digest(keys, query, effective);
+        let entry = self.entries.iter().find(|e| e.key_digest == digest)?;
+        verify_entry(entry, query, launched).then(|| (Ok(entry.answer.clone()), entry.clone()))
+    }
+
+    /// Like [`Self::lookup_entry`], applying the post-run eligibility rule ([`verify_tool_entry`],
+    /// excluding `cargo metadata`) so workers with imported before-snapshots refresh workspace
+    /// graphs after tests run just like local runs do.
+    pub(super) fn lookup_post_run_entry(
+        &self,
+        keys: &CaseKeys,
+        query: &ToolQuery,
+        effective: &[(OsString, OsString)],
+        launched: &BTreeMap<String, String>,
+    ) -> Option<(Result<String, String>, SharedEntry)> {
+        let digest = key_digest(keys, query, effective);
+        let entry = self.entries.iter().find(|e| e.key_digest == digest)?;
+        let outcome = verify_tool_entry(entry, query, launched)?;
+        Some((outcome, entry.clone()))
+    }
+
+    /// Records a pre-run tool probe outcome when its executable and state files can be identified
+    /// cleanly. Script wrappers, unsupported managers, Go probes, and negative answers are never
     /// recorded.
+    #[cfg(test)]
     pub(super) fn record(
         &mut self,
         keys: &CaseKeys,
         query: &ToolQuery,
         effective: &[(OsString, OsString)],
         launched: &BTreeMap<String, String>,
-        answer: &str,
+        result: &Result<String, String>,
     ) {
-        if !is_cargo_metadata(query) {
+        let pre = capture_pre_state(query, launched);
+        if let Some(entry) = capture_entry(keys, query, effective, launched, result, pre.as_ref()) {
+            self.push(entry);
+        }
+    }
+
+    /// Stores a previously captured entry if its digest is not already present.
+    pub(super) fn push(&mut self, entry: SharedEntry) {
+        if self
+            .entries
+            .iter()
+            .any(|e| e.key_digest == entry.key_digest)
+        {
             return;
         }
-        let Some(cargo) = resolve_tool(query, launched) else {
-            return;
-        };
-        let Some(manifests) = metadata_manifests(query, answer) else {
-            return;
-        };
-        if manifests.is_empty() {
-            return;
+        self.entries.push(entry);
+    }
+}
+
+/// Whether `query` is a `<manager> which <tool>` probe for a known version manager.
+pub(in crate::verdict_cache) fn is_manager_which(query: &ToolQuery) -> bool {
+    let Some(stem) = Path::new(&query.program)
+        .file_stem()
+        .and_then(OsStr::to_str)
+    else {
+        return false;
+    };
+    Path::new(&query.program).is_absolute()
+        && query.args.len() == 2
+        && query.args[0] == "which"
+        && ALL_MANAGERS.iter().any(|m| stem.eq_ignore_ascii_case(m))
+}
+
+/// Keyed HMAC-SHA256 digest of an effective environment for matching [`ManagerCheck`] records.
+pub(in crate::verdict_cache) fn env_digest(
+    keys: &CaseKeys,
+    effective: &[(OsString, OsString)],
+) -> String {
+    let mut hasher = Sha256::new();
+    hash_len(&mut hasher, effective.len());
+    for (name, value) in effective {
+        hash_bytes(&mut hasher, name.as_encoded_bytes());
+        hash_bytes(&mut hasher, value.as_encoded_bytes());
+    }
+    let raw: [u8; 32] = hasher.finalize().into();
+    fastgate_base::hex::encode(keys.for_result(&raw))
+}
+
+/// Keyed HMAC-SHA256 digest of a manager `which` probe's outcome (`Ok(path)` or `NO_ANSWER`),
+/// returning `None` for unexpected errors such as timeouts.
+pub(in crate::verdict_cache) fn manager_answer_digest(
+    keys: &CaseKeys,
+    result: &Result<String, String>,
+) -> Option<String> {
+    let mut hasher = Sha256::new();
+    match result {
+        Ok(answer) => {
+            hasher.update([1u8]);
+            hash_bytes(&mut hasher, answer.as_bytes());
         }
-        let key_digest = key_digest(keys, query, effective);
-        if self.entries.iter().any(|e| e.key_digest == key_digest) {
-            return;
+        Err(why) if why.ends_with(super::NO_ANSWER) => {
+            hasher.update([0u8]);
         }
-        self.entries.push(SharedEntry {
-            key_digest,
-            cargo,
-            manifests,
-            answer: answer.to_owned(),
-        });
+        Err(_) => return None,
+    }
+    let raw: [u8; 32] = hasher.finalize().into();
+    Some(fastgate_base::hex::encode(keys.for_result(&raw)))
+}
+
+/// Whether failing to stamp `query` means a coordinator's before-snapshot cannot safely be handed
+/// to workers (for example, a script or mise-delegated `rustc`, Go version/env probes that depend
+/// on parent `go.work`, or a container daemon).
+pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
+    if matches!(classify_probe(query), Some(ProbeKind::RustVersion)) {
+        return true;
+    }
+    let Some(stem) = Path::new(&query.program)
+        .file_stem()
+        .and_then(OsStr::to_str)
+    else {
+        return false;
+    };
+    if is_manager_which(query) {
+        return true;
+    }
+    if stem.eq_ignore_ascii_case("go")
+        && (query.args == ["version"]
+            || (query.args.first().map(String::as_str) == Some("env")
+                && query.args.iter().any(|a| a == "-json")))
+    {
+        return true;
+    }
+    matches!(stem.to_ascii_lowercase().as_str(), "docker" | "podman")
+}
+
+/// Captures binary and selector state immediately before running a stampable probe so
+/// [`capture_entry`] can prove nothing shifted while the probe executed.
+pub(super) fn capture_pre_state(
+    query: &ToolQuery,
+    launched: &BTreeMap<String, String>,
+) -> Option<PreProbeState> {
+    let kind = classify_probe(query)?;
+    if kind == ProbeKind::CargoMetadata {
+        return None;
+    }
+    let tool = resolve_tool(query, launched)?;
+    if is_script(&tool.resolved_path) != Some(false)
+        || is_unstampable_delegator(&tool.resolved_path)
+    {
+        return None;
+    }
+    let files = rust_state_files(&query.cwd, launched)?;
+    Some(PreProbeState { tool, files })
+}
+
+/// Captures a stampable tool probe outcome (for coordinator sharing or post-run stamp
+/// verification). Returns `None` for unsupported queries, script wrappers, manager shims, negative
+/// answers, mid-probe selector changes, or any path that is forbidden or cannot be cleanly
+/// identified.
+pub(super) fn capture_entry(
+    keys: &CaseKeys,
+    query: &ToolQuery,
+    effective: &[(OsString, OsString)],
+    launched: &BTreeMap<String, String>,
+    result: &Result<String, String>,
+    pre: Option<&PreProbeState>,
+) -> Option<SharedEntry> {
+    let kind = classify_probe(query)?;
+    let Ok(answer) = result else {
+        return None;
+    };
+    let tool = resolve_tool(query, launched)?;
+    if kind == ProbeKind::RustVersion
+        && (is_script(&tool.resolved_path) != Some(false)
+            || is_unstampable_delegator(&tool.resolved_path))
+    {
+        return None;
+    }
+    let files = capture_state(kind, query, &tool, launched, answer, pre)?;
+    let key_digest = key_digest(keys, query, effective);
+    Some(SharedEntry {
+        key_digest,
+        tool,
+        files,
+        answer: answer.clone(),
+    })
+}
+
+/// Re-verifies a tool-probe stamp across phases in the same process. `cargo metadata` is excluded
+/// because its graph depends on workspace files rather than only tool identity and settings.
+pub(super) fn verify_tool_entry(
+    entry: &SharedEntry,
+    query: &ToolQuery,
+    launched: &BTreeMap<String, String>,
+) -> Option<Result<String, String>> {
+    let kind = classify_probe(query)?;
+    if kind == ProbeKind::CargoMetadata {
+        return None;
+    }
+    verify_entry(entry, query, launched).then(|| Ok(entry.answer.clone()))
+}
+
+/// Re-verifies a sound local stamp during warm-hit confirmation (before any commands run), when
+/// the checkout look is unchanged. Managers, Go probes, scripts, and mise-delegated compilers
+/// never produce stamps, so they are always asked fresh on confirmation.
+pub(super) fn verify_confirm_entry(
+    entry: &SharedEntry,
+    query: &ToolQuery,
+    launched: &BTreeMap<String, String>,
+) -> Option<Result<String, String>> {
+    classify_probe(query)?;
+    verify_entry(entry, query, launched).then(|| Ok(entry.answer.clone()))
+}
+
+fn is_unstampable_delegator(resolved: &Path) -> bool {
+    resolved
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .is_some_and(|stem| {
+            UNSTAMPABLE_DELEGATORS
+                .iter()
+                .any(|m| stem.eq_ignore_ascii_case(m))
+        })
+}
+
+fn capture_state(
+    kind: ProbeKind,
+    query: &ToolQuery,
+    tool: &ToolIdentity,
+    launched: &BTreeMap<String, String>,
+    answer: &str,
+    pre: Option<&PreProbeState>,
+) -> Option<Vec<(PathBuf, Option<Identity>)>> {
+    match kind {
+        ProbeKind::CargoMetadata => {
+            let manifests = metadata_manifests(query, answer)?;
+            if manifests.is_empty() {
+                return None;
+            }
+            Some(manifests)
+        }
+        ProbeKind::RustVersion => {
+            let pre = pre?;
+            let files = rust_state_files(&query.cwd, launched)?;
+            if pre.tool != *tool || pre.files != files {
+                return None;
+            }
+            Some(files)
+        }
     }
 }
 
@@ -107,17 +375,32 @@ fn verify_entry(
     query: &ToolQuery,
     launched: &BTreeMap<String, String>,
 ) -> bool {
-    let Some(cargo) = resolve_tool(query, launched) else {
+    let Some(tool) = resolve_tool(query, launched) else {
         return false;
     };
-    if cargo != entry.cargo {
+    if tool != entry.tool {
         return false;
     }
-    !entry.manifests.is_empty()
-        && entry
-            .manifests
-            .iter()
-            .all(|(path, expected)| Identity::of_plain_file(path).as_ref() == Some(expected))
+    entry.files.iter().all(|(path, expected)| {
+        stamp_optional(path).is_some_and(|(_, current)| current == *expected)
+    })
+}
+
+fn classify_probe(query: &ToolQuery) -> Option<ProbeKind> {
+    let stem = Path::new(&query.program)
+        .file_stem()
+        .and_then(OsStr::to_str)?;
+    if stem.eq_ignore_ascii_case("cargo")
+        && query.args.first().map(String::as_str) == Some("metadata")
+    {
+        return Some(ProbeKind::CargoMetadata);
+    }
+    if (stem.eq_ignore_ascii_case("cargo") || stem.eq_ignore_ascii_case("rustc"))
+        && query.args == ["-vV"]
+    {
+        return Some(ProbeKind::RustVersion);
+    }
+    None
 }
 
 fn key_digest(keys: &CaseKeys, query: &ToolQuery, effective: &[(OsString, OsString)]) -> String {
@@ -148,10 +431,23 @@ fn hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
 
 fn resolve_tool(query: &ToolQuery, launched: &BTreeMap<String, String>) -> Option<ToolIdentity> {
     let path = launched.get("PATH").map(OsStr::new).unwrap_or_default();
-    let found_path = fastgate_base::executable::which(&query.cwd, path, &query.program)?;
+    for candidate in fastgate_base::executable::candidates(&query.cwd, path, &query.program) {
+        // Decline sharing without stating if any earlier candidate on PATH is forbidden or passes
+        // through a forbidden symlink target.
+        let resolved = resolve_guarded(&candidate)?;
+        if fastgate_base::executable::is_executable(&resolved) {
+            return resolve_path_with(candidate, resolved);
+        }
+    }
+    None
+}
+
+fn resolve_path_with(found_path: PathBuf, resolved_path: PathBuf) -> Option<ToolIdentity> {
+    if fastgate_base::forbidden(&found_path) || fastgate_base::forbidden(&resolved_path) {
+        return None;
+    }
     let found_meta = std::fs::symlink_metadata(&found_path).ok()?;
     let found_identity = Identity::from_path(&found_path, &found_meta).ok()?;
-    let resolved_path = fastgate_base::path::canonical(&found_path).ok()?;
     let resolved_meta = std::fs::metadata(&resolved_path).ok()?;
     if !resolved_meta.is_file() {
         return None;
@@ -165,343 +461,22 @@ fn resolve_tool(query: &ToolQuery, launched: &BTreeMap<String, String>) -> Optio
     })
 }
 
-fn is_cargo_metadata(query: &ToolQuery) -> bool {
-    let cargo = Path::new(&query.program)
-        .file_stem()
-        .and_then(OsStr::to_str)
-        .is_some_and(|stem| stem.eq_ignore_ascii_case("cargo"));
-    cargo && query.args.first().map(String::as_str) == Some("metadata")
-}
-
-fn metadata_manifests(query: &ToolQuery, answer: &str) -> Option<Vec<(PathBuf, Identity)>> {
-    #[derive(Deserialize)]
-    struct MetadataView {
-        workspace_root: PathBuf,
-        packages: Vec<PackageView>,
+/// Whether `path` is a text/batch script rather than a compiled binary. Returns `None` if the
+/// path is forbidden or cannot be read.
+fn is_script(path: &Path) -> Option<bool> {
+    let resolved = resolve_guarded(path)?;
+    if let Some(ext) = resolved.extension().and_then(OsStr::to_str)
+        && ["bat", "cmd", "ps1", "sh"]
+            .iter()
+            .any(|s| ext.eq_ignore_ascii_case(s))
+    {
+        return Some(true);
     }
-    #[derive(Deserialize)]
-    struct PackageView {
-        manifest_path: PathBuf,
-    }
-    let view: MetadataView = serde_json::from_str(answer).ok()?;
-    let mut paths = BTreeSet::new();
-    paths.insert(view.workspace_root.join("Cargo.toml"));
-    for package in view.packages {
-        paths.insert(package.manifest_path);
-    }
-    for pair in query.args.windows(2) {
-        if pair[0] == "--manifest-path" {
-            paths.insert(PathBuf::from(&pair[1]));
-        }
-    }
-    paths
-        .into_iter()
-        .map(|path| Identity::of_plain_file(&path).map(|id| (path, id)))
-        .collect()
+    let mut file = std::fs::File::open(&resolved).ok()?;
+    let mut head = [0u8; 2];
+    let n = file.read(&mut head).ok()?;
+    Some(n == 2 && head == *b"#!")
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fastgate_store::Home;
-    use std::fs;
-
-    fn make_executable(path: &Path, body: &str) {
-        fs::write(path, body).unwrap();
-        // The running test is executable, so its permissions work on every platform.
-        let running = fs::metadata(std::env::current_exe().unwrap()).unwrap();
-        fs::set_permissions(path, running.permissions()).unwrap();
-    }
-
-    fn effective(env: &BTreeMap<String, String>) -> Vec<(OsString, OsString)> {
-        env.iter()
-            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
-            .collect()
-    }
-
-    fn test_keys(dir: &Path) -> CaseKeys {
-        Home::fixture(dir).case_keys().unwrap()
-    }
-
-    fn metadata_fixture(dir: &Path) -> (PathBuf, PathBuf, String) {
-        let root_manifest = dir.join("Cargo.toml");
-        let pkg_dir = dir.join("pkg");
-        fs::create_dir(&pkg_dir).unwrap();
-        let pkg_manifest = pkg_dir.join("Cargo.toml");
-        fs::write(&root_manifest, "[workspace]\nmembers = ['pkg']\n").unwrap();
-        fs::write(
-            &pkg_manifest,
-            "[package]\nname = 'pkg'\nversion = '0.1.0'\n",
-        )
-        .unwrap();
-        let answer = serde_json::json!({
-            "workspace_root": dir,
-            "packages": [{ "manifest_path": pkg_manifest }]
-        })
-        .to_string();
-        (root_manifest, pkg_manifest, answer)
-    }
-
-    #[test]
-    fn non_metadata_probes_are_never_recorded_or_shared() {
-        let dir = tempfile::tempdir().unwrap();
-        let keys = test_keys(&dir.path().join("home"));
-        let bin = dir.path().join("bin");
-        fs::create_dir(&bin).unwrap();
-        make_executable(&bin.join("rustc"), "#!/bin/sh\necho 1\n");
-        make_executable(&bin.join("cargo"), "#!/bin/sh\necho 1\n");
-
-        let mut env = BTreeMap::new();
-        env.insert("PATH".into(), bin.to_string_lossy().into_owned());
-        let mut shared = SharedMetadata::default();
-        for program in ["rustc", "cargo"] {
-            let query = ToolQuery {
-                program: program.into(),
-                args: vec!["-vV".into()],
-                cwd: dir.path().to_owned(),
-            };
-            shared.record(&keys, &query, &effective(&env), &env, "version 1.100.1\n");
-            assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
-        }
-        assert!(shared.is_empty());
-    }
-
-    #[test]
-    fn shared_metadata_uses_keyed_digest_omits_secrets_and_misses_on_changes() {
-        let dir = tempfile::tempdir().unwrap();
-        let keys_a = test_keys(&dir.path().join("home-a"));
-        let keys_b = test_keys(&dir.path().join("home-b"));
-        let bin = dir.path().join("bin");
-        fs::create_dir(&bin).unwrap();
-        let cargo = bin.join("cargo");
-        make_executable(&cargo, "#!/bin/sh\nexit 0\n");
-
-        let (root_manifest, pkg_manifest, answer) = metadata_fixture(dir.path());
-        let mut env = BTreeMap::new();
-        env.insert("PATH".into(), bin.to_string_lossy().into_owned());
-        env.insert("API_SECRET".into(), "top-secret-token-value".into());
-        let query = ToolQuery {
-            program: "cargo".into(),
-            args: vec![
-                "metadata".into(),
-                "--no-deps".into(),
-                "--manifest-path".into(),
-                root_manifest.to_string_lossy().into_owned(),
-            ],
-            cwd: dir.path().to_owned(),
-        };
-
-        let mut shared = SharedMetadata::default();
-        shared.record(&keys_a, &query, &effective(&env), &env, &answer);
-        let json = serde_json::to_string(&shared).unwrap();
-        assert!(!json.contains("top-secret-token-value"), "{json}");
-
-        let decoded: SharedMetadata = serde_json::from_str(&json).unwrap();
-        assert_eq!(
-            decoded
-                .lookup(&keys_a, &query, &effective(&env), &env)
-                .as_deref(),
-            Some(answer.as_str())
-        );
-        // Another home's key cannot match the keyed digest.
-        assert_eq!(
-            decoded.lookup(&keys_b, &query, &effective(&env), &env),
-            None
-        );
-
-        let mut different = env.clone();
-        different.insert("RUSTFLAGS".into(), "-C debuginfo=0".into());
-        assert_eq!(
-            decoded.lookup(&keys_a, &query, &effective(&different), &different),
-            None
-        );
-
-        // Editing a member manifest invalidates the shared metadata answer.
-        fs::write(
-            &pkg_manifest,
-            "[package]\nname = 'pkg'\nversion = '0.1.0'\n# edited\n",
-        )
-        .unwrap();
-        assert_eq!(
-            decoded.lookup(&keys_a, &query, &effective(&env), &env),
-            None
-        );
-    }
-
-    #[test]
-    fn shared_metadata_misses_when_cargo_symlink_or_path_order_changes() {
-        let dir = tempfile::tempdir().unwrap();
-        let keys = test_keys(&dir.path().join("home"));
-        let bin_a = dir.path().join("bin_a");
-        let bin_b = dir.path().join("bin_b");
-        fs::create_dir(&bin_a).unwrap();
-        fs::create_dir(&bin_b).unwrap();
-        let target1 = dir.path().join("cargo-v1");
-        let target2 = dir.path().join("cargo-v2");
-        make_executable(&target1, "#!/bin/sh\necho v1\n");
-        make_executable(&target2, "#!/bin/sh\necho v2-longer\n");
-        let link = bin_a.join("cargo");
-        fastgate_base::fs::link::symlink(&target1, &link).unwrap();
-
-        let (root_manifest, _, answer) = metadata_fixture(dir.path());
-        let mut env = BTreeMap::new();
-        let joined = std::env::join_paths([&bin_b, &bin_a]).unwrap();
-        env.insert("PATH".into(), joined.to_string_lossy().into_owned());
-        let query = ToolQuery {
-            program: "cargo".into(),
-            args: vec![
-                "metadata".into(),
-                "--no-deps".into(),
-                "--manifest-path".into(),
-                root_manifest.to_string_lossy().into_owned(),
-            ],
-            cwd: dir.path().to_owned(),
-        };
-        let mut shared = SharedMetadata::default();
-        shared.record(&keys, &query, &effective(&env), &env, &answer);
-        assert_eq!(
-            shared
-                .lookup(&keys, &query, &effective(&env), &env)
-                .as_deref(),
-            Some(answer.as_str())
-        );
-
-        // Putting another binary earlier on PATH invalidates the shared answer.
-        make_executable(&bin_b.join("cargo"), "#!/bin/sh\necho shadow\n");
-        assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
-        fs::remove_file(bin_b.join("cargo")).unwrap();
-        assert!(
-            shared
-                .lookup(&keys, &query, &effective(&env), &env)
-                .is_some()
-        );
-
-        // Retargeting the symlink invalidates the shared answer.
-        fs::remove_file(&link).unwrap();
-        fastgate_base::fs::link::symlink(&target2, &link).unwrap();
-        assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
-    }
-
-    /// Only a run that hands its answers to workers records them, and only before its commands.
-    #[cfg(all(test, unix))]
-    mod recording {
-        use super::*;
-        use crate::verdict_cache::tools::Answers;
-
-        /// A Cargo that prints the fixture's answer to `cargo metadata` in a folder.
-        struct FakeCargo {
-            query: ToolQuery,
-            env: BTreeMap<String, String>,
-            answer: String,
-            member: PathBuf,
-        }
-
-        impl FakeCargo {
-            fn new(dir: &Path) -> Self {
-                let (_, member, answer) = metadata_fixture(dir);
-                assert!(!answer.contains('\''), "the script quotes {answer}");
-                let script = dir.join("cargo-script");
-                make_executable(&script, &format!("#!/bin/sh\nprintf '%s' '{answer}'\n"));
-                let bin = dir.join("bin");
-                fs::create_dir(&bin).unwrap();
-                // `cp` writes the program, not this process: a child that another test starts
-                // during the write would hold the file open, and starting it would fail with
-                // "text file busy".
-                let copied = std::process::Command::new("cp")
-                    .arg(&script)
-                    .arg(bin.join("cargo"))
-                    .status()
-                    .unwrap();
-                assert!(copied.success(), "{copied}");
-                let query = ToolQuery {
-                    program: "cargo".into(),
-                    args: vec!["metadata".into()],
-                    cwd: dir.to_owned(),
-                };
-                let path = bin.to_string_lossy().into_owned();
-                Self {
-                    query,
-                    env: BTreeMap::from([("PATH".to_owned(), path)]),
-                    answer,
-                    member,
-                }
-            }
-
-            fn ask(&self, answers: &Answers) -> String {
-                let asked = answers.ask(&self.query, &effective(&self.env), &self.env);
-                asked.expect("the fake Cargo answers")
-            }
-        }
-
-        #[test]
-        fn the_shared_answer_names_the_cargo_that_ran_past_a_non_executable_file() {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path();
-            let mut cargo = FakeCargo::new(root);
-            fs::write(root.join("cargo"), "not executable").unwrap();
-            let bin = root.join("bin");
-            let path = std::env::join_paths([root, &bin]).unwrap();
-            cargo.env.insert("PATH".into(), path.into_string().unwrap());
-
-            let mut coordinator = Answers::new(test_keys(&root.join("home")));
-            coordinator.record_shared();
-            assert_eq!(cargo.ask(&coordinator), cargo.answer);
-            let shared = coordinator.export_shared();
-            assert_eq!(shared.entries[0].cargo.found_path, bin.join("cargo"));
-        }
-
-        #[test]
-        fn a_run_not_asked_to_share_records_nothing() {
-            let dir = tempfile::tempdir().unwrap();
-            let cargo = FakeCargo::new(dir.path());
-            let answers = Answers::new(test_keys(&dir.path().join("home")));
-            assert_eq!(cargo.ask(&answers), cargo.answer);
-            assert_eq!(answers.calls(), 1);
-            assert!(answers.export_shared().is_empty());
-        }
-
-        #[test]
-        fn the_after_phase_records_nothing() {
-            let dir = tempfile::tempdir().unwrap();
-            let cargo = FakeCargo::new(dir.path());
-            let mut answers = Answers::new(test_keys(&dir.path().join("home")));
-            answers.record_shared();
-            assert_eq!(cargo.ask(&answers), cargo.answer);
-            assert!(!answers.export_shared().is_empty());
-            // The commands ran, so Cargo is asked again, and that answer is never shared.
-            answers.next_phase();
-            assert_eq!(cargo.ask(&answers), cargo.answer);
-            assert_eq!(answers.calls(), 2);
-            assert!(answers.export_shared().is_empty());
-        }
-
-        #[test]
-        fn workers_still_receive_and_verify_shared_answers() {
-            let dir = tempfile::tempdir().unwrap();
-            let home = dir.path().join("home");
-            let cargo = FakeCargo::new(dir.path());
-            let mut coordinator = Answers::new(test_keys(&home));
-            coordinator.record_shared();
-            assert_eq!(cargo.ask(&coordinator), cargo.answer);
-            let shared = coordinator.export_shared();
-            assert!(!shared.is_empty());
-
-            // The worker takes the coordinator's answer without asking Cargo.
-            let mut worker = Answers::new(test_keys(&home));
-            worker.install_shared(shared.clone());
-            assert_eq!(cargo.ask(&worker), cargo.answer);
-            assert_eq!(worker.calls(), 0);
-
-            // A member manifest edited after the coordinator asked makes the worker ask Cargo.
-            fs::write(
-                &cargo.member,
-                "[package]\nname = 'pkg'\nversion = '0.1.0'\n# edited\n",
-            )
-            .unwrap();
-            let mut later = Answers::new(test_keys(&home));
-            later.install_shared(shared);
-            assert_eq!(cargo.ask(&later), cargo.answer);
-            assert_eq!(later.calls(), 1);
-        }
-    }
-}
+mod tests;

@@ -21,7 +21,14 @@ pub(super) fn inspect(
         ));
     }
     if git_ok {
-        match fastgate_cache::declared::ignored_hints(loaded) {
+        let redactor = std::cell::OnceCell::new();
+        let visible = |path: &std::path::Path| {
+            redactor
+                .get_or_init(|| fastgate_run::session::run_redactor(&loaded.config, None))
+                .visible_ignored(path)
+                .is_some()
+        };
+        match fastgate_cache::declared::ignored_hints(loaded, visible) {
             Ok(ignored) => hints.extend(ignored),
             Err(why) => diagnostics.push(Diagnostic::error(&codes::git::GIT_FAILED, why.0)),
         }

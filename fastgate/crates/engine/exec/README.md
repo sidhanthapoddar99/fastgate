@@ -21,7 +21,7 @@ Starts and supervises the process trees of fastgate's producers: it launches the
 | `isolation::systemd::members`, `membership`, `memory_sample` (Linux) | the processes in a slice's cgroup tree; proof that a process sits in a pinned cgroup; memory samples of a cgroup with the reclaimable cache taken off |
 | `process::native_case` | `run`, `Request`, `Finished`, `verify_allocation` and `dispatch`: one native test case inside a verified allocation. |
 | `process::writes` | `Window`, `Reading`, `Usage`, `cgroup_bytes` and `sampling_available`: the kernel's write charges for a cgroup or the processes a supervisor reaps |
-| `process` | `Retire` (`Clean`, `Killed`, `Unknown`): how a process tree ended |
+| `process` | `Retire` (`Clean`, `Killed`, `Unknown`), `RETIREMENT_GRACE` and `retirement_grace`: how a process tree ended and the shared retirement and polite-stop grace |
 | `scratch` | `Scratch` (`start`, `path`, `staging`, `producer`, `retain_for_recovery`, `sweep_only`) and `SharedOutputLock`: a run's private, locked scratch folder. Other systems use a portable version |
 | `isolation::systemd::cgroup` (Linux) | `verify_id`, `unlinked`, `retirement_file`, `retirement_file_now`, `dir`, `own`, `of_process`, `ROOT`, `usage` (a cgroup's memory and CPU `Usage`), and `manager` (reach the user systemd manager), `transient` (start a transient unit through `busctl --user`) and `unlink` (prove a cgroup was collected) |
 | `isolation::systemd::client` (Linux) | `run`, `run_until`, `run_tracked_until`, `spawn`, `stop`, `properties`, `property`, `RunError`, `Capture` and `DEFAULT_BUDGET`: a user-manager client held to one deadline |

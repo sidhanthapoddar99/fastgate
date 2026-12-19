@@ -877,3 +877,20 @@ fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
     assert!(!out2.contains("to use the project's own value"), "{out2}");
 }
 mod reserve;
+
+#[test]
+fn protected_ignored_glob_hints_do_not_repeat_secret_names() {
+    let p = Project::new(&[
+        (
+            "fastgate.toml",
+            &format!("{TARGET}cache-inputs = 'declared'\nreads = ['app/**/*.rs']\n"),
+        ),
+        (".gitignore", "/app/*/\n"),
+        ("app/private-hint-12/input.rs", "ignored"),
+        ("app/generated/input.rs", "visible"),
+    ]);
+    let (doc, out) = p.json(&["check", "--json"], &[("GITHUB_TOKEN", "private-hint-12")]);
+    assert!(out.status.success());
+    assert!(doc["hints"].to_string().contains("generated"));
+    assert!(!doc.to_string().contains("private-hint-12"));
+}

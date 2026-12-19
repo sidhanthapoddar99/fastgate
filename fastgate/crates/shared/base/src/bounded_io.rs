@@ -338,5 +338,68 @@ pub fn bytes(mut source: impl Read, limit: usize, timeout: Duration) -> io::Resu
     }
 }
 
+/// A `Write` sink backed by a `Vec<u8>` that aborts with `WriteZero` before exceeding `limit`.
+pub struct BoundedWriter {
+    pub buf: Vec<u8>,
+    limit: usize,
+}
+
+impl BoundedWriter {
+    pub fn new(limit: usize, initial_capacity: usize) -> Self {
+        Self {
+            buf: Vec::with_capacity(initial_capacity.min(limit)),
+            limit,
+        }
+    }
+}
+
+impl io::Write for BoundedWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.buf.len().saturating_add(data.len()) > self.limit {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "output exceeded byte limit",
+            ));
+        }
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A non-allocating `Write` counter that aborts with `WriteZero` as soon as `written` would
+/// exceed `limit`.
+pub struct ByteCounter {
+    pub written: usize,
+    limit: usize,
+}
+
+impl ByteCounter {
+    pub fn new(limit: usize) -> Self {
+        Self { written: 0, limit }
+    }
+}
+
+impl io::Write for ByteCounter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let next = self.written.saturating_add(data.len());
+        if next > self.limit {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "output exceeded byte limit",
+            ));
+        }
+        self.written = next;
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests;

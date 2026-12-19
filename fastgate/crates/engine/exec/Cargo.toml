@@ -13,6 +13,8 @@ path = "tests/main.rs"
 
 [features]
 test-scratch = []
+# Shortens retirement and stop grace in fixture tests. Only test builds turn it on.
+test-retirement = []
 # Test hooks of a lease's slice for the queue's own tests. Only test builds turn it on.
 test-lease = []
 # The fake isolation backend, which runs real processes under any platform's declared profile and

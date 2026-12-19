@@ -141,3 +141,18 @@ fn a_busy_trace_writer_cannot_revoke_a_reused_target_at_the_final_look() {
     drop(held);
     project.reused("the last look left the pass intact");
 }
+
+#[test]
+fn taking_back_a_pass_does_not_show_a_protected_ignored_name() {
+    let project = project(
+        &format!("{COMMAND}{}", writer("")),
+        ": > out/.env.private-moved\n",
+    );
+    project.fresh_once("before the second target writes");
+    let (report, exit) = both(&project);
+    assert_eq!(exit, 3, "{report}");
+    let text = report.to_string();
+    assert!(text.contains("FG6036"));
+    assert!(!text.contains("private-moved"));
+    assert!(text.contains("protected"));
+}

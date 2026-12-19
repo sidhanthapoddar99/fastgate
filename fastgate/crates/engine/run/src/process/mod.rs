@@ -42,13 +42,6 @@ use std::time::{Duration, Instant};
 
 use crate::database::Copy;
 
-/// How long a target's processes may outlive the child that started them, holding its output or
-/// running in its slice, before they are killed.
-pub const GRACE: Duration = Duration::from_secs(10);
-
-#[cfg(feature = "test-retirement")]
-const FIXTURE_GRACE: Duration = Duration::from_millis(500);
-
 /// The home of target `index`, or of its `part`, inside the run's unit, for a target whose
 /// producers each run in a case home nested in it; `None` when the run's unit gives none.
 pub(crate) fn target_home(run: Option<&Unit>, index: usize, part: Option<usize>) -> Option<Home> {
@@ -56,13 +49,7 @@ pub(crate) fn target_home(run: Option<&Unit>, index: usize, part: Option<usize>)
 }
 
 fn launcher_grace() -> Duration {
-    #[cfg(feature = "test-retirement")]
-    if std::env::var_os("FG_TEST_RUNTIME").is_some()
-        && std::env::var_os("FG_TEST_SHORT_RETIREMENT").is_some_and(|value| value == "1")
-    {
-        return FIXTURE_GRACE;
-    }
-    GRACE
+    fastgate_exec::process::retirement_grace()
 }
 
 /// Starts one target's children.

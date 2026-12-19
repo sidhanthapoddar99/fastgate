@@ -1,8 +1,6 @@
 //! A cached sibling must not reduce the grant available to the controller.
 use super::*;
 use crate::common::{assert_json_exit, bounded, commit};
-use std::os::unix::fs::PermissionsExt;
-
 const CONFIG: &str = r#"
 [share]
 memory = "4GiB"
@@ -35,8 +33,8 @@ fn setup(sample: &Sample, config: &str) {
 "#);
     // Stop intentionally after proving the CLI opened and bound exactly one worker.
     let marker = sample.home.path().join("started");
-    sample.write(
-        "probe",
+    crate::common::write_script(
+        &sample.dir.path().join("probe"),
         &format!(
             r#"#!/bin/sh
 case "$*" in
@@ -47,11 +45,6 @@ exit 1
             marker.display()
         ),
     );
-    std::fs::set_permissions(
-        sample.dir.path().join("probe"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
     commit(
         sample.dir.path(),
         "a cached sibling and an uncached controller",

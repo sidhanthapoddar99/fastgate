@@ -284,8 +284,8 @@ pub const MERGE_NO_LOCK_PASSING: Code = Code {
     explain: "`fastgate merge` keeps its merge lease and the checkout's lock held by every git writer and the \
 version command until they end, also when fastgate itself dies first, so a second merge never writes beside \
 them. On Windows a lock cannot pass to another process, so a landing refuses before it writes anything. \
-`fastgate merge --dry-run` works there. Land from Linux or macOS, or with git.",
-    next: Some("fastgate merge --dry-run"),
+`fastgate merge <branch> --dry-run` works there. Land from Linux or macOS, or with git.",
+    next: Some("fastgate merge --help"),
 };
 
 pub const ALL: &[&Code] = &[

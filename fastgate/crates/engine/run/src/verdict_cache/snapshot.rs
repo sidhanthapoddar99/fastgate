@@ -108,9 +108,12 @@ impl Snapshot {
         &self,
         after: &Self,
         outputs: Option<&mut fastgate_cache::declared::Outputs>,
+        redactor: &crate::process::redact::Redactor,
     ) -> Result<(), Unkeyable> {
         self.inputs
-            .verify_verdict_unchanged(&after.inputs, outputs)?;
+            .verify_with_names(&after.inputs, outputs, &|path| {
+                redactor.visible_ignored(path)
+            })?;
         if self.toolchain_digest() != after.toolchain_digest() {
             return Err(Unkeyable("the toolchain changed during the command".into()));
         }

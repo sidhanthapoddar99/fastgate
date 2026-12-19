@@ -112,7 +112,9 @@ impl Databases<'_> {
         let stop = Stop::register();
         let unfinished = |failed: fastgate_db::Target| {
             if owned::stopping() {
-                let _ = stop.0.send(Box::new(move || drop(failed.close())));
+                let _ = stop.0.send(Box::new(move || {
+                    fastgate_db::report_after_stop(failed.close())
+                }));
             }
         };
         let dir = self.home.path(Area::Db);
@@ -143,8 +145,8 @@ impl Databases<'_> {
     }
 }
 
-/// The stop handler can await startup without locking it. Only an interrupted
-/// open that still needs cleanup transfers ownership to the handler.
+/// The stop handler can await startup without locking it. An interrupted open that still needs
+/// cleanup hands the handler its target; an open session leaves the handler a claim on it.
 struct Stop(mpsc::SyncSender<Box<dyn FnOnce() + Send>>);
 
 impl Stop {
@@ -159,14 +161,11 @@ impl Stop {
     }
 
     fn attach(self, target: fastgate_db::Target) -> Arc<Open> {
-        let open = Arc::new(Open(target));
-        let session = Arc::downgrade(&open);
-        let _ = self.0.send(Box::new(move || {
-            if let Some(open) = session.upgrade() {
-                drop(open.close());
-            }
-        }));
-        open
+        let (open, at_stop) = fastgate_db::Claimed::new(target);
+        let _ = self
+            .0
+            .send(Box::new(move || fastgate_db::report_after_stop(at_stop())));
+        Arc::new(Open(open))
     }
 }
 
@@ -182,16 +181,16 @@ fn binding(name: String, bound: fastgate_db::bind::Bound) -> Copy {
     }
 }
 
-struct Open(fastgate_db::Target);
+struct Open(fastgate_db::Claimed<fastgate_db::Target>);
 
 impl Session for Open {
     fn copy(&self, case: &str) -> fastgate_diag::Result<Copy> {
-        let (name, bound) = self.0.copy(case)?;
+        let (name, bound) = self.0.target().copy(case)?;
         Ok(binding(name, bound))
     }
 
     fn drop(&self, copy: &Copy) -> fastgate_diag::Result<()> {
-        self.0.drop(&copy.name)
+        self.0.target().drop(&copy.name)
     }
 
     fn close(&self) -> Vec<Diagnostic> {

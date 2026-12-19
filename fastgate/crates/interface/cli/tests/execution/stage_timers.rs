@@ -81,10 +81,12 @@ fn assert_no_shared_metadata_left(root: &Path) {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            assert_ne!(
-                path.file_name().and_then(|n| n.to_str()),
-                Some(".shared-metadata.json"),
-                "shared metadata file left behind: {}",
+            assert!(
+                !matches!(
+                    path.file_name().and_then(|n| n.to_str()),
+                    Some(".shared-metadata.json" | ".before-handoff.bin")
+                ),
+                "coordinator handoff file left behind: {}",
                 path.display()
             );
             if path.is_dir() {
@@ -181,6 +183,14 @@ fn assert_cold_run(cold: &Value) {
     ] {
         assert!(has_stage(cold, stage), "missing stage {stage} in cold run");
     }
+    assert!(
+        !cold["stages"]
+            .as_array()
+            .expect("stages array")
+            .iter()
+            .any(|s| s["process"] == "worker" && s["name"] == "cache_before_snapshot"),
+        "wave-0 workers must reuse coordinator before-snapshots instead of taking their own: {cold}"
+    );
     let counts = cold["counts"].as_object().expect("counts object");
     assert_cold_counts(counts);
 }
@@ -198,6 +208,7 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
         Some(1 + workers),
         "{counts:?}"
     );
+    // 1 coordinator pre-run metadata + 1 shared build + 3 post-run worker refreshes.
     assert_eq!(
         counts["cargo_metadata_calls"].as_u64(),
         Some(5),
@@ -205,10 +216,10 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
     );
     assert_eq!(
         counts["rustc_version_calls"].as_u64(),
-        Some(7),
+        Some(1),
         "{counts:?}"
     );
-    assert_eq!(counts["input_snapshots"].as_u64(), Some(9), "{counts:?}");
+    assert_eq!(counts["input_snapshots"].as_u64(), Some(6), "{counts:?}");
     let list_calls = counts["list_calls"].as_u64().unwrap_or(0);
     assert!(
         matches!(list_calls, 6 | 8 | 10 | 12),
@@ -221,7 +232,7 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
     );
     // Includes the boundary warning inventory, HEAD declaration checks
     // and ignored directory listings for this multi-worker cold run.
-    assert_eq!(counts["git_processes"].as_u64(), Some(35), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(29), "{counts:?}");
     assert!(
         counts["child_processes"].as_u64().unwrap_or(0) >= 10,
         "{counts:?}"

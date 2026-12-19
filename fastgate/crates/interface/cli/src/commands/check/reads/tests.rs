@@ -25,6 +25,7 @@ fn a_target_that_was_not_watched_is_exit_3() {
     let audit = Audit {
         target: "t".into(),
         unwatched: Some("the target did not start".into()),
+        protected: 0,
         files: Vec::new(),
         gaps: Vec::new(),
     };

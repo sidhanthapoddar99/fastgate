@@ -106,3 +106,54 @@ fn a_group_holds_its_members_and_no_other_process() {
         .expect("waited")
         .expect("retired");
 }
+
+#[test]
+fn retire_honors_an_expired_deadline_even_when_every_census_adds_a_new_member() {
+    use super::super::source::table::{Shared, live};
+    use super::super::watch::{Event, ForkEvents};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    struct NoopEvents;
+    impl ForkEvents for NoopEvents {
+        fn watch(&mut self, _pid: u32) -> Result<(), String> {
+            Ok(())
+        }
+        fn drain(&mut self) -> Result<Vec<Event>, String> {
+            Ok(Vec::new())
+        }
+        fn wait(&mut self, _wait: Duration) -> Result<Vec<Event>, String> {
+            Ok(Vec::new())
+        }
+    }
+
+    let table = Shared::default();
+    let leader = live(100, 10, 1, 100, 50);
+    table.0.put(leader.clone(), 10);
+    let tracker = Tracker::new(50, false, 1);
+    let mut watch = Watch::new(
+        Box::new(table.clone()),
+        Box::new(table.clone()),
+        Some(Box::new(NoopEvents)),
+        tracker,
+    );
+    watch.add_group(&leader).expect("added");
+
+    let counts = AtomicU32::new(0);
+    let next_pid = AtomicU32::new(101);
+    let expired = Instant::now();
+    let result = retire_watch(&mut watch, expired, |watch| {
+        counts.fetch_add(1, Ordering::SeqCst);
+        let pid = next_pid.fetch_add(1, Ordering::SeqCst);
+        table.0.put(live(pid, u64::from(pid), 100, 100, 50), 10);
+        watch.census(Leader {
+            pid: 100,
+            exited_unreaped: false,
+        })
+    });
+    assert!(result.is_err(), "expired deadline must fail retirement");
+    assert_eq!(
+        counts.load(Ordering::SeqCst),
+        1,
+        "expired deadline must stop on the first count instead of looping on new watches"
+    );
+}

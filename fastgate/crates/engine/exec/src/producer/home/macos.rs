@@ -70,15 +70,25 @@ impl DarwinHome {
         self.groups.kill()
     }
 
-    /// Asks every group to end, then ends hard what is not shown empty within `grace`.
-    pub(super) fn end(&self, grace: Duration) -> Result<(), String> {
-        self.groups.end(grace)
+    /// Sends `SIGTERM` once to each held leader process; returns `false` on delivery failure so
+    /// the caller escalates to the whole-tree hard kill.
+    pub(super) fn request_polite_stop(&self) -> bool {
+        self.groups.signal_leaders_polite().is_ok()
     }
 
     /// Each group is its own unit, shown empty on its own, so a case that shares the run's tree
     /// retires the same way as a producer that owns it.
     pub(super) fn retire(&self, exited: Vec<Exited>, _sharing: Sharing) -> Retired {
         self.groups.retire(exited)
+    }
+
+    pub(super) fn retire_within(
+        &self,
+        exited: Vec<Exited>,
+        _sharing: Sharing,
+        grace: Duration,
+    ) -> Retired {
+        self.groups.retire_within(exited, grace)
     }
 
     pub(super) fn sample(&self) -> Sample {

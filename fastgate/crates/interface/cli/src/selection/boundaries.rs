@@ -9,6 +9,7 @@ use fastgate_workspace::boundary::{
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Repo, in_a_checkout};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 pub(crate) fn of<'a>(loaded: &'a Loaded, name: &str) -> Option<&'a str> {
     Some(
@@ -133,10 +134,17 @@ fn inventory(
         Examples::default(),
     );
     let mut filters = BTreeMap::new();
+    let redactor = std::cell::OnceCell::new();
+    let visible = |path: &str| {
+        redactor
+            .get_or_init(|| fastgate_run::session::run_redactor(&loaded.config, None))
+            .visible_ignored(Path::new(path))
+            .is_some()
+    };
     for path in tracked {
         if default_ignored_as(path, Tracking::Tracked) {
             if flags.tracked_ignored {
-                ignored.add(path);
+                ignored.ignored(path, None, &visible);
             }
             if includes {
                 for name in owners.owners(path) {
@@ -147,7 +155,7 @@ fn inventory(
                         }
                     };
                     if filter.includes(path) {
-                        forced.add(&format!("{name} → {path}"));
+                        forced.ignored(path, Some(&name), &visible);
                     }
                 }
             }
@@ -156,7 +164,7 @@ fn inventory(
         }
     }
     if includes {
-        literal_includes(loaded, tracked, owners, &mut forced);
+        literal_includes(loaded, tracked, owners, &mut forced, &visible);
     }
     let mut notes = Vec::new();
     notes.extend(unowned.warning(&code::UNOWNED_CODE, "Add missing paths to a boundary"));
@@ -170,7 +178,13 @@ fn inventory(
 
 /// An exact include names its input before Git sees it, so the whole built-in list applies to it. The sorted index already supplied
 /// every tracked example above. Globs need actual matching names, so leave them to that pass.
-fn literal_includes(loaded: &Loaded, tracked: &[String], owners: &Owners, forced: &mut Examples) {
+fn literal_includes(
+    loaded: &Loaded,
+    tracked: &[String],
+    owners: &Owners,
+    forced: &mut Examples,
+    visible: &dyn Fn(&str) -> bool,
+) {
     let project = &loaded.project;
     for (name, lane) in &project.boundary {
         for pattern in project.include.iter().chain(&lane.value.include) {
@@ -180,7 +194,7 @@ fn literal_includes(loaded: &Loaded, tracked: &[String], owners: &Owners, forced
                 && tracked.binary_search(path).is_err()
                 && owners.owners(path).contains(name)
             {
-                forced.add(&format!("{name} → {path}"));
+                forced.ignored(path, Some(name), &visible);
             }
         }
     }
@@ -190,10 +204,23 @@ fn literal_includes(loaded: &Loaded, tracked: &[String], owners: &Owners, forced
 #[derive(Default)]
 struct Examples {
     shown: Vec<String>,
+    protected: usize,
     more: usize,
 }
 
 impl Examples {
+    fn ignored(&mut self, path: &str, owner: Option<&str>, visible: &dyn Fn(&str) -> bool) {
+        if self.shown.len() + self.protected >= 6 {
+            self.more += 1;
+        } else if !visible(path) {
+            self.protected += 1;
+        } else if let Some(owner) = owner {
+            self.add(&format!("{owner} → {path}"));
+        } else {
+            self.add(path);
+        }
+    }
+
     fn add(&mut self, name: &str) {
         if self.shown.len() < 6 {
             self.shown.push(format!("`{}`", name.escape_debug()));
@@ -203,6 +230,10 @@ impl Examples {
     }
 
     fn warning(mut self, code: &'static Code, hint: &str) -> Option<Diagnostic> {
+        if self.protected > 0 {
+            self.shown
+                .push(format!("{} protected file(s)", self.protected));
+        }
         if self.shown.is_empty() {
             return None;
         }

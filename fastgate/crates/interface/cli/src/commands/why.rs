@@ -153,6 +153,17 @@ fn describe(name: &str, target: &explain::Target) -> String {
         if let Some(origin) = cache["origin"].as_str() {
             let _ = writeln!(text, "  origin run {origin}");
         }
+        if let Some(count) = cache["protected_unwatched"].as_u64() {
+            let entries = if count == 1 {
+                "entry is"
+            } else {
+                "entries are"
+            };
+            let _ = writeln!(
+                text,
+                "  {count} protected ignored {entries} outside the pass key"
+            );
+        }
         if let Some(detail) = cache.get("changed_ignored") {
             describe_ignored(&mut text, detail);
         }

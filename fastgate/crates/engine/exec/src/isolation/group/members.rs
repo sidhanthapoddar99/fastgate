@@ -155,11 +155,41 @@ pub fn signal_descendants(
     candidates: impl IntoIterator<Item = u32>,
     sig: Signal,
 ) -> Result<(), String> {
+    let (_, err) = signal_descendants_best_effort(candidates, sig);
+    err.map_or(Ok(()), Err)
+}
+
+/// Signals every eligible descendant in `candidates`, continuing past per-process failures so later
+/// descendants are never skipped. Returns the PIDs that actually received `sig` and the first error.
+pub fn signal_descendants_best_effort(
+    candidates: impl IntoIterator<Item = u32>,
+    sig: Signal,
+) -> (std::collections::BTreeSet<u32>, Option<String>) {
     let me = std::process::id();
+    signal_candidates(candidates, me, |pid| {
+        signal_pinned(pid, sig, "cannot be signalled", |_| has_ancestor(pid, me))
+    })
+}
+
+fn signal_candidates(
+    candidates: impl IntoIterator<Item = u32>,
+    me: u32,
+    mut send: impl FnMut(u32) -> Result<bool, String>,
+) -> (std::collections::BTreeSet<u32>, Option<String>) {
+    let mut delivered = std::collections::BTreeSet::new();
+    let mut first_error = None;
     for pid in candidates.into_iter().filter(|&pid| pid != me) {
-        signal_pinned(pid, sig, "cannot be signalled", |_| has_ancestor(pid, me))?;
+        match send(pid) {
+            Ok(true) => {
+                delivered.insert(pid);
+            }
+            Ok(false) => {}
+            Err(why) => {
+                first_error.get_or_insert(why);
+            }
+        }
     }
-    Ok(())
+    (delivered, first_error)
 }
 
 fn has_ancestor(mut pid: u32, root: u32) -> Result<bool, String> {
@@ -213,3 +243,30 @@ fn task_of(pid: u32) -> Result<Option<Task>, String> {
 mod register_tests;
 #[cfg(test)]
 mod sweep_tests;
+
+#[cfg(test)]
+mod signal_tests {
+    use super::signal_candidates;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn a_permission_error_does_not_skip_later_candidates_or_hide_earlier_deliveries() {
+        let mut attempted = Vec::new();
+        let (delivered, err) = signal_candidates([10, 20, 30, 40], 10, |pid| {
+            attempted.push(pid);
+            match pid {
+                20 => Ok(true),
+                30 => Err("process 30 cannot be signalled: Operation not permitted".into()),
+                40 => Ok(true),
+                other => unreachable!("unexpected pid {other}"),
+            }
+        });
+        assert_eq!(attempted, vec![20, 30, 40]);
+        assert_eq!(delivered, BTreeSet::from([20, 40]));
+        assert!(
+            err.as_deref()
+                .is_some_and(|why| why.contains("Operation not permitted")),
+            "{err:?}"
+        );
+    }
+}

@@ -178,18 +178,17 @@ impl Home {
         }
     }
 
-    /// Asks every process of this home to end, waits up to `grace` for the home to show empty,
-    /// then ends what is left. A backend with no polite step ends them at once.
-    pub fn end(&self, grace: Duration) -> Result<(), String> {
+    /// Asks every process of this home to end without waiting, returning `true` when the platform
+    /// sent a polite stop or `false` when it has none (so the caller escalates to [`Home::kill`]).
+    pub fn request_polite_stop(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
             let HomeOs::Darwin(home) = &self.os;
-            home.end(grace)
+            home.request_polite_stop()
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = grace;
-            self.kill()
+            false
         }
     }
 
@@ -197,6 +196,21 @@ impl Home {
     #[cfg(not(target_os = "linux"))]
     pub fn retire(&self, exited: Vec<Exited>, sharing: Sharing) -> Retired {
         each_arm!(&self.os, arm => arm.retire(exited, sharing))
+    }
+
+    /// As [`Home::retire`], overriding the post-exit retirement grace where the platform has one.
+    #[cfg(not(target_os = "linux"))]
+    pub fn retire_within(
+        &self,
+        exited: Vec<Exited>,
+        sharing: Sharing,
+        grace: Option<Duration>,
+    ) -> Retired {
+        match (&self.os, grace) {
+            #[cfg(target_os = "macos")]
+            (HomeOs::Darwin(home), Some(grace)) => home.retire_within(exited, sharing, grace),
+            _ => self.retire(exited, sharing),
+        }
     }
 
     /// Only launchers with a target log can report a retired MSVC helper.

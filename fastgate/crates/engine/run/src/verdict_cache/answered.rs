@@ -6,7 +6,7 @@
 //! verification sample, is decided again by the process that holds the run's grant.
 
 use super::{Run, Snapshot, check::Checks, unix_now};
-use crate::session::{ReusedPass, run_redactor};
+use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::RunInputs;
 use fastgate_cache::ordinary::VerdictNote;
@@ -39,6 +39,8 @@ pub struct Answered {
 pub struct Moved {
     /// The first file or folder that changed, when it can be told.
     pub path: Option<String>,
+    /// A change was found but neither its name nor its exclusion can be shown.
+    pub protected: bool,
     /// The name that `[cache] exclude` takes to leave it out, for one that Git ignores.
     pub exclude: Option<String>,
     /// Whether its passes are deleted, so the next run starts it.
@@ -130,20 +132,12 @@ impl Run<'_> {
                 .pending
                 .get(&name)
                 .map(|pending| pending.before.inputs());
-            let change = inputs
+            let mut change = inputs
                 .zip(since)
-                .and_then(|(inputs, since)| self.change(inputs, since));
-            let (path, exclude) = change.unzip();
-            let forgotten = self.store.forget_verdicts(&name).is_ok();
-            let exclude = exclude.flatten();
-            (
-                name,
-                Moved {
-                    path,
-                    exclude,
-                    forgotten,
-                },
-            )
+                .and_then(|(inputs, since)| self.change(inputs, since))
+                .unwrap_or_default();
+            change.forgotten = self.store.forget_verdicts(&name).is_ok();
+            (name, change)
         });
         told.collect()
     }
@@ -193,18 +187,19 @@ impl Run<'_> {
         if began == before.digest() || !self.store.files_move(target) {
             return None;
         }
-        let change = self.run_started;
-        let change = change.and_then(|since| self.change(before.inputs(), since));
-        let what = match &change {
-            Some((path, _)) => format!("`{path}`"),
+        let change = self
+            .run_started
+            .and_then(|since| self.change(before.inputs(), since))
+            .unwrap_or_default();
+        let what = match change.path {
+            Some(path) => format!("`{path}`"),
+            None if change.protected => "1 protected file".to_owned(),
             None => "a file".to_owned(),
         };
-        let exclude = match change {
-            Some((_, Some(name))) => {
-                format!(". If no test reads it, add `{name}` to `[cache] exclude`")
-            }
-            _ => String::new(),
-        };
+        let exclude = change
+            .exclude
+            .map(|name| format!(". If no test reads it, add `{name}` to `[cache] exclude`"))
+            .unwrap_or_default();
         Some(Unkeyable(format!(
             "{what} changed after the run began and before the target did, as in an earlier run, \
              so its pass is not stored{exclude}"
@@ -212,16 +207,22 @@ impl Run<'_> {
     }
 
     /// A file that changed since `since`, and the name that leaves it out if Git ignores it.
-    fn change(&self, inputs: &RunInputs, since: (i64, i64)) -> Option<(String, Option<String>)> {
-        let shown = |path: &Path| {
+    fn change(&self, inputs: &RunInputs, since: (i64, i64)) -> Option<Moved> {
+        let (path, exclude) = if let Some(path) = inputs.changed_since(since, 1).first() {
             let own = path.strip_prefix(&self.loaded.root).unwrap_or(path);
-            run_redactor(&self.loaded.config, None).apply(&own.display().to_string())
+            (self.visible_ignored(own), None)
+        } else {
+            let (path, line) = inputs.whole()?.ignored_since(since)?;
+            self.visible_ignored(&path)
+                .zip(self.visible_ignored(Path::new(&line)))
+                .unzip()
         };
-        if let Some(path) = inputs.changed_since(since, 1).first() {
-            return Some((shown(path), None));
-        }
-        let (path, line) = inputs.whole()?.ignored_since(since)?;
-        Some((shown(&path), Some(line)))
+        Some(Moved {
+            protected: path.is_none(),
+            path,
+            exclude,
+            forgotten: false,
+        })
     }
 
     /// Runs each of `targets` fresh when a pass matches it, because an earlier decision of this run
@@ -254,6 +255,7 @@ mod tests {
                 changed_environment: Default::default(),
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),
+                protected_unwatched: 0,
             },
         };
         Answered {

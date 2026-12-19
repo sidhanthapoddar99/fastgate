@@ -66,6 +66,20 @@ pub struct Wanted {
     pub opens: Option<Opens>,
 }
 
+/// A checkout-relative name is displayable only after both the credential
+/// path policy and the caller's current secret filter have allowed it.
+pub fn visible_ignored(name: &str, sensitive: impl Fn(&str) -> bool) -> bool {
+    !fastgate_base::forbidden(Path::new(name))
+        && fastgate_base::path::checkout_label(name.trim_end_matches('/'))
+        && !sensitive(name)
+}
+
+/// Use checkout spelling for the same protection rules on every platform.
+pub fn visible_path(path: &Path, sensitive: impl Fn(&str) -> bool) -> Option<String> {
+    let name = fastgate_base::path::slashes(path)?;
+    visible_ignored(&name, sensitive).then_some(name)
+}
+
 /// Where in the checkout an ignored path counts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Where {
@@ -96,6 +110,54 @@ pub struct Ignored {
     pub(crate) links: Vec<(PathBuf, PathBuf)>,
     /// The counted files that the config names, relative to the checkout's top, sorted.
     named: Vec<String>,
+}
+
+/// Serializable ignored-state inventory for coordinator-to-worker handoff inside one run.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct IgnoredHandoff {
+    installed: Digests,
+    files: Digests,
+    revisions: Digests,
+    folders: Vec<String>,
+    packages: Vec<String>,
+    unwatched: Vec<PathBuf>,
+    uncovered: Vec<PathBuf>,
+    unopened: Vec<PathBuf>,
+    links: Vec<(PathBuf, PathBuf)>,
+    named: Vec<String>,
+}
+
+impl Ignored {
+    pub(crate) fn to_handoff(&self) -> IgnoredHandoff {
+        IgnoredHandoff {
+            installed: self.installed.clone(),
+            files: self.files.clone(),
+            revisions: self.revisions.clone(),
+            folders: self.folders.clone(),
+            packages: self.packages.clone(),
+            unwatched: self.unwatched.clone(),
+            uncovered: self.uncovered.clone(),
+            unopened: self.unopened.clone(),
+            links: self.links.clone(),
+            named: self.named.clone(),
+        }
+    }
+
+    pub(crate) fn from_handoff(handoff: IgnoredHandoff) -> Self {
+        Self {
+            installed: handoff.installed,
+            files: handoff.files,
+            revisions: handoff.revisions,
+            folders: handoff.folders,
+            packages: handoff.packages,
+            unwatched: handoff.unwatched,
+            uncovered: handoff.uncovered,
+            unopened: handoff.unopened,
+            links: handoff.links,
+            named: handoff.named,
+        }
+    }
 }
 
 type Digests = BTreeMap<String, [u8; 32]>;
@@ -340,7 +402,8 @@ fn collect(
         mut unwatched,
         mut uncovered,
         counted,
-        folder_links,
+        folder_links: mut aliases,
+        file_links,
         cover,
         ..
     } = walk;
@@ -349,13 +412,17 @@ fn collect(
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
     // a link that leads elsewhere changes the key though neither folder changed.
+    aliases.extend(file_links.keys().cloned());
     let output = Output {
         folders,
         loose,
-        links: folder_links,
+        links: aliases,
         cover,
     };
     let mut read = output.read(look, index, wanted.opens.as_ref())?;
+    for (name, chain) in file_links {
+        chain.bind(&name, &mut read)?;
+    }
     // The slash keeps a folder apart from a file of the same name.
     let counted = counted.into_iter().map(|path| (path + "/", [0; 32]));
     read.files.extend(counted);
@@ -416,4 +483,16 @@ fn noise(path: &str, link: bool) -> bool {
         || name.starts_with(".coverage")
         || NOISE.iter().any(|ending| name.ends_with(ending));
     !link && left
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+
+    #[test]
+    fn protected_ignored_walk_limit_omits_the_name_and_exclusion_hint() {
+        let error = Unkeyable::from(walk::too_much("cache/.env.hidden", "is too large"));
+        assert!(error.0.contains("protected"));
+        assert!(!error.0.contains("hidden") && !error.0.contains("exclude"));
+    }
 }
