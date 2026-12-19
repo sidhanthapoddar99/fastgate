@@ -380,7 +380,7 @@ impl<'a> Run<'a> {
     }
 
     fn visible_ignored(&self, path: &Path) -> Option<String> {
-        fastgate_cache::ordinary::ignored::visible_path(path, |name| self.redactor().protects(name))
+        self.redactor().visible_ignored(path)
     }
 
     fn redactor(&self) -> &crate::process::redact::Redactor {
@@ -637,7 +637,10 @@ impl<'a> Run<'a> {
         // A target that omitted work altogether is checked separately below.
         let pass = self.proved_pass(target);
         let mut outputs = fastgate_cache::declared::Outputs::default();
-        let unchanged = pending.before.verify_unchanged(&after, Some(&mut outputs));
+        let unchanged =
+            pending
+                .before
+                .verify_unchanged(&after, Some(&mut outputs), self.redactor());
         let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
@@ -655,14 +658,13 @@ impl<'a> Run<'a> {
         {
             return Ok(why);
         }
-        if let Err(why) = unchanged {
-            return Err(self.ignored_write_reason(
-                &target.name,
-                outputs.warning,
-                why,
-                pass.is_some(),
-            ));
+        if unchanged.is_err()
+            && pass.is_some()
+            && let Some(change) = outputs.warning.take()
+        {
+            self.tell_what_it_writes(&target.name, change);
         }
+        unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
             return Err(Unkeyable(format!(
                 "the tool read `{path}`, which the pass key does not hold, so its pass is not stored"
@@ -795,44 +797,29 @@ impl<'a> Run<'a> {
         Unkeyable(text)
     }
 
-    /// Check the file and the proposed exclusion together. A loose file's
-    /// exclusion is its own name and must not disclose it a second time.
-    fn ignored_write_reason(
+    fn tell_what_it_writes(
         &mut self,
         target: &str,
-        moved: Option<(PathBuf, String)>,
-        why: Unkeyable,
-        warn: bool,
-    ) -> Unkeyable {
-        let Some((path, name)) = moved else {
-            return why;
-        };
-        let visible = self
-            .visible_ignored(&path)
-            .zip(self.visible_ignored(Path::new(&name)));
-        let (reason, message) = match visible {
-            Some((shown, label)) => (
-                why,
-                format!(
-                    "`{shown}` changed while `{target}` ran, and Git ignores it, so the pass is not \
+        change: fastgate_cache::declared::IgnoredChange,
+    ) {
+        use fastgate_cache::declared::IgnoredChange;
+        let message = match change {
+            IgnoredChange::Named { path, exclude } => format!(
+                "`{path}` changed while `{target}` ran, and Git ignores it, so the pass is not \
                  kept and the next run starts `{target}` again. If no test reads what an earlier \
-                 run left there, add `{label}` to `[cache] exclude`"
-                ),
+                 run left there, add `{exclude}` to `[cache] exclude`"
             ),
-            None => (
-                Unkeyable("1 protected ignored file changed during the command".into()),
-                format!(
-                    "1 protected ignored file changed while `{target}` ran. The pass was not stored."
-                ),
+            IgnoredChange::Protected => format!(
+                "1 protected ignored file changed while `{target}` ran. The pass was not stored."
             ),
+            IgnoredChange::Removed => {
+                format!("1 ignored file was removed while `{target}` ran. The pass was not stored.")
+            }
         };
-        if warn {
-            self.wrong.push(Diagnostic::warning(
-                &fastgate_diag::codes::run::RUN_WRITES_INPUT,
-                self.redactor().apply(&message),
-            ));
-        }
-        reason
+        self.wrong.push(Diagnostic::warning(
+            &fastgate_diag::codes::run::RUN_WRITES_INPUT,
+            self.redactor().apply(&message),
+        ));
     }
 
     /// Says which counted ignored files a run that stored its pass left behind, when its pass does
@@ -840,7 +827,13 @@ impl<'a> Run<'a> {
     /// them and starts `target` again.
     fn tell_what_it_left(&mut self, target: &str, outputs: &fastgate_cache::declared::Outputs) {
         let (appeared, written) = (&outputs.appeared, &outputs.appeared_written);
-        let Some(text) = left::left_behind(target, appeared, appeared.exclude(), written) else {
+        let Some(text) = left::left_behind(
+            target,
+            appeared,
+            appeared.exclude(),
+            written,
+            self.redactor(),
+        ) else {
             return;
         };
         let shown = self.redactor().apply(&text);
@@ -855,18 +848,12 @@ impl<'a> Run<'a> {
         let Some(boundary) = self.run_started else {
             return Vec::new();
         };
-        let redactor = self.redactor();
         before
             .inputs()
             .changed_since(boundary, 3)
             .into_iter()
-            .map(|path| {
-                let shown = path
-                    .strip_prefix(&self.loaded.root)
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string();
-                redactor.apply(&shown)
+            .filter_map(|path| {
+                self.visible_ignored(path.strip_prefix(&self.loaded.root).unwrap_or(&path))
             })
             .collect()
     }

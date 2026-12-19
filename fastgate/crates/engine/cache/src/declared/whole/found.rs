@@ -53,8 +53,24 @@ impl FoundFiles {
     }
 
     /// Why the comparison stores no pass, when it found files put back.
-    pub(super) fn why_put_back(&self) -> Option<String> {
-        let first = self.files.first()?.display();
+    pub(super) fn why_put_back(
+        &mut self,
+        visible: &dyn Fn(&Path) -> Option<String>,
+    ) -> Option<String> {
+        let path = self.files.first()?;
+        if self.files.iter().any(|path| visible(path).is_none())
+            || self
+                .exclude()
+                .is_some_and(|name| visible(Path::new(name)).is_none())
+        {
+            // The caller builds rewrites suggestions from this list. A partial
+            // list would suggest a fix that still leaves the refusal in place.
+            *self = Self::default();
+            return Some(
+                "a protected input was rewritten during the command, so no pass is stored".into(),
+            );
+        }
+        let first = path.display();
         let mut why = match self.count() - 1 {
             0 => format!(
                 "`{first}` was written during the command and holds what it held before, so no \

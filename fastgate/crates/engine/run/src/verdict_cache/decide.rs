@@ -344,6 +344,7 @@ impl<'a> Run<'a> {
             }
         };
         let reader = self.reader();
+        let redactor = self.redactor();
         let outcomes = run_parallel(&matched, self.snapshot_width(), |found| {
             let looked = &found.looked;
             let _snap = fastgate_base::trace::target_span("cache_confirm_snapshot", &looked.target);
@@ -354,7 +355,7 @@ impl<'a> Run<'a> {
                 &pending.launched,
                 &confirmations,
             )?;
-            pending.before.verify_unchanged(&after, None)
+            pending.before.verify_unchanged(&after, None, redactor)
         });
         let mut confirmed = Vec::new();
         let mut changed = false;

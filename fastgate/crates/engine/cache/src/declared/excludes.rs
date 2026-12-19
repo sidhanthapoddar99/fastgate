@@ -222,6 +222,14 @@ impl<'a> Exclusions<'a> {
         {
             self.record_store(store)
         } else {
+            if [store, start]
+                .iter()
+                .any(|path| crate::files::ignored::visible_path(path, |_| false).is_none())
+            {
+                return Err(refusal(
+                    "a protected ignored dependency store could not be verified",
+                ));
+            }
             Err(refusal(&format!(
                 "dependency store {store:?} could not be verified for the Git-ignored glob prefix {start:?}"
             )))
@@ -374,7 +382,11 @@ impl<'a> Exclusions<'a> {
         }
         let ignored = !self.has_visible_path(text)
             && self.repo.ignores(text).map_err(|_| {
-                refusal(&format!("Git could not check whether `{text}` is ignored"))
+                if crate::files::ignored::visible_ignored(text, |_| false) {
+                    refusal(&format!("Git could not check whether `{text}` is ignored"))
+                } else {
+                    refusal("Git could not check whether a protected input is ignored")
+                }
             })?;
         self.ignored.insert(path.to_owned(), ignored);
         Ok(ignored)

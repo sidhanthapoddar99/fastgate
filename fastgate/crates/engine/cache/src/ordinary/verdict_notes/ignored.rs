@@ -6,6 +6,7 @@ mod trace;
 
 use super::{Results, VerdictKey, VerdictNote};
 use crate::declared::Whole;
+use crate::files::ignored::visible_ignored;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -130,21 +131,15 @@ impl Results {
     }
 }
 
-/// Use checkout spelling for the same protection rules on every platform.
-pub fn visible_path(path: &Path, sensitive: impl Fn(&str) -> bool) -> Option<String> {
-    let name = fastgate_base::path::slashes(path)?;
-    (!protected(&name) && !sensitive(&name)).then_some(name)
-}
-
 fn protected(name: &str) -> bool {
-    fastgate_base::forbidden(Path::new(name))
-        || !fastgate_base::path::checkout_label(name.trim_end_matches('/'))
+    !visible_ignored(name, |_| false)
 }
 
 impl Changes {
     pub fn redact(&mut self, sensitive: impl Fn(&str) -> bool) {
         let before = self.paths.len();
-        self.paths.retain(|entry| !sensitive(&entry.path));
+        self.paths
+            .retain(|entry| visible_ignored(&entry.path, &sensitive));
         self.protected += before - self.paths.len();
     }
 

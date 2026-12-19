@@ -66,6 +66,20 @@ pub struct Wanted {
     pub opens: Option<Opens>,
 }
 
+/// A checkout-relative name is displayable only after both the credential
+/// path policy and the caller's current secret filter have allowed it.
+pub fn visible_ignored(name: &str, sensitive: impl Fn(&str) -> bool) -> bool {
+    !fastgate_base::forbidden(Path::new(name))
+        && fastgate_base::path::checkout_label(name.trim_end_matches('/'))
+        && !sensitive(name)
+}
+
+/// Use checkout spelling for the same protection rules on every platform.
+pub fn visible_path(path: &Path, sensitive: impl Fn(&str) -> bool) -> Option<String> {
+    let name = fastgate_base::path::slashes(path)?;
+    visible_ignored(&name, sensitive).then_some(name)
+}
+
 /// Where in the checkout an ignored path counts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Where {
@@ -416,4 +430,16 @@ fn noise(path: &str, link: bool) -> bool {
         || name.starts_with(".coverage")
         || NOISE.iter().any(|ending| name.ends_with(ending));
     !link && left
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+
+    #[test]
+    fn protected_ignored_walk_limit_omits_the_name_and_exclusion_hint() {
+        let error = Unkeyable::from(walk::too_much("cache/.env.hidden", "is too large"));
+        assert!(error.0.contains("protected"));
+        assert!(!error.0.contains("hidden") && !error.0.contains("exclude"));
+    }
 }

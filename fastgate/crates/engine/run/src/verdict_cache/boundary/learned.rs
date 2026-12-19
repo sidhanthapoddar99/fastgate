@@ -95,13 +95,22 @@ impl Run<'_> {
         let uncovered = whole.map_or(&[][..], |whole| whole.uncovered());
         for (path, was) in &pending.learned.before {
             let now = revision(&top, path);
+            // A missing file has only a historical name. Keep the refusal without
+            // using that name in the warning, its remedy or the stored reason.
+            if now.is_none() && was.is_some() {
+                self.tell_what_it_writes(
+                    &target.name,
+                    fastgate_cache::declared::IgnoredChange::Removed,
+                );
+                return Some("1 previously read ignored file disappeared during the command, so no pass is stored".into());
+            }
             let late = now.as_ref().and_then(Identity::changed);
             let changed = |run: &mut Self| {
                 let name = exclude_name(uncovered, Path::new(path));
                 run.warn_changed(&target.name, Path::new(path), &name);
                 Some(format!(
-                    "the ignored `{path}`, which an earlier pass read, changed during the \
-                     command, so no pass is stored"
+                    "{}, which an earlier pass read, changed during the command, so no pass is stored",
+                    run.redactor().ignored_description(Path::new(path))
                 ))
             };
             if now != *was || late.is_some_and(|late| late >= pending.learned.looked) {
