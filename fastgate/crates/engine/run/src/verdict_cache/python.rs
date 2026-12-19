@@ -5,10 +5,9 @@
 use super::reach::Reach;
 use super::self_selecting::base;
 use crate::language::ToolQuery;
-use fastgate_base::fs::regular;
 use fastgate_base::hex;
 use fastgate_cache::Unkeyable;
-use fastgate_cache::declared::Which;
+use fastgate_cache::declared::{self, Which};
 use fastgate_cache::files::Files;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -85,8 +84,8 @@ fn kept(
                  Python instead, such as `.venv/bin/python`"
             )));
         }
-        if let Some((keeper, args)) = KEEPERS.iter().find(|(keeper, _)| *keeper == name) {
-            let query = ToolQuery::new(*keeper, args.iter().copied(), cwd);
+        if let Some((_, args)) = KEEPERS.iter().find(|(keeper, _)| *keeper == name) {
+            let query = ToolQuery::new(word, args.iter().copied(), cwd);
             let said = ask(&query).map_err(Unkeyable)?;
             environments.insert(PathBuf::from(said.trim()));
         }
@@ -135,20 +134,16 @@ impl Place<'_> {
     /// Finds the Python that runs `program`: the one it is, the one whose environment holds it, or
     /// the one that the first line of its script names.
     fn trace(&self, program: &str, found: &mut Found, depth: u8) -> Result<(), Unkeyable> {
-        let Some(mut path) = fastgate_base::executable::which(self.cwd, self.search, program)
-        else {
+        let Some(path) = declared::program(self.cwd, self.search, program, self.which)? else {
             return Ok(());
         };
-        let shim = path
-            .parent()
-            .is_some_and(|folder| folder.ends_with("shims"));
-        if shim
-            && let Some(manager) = fastgate_base::path::canonical(&path).ok()
-            && let Ok(Some(chosen)) = (self.which)(&manager, program)
-        {
-            path = PathBuf::from(chosen.trim());
+        let real = fastgate_base::path::canonical(&path)
+            .map_err(|_| Unkeyable(format!("cannot resolve `{program}`")))?;
+        if fastgate_base::forbidden(&real) {
+            return Err(Unkeyable(
+                "an executable resolves through a private path".into(),
+            ));
         }
-        let real = fastgate_base::path::canonical(&path).unwrap_or_else(|_| path.clone());
         if let Some(home) = [&path, &real]
             .into_iter()
             .find_map(|path| environment(path))
@@ -160,19 +155,13 @@ impl Place<'_> {
             found.system.extend([path, real]);
             return Ok(());
         }
-        let first = regular::open(&real).ok().flatten();
-        let first =
-            first.and_then(|file| regular::read_from(std::io::Read::take(file, 256), 256).ok());
-        let first = String::from_utf8_lossy(first.as_deref().unwrap_or_default()).into_owned();
-        let line = first
-            .strip_prefix("#!")
-            .and_then(|line| line.lines().next());
-        let mut words = line.unwrap_or_default().split_whitespace();
-        let python = words.find(|word| is_python(base(word)));
-        match python.filter(|_| depth < 2) {
-            Some(python) => self.trace(python, found, depth + 1),
-            None => Ok(()),
+        if let Some(python) = declared::interpreter(&real)?.filter(|word| is_python(base(word))) {
+            if depth >= 2 {
+                return Err(Unkeyable("the Python interpreter chain is too deep".into()));
+            }
+            return self.trace(&python, found, depth + 1);
         }
+        Ok(())
     }
 
     /// Adds each environment on the search path that holds a program the words name, and the one
@@ -189,10 +178,12 @@ impl Place<'_> {
                 found.environments.insert(home.to_owned());
             }
         }
-        let told = self
-            .env
-            .get("UV_PROJECT_ENVIRONMENT")
-            .filter(|_| reach.words.contains("uv"));
+        let told = self.env.get("UV_PROJECT_ENVIRONMENT").filter(|_| {
+            reach.words.iter().any(|word| {
+                let name = base(word);
+                name.eq_ignore_ascii_case("uv") || name.eq_ignore_ascii_case("uv.exe")
+            })
+        });
         let told = told.map(|home| self.files.root().join(home));
         found.environments.extend(told.filter(|home| home.is_dir()));
     }

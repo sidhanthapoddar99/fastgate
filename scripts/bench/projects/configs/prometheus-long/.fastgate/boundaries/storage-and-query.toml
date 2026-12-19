@@ -1,0 +1,105 @@
+paths = [
+  "promql/*",
+  "promql/testdata/**",
+  "promql/parser/*",
+  "promql/parser/testdata/**",
+  "promql/promqltest/*",
+  "promql/promqltest/testdata/**",
+  "scrape/*",
+  "scrape/testdata/**",
+  "storage/*",
+  "storage/testdata/**",
+  "storage/remote/*",
+  "storage/remote/testdata/**",
+  "storage/remote/otlptranslator/prometheusremotewrite/*",
+  "storage/remote/otlptranslator/prometheusremotewrite/testdata/**",
+  "tsdb/*",
+  "tsdb/testdata/**",
+  "tsdb/index/*",
+  "tsdb/index/testdata/**",
+  "tsdb/record/*",
+  "tsdb/record/testdata/**",
+  "tsdb/tombstones/*",
+  "tsdb/tombstones/testdata/**",
+  "tsdb/wlog/*",
+  "tsdb/wlog/testdata/**",
+  "util/teststorage/*",
+  "util/teststorage/testdata/**",
+  "util/testwal/*",
+  "util/testwal/testdata/**",
+]
+uses = [
+  "pkg-model-textparse",
+  "pkg-prompb-io-prometheus-write-v2",
+  "pkg-tsdb-chunks",
+  "pkg-tsdb-compression",
+  "pkg-tsdb-encoding",
+  "pkg-tsdb-goversion",
+  "pkg-util-almost",
+  "pkg-util-annotations",
+  "pkg-util-compression",
+  "pkg-util-gate",
+  "pkg-util-logging",
+  "pkg-util-runtime",
+  "pkg-util-runutil",
+  "pkg-util-stats",
+  "pkg-util-testrecord",
+  "pkg-util-zeropool",
+]
+
+[target.go-promql]
+runner = "go"
+packages = ["./promql"]
+
+[target.go-promql-parser]
+runner = "go"
+packages = ["./promql/parser"]
+
+[target.go-promql-promqltest]
+runner = "go"
+packages = ["./promql/promqltest"]
+
+[target.go-scrape]
+runner = "go"
+packages = ["./scrape"]
+
+[target.go-storage]
+runner = "go"
+packages = ["./storage"]
+
+[target.go-storage-remote]
+runner = "go"
+packages = ["./storage/remote"]
+
+[target.go-storage-remote-otlptranslator-prometheusremotewrite]
+runner = "go"
+packages = ["./storage/remote/otlptranslator/prometheusremotewrite"]
+
+[target.go-tsdb]
+runner = "command"
+command = ["go", "test", "./tsdb"]
+threads = 4
+
+[target.go-tsdb-index]
+runner = "go"
+packages = ["./tsdb/index"]
+
+[target.go-tsdb-record]
+runner = "go"
+packages = ["./tsdb/record"]
+
+[target.go-tsdb-tombstones]
+runner = "go"
+packages = ["./tsdb/tombstones"]
+
+[target.go-tsdb-wlog]
+runner = "go"
+packages = ["./tsdb/wlog"]
+
+[target.go-util-teststorage]
+runner = "go"
+packages = ["./util/teststorage"]
+
+[target.go-util-testwal]
+runner = "go"
+packages = ["./util/testwal"]

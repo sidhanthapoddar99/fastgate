@@ -1,0 +1,9 @@
+paths = ["crates/ruff_text_size/**"]
+uses = ["workspace"]
+
+[target.ruff_text_size]
+runner = "rust"
+packages = ["ruff_text_size"]
+features = ["get-size", "schemars", "serde"]
+lib = true
+tests = true

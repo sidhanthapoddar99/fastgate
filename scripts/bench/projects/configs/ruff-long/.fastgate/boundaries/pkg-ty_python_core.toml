@@ -1,0 +1,7 @@
+paths = ["crates/ty_python_core/**"]
+uses = ["pkg-ruff_index", "pkg-ty_combine", "pkg-ty_module_resolver", "pkg-ty_site_packages"]
+
+[target.ty_python_core]
+runner = "rust"
+packages = ["ty_python_core"]
+lib = true

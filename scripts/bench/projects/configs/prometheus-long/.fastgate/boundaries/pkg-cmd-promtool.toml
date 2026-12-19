@@ -1,0 +1,18 @@
+paths = [
+    "cmd/promtool/*",
+    "cmd/promtool/testdata/**",
+    "docs/command-line/**",
+]
+uses = [
+  "pkg-discovery-gce",
+  "pkg-plugins",
+  "pkg-rules",
+  "pkg-util-documentcli",
+  "pkg-util-fmtutil",
+  "pkg-util-junitxml",
+]
+include = ["docs/command-line/**"]
+
+[target.go-cmd-promtool]
+runner = "go"
+packages = ["./cmd/promtool"]

@@ -123,7 +123,7 @@ A name after `fastgate-` picks a variant, each with its own config, checkout and
 | Name | What it does |
 |---|---|
 | `fastgate-<label>` | any other config, with reuse on |
-| `fastgate-long` | the hand-made config `<repo>-long.fastgate.toml`, with the reporter files it needs |
+| `fastgate-long` | the hand-made config `<repo>-long/fastgate.toml`, with the reporter files it needs |
 | `fastgate-…-nocache` | every target fresh |
 | `fastgate-…-shadow` | `--cache-shadow`: every target runs, and the report says what would have been reused. `shadow-summary.py` sums it up |
 | `fastgate-arm-<x>` | a profile arm: the same target config as the other arms, and its own `[rust.test-profile]` from `configs/homes/<tool>.toml`. `preflight.py` refuses arms that differ in anything else |

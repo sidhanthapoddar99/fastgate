@@ -1,0 +1,15 @@
+paths = [
+    "util/almost/*",
+    "util/almost/testdata/**",
+]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-model-value",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[target.go-util-almost]
+runner = "go"
+packages = ["./util/almost"]

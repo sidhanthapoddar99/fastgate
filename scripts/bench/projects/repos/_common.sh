@@ -16,21 +16,55 @@ declare -ga BREAKS=() MORE_TOOLS=()
 # before every run that the checkout still holds what configs/ holds now, and install it again if not.
 install_config() {      # $1 = checkout, $2 = the config's name, $3... = extra files
   local checkout=$1 repo=$2 file; shift 2
-  local own=(fastgate.toml)
-  cp "$CONFIGS/$repo.fastgate.toml" "$checkout/fastgate.toml"
-  # The project's reads table, when the benchmark keeps one for this config.
-  if [[ -f $CONFIGS/$repo.reads.toml ]]; then
-    mkdir -p "$checkout/.fastgate"
-    cp "$CONFIGS/$repo.reads.toml" "$checkout/.fastgate/reads.toml"
-    own+=(.fastgate/reads.toml)
+  local source="$CONFIGS/$repo" own=(fastgate.toml)
+  [[ -f "$source/fastgate.toml" ]] || { echo "missing or historical config: $repo" >&2; return 1; }
+  # A config can declare its helpers so a warm checkout also sees additions.
+  if [[ -f "$source/extra-files" ]]; then
+    local -a helpers
+    mapfile -t helpers < "$source/extra-files" || return 1
+    set -- "${helpers[@]}"
   fi
-  for file in "$@"; do cp "$CONFIGS/files/$file" "$checkout/$file"; done
-  if [[ -n $(git -C "$checkout" status --porcelain --ignored -- "${own[@]}" "$@") ]]; then
+  for file in "$source"/.fastgate/boundaries/*.toml "$source"/.fastgate/{.fastignore,reads.toml}; do
+    [[ -f $file ]] || continue
+    own+=("${file#"$source"/}")
+  done
+  # Only retire files listed by the previous successful install in this worktree.
+  local note old
+  note=$(git -C "$checkout" rev-parse --path-format=absolute --git-path fastgate-bench-config) || return 1
+  local -a removed=()
+  # Older receipts only recorded the config name. Recover ownership from the
+  # installer commit, leaving files supplied by the project untouched.
+  if [[ -f $note && ! -f $note.files ]]; then
+    for file in "$checkout"/.fastgate/boundaries/*.toml "$checkout"/.fastgate/{.fastignore,reads.toml}; do
+      [[ -f $file && ! -e $source/${file#"$checkout"/} ]] || continue
+      old=${file#"$checkout"/}
+      if [[ $(git -C "$checkout" log -1 --format='%an %s' -- "$old") == 'fastgate-bench fastgate config for the benchmark' ]]; then
+        removed+=("$old")
+      fi
+    done
+  elif [[ -f $note.files ]]; then
+    while IFS= read -r old; do
+      case $old in
+        .fastgate/boundaries/*.toml|.fastgate/.fastignore|.fastgate/reads.toml)
+          [[ $old != *..* && ! -e $source/$old ]] || continue
+          removed+=("$old")
+          ;;
+      esac
+    done < "$note.files"
+  fi
+  if (( ${#removed[@]} )); then
+    git -C "$checkout" rm -q --ignore-unmatch -- "${removed[@]}" || return 1
+  fi
+  mkdir -p "$checkout/.fastgate/boundaries" || return 1
+  for file in "${own[@]}"; do cp "$source/$file" "$checkout/$file" || return 1; done
+  for file in "$@"; do cp "$CONFIGS/files/$file" "$checkout/$file" || return 1; done
+  if (( ${#removed[@]} )) || [[ -n $(git -C "$checkout" status --porcelain --ignored -- "${own[@]}" "$@") ]]; then
     git -C "$checkout" add -f "${own[@]}" "$@"
     git -C "$checkout" -c user.name=fastgate-bench -c user.email=bench@localhost \
-      commit -q --no-verify -m "fastgate config for the benchmark" -- "${own[@]}" "$@"
+      commit -q --no-verify -m "fastgate config for the benchmark" -- "${own[@]}" "${removed[@]}" "$@" || return 1
   fi
-  printf '%s\n' "$repo" "$@" > "$(git -C "$checkout" rev-parse --path-format=absolute --git-path fastgate-bench-config)"
+  printf '%s\n' "$repo" "$@" > "$note"
+  printf '%s\n' "${own[@]}" > "$note.files"
 }
 
 # The config a tool runs: <repo> for fastgate and for the own commands, <repo>-long for fastgate-long,
@@ -61,7 +95,7 @@ phase() {
 # `fastgate-nocache` runs every selected target fresh. Each has its own checkout and home.
 # An adapter may add labelled variants, such as `fastgate-canary` with its own config: every
 # `fastgate-*` tool is fastgate, and each runs with --cache unless its name ends in -nocache.
-# A name ending in -shadow runs with --cache-shadow instead: every target runs fresh, and each
+# A name ending in -shadow or a profile arm runs with --cache-shadow instead: every target runs fresh, and each
 # target's JSON row records whether a verified pass would have let the run skip it.
 # Rust targets reuse passes by default since 0.1.204, so a fresh run must say --no-cache. The cold
 # cell is always fresh. With AS_USER it keeps --cache: its home is empty, so it can reuse nothing, and it
@@ -72,7 +106,7 @@ is_fastgate() { [[ $1 == fastgate || $1 == fastgate-* ]]; }
 fastgate_cache_flag() { # $1 = tool
   is_fastgate "$1" || return 0
   case $1:${CELL:-} in
-    *-shadow:*) echo --cache-shadow ;;
+    *-shadow:*|fastgate-arm-*:*) echo --cache-shadow ;;
     *-nocache:*|*:truth) echo --no-cache ;;
     *:cold) if [[ -n ${AS_USER:-} ]]; then echo --cache; else echo --no-cache; fi ;;
     *) echo --cache ;;
@@ -137,3 +171,7 @@ fastgate_run() {        # $1 = tool
 }
 
 tree_dirty() { [[ -n $(git status --porcelain --untracked-files=no) ]]; }
+
+
+# A toolchain manager may supply the commands in both preflight and timed runs.
+bench_exec() { "$@"; }

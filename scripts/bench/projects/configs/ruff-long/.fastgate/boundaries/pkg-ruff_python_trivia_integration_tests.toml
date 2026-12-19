@@ -1,0 +1,8 @@
+paths = ["crates/ruff_python_trivia_integration_tests/**"]
+uses = ["pkg-ruff_python_parser"]
+
+[target.ruff_python_trivia_integration_tests]
+runner = "rust"
+packages = ["ruff_python_trivia_integration_tests"]
+lib = true
+tests = true

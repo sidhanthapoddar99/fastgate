@@ -1,0 +1,9 @@
+paths = [
+    "discovery/ionos/*",
+    "discovery/ionos/testdata/**",
+]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[target.go-discovery-ionos]
+runner = "go"
+packages = ["./discovery/ionos"]

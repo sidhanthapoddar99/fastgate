@@ -1,0 +1,9 @@
+paths = [
+    "model/textparse/*",
+    "model/textparse/testdata/**",
+]
+uses = ["pkg-config", "pkg-model-exemplar", "pkg-prompb-io-prometheus-client", "pkg-util-convertnhcb"]
+
+[target.go-model-textparse]
+runner = "go"
+packages = ["./model/textparse"]

@@ -1,0 +1,9 @@
+paths = [
+    "discovery/puppetdb/*",
+    "discovery/puppetdb/testdata/**",
+]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[target.go-discovery-puppetdb]
+runner = "go"
+packages = ["./discovery/puppetdb"]

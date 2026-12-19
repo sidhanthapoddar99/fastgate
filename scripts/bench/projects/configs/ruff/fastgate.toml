@@ -1,0 +1,2 @@
+# fastgate.toml for ruff b117d96a98: one target for the whole Cargo workspace.
+# The Markdown harness reads fixtures under the workspace crates.

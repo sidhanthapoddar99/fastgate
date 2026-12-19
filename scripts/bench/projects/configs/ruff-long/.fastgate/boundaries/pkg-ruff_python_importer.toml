@@ -1,0 +1,7 @@
+paths = ["crates/ruff_python_importer/**"]
+uses = ["pkg-ruff_diagnostics", "pkg-ruff_python_codegen"]
+
+[target.ruff_python_importer]
+runner = "rust"
+packages = ["ruff_python_importer"]
+lib = true
