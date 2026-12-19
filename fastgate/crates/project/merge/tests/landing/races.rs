@@ -408,7 +408,14 @@ fn a_staged_edit_made_while_the_version_command_runs_is_kept_and_nothing_lands()
     std::io::Write::write_all(&mut writer, b"go\n").unwrap();
     drop(writer);
     let ended = handle.join().unwrap();
-    assert!(ended.stop.is_some(), "{:?}", ended.report);
+    assert_eq!(refused(&ended), "FG3021", "{:?}", ended.stop);
+    let said = format!("{:?}", ended.stop);
+    assert!(said.contains("git diff --cached"), "{said}");
+    assert!(said.contains("Save any staged-only work"), "{said}");
+    assert!(
+        !said.contains("unstage or commit"),
+        "no advice that drops the staged copy: {said}"
+    );
     assert_eq!(
         git(&repo.slot, &["rev-parse", ":shared.txt"]),
         staged,

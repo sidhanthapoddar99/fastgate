@@ -318,7 +318,7 @@ impl Landing<'_> {
             return Err(refuse(
                 &code::MERGE_CHECKOUT_DIRTY,
                 format!(
-                    "{} has staged changes to {} after the version command, and the merge stages only the command's unstaged edits, so it left the index as it is and landed nothing; unstage or commit them, then run the merge again",
+                    "{} has staged changes to {} after the version command, and the merge stages only the command's unstaged edits, so it left the index as it is and landed nothing. Inspect the staged changes with `git diff --cached` and the working files with `git diff`. Save any staged-only work before clearing the index: the index may hold its only copy. Retry once the checkout is clean",
                     checkout.display(),
                     staged.join(", ")
                 ),
