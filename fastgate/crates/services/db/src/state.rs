@@ -1,7 +1,7 @@
 //! What a database gives a case, as one digest that can be told without a server.
 
 use crate::spec::{Database, Hook};
-use crate::{capacity, docker, inputs, server, template};
+use crate::{docker, inputs, server, template};
 use sha2::{Digest, Sha256};
 
 /// The digest of the template's own key, which holds the server, its image by content and the files
@@ -31,7 +31,7 @@ fn digest(db: &Database, image: &str) -> fastgate_diag::Result<String> {
         .map(|one| one.as_ref().map(hook).transpose())
         .collect::<fastgate_diag::Result<Vec<_>>>()?;
     let key = template::key(db, &server::identity(&db.server, image, 0))?;
-    let all = (key, &db.env, hooks, capacity::CASE_CONNECTIONS);
+    let all = (key, &db.env, hooks, "connection-share-v1");
     let bytes = serde_json::to_vec(&all).expect("a database's state serializes");
     Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
 }

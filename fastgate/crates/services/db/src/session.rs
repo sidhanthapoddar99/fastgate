@@ -129,7 +129,7 @@ impl Session {
         createdb_cases: Vec<String>,
     ) -> fastgate_diag::Result<(RunFile, Opened)> {
         let grant = if createdb_cases.is_empty() {
-            Grant::per_case(server)?
+            Grant::per_case(server, lease.threads())?
         } else {
             Grant::workers(server)?
         };

@@ -81,6 +81,7 @@ fn lifecycle_live() {
     std::fs::write(root.path().join("migrations/1.sql"), "one").expect("write");
     let root = root.path();
     a_copy_registers_each_name_before_it_exists(root);
+    an_independent_case_can_use_its_share_of_connections(root);
     planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
     a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root);
@@ -534,4 +535,26 @@ fn a_copy_registers_each_name_before_it_exists(root: &Path) {
     let session = common::open(&db_dir(), &db).unwrap();
     assert!(handout::copy(&session.opened.run_file, Some(HELPER)).is_err());
     assert!(session.close().failures.is_empty());
+}
+
+fn an_independent_case_can_use_its_share_of_connections(root: &Path) {
+    let (_, db) = scenario(root);
+    let lease = common::admit(&db_dir(), root);
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    let target = fastgate_db::Target::open(
+        &db_dir(),
+        &db,
+        (&lease, common::maintain_borrower),
+        BTreeMap::new(),
+        until,
+        drop,
+    )
+    .unwrap();
+    let (name, bound) = target.copy(HELPER).unwrap();
+    let clients: Vec<_> = (0..17)
+        .map(|_| connect(&bound.set["DATABASE_URL"]))
+        .collect();
+    drop(clients);
+    target.drop(&name).unwrap();
+    assert!(target.close().is_empty());
 }

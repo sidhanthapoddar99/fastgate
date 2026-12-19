@@ -32,9 +32,19 @@ const AVAILABLE: &str = "current_setting('max_connections')::int
     - current_setting('superuser_reserved_connections')::int
     - COALESCE(current_setting('reserved_connections', true)::int, 0)";
 
-/// The most connections that one case of a target's own session may hold. It leaves room for the
-/// pools that a service opens in its tests.
-pub(crate) const CASE_CONNECTIONS: u32 = 16;
+/// Even a wide grant may run a service case with its own pool. In that case admission
+/// limits concurrency instead of taking connections away from an already admitted case.
+const CASE_POOL: u32 = 16;
+
+fn case_limit(pool: u32, threads: u32) -> u32 {
+    // Reserve one registration, a broker connection per copy, and at least two shares
+    // so a single-threaded run does not monopolize the server.
+    let share = pool.saturating_sub(1) / threads.max(2);
+    share
+        .saturating_sub(1)
+        .max(CASE_POOL)
+        .min(pool.saturating_sub(2))
+}
 
 /// How long a command's session waits for the cases that hold the server's connections now.
 const ROOM_WAIT: Duration = Duration::from_secs(60);
@@ -64,9 +74,9 @@ impl Grant {
     }
 
     /// The grant of a session whose cases reserve their own connections: its record alone.
-    pub(crate) fn per_case(server: &Server) -> fastgate_diag::Result<Self> {
+    pub(crate) fn per_case(server: &Server, threads: u32) -> fastgate_diag::Result<Self> {
         let pool = pool(server)?;
-        let limit = pool.saturating_sub(2).min(CASE_CONNECTIONS);
+        let limit = case_limit(pool, threads);
         if limit == 0 {
             return Err(rejected(format!(
                 "the server has {pool} connections, and a case needs one beside the broker's two"
@@ -227,4 +237,17 @@ fn count(rows: &[Vec<Option<String>>], index: usize) -> Result<u32, PgError> {
         .and_then(Option::as_deref)
         .and_then(|v| v.parse().ok())
         .ok_or_else(|| PgError::Protocol("a connection reservation count is invalid".into()))
+}
+
+#[test]
+fn service_cases_share_the_available_database_pool() {
+    for threads in [2, 6, 8, 16] {
+        let limit = case_limit(397, threads);
+        assert!(limit > 16);
+        assert!((limit + 1) * threads < 397);
+    }
+    assert_eq!(case_limit(397, 1), case_limit(397, 2));
+    assert_eq!(case_limit(397, 64), 16);
+    assert_eq!(case_limit(10, 64), 8);
+    assert_eq!(case_limit(2, 1), 0);
 }
