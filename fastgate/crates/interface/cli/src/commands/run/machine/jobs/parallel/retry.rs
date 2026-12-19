@@ -7,7 +7,7 @@ use fastgate_base::fs::claimed::Claimed;
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
 use fastgate_run::session;
 use fastgate_run::verdict_cache::{preparation::Revisions, preparation_note};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
@@ -123,20 +123,15 @@ impl Driver<'_, '_> {
     ) -> Option<PreparationChange> {
         use PreparationOutcome::*;
         let step = job.steps.as_ref()?.recipe.first()?;
-        let mut paths = BTreeSet::new();
-        let mut removed = 0;
         let missing = before.keys().ne(after.keys())
             || before.values().chain(after.values()).any(Option::is_none);
         if !missing && before == after {
             return None;
         }
-        for (name, old) in before {
-            if let (Some(old), Some(Some(new))) = (old, after.get(name)) {
-                let (changed, lost) = old.paths.changed(&new.paths);
-                paths.extend(changed);
-                removed = removed.max(lost);
-            }
-        }
+        let pairs = before.iter().filter_map(|(name, old)| {
+            Some((&old.as_ref()?.paths, &after.get(name)?.as_ref()?.paths))
+        });
+        let (paths, removed) = fastgate_cache::declared::Preparation::changes(pairs);
         let outcome = if missing {
             Unproven
         } else if retry {

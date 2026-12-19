@@ -40,6 +40,15 @@ impl Run<'_> {
             .unwrap_or_default()
     }
 
+    /// Register expected leaves before taking the listing. A failed
+    /// listing never reaches the per-target snapshot callbacks.
+    pub fn requires_preparation(&self, target: &str) -> bool {
+        self.permits(target)
+            && !self
+                .contracts
+                .uncommitted(self.loaded, &self.place.repo, target)
+    }
+
     pub(super) fn observe_preparation(&mut self, target: &str, before: Option<&Snapshot>) {
         let Some(rows) = self.revisions.as_mut() else {
             return;
@@ -54,8 +63,7 @@ impl Run<'_> {
         if before.is_none()
             && self
                 .contracts
-                .check(self.loaded, &self.place.repo, target)
-                .is_err()
+                .uncommitted(self.loaded, &self.place.repo, target)
         {
             return;
         }
@@ -82,7 +90,7 @@ impl Run<'_> {
             return false;
         }
         let Some(expected) = seal.folders else {
-            return true;
+            return false;
         };
         self.revisions
             .as_ref()

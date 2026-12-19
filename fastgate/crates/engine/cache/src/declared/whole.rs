@@ -110,6 +110,7 @@ pub struct Outputs {
 pub struct Whole {
     kept: Arc<Kept>,
     preparation: Option<(Arc<Directories>, Arc<Entries>)>,
+    parent_scope: Option<Box<super::Scopes>>,
     made: Made,
     ignored: Arc<Ignored>,
     moved: Arc<Vec<PathBuf>>,
@@ -136,7 +137,7 @@ impl super::RunInputs {
             &whole.kept.files,
             entries,
             &whole.ignored,
-            |path| whole.opens(path),
+            (|path| whole.opens(path), whole.parent_scope.as_deref()),
             &self.stamps,
             whole.until,
         )
@@ -166,6 +167,7 @@ impl Whole {
         Ok(Self {
             opens,
             reach_all: false,
+            parent_scope: None,
             preparation: Some((
                 Arc::clone(&listing.whole.directories),
                 entries(listing, until)?,

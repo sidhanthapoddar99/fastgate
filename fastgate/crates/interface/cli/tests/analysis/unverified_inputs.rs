@@ -464,3 +464,14 @@ fn step_tree_inputs_keep_linked_members_unverified() {
     sample.write("source/input.json", "after");
     selected(&sample, &["folder", "pattern"]);
 }
+
+#[test]
+fn step_tree_inputs_count_a_staged_directory_link_deletion() {
+    let sample = step_tree();
+    let root = sample.dir.path();
+    sample.write("source/input.json", "before");
+    std::os::unix::fs::symlink("../source", root.join("data/alias")).unwrap();
+    crate::common::commit(root, "track a folder link");
+    git(root, &["rm", "data/alias"]);
+    selected(&sample, &["folder", "pattern"]);
+}

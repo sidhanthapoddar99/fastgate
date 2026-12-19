@@ -73,11 +73,12 @@ fn look_up_eligible<'t>(
     let mut decision = cache.look_up(asked, above);
     if let Some(name) = consumer
         && let Some(job) = req.prepared
-        && let Err(mismatch) =
-            cache.verify_preparation(name, decision.snapshots.get(name), &job.seal)
+        && cache
+            .verify_preparation(name, decision.snapshots.get(name), &job.seal)
+            .is_err()
     {
         decision.reused.remove(name);
-        done.unverified(mismatch);
+        done.unverified();
     }
     decision.reused
 }

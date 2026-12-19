@@ -27,11 +27,6 @@ mod snapshot;
 mod suites;
 mod tools;
 
-pub(crate) enum PreparationMismatch {
-    Changed,
-    Unproven,
-}
-
 pub use answered::{Answer, Answered, Asked, Moved};
 pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
@@ -939,24 +934,20 @@ impl Run<'_> {
         target: &str,
         now: Option<&String>,
         seal: &preparation::Seal,
-    ) -> Result<(), PreparationMismatch> {
+    ) -> Result<(), Unkeyable> {
         let prior = self.starting_snapshots.get(target);
-        // An unkeyable worker with no snapshot at either end has no pass to publish.
-        if prior == now && self.confirms(target, seal) {
+        if prior.is_some() && prior == now && self.confirms(target, seal) {
             return Ok(());
         }
-        let mismatch = match prior {
-            _ if seal.blocked() || seal.folders.is_some() => PreparationMismatch::Changed,
-            Some(_) => PreparationMismatch::Changed,
-            None => PreparationMismatch::Unproven,
-        };
+        if prior.is_none() && now.is_none() && !seal.blocked() && !self.requires_preparation(target)
+        {
+            return Ok(());
+        }
         self.forget(target);
         self.settled.remove(target);
-        self.refuse(
-            target,
-            "the shared preparation inputs could not be verified",
-        );
-        Err(mismatch)
+        let why = "the shared preparation inputs could not be verified";
+        self.refuse(target, why);
+        Err(Unkeyable(why.into()))
     }
 
     pub(crate) fn inspected(&self, target: &str) -> bool {

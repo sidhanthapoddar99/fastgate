@@ -38,41 +38,49 @@ impl Preparation {
         hash.finalize().into()
     }
 
-    /// Prefer the changed child to its directory. A directory that changed
-    /// alone is evidence in its own right. Never display a removed name.
-    pub fn changed(&self, after: &Self) -> (Vec<PathBuf>, usize) {
+    /// Count unique changes across consumers without returning old names.
+    pub fn changes<'a>(
+        pairs: impl IntoIterator<Item = (&'a Self, &'a Self)>,
+    ) -> (Vec<PathBuf>, usize) {
         let mut paths = BTreeSet::new();
         let mut parents = BTreeSet::new();
-        let mut removed = 0;
-        for (old, new) in [
-            (&self.files, &after.files),
-            (&self.directories, &after.directories),
-        ] {
-            for (name, revision) in new {
-                if old.get(name) != Some(revision) {
-                    paths.insert(name.to_path_buf());
+        let mut removed = BTreeSet::new();
+        for (before, after) in pairs {
+            for (old, new) in [
+                (&before.files, &after.files),
+                (&before.directories, &after.directories),
+            ] {
+                for (name, revision) in new {
+                    if old.get(name) != Some(revision) {
+                        paths.insert(name.as_ref());
+                        parents.extend(name.ancestors().skip(1));
+                    }
+                }
+                for name in old.keys().filter(|name| !new.contains_key(*name)) {
+                    removed.insert(name.as_ref());
                     parents.extend(name.ancestors().skip(1));
                 }
             }
-            for name in old.keys().filter(|name| !new.contains_key(*name)) {
-                removed += 1;
-                parents.extend(name.ancestors().skip(1));
-            }
         }
-        paths.retain(|path| !parents.contains(path.as_path()));
-        (
-            paths
-                .into_iter()
-                .map(|path| {
-                    if path.as_os_str().is_empty() {
-                        ".".into()
-                    } else {
-                        path
-                    }
-                })
-                .collect(),
-            removed,
-        )
+        // Prefer a changed child over its parent. A directory that moved
+        // alone is evidence of a transient child in its own right.
+        removed.retain(|name| !paths.contains(name));
+        let shown = paths
+            .into_iter()
+            .filter(|path| !parents.contains(path))
+            .map(|path| {
+                if path.as_os_str().is_empty() {
+                    ".".into()
+                } else {
+                    path.to_owned()
+                }
+            });
+        (shown.collect(), removed.len())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn changed(&self, after: &Self) -> (Vec<PathBuf>, usize) {
+        Self::changes([(self, after)])
     }
 }
 
@@ -90,14 +98,20 @@ impl Directories {
         files: &Files,
         entries: &Entries,
         ignored: &Ignored,
-        opens: impl Fn(&Path) -> bool,
+        (opens, scope): (impl Fn(&Path) -> bool, Option<&crate::declared::Scopes>),
         stamps: &[InputStamp],
         until: Instant,
     ) -> Result<Preparation, Unkeyable> {
         let collapsed = self
             .collapsed
             .get_or_init(|| collapsed(files, entries, until));
-        let mut directories = collapsed.clone()?;
+        let mut directories: BTreeSet<_> = collapsed
+            .as_ref()
+            .map_err(Clone::clone)?
+            .iter()
+            .filter(|dir| scope.is_none_or(|scope| scope.candidate_parent(dir)))
+            .cloned()
+            .collect();
         let mut rows = listed(files, opens, until)?;
         for (name, revision) in &ignored.revisions {
             rows.insert(Path::new(name).into(), *revision);
@@ -226,6 +240,20 @@ fn collapsed(
     until: Instant,
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let mut dirs = BTreeSet::from([PathBuf::new()]);
+    // Git can list only nonmatching files in a candidate directory.
+    // Collect their parents once, before applying any consumer's file filter.
+    for (name, row) in files.table.rows() {
+        remaining(until)?;
+        if row.is_some_and(|r| r.kind == Kind::Absent) {
+            continue;
+        }
+        for parent in Path::new(name).ancestors().skip(1) {
+            if dirs.contains(parent) {
+                break;
+            }
+            dirs.insert(parent.to_owned());
+        }
+    }
     if files.trees.iter().all(|tree| tree.folders.is_empty()) {
         return Ok(dirs);
     }

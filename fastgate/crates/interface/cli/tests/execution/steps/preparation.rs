@@ -325,3 +325,72 @@ fn shared_preparation_cannot_publish_when_the_second_attempt_restores_the_input(
     assert_preparation(&s, &doc, "seed", "blocked");
     assert!(!s.dir.path().join(".git/ran-a").exists());
 }
+
+#[test]
+fn shared_preparation_cannot_use_two_failed_checkout_listings() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = guarded_stage(false);
+    let root = s.dir.path();
+    std::fs::write(
+        root.join(std::ffi::OsStr::from_bytes(b"invalid-\xff")),
+        "entry",
+    )
+    .unwrap();
+    let (doc, out) = s.json_env(
+        &["run", "--cache", "--no-fail-fast"],
+        &[common::FIXED_QUEUE],
+    );
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG6025"), "{doc}");
+    assert!(!root.join(".git/ran-a").exists() && !root.join(".git/ran-b").exists());
+}
+
+#[test]
+fn shared_preparation_unions_distinct_and_shared_removals() {
+    let s = Sample::new();
+    let mut config = String::from(
+        "[boundary.suite]\npaths=['prepare','check']\n[step.stage]\ncommand=['sh','prepare']\ninputs=['prepare']\n",
+    );
+    for name in ["a", "b"] {
+        config.push_str(&format!("[target.{name}]\nboundary='suite'\nrunner='command'\ncommand=['sh','check']\nneeds=['stage']\nreads=['{name}/*.json','both/*.json']\n"));
+        s.write(&format!("{name}/private.json"), "data");
+    }
+    s.write("both/shared.json", "data");
+    s.write(".gitignore", "/both/\n/a/\n/b/\n");
+    common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
+    s.write(
+        "prepare",
+        "echo ran >> .git/attempts\nrm -f a/private.json b/private.json both/shared.json\n",
+    );
+    s.write("check", "true\n");
+    common::commit(s.dir.path(), "three shared preparation removals");
+    let doc = checked(&s, 0);
+    let note = &common::target(&doc, "a")["cache"]["preparation"];
+    assert_eq!(note["removed"], 3, "{note}");
+    assert_eq!(note["paths"], serde_json::json!([]), "{note}");
+}
+
+#[test]
+fn shared_preparation_keeps_intentional_cache_opt_outs() {
+    let s = Sample::new();
+    let mut config =
+        String::from("[boundary.suite]\npaths=['**']\n[step.stage]\ncommand=['sh','prepare']\n");
+    for (name, mode) in [("a", "never"), ("b", "auto")] {
+        config.push_str(&format!("[target.{name}]\nboundary='suite'\nrunner='command'\ncommand=['sh','check']\nneeds=['stage']\ncache-inputs='{mode}'\n"));
+    }
+    common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
+    s.write("prepare", "touch \"$FASTGATE_RUN_DIR/ready\"\n");
+    s.write("check", "test -f \"$FASTGATE_RUN_DIR/ready\"\n");
+    common::commit(s.dir.path(), "only one consumer opts into reuse");
+    for warm in [false, true] {
+        let (doc, out) = s.json_env(&["run", "--cache"], &[common::FIXED_QUEUE]);
+        assert_eq!(code(&out), 0, "{doc}");
+        assert_eq!(names(&doc, "steps"), ["stage"]);
+        assert!(common::target(&doc, "a")["reused"].is_null());
+        assert_eq!(
+            !common::target(&doc, "b")["reused"].is_null(),
+            warm,
+            "{doc}"
+        );
+    }
+}

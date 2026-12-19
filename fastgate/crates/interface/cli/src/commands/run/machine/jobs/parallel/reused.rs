@@ -47,9 +47,22 @@ impl Driver<'_, '_> {
         }
         let (home, looks_only) = (self.home, reuse::looks_only(args));
         type Verdicts<'a> = verdict_cache::Run<'a>;
-        let decide =
-            |verdicts: Option<Verdicts<'_>>, planned: &_, languages: &Languages<'_>| match verdicts
-            {
+        let decide = |verdicts: Option<Verdicts<'_>>,
+                      planned: &Config,
+                      languages: &Languages<'_>| {
+            // Seed one missing row per cacheable consumer before any Git
+            // query can fail. A successful snapshot replaces this row.
+            for id in batch.graph.nodes() {
+                if batch.graph.state(id) == Some(State::Ready)
+                    && super::prepare::needs_steps(planned, id)
+                    && verdicts
+                        .as_ref()
+                        .is_none_or(|v| v.requires_preparation(id.run_name()))
+                {
+                    batch.baseline.insert(id.run_name().to_owned(), None);
+                }
+            }
+            match verdicts {
                 Some(mut verdicts) if looks_only => {
                     verdicts.capture_preparation();
                     self.snapshot_parts(batch, planned, languages, &mut verdicts, false);
@@ -63,7 +76,8 @@ impl Driver<'_, '_> {
                 }
                 Some(verdicts) => self.settle_decided(batch, dir, (planned, languages, verdicts)),
                 None => Ok(()),
-            };
+            }
+        };
         self.work.deciding(home, dir, args, decide)
     }
 }

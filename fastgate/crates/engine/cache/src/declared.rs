@@ -22,20 +22,21 @@ pub fn may_read_ignored(reads: &[fastgate_workspace::select::Pattern], entries: 
 /// caller knows which untracked entries could lead to a folder.
 pub fn may_read_paths<'a>(
     reads: &[Pattern],
-    changed: &[String],
+    changed: &'a [String],
     entries: impl IntoIterator<Item = &'a String>,
     could_be_tree: impl Fn(&Path) -> bool,
 ) -> bool {
     let Ok(scope) = crate::globs::GlobScope::new(reads) else {
         return true;
     };
-    changed.iter().any(|name| scope.includes(Path::new(name)))
-        || entries.into_iter().any(|entry| {
-            let path = Path::new(entry.trim_end_matches('/'));
-            entry == "/"
-                || scope.includes(path)
-                || scope.can_contain(path) && (entry.ends_with('/') || could_be_tree(path))
-        })
+    // The old side of a deletion is absent from the current link index.
+    // A changed prefix can have carried every descendant of the glob.
+    changed.iter().chain(entries).any(|entry| {
+        let path = Path::new(entry.trim_end_matches('/'));
+        entry == "/"
+            || scope.includes(path)
+            || scope.can_contain(path) && (entry.ends_with('/') || could_be_tree(path))
+    })
 }
 
 pub use crate::files::Opens;

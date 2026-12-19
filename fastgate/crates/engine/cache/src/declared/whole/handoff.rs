@@ -184,6 +184,7 @@ impl Whole {
         Some(Self {
             kept: Kept::new(&files, without),
             preparation: None,
+            parent_scope: None,
             made,
             ignored: Arc::new(Ignored::from_handoff(handoff.ignored)),
             moved: Arc::new(Vec::new()),

@@ -103,7 +103,6 @@ enum Handoff {
     #[default]
     Pending,
     Installed,
-    Local,
     Changed,
 }
 
@@ -131,12 +130,8 @@ impl Prepared {
 }
 
 impl Done {
-    pub(super) fn unverified(&mut self, mismatch: crate::verdict_cache::PreparationMismatch) {
-        use crate::verdict_cache::PreparationMismatch;
-        self.handoff = match mismatch {
-            PreparationMismatch::Changed => Handoff::Changed,
-            PreparationMismatch::Unproven => Handoff::Local,
-        };
+    pub(super) fn unverified(&mut self) {
+        self.handoff = Handoff::Changed;
     }
 
     fn install(&mut self, req: &Request<'_>, prepared: &Prepared) -> Result<(), String> {
@@ -178,9 +173,7 @@ pub(super) fn run_needed(
         cache.is_some_and(|run| run.inspected(name))
     });
     for name in &run.needs {
-        if let Some(prepared) = req.prepared
-            && !matches!(done.handoff, Handoff::Local)
-        {
+        if let Some(prepared) = req.prepared {
             if prepared.passed.contains(name) {
                 if let Err(why) = done.install(req, prepared) {
                     return Some((name.clone(), Some(why)));
