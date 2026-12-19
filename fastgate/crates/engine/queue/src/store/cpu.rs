@@ -56,12 +56,33 @@ impl Store {
         load1: f64,
         unmeasured_cap: Option<(u32, u32)>,
     ) -> fastgate_diag::Result<(f64, Option<u64>)> {
+        self.with_stored(|ring| measure(ring, leases, load1, unmeasured_cap))
+    }
+
+    /// As [`Store::sample_cpu`], for a reader such as `fastgate queue`: one reading against the
+    /// stored ring as it is, never admission's window, because the reader holds the admission
+    /// lock while it reads.
+    pub fn look_cpu(
+        &self,
+        _: &Admission,
+        leases: &mut [Live],
+        load1: f64,
+        unmeasured_cap: Option<(u32, u32)>,
+    ) -> fastgate_diag::Result<(f64, Option<u64>)> {
+        self.with_stored(|ring| look(ring, leases, load1, unmeasured_cap, reading))
+    }
+
+    /// Runs `measure` on the stored ring of this boot, and stores the ring it leaves.
+    fn with_stored(
+        &self,
+        measure: impl FnOnce(&mut Ring) -> fastgate_diag::Result<(f64, Option<u64>)>,
+    ) -> fastgate_diag::Result<(f64, Option<u64>)> {
         let boot = super::boot_id()?;
         let stored = self.read_stored();
         let mut ring = parse_ring(stored.as_deref(), boot);
         ring.format = fastgate_schedule::model::FORMAT;
         ring.boot_id = boot.to_owned();
-        let busy = measure(&mut ring, leases, load1, unmeasured_cap)?;
+        let busy = measure(&mut ring)?;
         self.write_ring(&ring, stored.as_deref())?;
         Ok(busy)
     }
@@ -227,29 +248,40 @@ impl CpuWindow {
         self.look(leases, load1, reading)
     }
 
-    /// Measures one reading from `read` against this reader's ring as it is. A reader never
-    /// waits for a window, as admission does: it shows what its ring holds.
+    /// Measures one reading from `read` against this reader's ring as it is.
     fn look(
         &mut self,
         leases: &mut [Live],
         load1: f64,
         read: impl FnOnce(&[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)>,
     ) -> fastgate_diag::Result<(f64, Option<u64>)> {
-        let (now, running) = read(leases)?;
-        Ok(measure_with(
-            &mut self.ring,
-            now,
-            leases,
-            load1,
-            running,
-            None,
-        ))
+        look(&mut self.ring, leases, load1, None, read)
     }
 
     /// The threads the whole machine kept busy since this reader's last look.
     pub fn machine(&mut self) -> fastgate_diag::Result<f64> {
         self.sample(&mut []).map(|(busy, _)| busy)
     }
+}
+
+/// Measures one reading from `read` against `ring` as it is, for a reader. A reader never waits
+/// for a window, as admission does: it shows what its ring holds.
+fn look(
+    ring: &mut Ring,
+    leases: &mut [Live],
+    load1: f64,
+    unmeasured_cap: Option<(u32, u32)>,
+    read: impl FnOnce(&[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)>,
+) -> fastgate_diag::Result<(f64, Option<u64>)> {
+    let (now, running) = read(leases)?;
+    Ok(measure_with(
+        ring,
+        now,
+        leases,
+        load1,
+        running,
+        unmeasured_cap,
+    ))
 }
 
 /// Measures for admission against the ring's stored reference within `KEEP_MS`, keeping `now`

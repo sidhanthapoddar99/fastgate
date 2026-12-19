@@ -808,6 +808,45 @@ mod machine_counters {
         assert!(window.is_some_and(|w| w >= MIN_MS), "{window:?}");
     }
 
+    /// A reader such as `fastgate queue` reads the stored ring as it is: on a stale ring and a
+    /// load that would lower a grant, it takes one reading and no window, because it holds the
+    /// admission lock while it reads and only admission waits for one. Its reading is kept for
+    /// the next look.
+    #[test]
+    fn a_queue_read_takes_no_wait_on_a_stale_ring() {
+        let temp = tempfile::tempdir().expect("temp");
+        let store = Store::at(&temp.path().join("queue")).expect("store");
+        let admission = store.admission().expect("admission");
+        let boot = crate::store::boot_id().expect("boot");
+        let stale = Reading {
+            boot_ms: crate::clock::boot_ms().saturating_sub(KEEP_MS + 16_000),
+            ticks: machine::cpu_ticks().expect("ticks"),
+            before: BTreeMap::new(),
+            after: BTreeMap::new(),
+        };
+        let ring = Ring {
+            format: fastgate_schedule::model::FORMAT,
+            readings: vec![stale],
+            boot_id: boot.to_owned(),
+        };
+        store.write_ring(&ring, None).expect("seed");
+        let looked_at = crate::clock::boot_ms();
+        let started = std::time::Instant::now();
+        store
+            .look_cpu(&admission, &mut [], 1_000_000.0, None)
+            .expect("look");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(EVERY_MS),
+            "a reader waited {:?}",
+            started.elapsed()
+        );
+        let kept = parse_ring(store.read_stored().as_deref(), boot);
+        assert!(
+            kept.readings.iter().any(|r| r.boot_ms >= looked_at),
+            "{kept:?}"
+        );
+    }
+
     #[test]
     fn looks_closer_together_than_the_spacing_do_not_rewrite_the_file() {
         let temp = tempfile::tempdir().expect("temp");
