@@ -96,8 +96,8 @@ fn run_hook_command(
         urls,
         extra: &extra,
         log: &log,
-        base: match &rf.within {
-            Some(within) => crate::hook::Base::Launch(bound, &within.env),
+        base: match rf.launch_env() {
+            Some(launch) => crate::hook::Base::Launch(bound, launch),
             None => crate::hook::Base::Bound(bound),
         },
         secrets: &[&rf.password, &copy.password],

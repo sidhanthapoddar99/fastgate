@@ -264,11 +264,18 @@ impl Session {
         }
         let until = within.as_ref().map(|within| within.until);
         crate::capacity::when_free(until, || record(server, &row, grant.reserved))?;
-        let (mut file, run_file) =
-            match write_run_file(server, db, &name, &row, options, grant, worker) {
-                Ok(written) => written,
-                Err(e) => return Err(undo_record(server, &run, server.record.shards.len(), e)),
-            };
+        let (mut file, run_file) = match write_run_file(
+            server,
+            db,
+            &name,
+            (&row, within.as_ref()),
+            options,
+            grant,
+            worker,
+        ) {
+            Ok(written) => written,
+            Err(e) => return Err(undo_record(server, &run, server.record.shards.len(), e)),
+        };
         file.within = within;
         let opened = Opened {
             run,

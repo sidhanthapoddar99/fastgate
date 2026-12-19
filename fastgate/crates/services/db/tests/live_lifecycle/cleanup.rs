@@ -145,7 +145,10 @@ pub(super) fn a_confirmed_hook_is_not_run_again_when_drop_retries(root: &Path) {
     let lease = Lease::read(&Lease::path(&session.file.cases_dir, &handed.name)).unwrap();
     // A second database that the copy's role owns makes the drop refuse after its hook ran.
     let mut mgmt = session.file.management(lease.shard).unwrap();
-    let other = format!("CREATE DATABASE fixture_pending_drop OWNER \"{}\"", handed.name);
+    let other = format!(
+        "CREATE DATABASE fixture_pending_drop OWNER \"{}\"",
+        handed.name
+    );
     mgmt.execute(&other).unwrap();
     assert!(handout::drop(&session.opened.run_file, &handed.name).is_err());
     mgmt.execute("DROP DATABASE fixture_pending_drop").unwrap();
@@ -227,4 +230,54 @@ fn fail_unlink(db: &Database) -> RunFile {
     std::fs::rename(&saved, &closing).unwrap();
 
     stale
+}
+
+/// A collection after a crash reads only the run file, and its before-drop hook still starts from
+/// what the run's launches started from, without the secrets the file never holds.
+pub(super) fn a_hook_after_a_crash_starts_from_the_run_it_belonged_to(root: &Path) {
+    let (marks, mut db) = scenario(root);
+    let script = "printf '%s|%s' \"${FIXTURE_RUN_MARK:-}\" \"${FIXTURE_TOKEN:-}\" > \"$FG_MARKS/crash-hook\"";
+    db.before_drop = Some(Hook {
+        expand: Default::default(),
+        command: vec!["sh".into(), "-c".into(), script.into()],
+        cases: vec![],
+    });
+    let lease = common::admit(&db_dir(), root);
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    let share = (&lease, common::maintain_borrower as _);
+    let launch = fastgate_base::env::LaunchEnv {
+        set: BTreeMap::from([
+            ("FIXTURE_RUN_MARK".into(), "the-run".into()),
+            ("FIXTURE_TOKEN".into(), "fixture-sentinel-417".into()),
+        ]),
+        ..Default::default()
+    };
+    let target = fastgate_db::Target::open(&db_dir(), &db, share, launch, until, drop)
+        .expect("a session in the run's own lease");
+    let (copy, bound) = target.copy(HELPER).expect("a copy");
+    let run = &bound.set[fastgate_base::env::DB_RUN_ENV];
+    let file = std::fs::read_dir(db_dir())
+        .expect("servers")
+        .map(|server| {
+            server
+                .expect("a server")
+                .path()
+                .join(format!("runs/{run}.json"))
+        })
+        .find(|path| path.exists())
+        .expect("the run file");
+    let kept = std::fs::read_to_string(&file).expect("the run file");
+    assert!(
+        kept.contains("the-run") && !kept.contains("fixture-sentinel-417"),
+        "{kept}"
+    );
+    // What a collection after a crash reads: the run file alone, with no live session.
+    // A collection does this once the queue proved the run's tree retired.
+    let rf = RunFile::read(&file).expect("the run file reads");
+    let lease = Lease::read(&Lease::path(&rf.cases_dir, &copy)).expect("the copy's lease");
+    let cleaned = lifecycle::cleanup(&rf, &lease);
+    assert!(cleaned.result.is_ok(), "{:?}", cleaned.result);
+    let seen = std::fs::read_to_string(marks.join("crash-hook")).expect("the hook ran");
+    assert_eq!(seen, "the-run|");
+    assert!(target.close().is_empty());
 }

@@ -98,6 +98,7 @@ fn lifecycle_live() {
     cleanup::closing_survives_an_unlink_failure_and_lost_reservation(root);
     cleanup::a_confirmed_hook_is_not_run_again_when_drop_retries(root);
     cleanup::a_target_ends_at_the_next_close_what_the_first_one_left(root);
+    cleanup::a_hook_after_a_crash_starts_from_the_run_it_belonged_to(root);
 }
 
 fn a_running_test_holds_no_broker_connection(root: &Path) {

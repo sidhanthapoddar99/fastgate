@@ -56,8 +56,20 @@ pub struct RunFile {
     /// Set in the process that opened the session inside its own run.
     #[serde(skip)]
     pub(crate) within: Option<crate::target::Within>,
+    /// What the copies' hooks of a session inside a run start from, without any secret, so a
+    /// collection after a crash gives a before-drop hook the run's own folder and settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) launch: Option<fastgate_base::env::LaunchEnv>,
     /// Where each case writes its record and its hooks' logs.
     pub cases_dir: PathBuf,
+}
+
+impl RunFile {
+    /// What the copies' hooks start from: the live session's own, else what the run file kept.
+    pub(crate) fn launch_env(&self) -> Option<&fastgate_base::env::LaunchEnv> {
+        let live = self.within.as_ref().map(|within| &within.env);
+        live.or(self.launch.as_ref())
+    }
 }
 
 impl std::fmt::Debug for RunFile {
@@ -227,6 +239,7 @@ impl RunFile {
             hook_socket: None,
             worker_scope: None,
             within: None,
+            launch: None,
             cases_dir: dir.join("identity/runs/0123456789abcdef"),
         }
     }

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LaunchEnv {
     /// The run's variables of the launches.
     pub set: BTreeMap<String, String>,
@@ -15,6 +15,16 @@ pub struct LaunchEnv {
 }
 
 impl LaunchEnv {
+    /// The same without any variable that holds a secret by the rule the logs follow, so it can
+    /// be written down for a cleanup after a crash.
+    pub fn without_secrets(&self) -> Self {
+        let mut kept = self.clone();
+        kept.set.retain(|name, value| {
+            crate::secret::values(std::iter::once((name.as_str(), value.as_str()))).is_empty()
+        });
+        kept
+    }
+
     /// What a launch inherits of `inherited`, fastgate's own variables: nothing when isolated,
     /// else all but the removed names.
     pub fn inherits(
@@ -50,5 +60,21 @@ mod tests {
             ..LaunchEnv::default()
         };
         assert!(names(&isolated).is_empty());
+    }
+
+    #[test]
+    fn what_is_written_down_holds_no_secret() {
+        let env = LaunchEnv {
+            set: [
+                ("FASTGATE_RUN_DIR", "/run/1"),
+                ("FIXTURE_TOKEN", "fixture-sentinel-417"),
+                ("UPSTREAM", "postgres://app:fixture-url-pw@h/d"),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .into(),
+            ..LaunchEnv::default()
+        };
+        let kept: Vec<_> = env.without_secrets().set.into_keys().collect();
+        assert_eq!(kept, ["FASTGATE_RUN_DIR"]);
     }
 }

@@ -7,7 +7,7 @@ pub(super) fn write_run_file(
     server: &server::Server,
     db: &Database,
     template: &str,
-    row: &RunRow,
+    (row, within): (&RunRow, Option<&crate::target::Within>),
     options: &SessionOptions,
     grant: crate::capacity::Grant,
     (worker, worker_scope): (Option<Worker>, Option<fastgate_base::RunId>),
@@ -46,6 +46,7 @@ pub(super) fn write_run_file(
         hook_socket: worker,
         worker_scope,
         within: None,
+        launch: within.map(|within| within.env.without_secrets()),
         cases_dir,
     };
     let path = runs.join(format!("{}.json", row.run));
