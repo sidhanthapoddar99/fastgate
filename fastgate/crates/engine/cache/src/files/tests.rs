@@ -20,10 +20,15 @@ type Hook = Box<dyn FnOnce()>;
 thread_local! {
     /// How far this thread's looks are ahead of the clock, so a fixture's new files are quiet.
     pub(super) static AHEAD: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    static IGNORED_LISTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static AFTER_LIST: RefCell<Option<Hook>> = const { RefCell::new(None) };
     static AFTER_READ: RefCell<Option<Hook>> = const { RefCell::new(None) };
     /// How many times this thread's looks asked Git for the list, and read the index on disk.
     static ASKED: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+}
+
+pub(super) fn listed_ignored(path: &str) {
+    IGNORED_LISTS.with_borrow_mut(|lists| lists.push(path.to_owned()));
 }
 
 pub(super) fn after_git_lists() {

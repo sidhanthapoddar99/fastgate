@@ -24,6 +24,13 @@ use std::time::Instant;
 /// than a target saves.
 const MOST_ENTRIES: usize = 50_000;
 
+/// Both can hold programs. Only a platform can contain another profile.
+#[derive(Clone, Copy, PartialEq)]
+enum CargoFolder {
+    Profile,
+    Platform,
+}
+
 /// Which files of a folder count.
 #[derive(Clone, Copy, PartialEq)]
 enum Take {
@@ -69,6 +76,8 @@ pub(super) struct Walk<'a> {
     pub(super) file_links: BTreeMap<String, Chain>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
+    /// Pending Cargo listings. A platform can also hold profile folders.
+    programs: BTreeMap<String, CargoFolder>,
     /// The folders the walk listed and what they held.
     pub(super) cover: Cover,
     /// How many entries the walk met in all.
@@ -96,6 +105,7 @@ impl<'a> Walk<'a> {
             folder_links: Vec::new(),
             file_links: BTreeMap::new(),
             resolved: BTreeMap::new(),
+            programs: BTreeMap::new(),
             cover: Cover::default(),
             entries: 0,
         }
@@ -156,6 +166,11 @@ impl<'a> Walk<'a> {
         while let Some((path, take)) = next.pop() {
             self.visit(&path, take, &mut next)?;
         }
+        // An explicit read can already have supplied a listing. Only the
+        // remaining profiles need a separate look for programs.
+        while let Some((path, kind)) = self.programs.pop_first() {
+            self.list(&path, Some(kind), None)?;
+        }
         Ok(())
     }
 
@@ -199,7 +214,9 @@ impl<'a> Walk<'a> {
         let (children, kind) = match by_name {
             Some(kind) if !spelled => (Vec::new(), kind),
             _ => {
-                let children = self.list(path)?;
+                let programs = self.programs.remove(path);
+                let mut children = Vec::new();
+                self.list(path, programs, Some(&mut children))?;
                 let kind = by_name.map_or_else(|| self.kind(path, &children), Ok)?;
                 (children, kind)
             }
@@ -298,7 +315,9 @@ impl<'a> Walk<'a> {
             } else if take == Take::Whole
                 || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
             {
-                self.add(at, child.size);
+                if !child.program {
+                    self.add(at, child.size);
+                }
             } else {
                 self.omit(&at)?;
             }
@@ -318,7 +337,7 @@ impl<'a> Walk<'a> {
         match kind {
             Kind::Files => {}
             Kind::Cache => {}
-            Kind::Cargo if whole || self.wanted.programs => self.programs(path, children)?,
+            Kind::Cargo if whole || self.wanted.programs => self.programs(path, children),
             Kind::Cargo => {}
             Kind::Node if whole || self.wanted.node => {
                 let none = BTreeSet::new();
@@ -344,29 +363,17 @@ impl<'a> Walk<'a> {
 
     /// The programs that Cargo left for people to start: `target/debug/app`, and the same for each
     /// platform. The rest of its folder only speeds up the next build.
-    fn programs(&mut self, path: &str, children: &[Child]) -> Result<(), Stop> {
-        let mut folders = Vec::new();
-        // Cargo names no profile or platform folder with a leading dot, so such a folder holds none
-        // of its programs.
-        let cargos = |child: &&Child| child.folder && !child.name.starts_with('.');
-        for child in children.iter().filter(cargos) {
-            let profile = format!("{path}/{}", child.name);
-            // A platform's name has two dashes at least.
-            if child.name.matches('-').count() >= 2 {
-                let profiles = self.list(&profile)?.into_iter();
-                let profiles = profiles.filter(|child| child.folder);
-                folders.extend(profiles.map(|child| format!("{profile}/{}", child.name)));
-            }
-            folders.push(profile);
-        }
-        for folder in folders {
-            for child in self.list(&folder)? {
-                if child.program && !child.folder {
-                    self.add(format!("{folder}/{}", child.name), child.size);
-                }
+    fn programs(&mut self, path: &str, children: &[Child]) {
+        for child in children {
+            if child.folder && !child.name.starts_with('.') {
+                let kind = if child.name.matches('-').count() >= 2 {
+                    CargoFolder::Platform
+                } else {
+                    CargoFolder::Profile
+                };
+                self.programs.insert(format!("{path}/{}", child.name), kind);
             }
         }
-        Ok(())
     }
 
     fn add(&mut self, path: String, size: u64) {
@@ -377,9 +384,13 @@ impl<'a> Walk<'a> {
 
     /// The entries of a folder. A link to a folder outside the checkout is a folder here, because
     /// nothing else looks at what it leads to.
-    fn list(&mut self, path: &str) -> Result<Vec<Child>, Stop> {
+    fn list(
+        &mut self,
+        path: &str,
+        programs: Option<CargoFolder>,
+        mut children: Option<&mut Vec<Child>>,
+    ) -> Result<(), Stop> {
         let failed = |why| unreadable(path, &why);
-        let mut children = Vec::new();
         for entry in fs::read_dir(self.look.root.join(path)).map_err(failed)? {
             let entry = entry.map_err(failed)?;
             self.count()?;
@@ -393,17 +404,29 @@ impl<'a> Walk<'a> {
             let to_folder = || fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir());
             let folder_link = kind.is_symlink() && to_folder();
             let away = folder_link && self.leads_away(&format!("{path}/{name}"), &name);
-            children.push(Child {
-                folder: kind.is_dir() || away,
-                link: kind.is_symlink(),
-                folder_link,
-                size: meta.as_ref().map_or(0, fs::Metadata::len),
-                program: meta.is_some_and(|meta| runs(&name, &meta)),
-                name,
-            });
+            let folder = kind.is_dir() || away;
+            let size = meta.as_ref().map_or(0, fs::Metadata::len);
+            let program =
+                programs.is_some() && !folder && meta.is_some_and(|meta| runs(&name, &meta));
+            if program {
+                self.add(format!("{path}/{name}"), size);
+            } else if folder && programs == Some(CargoFolder::Platform) {
+                self.programs
+                    .insert(format!("{path}/{name}"), CargoFolder::Profile);
+            }
+            if let Some(children) = &mut children {
+                children.push(Child {
+                    folder,
+                    link: kind.is_symlink(),
+                    folder_link,
+                    size,
+                    program,
+                    name,
+                });
+            }
         }
         self.cover.listed(path);
-        Ok(children)
+        Ok(())
     }
 
     /// Counts one entry against the bound of the whole walk.
