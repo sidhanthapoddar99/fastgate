@@ -68,7 +68,7 @@ fn pooled(
         width,
         active,
         parallel,
-        ready.iter().map(|(name, kind)| (*name, kind)),
+        ready.iter().map(|(name, kind)| (*name, kind, None)),
         |leaf: &&str, others: &[&&str]| {
             folder(leaf).is_some_and(|key| {
                 running.contains(&key) || others.iter().any(|other| folder(other) == Some(key))
@@ -249,7 +249,7 @@ fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
         8,
         &[5],
         true,
-        ready.iter().map(|(name, kind)| (*name, kind)),
+        ready.iter().map(|(name, kind)| (*name, kind, None)),
         |_, _| false,
         |name, lead| {
             assert!(lead.is_none() || lead.copied() == Some("quick"));
@@ -270,9 +270,40 @@ fn the_first_job_chosen_in_the_walk_can_close_the_backfill_window() {
         8,
         &[],
         true,
-        ready.iter().map(|(name, kind)| (*name, kind)),
+        ready.iter().map(|(name, kind)| (*name, kind, None)),
         |_, _| false,
         |_, lead| lead.copied() != Some("unknown"),
     );
     assert_eq!(chosen, BTreeMap::from([("unknown", 5)]));
+}
+
+#[test]
+fn a_service_uses_measured_cores_beside_a_compiler_and_can_use_the_lease_alone() {
+    let service = rust(Some(8));
+    let compiler = rust(Some(6));
+    let jobs = [
+        ("db", &service, NonZeroU32::new(2)),
+        ("build", &compiler, None),
+    ];
+    let assign = |count| {
+        split(
+            8,
+            &[],
+            true,
+            jobs.into_iter().take(count),
+            |_, _| false,
+            |_, _| false,
+        )
+    };
+    assert_eq!(assign(2), BTreeMap::from([("db", 2), ("build", 6)]));
+    assert_eq!(assign(1), BTreeMap::from([("db", 8)]));
+}
+
+#[test]
+fn spare_cores_return_to_service_clients_within_their_caps_and_the_live_grant() {
+    let db = command(Some(3));
+    let ready = [("db", &db, NonZeroU32::new(1)), ("tool", &db, None)];
+    let assign = |used| split(8, &[used], true, ready, |_, _| false, |_, _| false);
+    assert_eq!(assign(4), BTreeMap::from([("db", 1), ("tool", 3)]));
+    assert_eq!(assign(0), BTreeMap::from([("db", 3), ("tool", 3)]));
 }

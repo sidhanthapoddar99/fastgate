@@ -450,8 +450,8 @@ fn started(doc: &Value) -> Vec<&str> {
     starts.into_iter().map(|(_, target)| target).collect()
 }
 
-/// With more targets than threads, some start only when others have ended. The longest test of the
-/// run is in the last target by name, so from the second run on that target starts first.
+/// With two threads the shortest full target runs in the second wave. Compare with the
+/// recorded wall times because even two identical cases can have different build times.
 #[test]
 fn the_target_with_the_longest_test_starts_first_once_its_time_is_known() {
     let quick = "#[test] fn quick() {}\n";
@@ -469,5 +469,12 @@ fn the_target_with_the_longest_test_starts_first_once_its_time_is_known() {
     assert_eq!(started(&first).last(), Some(&"z"), "{first}");
     let (second, exit) = run(&sample, &targets);
     assert_eq!(exit, 0, "{second}");
-    assert_eq!(started(&second).last(), Some(&"b"), "{second}");
+    let mut by_time = targets;
+    by_time.sort_by(|a, b| {
+        let wall = |name| target(&first, name)["wall_ms"].as_f64().unwrap();
+        wall(b).total_cmp(&wall(a))
+    });
+    let actual = started(&second);
+    assert_eq!(actual.len(), targets.len(), "{second}");
+    assert_eq!(actual.last(), by_time.last(), "{first}\n{second}");
 }

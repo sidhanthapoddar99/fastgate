@@ -127,8 +127,8 @@ struct Batch {
     warnings: Vec<Diagnostic>,
     /// Unix `(secs, nanos)` captured right before the coordinator took starting snapshots.
     started_at: Option<(i64, i64)>,
-    /// How long each target takes at least, when they cannot all start at once.
-    least: BTreeMap<String, Duration>,
+    /// Median full-run duration by selected target.
+    times: BTreeMap<String, fastgate_analytics::timings::Dispatch>,
 }
 
 fn borrows_slots(kind: &RunKind) -> bool {
@@ -176,11 +176,16 @@ impl Driver<'_, '_> {
             builds: BuildFolder::Disk("no workload started".into()),
             warnings: Vec::new(),
             started_at,
-            least: BTreeMap::new(),
+            times: BTreeMap::new(),
         };
         self.settle_reused(&mut batch, &dir)?;
         self.prepare(&mut batch, &dir)?;
-        batch.least = self.least_times(&batch.graph);
+        batch.times = self.times(&batch.graph);
+        if !batch.times.is_empty() {
+            batch
+                .graph
+                .longest_first(|id| batch.times.get(id.names().0).map(|hint| hint.wall));
+        }
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
         let driven = self.drive(&mut batch, logs);
@@ -438,25 +443,30 @@ impl Driver<'_, '_> {
     }
 
     fn widths(&self, batch: &Batch) -> BTreeMap<JobId, u32> {
-        let ready = order::longest_first(batch);
-        if ready.is_empty() {
+        let mut ready = batch
+            .graph
+            .nodes()
+            .filter(|id| batch.graph.state(id) == Some(State::Ready))
+            .peekable();
+        if ready.peek().is_none() {
             return BTreeMap::new();
         }
         let active = batch.held();
         let window = std::cell::OnceCell::new();
         let backfill = |id: &JobId, first: Option<&JobId>| {
-            // A Rust case time is a lower bound, not an estimate of the whole target.
             !matches!(
                 self.work.loaded.config.runs[id.run_name()].kind,
                 RunKind::Rust(_)
-            ) && batch.least.get(id.names().0).is_some_and(|time| {
-                let lead = first.map_or(Some(&Duration::MAX), |job| batch.least.get(job.names().0));
-                order::fits(*time, lead, *window.get_or_init(|| order::window(batch)))
-            })
+            ) && order::backfill(batch, id, first, &window)
         };
-        let ready = ready.into_iter().map(|id| {
+        let ready = ready.map(|id| {
             let name = id.run_name();
-            (id.clone(), &self.work.loaded.config.runs[name].kind)
+            let kind = &self.work.loaded.config.runs[name].kind;
+            (
+                id.clone(),
+                kind,
+                order::service_share(self.work.loaded, &batch.times, id),
+            )
         });
         let folder = |id: &JobId| match &batch.build_pools[id] {
             Some(BuildPool::Folder(key)) => Some(key),
