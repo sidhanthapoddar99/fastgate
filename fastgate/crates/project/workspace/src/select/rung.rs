@@ -45,6 +45,8 @@ pub fn for_rung_with_inputs_and_configs(
         for path in &mut plan.paths {
             path.readers
                 .retain(|(name, _)| model.targets[name].rung == rung);
+            path.databases
+                .retain(|(name, ..)| model.targets[name].rung == rung);
         }
         if external.is_empty() {
             return Ok(plan);
@@ -243,6 +245,8 @@ fn check_triggers(
     }
     for path in &mut plan.paths {
         path.readers.clear();
+        // A check unit names no test database.
+        path.databases.clear();
         if matches!(path.fate, crate::select::Fate::OutsideRoot) {
             continue;
         }

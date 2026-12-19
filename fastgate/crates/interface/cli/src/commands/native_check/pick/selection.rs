@@ -174,6 +174,7 @@ fn planned(
                 !fastgate_workspace::check::paths::within_operands(check, path).unwrap_or(false)
             }),
             Why::Owner { .. }
+            | Why::Database { .. }
             | Why::Selects { .. }
             | Why::Follows { .. }
             | Why::CargoGraph { .. }

@@ -179,7 +179,16 @@ pub fn resolve(
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
         let effective_tier = resolver.target_tier(name);
-        let t = target_of(target, effective_tier, &mut faults);
+        let mut t = target_of(target, effective_tier, &mut faults);
+        let database = target.value.database.as_ref();
+        if let Some((name, db)) = database.and_then(|name| file.database.get_key_value(&name.value))
+        {
+            t.database = Some(name.clone());
+            model
+                .databases
+                .entry(name.clone())
+                .or_insert_with(|| super::database::paths(&db.value, root));
+        }
         let heavy = t.tier == Tier::Heavy;
         if let Some(tool) = target.value.runner.tool() {
             checks.extend(
@@ -393,6 +402,7 @@ fn target_of(
         reaches: names(&def.reaches, faults),
         reads: patterns(&def.reads, faults),
         rewrites: patterns(&def.rewrites, faults),
+        database: None,
         covered_by: names(&def.covered_by, faults),
         follows: if def.rung != Rung::Test && def.follows.is_empty() {
             names(def.boundary.as_slice(), faults)

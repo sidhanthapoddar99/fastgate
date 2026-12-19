@@ -31,7 +31,10 @@ pub struct DatabaseDef {
     pub schemas: Sourced<Vec<String>>,
     /// Globs, relative to the project root, of every file the template is built from, such as the
     /// migrations and the script that applies them. A change to any of them builds a new template.
-    /// At least one. A word of `build-template` that names a project file is hashed too.
+    /// At least one. A word of `build-template` that names a project file is hashed too. Under
+    /// `--changed`, a changed, added or deleted file that one of them names selects every target on
+    /// the database. Git lists no ignored file, so a new file that Git ignores selects a target
+    /// only when the target names it in `include-ignored`.
     #[serde(default)]
     pub inputs: Sourced<Vec<String>>,
     /// The program and its arguments that migrate one schema of the template, run from the project

@@ -1,3 +1,4 @@
+mod database;
 mod extra_json;
 mod folder;
 mod graph;

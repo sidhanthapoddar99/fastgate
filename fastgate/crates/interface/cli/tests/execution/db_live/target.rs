@@ -53,14 +53,14 @@ build-template = ["sh", "build.sh"]
 env = { APP_URL = "{url}" }
 "#;
 
-struct Project {
-    sample: Sample,
+pub(super) struct Project {
+    pub(super) sample: Sample,
     _fixture: Fixture,
-    seen: PathBuf,
+    pub(super) seen: PathBuf,
 }
 
 impl Project {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let (sample, fixture) = database_sample();
         let seen = sample.home.path().join("seen");
         std::fs::create_dir(&seen).unwrap();
@@ -83,12 +83,12 @@ impl Project {
         project
     }
 
-    fn write(&self, name: &str, text: &str) {
+    pub(super) fn write(&self, name: &str, text: &str) {
         self.sample.write(name, text);
     }
 
     /// Replaces `from` by `to` in the project's config.
-    fn configure(&self, from: &str, to: &str) {
+    pub(super) fn configure(&self, from: &str, to: &str) {
         let file = dir_of(self).join("fastgate.toml");
         let text = crate::common::project_text(&file).unwrap();
         assert!(text.contains(from), "{text}");
@@ -99,7 +99,7 @@ impl Project {
         self.sample.home.path().join("fastgate")
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    pub(super) fn command(&self, args: &[&str]) -> Command {
         let runtime = self.sample.runtime();
         let mut command = fixture::command_in(dir_of(self), &self.home(), &runtime);
         command.env("DOCKER_HOST", docker_host()).args(args);
@@ -113,7 +113,7 @@ impl Project {
     }
 
     /// The cases that ran since the last call.
-    fn ran(&self) -> Vec<String> {
+    pub(super) fn ran(&self) -> Vec<String> {
         let mut names = Vec::new();
         for entry in std::fs::read_dir(&self.seen).unwrap() {
             let path = entry.unwrap().path();
@@ -140,7 +140,7 @@ impl Project {
     }
 }
 
-fn dir_of(project: &Project) -> &Path {
+pub(super) fn dir_of(project: &Project) -> &Path {
     project.sample.dir.path()
 }
 
@@ -169,7 +169,7 @@ fn connect(url: &str) -> Conn {
     .expect("the copy lets its case in")
 }
 
-fn cache<'a>(report: &'a Value, name: &str) -> &'a str {
+pub(super) fn cache<'a>(report: &'a Value, name: &str) -> &'a str {
     let row = target(report, name);
     row["cache"]["state"].as_str().unwrap_or_default()
 }

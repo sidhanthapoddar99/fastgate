@@ -18,8 +18,8 @@ pub mod tree;
 
 pub use compiled::{Compiled, validate};
 pub use model::{
-    GroupEdges, Model, Name, Pattern, Rule, RuleAction, RuleOrigin, Rung, SelectionKind, Target,
-    Tier,
+    DatabasePaths, GroupEdges, Model, Name, Pattern, Rule, RuleAction, RuleOrigin, Rung,
+    SelectionKind, Target, Tier,
 };
 pub use plan::{
     Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Unseen,
