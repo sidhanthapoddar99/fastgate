@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const GREEN: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const GREEN: &str = "[gate]\nwithout = ['lint', 'typecheck']\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 const WAITS: &str = "[target.t]\nrunner = \"command\"\n\
                      command = [\"sh\", \"-c\", \"touch .git/ready; sleep 5\"]\n";
 

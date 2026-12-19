@@ -38,6 +38,10 @@ threads = 4
 [typecheck]
 threads = 4
 
+# The sample has a typecheck unit and no lint unit, so its gate leaves lint out on purpose.
+[gate]
+without = ["lint"]
+
 [rust]
 threads = 4
 all-targets = true
