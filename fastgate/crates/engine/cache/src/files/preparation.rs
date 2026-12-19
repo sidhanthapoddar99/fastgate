@@ -3,7 +3,7 @@
 //! All evidence here lives only for this invocation.
 
 use super::ignored::{Entries, Ignored};
-use super::stamp::{Stamp, sealed};
+use super::stamp::Stamp;
 use super::{Files, Kind};
 use crate::Unkeyable;
 use crate::input::InputStamp;
@@ -198,7 +198,7 @@ impl Directories {
         for name in ignored.installed.keys() {
             remaining(until)?;
             if !name.starts_with("../") {
-                let stamp = observed(&files.root.join(name))?;
+                let stamp = Stamp::revision(&files.root.join(name)).ok_or_else(unavailable)?;
                 rows.insert(Path::new(name).into(), stamp);
             }
         }
@@ -206,6 +206,7 @@ impl Directories {
             directories.insert(name.trim_end_matches('/').into());
         }
         directories.extend(ignored.visited.iter().map(PathBuf::from));
+        directories.extend(ignored.missing.keys().map(PathBuf::from));
         let project = files.root.join(&files.repo.prefix);
         add_stamps(&mut rows, stamps, &project, files.root());
         for name in rows.keys().filter(|p| !p.starts_with("..")) {
@@ -238,7 +239,7 @@ impl Directories {
             let stamp = if let Some(stamp) = seen.get(path.as_path()) {
                 *stamp
             } else {
-                let stamp = observed(&root.join(&path))?;
+                let stamp = Stamp::revision(&root.join(&path)).ok_or_else(unavailable)?;
                 seen.insert(path.clone().into_boxed_path(), stamp);
                 stamp
             };
@@ -299,16 +300,6 @@ fn add_stamps(rows: &mut Rows, stamps: &[InputStamp], project: &Path, root: &Pat
         stamp.feed_verdict_state(&mut hash);
         rows.insert(name.into(), hash.finalize().into());
     }
-}
-
-fn observed(path: &Path) -> Result<[u8; 32], Unkeyable> {
-    let (_, stamp) = Stamp::behind(path).ok().flatten().ok_or_else(unavailable)?;
-    let bytes: Vec<_> = stamp
-        .numbers()
-        .into_iter()
-        .flat_map(u64::to_le_bytes)
-        .collect();
-    Ok(sealed(&[&bytes]))
 }
 
 /// Only wholly untracked directories can contain nested empty directories

@@ -20,6 +20,17 @@ impl Ignored {
         paths.find(changed).map(PathBuf::from)
     }
 
+    pub(crate) fn same_missing_parents(&self, now: &Self) -> bool {
+        self.missing == now.missing
+    }
+
+    pub(crate) fn declared_read(&self, path: &Path) -> bool {
+        self.reads.as_ref().is_none_or(|(project, reads)| {
+            path.strip_prefix(project)
+                .is_ok_and(|own| reads.includes(own))
+        })
+    }
+
     /// New ignored files and empty folders are outputs of this invocation.
     /// Installation records and existing inputs must still match.
     pub fn appeared(&self, now: &Self, path: &Path) -> bool {

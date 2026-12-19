@@ -2,7 +2,8 @@
 //! destination, or its absence, says nothing about the links on that path.
 
 use super::{Take, Walk};
-use crate::files::stamp::refused;
+use crate::files::ignored::Digests;
+use crate::files::stamp::{Stamp, refused};
 use crate::files::{Files, Kind, Stop};
 use fastgate_base::path::slashes;
 use std::path::Path;
@@ -12,7 +13,8 @@ impl Walk<'_> {
         &mut self,
         files: &Files,
         loose: &[String],
-    ) -> Result<(), Stop> {
+    ) -> Result<Digests, Stop> {
+        let mut missing = Digests::new();
         let mut expand = false;
         for read in &self.wanted.reads {
             if crate::globs::pattern(&read.glob) {
@@ -21,7 +23,7 @@ impl Walk<'_> {
             }
             let own = self.wanted.project.join(&read.glob);
             let path = slashes(&own).ok_or_else(|| refused(".", "has an invalid declared read"))?;
-            expand |= self.read_path(&path, files, true)?;
+            expand |= self.read_path(&path, files, Some(&mut missing))?;
         }
         // A check tool reports its own reads. Its inventory already holds
         // links by text and destination and its reported reads must be
@@ -43,10 +45,10 @@ impl Walk<'_> {
                 }
             }
             for name in names {
-                self.read_path(&name, files, false)?;
+                self.read_path(&name, files, None)?;
             }
         }
-        Ok(())
+        Ok(missing)
     }
 
     // A pattern can cross a listed directory link. Git never lists its
@@ -56,7 +58,7 @@ impl Walk<'_> {
         for (path, folder) in files.listed_links() {
             self.check_time(path)?;
             if self.globs.declared(path, folder.is_some()) {
-                self.read_path(path, files, false)?;
+                self.read_path(path, files, None)?;
             }
         }
         // A refused row may itself be an unresolved directory link.
@@ -73,7 +75,12 @@ impl Walk<'_> {
 
     /// Resolve the exact path first. A regular file already in the checkout
     /// index has a content stamp. Other files need one under the read name.
-    fn read_path(&mut self, path: &str, files: &Files, literal: bool) -> Result<bool, Stop> {
+    fn read_path(
+        &mut self,
+        path: &str,
+        files: &Files,
+        missing: Option<&mut Digests>,
+    ) -> Result<bool, Stop> {
         self.check_time(path)?;
         let own = Path::new(path);
         if fastgate_base::forbidden(own) || self.chains.contains_key(path) {
@@ -89,11 +96,14 @@ impl Walk<'_> {
         let Some((chain, real)) = self.chain(path, &full, true) else {
             // Only a literal can be optional. A glob match we just
             // listed must still exist, and no broken link proves absence.
-            return if literal && absent(&self.look.root, own) {
-                Ok(false)
-            } else {
-                Err(lost())
-            };
+            let missing = missing.ok_or_else(lost)?;
+            let parent = missing_parent(&self.look.root, own).ok_or_else(lost)?;
+            if let std::collections::btree_map::Entry::Vacant(entry) = missing.entry(parent) {
+                let dir = self.look.root.join(entry.key());
+                let revision = Stamp::revision(&dir).ok_or_else(lost)?;
+                entry.insert(revision);
+            }
+            return Ok(false);
         };
         let meta = real.symlink_metadata().map_err(|_| lost())?;
         if meta.is_dir() {
@@ -117,19 +127,23 @@ impl Walk<'_> {
 
 /// Recheck only after failed resolution, so a successful read never
 /// stats each component twice. Every later look resolves the name again.
-fn absent(root: &Path, name: &Path) -> bool {
+/// The nearest existing parent changes even when a command creates,
+/// reads and removes the missing entry between the two looks.
+fn missing_parent(root: &Path, name: &Path) -> Option<String> {
     use fastgate_base::fs::windows_rules::Input;
     let mut path = root.to_owned();
     for part in name.components() {
         let std::path::Component::Normal(part) = part else {
-            return false;
+            return None;
         };
         path.push(part);
         match path.symlink_metadata() {
             Ok(meta) if meta.is_dir() && Input::of(&meta) != Input::Redirect => {}
-            Err(why) => return why.kind() == std::io::ErrorKind::NotFound,
-            _ => return false,
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
+                return slashes(path.parent()?.strip_prefix(root).ok()?);
+            }
+            _ => return None,
         }
     }
-    false
+    None
 }

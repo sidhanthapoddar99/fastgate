@@ -224,3 +224,79 @@ fn mixed(read: &str) {
     assert_eq!(exit, 1, "{report}");
     assert_eq!(p.ran(), 3, "{report}");
 }
+
+/// The writer waits until the command starts, then waits for its read
+/// before removing the file. Only the first invocation has a writer.
+#[cfg(unix)]
+fn late_read(pattern: &str, remove: bool) {
+    let p = Project::command(&format!("{COMMAND}reads=['{pattern}']\ntimeout='15s'\n"));
+    p.write(".gitignore", "/out/\n");
+    p.write(".fastignore", "/out/\n");
+    p.write("out/sub/keep", "stable");
+    let cleanup = if remove {
+        "rm out/sub/optional.in"
+    } else {
+        ":"
+    };
+    p.write(
+        "note",
+        &format!(
+            r#"set -e
+echo run >> 'GIT/ran'
+if test ! -e 'GIT/once'; then
+    touch 'GIT/once'
+    mkfifo 'GIT/ready' 'GIT/read'
+    (
+        echo present > out/sub/optional.in
+        echo ready > 'GIT/ready'
+        read ack < 'GIT/read'
+        {cleanup}
+    ) &
+    writer=$!
+    read ready < 'GIT/ready'
+    test -f out/sub/optional.in
+    echo read > 'GIT/read'
+    wait "$writer"
+else
+    test -f out/sub/optional.in
+fi
+"#
+        ),
+    );
+    commit(p.root(), "an optional input that appears after lookup");
+    let first = p.fresh("the test saw its optional input");
+    if !remove {
+        fs::remove_file(p.root().join("out/sub/optional.in")).unwrap();
+    }
+    let output = p
+        .sample
+        .kept_command()
+        .args(["run", "--json", "t"])
+        .output()
+        .unwrap();
+    let (next, exit) = document(&output);
+    assert_eq!(exit, 1, "{}: {next}", super::why(&first));
+    assert_eq!(p.ran(), 2, "{next}");
+    assert!(
+        !super::why(&first).contains("a verified pass was stored"),
+        "{first}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_declared_read_that_appears_is_not_an_output() {
+    late_read("out/sub/optional.in", false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_declared_read_that_appears_then_disappears_leaves_no_pass() {
+    late_read("out/sub/optional.in", true);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_match_of_a_declared_glob_is_not_an_output() {
+    late_read("out/sub/*.in", false);
+}

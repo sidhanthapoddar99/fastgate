@@ -434,7 +434,7 @@ This can hide a failure when the started program reads Go source that the change
 
 ## Declared inputs (`cache-inputs = "declared"`)
 
-List optional files too. For example, `reads = ["settings/override.json"]` lets a pass cover the file's absence while the path is plain. Creating the file invalidates the pass. A broken link cannot establish absence. Give fastgate a resolvable path before expecting reuse.
+List optional files too. For example, `reads = ["settings/override.json"]` lets a pass cover the file's absence while the path is plain. Creating the file invalidates the pass. If a declared read appears during the command, fastgate stores no pass. For a missing literal path, the nearest existing parent folder must also stay unchanged during the command. Otherwise a temporary input could have come and gone. A broken link cannot establish absence. Give fastgate a resolvable path before expecting reuse.
 
 A target that must run fresh, for example because a shared step starts a service with outside state, still checks the step's file inputs before using its staged files. A part selected through two parents also runs fresh. Neither case allows a stored pass to stand in for that execution.
 

@@ -95,6 +95,10 @@ pub struct Ignored {
     files: Digests,
     /// The revision of everything above, which also shows a change that was undone.
     pub(super) revisions: Digests,
+    /// Parent revisions for absent literal reads, compared only within a run.
+    pub(super) missing: Digests,
+    /// Only the final look classifies new entries. Handed-off starts never publish outputs.
+    reads: Option<(PathBuf, crate::globs::GlobScope)>,
     /// The ignored folders that were looked into.
     folders: Vec<String>,
     /// Those that count by what was installed there.
@@ -119,6 +123,7 @@ pub(crate) struct IgnoredHandoff {
     installed: Digests,
     files: Digests,
     revisions: Digests,
+    missing: Digests,
     folders: Vec<String>,
     packages: Vec<String>,
     unwatched: Vec<PathBuf>,
@@ -134,6 +139,7 @@ impl Ignored {
             installed: self.installed.clone(),
             files: self.files.clone(),
             revisions: self.revisions.clone(),
+            missing: self.missing.clone(),
             folders: self.folders.clone(),
             packages: self.packages.clone(),
             unwatched: self.unwatched.clone(),
@@ -150,6 +156,8 @@ impl Ignored {
             visited: Vec::new(),
             files: handoff.files,
             revisions: handoff.revisions,
+            missing: handoff.missing,
+            reads: None,
             folders: handoff.folders,
             packages: handoff.packages,
             unwatched: handoff.unwatched,
@@ -267,7 +275,7 @@ impl Files {
         Ok(collect(
             entries,
             wanted,
-            (&globs, &outputs),
+            (globs, &outputs),
             (&look, self, &index),
             change_time,
         )?)
@@ -343,7 +351,11 @@ impl Ignored {
 
     /// The digest of every revision. It never holds in another checkout.
     pub fn revisions(&self) -> [u8; 32] {
-        digest(&self.revisions)
+        let files = digest(&self.revisions);
+        if self.missing.is_empty() {
+            return files;
+        }
+        super::stamp::sealed(&[&files, &digest(&self.missing)])
     }
 }
 
@@ -366,11 +378,11 @@ fn digest(digests: &Digests) -> [u8; 32] {
 fn collect(
     entries: &Entries,
     wanted: &Wanted,
-    (globs, outputs): (&Globs, &Outputs),
+    (globs, outputs): (Globs, &Outputs),
     (look, files, index): (&Arc<Look>, &Files, &Path),
     change_time: bool,
 ) -> Result<Ignored, Stop> {
-    let mut walk = Walk::new(look, (wanted, globs, outputs), &files.repo);
+    let mut walk = Walk::new(look, (wanted, &globs, outputs), &files.repo);
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
         if walk.proof(path, *folder).is_some() {
@@ -398,7 +410,7 @@ fn collect(
     {
         node::above(look, &mut walk)?;
     }
-    walk.explicit_reads(files, &loose)?;
+    let missing = walk.explicit_reads(files, &loose)?;
     let guard_programs = !change_time && walk.over_listing_limit();
     let links = walk.linked_folders();
     let Walk {
@@ -445,6 +457,8 @@ fn collect(
     });
     let named = named.unwrap_or_default();
     Ok(Ignored {
+        missing,
+        reads: Some(globs.into_reads()),
         named,
         installed: packages.content,
         visited: cover.listed,

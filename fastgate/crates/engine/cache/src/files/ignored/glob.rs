@@ -32,6 +32,10 @@ impl Globs {
         })
     }
 
+    pub(super) fn into_reads(self) -> (PathBuf, GlobScope) {
+        (self.project, self.reads)
+    }
+
     fn inside<'p>(&self, path: &'p str) -> Option<&'p Path> {
         Path::new(path).strip_prefix(&self.project).ok()
     }

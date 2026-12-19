@@ -1,7 +1,6 @@
-//! An absent declared input is checked by its own path. A folder the run makes beside it, as Cargo
-//! makes its output folder next to the absent optional configs, and an unrelated file a search
-//! folder gains during the run both leave it absent, so the run stores its pass and the next run
-//! reuses it. The input itself appearing, between runs or during one, never reuses a pass.
+//! A missing literal read needs an unchanged parent during the command.
+//! Writing inside another folder leaves that parent alone. An absent
+//! tool on the search path still counts by its own name.
 
 use super::*;
 
@@ -26,13 +25,33 @@ fn next_reuses(f: &Fixture, first: &Value) {
 }
 
 #[test]
-fn a_folder_made_beside_absent_inputs_during_the_run_keeps_its_pass() {
+fn a_build_inside_an_existing_folder_beside_absent_inputs_keeps_its_pass() {
     let f = Fixture::new();
     f.write(".gitignore", "/node_modules/\n/target/\n");
+    fs::create_dir(f.root().join("target")).unwrap();
     assert!(!f.root().join("fastgate.local.toml").exists());
     let first = f.run_held(|f| fs::create_dir_all(f.root().join("target/debug")).unwrap());
     assert!(stored(&first), "{first}");
     next_reuses(&f, &first);
+}
+
+#[test]
+fn creating_a_sibling_can_hide_a_transient_read_in_the_same_parent() {
+    let f = Fixture::new();
+    f.write(".gitignore", "/node_modules/\n/target/\n");
+    let first = f.run_held(|f| fs::create_dir_all(f.root().join("target/debug")).unwrap());
+    assert!(!stored(&first), "{first}");
+    assert!(
+        first["targets"][0]["cache"]["why"]
+            .as_str()
+            .unwrap()
+            .contains("parent folder of a missing declared read"),
+        "{first}"
+    );
+    let second = f.run("one");
+    assert_eq!(f.count(), 2, "{second}");
+    assert!(stored(&second), "{second}");
+    next_reuses(&f, &second);
 }
 
 #[test]
