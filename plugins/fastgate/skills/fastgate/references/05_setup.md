@@ -30,7 +30,7 @@ git ls-files '*compose*.y*ml' '*Dockerfile*' '.devcontainer/*'
 | CI | every step that tests, lints or typechecks: its command, flags, features, variables and `services:` | the targets and units, with their `features`, `args`, `env` and `run-ignored` |
 | Task runners | `Makefile`, `justfile`, `Taskfile.yml`, the `scripts` of `package.json`, `scripts/`, `cargo xtask` | the project's own test entry: the variables it sets, the services it starts, the steps before the tests |
 | Services | Compose files, Dockerfiles, `.devcontainer`, `services:` in CI, Testcontainers in the dependencies | `database`, a `[step.<name>]`, `container-images` |
-| Databases | `migrations/`, `db/migrate/`, `alembic/`, `prisma/`, `.sqlx/`, `DATABASE_URL` in test code, database tests that carry `#[ignore]` | `[database.<name>]` for Rust, containers for the rest |
+| Databases | `migrations/`, `db/migrate/`, `alembic/`, `prisma/`, `.sqlx/`, `DATABASE_URL` in test code, database tests that carry `#[ignore]` | `[database.<name>]` for Rust and for a pytest-xdist suite, containers for the rest |
 | Data and fixtures | `fixtures/`, `testdata/`, snapshots, golden files; in tests, paths that leave their own folder: `../`, `CARGO_MANIFEST_DIR`, `include_str!`, `__file__`, `__dirname` | `paths`, `uses`, `reads`, `data-readers` and the reads table |
 | Generated files | `build.rs`, `.proto` and OpenAPI generators, `*.gen.*`, `generated/`: tracked, or written by a build or a test | which boundaries need them and whether they need an explicit `include` |
 | What tests read at run time | variables, the network, the home folder, the clock, the checkout's own path | `env`, `[cache] pass-env`, `path-independent`, `cache-inputs = "never"` |
@@ -57,7 +57,7 @@ Map each source tree, lockfile, shared fixture and toolchain file to its consume
 | When | Write | Read |
 |---|---|---|
 | a workspace of many crates | one target for the whole workspace, with no `packages`. A run over a change then runs only the crates the edit reaches, from Cargo's own graph. Put the workspace manifests, crates and toolchain in its boundary | `04_reuse.md` § Runs over a change: Rust and Go packages |
-| crates that need other settings: features, cases marked `#[ignore]`, a database, variables | one more target for each, with `packages` and those keys. Assign it to the workspace boundary or a narrower boundary that includes its dependencies. Keep such keys off the whole-workspace target, because most of them make a run over a change run every crate | `02_config.md` § Targets, § Rust targets; `04_reuse.md` § Runs over a change: Rust and Go packages |
+| crates that need other settings: features, cases marked `#[ignore]`, a database, variables | one more target for each, with `packages` and those keys. When only some modules of a crate need them, select those modules with `case-prefixes` (`02_config.md` § Rust targets). Assign it to the workspace boundary or a narrower boundary that includes its dependencies. Keep such keys off the whole-workspace target, because most of them make a run over a change run every crate | `02_config.md` § Targets, § Rust targets; `04_reuse.md` § Runs over a change: Rust and Go packages |
 | data files that tests of another crate read | `data-readers` on the whole-workspace target | `02_config.md` § Which packages a changed data file runs |
 | a nested workspace, or a package the top workspace excludes | a target with `manifest` and a separate boundary for its folder. Its Clippy unit takes that folder as `root` | `02_config.md` § Targets, § Clippy and rustfmt |
 | doctests | keep the default test kinds. Include any Markdown file that feeds a doctest. An uncertain doctest scan can prevent reuse | `04_reuse.md` § The reads table |
@@ -69,6 +69,7 @@ Map each source tree, lockfile, shared fixture and toolchain file to its consume
 | several projects in one repository | one boundary per project with a target for each suite. Put `uses` on the consumer to track the projects it imports | `02_config.md` § Selection: from changed paths to targets |
 | Python with uv or Poetry | a `pytest` target with `cwd` at the folder of its settings. Run `uv sync` or `poetry install` first: fastgate finds `.venv` or `venv` from `cwd` up, asks Poetry for its own, and installs nothing. `paths` runs one part of the suite, `args` takes markers such as `["-m", "not slow"]`, and `split = false` keeps every file in one process | `02_config.md` § Targets, § pytest |
 | JS or TS workspaces | one `vitest`, `jest` or `bun` target per package with tests, with `cwd` at the package. Install the packages first | `02_config.md` § Vitest, Jest and Bun |
+| a JS package whose own test script must pick the files or load its own config | a `launcher` that ends in `{args}`, such as `["bun", "run", "test:unit", "{args}"]`. The script gets the paths, the reporter and the flags, and the target always runs fresh | `02_config.md` § Vitest, Jest and Bun |
 | Go modules and `go.work` | one `go` target per module, with `cwd` at its folder. A shared module `reaches` the modules that import it. Build tags and `-race` go in `GOFLAGS` in `env` | `02_config.md` § TypeScript, Python and Go settings |
 | CMake | a `cmake` target. `configure` turns the tests on, `preset` starts from a configure preset, and `args` passes CTest words such as labels | `02_config.md` § CMake |
 | .NET | a `dotnet` target whose `project-file` names the solution or one test project | `02_config.md` § .NET |
@@ -81,9 +82,11 @@ Unity targets are refused for now (FG2040). Leave a Unity project out and say so
 | When | Write | Read |
 |---|---|---|
 | Rust tests that need PostgreSQL | `database` on a Rust target and a `[database.<name>]` table, which give each case a fresh copy (Linux with Docker). Mark those cases `#[ignore]` and set `run-ignored = "only"`, so that the plain target skips them | `02_config.md` § A fresh database for each case |
-| a database for any other language | the fresh copy per case is for Rust alone. Let the tests start their containers, as Testcontainers does, or start them in a step, and name the images in `container-images` | `04_reuse.md` § Containers |
+| a pytest suite that runs under pytest-xdist and needs PostgreSQL | `database` and `worker-urls-env` on the `pytest` target, with `split = false`, and a `[database.<name>]` with one shard and no copy hooks. Each xdist worker gets its own server (Linux with Docker) | `02_config.md` § A PostgreSQL server for each pytest-xdist worker |
+| a database for any other language | a fresh copy per case is for Rust, and a server per worker for pytest-xdist. Otherwise let the tests start their containers, as Testcontainers does, or start them in a step, and name the images in `container-images` | `04_reuse.md` § Containers |
 | services that tests need, such as Redis or a queue | a `[step.<name>]` that starts them, `needs` on each target that uses them, and `container-images` with every image | `04_reuse.md` § Containers |
 | a path in the checkout that a test needs in a variable | `env = { NAME = "{root}/path" }` | `02_config.md` § Targets |
+| a variable that the `[env]` table of `.cargo/config.toml` sets for Rust tests | nothing. From 0.3.4 the built-in Rust runner gives it to the tests, as `cargo test` does. Do not copy it into `env`, because the copy wins and drifts from the Cargo config | `02_config.md` § The variables a test sees |
 | a variable that fastgate removes and a test needs, such as `SSH_AUTH_SOCK` | `[cache] pass-env` | `02_config.md` § The variables a test sees |
 
 Let each test set up the data it reads, because a step's containers stay up between runs. `04_reuse.md` § Containers says how a step must start them, and when naming the images is safe.

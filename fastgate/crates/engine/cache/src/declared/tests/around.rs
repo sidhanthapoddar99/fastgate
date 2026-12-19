@@ -132,7 +132,8 @@ fn the_search_goes_on_behind_a_stand_in_that_starts_nothing_here() {
 fn rustups_copies_of_itself_stand_for_the_toolchains_programs() {
     let fixture = Fixture::new("", "default", None);
     let programs = Programs::new(&["bin/rustup", "bin/cargo", "toolchain/cargo"]);
-    programs.write("bin/cargo", &"c".repeat("bin/rustup".len()));
+    // rustup installs each proxy as a byte-for-byte copy of itself.
+    std::fs::copy(programs.path("bin/rustup"), programs.path("bin/cargo")).unwrap();
     let search = programs.search(&["bin"]);
     let chosen = programs.path("toolchain/cargo");
     let which = |_: &Path, _: &str| Ok(Some(chosen.display().to_string()));
