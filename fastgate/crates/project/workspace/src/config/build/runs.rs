@@ -536,6 +536,25 @@ fn database_error(file: &ProjectFile, def: &TargetDef, name: &str) -> Option<&'s
 
 /// Every `database` names a table of the project, and nothing else in its target opens a session or
 /// hands out copies, because a case would then have two databases.
+/// Whether these words start fastgate's own database session: the program `fastgate`, by its
+/// name or a path, right before `wrap-db` or `db session`. The words of a shell line count one by
+/// one, and the same words anywhere else, such as a suite's filter, start nothing.
+fn opens_session(words: &[String]) -> bool {
+    let words: Vec<&str> = words
+        .iter()
+        .flat_map(|word| word.split_whitespace())
+        .collect();
+    let program = |word: &str| {
+        let word = word.trim_matches(|c| c == '\'' || c == '"');
+        std::path::Path::new(word).file_name() == Some("fastgate".as_ref())
+    };
+    let wraps = words.windows(2).any(|w| program(w[0]) && w[1] == "wrap-db");
+    wraps
+        || words
+            .windows(3)
+            .any(|w| program(w[0]) && w[1] == "db" && w[2] == "session")
+}
+
 pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     let targets = file.target.values().map(|target| &target.value);
     let served =
@@ -544,11 +563,7 @@ pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) 
         let Some(name) = &def.database else {
             continue;
         };
-        let opens = |wrap: &Sourced<Vec<String>>| {
-            let words = || wrap.value.iter().flat_map(|word| word.split_whitespace());
-            let names = |word: &str| words().any(|have| have == word);
-            names("wrap-db") || names("db") && names("session")
-        };
+        let opens = |words: &Sourced<Vec<String>>| opens_session(&words.value);
         let why = if let Some(reason) = database_error(file, def, &name.value) {
             reason
         } else if def.case_wrap.is_some() {

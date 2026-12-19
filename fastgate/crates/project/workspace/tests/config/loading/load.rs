@@ -799,17 +799,26 @@ fn a_command_target_takes_a_database_and_refuses_a_session_of_its_own() {
         "command = ['make', 'test']",
         "command = ['run', '{junit}']\njunit = true",
         "per-file = { files = ['t/*.sh'], command = ['sh', '{file}'] }",
+        // The same words as a suite's own filters start no session.
+        "command = ['suite', '--group', 'db', '--topic', 'session']",
+        "command = ['sh', '-c', 'run-tests wrap-db-report']",
     ] {
         assert_eq!(faults(keys).len(), 0, "{keys}");
     }
     for keys in [
         "command = ['fastgate', 'db', 'session', 'd', '--', 'make']",
+        "command = ['sh', '-c', 'exec /usr/local/bin/fastgate wrap-db -- make']",
         "per-file = { files = ['t/*.sh'], command = ['fastgate', 'wrap-db', 'sh', '{file}'] }",
     ] {
         let faults = faults(keys);
         let [fault] = &faults[..] else {
             panic!("{keys}: {faults:#?}")
         };
+        assert_eq!(
+            fault.code.id,
+            fastgate_diag::codes::config::BAD_VALUE.id,
+            "{keys}"
+        );
         assert!(
             fault.cause.contains("opens the target's session"),
             "{keys}: {}",
