@@ -84,6 +84,9 @@ pub struct LaunchRecord {
     /// The coordinator has permanently released the rest of its CPU grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) remaining_threads: Option<u32>,
+    /// Part of the original charge reserved for services outside the run's cgroup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) external_memory: Option<std::num::NonZeroU64>,
 }
 
 impl LaunchRecord {
@@ -111,6 +114,7 @@ impl LaunchRecord {
             unit: None,
             reservation: None,
             remaining_threads: None,
+            external_memory: None,
         }
     }
 

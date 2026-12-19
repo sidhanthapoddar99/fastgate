@@ -38,7 +38,7 @@ impl Queue {
         wait: Wait,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
-        if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
+        if req.ask.threads_min > outer.threads() || req.ask.memory > outer.runner_memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
         outer.verify_share(&req.project, &req.worktree, req.cap, req.checkout_cap)?;
@@ -212,7 +212,7 @@ fn asks_more(req: &Request, outer: &Lease, what: &str) -> Box<Diagnostic> {
             req.ask.threads_min,
             fastgate_base::format::bytes(req.ask.memory),
             outer.threads(),
-            fastgate_base::format::bytes(outer.memory())
+            fastgate_base::format::bytes(outer.runner_memory())
         ),
     ))
 }

@@ -585,10 +585,10 @@ impl Lease {
         Ok(cmd)
     }
 
-    /// Cap the whole run at the amount the queue charged for it.
+    /// Check the whole grant against the enclosing bounds, then cap the runner's own slice.
     fn slice_cap(&self) -> fastgate_diag::Result<u64> {
         crate::machine::cgroup::verify_grant(&self.record().ticket.bounds, self.memory())?;
-        Ok(self.memory())
+        Ok(self.runner_memory())
     }
 
     /// Moves the run to `Launching` under the admission lock, with where its command will run.
@@ -610,6 +610,7 @@ impl Lease {
         }
         let end = start_write_deadline(deadline);
         let mut record = previous.clone();
+        record.external_memory = std::num::NonZeroU64::new(self.external_memory());
         record
             .advance(LaunchMove::MarkLaunching {
                 ack: ack.to_owned(),

@@ -8,6 +8,109 @@ use std::time::{Duration, Instant};
 
 const DISPATCH: &str = "held-startup-ack-launcher";
 
+const EXTERNAL: u64 = 64 << 20;
+
+#[test]
+fn external_memory_is_carved_once_before_worker_handoff() {
+    const ROOT: &str = "FG_TEST_SPLIT_ROOT";
+    if let Some(root) = std::env::var_os(ROOT) {
+        verify_worker_split(Path::new(&root));
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    if !crate::Store::uses_private_fixture() {
+        rerun_in_private_queue(root.path());
+        return;
+    }
+    let (store, mut lease) = application(root.path());
+    lease.launcher = Some(helper());
+    let total = lease.memory();
+    assert!(lease.reserve_external_memory(total).is_err());
+    assert!(lease.reserve_external_memory(u64::MAX).is_err());
+    lease.reserve_external_memory(EXTERNAL).unwrap();
+    assert!(lease.reserve_external_memory(1).is_err());
+    assert_eq!(lease.runner_memory(), total - EXTERNAL);
+    assert_eq!(store.scan().unwrap().leases[0].lease.grant.memory, total);
+    let worker = [
+        std::env::current_exe().unwrap().into_os_string(),
+        "--exact".into(),
+        SPLIT_CASE.into(),
+    ];
+    let Launch::Started(started) = lease
+        .launch(&worker, |cmd| {
+            cmd.env(fastgate_base::env::PRIVATE_QUEUE_ENV, root.path())
+                .env(ROOT, root.path());
+        })
+        .unwrap()
+    else {
+        panic!("unexpected cancellation")
+    };
+    let finished = started.wait().unwrap();
+    assert!(matches!(finished.ended, super::Ended::Exited(status) if status.success()));
+    assert!(root.path().join("verified").exists());
+}
+
+const SPLIT_CASE: &str =
+    "launch::tests::startup_ack::external_memory_is_carved_once_before_worker_handoff";
+
+fn rerun_in_private_queue(root: &Path) {
+    assert!(
+        std::env::var_os(fastgate_base::env::PRIVATE_QUEUE_ENV).is_none(),
+        "the test needs private queue support"
+    );
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", SPLIT_CASE, "--nocapture"])
+        .env(fastgate_base::env::PRIVATE_QUEUE_ENV, root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+fn application(root: &Path) -> (crate::Store, crate::Lease) {
+    let (store, mut explicit, _) = planned(root);
+    assert!(explicit.reserve_external_memory(1).is_err());
+    explicit.release().unwrap();
+    let mut queue = super::fixture_queue(&store);
+    queue.scopes = true;
+    assert!(queue.enclosing_for_run(false).unwrap().is_none());
+    let request = super::fixture_request(root, fastgate_base::RunId::generate(), 1);
+    let lease = queue.admit(request, super::Wait::No, &mut |_| {}).unwrap();
+    (store, lease)
+}
+
+fn verify_worker_split(root: &Path) {
+    let store = crate::Store::at(&root.join("fastgate/queue")).unwrap();
+    let mut queue = super::fixture_queue(&store);
+    queue.scopes = true;
+    let mut lease = queue.enclosing_for_run(true).unwrap().unwrap();
+    assert_eq!(lease.external_memory(), EXTERNAL);
+    let runner = lease.memory() - EXTERNAL;
+    assert_eq!(lease.runner_memory(), runner);
+    assert_eq!(
+        std::env::var(fastgate_base::env::MEMORY_ENV).unwrap(),
+        runner.to_string()
+    );
+    assert!(lease.reserve_external_memory(1).is_err());
+    let dir = lease.enclosing_slice().unwrap().unwrap();
+    assert_eq!(
+        crate::scope::verify_memory_cap(&dir, runner).unwrap(),
+        runner
+    );
+    lease.verify_capture_scope().unwrap();
+    std::fs::write(root.join("verified"), "ok").unwrap();
+}
+
+#[test]
+fn external_memory_needs_an_owned_slice_only_for_a_positive_request() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::Store::at(&root.path().join("queue")).unwrap();
+    let mut lease = super::full_width(&store, root.path()).unwrap();
+    lease.reserve_external_memory(0).unwrap();
+    assert!(lease.reserve_external_memory(1).is_err());
+    assert_eq!(lease.runner_memory(), lease.memory());
+    assert_eq!(lease.external_memory(), 0);
+}
+
 #[test]
 fn subprocess() {
     let args: Vec<_> = std::env::args_os().collect();

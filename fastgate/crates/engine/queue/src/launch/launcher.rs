@@ -470,7 +470,7 @@ impl Call {
         let Some(record) = self.start_registration(store, asked).map_err(|d| d.cause)? else {
             return Ok(None);
         };
-        let owner = self.prepare_owned(store)?;
+        let owner = self.prepare_owned(store, &record)?;
         a.release().map_err(|e| e.to_string())?;
         self.prepare_resources(store, asked, record, owner, temp_root, opening)
     }
@@ -734,7 +734,11 @@ impl Call {
         Ok(Some(Watch::for_lease(&parent)))
     }
 
-    fn prepare_owned(&self, store: &Store) -> Result<Option<(Owner, TempLimits)>, String> {
+    fn prepare_owned(
+        &self,
+        store: &Store,
+        record: &LaunchRecord,
+    ) -> Result<Option<(Owner, TempLimits)>, String> {
         let owner = match &self.tree {
             Tree::Child => return Ok(None),
             Tree::Group => {
@@ -749,16 +753,19 @@ impl Call {
             .ok_or_else(|| "the launch lease disappeared".to_owned())?;
         crate::machine::cgroup::verify_grant(&lease.ticket.bounds, lease.grant.memory)
             .map_err(|d| d.cause)?;
-        let memory_max = match &self.tree {
-            Tree::Slice(dir) => Some(crate::scope::verify_memory_cap(dir, lease.grant.memory)?),
-            _ => None,
+        let runner = record.runner_memory(&lease).map_err(|d| d.cause)?;
+        let ceiling = match &self.tree {
+            Tree::Slice(dir) => crate::scope::verify_memory_cap(dir, runner)?,
+            _ if record.external_memory.is_some() => {
+                return Err("external memory needs a verified runner slice".into());
+            }
+            _ => runner,
         };
         let limits = lease
             .ticket
             .ask
             .temp
-            .unwrap_or_else(|| TempLimits::for_memory(lease.grant.memory));
-        let ceiling = memory_max.unwrap_or(lease.grant.memory);
+            .unwrap_or_else(|| TempLimits::for_memory(runner));
         Ok(Some((
             owner,
             TempLimits {

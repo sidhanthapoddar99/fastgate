@@ -11,6 +11,9 @@ impl Lease {
     pub(crate) fn verify_worker(&self) -> Result<()> {
         let registration = self.record().ticket.registration();
         let launch = self.store.registered_launch(&registration)?;
+        if launch.runner_memory(self.record())? != self.runner_memory() {
+            return Err(refused("the runner's memory reservation changed"));
+        }
         if !matches!(
             crate::store::LaunchPhase::read(&launch),
             crate::store::LaunchPhase::Started { .. }
