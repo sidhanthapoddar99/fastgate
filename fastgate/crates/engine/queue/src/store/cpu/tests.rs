@@ -29,10 +29,27 @@ fn the_newest_reading_a_window_old_is_the_reference() {
     );
 }
 
-#[test]
-fn stale_idle_reading_never_over_grants_on_busy_host() {
+fn sample_at(ms: u64, busy: u64, total: u64) -> Reading {
+    Reading {
+        boot_ms: ms,
+        ticks: CpuTicks {
+            busy,
+            total,
+            cpus: 8,
+        },
+        before: BTreeMap::new(),
+        after: BTreeMap::new(),
+    }
+}
+
+fn schedule_single(
+    busy: f64,
+    window: Option<u64>,
+    load1: f64,
+    now_ms: u64,
+) -> fastgate_schedule::schedule::Verdict {
     use fastgate_schedule::model::{Budget, Machine, Ticket};
-    use fastgate_schedule::schedule::{Verdict, Waiter, plan};
+    use fastgate_schedule::schedule::{Waiter, plan};
 
     let budget = Budget {
         threads: 6,
@@ -42,35 +59,33 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
         floor: 1 << 30,
         starve_after_ms: 60_000,
     };
-    let schedule = |busy: f64, window: Option<u64>, load1: f64, now_ms: u64| {
-        let machine = Machine {
-            threads: 8,
-            memory_total: 16 << 30,
-            memory_available: 16 << 30,
-            load1,
-            busy_threads: busy,
-            cpu_window_ms: window,
-            memory_full10: None,
-        };
-        let mut ticket = Ticket::fixture("ask", 6, 1);
-        ticket.ask.threads_min = 1;
-        let waiter = Waiter {
-            ticket,
-            bounds: Vec::new(),
-            waits: true,
-        };
-        plan(&budget, &machine, &[], &[waiter], now_ms)
+    let machine = Machine {
+        threads: 8,
+        memory_total: 16 << 30,
+        memory_available: 16 << 30,
+        load1,
+        busy_threads: busy,
+        cpu_window_ms: window,
+        memory_full10: None,
     };
-    let sample_at = |ms: u64, busy: u64, total: u64| Reading {
-        boot_ms: ms,
-        ticks: CpuTicks {
-            busy,
-            total,
-            cpus: 8,
-        },
-        before: BTreeMap::new(),
-        after: BTreeMap::new(),
+    let mut ticket = Ticket::fixture("ask", 6, 1);
+    ticket.ask.threads_min = 1;
+    let waiter = Waiter {
+        ticket,
+        bounds: Vec::new(),
+        waits: true,
     };
+    plan(&budget, &machine, &[], &[waiter], now_ms)
+        .entries
+        .into_iter()
+        .next()
+        .expect("one waiter verdict")
+        .1
+}
+
+#[test]
+fn stale_idle_reading_never_over_grants_on_busy_host() {
+    use fastgate_schedule::schedule::Verdict;
 
     // 1. Idle-to-busy after a 1-hour gap: 8-thread build ran for 20s before admission.
     // The expired reading must be dropped and the current load signal must prevent over-granting.
@@ -83,13 +98,10 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
     let (busy, window) = measure_with(&mut ring, now, &mut [], 2.3, Some(9));
     assert!(window.is_none());
     assert!((busy - 8.0).abs() < 1e-9, "{busy}");
-    let p = schedule(busy, window, 2.3, 3_601_000);
+    let verdict = schedule_single(busy, window, 2.3, 3_601_000);
     assert!(
-        matches!(
-            p.entries.first().map(|(_, v)| v),
-            Some(Verdict::Waits { .. })
-        ),
-        "idle-to-busy gap must not grant onto a saturated 8-CPU host: {p:?}"
+        matches!(verdict, Verdict::Waits { .. }),
+        "idle-to-busy gap must not grant onto a saturated 8-CPU host: {verdict:?}"
     );
 
     // 2. Busy-to-idle after a 1-hour gap: expired busy reading is dropped; bounded initial grant
@@ -102,28 +114,27 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
     let t0 = sample_at(3_601_000, 2_960_000, 2_980_000);
     let (busy, window) = measure_with(&mut ring, t0, &mut [], 5.5, Some(1));
     assert!(window.is_none());
-    let p = schedule(busy, window, 5.5, 3_601_000);
+    let verdict = schedule_single(busy, window, 5.5, 3_601_000);
     assert!(
-        matches!(
-            p.entries.first().map(|(_, v)| v),
-            Some(Verdict::Granted { threads: 2, .. })
-        ),
-        "busy-to-idle gap should give bounded initial grant: {p:?}"
+        matches!(verdict, Verdict::Granted { threads: 2, .. }),
+        "busy-to-idle gap should give bounded initial grant: {verdict:?}"
     );
     let t1 = sample_at(3_601_500, 2_960_000, 2_980_400);
     let (busy, window) = measure_with(&mut ring, t1, &mut [], 5.0, Some(1));
     assert_eq!(window, Some(500));
     assert!((busy - 0.0).abs() < 1e-9, "{busy}");
-    let p = schedule(busy, window, 5.0, 3_601_500);
+    let verdict = schedule_single(busy, window, 5.0, 3_601_500);
     assert!(
-        matches!(
-            p.entries.first().map(|(_, v)| v),
-            Some(Verdict::Granted { threads: 6, .. })
-        ),
-        "fresh 500 ms idle delta must grant full 6 threads: {p:?}"
+        matches!(verdict, Verdict::Granted { threads: 6, .. }),
+        "fresh 500 ms idle delta must grant full 6 threads: {verdict:?}"
     );
+}
 
-    // 3. Empty ring: busy host waits; idle host grants full 6 threads immediately.
+#[test]
+fn empty_ring_and_warm_reclaim_schedule_from_live_signal() {
+    use fastgate_schedule::schedule::Verdict;
+
+    // Empty ring: busy host waits; idle host grants full 6 threads immediately.
     let mut empty_busy = Ring::default();
     let (busy, window) = measure_with(
         &mut empty_busy,
@@ -132,14 +143,8 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
         1.0,
         Some(9),
     );
-    let p = schedule(busy, window, 1.0, 5_000);
-    assert!(
-        matches!(
-            p.entries.first().map(|(_, v)| v),
-            Some(Verdict::Waits { .. })
-        ),
-        "{p:?}"
-    );
+    let verdict = schedule_single(busy, window, 1.0, 5_000);
+    assert!(matches!(verdict, Verdict::Waits { .. }), "{verdict:?}");
 
     let mut empty_idle = Ring::default();
     let (busy, window) = measure_with(
@@ -149,16 +154,13 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
         0.0,
         Some(1),
     );
-    let p = schedule(busy, window, 0.0, 5_000);
+    let verdict = schedule_single(busy, window, 0.0, 5_000);
     assert!(
-        matches!(
-            p.entries.first().map(|(_, v)| v),
-            Some(Verdict::Granted { threads: 6, .. })
-        ),
-        "{p:?}"
+        matches!(verdict, Verdict::Granted { threads: 6, .. }),
+        "{verdict:?}"
     );
 
-    // 4. First admission after reclaim within KEEP_MS reuses the stored reading directly.
+    // First admission after reclaim within KEEP_MS reuses the stored reading directly.
     let (busy, window) = measure_with(
         &mut empty_idle,
         sample_at(5_500, 0, 10_400),
@@ -167,13 +169,10 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
         Some(1),
     );
     assert_eq!(window, Some(500));
-    let p = schedule(busy, window, 0.0, 5_500);
+    let verdict = schedule_single(busy, window, 0.0, 5_500);
     assert!(
-        matches!(
-            p.entries.first().map(|(_, v)| v),
-            Some(Verdict::Granted { threads: 6, .. })
-        ),
-        "{p:?}"
+        matches!(verdict, Verdict::Granted { threads: 6, .. }),
+        "{verdict:?}"
     );
 }
 
