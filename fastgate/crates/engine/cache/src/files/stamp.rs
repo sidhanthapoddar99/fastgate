@@ -168,6 +168,19 @@ pub(super) fn refused(path: &str, what: &str) -> Stop {
     Stop::Refused(format!("`{path}` {what}"))
 }
 
+/// A refusal of `path`, which `lead`s to the folder `to` outside the checkout. `to` passes the same
+/// filter as `path` before it is named, so a protected folder such as `.env.local` never shows.
+pub(super) fn refused_outside(path: &str, lead: &str, to: &Path) -> Stop {
+    let to = match to.to_str().filter(|to| shown(to)) {
+        Some(to) => format!("`{to}`"),
+        None => "a protected folder".to_owned(),
+    };
+    refused(
+        path,
+        &format!("{lead} {to}, outside the checkout, where an edit leaves no sign"),
+    )
+}
+
 /// Whether a refusal may name `path`. A name in the checkout passes the filter for ignored names.
 /// A path outside it, such as a Python environment elsewhere, is no checkout name, so it passes
 /// when it holds no credential name.
@@ -185,7 +198,8 @@ pub(super) fn unreadable(path: &str, why: &io::Error) -> Stop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Stop, refused};
+    use super::{Stop, refused, refused_outside};
+    use std::path::Path;
 
     fn says(path: &str) -> String {
         match refused(path, "is odd") {
@@ -203,6 +217,27 @@ mod tests {
         };
         assert_eq!(says(outside), format!("`{outside}` is odd"));
         assert_eq!(says("venv/own.pth"), "`venv/own.pth` is odd");
+    }
+
+    #[test]
+    fn a_refusal_names_where_a_file_leads_only_when_the_folder_is_not_protected() {
+        let (open, private) = if cfg!(windows) {
+            ("C:/tools/lib", "C:/tools/.env.local/lib")
+        } else {
+            ("/tools/lib", "/tools/.env.local/lib")
+        };
+        let says = |to: &str| match refused_outside("venv/own.pth", "leads to", Path::new(to)) {
+            Stop::Refused(why) => why,
+            _ => unreachable!("refused always refuses"),
+        };
+        assert!(
+            says(open).contains(&format!("leads to `{open}`")),
+            "{}",
+            says(open)
+        );
+        let hidden = says(private);
+        assert!(hidden.contains("leads to a protected folder"), "{hidden}");
+        assert!(!hidden.contains(".env"), "{hidden}");
     }
 
     #[test]

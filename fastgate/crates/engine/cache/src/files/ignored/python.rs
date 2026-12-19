@@ -5,7 +5,7 @@
 use super::packages::{Packages, names};
 use crate::files::Stop;
 use crate::files::seen::Look;
-use crate::files::stamp::{Stamp, refused, unreadable};
+use crate::files::stamp::{Stamp, refused, refused_outside, unreadable};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -252,13 +252,7 @@ fn stays(
     let mut led = led.into_iter().map(|folder| real(&folder));
     match led.find(|folder| !folder.starts_with(&look.root) && !folder.starts_with(&home)) {
         None => Ok(()),
-        Some(folder) => {
-            let why = format!(
-                "leads to `{}`, outside the checkout, where an edit leaves no sign",
-                folder.display()
-            );
-            Err(refused(path, &why))
-        }
+        Some(folder) => Err(refused_outside(path, "leads to", &folder)),
     }
 }
 

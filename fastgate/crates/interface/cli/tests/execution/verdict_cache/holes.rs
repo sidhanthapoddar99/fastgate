@@ -95,6 +95,27 @@ fn a_python_environment_counts_wherever_it_lies() {
     never_kept(&project, "own.pth");
 }
 
+/// A refusal names an environment's file outside the checkout, but never a protected folder it
+/// leads to.
+#[test]
+fn a_refusal_never_names_a_protected_folder_a_python_environment_leads_to() {
+    let beside = tempfile::tempdir().expect("a folder");
+    let home = beside.path().join("tools");
+    environment(&home, "1");
+    let private = beside.path().join(".env.local/lib");
+    fs::create_dir_all(&private).expect("a folder");
+    let python = home.join("bin/python");
+    let project = Project::command(&words(&format!("'{}', 'note'", python.display())));
+    project.fresh_once("the first run");
+    let own = home.join("lib/python3.12/site-packages/own.pth");
+    fs::write(own, format!("{}\n", private.display())).expect("written");
+    let report = project.fresh("own.pth");
+    let why = why(&report);
+    assert!(why.contains("own.pth"), "{report}");
+    assert!(!why.contains(".env.local"), "{report}");
+    assert!(!report.to_string().contains(".env.local"), "{report}");
+}
+
 #[test]
 fn a_tool_that_hides_its_python_environment_runs_fresh() {
     let project = Project::command(COMMAND);
