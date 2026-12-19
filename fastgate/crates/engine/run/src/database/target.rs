@@ -3,9 +3,9 @@
 
 use super::{Copy, Databases, Session};
 use crate::contract::RunCtx;
+use fastgate_base::env::LaunchEnv;
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_exec::process::owned;
-use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -13,8 +13,8 @@ pub struct TargetDatabase<'p> {
     name: &'p str,
     by: Option<&'p dyn Databases>,
     target: &'p str,
-    /// The run's variables of the target's launches, which the copies' hooks get too.
-    env: BTreeMap<String, String>,
+    /// What the target's launches start from, which the copies' hooks start from too.
+    env: LaunchEnv,
     deadline: Instant,
     session: OnceLock<fastgate_diag::Result<Arc<dyn Session>>>,
 }
@@ -23,7 +23,7 @@ impl<'p> TargetDatabase<'p> {
     /// The database of the target that `ctx` runs, when it names one, served by `by`. Its session
     /// waits for room on the server until `deadline`.
     pub fn of(ctx: &RunCtx<'p>, by: Option<&'p dyn Databases>, deadline: Instant) -> Option<Self> {
-        let env = ctx.launcher.env();
+        let env = ctx.launcher.launch_env();
         Self::named(
             (ctx.target, ctx.run.database.as_deref()?, env),
             by,
@@ -31,9 +31,9 @@ impl<'p> TargetDatabase<'p> {
         )
     }
 
-    /// The database `name` of `target`, whose launches get the run's variables `env`.
+    /// The database `name` of `target`, whose launches start from `env`.
     pub fn named(
-        (target, name, env): (&'p str, &'p str, &BTreeMap<String, String>),
+        (target, name, env): (&'p str, &'p str, LaunchEnv),
         by: Option<&'p dyn Databases>,
         deadline: Instant,
     ) -> Option<Self> {
@@ -41,7 +41,7 @@ impl<'p> TargetDatabase<'p> {
             name,
             by,
             target,
-            env: env.clone(),
+            env,
             deadline,
             session: OnceLock::new(),
         })

@@ -347,11 +347,20 @@ impl Launcher {
         self.run_lines(argv, (extra_env, None), cap, on_line, on_err)
     }
 
-    /// The run's variables that every launch of this launcher gets over fastgate's own: the
-    /// target's, the run's folder, the lease and what the target's language adds. A test
-    /// database's hooks get the same, so a hook sees what its case sees.
-    pub fn env(&self) -> &BTreeMap<String, String> {
-        &self.env
+    /// What every launch of this launcher starts from: the run's variables (the target's, the
+    /// run's folder, the lease and what the target's language adds), over fastgate's own unless
+    /// isolated, less the names it removes. A test database's hooks start from the same, so a hook
+    /// sees what its case sees and nothing the pass key misses.
+    pub fn launch_env(&self) -> fastgate_base::env::LaunchEnv {
+        fastgate_base::env::LaunchEnv {
+            set: self.env.clone(),
+            isolated: self.isolated_environment,
+            removed: self
+                .removed_env
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect(),
+        }
     }
 
     /// The launches of this launcher that run on `copy` of the target's test database, the one

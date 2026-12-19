@@ -228,3 +228,48 @@ fn files_under(roots: &[&std::path::Path], skip: &[&std::path::Path]) -> Vec<std
     }
     found
 }
+
+/// In strict mode a copy's hook sees no variable that its launch and the pass key do not: one
+/// they leave out is absent from both, and once `pass-env` names it, both see it and a change to
+/// it runs the target again.
+#[test]
+fn a_strict_hook_sees_only_what_its_launch_and_its_key_see() {
+    let project = Project::new();
+    project.write(
+        "variant.sh",
+        "printf '%s' \"${FIXTURE_VARIANT:-unset}\" > \"$SEEN/$1\"\n",
+    );
+    let env = "env = { APP_URL = \"{url}\" }";
+    let hook = "after-copy = { command = [\"sh\", \"variant.sh\", \"hook\"] }";
+    project.configure(env, &format!("{env}\n{hook}"));
+    let target = "[target.whole]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+        command = [\"sh\", \"variant.sh\", \"case\"]\n\n[cache]";
+    project.configure("[cache]", target);
+    let strict = "[cache]\nenv-mode = 'strict'\npass-env = ['SEEN']\nexclude";
+    project.configure("[cache]\nexclude", strict);
+    commit(
+        dir_of(&project),
+        "a strict command whose hook reads a variable",
+    );
+    let run = |variant: &str| {
+        let mut command = project.command(&["run", "whole", "--json"]);
+        let out = command.env("FIXTURE_VARIANT", variant).output().unwrap();
+        let report = assert_json_exit(&out, 0);
+        let read = |name: &str| std::fs::read_to_string(project.seen.join(name)).unwrap();
+        (report, read("hook"), read("case"))
+    };
+    let (_, hook, case) = run("a");
+    assert_eq!((hook.as_str(), case.as_str()), ("unset", "unset"));
+    project.configure(
+        "pass-env = ['SEEN']",
+        "pass-env = ['SEEN', 'FIXTURE_VARIANT']",
+    );
+    commit(dir_of(&project), "the variable is passed");
+    let (_, hook, case) = run("a");
+    assert_eq!((hook.as_str(), case.as_str()), ("a", "a"));
+    let (report, hook, _) = run("b");
+    let row = crate::common::target(&report, "whole");
+    assert_ne!(row["cache"]["state"], "reused", "{report}");
+    assert_eq!(hook, "b");
+    project.assert_nothing_left();
+}

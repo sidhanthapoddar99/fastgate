@@ -24,8 +24,8 @@ mod workers;
 /// What only the process that opened the session holds. Its run file does not name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Within {
-    /// The target's own variables, which its cases and the copies' hooks see.
-    pub env: BTreeMap<String, String>,
+    /// What the target's launches start from, which the copies' hooks start from too.
+    pub env: fastgate_base::env::LaunchEnv,
     /// How long to wait for room on the server.
     pub until: Instant,
 }
@@ -59,7 +59,7 @@ impl Target {
         db_dir: &Path,
         db: &Database,
         share: (&Lease, BorrowerMaintenance),
-        env: BTreeMap<String, String>,
+        env: fastgate_base::env::LaunchEnv,
         until: Instant,
         unfinished: impl FnOnce(Self),
     ) -> fastgate_diag::Result<Self> {

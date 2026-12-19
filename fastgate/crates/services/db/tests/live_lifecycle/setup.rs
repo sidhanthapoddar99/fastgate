@@ -55,7 +55,7 @@ pub(super) fn registered_targets_share_small_servers(root: &Path) {
             &db_dir(),
             &db,
             (&lease, common::maintain_borrower),
-            BTreeMap::new(),
+            Default::default(),
             Instant::now(),
             drop,
         )
@@ -106,7 +106,7 @@ pub(super) fn an_independent_case_can_use_its_share_of_connections(root: &Path) 
         &db_dir(),
         &db,
         (&lease, common::maintain_borrower),
-        BTreeMap::new(),
+        Default::default(),
         until,
         drop,
     )

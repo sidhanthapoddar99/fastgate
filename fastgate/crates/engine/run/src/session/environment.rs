@@ -145,6 +145,12 @@ pub(super) fn strict(
     Ok(env)
 }
 
+/// fastgate's own variables that a workload whose own `env` is `own` does not inherit.
+pub(super) fn removed(own: &BTreeMap<String, String>, config: &Config) -> Vec<&'static str> {
+    let locale = drops_fixed_locale(own, &config.pass_env).then_some("LC_ALL");
+    locale.into_iter().collect()
+}
+
 /// Gives `launcher` what every workload of the run starts with. `own` is the workload's own `env`,
 /// and `isolated` says whether its environment stands alone instead of over fastgate's.
 pub(super) fn equipped(
@@ -155,10 +161,9 @@ pub(super) fn equipped(
     own: &BTreeMap<String, String>,
     isolated: bool,
 ) -> Launcher {
-    let removed = drops_fixed_locale(own, &config.pass_env).then_some("LC_ALL");
     launcher
         .with_unexported_env(languages.unexported_env())
-        .with_removed_env(removed.into_iter().collect())
+        .with_removed_env(removed(own, config))
         .with_isolated_environment(isolated)
         .with_redactor(redactor)
         .with_work_check(share.work_check())

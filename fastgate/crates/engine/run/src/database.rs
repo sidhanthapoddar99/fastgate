@@ -34,12 +34,12 @@ pub trait Databases: Sync {
     }
 
     /// Opens one session of the database `name`, inside the share of the machine that the run has.
-    /// `env` are the target's own variables, which the copies' hooks see too. It waits for room on
-    /// the server until `until`.
+    /// `env` is what the target's launches start from, which the copies' hooks start from too. It
+    /// waits for room on the server until `until`.
     fn open(
         &self,
         name: &str,
-        env: &BTreeMap<String, String>,
+        env: &fastgate_base::env::LaunchEnv,
         until: Instant,
     ) -> fastgate_diag::Result<Arc<dyn Session>>;
 }

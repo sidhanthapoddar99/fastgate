@@ -58,7 +58,7 @@ impl database::Databases for Databases<'_> {
     fn open(
         &self,
         name: &str,
-        env: &BTreeMap<String, String>,
+        env: &fastgate_base::env::LaunchEnv,
         until: Instant,
     ) -> fastgate_diag::Result<Arc<dyn Session>> {
         let (opened, _) = self.start(name, env, until, None)?;
@@ -74,7 +74,11 @@ impl database::Databases for Databases<'_> {
     ) -> fastgate_diag::Result<database::Workers> {
         let (lease, selection) = self.grant()?;
         let count = verified(self.loaded, selection, lease, db, width)?;
-        let (session, binding) = self.start(&db.name, env, until, Some((count, &db.urls_env)))?;
+        let env = fastgate_base::env::LaunchEnv {
+            set: env.clone(),
+            ..Default::default()
+        };
+        let (session, binding) = self.start(&db.name, &env, until, Some((count, &db.urls_env)))?;
         let binding =
             binding.ok_or_else(|| Diagnostic::error(&code::BAD_STATE, "missing worker URLs"))?;
         Ok(database::Workers {
@@ -99,7 +103,7 @@ impl Databases<'_> {
     fn start(
         &self,
         name: &str,
-        env: &BTreeMap<String, String>,
+        env: &fastgate_base::env::LaunchEnv,
         until: Instant,
         workers: Option<(u32, &str)>,
     ) -> fastgate_diag::Result<(Arc<Open>, Option<Copy>)> {
@@ -122,7 +126,7 @@ impl Databases<'_> {
                     &dir,
                     &database,
                     share,
-                    env.clone(),
+                    env.set.clone(),
                     until,
                     pool,
                     unfinished,

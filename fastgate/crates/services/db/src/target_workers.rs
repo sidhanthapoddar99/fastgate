@@ -51,7 +51,13 @@ impl Target {
             db_dir,
             db,
             share,
-            Within { env, until },
+            Within {
+                env: fastgate_base::env::LaunchEnv {
+                    set: env,
+                    ..Default::default()
+                },
+                until,
+            },
             (0..count).map(|i| format!("worker-{i}")).collect(),
             |file| bindings(file, worker_env),
             unfinished,

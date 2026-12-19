@@ -24,8 +24,22 @@ const TAIL_BYTES: u64 = 64 * 1024;
 pub(crate) enum Base<'a> {
     /// The caller's environment, bound to a copy: what to remove and what to set.
     Bound(&'a crate::bind::Bound),
+    /// What a target's launches start from, bound to a copy: a hook of the target's copy sees
+    /// nothing of the caller's environment that the launch does not.
+    Launch(&'a crate::bind::Bound, &'a fastgate_base::env::LaunchEnv),
     /// Only these variables of the caller's environment.
     Only(&'a [&'a str]),
+}
+
+impl Base<'_> {
+    /// Whether the command starts over the caller's environment.
+    fn inherits(self) -> bool {
+        match self {
+            Self::Bound(_) => true,
+            Self::Launch(_, launch) => !launch.isolated,
+            Self::Only(_) => false,
+        }
+    }
 }
 
 /// One command to run.
@@ -111,6 +125,15 @@ fn command(r: &Run<'_>, program: &str, args: &[String]) -> Result<Command, Vec<S
     cmd.args(args).current_dir(r.cwd).stdin(Stdio::null());
     match r.base {
         Base::Bound(b) => b.apply(&mut cmd),
+        Base::Launch(b, launch) => {
+            if launch.isolated {
+                cmd.env_clear();
+            }
+            for name in &launch.removed {
+                cmd.env_remove(name);
+            }
+            b.apply(&mut cmd);
+        }
         Base::Only(names) => {
             cmd.env_clear();
             for name in names {
@@ -150,7 +173,7 @@ fn command(r: &Run<'_>, program: &str, args: &[String]) -> Result<Command, Vec<S
 /// starts with, by the rule the run's own logs follow.
 fn secrets(cmd: &Command, base: Base<'_>, given: &[&str]) -> Vec<String> {
     let mut vars = BTreeMap::new();
-    if !matches!(base, Base::Only(_)) {
+    if base.inherits() {
         vars.extend(std::env::vars_os());
     }
     for (name, value) in cmd.get_envs() {

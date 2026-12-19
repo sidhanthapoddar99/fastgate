@@ -481,5 +481,7 @@ pub fn is_strict_tool_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests;
 
+mod launch;
+pub use launch::LaunchEnv;
 mod worker_urls;
 pub use worker_urls::{worker_database_env_error, worker_urls_name};

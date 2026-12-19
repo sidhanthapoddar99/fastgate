@@ -239,10 +239,15 @@ pub fn urls(rf: &RunFile, lease: &Lease) -> Urls {
 /// stand between the two, without those that lead to another database.
 fn bound_for(rf: &RunFile, urls: &Urls, lease: &Lease) -> fastgate_diag::Result<Bound> {
     let copy = lease.copy(rf);
-    let own = || rf.within.iter().flat_map(|within| &within.env);
+    let own = || rf.within.iter().flat_map(|within| &within.env.set);
     let own_os = own().map(|(name, value)| (name.into(), value.into()));
+    let ambient = std::env::vars_os();
+    let inherited: Vec<_> = match &rf.within {
+        Some(within) => within.env.inherits(ambient).collect(),
+        None => ambient.collect(),
+    };
     let mut bound = crate::bind::bind(
-        std::env::vars_os().chain(own_os),
+        inherited.into_iter().chain(own_os),
         &rf.env,
         urls,
         &copy,

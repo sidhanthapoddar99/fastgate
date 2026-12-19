@@ -66,7 +66,16 @@ impl<'a, 'r> Group<'a, 'r> {
             env = environment::strict(req.config, req.languages, cwd, &t.run.env, env)?;
         }
         let by = req.languages.databases();
-        let named = t.run.database.as_deref().map(|name| (t.name, name, &env));
+        // Each file's launcher starts from what `equipped` gives it, and so do the copies' hooks.
+        let launch = fastgate_base::env::LaunchEnv {
+            set: env.clone(),
+            isolated: req.config.strict_env,
+            removed: environment::removed(&t.run.env, req.config)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        };
+        let named = t.run.database.as_deref().map(|name| (t.name, name, launch));
         let database = named.and_then(|named| TargetDatabase::named(named, by, deadline));
         Ok(Self {
             req,
