@@ -96,6 +96,26 @@ fn a_command_pass_rests_on_what_the_database_gives() {
     project.assert_nothing_left();
 }
 
+/// Connection settings around the run never reach a command bound to its copy, so a change to
+/// them alone keeps the pass.
+#[test]
+fn a_connection_no_launch_sees_keeps_the_pass() {
+    let project = Project::new();
+    commands(&project);
+    let run = |service: &str| {
+        let mut command = project.command(&["run", "whole", "files", "--json"]);
+        command.env("PGSERVICE", service).env(
+            "DATABASE_URL",
+            format!("postgres://{service}@127.0.0.1:1/{service}"),
+        );
+        command.output().unwrap()
+    };
+    assert_json_exit(&run("first"), 0);
+    let report = assert_json_exit(&run("second"), 0);
+    assert_reused(&report, &["whole", "files"]);
+    project.assert_nothing_left();
+}
+
 #[test]
 fn a_command_that_prints_its_copy_shows_no_password() {
     let project = Project::new();

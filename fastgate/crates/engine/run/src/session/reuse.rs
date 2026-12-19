@@ -94,11 +94,26 @@ fn whole_environment(
     run: &Run,
     configured: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
-    if config.strict_env {
-        return environment::strict(config, languages, root, &run.env, configured)
-            .map_err(|fault| fault.cause);
+    let mut env = if config.strict_env {
+        environment::strict(config, languages, root, &run.env, configured)
+            .map_err(|fault| fault.cause)?
+    } else {
+        environment::kept(root, configured, &run.env, &config.pass_env)?
+    };
+    if connections_unseen(run) {
+        env.retain(|name, value| !fastgate_base::env::leads_to_database(name, value));
     }
-    environment::kept(root, configured, &run.env, &config.pass_env)
+    Ok(env)
+}
+
+/// Whether no process of `run` can see a variable that leads to a database: every launch of a
+/// command or per-file target with a database is bound to its copy, which takes such variables
+/// away, and no step runs before it. A build tool or a step may read them, so other targets keep
+/// them in their key.
+fn connections_unseen(run: &Run) -> bool {
+    run.database.is_some()
+        && run.needs.is_empty()
+        && matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_))
 }
 
 /// The report of `name`, which reuses a verified pass, after its log in `dir` names the run the
