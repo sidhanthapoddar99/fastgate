@@ -180,7 +180,7 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    let target = if file::is_link(&meta) {
+    let target = if meta.is_symlink() {
         match fastgate_base::path::canonical(path) {
             Ok(physical) => {
                 safe(&physical)?;
@@ -193,7 +193,7 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
     } else {
         None
     };
-    let entry = if lock_dir(path) && meta.is_dir() && !file::is_link(&meta) {
+    let entry = if lock_dir(path) && meta.is_dir() {
         let id = file::id_at(path)?;
         Stamp {
             id: (id.device, id.inode),

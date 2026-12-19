@@ -104,16 +104,14 @@ enum Revision {
 
 fn revision(path: &Path) -> Revision {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() && !file::is_link(&meta) => {
-            match file::id_with_metadata(path, &meta) {
-                Ok(id) => Revision::Present(Stamp {
-                    id,
-                    size: meta.len(),
-                    changed: file::changed(&meta).unwrap_or_else(|| file::modified(&meta)),
-                }),
-                Err(_) => Revision::Unverified,
-            }
-        }
+        Ok(meta) if meta.is_dir() => match file::id_with_metadata(path, &meta) {
+            Ok(id) => Revision::Present(Stamp {
+                id,
+                size: meta.len(),
+                changed: file::changed(&meta).unwrap_or_else(|| file::modified(&meta)),
+            }),
+            Err(_) => Revision::Unverified,
+        },
         Err(error) if error.kind() == io::ErrorKind::NotFound => Revision::Missing,
         _ => Revision::Unverified,
     }

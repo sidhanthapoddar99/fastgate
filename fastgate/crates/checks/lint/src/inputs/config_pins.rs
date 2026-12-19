@@ -175,13 +175,12 @@ impl Pin {
     }
 
     fn verify(&self) -> io::Result<()> {
-        use fastgate_base::fs::{file, inspect};
+        use fastgate_base::fs::inspect;
 
         match (&self.file, &self.expected, inspect::absolute(&self.path)?) {
             (None, None, None) => Ok(()),
             (Some(pin), Some(expected), Some(meta))
                 if meta.is_file()
-                    && !file::is_link(&meta)
                     && Identity::from_file(pin)? == *expected
                     && Identity::from_path(&self.path, &meta)? == *expected =>
             {

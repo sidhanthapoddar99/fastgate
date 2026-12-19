@@ -1,6 +1,7 @@
 //! Where a path through links leads inside one folder, and a symbolic link made the same way on
 //! every platform, for tests and fixtures that need one.
 
+use super::windows_rules::Input;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
@@ -33,12 +34,8 @@ pub fn trace_within(
         }
         at.push(next);
         let meta = at.symlink_metadata().ok()?;
-        let link = meta.is_symlink();
-        // A Windows junction or another reparse point can redirect the
-        // walk without supplying a symbolic link hop that we can record.
-        if !link && super::file::is_link(&meta) {
-            return None;
-        }
+        // Junctions and symbolic links must both supply a readable hop.
+        let link = Input::of(&meta) == Input::Redirect;
         if !step(&at, link) {
             return None;
         }
@@ -53,6 +50,7 @@ pub fn trace_within(
         if !hop(&at, &meta, &target) {
             return None;
         }
+        let target = crate::path::plain(target);
         at.pop();
         let rest = if target.is_absolute() {
             at = root.to_path_buf();
@@ -105,7 +103,8 @@ pub fn symlink(original: &Path, link: &Path) -> io::Result<()> {
 #[test]
 fn a_junction_is_not_a_plain_folder_on_the_way_to_a_file() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    let root = crate::path::canonical(dir.path()).unwrap();
+    let root = root.as_path();
     std::fs::create_dir(root.join("destination")).unwrap();
     std::fs::write(root.join("destination/file"), "inside").unwrap();
     let made = std::process::Command::new("cmd.exe")
@@ -117,4 +116,16 @@ fn a_junction_is_not_a_plain_folder_on_the_way_to_a_file() {
     let resolve = |name: &str| within(root, &root.join(name), |_, link| !link);
     assert!(resolve("destination/file").is_some());
     assert!(resolve("alias/file").is_none());
+    let mut hops = Vec::new();
+    let found = trace_within(
+        root,
+        &root.join("alias/file"),
+        |_, _| true,
+        |at, _, target| {
+            hops.push((at.to_owned(), crate::path::plain(target.to_owned())));
+            true
+        },
+    );
+    assert_eq!(found, Some(root.join("destination/file")));
+    assert_eq!(hops, [(root.join("alias"), root.join("destination"))]);
 }

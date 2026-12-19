@@ -3,7 +3,7 @@
 //! Linux resolves each name with `openat2` held beneath the pinned folder with no link allowed on
 //! the way. macOS walks the names one at a time from the pinned folder, refusing a link at every
 //! folder and looking at the last name itself. Windows checks that the folder is still the one
-//! pinned before and after it looks, and refuses a reparse point at the name.
+//! pinned before and after it looks, and refuses a redirect at the name.
 
 #[cfg(unix)]
 use rustix::fs::{self, FileType, Mode, OFlags};
@@ -63,7 +63,7 @@ fn open(root: &Path) -> io::Result<Beneath> {
 
 #[cfg(not(target_os = "linux"))]
 fn open(root: &Path) -> io::Result<Beneath> {
-    let folder = super::regular::open_plain_dir(root)?;
+    let folder = super::regular::open_input_dir(root)?;
     Ok(Beneath {
         folder,
         root: root.to_owned(),
@@ -159,14 +159,13 @@ fn regular(beneath: &Beneath, path: &Path) -> io::Result<Option<bool>> {
         check()?;
         return Ok(None);
     };
-    if !meta.is_file() || file::is_link(&meta) {
+    if !meta.is_file() {
         return Ok(Some(false));
     }
     let full = root.join(path);
     let opened = file::open_windows(&full, false, false)?;
     let observed = opened.metadata()?;
     if !observed.is_file()
-        || file::is_link(&observed)
         || file::id_from_file(&opened)? != file::id_at(&full)?
         || !inspect::regular(root, path)?
     {

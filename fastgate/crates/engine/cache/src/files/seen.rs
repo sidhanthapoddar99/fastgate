@@ -4,7 +4,7 @@ use super::Stop;
 use super::stamp::{Stamp, Time, refused, sealed, unreadable};
 use crate::outputs::excluded;
 use fastgate_base::forbidden;
-use fastgate_base::fs::{file, regular};
+use fastgate_base::fs::regular;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
@@ -111,7 +111,7 @@ impl Look {
             let Some((meta, stamp)) = found else {
                 return Ok(Seen::ABSENT);
             };
-            if file::is_link(&meta) {
+            if meta.is_symlink() {
                 return self.link(path, &full, stamp, hint);
             }
             if meta.is_dir() {

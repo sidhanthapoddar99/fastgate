@@ -11,7 +11,7 @@ pub fn open(path: &Path) -> io::Result<File> {
     }
     let file = open_no_links(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file() || fastgate_base::fs::file::is_link(&meta) {
+    if !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "native input is not a regular file",
@@ -61,12 +61,12 @@ pub(super) fn open_no_links(path: &Path) -> io::Result<File> {
     use fastgate_base::fs::{file, inspect};
 
     let before = inspect::absolute(path)?.ok_or(io::ErrorKind::NotFound)?;
-    if file::is_link(&before) || !before.is_file() {
+    if !before.is_file() {
         return Err(io::Error::other("native input is not a plain file"));
     }
     let file = file::open_windows(path, true, false)?;
     let after = inspect::absolute(path)?.ok_or(io::ErrorKind::NotFound)?;
-    if file::is_link(&after) || file::id_at(path)? != file::id_from_file(&file)? {
+    if !after.is_file() || file::id_at(path)? != file::id_from_file(&file)? {
         return Err(io::Error::other("native input changed while it was opened"));
     }
     Ok(file)
