@@ -357,3 +357,31 @@ fn a_prepared_transaction_left_in_a_copy_is_rolled_back_before_its_drop() {
     );
     project.assert_nothing_left();
 }
+
+/// A command gets what is left of its target's time once its copy is ready, not the whole time
+/// again: a copy that takes most of it leaves the command too little to pass.
+#[test]
+fn a_command_gets_only_the_time_its_copy_left() {
+    let project = Project::new();
+    project.write("slow.sh", "sleep 4\n");
+    let env = "env = { APP_URL = \"{url}\" }";
+    let hook = "after-copy = { command = [\"sh\", \"slow.sh\"] }";
+    project.configure(env, &format!("{env}\n{hook}"));
+    let target = "[target.whole]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+        timeout = \"6s\"\ncommand = [\"sh\", \"slow.sh\"]\n\n[cache]";
+    project.configure("[cache]", target);
+    commit(
+        dir_of(&project),
+        "a slow copy and a command that needs as long",
+    );
+    let out = project
+        .command(&["run", "whole", "--json"])
+        .output()
+        .unwrap();
+    // The command times out, or the copy took all the time and it never starts; it never passes.
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(matches!(out.status.code(), Some(1 | 3)), "{report}");
+    let row = crate::common::target(&report, "whole");
+    assert_ne!(row["status"], "passed", "{report}");
+    project.assert_nothing_left();
+}
