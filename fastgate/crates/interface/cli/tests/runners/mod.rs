@@ -17,6 +17,7 @@ mod rust_docs_beside;
 mod rust_group;
 mod rust_held;
 mod rust_insta;
+mod rust_jobserver;
 mod rust_libraries;
 mod rust_one_call;
 mod rust_order;
