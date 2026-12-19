@@ -133,9 +133,35 @@ fn a_capped_leaf_passes_the_rest_on() {
 
 #[test]
 fn a_leaf_that_does_not_fit_holds_back_unproven_work() {
-    let ready = [("a", rust(Some(2))), ("b", rust(Some(5))), ("c", go(None))];
-    let split = pooled(6, &[], true, &ready, |_| None, &[]);
+    let ready = [("a", rust(Some(2))), ("b", rust(Some(8))), ("c", go(None))];
+    let split = pooled(6, &[3], true, &ready, |_| None, &[]);
     assert_eq!(split, BTreeMap::from([("a", 2)]));
+}
+
+/// A leaf whose width is fixed for its whole run never starts below half its cap, because it
+/// could not take more threads later, and never waits for more than half, because the wait for the
+/// rest is unknown. Half bounds the loss at twice the time either way.
+#[test]
+fn a_capped_leaf_that_cannot_grow_starts_on_half_its_cap() {
+    for capped in [go(Some(8)), command(Some(8))] {
+        let ready = [("a", capped)];
+        assert!(
+            widths(8, &[7], true, &ready).is_empty(),
+            "one spare thread would fix it at one"
+        );
+        assert_eq!(widths(8, &[4], true, &ready), BTreeMap::from([("a", 4)]));
+        assert_eq!(widths(8, &[1], true, &ready), BTreeMap::from([("a", 7)]));
+    }
+    assert_eq!(
+        widths(8, &[7], true, &[("a", go(None))]),
+        BTreeMap::from([("a", 1)]),
+        "a leaf with no cap still starts on one thread"
+    );
+    assert_eq!(
+        widths(8, &[6], true, &[("a", go(Some(3)))]),
+        BTreeMap::from([("a", 2)]),
+        "half of three is two"
+    );
 }
 
 #[test]
@@ -159,18 +185,19 @@ fn command_ceilings_fit_a_smaller_lease_and_share_remaining_cpu() {
     );
     assert_eq!(
         widths(8, &[], true, &ready),
-        BTreeMap::from([("a", 3), ("b", 3), ("c", 2)])
+        BTreeMap::from([("a", 4), ("b", 4)]),
+        "c waits rather than push a and b below half their caps"
     );
     assert_eq!(
         widths(8, &[4], true, &ready[..2]),
-        BTreeMap::from([("a", 2), ("b", 2)])
+        BTreeMap::from([("a", 4)])
     );
 }
 
-/// A capped Rust target that no other leaf funds builds on its own width, so it waits for all of
-/// its cap, as one with nobody to fund it always did, rather than build on one thread.
+/// A capped Rust target that no other leaf funds builds on its own width, which its build cannot
+/// grow past, so it waits for half its cap rather than build on one thread.
 #[test]
-fn a_capped_rust_target_nobody_funds_starts_at_its_cap() {
+fn a_capped_rust_target_nobody_funds_starts_on_half_its_cap() {
     let mut ready: Vec<_> = ["a1", "a2", "a3", "a4", "a5", "a6", "a7"]
         .into_iter()
         .map(|name| (name, command(None)))
@@ -178,7 +205,7 @@ fn a_capped_rust_target_nobody_funds_starts_at_its_cap() {
     ready.push(("zz", rust(Some(8))));
     let folder = |name: &str| (name == "zz").then_some('k');
     let split = pooled(8, &[], true, &ready, folder, &[]);
-    assert_eq!(split.len(), 7, "zz waits for its cap: {split:?}");
+    assert_eq!(split.len(), 7, "zz waits for half its cap: {split:?}");
     assert!(!split.contains_key("zz"));
     let split = pooled(8, &[], true, &ready[7..], folder, &[]);
     assert_eq!(split, BTreeMap::from([("zz", 8)]));
@@ -186,7 +213,7 @@ fn a_capped_rust_target_nobody_funds_starts_at_its_cap() {
     let split = pooled(8, &[], true, &parts, |_| None, &[]);
     assert_eq!(
         split,
-        BTreeMap::from([("p1", 8)]),
+        BTreeMap::from([("p1", 4), ("p2", 4)]),
         "leaves with no output folder of the run's, such as parts, fund nobody"
     );
     let split = pooled(
@@ -197,11 +224,15 @@ fn a_capped_rust_target_nobody_funds_starts_at_its_cap() {
         |name| Some(if name == "x" { 'x' } else { 'y' }),
         &[],
     );
-    assert_eq!(split, BTreeMap::from([("x", 8)]), "two folders fund nobody");
+    assert_eq!(
+        split,
+        BTreeMap::from([("x", 4), ("y", 4)]),
+        "two folders fund nobody"
+    );
 }
 
 /// A capped target whose folder mate the walk could not fit is alone after all, so the walk runs
-/// again with it at its cap; one whose folder already has a running leaf starts at one thread.
+/// again with it at half its cap; one whose folder already has a running leaf starts at one thread.
 #[test]
 fn a_capped_rust_target_starts_at_one_only_beside_a_leaf_of_its_folder() {
     let ready = [
@@ -211,13 +242,13 @@ fn a_capped_rust_target_starts_at_one_only_beside_a_leaf_of_its_folder() {
     ];
     let split = pooled(
         8,
-        &[],
+        &[3],
         true,
         &ready,
         |name| (name != "b").then_some('k'),
         &[],
     );
-    assert_eq!(split, BTreeMap::from([("a", 8)]), "c did not fit beside a");
+    assert_eq!(split, BTreeMap::from([("a", 5)]), "c did not fit beside a");
     let split = pooled(8, &[1], true, &ready[..1], |_| Some('k'), &['k']);
     assert_eq!(
         split,
@@ -227,12 +258,18 @@ fn a_capped_rust_target_starts_at_one_only_beside_a_leaf_of_its_folder() {
     let split = pooled(8, &[7], true, &ready[..1], |_| Some('k'), &['k']);
     assert_eq!(split, BTreeMap::from([("a", 1)]));
     let split = pooled(8, &[7], true, &ready[..1], |_| Some('k'), &[]);
-    assert!(split.is_empty(), "alone, a waits for its cap");
+    assert!(split.is_empty(), "alone, a waits for half its cap");
+    let split = pooled(8, &[1], true, &ready[..1], |_| Some('k'), &[]);
+    assert_eq!(
+        split,
+        BTreeMap::from([("a", 7)]),
+        "one thread held by a long leaf does not park it"
+    );
     let uncapped = [("a", rust(None)), ("b", rust(Some(7)))];
     let split = pooled(8, &[], true, &uncapped, |_| None, &[]);
     assert_eq!(
         split,
-        BTreeMap::from([("a", 1), ("b", 7)]),
+        BTreeMap::from([("a", 4), ("b", 4)]),
         "an uncapped target needs no cap"
     );
 }
@@ -247,7 +284,7 @@ fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
     ];
     let chosen = split(
         8,
-        &[5],
+        &[6],
         true,
         ready.iter().map(|(name, kind)| (*name, kind, None)),
         |_, _| false,
@@ -256,25 +293,25 @@ fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
             matches!(*name, "quick" | "extra")
         },
     );
-    assert_eq!(chosen, BTreeMap::from([("quick", 2)]));
+    assert_eq!(chosen, BTreeMap::from([("quick", 1), ("extra", 1)]));
 }
 
 #[test]
 fn the_first_job_chosen_in_the_walk_can_close_the_backfill_window() {
     let ready = [
-        ("unknown", rust(Some(5))),
+        ("unknown", rust(Some(8))),
         ("wide", rust(Some(6))),
         ("other", rust(Some(3))),
     ];
     let chosen = split(
         8,
-        &[],
+        &[2],
         true,
         ready.iter().map(|(name, kind)| (*name, kind, None)),
         |_, _| false,
         |_, lead| lead.copied() != Some("unknown"),
     );
-    assert_eq!(chosen, BTreeMap::from([("unknown", 5)]));
+    assert_eq!(chosen, BTreeMap::from([("unknown", 6)]));
 }
 
 #[test]
@@ -304,6 +341,27 @@ fn spare_cores_return_to_service_clients_within_their_caps_and_the_live_grant() 
     let db = command(Some(3));
     let ready = [("db", &db, NonZeroU32::new(1)), ("tool", &db, None)];
     let assign = |used| split(8, &[used], true, ready, |_, _| false, |_, _| false);
-    assert_eq!(assign(4), BTreeMap::from([("db", 1), ("tool", 3)]));
+    assert_eq!(
+        assign(4),
+        BTreeMap::from([("db", 2), ("tool", 2)]),
+        "a fixed client never starts below half its cap"
+    );
     assert_eq!(assign(0), BTreeMap::from([("db", 3), ("tool", 3)]));
+}
+
+/// A suite that cannot grow once it starts, such as pytest with xdist, ran on one thread, so its
+/// recorded share is one core. That record must not hold its next grant at one, or every later run
+/// would start it there again.
+#[test]
+fn a_share_recorded_on_one_thread_does_not_hold_a_fixed_suite_there() {
+    let api = go(Some(8));
+    let build = rust(None);
+    let ready = [("build", &build, None), ("api", &api, NonZeroU32::new(1))];
+    let assign = |used| split(8, &[used], true, ready, |_, _| false, |_, _| false);
+    assert_eq!(assign(0), BTreeMap::from([("build", 4), ("api", 4)]));
+    assert_eq!(
+        assign(7),
+        BTreeMap::from([("build", 1)]),
+        "the suite waits for half its cap"
+    );
 }
