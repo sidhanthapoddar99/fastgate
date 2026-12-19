@@ -5,7 +5,7 @@
 //!
 //! Cargo holds the target's own slots while it builds, so an early case runs only on a slot that
 //! a target of the run lends, the target's own included while it waits for another target's
-//! build that does not count its threads. The run never runs more than its width.
+//! build. The run never runs more than its width.
 //!
 //! Nothing that ran early counts until the build is judged. A binary's early cases count only when
 //! the build gives the target exactly that binary, still the same file with the same variables,

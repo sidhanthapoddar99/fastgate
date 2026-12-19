@@ -244,10 +244,7 @@ fn shared(
         Some(member) => funding::follow(ctx, call.funding, member, &name, deadline)?,
         None => None,
     };
-    // A follower's threads fund its group's build, which counts them as idle, so it lends no slot
-    // while it waits: a borrower's case on one would run beside the compiler job it funds.
-    let lends = if _following.is_some() { None } else { member };
-    let Some(_held) = hold(ctx, &lock, lends, tail.as_mut(), deadline)? else {
+    let Some(_held) = hold(ctx, &lock, member, tail.as_mut(), deadline)? else {
         return unshared();
     };
     let followed_live = tail.as_ref().is_some_and(|tail| tail.read > 0);

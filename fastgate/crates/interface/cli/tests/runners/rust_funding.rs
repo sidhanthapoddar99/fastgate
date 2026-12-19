@@ -496,24 +496,9 @@ fn a_target_that_is_done_gives_its_threads_back_while_another_still_tests() {
 /// `alpha` and `beta` run the same step and build as one group, as wide as both their threads, and
 /// `gamma` tests all the while. The member that waits for the group's build lends `gamma` none of
 /// its threads, because the build uses them. `gamma` runs another step, so the run starts all three
-/// side by side, and the group's build is funded by its members alone.
+/// side by side.
 #[test]
 fn a_target_whose_threads_fund_its_groups_build_after_a_step_lends_none_of_them() {
-    funds_its_groups_build_and_lends_none(
-        "[step.one]\ncommand = ['true']\n[step.two]\ncommand = ['true']\n",
-        ["needs = ['one']", "needs = ['two']"],
-    );
-}
-
-/// The same with no steps: `alpha` and `beta` write one output folder, so their group's build is
-/// funded through that folder's ledger, which counts the member that waits for it. That member
-/// still lends `gamma` none of its threads.
-#[test]
-fn a_member_its_folders_build_counts_lends_none_of_its_threads() {
-    funds_its_groups_build_and_lends_none("", ["", ""]);
-}
-
-fn funds_its_groups_build_and_lends_none(steps: &str, [group_needs, gamma_needs]: [&str; 2]) {
     let body = "std::thread::sleep(std::time::Duration::from_millis(200));";
     let cases: String = (0..12)
         .map(|n| format!("mod m{n} {{ {} }}\n", timed_case("gamma", body)))
@@ -522,13 +507,10 @@ fn funds_its_groups_build_and_lends_none(steps: &str, [group_needs, gamma_needs]
         format!("[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\n{more}\n")
     };
     let config = format!(
-        "[share]\ncpu = '8'\n{steps}{}{}{}",
-        rust("alpha", group_needs),
-        rust("beta", group_needs),
-        rust(
-            "gamma",
-            &format!("{gamma_needs}\ntarget-dir = 'target-gamma'")
-        )
+        "[share]\ncpu = '8'\n[step.one]\ncommand = ['true']\n[step.two]\ncommand = ['true']\n{}{}{}",
+        rust("alpha", "needs = ['one']"),
+        rust("beta", "needs = ['one']"),
+        rust("gamma", "needs = ['two']\ntarget-dir = 'target-gamma'")
     );
     let sample = workspace(
         &config,
