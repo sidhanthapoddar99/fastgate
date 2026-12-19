@@ -3,93 +3,65 @@
 pub(super) mod output;
 use oxc_ast::{AstKind, ast::*};
 use oxc_span::Span;
-use std::collections::BTreeMap;
 
-#[derive(Default)]
-pub(super) struct Uses<'a> {
-    bindings: BTreeMap<&'a str, usize>,
-    references: BTreeMap<&'a str, usize>,
-    errors: BTreeMap<&'a str, usize>,
-    parameters: BTreeMap<(&'a str, usize), &'a str>,
-    passed: Vec<(&'a str, usize, Span)>,
-    messages: Vec<Span>,
-    indirect: bool,
+/// Only the interpreter launched directly by the runner has known
+/// diagnostic routing. A wrapper, startup file or imported shell function
+/// can change the meaning of the program or reuse what it prints.
+pub(super) fn direct(argv: &[String], env: &std::collections::BTreeMap<String, String>) -> bool {
+    let Some(program) = argv.first() else {
+        return false;
+    };
+    matches!(program.as_str(), "sh" | "bash" | "node" | "bun")
+        && argv
+            .get(1)
+            .is_some_and(|arg| !arg.starts_with('-') || arg == "-c")
+        && !env.keys().any(|key| {
+            matches!(key.as_str(), "BASH_ENV" | "ENV" | "NODE_OPTIONS")
+                || key.starts_with("BASH_FUNC_")
+        })
 }
 
-impl<'a> Uses<'a> {
-    pub(super) fn note(&mut self, node: AstKind<'a>) {
+/// Only a top-level, uncaught throw can end the lifetime of a literal.
+/// A caller can catch anything escaping a function or an imported file.
+#[derive(Default)]
+pub(super) struct Uses {
+    messages: Vec<Span>,
+    indirect: bool,
+    enclosing: usize,
+}
+
+fn may_escape(node: AstKind<'_>) -> bool {
+    match node {
+        AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => true,
+        AstKind::TryStatement(stmt) => stmt.handler.is_some(),
+        _ => false,
+    }
+}
+
+impl Uses {
+    pub(super) fn note(&mut self, node: AstKind<'_>) {
+        if may_escape(node) {
+            self.enclosing += 1;
+        }
         match node {
-            AstKind::BindingIdentifier(id) => {
-                *self.bindings.entry(id.name.as_str()).or_default() += 1
-            }
-            AstKind::IdentifierReference(id) => {
-                *self.references.entry(id.name.as_str()).or_default() += 1;
-                self.indirect |= matches!(id.name.as_str(), "arguments" | "eval");
-            }
-            AstKind::Function(f) if f.r#type == FunctionType::FunctionDeclaration => {
-                if let Some(name) = &f.id {
-                    for (i, param) in f.params.items.iter().enumerate() {
-                        if let BindingPattern::BindingIdentifier(id) = &param.pattern {
-                            self.parameters
-                                .insert((name.name.as_str(), i), id.name.as_str());
-                        }
-                    }
-                }
-            }
-            AstKind::ThrowStatement(stmt) => {
+            AstKind::BindingIdentifier(id) => self.indirect |= id.name == "Error",
+            AstKind::IdentifierReference(id) => self.indirect |= id.name == "eval",
+            AstKind::ThrowStatement(stmt) if self.enclosing == 0 => {
                 if let Expression::NewExpression(call) = &stmt.argument
                     && call.callee.is_specific_id("Error")
+                    && let Some(Argument::StringLiteral(text)) = call.arguments.first()
                 {
-                    match call.arguments.first() {
-                        Some(Argument::StringLiteral(text)) => self.messages.push(text.span),
-                        Some(Argument::Identifier(id)) => {
-                            *self.errors.entry(id.name.as_str()).or_default() += 1
-                        }
-                        _ => {}
-                    }
+                    self.messages.push(text.span);
                 }
             }
-            AstKind::CallExpression(call) => self.call(call),
             _ => {}
         }
     }
 
-    fn call(&mut self, call: &CallExpression<'a>) {
-        for (i, arg) in call.arguments.iter().enumerate() {
-            match arg {
-                Argument::SpreadElement(_) => break,
-                Argument::StringLiteral(text) => {
-                    if let Expression::Identifier(name) = &call.callee {
-                        self.passed.push((name.name.as_str(), i, text.span));
-                    }
-                }
-                _ => {}
-            }
+    pub(super) fn leave(&mut self, node: AstKind<'_>) {
+        if may_escape(node) {
+            self.enclosing -= 1;
         }
-    }
-
-    fn spans(mut self) -> Vec<Span> {
-        if self.indirect || self.bindings.contains_key("Error") {
-            return Vec::new();
-        }
-        // A uniquely bound local function whose only use is this call, and
-        // whose parameter is used only to construct a thrown error. Counting
-        // across the whole module makes shadowed names fail this proof.
-        for (name, slot, span) in self.passed {
-            if self.bindings.get(name) != Some(&1) || self.references.get(name) != Some(&1) {
-                continue;
-            }
-            let Some(param) = self.parameters.get(&(name, slot)) else {
-                continue;
-            };
-            if self.bindings.get(param) == Some(&1)
-                && self.errors.contains_key(param)
-                && self.references.get(param) == self.errors.get(param)
-            {
-                self.messages.push(span);
-            }
-        }
-        self.messages
     }
 }
 
@@ -104,28 +76,40 @@ impl Inert {
     }
 }
 
-impl Uses<'_> {
+impl Uses {
     pub(super) fn scan(self, commands: &mut super::Commands, text: &str, comments: &[Comment]) {
-        let spans = self
-            .spans()
+        let comments = comments.iter().map(|c| (c.span, false));
+        let messages = self
+            .messages
             .into_iter()
-            .chain(comments.iter().map(|c| c.span))
-            .map(|span| span.start as usize..span.end as usize);
-        partition(commands, text, spans);
+            .filter(|_| !self.indirect)
+            .map(|span| (span, true));
+        partition(
+            commands,
+            text,
+            comments
+                .chain(messages)
+                .map(|(span, terminal)| (span.start as usize..span.end as usize, terminal)),
+        );
     }
 }
 
 fn partition(
     commands: &mut super::Commands,
     text: &str,
-    spans: impl IntoIterator<Item = std::ops::Range<usize>>,
+    spans: impl IntoIterator<Item = (std::ops::Range<usize>, bool)>,
 ) {
     let mut possible = text.as_bytes().to_vec();
     if !commands.unknown {
-        for range in spans {
+        for (range, terminal) in spans {
             let words = super::script(&text[range.clone()]);
             if !words.is_empty() {
-                commands.data.push(Inert(words.into()));
+                let group = if terminal {
+                    &mut commands.diagnostics
+                } else {
+                    &mut commands.data
+                };
+                group.push(Inert(words.into()));
             }
             possible[range].fill(b' ');
         }
@@ -138,17 +122,27 @@ fn partition(
 /// A project can vouch for a bare filename in this one script. Only
 /// classify the conservative occurrences. Parsed launches always add
 /// independent evidence, even for a name on this list.
-pub(super) fn declared(commands: &mut super::Commands, names: &[String]) {
-    if commands.unknown {
-        return;
-    }
-    commands.possible.retain(|word| {
+pub(super) fn declared(commands: &mut super::Commands, names: &[String], is_shell: bool) {
+    let mut keep = |word: &String| {
         if !names.contains(word) {
             return true;
         }
         commands.declared.insert(word.clone());
         false
-    });
+    };
+    commands.possible.retain(&mut keep);
+    // Shell output is a candidate whenever a caller controls stderr.
+    // A declaration can cover just a filename within that output.
+    if is_shell {
+        for output in &mut commands.diagnostics {
+            output.0 = output
+                .words()
+                .iter()
+                .filter(|word| keep(word))
+                .cloned()
+                .collect();
+        }
+    }
     if !commands.declared.is_empty() {
         commands
             .data
@@ -187,7 +181,10 @@ pub fn check_data_names(
             ));
             continue;
         }
-        let words = super::script(&text);
+        let words = match super::source::parse(std::path::Path::new(file), text, &names.value) {
+            super::source::Source::Program(commands) => commands.declared,
+            _ => Default::default(),
+        };
         for name in &names.value {
             if !words.contains(name) {
                 notes.push(Diagnostic::warning(
@@ -198,4 +195,64 @@ pub fn check_data_names(
         }
     }
     notes
+}
+
+impl super::Reach {
+    pub(super) fn record_data(
+        &mut self,
+        root: &std::path::Path,
+        parent: &super::Line,
+        names: &std::collections::BTreeSet<String>,
+    ) {
+        if names.is_empty() {
+            return;
+        }
+        let Some(source) = &parent.from else { return };
+        self.data_files.insert(root.join(source));
+        for folder in &parent.folders {
+            self.declared_paths
+                .extend(names.iter().map(|name| folder.join(name)));
+        }
+        self.declarations
+            .extend(names.iter().map(|name| (source.clone(), name.clone())));
+    }
+
+    /// Count the filename in every resolution context, even if it names
+    /// binary data, exceeds the parser limit or does not exist yet.
+    pub(in crate::verdict_cache) fn count_data(
+        &self,
+        root: &std::path::Path,
+        files: &mut Vec<std::path::PathBuf>,
+        facts: &mut Vec<(String, String)>,
+    ) -> Result<(), fastgate_cache::Unkeyable> {
+        use fastgate_cache::Unkeyable;
+        files.extend(self.data_files.iter().cloned());
+        if self.declared_paths.is_empty() {
+            return Ok(());
+        }
+        let dir = fastgate_base::fs::Beneath::open(root).map_err(|e| Unkeyable(e.to_string()))?;
+        for path in &self.declared_paths {
+            let invalid = || {
+                Unkeyable(format!(
+                    "cannot verify the data file {} under cache.data-names",
+                    path.display()
+                ))
+            };
+            if fastgate_base::forbidden(path) {
+                return Err(invalid());
+            }
+            let name = fastgate_base::path::slashes(path).ok_or_else(invalid)?;
+            match dir.regular(path) {
+                Ok(Some(true)) => {
+                    let file = root.join(path);
+                    if !self.data_files.contains(&file) {
+                        files.push(file);
+                    }
+                }
+                Ok(None) => facts.push(("absent data file".into(), name)),
+                _ => return Err(invalid()),
+            }
+        }
+        Ok(())
+    }
 }

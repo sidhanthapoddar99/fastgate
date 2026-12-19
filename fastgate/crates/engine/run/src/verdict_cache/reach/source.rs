@@ -80,20 +80,22 @@ impl Sources {
                 return None;
             }
             let text = String::from_utf8(bytes).ok()?;
-            let mut source = parse(path, text);
-            if !self.declarations.is_empty()
-                && let Source::Program(commands) = &mut source
-                && let Some(names) = self.declarations.get(&files.root().join(path))
-            {
-                super::proof::declared(commands, names);
-            }
-            Some(Arc::new(source))
+            let names = if self.declarations.is_empty() {
+                None
+            } else {
+                self.declarations.get(&files.root().join(path))
+            };
+            Some(Arc::new(parse(
+                path,
+                text,
+                names.map_or(&[], Vec::as_slice),
+            )))
         })
         .clone()
     }
 }
 
-fn parse(path: &Path, text: String) -> Source {
+pub(super) fn parse(path: &Path, text: String, names: &[String]) -> Source {
     if path.file_name().is_some_and(|n| n == "package.json") {
         let package: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
         let scripts = package["scripts"].as_object().into_iter().flatten();
@@ -121,13 +123,13 @@ fn parse(path: &Path, text: String) -> Source {
             .split_whitespace()
             .any(|word| super::base(word) == name)
     };
-    if matches!(
+    let (mut commands, is_shell) = if matches!(
         ext,
         Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts")
     ) || interpreter("bun")
         || interpreter("node")
     {
-        Source::Program(javascript::parse(path, &text))
+        (javascript::parse(path, &text), false)
     } else if matches!(ext, Some("sh" | "bash" | "zsh"))
         || interpreter("bash")
         || interpreter("sh")
@@ -145,8 +147,12 @@ fn parse(path: &Path, text: String) -> Source {
                 )
             )
     {
-        Source::Program(shell::parse(&text))
+        (shell::parse(&text), true)
     } else {
-        Source::Other(text)
+        return Source::Other(text);
+    };
+    if !names.is_empty() && !commands.unknown {
+        super::proof::declared(&mut commands, names, is_shell);
     }
+    Source::Program(commands)
 }

@@ -4,7 +4,8 @@ use super::recipes::reached;
 use super::{DEEPEST, Line, Origin, Reader, argv, base, expand, script, source::Source};
 
 use fastgate_cache::files::Kind;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+mod package;
 use std::path::{Component, Path, PathBuf};
 
 /// The endings of files that are run and not read.
@@ -218,6 +219,11 @@ impl Reader<'_> {
             origin: Origin::Call,
             proof: parent.proof.clone(),
             inline: 0,
+            terminal: parent.terminal
+                && parent.depth == 0
+                && parent.inline == 0
+                && matches!(argv::action(&parent.words),argv::Action::Script(arg)
+                    if parent.folders.first().and_then(|cwd|joined(cwd,arg)).as_deref()==Some(path)),
         };
         match source.as_ref() {
             Source::Package(scripts) if matches!(mode, Mode::Package) => {
@@ -226,52 +232,6 @@ impl Reader<'_> {
             Source::Program(calls) if self.first(shown, &mut line) => self.commands(&line, calls),
             Source::Other(text) => self.other(&mut line, mode, text, &parent.words),
             _ => {}
-        }
-    }
-
-    fn package_tasks(
-        &mut self,
-        parent: &Line,
-        line: &Line,
-        scripts: &BTreeMap<String, super::source::Recipe>,
-    ) {
-        let tasks = if parent.origin != Origin::Call {
-            let args = argv::program(&parent.words);
-            let forwarded = parent.origin == Origin::Arguments
-                && args.first().is_some_and(|w| PACKAGES.contains(&base(w)));
-            parent
-                .words
-                .iter()
-                .take_while(|s| !forwarded || *s != "--")
-                .map(String::as_str)
-                .collect()
-        } else {
-            argv::tasks(&parent.words)
-        };
-        let dynamic = parent.origin == Origin::Call
-            && tasks
-                .iter()
-                .any(|s| s.is_empty() || s.contains(['*', '?', '$']));
-        if dynamic {
-            self.uncertain(parent, 1);
-        }
-        for (name, script) in scripts {
-            if !dynamic && !named(name, &tasks) {
-                continue;
-            }
-            let mut task = Line {
-                task: Some(name.clone()),
-                ..line.clone()
-            };
-            let key = task.caller().expect("a script has a manifest");
-            if parent.proof.is_none()
-                && let Some(caller) = parent.caller()
-            {
-                self.callers.entry(key.clone()).or_default().insert(caller);
-            }
-            if self.first(key, &mut task) {
-                self.commands(&task, script.calls());
-            }
         }
     }
 
@@ -330,16 +290,6 @@ impl Reader<'_> {
             self.read(&path, &line, Mode::Package);
         }
     }
-}
-
-fn named(name: &str, tasks: &[&str]) -> bool {
-    let task = name
-        .strip_prefix("pre")
-        .or_else(|| name.strip_prefix("post"))
-        .unwrap_or(name);
-    tasks
-        .iter()
-        .any(|&word| word == name || word == task || task == "test" && word == "t")
 }
 
 /// The options that a config file adds to every call of pytest.

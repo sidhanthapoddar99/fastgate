@@ -285,7 +285,7 @@ impl Reader<'_> {
                 .iter()
                 .map(|(source, name)| (format!("cache.data-names:{source}"), name.clone())),
         );
-        files.extend(reach.data_files.iter().cloned());
+        reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty();
         let wide = if computed {
             listing.checkout(until())?

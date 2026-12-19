@@ -8,7 +8,7 @@ use std::ops::Range;
 pub(in super::super) struct Output {
     shadowed: bool,
     stderr_redirected: bool,
-    pending: Vec<(usize, bool, Vec<Range<usize>>)>,
+    pending: Vec<(usize, Vec<Range<usize>>)>,
 }
 
 impl Output {
@@ -39,21 +39,17 @@ impl Output {
             return;
         };
         use CommandPrefixOrSuffixItem::{IoRedirect as Redirect, Word};
-        use IoFileRedirectKind::{Append, DuplicateOutput, Write};
-        use IoFileRedirectTarget::{Duplicate, Filename};
-        let file = match redirect {
-            Redirect(IoRedirect::File(None | Some(1), DuplicateOutput, Duplicate(fd)))
-                if fd.value == "2" =>
-            {
-                false
-            }
-            Redirect(IoRedirect::File(None | Some(1), Write | Append, Filename(path)))
-                if literal(&path.value) =>
-            {
-                true
-            }
-            _ => return,
+        let Redirect(IoRedirect::File(
+            None | Some(1),
+            IoFileRedirectKind::DuplicateOutput,
+            IoFileRedirectTarget::Duplicate(fd),
+        )) = redirect
+        else {
+            return;
         };
+        if fd.value != "2" {
+            return;
+        }
         let mut ranges = Vec::new();
         for word in words {
             let Word(w) = word else { return };
@@ -63,17 +59,13 @@ impl Output {
             }
             ranges.push(loc.start.byte_offset..loc.start.byte_offset + w.value.len());
         }
-        self.pending.push((index, file, ranges));
+        self.pending.push((index, ranges));
     }
 
     pub(in super::super) fn scan(self, commands: &mut Commands, text: &str) {
         let mut spans = Vec::new();
         if !self.shadowed && !commands.unknown && !self.stderr_redirected {
-            for (index, file, ranges) in self.pending {
-                // A later command could read the file back as a script.
-                if file && commands.calls.len() != 1 {
-                    continue;
-                }
+            for (index, ranges) in self.pending {
                 let args = &mut commands.calls[index].words;
                 if ranges.len() != args.len() - 1
                     || ranges.iter().zip(&args[1..]).any(|(range, arg)| {
@@ -87,7 +79,7 @@ impl Output {
                 args.truncate(1);
             }
         }
-        super::partition(commands, text, spans);
+        super::partition(commands, text, spans.into_iter().map(|s| (s, true)));
     }
 }
 

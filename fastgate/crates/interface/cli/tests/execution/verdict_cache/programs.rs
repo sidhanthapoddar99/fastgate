@@ -291,3 +291,64 @@ fn stale_data_names_warn_without_stopping_check() {
         "{text}"
     );
 }
+
+#[test]
+fn data_names_stamp_files_even_when_the_script_parser_cannot_read_them() {
+    let project = Project::command(&format!(
+        "[cache.data-names]\n'scripts/copy.ts'=['schema.json','big','future.json']\n[boundary.app]\npaths=['note','scripts/copy.ts']\n{COMMAND}boundary='app'\n"
+    ));
+    project.write(
+        "note",
+        &format!("{NOTE}if false; then bun scripts/copy.ts; fi\n"),
+    );
+    project.write(
+        "scripts/copy.ts",
+        "const files = ['schema.json','big','future.json'];",
+    );
+    project.write("schema.json", "1");
+    project.write("scripts/big", &"a".repeat(300_000));
+    commit(project.root(), "data beyond the lane");
+    project.fresh_once("data filename inputs");
+    project.write("schema.json", "2");
+    project.fresh_once("a JSON file relative to the working folder");
+    project.write("scripts/big", &"b".repeat(300_000));
+    project.fresh_once("a helper beyond the parser cap");
+    project.write("future.json", "3");
+    project.fresh_once("an absent data file now exists");
+    project.write("scripts/schema.json", "4");
+    project.fresh_once("a same-name file appears beside the source");
+}
+
+#[test]
+fn data_name_warnings_use_the_parser_candidates() {
+    let project = Project::command(&format!(
+        "[cache.data-names]\n'copy.ts'=['one','two','three']\n'other.py'=['four']\n{COMMAND}"
+    ));
+    project.write(
+        "copy.ts",
+        "const files=['three']; // one\nthrow new Error('two');",
+    );
+    project.write("other.py", "print('four')");
+    let out = project
+        .sample
+        .kept_command()
+        .args(["check", "--json"])
+        .output()
+        .unwrap();
+    let (doc, exit) = crate::common::document(&out);
+    assert_eq!(exit, 0, "{doc}");
+    let warnings = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "FG4025")
+        .map(|d| d["cause"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(warnings.len(), 3, "{doc}");
+    for word in ["one", "two", "four"] {
+        assert!(
+            warnings.iter().any(|cause| cause.contains(word)),
+            "{warnings:?}"
+        );
+    }
+}

@@ -47,6 +47,7 @@ pub(super) struct Reach {
     pub(super) omitted: bool,
     pub(super) declarations: BTreeSet<(String, String)>,
     pub(super) data_files: BTreeSet<PathBuf>,
+    declared_paths: BTreeSet<PathBuf>,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,
 }
@@ -56,6 +57,7 @@ struct Commands {
     calls: Vec<Call>,
     possible: Vec<String>,
     data: Vec<proof::Inert>,
+    diagnostics: Vec<proof::Inert>,
     declared: BTreeSet<String>,
     settings: Vec<String>,
     computed: BTreeSet<usize>,
@@ -77,6 +79,10 @@ impl Commands {
         self.calls.extend(other.calls);
         self.possible.extend(other.possible);
         self.data.extend(other.data);
+        // An embedded program has a caller that can consume its diagnostics.
+        for message in other.diagnostics {
+            self.possible.extend_from_slice(message.words());
+        }
         self.declared.extend(other.declared);
         self.settings.extend(other.settings);
         self.computed.extend(other.computed);
@@ -99,6 +105,7 @@ struct Line {
     origin: Origin,
     proof: Option<proof::Inert>,
     inline: u8,
+    terminal: bool,
     /// Where its relative paths may begin, relative to the checkout's top.
     folders: Vec<PathBuf>,
     depth: u8,
@@ -124,7 +131,9 @@ impl Line {
 #[derive(Ord, PartialOrd, Eq, PartialEq)]
 struct Visit {
     source: String,
+    forwarded: Vec<String>,
     settings: Vec<String>,
+    terminal: bool,
     inert: bool,
     certain: bool,
 }
@@ -182,12 +191,14 @@ fn walk<'a>(
     };
     for (folder, argv) in commands {
         let folder = folder.strip_prefix(files.root()).unwrap_or(&folder);
+        let terminal = proof::direct(&argv, env);
         reader.enqueue(Line {
             words: argv,
             settings: Vec::new(),
             origin: Origin::Call,
             proof: None,
             inline: 0,
+            terminal,
             folders: vec![folder.to_owned()],
             depth: 0,
             from: None,
@@ -207,12 +218,18 @@ impl Reader<'_> {
     /// A new caller only has to propagate directories not already resolved
     /// from this source at an equal or shallower depth.
     fn first(&mut self, source: String, line: &mut Line) -> bool {
+        self.first_with(source, line, &[])
+    }
+
+    fn first_with(&mut self, source: String, line: &mut Line, forwarded: &[String]) -> bool {
         let mut settings = line.settings.clone();
         settings.sort_unstable();
         settings.dedup();
         let visit = Visit {
             source,
+            forwarded: forwarded.to_vec(),
             settings,
+            terminal: line.terminal,
             inert: line.proof.is_some(),
             certain: line.certain,
         };
@@ -284,7 +301,7 @@ impl Reader<'_> {
         let commands = self.sources.shell(source);
         // The shell can execute any trailing positional parameter. Only
         // substitute the exact body whose diagnostic spans were proved.
-        if commands.data.is_empty() || source != body {
+        if !line.terminal || commands.diagnostics.is_empty() || source != body {
             self.candidates(line, &line.words, Origin::Arguments);
         } else {
             let mut words = line.words.clone();
@@ -306,12 +323,14 @@ impl Reader<'_> {
         );
     }
 
-    fn candidates(&mut self, parent: &Line, words: &[String], origin: Origin) {
-        if words.is_empty() {
-            return;
-        }
+    fn candidates<'w>(
+        &mut self,
+        parent: &Line,
+        words: impl IntoIterator<Item = &'w String>,
+        origin: Origin,
+    ) {
         let words = words
-            .iter()
+            .into_iter()
             .flat_map(|w| split(&expand(w, self.env)).collect::<Vec<_>>())
             .collect::<Vec<_>>();
         if !words.is_empty() {
@@ -324,28 +343,42 @@ impl Reader<'_> {
     }
 
     fn commands(&mut self, parent: &Line, commands: &Commands) {
+        self.with_arguments(parent, commands, &[]);
+    }
+
+    fn with_arguments(&mut self, parent: &Line, commands: &Commands, forwarded: &[String]) {
         if commands.unknown {
             self.uncertain(parent, 1);
         }
         let mut settings = parent.settings.clone();
         settings.extend(commands.settings.iter().cloned());
         let inherited = Line {
-            settings: settings.clone(),
+            terminal: false,
+            settings,
             ..parent.clone()
         };
-        self.candidates(&inherited, &commands.possible, Origin::Source);
-        if !commands.declared.is_empty()
-            && let Some(path) = &parent.from
+        self.evidence(parent, &inherited, commands);
+        self.launches(&inherited, &commands.calls, forwarded);
+    }
+
+    fn evidence(&mut self, parent: &Line, inherited: &Line, commands: &Commands) {
+        let extra = commands
+            .diagnostics
+            .iter()
+            .filter(|_| !parent.terminal)
+            .flat_map(|p| p.words());
+        self.candidates(
+            inherited,
+            commands.possible.iter().chain(extra),
+            Origin::Source,
+        );
+        self.found
+            .record_data(self.files.root(), parent, &commands.declared);
+        for proof in commands
+            .data
+            .iter()
+            .chain(commands.diagnostics.iter().filter(|_| parent.terminal))
         {
-            self.found.data_files.insert(self.files.root().join(path));
-            self.found.declarations.extend(
-                commands
-                    .declared
-                    .iter()
-                    .map(|name| (path.clone(), name.clone())),
-            );
-        }
-        for proof in &commands.data {
             let data = Line {
                 proof: Some(proof.clone()),
                 ..inherited.clone()
@@ -355,8 +388,11 @@ impl Reader<'_> {
         for &at in &commands.computed {
             self.uncertain(parent, at);
         }
+    }
+
+    fn launches(&mut self, parent: &Line, calls: &[Call], forwarded: &[String]) {
         let mut folders = parent.folders.clone();
-        for Call { words: argv, cwd } in &commands.calls {
+        for Call { words: argv, cwd } in calls {
             if let [cd, dir, ..] = argv.as_slice()
                 && cd == "cd"
             {
@@ -374,9 +410,8 @@ impl Reader<'_> {
                 at.extend(folders.iter().filter_map(|dir| follow::joined(dir, cwd)));
             }
             self.enqueue(Line {
-                words: argv.clone(),
+                words: argv.iter().chain(forwarded).cloned().collect(),
                 folders: at,
-                settings: settings.clone(),
                 ..parent.clone()
             });
         }

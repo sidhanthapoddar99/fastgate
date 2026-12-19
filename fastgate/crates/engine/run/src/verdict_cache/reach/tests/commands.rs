@@ -26,7 +26,6 @@ fn command_positions_distinguish_programs_from_messages() {
     for argv in [
         &["bun", "note.ts"][..],
         &["bash", "note.sh"],
-        &["npm", "run", "note"],
         &["sh", "-c", "echo 'entry' >&2"],
     ] {
         assert!(from(dir.path(), "", argv).is_ok(), "{argv:?}");
@@ -36,6 +35,7 @@ fn command_positions_distinguish_programs_from_messages() {
         &["node", "call.js"],
         &["bash", "call.sh"],
         &["npm", "run", "call"],
+        &["npm", "run", "note"],
         &["sh", "-c", "echo ok && ./entry"],
     ] {
         let why = from(dir.path(), "", argv).unwrap_err();
@@ -339,7 +339,8 @@ fn a_message_is_inert_only_on_its_own_route() {
     let call = "lock(cwd, 'A helper is busy');";
     let dir = checkout(&[
         ("helper", "docker info"),
-        ("safe.ts", &format!("{helper}\n{call}")),
+        ("safe.ts", "throw new Error('helper')"),
+        ("indirect.ts", &format!("{helper}\n{call}")),
         (
             "both.ts",
             &format!("{helper}\n{call}\nBun.spawn(['helper']);"),
@@ -372,6 +373,7 @@ fn a_message_is_inert_only_on_its_own_route() {
     let safe = from(dir.path(), "", &["bun", "safe.ts"]).unwrap();
     assert!(safe.words.contains("docker"), "the input route is retained");
     for file in [
+        "indirect.ts",
         "both.ts",
         "opaque.ts",
         "flows.ts",

@@ -92,7 +92,6 @@ fn only_literal_builtin_diagnostics_are_data() {
     for body in [
         "echo 'docker info' >&2",
         "printf '%s' 'docker info' >&2",
-        "echo 'docker info' > diagnostic.txt",
         "if true; then echo 'docker info' >&2; exit 1; fi",
     ] {
         let dir = checkout(&[("diagnostic.sh", body)]);
@@ -109,6 +108,7 @@ fn only_literal_builtin_diagnostics_are_data() {
         "echo 'docker info' >&2; docker ps",
         "echo 'docker info' 2>&1 | sh",
         "exec 2>script; echo 'docker info' >&2; sh script",
+        "echo 'docker info' > diagnostic.txt",
         "echo 'docker info' > script; sh script",
         "echo $(docker info) >&2",
         "./echo docker >&2",
@@ -137,7 +137,10 @@ fn every_refusal_route_requires_an_inert_occurrence_to_suppress_it() {
         ("filter.ts", "if (['helper'].includes(name)) spawn(name)"),
         ("check.sh", "sh <<'END'\nhelper\nEND\n"),
         ("Makefile", "test:\n\thelper\n"),
-        ("package.json", r#"{"scripts":{"test":"helper"}}"#),
+        (
+            "package.json",
+            r#"{"scripts":{"test":"helper","dispatch":"npm run","verify":"helper"}}"#,
+        ),
     ]);
     let repo = super::Repo::open(dir.path()).unwrap();
     let files = super::Files::look(
@@ -170,6 +173,7 @@ fn every_refusal_route_requires_an_inert_occurrence_to_suppress_it() {
         &["bun", "filter.ts"],
         &["make", "test"],
         &["npm", "test"],
+        &["npm", "run", "dispatch", "--", "verify"],
         &["python", "opaque.py"],
         &["npm", "run", "other", "--", "helper"],
         &["sh", "-c", "exec \"$@\"", "zero", "helper"],

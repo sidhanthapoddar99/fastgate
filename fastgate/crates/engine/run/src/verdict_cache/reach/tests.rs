@@ -1,5 +1,6 @@
 mod commands;
 mod evidence;
+mod routes;
 
 use super::{Reach, reach};
 use fastgate_cache::files::Files;

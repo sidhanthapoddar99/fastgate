@@ -29,7 +29,7 @@ pub(super) fn parse(path: &Path, text: &str) -> Commands {
 
 struct Launches<'a> {
     text: &'a str,
-    uses: super::proof::Uses<'a>,
+    uses: super::proof::Uses,
     aliases: BTreeMap<String, String>,
     constants: BTreeMap<String, String>,
     commands: Commands,
@@ -38,6 +38,10 @@ struct Launches<'a> {
 impl<'a> Visit<'a> for Launches<'a> {
     fn enter_node(&mut self, node: oxc_ast::AstKind<'a>) {
         self.uses.note(node);
+    }
+
+    fn leave_node(&mut self, node: oxc_ast::AstKind<'a>) {
+        self.uses.leave(node);
     }
 
     fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
