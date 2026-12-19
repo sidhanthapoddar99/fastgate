@@ -4,6 +4,16 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 
+/// What [`LaunchEnv::recorded`] writes down, and what it cannot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub launch: LaunchEnv,
+    /// The values left out as secrets, by name.
+    pub withheld: BTreeMap<String, String>,
+    /// The names of inherited variables that are not text, which no record holds.
+    pub unwritable: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LaunchEnv {
     /// The run's variables of the launches.
@@ -20,15 +30,26 @@ impl LaunchEnv {
     /// collector's, so a hook never acts on the collector's resources. A value that leads to a
     /// database is left out, because a copy's hook never sees one. A value that holds a secret by
     /// the rule the logs follow is left out too, and returned apart, by name: the caller keeps
-    /// only a proof of each, which a collection holds its own values against.
-    pub fn recorded(
-        &self,
-        inherited: impl IntoIterator<Item = (OsString, OsString)>,
-    ) -> (Self, BTreeMap<String, String>) {
-        let mut set: BTreeMap<String, String> = self
-            .inherits(inherited)
-            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-            .collect();
+    /// only a proof of each, which a collection holds its own values against. An inherited variable
+    /// that is not text cannot be written down, so it is named apart, and a collection knows its
+    /// record is not whole.
+    pub fn recorded(&self, inherited: impl IntoIterator<Item = (OsString, OsString)>) -> Recorded {
+        let mut set = BTreeMap::new();
+        let mut unwritable = Vec::new();
+        for (name, value) in self.inherits(inherited) {
+            match (name.into_string(), value.into_string()) {
+                (Ok(name), Ok(value)) => {
+                    set.insert(name, value);
+                }
+                (name, value) => {
+                    let name = name.unwrap_or_else(|name| name.to_string_lossy().into_owned());
+                    let value = value.unwrap_or_else(|value| value.to_string_lossy().into_owned());
+                    if !self.set.contains_key(&name) && !super::leads_to_database(&name, &value) {
+                        unwritable.push(name);
+                    }
+                }
+            }
+        }
         set.extend(self.set.clone());
         set.retain(|name, value| !super::leads_to_database(name, value));
         let (withheld, set) = set.into_iter().partition(|(name, value)| {
@@ -39,7 +60,11 @@ impl LaunchEnv {
             isolated: true,
             removed: Vec::new(),
         };
-        (launch, withheld)
+        Recorded {
+            launch,
+            withheld,
+            unwritable,
+        }
     }
 
     /// What a launch inherits of `inherited`, fastgate's own variables: nothing when isolated,
@@ -100,7 +125,12 @@ mod tests {
             ("SHADOWED", "ambient"),
         ]
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
-        let (kept, withheld) = env.recorded(ambient);
+        let Recorded {
+            launch: kept,
+            withheld,
+            unwritable,
+        } = env.recorded(ambient);
+        assert!(unwritable.is_empty());
         let withheld: Vec<_> = withheld.into_iter().collect();
         let token = (
             "FIXTURE_TOKEN".to_owned(),
@@ -120,5 +150,31 @@ mod tests {
         ]
         .map(|(name, value)| (name.to_owned(), value.to_owned()));
         assert_eq!(kept, pairs);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_inherited_value_that_is_not_text_is_named_apart_unless_the_run_sets_it() {
+        use std::os::unix::ffi::OsStringExt;
+        let env = LaunchEnv {
+            set: BTreeMap::from([("SHADOWED".to_owned(), "run".to_owned())]),
+            ..LaunchEnv::default()
+        };
+        let bytes = || OsString::from_vec(b"/srv/tenant-\xff".to_vec());
+        let ambient = [
+            (OsString::from("TENANT_ROOT"), bytes()),
+            (OsString::from("SHADOWED"), bytes()),
+            (OsString::from("KEPT"), OsString::from("text")),
+        ];
+        let recorded = env.recorded(ambient);
+        assert_eq!(recorded.unwritable, ["TENANT_ROOT"]);
+        assert_eq!(
+            recorded.launch.set.get("KEPT").map(String::as_str),
+            Some("text")
+        );
+        assert_eq!(
+            recorded.launch.set.get("SHADOWED").map(String::as_str),
+            Some("run")
+        );
     }
 }

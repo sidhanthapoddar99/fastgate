@@ -64,6 +64,10 @@ pub struct RunFile {
     /// hook its own value of each name only when the hash proves it the run's.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) withheld: BTreeMap<String, String>,
+    /// The names of inherited variables `launch` could not hold because they are not text. A
+    /// collection runs no hook without them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unwritable: Vec<String>,
     /// Where each case writes its record and its hooks' logs.
     pub cases_dir: PathBuf,
 }
@@ -245,6 +249,7 @@ impl RunFile {
             within: None,
             launch: None,
             withheld: BTreeMap::new(),
+            unwritable: Vec::new(),
             cases_dir: dir.join("identity/runs/0123456789abcdef"),
         }
     }

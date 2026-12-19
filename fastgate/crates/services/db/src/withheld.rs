@@ -39,6 +39,14 @@ pub(crate) fn restored(
     let Some(recorded) = rf.launch.as_ref().filter(|_| rf.within.is_none()) else {
         return Ok(Cow::Borrowed(rf));
     };
+    if !rf.unwritable.is_empty() {
+        return Err(vec![format!(
+            "it did not run: the run that made the copy had {}, whose values are not text, so no \
+             record holds them, and the hook could act on another resource without them; the \
+             copy stays",
+            rf.unwritable.join(", ")
+        )]);
+    }
     if rf.withheld.is_empty() {
         return Ok(Cow::Borrowed(rf));
     }
@@ -139,6 +147,15 @@ mod tests {
             assert!(notes[0].contains("TENANT_KEY"), "{notes:?}");
             assert!(!notes[0].contains("blue"), "{notes:?}");
         }
+    }
+
+    #[test]
+    fn a_collection_runs_no_hook_when_the_run_had_a_value_that_is_not_text() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut rf = run(dir.path(), &[]);
+        rf.unwritable = vec!["TENANT_ROOT".into()];
+        let notes = restored(&rf, own(&[("TENANT_ROOT", "/srv/shared")])).expect_err("no hook");
+        assert!(notes[0].contains("TENANT_ROOT"), "{notes:?}");
     }
 
     #[test]
