@@ -121,7 +121,12 @@ impl<'a> Walk<'a> {
             && !self.wanted.programs
             && !self.globs.below(path)
             && !self.globs.named(path)
-            && self.look.root.join(path).join(".rustc_info.json").is_file()
+            && self
+                .look
+                .root
+                .join(path)
+                .join(crate::outputs::CARGO_MARKER)
+                .is_file()
         {
             return Ok(());
         }
@@ -345,7 +350,7 @@ impl<'a> Walk<'a> {
             "vendor" if self.wanted.vendor => VENDOR.iter().any(|file| folder.join(file).is_file()),
             _ => {
                 self.wanted.python && folder.join("pyvenv.cfg").is_file()
-                    || self.wanted.programs && folder.join(".rustc_info.json").is_file()
+                    || self.wanted.programs && folder.join(crate::outputs::CARGO_MARKER).is_file()
             }
         }
     }

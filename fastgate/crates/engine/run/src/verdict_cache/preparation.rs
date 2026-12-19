@@ -163,7 +163,14 @@ impl Run<'_> {
                 Some(row.paths.worker_changes(&bytes))
             })
             .unwrap_or_default();
-        let note = super::preparation_note::change(step, outcome, paths, removed, self.redactor());
+        let note = super::preparation_note::change(
+            step,
+            outcome,
+            paths,
+            removed,
+            self.redactor(),
+            Some((self.loaded, &self.place.repo)),
+        );
         let message = note.message();
         self.preparation.insert(target.into(), note);
         message

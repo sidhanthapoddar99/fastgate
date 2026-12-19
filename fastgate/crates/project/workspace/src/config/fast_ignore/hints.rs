@@ -30,6 +30,30 @@ impl FastIgnore {
         !self.rules.exceptions.is_empty()
     }
 
+    /// A folder exclusion belongs in the nearest applicable rule file.
+    /// Never contradict an exception in this tree.
+    pub fn unused_folder_hint(&self, path: &Path) -> Option<String> {
+        if self.skips(path, true) || self.keeps(path, true) || self.may_keep_below(path) {
+            return None;
+        }
+        let path = path.strip_prefix(&self.prefix).ok()?;
+        let local = self.prefixed(Path::new(""));
+        let base = local.rule_base(path);
+        let line = literal(path.strip_prefix(base).ok()?)?;
+        let file = rule_file(base)?;
+        Some(format!(
+            "If no step or test reads anything there, add `{line}/` to `{file}`."
+        ))
+    }
+
+    // A deeper rule can override anything added to the project root.
+    fn rule_base<'a>(&self, path: &'a Path) -> &'a Path {
+        path.ancestors()
+            .skip(1)
+            .find(|p| self.rules.folders.contains_key(*p) && !self.skips(p, true))
+            .unwrap_or(Path::new(""))
+    }
+
     /// Suggest an exact exception, keeping siblings excluded when an ancestor must reopen.
     pub fn hint(&self, path: &Path) -> Option<String> {
         let path = path.strip_prefix(&self.prefix).ok()?;
@@ -37,13 +61,7 @@ impl FastIgnore {
         if local.keeps(path, false) || local.keeps(path, true) {
             return None;
         }
-        // A deeper rule can override anything added to the project root. Append
-        // in the deepest applicable file, above any currently excluded parent.
-        let base = path
-            .ancestors()
-            .skip(1)
-            .find(|p| self.rules.folders.contains_key(*p) && !local.skips(p, true))
-            .unwrap_or(Path::new(""));
+        let base = local.rule_base(path);
         let file = rule_file(base)?;
         let line = literal(path.strip_prefix(base).ok()?)?;
         let keep = local.reopen(base, path)?;
