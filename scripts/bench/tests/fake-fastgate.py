@@ -49,7 +49,9 @@ for file in sorted(str(path) for path in Path("data").iterdir()):
     else:
         known[file] = key
 if not fresh:
-    passes.write_text(json.dumps(known))
+    pending = home / f"passes-{os.getpid()}.tmp"
+    pending.write_text(json.dumps(known))
+    pending.replace(passes)
 whole = kept and not ran
 target = {"name": "all", "status": "failed" if failed else "passed",
           "cases": {"passed": len(kept) if whole else len(ran) - len(failed), "failed": len(failed)},

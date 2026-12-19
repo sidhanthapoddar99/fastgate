@@ -161,7 +161,7 @@ def scenario_fresh(repo, tools, scenario="fresh-worktree", edit=True):
             if edited:
                 edited.restore()
         finally:
-            cleanup_worktrees(repo, [path])
+            cleanup_worktrees(repo, [path], RESULTS / repo / scenario / tool / f"{index:02}")
 
 
 def scenario_four(repo, tools):
@@ -184,7 +184,7 @@ def scenario_four(repo, tools):
             for edited in edits:
                 edited.restore()
         finally:
-            cleanup_worktrees(repo, paths)
+            cleanup_worktrees(repo, paths, RESULTS / repo / "four-worktrees" / tool / f"{index:02}")
 
 
 def reference(label):
