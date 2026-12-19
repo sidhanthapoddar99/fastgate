@@ -632,6 +632,7 @@ reads = ["api/input"]
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
 | `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days` and `old-builds-keep`. The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
+| `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`. Each command is a list of words, not a shell line (`03_commands.md`) |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes. A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
 

@@ -55,6 +55,18 @@ impl RunInputs {
         target: &str,
         outputs: &Outputs,
     ) -> Result<(), Unkeyable> {
+        self.scope_with_sources(request, target, outputs, &BTreeSet::new())
+    }
+
+    /// Keep literal sources alongside the boundary, even if a wider
+    /// listing was needed to inspect them. Already counted files enter once.
+    pub fn scope_with_sources(
+        &mut self,
+        request: &Request<'_>,
+        target: &str,
+        outputs: &Outputs,
+        sources: &BTreeSet<PathBuf>,
+    ) -> Result<(), Unkeyable> {
         let whole = self.whole.as_mut().ok_or_else(|| {
             refusal("a boundary requires a checkout inventory to check omitted reads")
         })?;
@@ -70,7 +82,17 @@ impl RunInputs {
         // about, and a tracked one never costs a look for a tag.
         let made =
             |name: &str, path: &Path| files.is_untracked(name) && outputs.untracked(path).is_some();
-        let kept = lane.partition(files, &made)?;
+        let mut kept = lane.partition(files, &made)?;
+        for path in sources {
+            let name =
+                fastgate_base::path::slashes(path).ok_or_else(|| refusal("invalid source path"))?;
+            if !made(&name, path) {
+                if files.file(path).is_none() {
+                    return Err(refusal("missing resolved source"));
+                }
+                kept.push(path.clone());
+            }
+        }
         whole.apply(kept);
         whole.reach_all = request.around.reach_all;
         let behind = whole.linked(&|path| lane.scope.reaches(path), &lane.prefix)?;
@@ -127,6 +149,9 @@ impl Lane {
         let mut refused = files.refused();
         let refused = refused.find(|(path, _)| path.to_str().is_none_or(|name| !made(name, path)));
         if let Some((path, why)) = refused {
+            if crate::files::ignored::visible_path(path, |_| false).is_none() {
+                return Err(Unkeyable("cannot scope a protected input".into()));
+            }
             return Err(Unkeyable(format!(
                 "cannot scope `{}`: {why}",
                 path.display()

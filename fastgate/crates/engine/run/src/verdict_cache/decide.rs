@@ -58,10 +58,10 @@ pub(super) struct LookupJob {
 
 /// What a first look at one target found: what its fresh run needs to store a pass, and the note
 /// that says what was decided.
-struct Looked {
-    target: String,
-    pending: Pending,
-    note: VerdictNote,
+pub(super) struct Looked {
+    pub(super) target: String,
+    pub(super) pending: Pending,
+    pub(super) note: VerdictNote,
 }
 
 /// A lookup that matched a verified pass, waiting for the second look that confirms it.
@@ -178,6 +178,9 @@ impl<'a> Run<'a> {
             for (target, _) in asked {
                 self.refuse(target, "the config changed before verdict lookup");
             }
+            return decided;
+        }
+        if self.try_apply_handoff(asked, &mut decided) {
             return decided;
         }
         let lookups = match self.moment(asked) {
@@ -344,6 +347,7 @@ impl<'a> Run<'a> {
             }
         };
         let reader = self.reader();
+        let redactor = self.redactor();
         let outcomes = run_parallel(&matched, self.snapshot_width(), |found| {
             let looked = &found.looked;
             let _snap = fastgate_base::trace::target_span("cache_confirm_snapshot", &looked.target);
@@ -354,7 +358,7 @@ impl<'a> Run<'a> {
                 &pending.launched,
                 &confirmations,
             )?;
-            pending.before.verify_unchanged(&after, None)
+            pending.before.verify_unchanged(&after, None, redactor)
         });
         let mut confirmed = Vec::new();
         let mut changed = false;
@@ -494,18 +498,7 @@ impl<'a> Run<'a> {
             Ok(before) => before,
             Err(why) => return Err((target, why.0)),
         };
-        for site in &before.computed {
-            let cause = format!(
-                "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
-            );
-            let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
-            if !self.wrong.iter().any(|d| d.cause == cause) {
-                self.wrong.push(fastgate_diag::Diagnostic::warning(
-                    &fastgate_diag::codes::select::COMPUTED_PROGRAM,
-                    cause,
-                ));
-            }
-        }
+        self.warn_computed(&before.computed);
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
@@ -528,9 +521,14 @@ impl<'a> Run<'a> {
         }
         let diff = self.store.verdict_changes(&self.loaded.root, &target, &key);
         note.changed = diff.parts;
+        note.ignored_pass = diff.ignored_pass;
         let unwatched = before.inputs().whole().map_or(&[][..], Whole::unwatched);
-        let unwatched = unwatched.iter().take(UNWATCHED);
-        note.unwatched = unwatched.map(|path| path.display().to_string()).collect();
+        for path in unwatched.iter().take(UNWATCHED) {
+            match self.visible_ignored(path) {
+                Some(name) => note.unwatched.push(name),
+                None => note.protected_unwatched += 1,
+            }
+        }
         note.changed_environment = diff.environment;
         if let Some(detail) = note.changed_environment.describe() {
             note.why.push_str(" (");
@@ -541,6 +539,7 @@ impl<'a> Run<'a> {
             target,
             pending: Pending {
                 watch: boundary::Watch::Idle,
+                missed: matches!(decision, Lookup::Miss(_)),
                 observed: Vec::new(),
                 learned: boundary::Recorded::default(),
                 attempt,
@@ -590,9 +589,25 @@ impl<'a> Run<'a> {
         self.wait(looked, Some(pass));
     }
 
+    /// Emits each `COMPUTED_PROGRAM` warning in `computed` once on this run.
+    pub(super) fn warn_computed(&mut self, computed: &BTreeSet<String>) {
+        for site in computed {
+            let cause = format!(
+                "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
+            );
+            let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
+            if !self.wrong.iter().any(|d| d.cause == cause) {
+                self.wrong.push(fastgate_diag::Diagnostic::warning(
+                    &fastgate_diag::codes::select::COMPUTED_PROGRAM,
+                    cause,
+                ));
+            }
+        }
+    }
+
     /// Keeps the note of a target that runs fresh, and what its run needs to store the pass it
     /// proves, or to compare with `sampled`, the matching pass it verifies.
-    fn wait(&mut self, looked: Looked, sampled: Option<VerdictPass>) {
+    pub(super) fn wait(&mut self, looked: Looked, sampled: Option<VerdictPass>) {
         let Looked {
             target,
             mut pending,
@@ -640,6 +655,12 @@ impl<'a> Run<'a> {
             });
         }
         note.why.push_str(&pending.before.data_note);
+        self.store.bind_ignored(
+            &mut note,
+            &pending.key,
+            pending.before.inputs().whole(),
+            &pass.origin,
+        );
         self.decisions.insert(target, (Some(pending.key), note));
         let reused = ReusedPass {
             origin: pass.origin,

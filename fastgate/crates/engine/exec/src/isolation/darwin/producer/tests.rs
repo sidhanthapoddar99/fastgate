@@ -273,3 +273,169 @@ fn a_started_group_is_live_until_its_home_lets_it_go() {
     assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
     started.leader.reap().expect("released");
 }
+
+/// Two-layer Darwin stop: the coordinator holds the worker group; the worker runs a suite in its
+/// own process group (same session, as `Group::spawn` does on macOS) and forwards one SIGTERM on
+/// catching SIGTERM. The suite restores default SIGTERM inside its cleanup handler (like a real
+/// wrapper that traps once and cleans up), so a second SIGTERM kills it before cleanup finishes.
+#[test]
+fn a_two_layer_polite_stop_delivers_sigterm_once_to_a_suite_in_its_own_group() {
+    let root = tempfile::tempdir().expect("fixture");
+    let term_log = root.path().join("suite-terms");
+    let cleaned = root.path().join("suite-cleaned");
+    let suite_script = format!(
+        r#"
+cleanup() {{
+  printf 'term\n' >> "{terms}"
+  trap - TERM
+  sleep 0.3
+  kill "$child" 2>/dev/null
+  printf 'cleaned\n' > "{cleaned}"
+  exit 0
+}}
+trap cleanup TERM
+touch "{ready}"
+sleep 30 &
+child=$!
+wait "$child"
+"#,
+        terms = term_log.display(),
+        cleaned = cleaned.display(),
+        ready = root.path().join("ready").display(),
+    );
+    // Place the suite in its own process group within the same session (as `Group::spawn` does).
+    let worker_script = format!(
+        r#"
+/usr/bin/perl -e 'setpgrp(0,0); exec @ARGV' /bin/sh -c '{suite}' </dev/null >/dev/null 2>&1 &
+suite_pid=$!
+stop_suite() {{
+  sleep 0.05
+  kill -TERM -- "-$suite_pid" 2>/dev/null || kill -TERM "$suite_pid" 2>/dev/null
+  wait "$suite_pid"
+  exit 130
+}}
+trap stop_suite TERM
+wait "$suite_pid"
+"#,
+        suite = suite_script.replace('\'', "'\\''"),
+    );
+    let groups = Groups::new(None, Duration::from_secs(2));
+    let started = start_ready(&groups, &worker_script, root.path());
+    // Let the coordinator's watch scan discover the suite in its own process group.
+    {
+        let mut group = lock(&started.leader.group);
+        let _ = group.try_wait();
+    }
+    groups
+        .signal_leaders_polite()
+        .expect("polite stop sent to leader");
+    let _ = started.leader.wait_ended().expect("worker ended");
+    let retired = groups.retire(Vec::new());
+    assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
+    started.leader.reap().expect("released");
+
+    let terms = std::fs::read_to_string(&term_log).unwrap_or_default();
+    assert_eq!(
+        terms.lines().count(),
+        1,
+        "suite in its own group must receive SIGTERM exactly once, got: {terms:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&cleaned).ok().as_deref(),
+        Some("cleaned\n"),
+        "a second SIGTERM must not abort suite cleanup"
+    );
+}
+
+#[test]
+fn retire_within_zero_kills_a_surviving_helper_without_a_fresh_normal_grace() {
+    let root = tempfile::tempdir().expect("fixture");
+    let argv = sh("sleep 30 >/dev/null 2>&1 & exit 0");
+    let groups = Groups::new(None, Duration::from_secs(5));
+    let mut placed = |_: u32| -> std::io::Result<()> { Ok(()) };
+    let started = groups
+        .start(
+            &spec(&argv, root.path()),
+            &mut Gate {
+                deadline: None,
+                check: None,
+                placed: &mut placed,
+            },
+        )
+        .expect("started");
+    started.leader.wait_ended().expect("leader ended");
+    let begin = Instant::now();
+    let retired = groups.retire_within(Vec::new(), Duration::ZERO);
+    assert_eq!(retired.retire, Retire::Killed, "{:?}", retired.fault);
+    assert!(
+        begin.elapsed() < Duration::from_secs(2),
+        "zero stop-budget retirement must not wait the normal 5s grace: {:?}",
+        begin.elapsed()
+    );
+    started.leader.reap().expect("released");
+}
+
+#[test]
+fn wait_empty_registers_newly_discovered_members_and_rechecks_before_blocking() {
+    use super::super::watch::{Event, ForkEvents};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct ProbeQueue {
+        watched: Arc<StdMutex<Vec<u32>>>,
+        waited: Arc<AtomicBool>,
+    }
+
+    impl ForkEvents for ProbeQueue {
+        fn watch(&mut self, pid: u32) -> Result<(), String> {
+            lock(&self.watched).push(pid);
+            // Simulate the watched process exiting between registration and the recount, without
+            // acquiring the group mutex (which `sync_group_watches` already holds).
+            let raw = nix::unistd::Pid::from_raw(pid as i32);
+            let _ = nix::sys::signal::killpg(raw, nix::sys::signal::Signal::SIGKILL);
+            let until = Instant::now() + Duration::from_secs(2);
+            while !unreaped(pid) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(())
+        }
+        fn drain(&mut self) -> Result<Vec<Event>, String> {
+            Ok(Vec::new())
+        }
+        fn wait(&mut self, _wait: Duration) -> Result<Vec<Event>, String> {
+            self.waited.store(true, Ordering::SeqCst);
+            Ok(Vec::new())
+        }
+    }
+
+    let root = tempfile::tempdir().expect("fixture");
+    let groups = Groups::new(None, Duration::from_secs(2));
+    let started = start_ready(&groups, "touch ready; exec sleep 30", root.path());
+    let watched = Arc::new(StdMutex::new(Vec::new()));
+    let waited = Arc::new(AtomicBool::new(false));
+    let queue = ProbeQueue {
+        watched: Arc::clone(&watched),
+        waited: Arc::clone(&waited),
+    };
+    let held = lock(&groups.held).clone();
+    let remaining = wait_empty_with(
+        &held,
+        Instant::now() + Duration::from_secs(5),
+        Some(Box::new(queue)),
+    );
+    assert!(
+        remaining.is_empty(),
+        "recount after registration must observe exit"
+    );
+    assert!(
+        lock(&watched).contains(&started.leader.id()),
+        "live member must be registered on ForkEvents"
+    );
+    assert!(
+        !waited.load(Ordering::SeqCst),
+        "wait must not block when the recount after registration already finds the group empty"
+    );
+    started.leader.wait_ended().expect("ended");
+    let retired = groups.retire(Vec::new());
+    assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
+    started.leader.reap().expect("released");
+}

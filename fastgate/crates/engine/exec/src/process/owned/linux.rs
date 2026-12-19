@@ -195,6 +195,40 @@ pub(crate) fn kill_child(pid: i32) {
     });
 }
 
+/// Sends `SIGTERM` to one unreaped direct child's process group. Returns `false` only when the
+/// child is no longer tracked or the signal could not be delivered.
+pub(crate) fn terminate_child(pid: i32) -> bool {
+    with_children(|children| {
+        if !children.contains(&pid) {
+            return false;
+        }
+        let Some(id) = rustix::process::Pid::from_raw(pid) else {
+            return false;
+        };
+        matches!(
+            rustix::process::kill_process_group(id, rustix::process::Signal::TERM),
+            Ok(()) | Err(rustix::io::Errno::SRCH)
+        )
+    })
+}
+
+/// Sends `SIGTERM` to one unreaped direct child process alone (not its process group), so retrying
+/// a failed leader never re-signals helpers in the same group that already received `SIGTERM`.
+pub(super) fn terminate_child_leader(pid: i32) -> bool {
+    with_children(|children| {
+        if !children.contains(&pid) {
+            return false;
+        }
+        let Some(id) = rustix::process::Pid::from_raw(pid) else {
+            return false;
+        };
+        matches!(
+            rustix::process::kill_process(id, rustix::process::Signal::TERM),
+            Ok(()) | Err(rustix::io::Errno::SRCH)
+        )
+    })
+}
+
 fn kill_unreaped(pid: i32) {
     if let Some(pid) = rustix::process::Pid::from_raw(pid) {
         let _ =
@@ -239,15 +273,28 @@ pub fn release() {
 /// Stops the recorded children and slice, then proves all direct and adopted children retired.
 /// A native case shares the enclosing queue allocation and can sit outside this run's slice.
 pub(super) fn stop_everything() -> Result<(), String> {
-    kill_children();
     let o = {
         let o = lock(&OWNED);
         (o.slice.clone(), o.unguarded)
     };
-    let slice = match o {
-        (Some(slice), _) => slice.stop(),
-        (None, true) => Ok(()),
-        (None, false) => return Ok(()),
+    let (slice, unguarded) = match o {
+        (Some(slice), _) => (Some(slice), false),
+        (None, true) => (None, true),
+        (None, false) => {
+            kill_children();
+            return Ok(());
+        }
+    };
+    if !super::polite::stop_tree(
+        slice.as_ref(),
+        unguarded,
+        crate::process::retirement_grace(),
+    ) {
+        kill_children();
+    }
+    let slice = match slice {
+        Some(slice) => slice.stop(),
+        None => Ok(()),
     };
     let mut fault = None;
     let gone = crate::isolation::group::retire::kill_adopted_with(&mut fault, reap_exited_children);
@@ -262,7 +309,7 @@ pub(super) fn stop_everything() -> Result<(), String> {
 /// a thread that owns such a child is held for good once a stop begins, so none reads it again,
 /// and an ended child left unreaped keeps the kernel from showing that the run has no child left.
 /// A child that is no longer this process's is forgotten too, so its ID is never signalled.
-fn reap_exited_children() {
+pub(super) fn reap_exited_children() {
     with_children(reap_exited);
 }
 

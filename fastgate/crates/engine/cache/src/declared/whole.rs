@@ -4,6 +4,7 @@
 
 mod created;
 mod found;
+mod handoff;
 mod kept;
 mod linked;
 mod made;
@@ -17,6 +18,7 @@ use crate::files::{HEAD_LOG, Kind};
 pub use created::Created;
 use fastgate_workspace::select::Pattern;
 pub use found::FoundFiles;
+pub(crate) use handoff::WholeHandoff;
 use kept::{Kept, kept, reads, rewrites};
 use made::Made;
 use sha2::{Digest, Sha256};
@@ -40,12 +42,41 @@ pub(super) struct Shared {
     ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
 }
 
+/// Only a current, displayable entry can supply names for the refusal and its hint.
+pub enum IgnoredChange {
+    Named { path: String, exclude: String },
+    Protected,
+    Removed,
+}
+
+impl IgnoredChange {
+    fn of(now: &Ignored, path: &Path, visible: &dyn Fn(&Path) -> Option<String>) -> Self {
+        if !now.held(path) {
+            return Self::Removed;
+        }
+        match visible(path).zip(visible(Path::new(&now.line(path)))) {
+            Some((path, exclude)) => Self::Named { path, exclude },
+            None => Self::Protected,
+        }
+    }
+
+    fn reason(&self) -> String {
+        match self {
+            Self::Named { path, exclude } => format!(
+                "the ignored `{path}` changed during the command. If no test reads it, add `{exclude}` to `[cache] exclude`"
+            ),
+            Self::Protected => "1 protected ignored file changed during the command".into(),
+            Self::Removed => "1 ignored file was removed during the command".into(),
+        }
+    }
+}
+
 /// What one comparison after a fresh run says beside its store decision.
 #[derive(Default)]
 pub struct Outputs {
     /// An ignored entry that was there at the start and changed during the command, with the
     /// name that `[cache] exclude` takes to leave it out.
-    pub warning: Option<(PathBuf, String)>,
+    pub warning: Option<IgnoredChange>,
     /// The files that were written during the command, hold what they held, and that the config
     /// does not say the run writes, when they are why no pass is stored.
     pub put_back: FoundFiles,
@@ -146,6 +177,10 @@ impl Whole {
         self.reach_all
     }
 
+    pub(crate) fn ignored_files(&self) -> &std::collections::BTreeMap<String, [u8; 32]> {
+        self.ignored.counted()
+    }
+
     /// The ignored folders that nobody watches for this target.
     pub fn unwatched(&self) -> &[PathBuf] {
         &self.ignored.unwatched
@@ -185,12 +220,13 @@ impl Whole {
         &self,
         after: &Self,
         outputs: Option<&mut Outputs>,
+        visible: &dyn Fn(&Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
         let again = self.rewritten(after);
         let publishing = outputs.is_some();
         let mut strict = Outputs::default();
         let out = outputs.unwrap_or(&mut strict);
-        let ignored = self.compare_ignored(after, out, publishing);
+        let ignored = self.compare_ignored(after, out, publishing, visible);
         let counts =
             |path: &&PathBuf| !again.contains(*path) || !self.made.may_write(path, publishing);
         let mut changed = None;
@@ -202,14 +238,14 @@ impl Whole {
             }
         }
         let changed = changed
-            .map(|path| self.refuse_change(path))
+            .map(|path| self.refuse_change(path, visible))
             .map_or(ignored, Err);
         if changed.is_err() {
             // The refusal names no file put back, so no fix for one is offered beside it.
             out.put_back = FoundFiles::default();
         }
         changed?;
-        if let Some(why) = out.put_back.why_put_back() {
+        if let Some(why) = out.put_back.why_put_back(visible) {
             return Err(refusal(&why));
         }
         let head = Path::new(HEAD_LOG);
@@ -225,8 +261,10 @@ impl Whole {
     }
 
     /// The refusal for the file of the key at `path`, which changed or appeared during the command.
-    fn refuse_change(&self, path: &Path) -> Unkeyable {
-        let shown = path.display();
+    fn refuse_change(&self, path: &Path, visible: &dyn Fn(&Path) -> Option<String>) -> Unkeyable {
+        let Some(shown) = visible(path) else {
+            return refusal("a protected input changed during the command");
+        };
         refusal(&match self.kept.files.file(path) {
             Some(_) => format!("`{shown}` changed during the command"),
             None => format!(
@@ -273,6 +311,7 @@ impl Whole {
         after: &Self,
         out: &mut Outputs,
         publishing: bool,
+        visible: &dyn Fn(&Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
         let now = &after.ignored;
         let mut change = None;
@@ -288,18 +327,18 @@ impl Whole {
                 }
                 continue;
             }
-            if publishing && out.warning.is_none() && self.ignored.held(&path) {
-                out.warning = Some((path.clone(), now.line(&path)));
+            let warn = publishing && out.warning.is_none() && self.ignored.held(&path);
+            if change.is_none() || warn {
+                let entry = IgnoredChange::of(now, &path, visible);
+                change.get_or_insert_with(|| refusal(&entry.reason()));
+                if warn {
+                    out.warning = Some(entry);
+                }
             }
-            change.get_or_insert(path);
         }
         self.sort_created(created, out, now);
-        if let Some(path) = change {
-            let name = now.line(&path);
-            return Err(refusal(&format!(
-                "the ignored `{}` changed during the command. If no test reads it, add `{name}` to `[cache] exclude`",
-                path.display()
-            )));
+        if let Some(reason) = change {
+            return Err(reason);
         }
         Ok(())
     }

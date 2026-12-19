@@ -284,3 +284,75 @@ fn a_cache_folder_marked_by_its_tag_is_never_watched() {
         }
     }
 }
+
+#[test]
+fn protected_ignored_reads_and_writes_have_no_path_or_config_suggestion() {
+    let token = "private-watch-7642";
+    for (action, code) in [("", "FG2048"), ("echo edit >> \"$item\"", "FG6038")] {
+        let project = lane(&format!(
+            "for item in data/dist/*.bin; do cat \"$item\" >/dev/null; {action}\ndone\n"
+        ));
+        project.write(&format!("data/dist/{token}.bin"), "ordinary bytes");
+        let out = project
+            .sample
+            .kept_command()
+            .env("GITHUB_TOKEN", token)
+            .args(["run", "--json", "t"])
+            .output()
+            .unwrap();
+        let (report, exit) = crate::common::document(&out);
+        assert_eq!(exit, 0);
+        let messages = said(&report, code);
+        assert_eq!(messages.len(), 1, "{report}");
+        assert!(!report.to_string().contains(token));
+        assert!(messages[0].contains("protected"), "{messages:?}");
+        for hint in ["exclude", "include =", "rewrites ="] {
+            assert!(!messages[0].contains(hint), "{messages:?}");
+        }
+    }
+}
+
+#[test]
+fn protected_ignored_learned_input_selects_without_disclosing_its_path() {
+    let token = "private-learned-75";
+    let project = lane("cat data/dist/*.bin > /dev/null\n");
+    let path = format!("data/dist/{token}.bin");
+    project.write(&path, "one");
+    let run = |args: &[&str]| {
+        let out = project
+            .sample
+            .kept_command()
+            .env("GITHUB_TOKEN", token)
+            .args(args)
+            .output()
+            .unwrap();
+        let (report, exit) = crate::common::document(&out);
+        assert_eq!(exit, 0);
+        assert!(!report.to_string().contains(token));
+        report
+    };
+    run(&["run", "t", "--json"]);
+    project.write(&path, "two");
+    let plan = run(&["plan", "--changed", "HEAD", "--json"]);
+    assert!(plan.to_string().contains("ignored-moved"));
+    run(&["run", "--changed", "HEAD", "--json"]);
+    assert_eq!(project.ran(), 2);
+}
+
+#[test]
+fn protected_ignored_name_from_an_earlier_read_cannot_reappear_after_removal() {
+    let project = lane(
+        "if [ -e 'GIT/read-it' ]; then cat data/dist/*.bin >/dev/null; fi\nhold ready release\n",
+    );
+    let path = "data/dist/old-name.bin";
+    project.write(path, "one");
+    project.write(".git/read-it", "");
+    let first = project.fresh_once("learn the file");
+    assert!(said(&first, "FG2048")[0].contains(path));
+    clear(&project, &["read-it"]);
+    project.write("data/input.txt", "two");
+    let report = project.run_held(|p| fs::remove_file(p.root().join(path)).unwrap());
+    assert_eq!(said(&report, "FG6038").len(), 1, "{report}");
+    assert!(!report.to_string().contains("old-name.bin"), "{report}");
+    assert!(!why(&report).contains("was stored"));
+}

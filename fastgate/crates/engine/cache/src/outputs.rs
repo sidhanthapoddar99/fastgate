@@ -58,8 +58,19 @@ pub struct Outputs {
     elsewhere: Vec<PathBuf>,
     exclude: BTreeSet<String>,
     made: Option<GlobScope>,
+    made_globs: Vec<String>,
     /// Whether each folder looked at holds a tag, so a folder is read once.
     tags: Mutex<BTreeMap<PathBuf, bool>>,
+}
+
+/// Serializable outputs configuration for coordinator-to-worker handoff inside one run.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputsHandoff {
+    roots: Vec<PathBuf>,
+    elsewhere: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    made_globs: Vec<String>,
 }
 
 impl Outputs {
@@ -92,6 +103,44 @@ impl Outputs {
             made: (!made.is_empty())
                 .then(|| GlobScope::new(made))
                 .transpose()?,
+            made_globs: made.iter().map(|p| p.glob.clone()).collect(),
+            tags: Mutex::default(),
+        })
+    }
+
+    pub fn to_handoff(&self) -> OutputsHandoff {
+        OutputsHandoff {
+            roots: self.roots.clone(),
+            elsewhere: self.elsewhere.clone(),
+            made_globs: self.made_globs.clone(),
+        }
+    }
+
+    pub fn from_handoff(
+        handoff: OutputsHandoff,
+        top: &Path,
+        project: &Path,
+        exclude: &BTreeSet<String>,
+        root: &Path,
+    ) -> Option<Self> {
+        let made = if handoff.made_globs.is_empty() {
+            None
+        } else {
+            let patterns: Vec<Pattern> = handoff
+                .made_globs
+                .iter()
+                .map(|glob| Pattern::in_file(glob.clone(), root))
+                .collect();
+            Some(GlobScope::new(&patterns).ok()?)
+        };
+        Some(Self {
+            top: top.to_owned(),
+            project: project.to_owned(),
+            roots: handoff.roots,
+            elsewhere: handoff.elsewhere,
+            exclude: exclude.clone(),
+            made,
+            made_globs: handoff.made_globs,
             tags: Mutex::default(),
         })
     }

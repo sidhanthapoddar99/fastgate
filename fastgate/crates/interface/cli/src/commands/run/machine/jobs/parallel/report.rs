@@ -654,6 +654,7 @@ mod tests {
             interrupted: false,
             sampled: Default::default(),
             shared_metadata: None,
+            before_handoff: None,
             snapshots: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             warnings: Vec::new(),

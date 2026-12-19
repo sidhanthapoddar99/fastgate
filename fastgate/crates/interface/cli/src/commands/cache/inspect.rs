@@ -26,6 +26,9 @@ pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result
             "{} — {} bytes in results/, {} bytes of run artifacts",
             result.project, result.pass_bytes, result.run_bytes,
         );
+        if result.trace_bytes > 0 {
+            let _ = writeln!(text, "  {} bytes of cache traces", result.trace_bytes);
+        }
         let lanes = home.map(|home| lanes(home, &result.project));
         let (lanes, left) =
             lanes.map_or_else(Default::default, |lanes| (lanes.list(), lanes.left_bytes()));
@@ -140,9 +143,13 @@ pub(super) fn prune(
     let (mut text, mut rows) = (String::new(), serde_json::Map::new());
     let mut stayed = Vec::new();
     for (id, old) in &projects {
+        let traces = match old.traces {
+            0 => String::new(),
+            count => format!(" and {count} cache traces"),
+        };
         let _ = writeln!(
             text,
-            "{id} — {action} {} results passes ({} bytes).",
+            "{id} — {action} {} results passes{traces} ({} bytes).",
             old.passes, old.bytes
         );
         let project = ProjectId::explicit(id)?;

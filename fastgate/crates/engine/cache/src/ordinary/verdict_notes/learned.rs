@@ -42,12 +42,13 @@ impl Learned {
     }
 
     /// The recorded files whose revision is not the one the pass recorded, each looked at once,
-    /// below `top`. A file that is gone or cannot be looked at has moved.
-    pub fn moved<'a>(&'a self, top: &'a Path) -> impl Iterator<Item = &'a str> + 'a {
+    /// below `top`. A file that is gone or unreadable still selects its target but supplies no name.
+    pub fn moved<'a>(&'a self, top: &'a Path) -> impl Iterator<Item = Option<&'a str>> + 'a {
         let files = self.opened.iter().chain(&self.named);
-        files
-            .filter(move |(path, was)| revision(top, path).as_ref() != Some(*was))
-            .map(|(path, _)| path.as_str())
+        files.filter_map(move |(path, was)| {
+            let now = revision(top, path);
+            (now.as_ref() != Some(was)).then(|| now.map(|_| path.as_str()))
+        })
     }
 
     /// The first changed path, relative to the checkout's top, that lies in a folder the pass

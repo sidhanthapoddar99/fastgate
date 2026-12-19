@@ -129,6 +129,8 @@ struct Batch {
     /// Pre-run `cargo metadata` answers captured by the coordinator for ready targets that run in
     /// workers.
     shared_metadata: Option<crate::frame::worker::SharedMetadataRef>,
+    /// Pre-run `before`-snapshots and checkout look captured by the coordinator for wave-0 workers.
+    before_handoff: Option<crate::frame::worker::SharedMetadataRef>,
     /// Starting snapshot digest of each target the coordinator snapshotted before any worker ran.
     snapshots: BTreeMap<String, String>,
     /// Where every worker's Cargo builds go.
@@ -187,6 +189,7 @@ impl Driver<'_, '_> {
             interrupted: false,
             sampled: BTreeSet::new(),
             shared_metadata: None,
+            before_handoff: None,
             snapshots: BTreeMap::new(),
             builds: BuildFolder::Disk("no workload started".into()),
             warnings: Vec::new(),
@@ -216,6 +219,9 @@ impl Driver<'_, '_> {
         // no keyed environment hashes remain in the run's log folder.
         if let Some(meta_ref) = batch.shared_metadata.take() {
             let _ = std::fs::remove_file(dir.path().join(&meta_ref.file));
+        }
+        if let Some(handoff_ref) = batch.before_handoff.take() {
+            let _ = std::fs::remove_file(dir.path().join(&handoff_ref.file));
         }
         driven?;
         self.take_back_moved(&mut batch, &dir);
@@ -421,6 +427,7 @@ impl Driver<'_, '_> {
                 "serial"
             }
         };
+        let initial_wave = batch.spans.is_empty() && batch.steps.is_empty();
         let result = batch.graph.submit_ready_where(
             |id| ready.contains_key(id),
             |id| {
@@ -466,6 +473,11 @@ impl Driver<'_, '_> {
                     shared_metadata: (part.is_none()
                         && self.work.loaded.config.runs[target].needs.is_empty())
                     .then(|| batch.shared_metadata.clone())
+                    .flatten(),
+                    before_handoff: (initial_wave
+                        && part.is_none()
+                        && self.work.loaded.config.runs[target].needs.is_empty())
+                    .then(|| batch.before_handoff.clone())
                     .flatten(),
                     coordinator_snapshot,
                     started_at,

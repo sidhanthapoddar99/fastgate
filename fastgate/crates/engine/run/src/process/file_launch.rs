@@ -1,12 +1,13 @@
 //! The target's common log and the retirement check shared by its file launches.
 
-use super::{GRACE, Launcher, Retire, owned, redact::Redactor, scope};
+use super::{Launcher, Retire, owned, redact::Redactor, scope};
 use crate::database::Copy;
 use crate::machine::Share;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::capabilities::{Proof, Reach};
+use fastgate_exec::process::RETIREMENT_GRACE as GRACE;
 use fastgate_store::logs::TextLog;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

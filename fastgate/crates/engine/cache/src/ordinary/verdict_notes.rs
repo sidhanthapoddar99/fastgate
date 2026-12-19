@@ -1,5 +1,6 @@
 //! The latest cache decision in a checkout. A note cannot authorize reuse.
 
+pub mod ignored;
 pub mod learned;
 
 use super::{Results, VerdictKey, feed, read, write_ordinary};
@@ -25,11 +26,19 @@ pub struct VerdictNote {
     #[serde(default, skip_serializing_if = "ChangedEnvironment::is_unchanged")]
     pub changed_environment: ChangedEnvironment,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_ignored: Option<ignored::Changes>,
+    /// Private bookkeeping for the next lookup. Never part of a report or receipt.
+    #[serde(skip)]
+    pub ignored_pass: Option<ignored::Baseline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     /// The first ignored folders and files that are not in the key, for a target keyed by the
     /// whole checkout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unwatched: Vec<String>,
+    /// Protected entries omitted from the bounded list above.
+    #[serde(default, skip_serializing_if = "ignored::zero")]
+    pub protected_unwatched: usize,
 }
 
 /// Which environment variables differed when `changed` includes `"environment"`.
@@ -84,6 +93,7 @@ impl<'de> Deserialize<'de> for ChangedEnvironment {
 pub struct VerdictDiff {
     pub parts: Vec<String>,
     pub environment: ChangedEnvironment,
+    pub ignored_pass: Option<ignored::Baseline>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -96,6 +106,8 @@ pub enum VerdictState {
 
 #[derive(Deserialize, Serialize)]
 struct Retained {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ignored_pass: Option<ignored::Baseline>,
     note: VerdictNote,
     parts: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -118,8 +130,12 @@ impl Results {
         let Some(retained) = read::<Retained>(&self.note_path(root, target)) else {
             return VerdictDiff::default();
         };
+        let ignored_pass = retained.ignored_pass;
         let Some(previous) = retained.parts else {
-            return VerdictDiff::default();
+            return VerdictDiff {
+                ignored_pass,
+                ..Default::default()
+            };
         };
         let parts: Vec<String> = key
             .parts
@@ -153,7 +169,11 @@ impl Results {
         } else {
             ChangedEnvironment::Unchanged
         };
-        VerdictDiff { parts, environment }
+        VerdictDiff {
+            parts,
+            environment,
+            ignored_pass,
+        }
     }
 
     pub fn keep_verdict_note(
@@ -168,7 +188,14 @@ impl Results {
             Some(key) => (Some(key.parts), Some(key.environment)),
             None => (None, None),
         };
+        // A decision with no key skipped lookup altogether. Preserve its last pass.
+        let ignored_pass = if parts.is_none() {
+            read::<Retained>(&path).and_then(|old| old.ignored_pass)
+        } else {
+            note.ignored_pass.clone()
+        };
         let data = serde_json::to_vec(&Retained {
+            ignored_pass,
             note,
             parts,
             environment,
@@ -232,9 +259,12 @@ mod tests {
                     code: None,
                     why: "first".into(),
                     changed: Vec::new(),
+                    changed_ignored: None,
+                    ignored_pass: None,
                     changed_environment: ChangedEnvironment::Unchanged,
                     origin: None,
                     unwatched: Vec::new(),
+                    protected_unwatched: 0,
                 },
             )
             .expect("keep note");
@@ -300,9 +330,12 @@ mod tests {
             code: None,
             why: "hit".into(),
             changed: Vec::new(),
+            changed_ignored: None,
+            ignored_pass: None,
             changed_environment: ChangedEnvironment::Unchanged,
             origin: Some("r1".into()),
             unwatched: Vec::new(),
+            protected_unwatched: 0,
         };
         let doc = serde_json::to_value(&unchanged).unwrap();
         assert!(doc.get("changed_environment").is_none(), "{doc}");
@@ -314,9 +347,12 @@ mod tests {
             code: None,
             why: "miss".into(),
             changed: vec!["environment".into()],
+            changed_ignored: None,
+            ignored_pass: None,
             changed_environment: ChangedEnvironment::Unknown,
             origin: None,
             unwatched: Vec::new(),
+            protected_unwatched: 0,
         };
         let doc = serde_json::to_value(&unknown).unwrap();
         assert_eq!(
@@ -331,9 +367,12 @@ mod tests {
             code: None,
             why: "miss".into(),
             changed: vec!["environment".into()],
+            changed_ignored: None,
+            ignored_pass: None,
             changed_environment: ChangedEnvironment::Names(vec!["FOO".into()]),
             origin: None,
             unwatched: Vec::new(),
+            protected_unwatched: 0,
         };
         let doc = serde_json::to_value(&named).unwrap();
         assert_eq!(doc["changed_environment"], serde_json::json!(["FOO"]));

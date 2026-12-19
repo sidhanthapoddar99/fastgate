@@ -133,7 +133,10 @@ fn ordinary_kind(name: &str) -> Option<Lane> {
     };
     if super::super::automatic::pass(name) {
         Some(Lane::Ordinary)
-    } else if tagged("stat-", ".json") || tagged("files-", ".idx") {
+    } else if tagged("stat-", ".json")
+        || tagged("files-", ".idx")
+        || name == crate::maintenance::IGNORED_PENDING
+    {
         // Losing a note or a checkout's file index costs time and never a pass.
         Some(Lane::Trace)
     } else {

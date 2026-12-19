@@ -38,6 +38,29 @@ fn may_escape(node: AstKind<'_>) -> bool {
     }
 }
 
+/// An uncaught error can still deliver its message to a process handler.
+/// A literal unrelated event does not intercept the throw.
+fn intercepts_error(call: &CallExpression<'_>) -> bool {
+    match call.callee_name() {
+        Some("setUncaughtExceptionCaptureCallback") => true,
+        Some("on" | "once" | "addListener" | "prependListener" | "prependOnceListener") => {
+            let event = call
+                .arguments
+                .first()
+                .and_then(Argument::as_expression)
+                .and_then(super::javascript::literal);
+            match event {
+                Some(name) => matches!(name, "uncaughtException" | "uncaughtExceptionMonitor"),
+                None => call
+                    .callee
+                    .as_member_expression()
+                    .is_some_and(|member| member.object().is_specific_id("process")),
+            }
+        }
+        _ => false,
+    }
+}
+
 impl Uses {
     pub(super) fn note(&mut self, node: AstKind<'_>) {
         if may_escape(node) {
@@ -46,6 +69,7 @@ impl Uses {
         match node {
             AstKind::BindingIdentifier(id) => self.indirect |= id.name == "Error",
             AstKind::IdentifierReference(id) => self.indirect |= id.name == "eval",
+            AstKind::CallExpression(call) => self.indirect |= intercepts_error(call),
             AstKind::ThrowStatement(stmt) if self.enclosing == 0 => {
                 if let Expression::NewExpression(call) = &stmt.argument
                     && call.callee.is_specific_id("Error")
@@ -210,11 +234,21 @@ impl super::Reach {
         let Some(source) = &parent.from else { return };
         self.data_files.insert(root.join(source));
         for folder in &parent.folders {
-            self.declared_paths
-                .extend(names.iter().map(|name| folder.join(name)));
+            self.data_in(folder, names);
         }
         self.declarations
             .extend(names.iter().map(|name| (source.clone(), name.clone())));
+    }
+
+    /// A literal change of directory adds another place the same script
+    /// can read its data. Keep the original possibilities as well.
+    pub(super) fn data_in(
+        &mut self,
+        folder: &std::path::Path,
+        names: &std::collections::BTreeSet<String>,
+    ) {
+        self.declared_paths
+            .extend(names.iter().map(|name| folder.join(name)));
     }
 
     /// Count the filename in every resolution context, even if it names

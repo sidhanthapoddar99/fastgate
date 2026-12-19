@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 mod selection;
-use selection::selected;
+use selection::{Selected, selected};
 
 #[cfg(test)]
 #[path = "pick_tests.rs"]
@@ -30,6 +30,9 @@ pub(in crate::commands) struct Pick {
     pub configuration: BTreeSet<String>,
     outside: Vec<String>,
     pub(super) units: Vec<UnitPick>,
+    /// The command units the changes selected on this rung. The gate runs them through the test
+    /// runner; a lone `fastgate lint` or `typecheck` cannot.
+    pub(in crate::commands) commands: Vec<String>,
     pub(super) gate_sources: Vec<String>,
     /// What the change set warns of, such as an index flag that can hide an edit from it.
     pub(super) warnings: Vec<Diagnostic>,
@@ -128,6 +131,10 @@ fn picks<const N: usize>(
                     &unverified,
                     &configs,
                 )
+                .map(|units| Selected {
+                    units,
+                    commands: Vec::new(),
+                })
             } else {
                 selected(
                     kind,
@@ -146,14 +153,15 @@ fn picks<const N: usize>(
     if files.is_empty()
         && picked
             .iter()
-            .flat_map(|(_, _, units)| units)
+            .flat_map(|(_, _, selected)| &selected.units)
             .any(|unit| matches!(unit.scope, UnitScope::Full))
     {
         files = inventory.present(repo)?;
     }
     let mut picked = picked.into_iter();
     Ok(std::array::from_fn(|_| {
-        let (kind, configs, units) = picked.next().expect("one pick per requested rung");
+        let (kind, configs, selected) = picked.next().expect("one pick per requested rung");
+        let Selected { units, commands } = selected;
         let include_files = has_paths
             || units
                 .iter()
@@ -175,6 +183,7 @@ fn picks<const N: usize>(
             configuration: configs.watched,
             outside: changed.outside.clone(),
             units,
+            commands,
             gate_sources: Vec::new(),
             warnings: changed.hidden.iter().map(Hidden::warning).collect(),
         }
@@ -187,7 +196,7 @@ pub(in crate::commands) fn full(
     files: &[String],
     tracked: &[String],
 ) -> Result<Pick, Failure> {
-    let units = loaded
+    let (native, commands): (Vec<&String>, Vec<&String>) = loaded
         .config
         .model
         .targets
@@ -196,17 +205,12 @@ pub(in crate::commands) fn full(
             kind.rungs().contains(&target.rung)
                 && target.selection != fastgate_workspace::select::SelectionKind::OptIn
         })
-        .map(|(name, _)| {
-            if loaded.config.checks.contains_key(name) {
-                Ok(UnitPick::new(name.clone(), true))
-            } else {
-                Err(failure(format!(
-                    "selected target `{name}` has no native {} runner",
-                    kind.label()
-                )))
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|(name, _)| name)
+        .partition(|name| loaded.config.checks.contains_key(*name));
+    let units: Vec<_> = native
+        .into_iter()
+        .map(|name| UnitPick::new(name.clone(), true))
+        .collect();
     if units.is_empty() {
         return Err(failure(format!(
             "the config declares no native {} unit for the gate",
@@ -222,6 +226,7 @@ pub(in crate::commands) fn full(
         configuration: watched_configs(loaded),
         outside: Vec::new(),
         units,
+        commands: commands.into_iter().cloned().collect(),
         gate_sources: Vec::new(),
         warnings: Vec::new(),
     })
@@ -268,6 +273,18 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
 }
 
 impl Pick {
+    /// Refuses a pick that selected a command unit, because only the test runner runs one, and
+    /// neither this command nor the gate starts it for this rung yet.
+    pub(in crate::commands) fn require_native(self, kind: Kind) -> Result<Self, Failure> {
+        match self.commands.first() {
+            Some(name) => Err(failure(format!(
+                "selected target `{name}` has no native {} runner",
+                kind.label()
+            ))),
+            None => Ok(self),
+        }
+    }
+
     pub(in crate::commands) fn require_gate_coverage(
         mut self,
         loaded: &Loaded,

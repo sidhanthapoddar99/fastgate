@@ -24,6 +24,7 @@ pub use portable::{prune, status};
 #[cfg(not(target_os = "linux"))]
 pub(crate) use portable::{record_disable_locked, with_ordinary, write_ordinary};
 
+pub(crate) const IGNORED_PENDING: &str = "ignored-pending.idx";
 pub(crate) const ORDINARY: &str = "ordinary-v2";
 
 #[derive(Clone, Copy)]

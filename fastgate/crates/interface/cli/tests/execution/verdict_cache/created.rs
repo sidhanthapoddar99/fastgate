@@ -4,7 +4,7 @@
 
 use super::left_behind::left;
 use super::whole::{COMMAND, NOTE, Project, why};
-use crate::common::commit;
+use crate::common::{commit, target};
 use std::fs;
 
 /// Writes `gen/made.txt` with the same bytes when it is not there, as a test that builds its data
@@ -93,4 +93,20 @@ fn many_declared_files_in_new_folders_keep_the_pass_for_the_next_run() {
     assert!(why(&report).contains("was stored"), "{report}");
     assert!(left(&report).is_empty(), "{report}");
     project.reused("the eighty files as the first run made them");
+}
+
+#[test]
+fn the_first_edit_compares_with_the_pass_after_declared_creation() {
+    let project = creates(MAKES, "rewrites = ['gen/made.txt']\n");
+    let first = project.fresh("writes the declared file");
+    project.write("gen/made.txt", "edited");
+    let report = project.fresh("edit before the next lookup");
+    let detail = &target(&report, "t")["cache"]["changed_ignored"];
+    assert_eq!(detail["origin"], first["run_id"], "{report}");
+    assert_eq!(
+        detail["paths"],
+        serde_json::json!([
+            {"path": "gen/made.txt", "change": "changed"}
+        ])
+    );
 }

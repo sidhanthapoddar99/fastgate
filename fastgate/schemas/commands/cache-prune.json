@@ -29,6 +29,7 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "traces": { "type": "integer", "minimum": 0 },
               "bytes": {
                 "type": "integer",
                 "minimum": 0

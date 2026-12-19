@@ -25,7 +25,7 @@ use std::time::Duration;
 
 mod degraded;
 mod stop;
-use stop::{remove_if_empty, stop_if_idle};
+use stop::{retire_ended, stop_if_idle};
 pub(crate) use stop::{shards_empty, stop_workers};
 mod workers;
 pub(crate) use degraded::recover_degraded;

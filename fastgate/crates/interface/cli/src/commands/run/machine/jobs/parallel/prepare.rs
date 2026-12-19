@@ -117,6 +117,7 @@ impl Driver<'_, '_> {
             logs: LogDirectory::Invocation(identity),
             sample: false,
             shared_metadata: None,
+            before_handoff: None,
             coordinator_snapshot: None,
             started_at: None,
             steps: Some(SharedSteps {

@@ -20,22 +20,30 @@ pub(crate) fn unseen(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec<(St
         return found;
     }
     let from_top = from_top(repo, changes);
+    let redactor = std::cell::OnceCell::new();
     for (target, learned) in records.iter() {
         if found.iter().any(|(name, _)| name == target) {
             continue;
         }
         let reach = || in_reach(loaded, target, learned, &changes.paths);
-        let reason = moved(learned, &repo.top)
+        let reason = learned
+            .moved(&repo.top)
+            .next()
+            .map(|path| (path, Unseen::Moved))
             .or_else(|| {
                 learned
                     .behind_link(&from_top)
-                    .map(|path| (path, Unseen::Linked))
+                    .map(|path| (Some(path), Unseen::Linked))
             })
-            .or_else(reach);
+            .or_else(|| reach().map(|(path, by)| (Some(path), by)));
         if let Some((path, by)) = reason {
             let why = Why::Unseen { by };
             let reason = Reason {
-                path: Some(path.to_owned()),
+                path: path.and_then(|name| {
+                    redactor
+                        .get_or_init(|| fastgate_run::session::run_redactor(&loaded.config, None))
+                        .visible_ignored(Path::new(name))
+                }),
                 why,
             };
             found.push((target.to_owned(), reason));
@@ -84,11 +92,6 @@ fn from_top(repo: &Repo, changes: &Changes) -> Vec<String> {
         fastgate_base::path::slashes(&path)
     });
     inside.chain(changes.outside.iter().cloned()).collect()
-}
-
-/// The first file of the record that is not as the pass recorded it.
-fn moved<'a>(learned: &'a Learned, top: &'a Path) -> Option<(&'a str, Unseen)> {
-    learned.moved(top).next().map(|path| (path, Unseen::Moved))
 }
 
 /// The first changed path, relative to the project, in the reach of a pass that counts every
