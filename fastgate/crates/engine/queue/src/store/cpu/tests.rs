@@ -167,7 +167,7 @@ fn measured_from(
     (measured, reads, waited)
 }
 
-/// The Studio case: a run admitted 26 s after a busy one finds the ring stale, and the one-minute
+/// A run admitted 26 s after a busy one finds the ring stale, and the one-minute
 /// load still carries the run that ended. A short measured window shows the machine idle, so the
 /// run gets every thread, not the six the load average left.
 #[test]

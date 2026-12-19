@@ -433,8 +433,8 @@ fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
     assert_eq!(started("third"), "threads", "{doc}");
 }
 
-/// The Studio case: four threads held, two free, and a ready Rust target that needs three to
-/// start. `quick` ends at once and leaves its two threads to the run while `borrower` runs on one
+/// Four threads held, two free, and a ready Rust target that needs three to
+/// start. `a4` ends at once and leaves its two threads to the run while `borrower` runs on one
 /// and each `hold` on one. No ready target can start on two, so the run lends them: `borrower`
 /// runs its two cases at once only on a lent slot, and each `hold` ends only once both ran, so
 /// without the loan they all wait until their bound. Once they end, the run takes its slots back
