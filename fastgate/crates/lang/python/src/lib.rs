@@ -100,6 +100,17 @@ impl Language for Python<'_> {
                 "the pytest worker database is outside the pass key".into()
             ));
         }
+        self.audit_inputs(root, run, env, ask)
+    }
+
+    fn audit_inputs(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &BTreeMap<String, String>,
+        ask: &Ask<'_>,
+    ) -> Option<Result<PassInputs, String>> {
+        let (suite, _) = suite(run)?;
         // `env` is all the tests get. In strict mode they get none of fastgate's own variables, so
         // reading those would find a Python the tests never run.
         let var = |name: &str| env.get(name).cloned();

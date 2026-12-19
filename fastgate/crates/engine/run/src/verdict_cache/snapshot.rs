@@ -190,6 +190,7 @@ fn is_toolchain_fact(key: &str) -> bool {
 /// `Reload` box and a shadow ledger that need not be `Sync`.
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
+    audit: bool,
     loaded: &'a Loaded,
     languages: &'a Languages<'a>,
     answers: &'a tools::Answers,
@@ -206,6 +207,7 @@ pub(super) struct Reader<'a> {
 impl<'a> Run<'a> {
     pub(super) fn reader(&self) -> Reader<'_> {
         Reader {
+            audit: self.audit,
             loaded: self.loaded,
             languages: self.languages,
             answers: &self.answers,
@@ -491,7 +493,7 @@ impl Reader<'_> {
             )
         };
         self.languages
-            .pass_inputs(&self.loaded.root, run, launched, &ask)
+            .snapshot_inputs(&self.loaded.root, run, launched, &ask, self.audit)
             .ok_or_else(|| Unkeyable("this runner does not name its toolchain yet".into()))?
             .map(Some)
             .map_err(Unkeyable)

@@ -14,7 +14,7 @@ reads = ["report.sh"]
 
 [target.py]
 runner = "pytest"
-executable = "./probe"
+executable = "./venv/bin/python"
 database = "d"
 worker-urls-env = "WORKER_URLS"
 threads = 1
@@ -23,7 +23,7 @@ cache-inputs = "never"
 budget = "1m"
 "#;
 
-fn setup(sample: &Sample, config: &str) {
+fn setup(sample: &Sample, config: &str, outcome: &str) {
     let config = format!(
         "{config}{}",
         &DATABASE[DATABASE.find("[database.d]").unwrap()..]
@@ -31,16 +31,18 @@ fn setup(sample: &Sample, config: &str) {
     sample.write("fastgate.toml", &bounded(config));
     sample.write("report.sh", r#"printf '%s\n' '<testsuite name="suite"><testcase name="test" time="0"/></testsuite>' > "$FASTGATE_JUNIT"
 "#);
-    // Stop intentionally after proving the CLI opened and bound exactly one worker.
+    // Give the probe a virtual environment so the audit can identify its interpreter.
+    sample.write("venv/pyvenv.cfg", "include-system-site-packages = false\n");
+    std::fs::create_dir(sample.dir.path().join("venv/bin")).unwrap();
     let marker = sample.home.path().join("started");
     crate::common::write_script(
-        &sample.dir.path().join("probe"),
+        &sample.dir.path().join("venv/bin/python"),
         &format!(
             r#"#!/bin/sh
 case "$*" in
   *--numprocesses=1*) test -n "$DATABASE_URL" && test -n "$WORKER_URLS" && touch '{}' ;;
 esac
-exit 1
+{outcome}
 "#,
             marker.display()
         ),
@@ -51,29 +53,34 @@ exit 1
     );
 }
 
+const PASS: &str = r#"
+cat README.md > /dev/null
+cat > "$FASTGATE_EVENTS" <<'END'
+{"t":"start","v":1,"tool":"pytest","version":"9","root":"/"}
+{"t":"case","file":"test_db.py","name":"test_db","outcome":"passed","ms":1,"attempts":1}
+{"t":"end","lines":2,"left":0}
+END
+"#;
+
 #[test]
 fn read_audit_starts_the_database_pool_only_on_its_own_grant() {
     let (sample, _fixture) = database_sample();
-    setup(&sample, CONFIG);
+    sample.write("README.md", "a read outside the key");
+    let config = CONFIG.replace("cache-inputs = \"never\"", "");
+    setup(&sample, &config, PASS);
     let host = docker_host();
-    let audit = |prefix: &[&str]| {
+    let invoke = |words: &[&str]| {
         sample
             .kept_command()
             .env("DOCKER_HOST", &host)
             .envs([crate::common::FIXED_QUEUE])
-            .args(prefix)
-            .args(["check", "--reads", "py", "--json"])
+            .args(words)
             .output()
             .unwrap()
     };
-    let nested = audit(&[
-        "queue",
-        "exec",
-        "--memory",
-        "4GiB",
-        "--",
-        env!("CARGO_BIN_EXE_fastgate"),
-    ]);
+    let audit = &["check", "--reads", "py", "--json"][..];
+    let outer = ["queue", "exec", "--memory", "4GiB", "--"];
+    let nested = invoke(&[&outer[..], &[env!("CARGO_BIN_EXE_fastgate")], audit].concat());
     let refused = crate::common::stdout(&nested);
     assert_eq!(nested.status.code(), Some(3), "{refused}");
     assert!(
@@ -82,20 +89,37 @@ fn read_audit_starts_the_database_pool_only_on_its_own_grant() {
     );
     assert!(!sample.home.path().join("started").exists());
 
-    // The probe deliberately stops after seeing both URLs.
-    let started = audit(&[]);
+    let report = assert_json_exit(&invoke(audit), 0);
+    assert!(sample.home.path().join("started").exists(), "{report}");
+    assert_audited(&report);
+    super::pytest::assert_no_workers(&sample);
+
+    let normal = assert_json_exit(&invoke(&["run", "py", "--cache", "--json"]), 0);
+    let why = normal["targets"][0]["cache"]["why"].as_str().unwrap();
     assert!(
-        sample.home.path().join("started").exists(),
-        "{}",
-        crate::common::stdout(&started)
+        why.contains("worker database is outside the pass key"),
+        "{why}"
     );
     super::pytest::assert_no_workers(&sample);
+}
+
+fn assert_audited(report: &serde_json::Value) {
+    let reads = &report["reads"];
+    assert_eq!(reads["run"]["status"], "passed", "{report}");
+    assert!(
+        reads["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["path"] == "README.md"),
+        "{report}"
+    );
 }
 
 #[test]
 fn uncached_worker_selection_omits_stored_siblings() {
     let (sample, _fixture) = database_sample();
-    setup(&sample, CONFIG);
+    setup(&sample, CONFIG, "exit 1");
     let host = docker_host();
     let run = |words: &[&str]| {
         sample
@@ -134,7 +158,7 @@ fn uncached_worker_selection_leaves_full_gate_memory_for_checkers() {
         config.find("[target.cached]").unwrap()..config.find("[target.py]").unwrap(),
         "",
     );
-    setup(&sample, &config);
+    setup(&sample, &config, "exit 1");
     let out = sample
         .kept_command()
         .env("DOCKER_HOST", docker_host())
