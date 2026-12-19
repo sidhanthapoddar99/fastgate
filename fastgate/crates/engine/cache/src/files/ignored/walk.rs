@@ -20,8 +20,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// Above this many entries in all the ignored folders of a checkout, looking at them costs more
-/// than a target saves.
+/// The retained entries of all the ignored folders share one budget.
+/// The deadline applies to every inspection, even when nothing is kept.
 const MOST_ENTRIES: usize = 50_000;
 
 /// Both can hold programs. Only a platform can contain another profile.
@@ -48,7 +48,7 @@ pub(super) struct Folder {
     pub(super) path: String,
     pub(super) files: Vec<String>,
     pub(super) bytes: u64,
-    /// How many entries the walk met in it, also those that do not count.
+    /// How many entries the walk kept from this tree.
     entries: usize,
 }
 
@@ -80,7 +80,7 @@ pub(super) struct Walk<'a> {
     programs: BTreeMap<String, CargoFolder>,
     /// The folders the walk listed and what they held.
     pub(super) cover: Cover,
-    /// How many entries the walk met in all.
+    /// How many entries the walk kept in all.
     entries: usize,
 }
 
@@ -164,6 +164,7 @@ impl<'a> Walk<'a> {
         });
         let mut next = vec![(top, take)];
         while let Some((path, take)) = next.pop() {
+            self.check_time(&path)?;
             self.visit(&path, take, &mut next)?;
         }
         // An explicit read can already have supplied a listing. Only the
@@ -240,6 +241,14 @@ impl<'a> Walk<'a> {
         };
         let holds_a_file = children.iter().any(|child| !child.folder);
         if take != Take::Named && (holds_a_file || children.is_empty()) {
+            // Git supplies the root itself. Only a child came from a listing.
+            if self
+                .folders
+                .last()
+                .is_some_and(|folder| folder.path != path)
+            {
+                self.count()?;
+            }
             self.counted.push(path.to_owned());
         }
         self.children(path, take, children, next)
@@ -296,31 +305,54 @@ impl<'a> Walk<'a> {
     ) -> Result<(), Stop> {
         for child in children {
             let at = format!("{path}/{}", child.name);
-            // A link counts by its text where a tool's root or a cache's name leaves it out, because
-            // it may lead elsewhere while neither folder changes. Nobody reads an excluded one.
-            let proof = self.proof(&at);
-            let named = !matches!(proof, None | Some(Proof::Excluded | Proof::Made));
-            if child.folder_link && (named || self.take(&at, take).is_some()) {
-                self.folder_links.push(at.clone());
+            // A link can supply both an alias and a file stamp. A program
+            // was already charged when the profile was listed.
+            let before = self.kept();
+            let program = child.program;
+            self.child(at, take, child, next)?;
+            if !program && self.kept() != before {
+                self.count()?;
             }
-            if proof.is_some() {
-                continue;
+        }
+        Ok(())
+    }
+
+    fn kept(&self) -> usize {
+        let folder = self.folders.last().expect("a folder is walked");
+        folder.files.len() + self.folder_links.len() + self.file_links.len()
+    }
+
+    fn child(
+        &mut self,
+        at: String,
+        take: Take,
+        child: Child,
+        next: &mut Vec<(String, Take)>,
+    ) -> Result<(), Stop> {
+        // A link counts by its text where a tool's root or a cache's name leaves it out, because
+        // it may lead elsewhere while neither folder changes. Nobody reads an excluded one.
+        let proof = self.proof(&at);
+        let named = !matches!(proof, None | Some(Proof::Excluded | Proof::Made));
+        if child.folder_link && (named || self.take(&at, take).is_some()) {
+            self.folder_links.push(at.clone());
+        }
+        if proof.is_some() {
+            return Ok(());
+        }
+        let Some(take) = self.take(&at, take) else {
+            self.omit(&at)?;
+            return Ok(());
+        };
+        if child.folder {
+            next.push((at, take));
+        } else if take == Take::Whole
+            || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
+        {
+            if !child.program {
+                self.add(at, child.size);
             }
-            let Some(take) = self.take(&at, take) else {
-                self.omit(&at)?;
-                continue;
-            };
-            if child.folder {
-                next.push((at, take));
-            } else if take == Take::Whole
-                || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
-            {
-                if !child.program {
-                    self.add(at, child.size);
-                }
-            } else {
-                self.omit(&at)?;
-            }
+        } else {
+            self.omit(&at)?;
         }
         Ok(())
     }
@@ -393,7 +425,7 @@ impl<'a> Walk<'a> {
         let failed = |why| unreadable(path, &why);
         for entry in fs::read_dir(self.look.root.join(path)).map_err(failed)? {
             let entry = entry.map_err(failed)?;
-            self.count()?;
+            self.check_time(path)?;
             let name = entry.file_name().into_string();
             let name = name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
             let kind = entry.file_type().map_err(failed)?;
@@ -409,6 +441,7 @@ impl<'a> Walk<'a> {
             let program =
                 programs.is_some() && !folder && meta.is_some_and(|meta| runs(&name, &meta));
             if program {
+                self.count()?;
                 self.add(format!("{path}/{name}"), size);
             } else if folder && programs == Some(CargoFolder::Platform) {
                 self.programs
@@ -429,18 +462,22 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    fn check_time(&self, path: &str) -> Result<(), Stop> {
+        if Instant::now() >= self.look.until {
+            return Err(too_much(path, "could not be looked through in time"));
+        }
+        Ok(())
+    }
+
     /// Counts one entry against the bound of the whole walk.
     fn count(&mut self) -> Result<(), Stop> {
         let folder = self.folders.last_mut().expect("a folder is walked");
         folder.entries += 1;
         self.entries += 1;
-        let what = match Instant::now() >= self.look.until {
-            true => "could not be looked through in time",
-            false if self.entries > MOST_ENTRIES => {
-                "holds most of more than 50,000 ignored entries"
-            }
-            false => return Ok(()),
-        };
+        if self.entries <= MOST_ENTRIES {
+            return Ok(());
+        }
+        let what = "holds most of more than 50,000 ignored entries";
         let largest = self.folders.iter().max_by_key(|folder| folder.entries);
         Err(too_much(&largest.expect("the folder above").path, what))
     }

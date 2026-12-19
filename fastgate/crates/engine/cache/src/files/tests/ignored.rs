@@ -213,3 +213,34 @@ fn an_ignored_file_that_a_run_writes_is_named_also_with_the_same_content() {
     assert_eq!(moved(), names(&["dist/a", "report.xml"]));
     assert_eq!(files.again(until()), Ok(()), "Git lists neither");
 }
+
+#[test]
+fn discarded_children_do_not_spend_the_ignored_input_budget() {
+    let fixture = ignoring("/out/\n/build/\n");
+    fixture.write("out/input", "first");
+    fixture.write("build/.rustc_info.json", "{}");
+    fixture.write("build/debug/app.wasm", "first");
+    let before = ignored(&fixture, &all()).files();
+    for folder in ["out", "build/debug"] {
+        let path = fixture.root.join(folder);
+        for n in 0..25_001 {
+            File::create(path.join(format!("{n}.log"))).unwrap();
+        }
+    }
+    assert_eq!(ignored(&fixture, &all()).files(), before);
+    fixture.write("out/input", "second");
+    let changed = ignored(&fixture, &all()).files();
+    assert_ne!(changed, before);
+    fixture.write("build/debug/app.wasm", "second");
+    assert_ne!(ignored(&fixture, &all()).files(), changed);
+
+    let named = Wanted {
+        also: globs(&["out", "build/debug"]),
+        ..all()
+    };
+    let why = of(&fixture.look(), &named)
+        .err()
+        .expect("the named files count")
+        .0;
+    assert!(why.contains("50,000"), "{why}");
+}
