@@ -153,6 +153,9 @@ fn describe(name: &str, target: &explain::Target) -> String {
         if let Some(origin) = cache["origin"].as_str() {
             let _ = writeln!(text, "  origin run {origin}");
         }
+        if let Some(detail) = cache.get("changed_ignored") {
+            describe_ignored(&mut text, detail);
+        }
         if let Some(changed) = cache["changed"].as_array() {
             let names: Vec<String> = changed
                 .iter()
@@ -208,4 +211,28 @@ fn describe(name: &str, target: &explain::Target) -> String {
         }
     }
     text
+}
+
+fn describe_ignored(text: &mut String, detail: &serde_json::Value) {
+    let Some(origin) = detail["origin"].as_str() else {
+        return;
+    };
+    let _ = writeln!(
+        text,
+        "  ignored inputs since verified pass {}:",
+        origin.escape_debug()
+    );
+    for entry in detail["paths"].as_array().into_iter().flatten() {
+        if let (Some(change), Some(path)) = (entry["change"].as_str(), entry["path"].as_str()) {
+            let _ = writeln!(
+                text,
+                "    {} {}",
+                change.escape_debug(),
+                path.escape_debug()
+            );
+        }
+    }
+    if detail["partial"] == true {
+        text.push_str("    Some or all differing paths are unavailable or omitted.\n");
+    }
 }

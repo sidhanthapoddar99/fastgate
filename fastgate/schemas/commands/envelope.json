@@ -315,6 +315,29 @@
         "why": { "type": "string" },
         "origin": { "type": "string" },
         "changed": { "type": "array", "items": { "type": "string" } },
+        "changed_ignored": {
+          "type": "object",
+          "description": "Ignored entries differing from the verified pass at lookup. An entry can reflect a stamp change. Partial results omit some or all paths.",
+          "required": ["origin", "paths", "partial"],
+          "additionalProperties": false,
+          "properties": {
+            "origin": { "type": "string" },
+            "partial": { "type": "boolean" },
+            "paths": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "required": ["path", "change"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": { "type": "string" },
+                  "change": { "enum": ["added", "removed", "changed"] }
+                }
+              }
+            }
+          }
+        },
         "changed_environment": {
           "type": ["array", "null"],
           "items": { "type": "string" },

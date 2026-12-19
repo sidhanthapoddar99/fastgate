@@ -146,6 +146,10 @@ impl Whole {
         self.reach_all
     }
 
+    pub(crate) fn ignored_files(&self) -> &std::collections::BTreeMap<String, [u8; 32]> {
+        self.ignored.counted()
+    }
+
     /// The ignored folders that nobody watches for this target.
     pub fn unwatched(&self) -> &[PathBuf] {
         &self.ignored.unwatched

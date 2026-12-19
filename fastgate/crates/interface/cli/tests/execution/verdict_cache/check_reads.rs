@@ -286,7 +286,7 @@ fn an_include_is_printed_for_the_boundarys_own_file() {
 }
 
 /// Every file of `folder`, by its path below it, with its bytes.
-fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut pending = vec![folder.to_owned()];
     while let Some(at) = pending.pop() {

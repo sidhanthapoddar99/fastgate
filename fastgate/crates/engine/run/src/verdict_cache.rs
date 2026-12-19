@@ -386,6 +386,11 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                if let Some(changes) = &mut note.changed_ignored {
+                    for entry in &mut changes.paths {
+                        entry.path = redactor.apply(&entry.path);
+                    }
+                }
                 let _ = self
                     .store
                     .keep_verdict_note(&self.loaded.root, &name, key, note.clone());
@@ -669,9 +674,25 @@ impl<'a> Run<'a> {
                 pass,
                 artifacts,
             );
+            if (saved.is_ok() || reused.is_some())
+                && let Some((_, note)) = self.decisions.get_mut(&target.name)
+            {
+                let (stored, snapshot) = match &reused {
+                    Some(created) => (created, &after),
+                    None => (key, &pending.before),
+                };
+                self.store.keep_ignored(
+                    &self.loaded.root,
+                    &target.name,
+                    stored,
+                    snapshot.inputs().whole(),
+                    self.run_id,
+                    note,
+                );
+            }
             if saved.is_ok() {
                 self.keep_learned(&target.name, learned, &after);
-                if !reused {
+                if reused.is_none() {
                     self.tell_what_it_left(&target.name, &outputs);
                 }
                 return Ok(match self.scoped.contains_key(&target.name) {
@@ -964,6 +985,8 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         code: None,
         why: why.into(),
         changed: Vec::new(),
+        changed_ignored: None,
+        ignored_pass: None,
         changed_environment: ChangedEnvironment::Unchanged,
         origin: None,
         unwatched: Vec::new(),
