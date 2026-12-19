@@ -433,6 +433,13 @@ echo edited > "$other"
         errors.contains("FG6025") && errors.contains(&format!("1 path, `{name}`")),
         "{doc}"
     );
+    let peer = if name == "a" { "b" } else { "a" };
+    let overlap = format!("Other targets active since preparation include `{peer}`");
+    assert!(errors.contains(&overlap), "{errors}");
+    assert!(
+        note["remedy"].as_str().unwrap().contains(&overlap),
+        "{note}"
+    );
     let (why, out) = s.json(&["why", name]);
     assert_eq!(code(&out), 0, "{why}");
     assert_eq!(why["explanation"]["cache"]["preparation"], *note, "{why}");

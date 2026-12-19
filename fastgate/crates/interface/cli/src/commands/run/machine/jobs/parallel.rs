@@ -483,6 +483,9 @@ impl Driver<'_, '_> {
                         .map(|mut prepared| {
                             if let Some(Some(row)) = batch.baseline.get(id.run_name()) {
                                 evidence.attach(&mut prepared.seal, &row.paths);
+                                for peer in batch.active.keys().take(3) {
+                                    prepared.seal.remember_peer(peer.run_name());
+                                }
                             }
                             prepared
                         }),
@@ -656,7 +659,21 @@ impl Driver<'_, '_> {
             WorkerEvent::Capacity => batch.capacity_changed = true,
             WorkerEvent::Prepared(done) => {
                 batch.preparing = None;
-                let ((prepared, reports, said), revisions) = (*done)?;
+                let ((mut prepared, reports, said), revisions) = (*done)?;
+                if let Some(note) = &mut prepared.seal.change
+                    && !batch.spans.is_empty()
+                {
+                    let mask = fastgate_run::session::run_redactor(
+                        &self.work.loaded.config,
+                        self.work.filter,
+                    );
+                    fastgate_run::verdict_cache::preparation_note::overlap(
+                        note,
+                        batch.spans.keys().map(JobId::run_name),
+                        &mask,
+                        "during preparation",
+                    );
+                }
                 for (name, row) in &revisions {
                     if let Some(row) = row {
                         batch.snapshots.insert(name.clone(), row.snapshot.clone());
@@ -693,6 +710,11 @@ impl Driver<'_, '_> {
                 }
                 batch.settle_share(&id, unretired)?;
                 let completion = result.completion();
+                if let Some(prepared) = &mut batch.prepared
+                    && completion != Completion::Blocked
+                {
+                    prepared.seal.remember_peer(id.run_name());
+                }
                 let stopped = batch
                     .graph
                     .observe(&id, run.clone(), Observation::Finished(completion))
