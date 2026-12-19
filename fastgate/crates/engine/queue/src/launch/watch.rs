@@ -110,10 +110,27 @@ pub(super) fn clock_limit() -> Box<Diagnostic> {
 pub(crate) fn check_start<T>(
     deadline: Option<Instant>,
     wait: bool,
+    check: impl FnMut(Option<Instant>) -> GateResult<T>,
+) -> GateResult<T> {
+    check_start_until(deadline, wait, &|| false, check)
+}
+
+/// Like [`check_start`], but refuses as cancelled before each attempt, the first included, once
+/// `stop` says the start is no longer wanted, so a run that stopped never waits for resources.
+pub(crate) fn check_start_until<T>(
+    deadline: Option<Instant>,
+    wait: bool,
+    stop: &dyn Fn() -> bool,
     mut check: impl FnMut(Option<Instant>) -> GateResult<T>,
 ) -> GateResult<T> {
     let mut why = None;
     loop {
+        if stop() {
+            return Err(Box::new(Diagnostic::error(
+                &code::CANCELLED,
+                "the run stopped while the start waited for resources",
+            )));
+        }
         check_time(deadline, why.as_deref())?;
         let result = fastgate_base::bounded_io::within(deadline, || check(deadline));
         if let Err(d) = &result
@@ -265,6 +282,47 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A start that waits for memory ends as cancelled at its next attempt once the run stops,
+    /// not at its deadline.
+    #[test]
+    fn a_start_that_waits_for_memory_ends_once_the_run_stops() {
+        let attempts = std::cell::Cell::new(0);
+        let stop = || attempts.get() >= 2;
+        let began = Instant::now();
+        let refused = check_start_until(
+            Some(began + Duration::from_secs(30)),
+            true,
+            &stop,
+            |_| -> GateResult<()> {
+                attempts.set(attempts.get() + 1);
+                Err(Box::new(Diagnostic::error(
+                    &code::WOULD_WAIT,
+                    "memory is low",
+                )))
+            },
+        )
+        .expect_err("the run stopped");
+        assert_eq!(refused.code.id, code::CANCELLED.id, "{refused:?}");
+        assert_eq!(attempts.get(), 2);
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_start_asked_after_the_run_stopped_never_tries_for_admission() {
+        let tried = std::cell::Cell::new(false);
+        let refused = check_start_until(None, true, &|| true, |_| -> GateResult<()> {
+            tried.set(true);
+            Ok(())
+        })
+        .expect_err("the run stopped");
+        assert_eq!(refused.code.id, code::CANCELLED.id);
+        assert!(!tried.get());
+    }
 
     #[test]
     fn a_pressure_spike_waits_until_a_new_sample_clears_it() {

@@ -87,7 +87,11 @@ impl Driver<'_, '_> {
             .map_err(output_fault)?;
         let mut command = Command::new(&words[0]);
         command.args(&words[1..]);
-        let check = self.lease.work_check();
+        // A start that waits for resources ends as soon as the run stops, and the start is
+        // asked once more under admission, just before the worker begins.
+        let check = self
+            .lease
+            .work_check_until(|| self.refuses_start(job, watch.abort));
         let check = |phase, deadline, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
             check(phase, deadline, &mut || {
                 if self.refuses_start(job, watch.abort) {
