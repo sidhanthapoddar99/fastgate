@@ -73,6 +73,8 @@ pub(super) struct Walk<'a> {
     generated: BTreeSet<String>,
     /// The folders the walk listed and what they held.
     pub(super) cover: Cover,
+    /// The former listing budget, solely for Windows program eligibility.
+    inspected: usize,
     /// How many entries the walk kept in all.
     entries: usize,
 }
@@ -101,6 +103,7 @@ impl<'a> Walk<'a> {
             programs: BTreeMap::new(),
             generated: BTreeSet::new(),
             cover: Cover::default(),
+            inspected: 0,
             entries: 0,
         }
     }

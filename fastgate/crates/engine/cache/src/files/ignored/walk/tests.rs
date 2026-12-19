@@ -75,3 +75,10 @@ fn a_git_folder_alias_counts_once_even_when_its_directory_also_counts() {
         assert_eq!(walk.entries, 3, "the alias and its child each count");
     });
 }
+
+#[test]
+fn protected_ignored_walk_limit_omits_the_name_and_exclusion_hint() {
+    let error = crate::Unkeyable::from(too_much("cache/.env.hidden", "is too large"));
+    assert!(error.0.contains("protected"));
+    assert!(!error.0.contains("hidden") && !error.0.contains("exclude"));
+}

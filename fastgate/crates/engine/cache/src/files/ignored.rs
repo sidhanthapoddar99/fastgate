@@ -241,6 +241,17 @@ impl Files {
         until: Instant,
         scope: Option<Scope>,
     ) -> Result<Ignored, Unkeyable> {
+        self.ignored_with_change_time(entries, wanted, until, scope, cfg!(unix))
+    }
+
+    pub(in crate::files) fn ignored_with_change_time(
+        &self,
+        entries: &Entries,
+        wanted: &Wanted,
+        until: Instant,
+        scope: Option<Scope>,
+        change_time: bool,
+    ) -> Result<Ignored, Unkeyable> {
         let look = Arc::new(look(&self.root, &self.exclude, until));
         let globs = Globs::of(wanted, scope)?;
         let made = &wanted.made;
@@ -257,6 +268,7 @@ impl Files {
             wanted,
             (&globs, &outputs),
             (&look, &self.repo, &index),
+            change_time,
         )?)
     }
 
@@ -356,6 +368,7 @@ fn collect(
     wanted: &Wanted,
     (globs, outputs): (&Globs, &Outputs),
     (look, repo, index): (&Arc<Look>, &Repo, &Path),
+    change_time: bool,
 ) -> Result<Ignored, Stop> {
     let mut walk = Walk::new(look, (wanted, globs, outputs), repo);
     let mut loose = Vec::new();
@@ -381,6 +394,7 @@ fn collect(
     if wanted.node && !look.exclude.contains("node_modules") {
         node::above(look, &mut walk)?;
     }
+    let guard_programs = !change_time && walk.over_listing_limit();
     let links = walk.linked_folders();
     let Walk {
         folders,
@@ -409,7 +423,7 @@ fn collect(
         links: aliases,
         cover,
     };
-    let mut read = output.read(look, index, wanted.opens.as_ref())?;
+    let mut read = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
     for (name, chain) in file_links {
         chain.bind(&name, &mut read)?;
     }
@@ -473,16 +487,4 @@ fn noise(path: &str, link: bool) -> bool {
         || name.starts_with(".coverage")
         || NOISE.iter().any(|ending| name.ends_with(ending));
     !link && left
-}
-
-#[cfg(test)]
-mod display_tests {
-    use super::*;
-
-    #[test]
-    fn protected_ignored_walk_limit_omits_the_name_and_exclusion_hint() {
-        let error = Unkeyable::from(walk::too_much("cache/.env.hidden", "is too large"));
-        assert!(error.0.contains("protected"));
-        assert!(!error.0.contains("hidden") && !error.0.contains("exclude"));
-    }
 }

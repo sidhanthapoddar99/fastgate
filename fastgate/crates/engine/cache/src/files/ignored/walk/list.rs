@@ -62,9 +62,18 @@ impl Walk<'_> {
     ) -> Result<(), Stop> {
         self.check_time(path)?;
         let failed = |why| unreadable(path, &why);
+        // An ordinary read and a Cargo scan used to list separately.
+        // A platform was also listed to discover profiles. Preserve that
+        // eligibility boundary without repeating any directory reads.
+        let visits = 1
+            + usize::from(programs == Some(CargoFolder::Platform))
+            + usize::from(programs.is_some() && children.is_some());
         for entry in fs::read_dir(self.look.root.join(path)).map_err(failed)? {
             let entry = entry.map_err(failed)?;
             self.check_time(path)?;
+            if cfg!(any(windows, test)) {
+                self.inspected = self.inspected.saturating_add(visits);
+            }
             let name = entry.file_name().into_string();
             let name = name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
             let kind = entry.file_type().map_err(failed)?;
@@ -109,6 +118,10 @@ impl Walk<'_> {
             return Err(too_much(path, "could not be looked through in time"));
         }
         Ok(())
+    }
+
+    pub(in crate::files::ignored) fn over_listing_limit(&self) -> bool {
+        self.inspected > MOST_ENTRIES
     }
 
     /// Counts one entry against the bound of the whole walk.

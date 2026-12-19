@@ -50,6 +50,7 @@ impl Output {
         look: &Arc<Look>,
         index: &Path,
         opens: Option<&Opens>,
+        guard_programs: bool,
     ) -> Result<Read, Stop> {
         let names = opens.map(|opens| self.names(look, opens));
         let small = self.loose.len() <= READ_LOOSE;
@@ -67,7 +68,9 @@ impl Output {
         let rows = each(
             Arc::clone(&wishes),
             look.until,
-            move |(path, read): &Wish| one(&at, path, *read, hints.at(path).as_ref()),
+            move |(path, read): &Wish| {
+                one(&at, path, *read, hints.at(path).as_ref(), guard_programs)
+            },
         );
         let mut rows = wishes.iter().zip(rows);
         if let Some(((path, _), _)) = rows.clone().find(|(_, row)| row.is_none()) {
@@ -181,7 +184,13 @@ fn compare(known: &Table, found: &[(String, Seen)]) -> (bool, usize) {
 }
 
 /// What stands for the file at `path`: its content, or its size and time when `read` is false.
-fn one(look: &Look, path: &str, read: bool, hint: Option<&Seen>) -> Result<Seen, Stop> {
+fn one(
+    look: &Look,
+    path: &str,
+    read: bool,
+    hint: Option<&Seen>,
+    guard_programs: bool,
+) -> Result<Seen, Stop> {
     let full = look.root.join(path);
     let Some((meta, stamp)) = Stamp::at(&full).map_err(|why| unreadable(path, &why))? else {
         return Ok(Seen::ABSENT);
@@ -201,6 +210,12 @@ fn one(look: &Look, path: &str, read: bool, hint: Option<&Seen>) -> Result<Seen,
     // a link's destination need not touch the link. The content index checks
     // both revisions before reusing a digest, even above the folder limits.
     let program = meta.is_symlink() || runs(path, &meta);
+    if guard_programs && program {
+        return Err(crate::files::stamp::refused(
+            path,
+            "needs a reliable change time to reuse a program or file link beyond the Windows listing limit",
+        ));
+    }
     if read || program || forbidden(Path::new(path)) {
         let seen = look.at(path, hint)?;
         if program && seen.unopened {

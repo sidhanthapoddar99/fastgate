@@ -228,13 +228,17 @@ fn discarded_children_do_not_spend_the_ignored_input_budget() {
             File::create(path.join(format!("{n}.log"))).unwrap();
         }
     }
-    assert_eq!(ignored(&fixture, &all()).files(), before);
-    fixture.write("out/input", "second");
-    let changed = ignored(&fixture, &all()).files();
-    assert_ne!(changed, before);
-    fixture.write("build/debug/app.wasm", "second");
-    assert_ne!(ignored(&fixture, &all()).files(), changed);
-
+    if cfg!(windows) {
+        let why = of(&fixture.look(), &all()).err().expect("no change time").0;
+        assert!(why.contains("Windows"), "{why}");
+    } else {
+        assert_eq!(ignored(&fixture, &all()).files(), before);
+        fixture.write("out/input", "second");
+        let changed = ignored(&fixture, &all()).files();
+        assert_ne!(changed, before);
+        fixture.write("build/debug/app.wasm", "second");
+        assert_ne!(ignored(&fixture, &all()).files(), changed);
+    }
     let named = Wanted {
         also: globs(&["out", "build/debug"]),
         ..all()
