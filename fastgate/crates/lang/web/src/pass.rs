@@ -17,8 +17,8 @@ pub(crate) fn inputs(
     ask: &Ask<'_>,
     jest_cache: Folder<'_>,
 ) -> Result<PassInputs, String> {
-    if suite.driver().is_some() {
-        return Err(fastgate_diag::codes::run::PROJECT_DRIVER.title.to_owned());
+    if let Some(code) = suite.selection_refusal() {
+        return Err(code.title.to_owned());
     }
     let mut inputs = PassInputs::default();
     if matches!(suite.tool, SuiteTool::Jest) {
@@ -56,6 +56,12 @@ pub(crate) fn inputs(
         }
     }
     installed(root, cwd, &mut inputs)?;
+    if let SuiteTool::Bun {
+        bunfig: Some(name), ..
+    } = &suite.tool
+    {
+        inputs.files.push(cwd.join(name));
+    }
     inputs.files.extend(suite.executable.clone());
     Ok(inputs)
 }

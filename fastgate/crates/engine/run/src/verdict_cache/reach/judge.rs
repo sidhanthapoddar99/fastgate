@@ -1,31 +1,53 @@
 //! Keep independent causes, including every caller of a shared script.
 use super::super::{containers, self_selecting};
-use super::{ELSEWHERE, Line, Reader, SESSION, argv, base, names_session};
+use super::{ELSEWHERE, Line, Origin, Reader, SESSION, base, names_session};
 use fastgate_cache::Unkeyable;
 use std::collections::BTreeSet;
+
+/// The sole decision point for every proposed refusal. An inert route
+/// cannot remove evidence from an independent occurrence.
+#[derive(Default)]
+pub(super) struct Refusals {
+    kept: BTreeSet<(Option<String>, String)>,
+    #[cfg(test)]
+    pub(super) suppressed: Vec<(String, super::proof::Inert)>,
+}
+
+impl Refusals {
+    fn record(
+        &mut self,
+        caller: Option<String>,
+        reason: String,
+        proof: Option<&super::proof::Inert>,
+    ) {
+        if let Some(_proof) = proof {
+            #[cfg(test)]
+            self.suppressed.push((reason, _proof.clone()));
+            return;
+        }
+        self.kept.insert((caller, reason));
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+}
 
 impl Reader<'_> {
     pub(super) fn judge(&mut self, line: &Line) {
         let words: Vec<&str> = line.words.iter().map(String::as_str).collect();
-        if line.inputs_only {
-            self.found.git |= words.iter().any(|w| matches!(base(w), "git" | "eval"));
-            return;
-        }
         let place = line
             .from
             .as_ref()
             .map(|from| format!(" in `{from}`"))
             .unwrap_or_default();
         let mut add = |reason| {
-            self.reasons.insert((line.caller(), reason));
+            self.reasons
+                .record(line.caller(), reason, line.proof.as_ref());
         };
-        let operands = if line.opaque {
-            &words[..]
-        } else {
-            &words[..argv::data_start(&line.words)]
-        };
+        let operands = &words[..];
         let mut choices = self_selecting::choices(operands, line.certain);
-        if (line.opaque || operands[0].is_empty())
+        if (line.origin != Origin::Call || operands[0].is_empty())
             && let Some(choice) = self_selecting::possible_comparison(operands)
             && !choices.contains(&choice)
         {
@@ -36,7 +58,11 @@ impl Reader<'_> {
                 "`{choice}`{place} chooses its tests by Git's history or the last run"
             ));
         }
-        let programs = if line.opaque { &words[..] } else { &words[..1] };
+        let programs = if line.origin != Origin::Call {
+            &words[..]
+        } else {
+            &words[..1]
+        };
         for &word in programs {
             let program = base(word);
             self.found.git |= matches!(program, "eval" | "git");
@@ -68,7 +94,7 @@ impl Reader<'_> {
 
     pub(super) fn explain(&self) -> Unkeyable {
         let mut explanations = Vec::new();
-        for (from, reason) in &self.reasons {
+        for (from, reason) in &self.reasons.kept {
             let mut via = BTreeSet::new();
             let mut pending: Vec<_> = from.iter().collect();
             while let Some(file) = pending.pop() {
@@ -88,7 +114,7 @@ impl Reader<'_> {
             }
             explanations.push(explanation);
         }
-        Unkeyable(explanations.join("\n"))
+        Unkeyable(explanations.join("\n") + &self.found.data_note())
     }
 }
 

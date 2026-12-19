@@ -57,6 +57,7 @@ fn a_pass_holds_the_versions_of_the_tool_and_its_runtime_and_the_install() {
 
     let bun = SuiteTool::Bun {
         isolate: true,
+        bunfig: None,
         files: None,
     };
     let (found, files) = facts(&[], &suite(bun.clone(), None, &["mise", "exec", "--"]));

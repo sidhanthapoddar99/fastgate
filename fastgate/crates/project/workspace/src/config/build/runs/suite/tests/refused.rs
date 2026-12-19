@@ -284,6 +284,8 @@ fn a_project_launcher_replaces_the_program_only_with_a_final_argument_list() {
 #[test]
 fn a_runner_owns_the_file_list_and_runtime_it_keys() {
     for body in [
+        "runner='bun'\nbunfig='../outside'",
+        "runner='bun'\nbunfig='config.toml'\nargs=['--config=other.toml']",
         "runner='bun'\ntest-files={patterns=['!only']}",
         "runner='bun'\ntest-files={root='../out',patterns=['*.ts']}",
         "runner='bun'\ntest-files={patterns=['../*.ts']}",
@@ -294,7 +296,7 @@ fn a_runner_owns_the_file_list_and_runtime_it_keys() {
     ] {
         let (_, key, why) = fault(body);
         assert!(
-            key.contains("test-files") || key.contains("runtime"),
+            key.contains("bunfig") || key.contains("test-files") || key.contains("runtime"),
             "{body}: {key} {why}"
         );
     }

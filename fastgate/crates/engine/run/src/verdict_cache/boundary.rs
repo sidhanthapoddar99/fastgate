@@ -70,7 +70,9 @@ impl Contracts {
             let assigns = ["boundary", "reads", "rewrites"]
                 .iter()
                 .any(|key| layer.tree.at(&["target", target, key]).is_some());
-            let excludes = layer.tree.at(&["cache", "exclude"]).is_some();
+            let excludes = ["exclude", "data-names"]
+                .iter()
+                .any(|key| layer.tree.at(&["cache", key]).is_some());
             if !scopes && !assigns && !excludes && layer.file.as_ref() != Some(&loaded.file) {
                 continue;
             }

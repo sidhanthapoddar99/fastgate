@@ -224,10 +224,12 @@ mod tests {
             plain(SuiteTool::Jest),
             plain(SuiteTool::Bun {
                 isolate: false,
+                bunfig: None,
                 files: None,
             }),
             plain(SuiteTool::Bun {
                 isolate: true,
+                bunfig: None,
                 files: None,
             }),
             Suite {

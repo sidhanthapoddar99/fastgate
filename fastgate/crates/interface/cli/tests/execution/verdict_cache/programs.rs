@@ -142,6 +142,21 @@ const result=spawnSync("git diff --cached --quiet", {shell:true});
 process.exit(result.status ?? 2);"#,
     );
     commit(project.root(), "literal shell child");
+    index_changes_selection(project);
+}
+
+#[test]
+fn a_quoted_here_document_can_run_an_index_probe() {
+    let project = Project::command(COMMAND);
+    project.write(
+        "note",
+        &format!("{NOTE}sh <<'END'\ngit diff --cached --quiet\nEND\n"),
+    );
+    commit(project.root(), "quoted shell input");
+    index_changes_selection(project);
+}
+
+fn index_changes_selection(project: Project) {
     project.write("data/input.txt", "unstaged");
     project.fresh_once("no staged changes");
     crate::common::git(project.root(), &["add", "data/input.txt"]);
@@ -171,6 +186,20 @@ fn a_constant_git_child_cannot_reuse_a_selection_after_the_comparison_ref_moves(
 const result=Bun.spawnSync([tool,"diff","--name-only","comparison"]);
 process.exit(result.exitCode || (result.stdout.length ? 1 : 0));"#,
     );
+    comparison_changes_selection(project);
+}
+
+#[test]
+fn shell_positional_parameters_can_name_a_moving_comparison() {
+    let project = Project::command(COMMAND);
+    project.write(
+        "note",
+        &format!("{NOTE}sh -c 'exec \"$@\"' dummy git diff --name-only --exit-code comparison\n"),
+    );
+    comparison_changes_selection(project);
+}
+
+fn comparison_changes_selection(project: Project) {
     commit(project.root(), "a comparison ref");
     crate::common::git(project.root(), &["branch", "comparison"]);
     let doc = project.fresh("the reference points at the current revision");
@@ -189,4 +218,76 @@ process.exit(result.exitCode || (result.stdout.length ? 1 : 0));"#,
         String::from_utf8_lossy(&out.stdout)
     );
     assert_eq!(project.ran(), 2);
+}
+
+#[test]
+fn declared_data_names_are_local_keyed_inputs_and_visible_in_why() {
+    let narrow = format!(
+        "[boundary.scripts]\npaths=['note','copy.ts','other.ts']\n{COMMAND}boundary='scripts'\n"
+    );
+    let config = format!("[cache.data-names]\n'copy.ts'=['helper']\n{narrow}");
+    let project = Project::command(&config);
+    project.write("note", &format!("{NOTE}if false; then bun copy.ts; fi\n"));
+    project.write("copy.ts", "const copied = ['helper'].includes(name);");
+    project.write("helper", "docker info");
+    commit(project.root(), "a filename in the copy list");
+    let report = project.fresh_once("only a filename");
+    let id = report["run_id"].as_str().unwrap();
+    for args in [vec!["why", "t"], vec!["why", "t", "--run", id, "--json"]] {
+        let output = project.sample.kept_command().args(args).output().unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            output.status.success()
+                && text.contains("cache.data-names")
+                && text.contains("copy.ts")
+                && text.contains("helper"),
+            "{text}"
+        );
+    }
+    project.write("helper", "docker ps");
+    project.fresh_once("the copied script still counts");
+    project.write("other.ts", "const x=['helper'].includes(name);");
+    project.write(
+        "note",
+        &format!("{NOTE}if false; then bun copy.ts; bun other.ts; fi\n"),
+    );
+    assert!(project.fresh("other file").to_string().contains("docker"));
+    project.write("note", &format!("{NOTE}if false; then bun copy.ts; fi\n"));
+    project.write("copy.ts", "Bun.spawn(['helper'])");
+    assert!(
+        project
+            .fresh("a parsed launch wins")
+            .to_string()
+            .contains("docker")
+    );
+    project.write("copy.ts", "const copied = ['helper'].includes(name);");
+    project.configure(&narrow);
+    assert!(
+        project
+            .fresh("removed declaration")
+            .to_string()
+            .contains("docker")
+    );
+}
+
+#[test]
+fn stale_data_names_warn_without_stopping_check() {
+    let project = Project::command(&format!(
+        "[cache.data-names]\n'missing.ts'=['one']\n'note'=['two']\n{COMMAND}"
+    ));
+    let output = project
+        .sample
+        .kept_command()
+        .args(["check", "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success() && text.matches("FG4025").count() >= 2,
+        "{text}"
+    );
+    assert!(
+        text.contains("missing.ts") && text.contains("two"),
+        "{text}"
+    );
 }

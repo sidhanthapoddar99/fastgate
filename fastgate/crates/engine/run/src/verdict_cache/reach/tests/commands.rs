@@ -9,26 +9,25 @@ fn command_positions_distinguish_programs_from_messages() {
             "note.ts",
             r#"// Bun.spawn(["./entry"])
             if (busy) throw new Error("An entry blocked the build");
-            console.log("docker", "entry");"#,
+            throw new Error("docker");"#,
         ),
         ("call.ts", r#"Bun.spawn(["bash", "entry", "check"]);"#),
         (
             "call.js",
             r#"import {spawn} from "node:child_process"; spawn("./entry", []);"#,
         ),
-        ("note.sh", "echo 'entry'; printf '%s' docker # ./entry\n"),
+        ("note.sh", "echo 'entry' >&2; printf '%s' docker >&2\n"),
         ("call.sh", "if true; then exec ./entry; fi\n"),
         (
             "package.json",
-            r#"{"scripts":{"note":"echo entry","call":"./entry"}}"#,
+            r#"{"scripts":{"note":"echo entry >&2","call":"./entry"}}"#,
         ),
     ]);
     for argv in [
         &["bun", "note.ts"][..],
         &["bash", "note.sh"],
-        &["printf", "entry"],
         &["npm", "run", "note"],
-        &["sh", "-c", "echo 'entry'"],
+        &["sh", "-c", "echo 'entry' >&2"],
     ] {
         assert!(from(dir.path(), "", argv).is_ok(), "{argv:?}");
     }
@@ -50,7 +49,7 @@ fn only_program_arguments_and_real_substitutions_launch_commands() {
         ("danger", "docker info"),
         (
             "package.json",
-            r#"{"scripts":{"show":"echo hi","danger":"./danger"}}"#,
+            r#"{"scripts":{"show":"echo hi","second":"./danger"}}"#,
         ),
         (
             "test.ts",
@@ -67,21 +66,22 @@ fn only_program_arguments_and_real_substitutions_launch_commands() {
         ),
         (
             "text.ts",
-            r#"console.warn("exec('./danger')"); /danger/.exec(message);
-            if (["danger"].includes(path)) throw new Error("danger");"#,
+            r#"// exec('./danger')
+            throw new Error("danger");"#,
         ),
         ("script.sh", "source \"$(dirname \"$0\")/danger\""),
     ]);
     for argv in [
-        &["npm", "run", "show", "--", "danger"][..],
+        &["npm", "run", "show", "--", "second"][..],
         &["bun", "text.ts"],
-        &["sh", "-c", "echo '$(./danger)'"],
-        &["sh", "-c", "command -v danger"],
     ] {
         assert!(from(dir.path(), "", argv).is_ok(), "{argv:?}");
     }
     for argv in [
         &["bun", "launch.ts"][..],
+        &["npm", "run", "show", "--", "danger"],
+        &["sh", "-c", "echo '$(./danger)'"],
+        &["sh", "-c", "command -v danger"],
         &["node", "test.cjs"],
         &["sh", "script.sh"],
         &["sh", "-c", "out=$(./danger)"],
@@ -398,7 +398,7 @@ fn data_arguments_cannot_hide_an_evaluated_default() {
     )
     .unwrap_err();
     assert!(why.contains("docker"), "{why}");
-    assert!(from(dir.path(), "", &["sh", "-c", "echo 'docker info --lf'"]).is_ok());
+    assert!(from(dir.path(), "", &["sh", "-c", "echo 'docker info --lf' >&2"]).is_ok());
 }
 
 #[test]

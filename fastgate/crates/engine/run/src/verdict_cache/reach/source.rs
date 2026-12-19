@@ -10,12 +10,13 @@ use std::{
     sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
-const LARGEST: usize = 256 << 10;
+pub(super) const LARGEST: usize = 256 << 10;
 type Key = (PathBuf, [u8; 32]);
 type Cell = Arc<OnceLock<Option<Arc<Source>>>>;
 
 #[derive(Default)]
 pub(in crate::verdict_cache) struct Sources {
+    declarations: BTreeMap<PathBuf, Vec<String>>,
     files: Mutex<BTreeMap<Key, Cell>>,
     inline: Mutex<BTreeMap<String, Arc<OnceLock<Arc<Commands>>>>>,
 }
@@ -38,6 +39,20 @@ impl Recipe {
 }
 
 impl Sources {
+    pub(in crate::verdict_cache) fn new(
+        root: &Path,
+        cache: &fastgate_workspace::config::CacheSection,
+    ) -> Self {
+        Self {
+            declarations: cache
+                .data_names
+                .iter()
+                .map(|(path, names)| (root.join(path), names.value.clone()))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
     /// A -c body or the selected recipes of a make invocation. Keep the
     /// syntax before target-specific variable expansion whenever possible.
     pub(super) fn shell(&self, text: &str) -> Arc<Commands> {
@@ -65,7 +80,14 @@ impl Sources {
                 return None;
             }
             let text = String::from_utf8(bytes).ok()?;
-            Some(Arc::new(parse(path, text)))
+            let mut source = parse(path, text);
+            if !self.declarations.is_empty()
+                && let Source::Program(commands) = &mut source
+                && let Some(names) = self.declarations.get(&files.root().join(path))
+            {
+                super::proof::declared(commands, names);
+            }
+            Some(Arc::new(source))
         })
         .clone()
     }

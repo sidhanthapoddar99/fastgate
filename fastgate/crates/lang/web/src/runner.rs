@@ -98,7 +98,11 @@ impl WebRunner<'_> {
         let mut results = Results::new(filter, sink);
         let _run = fastgate_base::trace::target_span("web_test", ctx.target);
         let ended = match self.suite.tool {
-            SuiteTool::Bun { isolate, .. } => bun::run(&start, isolate, &mut results)?,
+            SuiteTool::Bun {
+                isolate,
+                ref bunfig,
+                ..
+            } => bun::run(&start, isolate, bunfig.as_deref(), &mut results)?,
             _ => node::run(&start, self.jest_cache, self.fresh, &mut results)?,
         };
         Ok(report::executed(

@@ -316,6 +316,14 @@ pub const PROJECT_DRIVER: Code = Code {
     next: Some("fastgate config explain target.launcher"),
 };
 
+pub const BUN_EXTRA_ARGS: Code = Code {
+    id: "FG6044",
+    exit: ExitClass::Usage,
+    title: "extra Bun arguments can change the selected test files",
+    explain: "This target runs fresh. To reuse passes with test-files, remove args. Set bunfig for a custom config.",
+    next: Some("fastgate config explain target.test-files"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -347,4 +355,5 @@ pub const ALL: &[&Code] = &[
     &SKIP_MATCHES_NOTHING,
     &RUN_LEAVES_INPUT,
     &PROJECT_DRIVER,
+    &BUN_EXTRA_ARGS,
 ];

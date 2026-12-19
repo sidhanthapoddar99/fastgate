@@ -6,6 +6,8 @@ mod argv;
 mod follow;
 mod javascript;
 mod judge;
+mod proof;
+pub use proof::check_data_names;
 mod shell;
 mod source;
 pub(super) use source::Sources;
@@ -43,6 +45,8 @@ pub(super) struct Reach {
     pub(super) computed: BTreeSet<String>,
     /// A literal script was listed, but outside the original content scope.
     pub(super) omitted: bool,
+    pub(super) declarations: BTreeSet<(String, String)>,
+    pub(super) data_files: BTreeSet<PathBuf>,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,
 }
@@ -51,7 +55,8 @@ pub(super) struct Reach {
 struct Commands {
     calls: Vec<Call>,
     possible: Vec<String>,
-    data: Vec<String>,
+    data: Vec<proof::Inert>,
+    declared: BTreeSet<String>,
     settings: Vec<String>,
     computed: BTreeSet<usize>,
     unknown: bool,
@@ -72,19 +77,28 @@ impl Commands {
         self.calls.extend(other.calls);
         self.possible.extend(other.possible);
         self.data.extend(other.data);
+        self.declared.extend(other.declared);
         self.settings.extend(other.settings);
         self.computed.extend(other.computed);
         self.unknown |= other.unknown;
     }
 }
 
-/// A command with its arguments still separate.
+/// Parsed program positions, all original arguments, or the words of a source file.
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Call,
+    Arguments,
+    Source,
+}
+
 #[derive(Clone)]
 struct Line {
     words: Vec<String>,
     settings: Vec<String>,
-    opaque: bool,
-    inputs_only: bool,
+    origin: Origin,
+    proof: Option<proof::Inert>,
+    inline: u8,
     /// Where its relative paths may begin, relative to the checkout's top.
     folders: Vec<PathBuf>,
     depth: u8,
@@ -111,7 +125,7 @@ impl Line {
 struct Visit {
     source: String,
     settings: Vec<String>,
-    inputs_only: bool,
+    inert: bool,
     certain: bool,
 }
 
@@ -125,7 +139,7 @@ struct Reader<'a> {
     /// What was followed: a file, with the recipes taken from it.
     seen: BTreeMap<Visit, BTreeMap<PathBuf, u8>>,
     found: Reach,
-    reasons: BTreeSet<(Option<String>, String)>,
+    reasons: judge::Refusals,
     callers: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -140,6 +154,21 @@ pub(super) fn reach(
     containers: bool,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
 ) -> Result<Reach, Unkeyable> {
+    let reader = walk(sources, files, env, containers, commands);
+    if reader.reasons.is_empty() {
+        Ok(reader.found)
+    } else {
+        Err(reader.explain())
+    }
+}
+
+fn walk<'a>(
+    sources: &'a Sources,
+    files: &'a Files,
+    env: &'a BTreeMap<String, String>,
+    containers: bool,
+    commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
+) -> Reader<'a> {
     let mut reader = Reader {
         sources,
         files,
@@ -148,7 +177,7 @@ pub(super) fn reach(
         queue: Vec::new(),
         seen: BTreeMap::new(),
         found: Reach::default(),
-        reasons: BTreeSet::new(),
+        reasons: Default::default(),
         callers: BTreeMap::new(),
     };
     for (folder, argv) in commands {
@@ -156,8 +185,9 @@ pub(super) fn reach(
         reader.enqueue(Line {
             words: argv,
             settings: Vec::new(),
-            opaque: false,
-            inputs_only: false,
+            origin: Origin::Call,
+            proof: None,
+            inline: 0,
             folders: vec![folder.to_owned()],
             depth: 0,
             from: None,
@@ -170,11 +200,7 @@ pub(super) fn reach(
         reader.follow(&line);
         reader.found.words.extend(line.words);
     }
-    if reader.reasons.is_empty() {
-        Ok(reader.found)
-    } else {
-        Err(reader.explain())
-    }
+    reader
 }
 
 impl Reader<'_> {
@@ -187,7 +213,7 @@ impl Reader<'_> {
         let visit = Visit {
             source,
             settings,
-            inputs_only: line.inputs_only,
+            inert: line.proof.is_some(),
             certain: line.certain,
         };
         let reached = self.seen.entry(visit).or_default();
@@ -201,7 +227,7 @@ impl Reader<'_> {
     }
 
     fn uncertain(&mut self, line: &Line, at: usize) {
-        if line.inputs_only {
+        if line.proof.is_some() {
             return;
         }
         self.found.git = true;
@@ -215,7 +241,7 @@ impl Reader<'_> {
         if line.words.is_empty() {
             return;
         }
-        if !line.opaque {
+        if line.origin == Origin::Call {
             // The wrapper can select a Python environment or a toolchain of its own.
             let skip = line.words.len() - argv::program(&line.words).len();
             line.settings.extend(
@@ -224,32 +250,12 @@ impl Reader<'_> {
                     .filter(|word| word.contains('='))
                     .cloned(),
             );
-            let program = argv::program(&line.words);
-            if !matches!(argv::action(program), argv::Action::Shell(_)) {
-                let data = skip + argv::data_start(program);
-                self.candidates(&line, &line.words[..data], false);
-                self.candidates(&line, &line.words[data..], true);
-            }
-            self.found.words.extend(line.words.drain(..skip));
-            if let argv::Action::Shell(body) = argv::action(&line.words) {
-                if line.depth < DEEPEST {
-                    line.depth += 1;
-                    let expanded;
-                    let body = if body.starts_with('$') && !body.contains(char::is_whitespace) {
-                        expanded = expand(body, self.env);
-                        if expanded.is_empty() {
-                            self.uncertain(&line, 1);
-                        }
-                        expanded.as_str()
-                    } else {
-                        body
-                    };
-                    self.commands(&line, &self.sources.shell(body));
-                } else {
-                    self.uncertain(&line, 1);
-                }
+            if let argv::Action::Shell(body) = argv::action(&line.words[skip..]) {
+                self.inline(&line, body);
                 return;
             }
+            self.candidates(&line, &line.words, Origin::Arguments);
+            self.found.words.extend(line.words.drain(..skip));
             for word in &mut line.words {
                 if word.contains('$') {
                     *word = expand(word, self.env);
@@ -259,7 +265,48 @@ impl Reader<'_> {
         self.queue.push(line);
     }
 
-    fn candidates(&mut self, parent: &Line, words: &[String], data: bool) {
+    fn inline(&mut self, line: &Line, body: &str) {
+        if line.inline >= 8 {
+            self.candidates(line, &line.words, Origin::Arguments);
+            self.uncertain(line, 1);
+            return;
+        }
+        let expanded;
+        let source = if body.starts_with('$') && !body.contains(char::is_whitespace) {
+            expanded = expand(body, self.env);
+            if expanded.is_empty() {
+                self.uncertain(line, 1);
+            }
+            expanded.as_str()
+        } else {
+            body
+        };
+        let commands = self.sources.shell(source);
+        // The shell can execute any trailing positional parameter. Only
+        // substitute the exact body whose diagnostic spans were proved.
+        if commands.data.is_empty() || source != body {
+            self.candidates(line, &line.words, Origin::Arguments);
+        } else {
+            let mut words = line.words.clone();
+            if let Some(at) = line
+                .words
+                .iter()
+                .position(|arg| std::ptr::eq(arg.as_str(), body))
+            {
+                words[at] = commands.possible.join(" ");
+            }
+            self.candidates(line, &words, Origin::Arguments);
+        }
+        self.commands(
+            &Line {
+                inline: line.inline + 1,
+                ..line.clone()
+            },
+            &commands,
+        );
+    }
+
+    fn candidates(&mut self, parent: &Line, words: &[String], origin: Origin) {
         if words.is_empty() {
             return;
         }
@@ -270,8 +317,7 @@ impl Reader<'_> {
         if !words.is_empty() {
             self.queue.push(Line {
                 words,
-                opaque: true,
-                inputs_only: parent.inputs_only || data,
+                origin,
                 ..parent.clone()
             });
         }
@@ -287,8 +333,25 @@ impl Reader<'_> {
             settings: settings.clone(),
             ..parent.clone()
         };
-        self.candidates(&inherited, &commands.possible, false);
-        self.candidates(&inherited, &commands.data, true);
+        self.candidates(&inherited, &commands.possible, Origin::Source);
+        if !commands.declared.is_empty()
+            && let Some(path) = &parent.from
+        {
+            self.found.data_files.insert(self.files.root().join(path));
+            self.found.declarations.extend(
+                commands
+                    .declared
+                    .iter()
+                    .map(|name| (path.clone(), name.clone())),
+            );
+        }
+        for proof in &commands.data {
+            let data = Line {
+                proof: Some(proof.clone()),
+                ..inherited.clone()
+            };
+            self.candidates(&data, proof.words(), Origin::Source);
+        }
         for &at in &commands.computed {
             self.uncertain(parent, at);
         }
@@ -321,6 +384,13 @@ impl Reader<'_> {
 }
 
 impl Reach {
+    pub(super) fn data_note(&self) -> String {
+        self.declarations
+            .iter()
+            .map(|(source, name)| format!(". cache.data-names treats {name} in {source} as data"))
+            .collect()
+    }
+
     /// The answers may name the branch.
     pub(super) fn asks_branch(&self) -> bool {
         BRANCH.iter().any(|word| self.words.contains(*word))

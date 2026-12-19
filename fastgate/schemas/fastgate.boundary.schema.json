@@ -264,6 +264,10 @@
       "description": "For Bun, choose an exact set of files in place of `paths`.",
       "$ref": "#/$defs/TestFiles"
     },
+    "bunfig": {
+      "type": "string",
+      "description": "For Bun, a config file relative to the working directory."
+    },
     "isolate": {
       "type": "boolean",
       "description": "For Bun: give each test file its own globals. Defaults to true."
@@ -656,6 +660,10 @@
         "test-files": {
           "description": "For Bun, choose an exact set of files in place of `paths`.",
           "$ref": "#/$defs/TestFiles"
+        },
+        "bunfig": {
+          "type": "string",
+          "description": "For Bun, a config file relative to the working directory."
         },
         "isolate": {
           "type": "boolean",

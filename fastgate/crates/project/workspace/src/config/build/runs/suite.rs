@@ -66,6 +66,20 @@ pub struct Suite {
 }
 
 impl Suite {
+    /// Extra Bun operands can change the set of files the runner selected.
+    pub fn selection_refusal(&self) -> Option<&'static fastgate_diag::Code> {
+        use fastgate_diag::codes::run::{BUN_EXTRA_ARGS, PROJECT_DRIVER};
+        match self.tool {
+            SuiteTool::Bun { files: Some(_), .. } if !self.args.is_empty() => Some(&BUN_EXTRA_ARGS),
+            SuiteTool::Bun { .. } | SuiteTool::Vitest { .. } | SuiteTool::Jest
+                if self.driver().is_some() =>
+            {
+                Some(&PROJECT_DRIVER)
+            }
+            _ => None,
+        }
+    }
+
     /// A project driver chooses the program and accepts the runner's own flags.
     pub fn driver(&self) -> Option<&[String]> {
         let (last, program) = self.launcher.split_last()?;
@@ -99,6 +113,8 @@ pub enum SuiteTool {
         isolate: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         files: Option<TestFiles>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bunfig: Option<String>,
     },
     Cmake {
         /// The folder of the top `CMakeLists.txt`, below the project root, or `.`.

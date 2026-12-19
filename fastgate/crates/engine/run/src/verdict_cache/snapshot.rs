@@ -54,6 +54,7 @@ pub(super) fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> V
 pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
     pub(super) computed: BTreeSet<String>,
+    pub(super) data_note: String,
     pub(super) test_files: Option<Vec<String>>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
@@ -80,6 +81,7 @@ impl Snapshot {
         Self {
             warning,
             computed: BTreeSet::new(),
+            data_note: String::new(),
             test_files: None,
             files,
             inputs,
@@ -276,6 +278,14 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
+        let data_note = reach.data_note();
+        facts.extend(
+            reach
+                .declarations
+                .iter()
+                .map(|(source, name)| (format!("cache.data-names:{source}"), name.clone())),
+        );
+        files.extend(reach.data_files.iter().cloned());
         let computed = !reach.computed.is_empty();
         let wide = if computed {
             listing.checkout(until())?
@@ -370,6 +380,7 @@ impl Reader<'_> {
             scope(&mut inputs, &request, target, listing, &outputs, computed)?;
         }
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
+        snapshot.data_note = data_note;
         snapshot.computed = reach.computed;
         snapshot.test_files = test_files;
         Ok(snapshot)

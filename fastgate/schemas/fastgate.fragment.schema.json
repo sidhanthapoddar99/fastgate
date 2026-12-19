@@ -351,6 +351,16 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "data-names": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "Exact filenames used as data in each project-relative script. A parsed command still counts."
+        },
         "reuse": {
           "$ref": "#/$defs/Reuse",
           "description": "Which earlier passes a run reuses. `false` is `--no-cache` for every run.",
@@ -1303,6 +1313,10 @@
           "description": "For Bun, choose an exact set of files in place of `paths`.",
           "$ref": "#/$defs/TestFiles"
         },
+        "bunfig": {
+          "type": "string",
+          "description": "For Bun, a config file relative to the working directory."
+        },
         "isolate": {
           "type": "boolean",
           "description": "For Bun: give each test file its own globals. Defaults to true."
@@ -2031,6 +2045,10 @@
         "test-files": {
           "description": "For Bun, choose an exact set of files in place of `paths`.",
           "$ref": "#/$defs/TestFiles"
+        },
+        "bunfig": {
+          "type": "string",
+          "description": "For Bun, a config file relative to the working directory."
         },
         "isolate": {
           "type": "boolean",

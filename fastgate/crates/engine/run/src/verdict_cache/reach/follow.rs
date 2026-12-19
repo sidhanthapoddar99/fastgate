@@ -1,7 +1,7 @@
 //! Which files a line of words leads to.
 
 use super::recipes::reached;
-use super::{DEEPEST, Line, Reader, argv, base, expand, script, source::Source};
+use super::{DEEPEST, Line, Origin, Reader, argv, base, expand, script, source::Source};
 
 use fastgate_cache::files::Kind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,14 +79,14 @@ impl Reader<'_> {
         let words: BTreeSet<&str> = line.words.iter().map(String::as_str).collect();
         let folders = self.folders(line, &words);
         let program = &line.words[0];
-        let tools: BTreeSet<_> = if line.opaque {
+        let tools: BTreeSet<_> = if line.origin != Origin::Call {
             words.iter().map(|w| base(w)).collect()
         } else {
             [base(program)].into()
         };
         let runs = |name: &str| tools.contains(name);
         // Without a parser for the source language, retain conservative script recursion.
-        let mut scripts = if line.opaque {
+        let mut scripts = if line.origin != Origin::Call {
             words.iter().copied().collect()
         } else {
             vec![program.as_str()]
@@ -189,8 +189,11 @@ impl Reader<'_> {
             self.uncertain(parent, 1);
             return;
         };
+        if parent.proof.is_some() {
+            self.found.data_files.insert(self.files.root().join(path));
+        }
         let shown = path.to_string_lossy().into_owned();
-        if !parent.inputs_only
+        if parent.proof.is_none()
             && !matches!(mode, Mode::Package)
             && let Some(caller) = parent.caller()
         {
@@ -212,8 +215,9 @@ impl Reader<'_> {
             certain: parent.certain && matches!(mode, Mode::Package),
             from: Some(shown.clone()),
             task: None,
-            opaque: false,
-            inputs_only: parent.inputs_only,
+            origin: Origin::Call,
+            proof: parent.proof.clone(),
+            inline: 0,
         };
         match source.as_ref() {
             Source::Package(scripts) if matches!(mode, Mode::Package) => {
@@ -231,12 +235,20 @@ impl Reader<'_> {
         line: &Line,
         scripts: &BTreeMap<String, super::source::Recipe>,
     ) {
-        let tasks = if parent.opaque {
-            parent.words.iter().map(String::as_str).collect()
+        let tasks = if parent.origin != Origin::Call {
+            let args = argv::program(&parent.words);
+            let forwarded = parent.origin == Origin::Arguments
+                && args.first().is_some_and(|w| PACKAGES.contains(&base(w)));
+            parent
+                .words
+                .iter()
+                .take_while(|s| !forwarded || *s != "--")
+                .map(String::as_str)
+                .collect()
         } else {
             argv::tasks(&parent.words)
         };
-        let dynamic = !parent.opaque
+        let dynamic = parent.origin == Origin::Call
             && tasks
                 .iter()
                 .any(|s| s.is_empty() || s.contains(['*', '?', '$']));
@@ -252,7 +264,7 @@ impl Reader<'_> {
                 ..line.clone()
             };
             let key = task.caller().expect("a script has a manifest");
-            if !parent.inputs_only
+            if parent.proof.is_none()
                 && let Some(caller) = parent.caller()
             {
                 self.callers.entry(key.clone()).or_default().insert(caller);
@@ -284,7 +296,7 @@ impl Reader<'_> {
             };
             self.enqueue(Line {
                 words,
-                opaque: true,
+                origin: Origin::Source,
                 ..line.clone()
             });
         }

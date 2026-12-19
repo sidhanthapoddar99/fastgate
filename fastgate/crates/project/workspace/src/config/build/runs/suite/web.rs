@@ -98,6 +98,7 @@ pub(super) const BUN: Rules = Rules {
         "launcher",
         "isolate",
         "test-files",
+        "bunfig",
     ],
     owned: &[
         Owned {
@@ -153,7 +154,29 @@ pub(super) fn bun(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
             faults.push(files.diagnostic(&BAD_VALUE, why));
         }
     }
+    if let Some(config) = &def.bunfig {
+        if !fastgate_base::path::checkout_label(&config.value)
+            || fastgate_base::forbidden(std::path::Path::new(&config.value))
+        {
+            faults.push(config.diagnostic(
+                &BAD_VALUE,
+                "bunfig must name a project file relative to cwd",
+            ));
+        }
+        if def.launcher.iter().any(|word| word.value == "{args}")
+            || def
+                .args
+                .iter()
+                .any(|arg| arg.value == "--config" || arg.value.starts_with("--config="))
+        {
+            faults.push(config.diagnostic(
+                &BAD_VALUE,
+                "use bunfig without a driver or a second --config",
+            ));
+        }
+    }
     SuiteTool::Bun {
+        bunfig: def.bunfig.as_ref().map(|key| key.value.clone()),
         isolate: def.isolate.as_ref().is_none_or(|isolate| isolate.value),
         files: def.test_files.as_ref().map(|key| key.value.clone()),
     }

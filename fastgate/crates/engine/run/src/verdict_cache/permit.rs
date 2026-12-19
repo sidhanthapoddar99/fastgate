@@ -1,8 +1,7 @@
 //! Whether a target may reuse a pass, and the reasons that say why not.
 
 use super::reach::SESSION_NAMES;
-use fastgate_diag::{Code, codes::run::PROJECT_DRIVER};
-use fastgate_workspace::config::SuiteTool;
+use fastgate_diag::Code;
 use fastgate_workspace::config::{Config, Loaded, RunKind, keys::target::CacheInputs};
 
 pub(super) struct Reason {
@@ -51,9 +50,7 @@ pub(super) fn refusal(loaded: &Loaded, target: &str) -> Option<Reason> {
     {
         reasons.push("the run is inside a database session, whose state is outside the pass key");
     }
-    let driver = matches!(&run.kind, RunKind::Suite(suite)
-        if matches!(suite.tool, SuiteTool::Vitest {..} | SuiteTool::Jest | SuiteTool::Bun{..}) && suite.driver().is_some());
-    let code = driver.then_some(&PROJECT_DRIVER);
+    let code = run.kind.suite().and_then(|s| s.selection_refusal());
     let message;
     if let Some(code) = code {
         message = format!("{} · {}. {}", code.id, code.title, code.explain);

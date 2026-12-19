@@ -1,5 +1,4 @@
 //! Read program arguments of JS and TS process launches, without running the module.
-mod data;
 mod launch;
 use super::{Commands, shell};
 use oxc_allocator::Allocator;
@@ -23,28 +22,14 @@ pub(super) fn parse(path: &Path, text: &str) -> Commands {
     };
     js.commands.unknown = !parsed.diagnostics.is_empty();
     js.visit_program(&parsed.program);
-    let mut possible = text.as_bytes().to_owned();
-    if !js.commands.unknown {
-        for span in js
-            .uses
-            .spans()
-            .into_iter()
-            .chain(parsed.program.comments.iter().map(|c| c.span))
-        {
-            let range = span.start as usize..span.end as usize;
-            js.commands.data.extend(super::script(&text[range.clone()]));
-            possible[range].fill(b' ');
-        }
-    }
-    js.commands.possible.extend(super::script(
-        std::str::from_utf8(&possible).unwrap_or(text),
-    ));
+    js.uses
+        .scan(&mut js.commands, text, &parsed.program.comments);
     js.commands
 }
 
 struct Launches<'a> {
     text: &'a str,
-    uses: data::Uses<'a>,
+    uses: super::proof::Uses<'a>,
     aliases: BTreeMap<String, String>,
     constants: BTreeMap<String, String>,
     commands: Commands,

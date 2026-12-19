@@ -9,12 +9,15 @@ use brush_parser::{
 
 pub(super) fn parse(text: &str) -> Commands {
     let mut commands = Commands::default();
-    Shell {
+    let mut shell = Shell {
         commands: &mut commands,
         nested: 0,
         assigned: Default::default(),
-    }
-    .parse(text);
+        output: Default::default(),
+        piped: false,
+    };
+    shell.parse(text);
+    shell.output.scan(&mut commands, text);
     // Only an engine setting changes the meaning of a later command.
     commands
         .settings
@@ -25,20 +28,25 @@ pub(super) fn parse(text: &str) -> Commands {
 struct Shell<'a> {
     commands: &'a mut Commands,
     nested: usize,
+    output: super::proof::output::Output,
+    piped: bool,
     assigned: std::collections::BTreeMap<String, String>,
 }
 
 impl Shell<'_> {
     fn parse(&mut self, text: &str) {
+        // Capture the whole input before parsing. A quoted here-document
+        // can be the next shell's program even without any expansion.
+        if self.nested > 0 {
+            self.commands.possible.extend(super::script(text));
+        }
         if self.nested >= 8 {
             self.commands.unknown = true;
-            self.commands.possible.extend(super::script(text));
             return;
         }
         let mut parser = Parser::new(text.as_bytes(), &ParserOptions::default());
         let Ok(program) = parser.parse_program() else {
             self.commands.unknown = true;
-            self.commands.possible.extend(super::script(text));
             return;
         };
         self.nested += 1;
@@ -51,9 +59,12 @@ impl Shell<'_> {
     fn list(&mut self, list: &CompoundList) {
         for item in &list.0 {
             for (_, pipeline) in &item.0 {
+                let outer = self.piped;
+                self.piped |= pipeline.seq.len() > 1;
                 for command in &pipeline.seq {
                     self.command(command);
                 }
+                self.piped = outer;
             }
         }
     }
@@ -66,6 +77,7 @@ impl Shell<'_> {
                 self.redirects(redirects.as_ref());
             }
             Command::Function(function) => {
+                self.output.function(&function.fname.value);
                 self.compound(&function.body.0);
                 self.redirects(function.body.1.as_ref());
             }
@@ -156,6 +168,11 @@ impl Shell<'_> {
                 .and_then(|w| w.loc.as_ref())
                 .map_or(1, |s| s.start.line);
             self.resolve(&mut argv, at);
+            self.output.call(
+                simple,
+                self.commands.calls.len(),
+                self.nested == 1 && !self.piped,
+            );
             self.commands.calls.push(argv.into());
         }
     }
@@ -188,6 +205,7 @@ impl Shell<'_> {
 
     fn redirect(&mut self, redirect: &IoRedirect) {
         use IoFileRedirectTarget::*;
+        self.output.redirect(redirect);
         match redirect {
             IoRedirect::File(_, _, Filename(w) | Duplicate(w))
             | IoRedirect::HereString(_, w)

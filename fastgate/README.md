@@ -38,7 +38,7 @@ cwd = "web"
 test-files = { patterns = ["src/**/*.test.ts", "!src/native/**", "src/native/layout.test.ts"] }
 ```
 
-Patterns apply in order. A leading `!` removes matches and a later pattern can bring one back. The last match wins. The runner selects regular files Git tracks or would add, skips deleted files and stops if nothing matches. It records the sorted filenames in the pass key and gives that list to Bun with `./` prefixes. An explicit `--config` in `args` keeps Bun on that configuration without parallel workers loading the default one.
+Patterns apply in order. A leading `!` removes matches and a later pattern can bring one back. The last match wins. The runner selects regular files Git tracks or would add, skips deleted files and stops if nothing matches. It records the sorted filenames in the pass key and gives that list to Bun with `./` prefixes. Use `bunfig = "bunfig.unit.toml"` for a custom file under `cwd`. Its contents count in the pass and Bun runs without parallel workers loading the default config. A target using `test-files` with any extra `args` runs fresh with FG6044 because they can change the file list.
 
 Patterns start at `cwd`. If a preparation step makes a copy, set `test-files.root` to the original folder relative to the project. The runner selects from there and requires matching copies at the same relative paths under `cwd`.
 

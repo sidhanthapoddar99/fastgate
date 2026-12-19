@@ -74,6 +74,15 @@ Look at the other targets too. A target that writes into a shared folder makes e
 
 For a test target, start with its boundary's paths and each boundary it uses, transitively. Apply each boundary's filters as described in `02_config.md` § Boundaries, filters and warnings. Add the target's explicit `reads`, the runner's build inputs, programs, settings and dependencies. An ordinary edit outside this set leaves the target's pass intact. A shared input can invalidate several targets.
 
+If a script only copies a file whose name also names a program, you can declare the exact filename under `[cache.data-names]` in `fastgate.toml`.
+
+```toml
+[cache.data-names]
+"scripts/copy.ts" = ["build"]
+```
+
+This is a promise about every occurrence of that bare name in that script. Check that the name never supplies a computed command. A mistaken promise can reuse a stale pass. The file remains an input. A parsed launch still counts and another script gets no exemption. Use exact project-relative script paths and bare names. The scanner applies declarations to parsed shell and JavaScript or TypeScript scripts. After a run, `fastgate why TARGET` names the declaration it used. `fastgate check` warns with FG4025 when a file or word disappears.
+
 Review the paths against the code, test fixtures and build scripts. For reuse, Git must have the exact project file and relevant configuration fragments at `HEAD`. Git checkout conversions such as CRLF are accepted. This includes files that define boundaries, root filters, output exclusions, the target's assignment or its reads. An unstaged, staged-only or local change to these declarations can still drive selection and a fresh run. It cannot establish a new reusable pass. Commit the reviewed files through the project's usual workflow.
 
 A pass rests on two looks at the files the target counts, one before its run and one after. On Linux, while a boundary's test runs fresh, fastgate also watches the files that nobody named: files that Git ignores, that were there when the target started, that its key leaves out, and that no role claims. An input of the key, an `include`, a `rewrites` file, a file a build tool named, a tool's cache, a build's output folder and fastgate's own state are not watched. The kernel names no reader, so what the watch sees does only this:

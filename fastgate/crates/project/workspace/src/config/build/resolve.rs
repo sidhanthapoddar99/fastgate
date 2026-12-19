@@ -157,6 +157,7 @@ pub fn resolve(
         .iter()
         .map(|name| name.value.clone())
         .collect();
+    check_data_names(file, &mut faults);
     for pass in &file.cache.pass_env {
         if let Some(strip) = file
             .cache
@@ -411,5 +412,33 @@ fn target_of(
         },
         description: def.description.clone(),
         source: location(target, faults),
+    }
+}
+
+fn check_data_names(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
+    for (path, names) in &file.cache.data_names {
+        if !fastgate_base::path::checkout_label(path)
+            || fastgate_base::forbidden(Path::new(path))
+            || path.contains(['*', '?', '[', ']', '{', '}'])
+        {
+            faults.push(names.diagnostic(
+                &codes::config::BAD_VALUE,
+                "use one exact project-relative script path",
+            ));
+        }
+        if names.value.is_empty()
+            || names.value.iter().any(|name| {
+                !fastgate_base::path::checkout_label(name)
+                    || name.starts_with('-')
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        {
+            faults.push(names.diagnostic(
+                &codes::config::BAD_VALUE,
+                "list exact bare filenames without globs, options or paths",
+            ));
+        }
     }
 }

@@ -261,6 +261,9 @@ definitions! {
     /// For Bun, choose an exact set of files in place of `paths`.
     #[serde(skip_serializing_if="Option::is_none")]
     pub test_files: Option<Sourced<TestFiles>>,
+    /// For Bun, a config file relative to the working directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bunfig: Option<Sourced<String>>,
     /// For Bun: give each test file its own globals. Defaults to true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub isolate: Option<Sourced<bool>>,

@@ -18,6 +18,7 @@ pub(super) mod files;
 pub(super) fn run(
     start: &Start<'_>,
     isolate: bool,
+    bunfig: Option<&str>,
     results: &mut Results<'_>,
 ) -> fastgate_diag::Result<Ended> {
     let Start { ctx, .. } = start;
@@ -28,7 +29,22 @@ pub(super) fn run(
     ];
     // A project driver may supply a custom bunfig. Bun's parallel workers also load
     // the default config, which can import modules that the driver explicitly omitted.
-    let parallel = start.suite.driver().is_none()
+    if let Some(file) = bunfig {
+        if fastgate_base::fs::Beneath::open(start.cwd)
+            .and_then(|dir| dir.regular(Path::new(file)))
+            .ok()
+            .flatten()
+            != Some(true)
+        {
+            return Err(super::stopped(
+                ctx,
+                &format!("cannot open bunfig {file} as a regular file"),
+            ));
+        }
+        ours.push(format!("--config=./{file}"));
+    }
+    let parallel = bunfig.is_none()
+        && start.suite.driver().is_none()
         && !start
             .suite
             .args

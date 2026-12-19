@@ -590,8 +590,9 @@ impl<'a> Run<'a> {
         let Looked {
             target,
             mut pending,
-            note,
+            mut note,
         } = looked;
+        note.why.push_str(&pending.before.data_note);
         pending.sampled = sampled;
         self.plan_watch(&target, &mut pending);
         // A read audit reports what a pass would count with no record: it reads none.
@@ -632,6 +633,7 @@ impl<'a> Run<'a> {
                 false => format!(" of {part} alone, not of the whole target"),
             });
         }
+        note.why.push_str(&pending.before.data_note);
         self.decisions.insert(target, (Some(pending.key), note));
         let reused = ReusedPass {
             origin: pass.origin,
