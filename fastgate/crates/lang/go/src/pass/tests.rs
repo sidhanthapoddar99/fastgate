@@ -516,3 +516,68 @@ fn the_folders_go_builds_in_are_named_before_the_first_build() {
         assert!(named.iter().all(|folder| !folder.exists()));
     }
 }
+
+#[test]
+fn oversized_combined_list_falls_back_to_files_only_projection() {
+    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use std::sync::Mutex;
+    let dir = tempfile::tempdir().expect("project");
+    let path = dir.path().join("fastgate.toml");
+    fastgate_workspace::config::migrate::write_test_project(&path, crate::tests::GO_PROJECT)
+        .expect("config");
+    let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
+    let root = loaded.root.clone();
+    let module = format!(
+        r#"{{"ImportPath":"x/a","Name":"a","Dir":"{0}/a","Module":{{"Main":true,"Dir":"{0}"}},"GoFiles":["a.go"]}}"#,
+        root.display()
+    );
+    let list_formats = Mutex::new(Vec::new());
+    let ask = |query: &ToolQuery| match query.args[0].as_str() {
+        "version" => Ok("go version go1.27.4 linux/amd64".to_owned()),
+        "env" => Ok(r#"{"GOOS":"linux","CGO_ENABLED":"0"}"#.to_owned()),
+        "list" => {
+            let format = query.args.iter().find(|a| a.starts_with("-json=")).cloned();
+            list_formats.lock().unwrap().push(format.clone());
+            if format.as_deref() == Some(listed::ALL[0]) {
+                Err(format!(
+                    "`go list` {}",
+                    fastgate_run::verdict_cache::TOO_LARGE
+                ))
+            } else {
+                Ok(module.clone())
+            }
+        }
+        other => Err(format!("unexpected {other}")),
+    };
+    let found = inputs(&root, &loaded.config.runs["go"], &ask).expect("falls back cleanly");
+    assert_eq!(found.packages, paths(&[&format!("{}/a", root.display())]));
+    let formats = list_formats.into_inner().unwrap();
+    assert_eq!(
+        formats,
+        vec![
+            Some(listed::ALL[0].to_owned()),
+            Some(listed::FILES[0].to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn unkeyed_headers_check_matches_the_template_rules() {
+    use crate::listed::package::Package;
+    let printed = r#"
+{"ImportPath":"fmt","Standard":true,"CgoFiles":["c.go"],"SFiles":["s.s"]}
+{"ImportPath":"x/plain","Dir":"/w/p","Module":{"Main":true,"Dir":"/w"},"GoFiles":["p.go"]}
+{"ImportPath":"x/cgo","Dir":"/w/c","Module":{"Main":true,"Dir":"/w"},"CgoFiles":["c.go"]}
+{"ImportPath":"x/asm","Dir":"/w/s","Module":{"Main":true,"Dir":"/w"},"SFiles":["s.s"]}
+{"ImportPath":"dep/asm","Dir":"/mod/dep@v1","Module":{"Dir":"/mod/dep@v1","Version":"v1.0.0"},"SFiles":["s.s"]}
+{"ImportPath":"dep/rep","Dir":"/local/dep","Module":{"Dir":"/local/dep","Version":"v1.0.0","Replace":{"Dir":"/local/dep"}},"SFiles":["s.s"]}
+{"ImportPath":"dep/cgo","Dir":"/mod/c@v1","Module":{"Dir":"/mod/c@v1","Version":"v1.0.0"},"CgoFiles":["c.go"]}
+"#;
+    let packages = Package::read(printed).expect("packages");
+    let unkeyed: Vec<_> = packages
+        .iter()
+        .filter(|p| p.has_unkeyed_headers())
+        .map(|p| p.import_path.as_str())
+        .collect();
+    assert_eq!(unkeyed, ["x/cgo", "x/asm", "dep/rep", "dep/cgo"]);
+}

@@ -25,21 +25,33 @@ impl Launcher {
         cap: Duration,
         probes: Option<&Probes<'_>>,
     ) -> Option<String> {
+        let env = self.plain_query_env(query)?;
+        probes
+            .and_then(|seen| seen.get(query, &env))
+            .or_else(|| ask_tool(query, &env, cap).ok())
+    }
+
+    pub(crate) fn cached_probe(
+        &self,
+        query: &ToolQuery,
+        probes: Option<&Probes<'_>>,
+        ignore_added: &[&str],
+    ) -> Option<String> {
+        let env = self.plain_query_env(query)?;
+        probes?.get_ignoring(query, &env, ignore_added)
+    }
+
+    fn plain_query_env(&self, query: &ToolQuery) -> Option<BTreeMap<String, String>> {
         if !self.wrap.is_empty() || query.cwd != self.root {
             return None;
         }
         let text = |(name, value): (std::ffi::OsString, std::ffi::OsString)| {
             Some((name.into_string().ok()?, value.into_string().ok()?))
         };
-        let env: Option<BTreeMap<String, String>> = self
-            .tool_environment(|_| true)
+        self.tool_environment(|_| true)
             .into_iter()
             .map(text)
-            .collect();
-        let env = env?;
-        probes
-            .and_then(|seen| seen.get(query, &env))
-            .or_else(|| ask_tool(query, &env, cap).ok())
+            .collect()
     }
 }
 

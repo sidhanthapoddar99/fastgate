@@ -320,6 +320,10 @@ impl<'a> Run<'a> {
         let taken = self.take(&jobs, lookups);
         let mut matched = Vec::new();
         for (job, outcome) in jobs.into_iter().zip(taken) {
+            self.probe_envs.insert(
+                job.target.clone(),
+                (job.effective.clone(), job.launched.clone()),
+            );
             match self.finish_lookup(job, outcome, lookups, snapshots) {
                 Ok(Some(found)) => matched.push(found),
                 Ok(None) => {}

@@ -17,14 +17,26 @@ pub(super) fn run(
 ) -> fastgate_diag::Result<Ran> {
     let started = Instant::now();
     let argv = options.test(selection, Some(&trust));
-    // The question costs the run no time of its own: Go builds meanwhile.
-    let (end, wide) = std::thread::scope(|scope| {
-        let wide = scope.spawn(|| ask(ctx, options, &selection.packages));
-        let end = go_test(ctx, options, &argv, ctx.target_cap(), results, sink);
-        (end, wide.join())
-    });
+    let (end, wide) = match super::cached_list(ctx, &selection.packages, listed::ALL) {
+        Some(printed) => {
+            let wide = Wide::read(&printed);
+            let end = go_test(ctx, options, &argv, ctx.target_cap(), results, sink);
+            (end, wide)
+        }
+        None => {
+            // The question costs the run no time of its own: Go builds meanwhile.
+            let (end, wide) = std::thread::scope(|scope| {
+                let wide = scope.spawn(|| ask(ctx, options, &selection.packages));
+                let end = go_test(ctx, options, &argv, ctx.target_cap(), results, sink);
+                (end, wide.join())
+            });
+            (
+                end,
+                wide.unwrap_or_else(|_| Err("the packages could not be read".into())),
+            )
+        }
+    };
     let end = end?;
-    let wide = wide.unwrap_or_else(|_| Err("the packages could not be read".into()));
     let stopped = end.exit.is_none() || end.killed;
     look_again(ctx, trust, stopped || results.saved());
     let again = withdrawn(ctx, only_source, results, &wide);

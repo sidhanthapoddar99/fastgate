@@ -49,7 +49,6 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
             calls
                 .lines()
                 .filter(|call| !call.starts_with("env ") && *call != "version")
-                .filter(|call| !call.contains(",Imports,"))
                 .map(str::to_owned)
                 .collect::<Vec<_>>(),
             doc,

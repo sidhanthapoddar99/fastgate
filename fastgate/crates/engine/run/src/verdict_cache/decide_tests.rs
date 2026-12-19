@@ -708,3 +708,48 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
     assert!(run.probes("t").unwrap().get(&query, env).is_none());
     assert_eq!(run.answers.calls(), 1, "a lookup starts no tool");
 }
+
+#[test]
+fn probe_lookup_allows_only_ignored_added_variables_that_were_absent_or_empty() {
+    let checkout = Checkout::new(vec!["t".into()], |_| "shared.txt");
+    let lang = StubRust {
+        asks_a_tool: true,
+        ..StubRust::default()
+    };
+    let languages = Languages::new().with(&lang);
+    let dir = checkout.claim("probe-ignore-run");
+    let mut run = checkout.run(&checkout.home, &dir, &languages);
+    let query = ToolQuery::new("git", ["--version"], &checkout.loaded.root);
+    let mut launched = checkout.env.clone();
+    launched.insert("GOCACHE".into(), String::new());
+    launched.insert("GOTMPDIR".into(), "/user/tmp".into());
+    run.decide_all(&[("t".into(), launched.clone())]);
+    let probes = run.probes("t").expect("a pending target");
+
+    // Replacing an empty ignored variable matches.
+    let mut filled = launched.clone();
+    filled.insert("GOCACHE".into(), "/shared/cache".into());
+    assert!(
+        probes
+            .get_ignoring(&query, &filled, &["GOCACHE", "GOTMPDIR"])
+            .is_some()
+    );
+
+    // Changing a non-empty ignored variable refuses.
+    let mut changed_set = filled.clone();
+    changed_set.insert("GOTMPDIR".into(), "/other/tmp".into());
+    assert!(
+        probes
+            .get_ignoring(&query, &changed_set, &["GOCACHE", "GOTMPDIR"])
+            .is_none()
+    );
+
+    // Adding a non-ignored variable refuses.
+    let mut extra = filled;
+    extra.insert("GOFLAGS".into(), "-tags=extra".into());
+    assert!(
+        probes
+            .get_ignoring(&query, &extra, &["GOCACHE", "GOTMPDIR"])
+            .is_none()
+    );
+}

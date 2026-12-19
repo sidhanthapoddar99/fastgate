@@ -42,6 +42,17 @@ fn the_list_from_before_the_run_keys_the_pass_it_stores() {
         let (before, after) = asked(&doc);
         assert!(before >= 3, "{doc}");
         assert_eq!(after, before - 1, "{}", doc["stages"]);
+        let test_lists = doc["stages"]
+            .as_array()
+            .expect("stages")
+            .iter()
+            .filter(|stage| stage["name"] == "test_list")
+            .count();
+        assert_eq!(
+            test_lists, 0,
+            "runner should reuse the keyer's bounded go list answer: {}",
+            doc["stages"]
+        );
         assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
     }
 }

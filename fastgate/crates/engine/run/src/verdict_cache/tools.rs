@@ -31,6 +31,9 @@ const LIMIT: Duration = Duration::from_secs(60);
 /// The most a tool may print. A larger answer is refused, never cut.
 const MAX_BYTES: u64 = 32 << 20;
 
+/// Suffix of the error when a tool's output exceeds [`MAX_BYTES`].
+pub const TOO_LARGE: &str = "printed more than the key reads";
+
 /// How the reason ends when a tool ran to its end and gave no answer, such as a version manager that
 /// starts nothing here. Every other reason says the question itself failed.
 pub(super) const NO_ANSWER: &str = "did not succeed";
@@ -68,11 +71,19 @@ pub(crate) struct Probes<'a> {
 
 impl super::Run<'_> {
     pub(crate) fn probes(&self, target: &str) -> Option<Probes<'_>> {
-        let pending = self.pending.get(target)?;
+        let (effective, launched) = self
+            .pending
+            .get(target)
+            .map(|pending| (pending.environment.as_slice(), &pending.launched))
+            .or_else(|| {
+                self.probe_envs
+                    .get(target)
+                    .map(|(effective, launched)| (effective.as_slice(), launched))
+            })?;
         Some(Probes {
             answers: &self.answers,
-            effective: &pending.environment,
-            launched: &pending.launched,
+            effective,
+            launched,
         })
     }
 }
@@ -80,13 +91,45 @@ impl super::Run<'_> {
 impl Probes<'_> {
     /// A pass can leave out volatile variables. A tool must see exactly what it saw before.
     pub(crate) fn get(&self, query: &ToolQuery, env: &BTreeMap<String, String>) -> Option<String> {
-        if env != self.launched {
+        self.get_ignoring(query, env, &[])
+    }
+
+    /// Like [`Self::get`], ignoring variables in `ignore_added` that the runner's `prepare_env`
+    /// filled in when they were absent or empty in the lookup environment.
+    pub(crate) fn get_ignoring(
+        &self,
+        query: &ToolQuery,
+        env: &BTreeMap<String, String>,
+        ignore_added: &[&str],
+    ) -> Option<String> {
+        if !same_probe_env(self.launched, env, ignore_added) {
             return None;
         }
         let asked = (query.clone(), self.effective.to_vec());
         let local = self.answers.local.lock().ok()?;
         local.get(&asked)?.get()?.as_ref().ok().cloned()
     }
+}
+
+fn same_probe_env(
+    launched: &BTreeMap<String, String>,
+    current: &BTreeMap<String, String>,
+    ignore_added: &[&str],
+) -> bool {
+    if ignore_added.is_empty() {
+        return current == launched;
+    }
+    let ignored = |name: &str| ignore_added.contains(&name);
+    let launched_ok = launched.iter().all(|(name, value)| {
+        (ignored(name) && value.is_empty()) || current.get(name) == Some(value)
+    });
+    let current_ok = current
+        .iter()
+        .all(|(name, value)| match launched.get(name) {
+            Some(was) => was == value || (ignored(name) && was.is_empty()),
+            None => ignored(name),
+        });
+    launched_ok && current_ok
 }
 
 impl Answers {
@@ -335,7 +378,7 @@ pub fn run(
         return Err(failed(NO_ANSWER));
     }
     if bytes.len() as u64 > MAX_BYTES {
-        return Err(failed("printed more than the key reads"));
+        return Err(failed(TOO_LARGE));
     }
     String::from_utf8(bytes).map_err(|_| failed("printed text that is not UTF-8"))
 }
