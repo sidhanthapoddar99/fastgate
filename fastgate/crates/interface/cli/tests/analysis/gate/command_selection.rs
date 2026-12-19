@@ -375,3 +375,36 @@ fn an_ignored_input_selects_the_followers_of_its_reader() {
     ran.sort();
     assert_eq!(ran, ["schema-compatible", "schema-valid"], "{doc:#}");
 }
+
+#[test]
+fn an_ignored_input_of_a_test_selects_its_native_followers_whole() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    // `app-tests` counts the generated `app/b.ts`, which Git ignores; Ruff and tsc follow it.
+    let tests = "cache-inputs = \"declared\"\nboundary = 'lane-app-tests'\n";
+    let config = CONFIG.replacen(
+        tests,
+        &format!("{tests}include-ignored = [\"app/b.ts\"]\n"),
+        1,
+    );
+    crate::common::write(root, "fastgate.toml", &config);
+    crate::common::write(root, ".gitignore", "app/b.ts\n");
+    commit(root, "the tests count a generated module");
+    fs::write(root.join("app/b.ts"), "export const broken = '';").unwrap();
+    let doc = gate(&sample, &["--changed"], 1);
+    assert_eq!(statuses(&doc)[..2], ["passed", "failed"], "{doc:#}");
+    assert!(doc.to_string().contains("TS2322"), "{doc:#}");
+    assert!(
+        root.join(".git/tsc.checks").exists(),
+        "tsc checked: {doc:#}"
+    );
+    // Ruff has no changed path to check, so it checks its whole scope.
+    let ruff = fs::read_to_string(root.join(".git/ruff.calls")).unwrap_or_default();
+    assert!(
+        ruff.lines().any(|line| line.contains("lint.py")),
+        "{ruff}\n{doc:#}"
+    );
+}

@@ -138,6 +138,15 @@ fn picks<const N: usize>(
         Some(&inventory.tracked),
         &changes,
     );
+    let unseen = if target.is_none() {
+        crate::selection::unseen::unseen(loaded, repo, &changes)
+    } else {
+        Vec::new()
+    };
+    let unlisted = selection::Unlisted {
+        unverified: &unverified,
+        unseen: &unseen,
+    };
     let mut widen = None;
     let unsure = changed.unsure();
     let picked = kinds
@@ -165,7 +174,7 @@ fn picks<const N: usize>(
                     &changes,
                     repo,
                     unsure.as_ref(),
-                    &unverified,
+                    unlisted,
                     &configs,
                     &mut widen,
                 )
