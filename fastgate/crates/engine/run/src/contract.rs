@@ -155,10 +155,15 @@ impl Afterwards {
 
 impl RunCtx<'_> {
     /// Ask a tool before the first workload, taking its answer from the target's lookup
-    /// only when the question and the whole environment are the same.
-    pub fn ask_initial(&self, query: &crate::language::ToolQuery) -> Option<String> {
+    /// only when the question and the whole environment are the same. Without a fallback
+    /// timeout this only reads the lookup, leaving the caller to handle a miss.
+    pub fn ask_initial(
+        &self,
+        query: &crate::language::ToolQuery,
+        fallback: Option<Duration>,
+    ) -> Option<String> {
         self.launcher
-            .ask_with(query, self.run.timeout, self.probes.as_ref())
+            .ask_with(query, fallback, self.probes.as_ref())
     }
 
     /// Report why this target could not start. The runner decides whether the cause

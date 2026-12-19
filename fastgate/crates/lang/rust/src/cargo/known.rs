@@ -102,7 +102,7 @@ impl Question {
         );
         let given = std::env::vars_os();
         let env = given.filter_map(|(name, value)| Some((name.into_string().ok()?, value)));
-        Self::keyed(key, cwd, env.collect(), limit)
+        Self::keyed(key, cwd, env.collect(), limit, |_| None)
     }
 
     /// The question under `key`, asked from `cwd` with Cargo seeing exactly `env`. `key` must hold
@@ -112,13 +112,15 @@ impl Question {
         cwd: &Path,
         env: BTreeMap<String, OsString>,
         limit: Duration,
+        initial: impl FnOnce(&ToolQuery) -> Option<String>,
     ) -> Option<Self> {
         let before = proof::quiet_before_now();
         let configs = proof::configs_with(cwd, before, |name| env.get(name).cloned())?;
+        let query = ToolQuery::new("cargo", ["-vV"], cwd);
         Some(Self {
             key,
             before,
-            cargo: version(cwd, env, limit)?,
+            cargo: initial(&query).or_else(|| version(&query, env, limit))?,
             configs,
             kept: lock(&ON_DISK).clone(),
         })
@@ -233,16 +235,15 @@ fn prune(folder: &Path, kept: &Path) {
     }
 }
 
-/// Which Cargo answers in `cwd` when it sees `env`. A proxy's own file stays the same when the
+/// Which Cargo answers `query` when it sees `env`. A proxy's own file stays the same when the
 /// toolchain behind it changes, so Cargo says it itself. A toolchain that is not installed is no
 /// answer. A value that is not text is left out, as every question leaves it out.
-fn version(cwd: &Path, env: BTreeMap<String, OsString>, limit: Duration) -> Option<String> {
-    let query = ToolQuery::new("cargo", ["-vV"], cwd);
+fn version(query: &ToolQuery, env: BTreeMap<String, OsString>, limit: Duration) -> Option<String> {
     let env: BTreeMap<String, String> = env
         .into_iter()
         .filter_map(|(name, value)| Some((name, value.into_string().ok()?)))
         .collect();
-    ask_tool(&query, &env, limit).ok()
+    ask_tool(query, &env, limit).ok()
 }
 
 #[cfg(test)]

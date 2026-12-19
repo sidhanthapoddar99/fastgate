@@ -93,6 +93,69 @@ fn reused(fixture: &Sample) -> Value {
     report
 }
 
+#[cfg(unix)]
+#[test]
+fn cargo_version_is_shared_only_until_the_target_runs() {
+    let source = r#"#[test]
+fn edit_toolchain() {
+    std::fs::OpenOptions::new().append(true).open("rust-toolchain.toml")
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"\n# edited\n")).unwrap();
+}"#;
+    let sample = project_with(TARGET, source);
+    sample.write(
+        "rust-toolchain.toml",
+        include_str!("../../../../../../rust-toolchain.toml"),
+    );
+    let tools = tempfile::tempdir().unwrap();
+    let log = tools.path().join("versions");
+    let body = format!(
+        "if [ \"$1\" = -vV ]; then\n  if grep -q '^# edited' rust-toolchain.toml; then mark=after; else mark=before; fi\n  echo \"$mark\" >> '{}'\n  echo \"channel: $mark\"\nfi",
+        log.display()
+    );
+    let path = fixture::cargo_shim(tools.path(), &body);
+    let report = run_env(&sample, &[], &[("PATH", &path)]);
+    let versions = fs::read_to_string(log).unwrap();
+    assert_eq!(versions, "before\nafter\n", "{report}");
+    let why = report["targets"][0]["cache"]["why"].as_str().unwrap();
+    assert!(why.contains("changed during"), "{why}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cargo_version_is_asked_with_the_jobs_the_gate_funds() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = project(&format!("{TARGET}env.CARGO_BUILD_JOBS = '64'\n"));
+    let tools = tempfile::tempdir().unwrap();
+    let log = tools.path().join("jobs");
+    let path = fixture::cargo_shim(
+        tools.path(),
+        &format!(
+            r#"if [ "$1" = -vV ]; then echo "$CARGO_BUILD_JOBS" >> '{}'; fi"#,
+            log.display()
+        ),
+    );
+    let out = sample
+        .kept_command()
+        .args([
+            "gate",
+            "--test-target",
+            "rust",
+            "--max-threads",
+            "4",
+            "--max-memory",
+            "3500MiB",
+            "--json",
+        ])
+        .env("PATH", path)
+        .env(crate::common::LIGHT_JOBS.0, crate::common::LIGHT_JOBS.1)
+        .output()
+        .unwrap();
+    crate::common::assert_json_exit(&out, 0);
+    assert_eq!(fs::read_to_string(log).unwrap(), "1\n1\n");
+}
+
 #[test]
 fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
     let fixture = project(TARGET);
