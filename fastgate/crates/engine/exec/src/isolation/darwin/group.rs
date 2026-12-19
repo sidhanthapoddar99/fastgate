@@ -5,7 +5,9 @@
 
 use super::census::Leader;
 use super::source::{Native, Proc, ProcSource, Read, own_session};
-use super::stop::{Kernel, Signals};
+use super::stop::Kernel;
+#[cfg(any(target_os = "macos", test))]
+use super::stop::Signals;
 use super::tracker::Tracker;
 use super::watch::Watch;
 use crate::capabilities::Proof;

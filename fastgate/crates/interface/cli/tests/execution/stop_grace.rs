@@ -49,6 +49,7 @@ fn a_stopped_sibling_runs_its_sigterm_cleanup_and_exits_early() {
         r#"
 [share]
 cpu = "2"
+memory = "384MiB"
 
 [target.sibling]
 runner = "command"
@@ -110,6 +111,7 @@ fn siblings_ignoring_sigterm_are_killed_after_one_grace_in_parallel() {
         r#"
 [share]
 cpu = "3"
+memory = "384MiB"
 
 [target.ignorer-a]
 runner = "command"
