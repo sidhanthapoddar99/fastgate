@@ -39,7 +39,16 @@ pub const TOO_LARGE: &str = "printed more than the key reads";
 pub(super) const NO_ANSWER: &str = "did not succeed";
 
 type Asked = (ToolQuery, Vec<(OsString, OsString)>);
-type AnswerCell = Arc<OnceLock<Result<String, String>>>;
+
+#[derive(Clone)]
+pub(super) struct Answered {
+    pub(super) value: Result<String, String>,
+    /// True when the answer came from coordinator `SharedMetadata`; never carried into the next
+    /// phase's after-run check.
+    pub(super) from_shared: bool,
+}
+
+type AnswerCell = Arc<OnceLock<Answered>>;
 
 /// Each question's answer, by the question and its effective environment, safe to query from
 /// several threads at once.
@@ -107,7 +116,7 @@ impl Probes<'_> {
         }
         let asked = (query.clone(), self.effective.to_vec());
         let local = self.answers.local.lock().ok()?;
-        local.get(&asked)?.get()?.as_ref().ok().cloned()
+        local.get(&asked)?.get()?.value.as_ref().ok().cloned()
     }
 }
 
@@ -232,7 +241,7 @@ impl Answers {
         env: &BTreeMap<String, String>,
         limit: Duration,
     ) -> Result<String, String> {
-        self.answer(query, (effective, env), limit, || None)
+        self.answer(query, (effective, env), limit, &[], || None)
     }
 
     /// Like [`Self::ask`], for a snapshot that took the look `files` at the checkout. While no
@@ -246,7 +255,7 @@ impl Answers {
         (files, settled_by): (&Arc<Files>, &[Settles]),
     ) -> Result<String, String> {
         let kept = || self.kept(query, (effective, env), (files, settled_by));
-        self.answer(query, (effective, env), LIMIT, kept)
+        self.answer(query, (effective, env), LIMIT, settled_by, kept)
     }
 
     /// The answer of the phase before to `query`, when it still holds.
@@ -284,6 +293,7 @@ impl Answers {
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         limit: Duration,
+        settled_by: &[Settles],
         kept: impl FnOnce() -> Option<String>,
     ) -> Result<String, String> {
         let asked = (query.clone(), effective.to_vec());
@@ -291,16 +301,26 @@ impl Answers {
             let mut local = self.local.lock().unwrap_or_else(PoisonError::into_inner);
             Arc::clone(local.entry(asked).or_default())
         };
+        let settle = |sub: &ToolQuery| {
+            if sub == query {
+                return None;
+            }
+            self.ask(sub, effective, env).ok()
+        };
         cell.get_or_init(|| {
             if let Some(answer) = kept() {
-                return Ok(answer);
+                return Answered {
+                    value: Ok(answer),
+                    from_shared: false,
+                };
             }
-            if let Some(answer) = self
-                .shared
-                .as_ref()
-                .and_then(|shared| shared.lookup(&self.keys, query, effective, env))
-            {
-                return Ok(answer);
+            if let Some(answer) = self.shared.as_ref().and_then(|shared| {
+                shared.lookup(&self.keys, query, (effective, env), settled_by, &settle)
+            }) {
+                return Answered {
+                    value: Ok(answer),
+                    from_shared: true,
+                };
             }
             #[cfg(test)]
             {
@@ -312,12 +332,24 @@ impl Answers {
             let result = run(query, env, limit);
             if let Ok(answer) = &result
                 && let Some(recorded) = &self.recorded
+                && let Some(entry) = SharedMetadata::prepare(
+                    &self.keys,
+                    query,
+                    (effective, env),
+                    settled_by,
+                    &settle,
+                    answer,
+                )
             {
                 let mut recorded = recorded.lock().unwrap_or_else(PoisonError::into_inner);
-                recorded.record(&self.keys, query, effective, env, answer);
+                recorded.insert(entry);
             }
-            result
+            Answered {
+                value: result,
+                from_shared: false,
+            }
         })
+        .value
         .clone()
     }
 }
