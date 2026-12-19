@@ -25,6 +25,13 @@ pub struct Preparation {
     directories: Rows,
 }
 
+fn path_id(path: &Path) -> [u8; 16] {
+    let hash = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    let mut id = [0; 16];
+    id.copy_from_slice(&hash[..16]);
+    id
+}
+
 impl Preparation {
     /// The worker can compare this proof without receiving any file names.
     pub fn digest(&self) -> [u8; 32] {
@@ -41,28 +48,32 @@ impl Preparation {
     // Only used to explain an already rejected handoff. Never put
     // names on disk or use these short fingerprints to accept a job.
     pub const MAX_DETAILS: usize = 8 << 20;
+    const ROW: usize = 48;
 
     fn details(&self) -> impl Iterator<Item = (&Path, [u8; 16], &[u8])> {
         self.files
             .iter()
             .chain(&self.directories)
-            .map(|(path, revision)| {
-                let hash = Sha256::digest(path.as_os_str().as_encoded_bytes());
-                let mut id = [0; 16];
-                id.copy_from_slice(&hash[..16]);
-                (path.as_ref(), id, &revision[..16])
-            })
+            .map(|(path, revision)| (path.as_ref(), path_id(path), &revision[..16]))
     }
 
-    pub fn worker_details(&self) -> Option<Vec<u8>> {
-        let size = (self.files.len() + self.directories.len()) * 32;
+    pub fn worker_details(&self, remaining: &mut usize) -> Option<Vec<u8>> {
+        let size = (self.files.len() + self.directories.len()).checked_mul(Self::ROW)?;
         if size > Self::MAX_DETAILS {
             return None;
         }
+        *remaining = remaining.checked_sub(size)?;
         let mut bytes = Vec::with_capacity(size);
-        for (_, id, revision) in self.details() {
+        let mut parent = None;
+        let mut parent_id = [0; 16];
+        for (name, id, revision) in self.details() {
+            if parent != name.parent() {
+                parent = name.parent();
+                parent_id = parent.map(path_id).unwrap_or_default();
+            }
             bytes.extend_from_slice(&id);
             bytes.extend_from_slice(revision);
+            bytes.extend_from_slice(&parent_id);
         }
         Some(bytes)
     }
@@ -70,29 +81,33 @@ impl Preparation {
     pub fn worker_changes(&self, bytes: &[u8]) -> (Vec<PathBuf>, usize) {
         // One name may supply both a file revision and a directory
         // revision (for example a link to a directory).
-        let mut old = BTreeSet::new();
-        for row in bytes.as_chunks::<32>().0 {
+        let mut old = BTreeMap::new();
+        for row in bytes.as_chunks::<{ Self::ROW }>().0 {
             let mut id = [0; 16];
             id.copy_from_slice(&row[..16]);
-            old.insert((id, &row[16..]));
+            old.insert((id, &row[16..32]), &row[32..]);
         }
         let mut paths = BTreeSet::new();
         let mut parents = BTreeSet::new();
         let mut current = BTreeMap::new();
         for (name, id, revision) in self.details() {
             current.insert(id, name);
-            if !old.remove(&(id, revision)) {
+            if old.remove(&(id, revision)).is_none() {
                 paths.insert(name);
                 parents.extend(name.ancestors().skip(1));
             }
         }
         let mut removed = BTreeSet::new();
-        for (id, _) in old {
+        for ((id, _), parent) in old {
             if let Some(&name) = current.get(&id) {
                 paths.insert(name);
                 parents.extend(name.ancestors().skip(1));
             } else {
                 removed.insert(id);
+                // A removal already explains its surviving parent's revision.
+                if let Some(&name) = current.get(parent) {
+                    parents.extend(name.ancestors());
+                }
             }
         }
         (children(paths, parents), removed.len())

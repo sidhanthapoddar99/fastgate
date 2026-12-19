@@ -42,7 +42,7 @@ impl Walk<'_> {
         let vendor = || has("modules.txt") || has("composer");
         Ok(if has(python::CONFIG) {
             Kind::Python
-        } else if has(".rustc_info.json") {
+        } else if has(crate::outputs::CARGO_MARKER) {
             Kind::Cargo
         } else if has(TAG) && tagged(&self.look.root.join(path)) {
             Kind::Cache

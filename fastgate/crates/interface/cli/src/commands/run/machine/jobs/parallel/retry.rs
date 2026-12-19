@@ -141,7 +141,16 @@ impl Driver<'_, '_> {
         };
         let mask = session::run_redactor(&self.work.loaded.config, self.work.filter);
         Some(preparation_note::change(
-            step, outcome, paths, removed, &mask,
+            step,
+            outcome,
+            paths,
+            removed,
+            &mask,
+            self.work
+                .checkout
+                .repo()
+                .ok()
+                .map(|repo| (self.work.loaded, repo)),
         ))
     }
 }

@@ -1,7 +1,10 @@
 //! Turn a full comparison into a small report before passing it to workers.
 
+mod cargo;
+
 use crate::process::redact::Redactor;
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
+use fastgate_workspace::{config::Loaded, git::Repo};
 use std::path::PathBuf;
 
 /// Only current paths can be shown. Count removals without their old names.
@@ -11,6 +14,7 @@ pub fn change(
     current: impl IntoIterator<Item = PathBuf>,
     removed: usize,
     redactor: &Redactor,
+    project: Option<(&Loaded, &Repo)>,
 ) -> PreparationChange {
     let mut paths = Vec::new();
     let mut protected = 0;
@@ -26,7 +30,7 @@ pub fn change(
             _ => protected += 1,
         }
     }
-    PreparationChange {
+    let mut note = PreparationChange {
         step: redactor.apply(step),
         outcome,
         count,
@@ -36,7 +40,13 @@ pub fn change(
         remedy:
             "Leave already correct outputs untouched. Write temporary files under FASTGATE_RUN_DIR."
                 .into(),
+    };
+    if outcome == PreparationOutcome::Blocked
+        && let Some((loaded, repo)) = project
+    {
+        cargo::advise(&mut note, loaded, repo);
     }
+    note
 }
 
 #[cfg(test)]
@@ -53,6 +63,7 @@ mod tests {
             current.map(PathBuf::from),
             2,
             &mask,
+            None,
         );
         assert_eq!(note.count, 8);
         assert_eq!(note.protected, 2);
