@@ -355,12 +355,9 @@ fn a_lost_launcher_settles_from_the_slice_kernel_oom_evidence() {
     assert_memory_retirement(&finished, &dir);
 }
 
-/// The payload's own allocation overruns the launcher's scope after systemd set the scope's group
-/// bit back to 0, as it does whenever it applies the unit's settings again. The kernel kills only
-/// the allocator, and the launcher's watch ends the rest of the scope at once, here a sleeper the
-/// payload left beside it, long before the waiter would stop the slice. systemd never marks the
-/// scope failed with `oom-kill`, which a desktop reports as an application it stopped for low
-/// memory, and the run settles as a memory retirement.
+/// A kernel OOM must end the whole launcher scope even if systemd has reset its group bit.
+/// An enclosing launch can leave both the launcher and payload at the maximum OOM score.
+/// A second kill can then take the launcher and its watch before it ends the sleeper.
 #[test]
 fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
     if fastgate_exec::outside::reran() {
@@ -383,12 +380,12 @@ fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
         "/bin/bash".into(),
         "-c".into(),
         format!(
-            "{}\nsleep 300 & echo $! > '{}'\nexec \"$@\"",
-            held::hold_script(),
-            sleeper.display()
+            "sleep 300 & echo $! > \"$1\" || exit 5\nshift\n{}\nexec \"$@\"",
+            held::hold_script()
         )
         .into(),
         "oom-payload".into(),
+        sleeper.clone().into_os_string(),
     ];
     command.extend(helper::launcher());
     *command.last_mut().expect("internal helper mode") = "fgq-oom-scope".into();
@@ -414,26 +411,22 @@ fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
     let mut cleanup = held::SliceCleanup::new(q.store.lease_path(&id).with_extension("run"));
     cleanup.remember();
 
+    // Bash published the sleeper before signalling readiness. Pin it before
+    // pressure so a fast exit cannot turn a missing PID into a passing test.
+    let pid = std::fs::read_to_string(sleeper).expect("sleeper PID");
+    let left = fastgate_queue::machine::procs::pin(pid.trim().parse().expect("PID"))
+        .expect("live sleeper");
+    watch_before_pressure(&dir, &unit, proof.launcher_pid);
     run.gate.release();
     assert_eq!(
         exited_within(&proof.payload, Duration::from_secs(15)),
         Ok(true)
     );
-    let left = rustix::process::pidfd_open(
-        rustix::process::Pid::from_raw(read_pid(&sleeper)).expect("sleeper PID"),
-        rustix::process::PidfdFlags::empty(),
+    assert_eq!(
+        exited_within(&left, Duration::from_secs(15)),
+        Ok(true),
+        "the payload's sleeper outlived the OOM kill beside it"
     );
-    // The waiter does not run until the run is waited on, so only the launcher's watch can end
-    // the sleeper before then. The kernel kills payload processes before the launcher, so a
-    // second kill while the first victim's memory is still charged takes the sleeper, never the
-    // watch. The wait returns on the exit event; the bound matches the other waits here.
-    if let Ok(left) = left {
-        assert_eq!(
-            exited_within(&left, Duration::from_secs(15)),
-            Ok(true),
-            "the payload's sleeper outlived the OOM kill beside it"
-        );
-    }
     assert_eq!(
         exited_within(&proof.launcher, Duration::from_secs(15)),
         Ok(true)
@@ -515,21 +508,21 @@ pub(super) fn wait_for_start_receipt(started: &Started) {
     }
 }
 
-fn read_pid(file: &Path) -> i32 {
-    let cutoff = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Ok(pid) = std::fs::read_to_string(file)
-            && let Ok(pid) = pid.trim().parse()
-        {
-            return pid;
-        }
-        assert!(
-            Instant::now() < cutoff,
-            "{} was never written",
-            file.display()
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+/// Normally the waiter arms this watch. The test must inspect the unit before
+/// waiting settles it and clears a failure. Pin the unreaped launcher in its
+/// recorded scope and arm the same outside watch before the allocator starts.
+fn watch_before_pressure(dir: &Path, unit: &str, launcher: u32) {
+    use fastgate_exec::isolation::systemd::lease::Slice;
+
+    let slice = Slice::from_dir(dir).expect("launcher's slice");
+    assert_eq!(slice.scope, unit);
+    let pin = std::fs::File::open(dir).expect("pin slice").into();
+    let scope = slice
+        .pin_launcher_scope(&pin, launcher)
+        .expect("pin held launcher scope");
+    slice
+        .watch_launcher_scope(&scope)
+        .expect("watch launcher scope");
 }
 
 fn capped_without_throttle(dir: &Path, scope: &Path) {
