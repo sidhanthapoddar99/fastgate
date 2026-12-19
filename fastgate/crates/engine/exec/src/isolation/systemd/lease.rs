@@ -107,7 +107,11 @@ impl Slice {
         description: Option<String>,
         write_cap: bool,
     ) -> Command {
+        use std::os::unix::process::CommandExt;
         let mut cmd = user_command("systemd-run");
+        // Keep the launcher in its own process group so a process-group SIGKILL of the caller's
+        // shell hits the starter without killing the launcher before it can retire target scopes.
+        cmd.process_group(0);
         cmd.args(["--user", "--scope", "--quiet"])
             .arg("--expand-environment=no")
             .arg(format!("--slice={}", self.name))

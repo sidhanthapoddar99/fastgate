@@ -1,6 +1,8 @@
 //! A granted lease, as its holder sees it: what it may use, and the variables that tell its tools.
 
 mod external;
+mod growth;
+pub use growth::CapacityEvents;
 
 use crate::store::{LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
@@ -40,7 +42,6 @@ impl Lease {
     /// grant for worker verification, memory accounting and the locked lease file.
     pub fn narrow(&self, remaining: u32) -> fastgate_diag::Result<()> {
         if remaining == 0
-            || remaining >= self.threads()
             || self.is_child_allocation()
             || self.is_explicit_share()
             || !self.record.ticket.ask.slots.is_empty()
@@ -51,7 +52,11 @@ impl Lease {
         let registration = self.registration();
         let mut record = self.store.registered_launch(&registration)?;
         if record.registered == Some(registration.seq)
-            && remaining < record.remaining_threads.unwrap_or(self.threads())
+            && remaining
+                < record
+                    .remaining_threads
+                    .or(record.expanded_threads)
+                    .unwrap_or(self.threads())
         {
             record.remaining_threads = Some(remaining);
             self.store.write_launch(&admission, self.run(), &record)?;
@@ -386,9 +391,10 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         }
         return Ok(None);
     }
-    let Some(record) = store.read_lease(&path)? else {
+    let Some(mut record) = store.read_lease(&path)? else {
         return Ok(None);
     };
+    launch.apply_width(&mut record)?;
     let runner_memory = launch.runner_memory(&record)?;
     if launch.external_memory.is_some() {
         verify_capture_scope(launch, runner_memory)?;

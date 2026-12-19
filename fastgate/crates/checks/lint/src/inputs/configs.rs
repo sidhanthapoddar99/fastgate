@@ -42,6 +42,7 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<St
             .used
             .iter()
             .chain(&chain.missing)
+            .chain(&chain.manifests)
             .map(|path| shown(root, path));
         if let Err(why) = complete {
             let known: Vec<_> = std::iter::once(candidate.clone()).chain(names).collect();

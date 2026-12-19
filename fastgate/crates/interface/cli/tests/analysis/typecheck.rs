@@ -496,6 +496,22 @@ fn tsc_input_change(sample: &Sample, inventory_tail: &str, action: &str, marker:
 }
 
 #[test]
+fn tsc_resolution_detects_a_temporary_nearer_package() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("web/tsconfig.json"), r#"{"extends":"settings"}"#).unwrap();
+    fs::create_dir_all(root.join("node_modules/settings")).unwrap();
+    fs::write(root.join("node_modules/settings/tsconfig.json"), "{}").unwrap();
+    fs::create_dir_all(root.join("web/node_modules/settings")).unwrap();
+    tsc_input_change(
+        &sample,
+        "",
+        "echo '{}' > node_modules/settings/tsconfig.json\nrm node_modules/settings/tsconfig.json",
+        "package.used",
+    );
+}
+
+#[test]
 fn a_temporarily_present_preferred_config_invalidates_the_typecheck() {
     let sample = fixture();
     let root = sample.dir.path();

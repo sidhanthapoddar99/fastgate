@@ -45,6 +45,7 @@ fn every_stop_move_is_in_the_table_and_the_table_is_complete() {
     };
     let polite = StopPlan::ask(StopReason::Cancel, at);
     let hard = StopPlan::ask(StopReason::OverLimit, at);
+    let owner_gone = StopPlan::ask(StopReason::OwnerGone, at);
     let polite_sent = StopPlan::PoliteSent {
         reason: StopReason::Cancel,
         at,
@@ -65,6 +66,8 @@ fn every_stop_move_is_in_the_table_and_the_table_is_complete() {
         (hard, sent(StopStep::Hard), To::Hard),
         (hard, sent(StopStep::Polite), To::Illegal),
         (hard, missing(StopStep::Polite), To::Illegal),
+        (owner_gone, sent(StopStep::Hard), To::Hard),
+        (owner_gone, sent(StopStep::Polite), To::Illegal),
         (polite_sent, tick(GRACE), To::Same),
         (
             polite_sent,

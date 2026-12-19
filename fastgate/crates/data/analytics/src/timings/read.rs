@@ -1,9 +1,11 @@
 //! Reading the history: one target's run times, and each of its cases' times, for one project.
 
+mod dispatch;
 use super::cases::{Scope, histories};
 use super::{CaseHistory, CaseStats, Stats};
 use crate::Reader;
 use crate::store::{BUSY_TIMEOUT, COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA};
+pub use dispatch::{Dispatch, dispatch_stats};
 use fastgate_store::{Area, Home};
 use rusqlite::Connection;
 use std::path::Path;

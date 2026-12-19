@@ -28,6 +28,7 @@ pub fn build_memory_room(
 use crate::model::{Ask, Budget, CgroupMemory, Lease, Machine, Registration, Ticket};
 use fastgate_base::RunId;
 use room::Room;
+pub use room::live_width;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -313,6 +314,7 @@ pub fn plan_with_child_rooms(
     let spent = spent_under(leases, waiters);
     let mut walk = Walk {
         room,
+        planned: Vec::new(),
         ahead: None,
         passing: false,
         spent,

@@ -142,3 +142,25 @@ fn a_run_that_will_not_wait_starts_on_what_it_is_offered() {
         assert_eq!(granted(&plan), [("now".to_owned(), 1)], "{pace:?}");
     }
 }
+
+#[test]
+fn a_short_grant_in_this_pass_can_save_a_long_suite_from_one_thread() {
+    let m = machine();
+    let mut short = ticket("short", "p", Class::Edit, (23, 23), 32, 1);
+    short.expected_ms = Some(15_000);
+    let mut long = ticket("long", "p", Class::Suite, (1, 32), 4, 2);
+    long.pace = Some(Pace {
+        wall_ms: 289_366,
+        millithreads: 12_770,
+    });
+    long.expected_ms = Some(289_366);
+    let peers = waiting(vec![short, long.clone()]);
+    let first = plan(&budget(&m), &m, &[], &peers, 42_100);
+    assert_eq!(granted(&first), [("short".into(), 23)]);
+    assert!(matches!(
+        reason(&first, "long"),
+        Reason::Threads { free: 1, .. }
+    ));
+    let second = plan(&budget(&m), &m, &[], &waiting(vec![long]), 57_100);
+    assert_eq!(granted(&second), [("long".into(), 24)]);
+}

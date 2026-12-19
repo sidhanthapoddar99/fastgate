@@ -621,6 +621,7 @@ fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
         began: Instant::now(),
         startup: StartTimers::begin(StartWindow::No),
         foreground: None,
+        owner_hold: None,
         progress: None,
         launcher_scope: None,
     };

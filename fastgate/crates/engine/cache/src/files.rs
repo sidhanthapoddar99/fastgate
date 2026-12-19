@@ -430,6 +430,42 @@ impl Files {
         self.those(|_, seen| seen.unopened)
     }
 
+    /// Whether this look left any refused path or any non-forbidden path matching `relevant` under
+    /// `dir` (relative to `root`, `/` separated, or `""` for the whole checkout) unhashed.
+    pub fn has_omitted_under(&self, dir: &str, relevant: impl Fn(&str) -> bool) -> bool {
+        if !self.table.has_omitted && self.table.refused.is_empty() {
+            return false;
+        }
+        let start = if dir.is_empty() {
+            0
+        } else {
+            self.table.paths.partition_point(|path| path.as_str() < dir)
+        };
+        for (path, seen) in self.table.paths[start..]
+            .iter()
+            .zip(self.table.seen[start..].iter())
+        {
+            if !dir.is_empty()
+                && path != dir
+                && !path
+                    .strip_prefix(dir)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            {
+                if path.as_str() > dir && !path.starts_with(dir) {
+                    break;
+                }
+                continue;
+            }
+            if seen.is_none()
+                && !fastgate_base::forbidden(Path::new(path))
+                && (self.table.refused.contains_key(path) || relevant(path))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// How many files this look read. A file whose revision the index knows is not read.
     pub fn hashed(&self) -> usize {
         self.hashed

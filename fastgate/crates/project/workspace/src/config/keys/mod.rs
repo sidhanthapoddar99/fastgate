@@ -4,6 +4,7 @@
 pub mod beta;
 pub mod boundaries;
 pub mod database;
+pub mod gate;
 pub mod global;
 pub mod options;
 pub mod project;

@@ -51,7 +51,7 @@ impl Drop for TicketFile {
 #[derive(Debug)]
 pub struct LeaseFile {
     pub(super) path: PathBuf,
-    pub(super) file: RecordLock,
+    file: Option<RecordLock>,
 }
 
 impl LeaseFile {
@@ -62,11 +62,24 @@ impl LeaseFile {
     /// The locked file, for a child that must hold the lease too. If this process is killed, the
     /// lease stays locked until the child ends.
     pub(crate) fn share(&self) -> std::io::Result<std::fs::File> {
-        self.file.file().try_clone()
+        self.file
+            .as_ref()
+            .expect("held until release")
+            .file()
+            .try_clone()
     }
 
-    pub(crate) fn release(self) -> std::io::Result<()> {
-        self.file.unlock().map(drop)
+    pub(crate) fn release(mut self) -> std::io::Result<()> {
+        let file = self.file.take().expect("held until release");
+        crate::machine::close_lease(file, true)
+    }
+}
+
+impl Drop for LeaseFile {
+    fn drop(&mut self) {
+        if let Some(file) = self.file.take() {
+            let _ = crate::machine::close_lease(file, false);
+        }
     }
 }
 
@@ -109,7 +122,10 @@ impl Store {
             let _ = std::fs::remove_file(self.launch_path(lease.run()));
         }
         let (path, file) = placed?;
-        Ok(LeaseFile { path, file })
+        Ok(LeaseFile {
+            path,
+            file: Some(file),
+        })
     }
 
     pub(super) fn entry_dir(&self, name: &str) -> fastgate_diag::Result<Dir> {

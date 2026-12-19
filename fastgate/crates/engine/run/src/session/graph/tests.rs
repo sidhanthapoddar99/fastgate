@@ -392,3 +392,27 @@ fn shared_preparation_excludes_reused_jobs_and_preserves_step_order() {
         "a lone worker prepares after checking its pass"
     );
 }
+
+#[test]
+fn measured_dispatch_publishes_longest_first_and_keeps_untimed_order() {
+    let mut graph = graph(None, false);
+    let mut queue = Queue::default();
+    graph.longest_first(|id| {
+        let seconds = match id.run_name() {
+            "consumer" => 3,
+            "peer" => 30,
+            _ => return None,
+        };
+        Some(std::time::Duration::from_secs(seconds))
+    });
+    queue.publish(&mut graph);
+    assert_eq!(
+        queue.submitted,
+        [
+            target("peer"),
+            target("consumer"),
+            part("first"),
+            part("second")
+        ]
+    );
+}

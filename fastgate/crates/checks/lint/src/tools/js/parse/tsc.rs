@@ -100,14 +100,17 @@ fn finding(line: &str, place: Place<'_>) -> Option<Finding> {
     };
     if let Some(at) = at {
         let (path, numbers) = at.rsplit_once('(')?;
-        if Path::new(path)
-            .components()
-            .any(|part| part == Component::ParentDir)
+        let file = place.file(path);
+        // An outside relative path remains as reported, with its parent steps.
+        if super::super::configs::unverified_parent(Path::new(path))
+            || Path::new(&file)
+                .components()
+                .any(|part| part == Component::ParentDir)
         {
             return None;
         }
         let (l, c) = numbers.split_once(',')?;
-        f.file = Some(place.file(path));
+        f.file = Some(file);
         f.line = Some(l.parse().ok().filter(|&n| n > 0)?);
         f.column = Some(c.parse().ok().filter(|&n| n > 0)?);
     }

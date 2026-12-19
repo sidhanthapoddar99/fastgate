@@ -112,8 +112,162 @@ fn timeout() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "launch handoff deadline elapsed")
 }
 
-/// The starter's side of the foreground permission. Nothing listens here: the starter's interrupt
-/// reaches the launcher as the run's cancel mark, so the launcher never asks.
+/// What `Foreground::answer` decided for a waiting launcher.
+#[derive(Debug)]
+pub(crate) enum ForegroundReply {
+    #[allow(dead_code)]
+    Waiting,
+    #[allow(dead_code)]
+    Denied,
+    Granted(OwnerHold),
+}
+
+/// Starter-side handle kept for signature parity with Linux; macOS and Windows watch the
+/// starter's kernel identity directly via `ExitWaiter`.
+#[derive(Debug)]
+pub(crate) struct OwnerHold;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OwnerState {
+    Live,
+    Gone,
+    Error(String),
+}
+
+/// Launcher-side event watch over the foreground starter (and optional private-queue test owner)
+/// backed by `kqueue NOTE_EXIT` on macOS and `WaitForSingleObject` on Windows.
+pub(crate) struct OwnerLife {
+    state: Arc<Mutex<OwnerState>>,
+}
+
+/// What woke the supervisor while waiting on the payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WaitEvent {
+    ChildExited,
+    OwnerGone,
+    OwnerWatchError(String),
+    Timeout,
+}
+
+/// Decides what one `ExitWaiter::wait` outcome means for the owner's state. An OS wait error must
+/// never mark a live starter as gone; only a confirmed exit (`Ok(true)` or `Alive::No`) does.
+fn classify_wait_outcome(
+    result: io::Result<bool>,
+    alive: impl FnOnce() -> fastgate_base::process::Alive,
+) -> Option<OwnerState> {
+    use fastgate_base::process::Alive;
+    match result {
+        Ok(true) => Some(OwnerState::Gone),
+        Ok(false) => None,
+        Err(e) => Some(match alive() {
+            Alive::No => OwnerState::Gone,
+            Alive::Yes => OwnerState::Error(format!("owner exit watch failed: {e}")),
+            Alive::Unknown(why) => {
+                OwnerState::Error(format!("owner exit watch failed: {e}; {why}"))
+            }
+        }),
+    }
+}
+
+fn record_owner_state(slot: &Mutex<OwnerState>, next: OwnerState) {
+    let mut state = lock(slot);
+    if !matches!(*state, OwnerState::Gone) {
+        *state = next;
+    }
+}
+
+impl OwnerLife {
+    /// Pins `(pid, birth)` and starts an event-driven exit watch. Returns `Ok(None)` only when
+    /// the process is genuinely gone or its birth no longer matches; OS and thread-spawn errors
+    /// are returned as `Err` so they are never mistaken for owner death.
+    fn from_identity(pid: u32, birth: u64) -> io::Result<Option<Self>> {
+        let Some(who) =
+            fastgate_base::process::Identity::of(pid)?.filter(|who| who.birth.number() == birth)
+        else {
+            return Ok(None);
+        };
+        let state = Arc::new(Mutex::new(OwnerState::Live));
+        Self::watch_identity(&state, who)?;
+        Ok(Some(Self { state }))
+    }
+
+    fn watch_identity(
+        state: &Arc<Mutex<OwnerState>>,
+        who: fastgate_base::process::Identity,
+    ) -> io::Result<()> {
+        let waiter = fastgate_base::process::ExitWaiter::new(&who)?;
+        let slot = Arc::clone(state);
+        std::thread::Builder::new()
+            .name("fastgate-owner-watch".into())
+            .spawn(move || {
+                // Block on kernel exit event with no polling; exits when the process ends or
+                // when this launcher exits.
+                loop {
+                    let waited = waiter.wait(Instant::now() + Duration::from_secs(24 * 3600));
+                    if let Some(next) = classify_wait_outcome(waited, || who.alive()) {
+                        record_owner_state(&slot, next);
+                        return;
+                    }
+                }
+            })?;
+        Ok(())
+    }
+
+    /// Attaches the test harness's owner process when running under a private test runtime.
+    pub(crate) fn with_test_owner(owner: Option<Self>) -> Result<Option<Self>, String> {
+        let Some((pid, birth)) = test_owner_from_env() else {
+            return Ok(owner);
+        };
+        let who = fastgate_base::process::Identity::of(pid)
+            .map_err(|e| format!("could not inspect test owner {pid}: {e}"))?
+            .filter(|who| who.birth.number() == birth);
+        let life = owner.unwrap_or_else(|| Self {
+            state: Arc::new(Mutex::new(OwnerState::Live)),
+        });
+        match who {
+            Some(who) => Self::watch_identity(&life.state, who)
+                .map_err(|e| format!("could not watch test owner {pid}: {e}"))?,
+            None => record_owner_state(&life.state, OwnerState::Gone),
+        }
+        Ok(Some(life))
+    }
+
+    fn state(&self) -> OwnerState {
+        lock(&self.state).clone()
+    }
+}
+
+fn test_owner_from_env() -> Option<(u32, u64)> {
+    std::env::var_os("FG_TEST_RUNTIME")?;
+    let raw = std::env::var("FG_TEST_OWNER").ok()?;
+    let (pid, birth) = raw.split_once(':')?;
+    Some((pid.parse().ok()?, birth.parse().ok()?))
+}
+
+pub(crate) fn wait_child_or_owner(
+    pinned: &crate::machine::procs::Pinned,
+    owner: Option<&OwnerLife>,
+    wait: Duration,
+) -> Result<WaitEvent, String> {
+    if let Some(event) = owner_event(owner) {
+        return Ok(event);
+    }
+    if crate::machine::procs::exited_within(pinned, wait)? {
+        return Ok(WaitEvent::ChildExited);
+    }
+    Ok(owner_event(owner).unwrap_or(WaitEvent::Timeout))
+}
+
+fn owner_event(owner: Option<&OwnerLife>) -> Option<WaitEvent> {
+    match owner?.state() {
+        OwnerState::Live => None,
+        OwnerState::Gone => Some(WaitEvent::OwnerGone),
+        OwnerState::Error(why) => Some(WaitEvent::OwnerWatchError(why)),
+    }
+}
+
+/// The starter's side of the foreground permission. Carries the starter's verified identity so
+/// the launcher can watch for starter death via the OS kernel.
 #[derive(Debug)]
 pub(crate) struct Foreground {
     pub(crate) name: String,
@@ -125,15 +279,16 @@ impl Foreground {
         let (_, nonce) = crate::launch::ack_name(ack)
             .split_once('+')
             .ok_or_else(|| io::Error::other("the receipt has no launch nonce"))?;
+        let me = fastgate_base::process::Identity::this()?;
         Ok(Self {
-            name: format!("fastgate-start-{}-{nonce}", std::process::id()),
+            name: format!("fastgate-start-{}:{}-{nonce}", me.pid, me.birth.number()),
         })
     }
 
-    /// No launcher asks here, so the decision counts as delivered.
-    pub(crate) fn answer(&self, launcher: u32) -> io::Result<bool> {
+    /// No launcher asks over a socket here, so the decision counts as delivered immediately.
+    pub(crate) fn answer(&self, launcher: u32) -> io::Result<ForegroundReply> {
         let _ = launcher;
-        Ok(true)
+        Ok(ForegroundReply::Granted(OwnerHold))
     }
 
     pub(crate) fn exited_within(
@@ -145,14 +300,22 @@ impl Foreground {
     }
 }
 
-/// The launcher's side of the foreground permission: the starter's interrupt arrives as the
-/// cancel mark, which the launcher reads under admission just before it authorizes the start.
-pub(crate) fn foreground_permits(name: &str, deadline: Option<Instant>) -> io::Result<bool> {
-    let _ = name;
+/// The launcher's side of the foreground permission: binds an event-driven kernel exit watch to
+/// the starter's identity.
+pub(crate) fn foreground_permits(
+    name: &str,
+    deadline: Option<Instant>,
+) -> io::Result<Option<OwnerLife>> {
     if deadline.is_some_and(|end| Instant::now() >= end) {
         return Err(timeout());
     }
-    Ok(true)
+    let identity = name
+        .strip_prefix("fastgate-start-")
+        .and_then(|rest| rest.split_once('-'))
+        .and_then(|(id, _)| id.split_once(':'))
+        .and_then(|(pid, birth)| Some((pid.parse().ok()?, birth.parse().ok()?)))
+        .ok_or_else(|| io::Error::other("the foreground starter identity is invalid"))?;
+    OwnerLife::from_identity(identity.0, identity.1)
 }
 
 /// The launcher's side of the payload gate: the run's unit, ready to take the payload. A launch
@@ -453,5 +616,33 @@ mod os {
         let pid = held.identity().pid;
         held.release()?;
         Ok(Started { group, pid })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_base::process::Alive;
+
+    #[test]
+    fn wait_error_never_marks_a_live_owner_as_gone() {
+        let err = || Err(io::Error::from_raw_os_error(1));
+        assert!(matches!(
+            classify_wait_outcome(err(), || Alive::Yes),
+            Some(OwnerState::Error(_))
+        ));
+        assert!(matches!(
+            classify_wait_outcome(err(), || Alive::Unknown("unread".into())),
+            Some(OwnerState::Error(_))
+        ));
+        assert_eq!(
+            classify_wait_outcome(err(), || Alive::No),
+            Some(OwnerState::Gone)
+        );
+        assert_eq!(
+            classify_wait_outcome(Ok(true), || Alive::Yes),
+            Some(OwnerState::Gone)
+        );
+        assert_eq!(classify_wait_outcome(Ok(false), || Alive::Yes), None);
     }
 }

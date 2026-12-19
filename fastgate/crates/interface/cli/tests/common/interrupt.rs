@@ -4,7 +4,7 @@ use super::Sample;
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 pub(crate) fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Output {
@@ -69,16 +69,31 @@ fn interrupt_with(
     inspect();
     pidfd_send_signal(&pin, Signal::INT).expect("interrupt fixture");
     release();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while child.try_wait().expect("status").is_none() {
-        if Instant::now() >= deadline {
+    output_within(
+        child,
+        Duration::from_secs(15),
+        "fastgate did not finish after interrupt",
+    )
+}
+
+/// Drain both pipes while waiting for the exit. Even a small JSON report can
+/// exceed the pipe capacity under load. Pin the child before another thread
+/// can reap it, so a last-resort timeout can never signal a reused PID.
+#[track_caller]
+pub(crate) fn output_within(child: Child, limit: Duration, timeout: &str) -> Output {
+    let pin = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).expect("pin fixture");
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = send.send(child.wait_with_output());
+    });
+    match receive.recv_timeout(limit) {
+        Ok(result) => result.expect("fixture output"),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             let _ = pidfd_send_signal(&pin, Signal::KILL);
-            let _ = child.wait();
-            panic!("fastgate did not finish after interrupt");
+            panic!("{timeout}");
         }
-        std::thread::sleep(Duration::from_millis(20));
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("fixture reader stopped"),
     }
-    child.wait_with_output().expect("interrupted result")
 }
 
 pub(crate) fn active_store(path: &Path) -> fastgate_queue::Store {

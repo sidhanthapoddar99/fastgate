@@ -62,7 +62,7 @@ pub(super) fn render_selection(
         return Err(fault("the receipts do not cover the exact selection"));
     }
     let overlap = reports.overlap();
-    let timing = timings(driver.work, driver.width, reports.take_timings());
+    let timing = timings(driver.work, batch.peak_width, reports.take_timings());
     let mut outcome = reports.finish(dir.path(), warnings, steps, stop, &overlap)?;
     if batch.interrupted {
         let printed = outcome.supervised_output().expect("the combined report");
@@ -596,11 +596,17 @@ mod tests {
     }
 
     fn report_batch() -> Batch {
+        with_runner("runner = 'command'\ncommand = ['true']").0
+    }
+
+    fn with_runner(runner: &str) -> (Batch, fastgate_workspace::config::Config) {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("fastgate.toml");
         fastgate_workspace::config::migrate::write_test_project(
             &file,
-            "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
+            format!(
+                "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\n{runner}\n"
+            ),
         )
         .unwrap();
         let config = fastgate_workspace::config::load(
@@ -610,7 +616,10 @@ mod tests {
         )
         .unwrap()
         .config;
-        Batch {
+        let batch = Batch {
+            width: 1,
+            peak_width: 1,
+            capacity_changed: false,
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
 
             steps: Vec::new(),
@@ -637,8 +646,17 @@ mod tests {
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             warnings: Vec::new(),
             started_at: None,
-            least: BTreeMap::new(),
-        }
+            times: BTreeMap::new(),
+        };
+        (batch, config)
+    }
+
+    #[test]
+    fn ready_pool_keeps_the_grant_before_the_first_submission() {
+        let (mut batch, config) = with_runner("runner = 'rust'\nlib = true\nthreads = 2");
+        batch.width = 8;
+        assert!(batch.active.is_empty());
+        assert_eq!(super::super::charge::demand(&config, &batch), 8);
     }
 
     #[test]

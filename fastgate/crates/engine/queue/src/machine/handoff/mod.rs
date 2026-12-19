@@ -83,6 +83,114 @@ pub(crate) fn retire_unsubmitted(mut child: Child, deadline: Option<Instant>) ->
     }
 }
 
+/// What `Foreground::answer` decided for a waiting launcher.
+#[derive(Debug)]
+pub(crate) enum ForegroundReply {
+    /// The launcher has not connected yet.
+    Waiting,
+    /// Start was denied (interrupted before authorization).
+    Denied,
+    /// Start was granted; keeping `OwnerHold` alive keeps the starter-death link open.
+    Granted(OwnerHold),
+}
+
+/// Starter-side handle of the foreground link. Dropping it or killing the starter closes the
+/// socket and wakes the launcher immediately.
+#[derive(Debug)]
+pub(crate) struct OwnerHold(#[allow(dead_code)] UnixStream);
+
+/// Launcher-side watch over the foreground starter and an optional private-queue test owner.
+pub(crate) struct OwnerLife {
+    stream: Option<UnixStream>,
+    test_owner: Option<rustix::fd::OwnedFd>,
+    already_gone: bool,
+}
+
+/// What woke the supervisor while waiting on the payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WaitEvent {
+    ChildExited,
+    OwnerGone,
+    #[allow(dead_code)]
+    OwnerWatchError(String),
+    Timeout,
+}
+
+impl OwnerLife {
+    /// Attaches the test harness's owner process when running under a private test runtime.
+    pub(crate) fn with_test_owner(owner: Option<Self>) -> Result<Option<Self>, String> {
+        let Some((pid, birth)) = test_owner_from_env() else {
+            return Ok(owner);
+        };
+        let (test_owner, already_gone) = match fastgate_base::process::linux::pin(pid) {
+            Ok(fd) if fastgate_base::process::linux::start_ticks(pid) == Some(birth) => {
+                (Some(fd), false)
+            }
+            Ok(_) => (None, true),
+            Err(_) if fastgate_base::process::linux::start_ticks(pid) != Some(birth) => {
+                (None, true)
+            }
+            Err(why) => return Err(format!("could not watch test owner {pid}: {why}")),
+        };
+        let mut life = owner.unwrap_or(Self {
+            stream: None,
+            test_owner: None,
+            already_gone: false,
+        });
+        life.test_owner = test_owner;
+        life.already_gone |= already_gone;
+        Ok(Some(life))
+    }
+}
+
+fn test_owner_from_env() -> Option<(u32, u64)> {
+    std::env::var_os("FG_TEST_RUNTIME")?;
+    let raw = std::env::var("FG_TEST_OWNER").ok()?;
+    let (pid, birth) = raw.split_once(':')?;
+    Some((pid.parse().ok()?, birth.parse().ok()?))
+}
+
+/// Waits for either the payload's pidfd or an owner death event (foreground starter socket close
+/// or test-owner exit), up to `wait`.
+pub(crate) fn wait_child_or_owner(
+    pidfd: &rustix::fd::OwnedFd,
+    owner: Option<&OwnerLife>,
+    wait: Duration,
+) -> Result<WaitEvent, String> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    if owner.is_some_and(|life| life.already_gone) {
+        return Ok(WaitEvent::OwnerGone);
+    }
+    let dummy = PollFd::new(pidfd, PollFlags::IN);
+    let mut fds = [dummy.clone(), dummy.clone(), dummy];
+    let mut len = 1;
+    if let Some(life) = owner {
+        if let Some(stream) = &life.stream {
+            fds[len] = PollFd::new(stream, PollFlags::IN | PollFlags::HUP | PollFlags::ERR);
+            len += 1;
+        }
+        if let Some(test_owner) = &life.test_owner {
+            fds[len] = PollFd::new(test_owner, PollFlags::IN);
+            len += 1;
+        }
+    }
+    let timeout = Timespec::try_from(wait).map_err(|e| e.to_string())?;
+    match poll(&mut fds[..len], Some(&timeout)) {
+        Ok(0) => Ok(WaitEvent::Timeout),
+        Ok(_) => {
+            if !fds[0].revents().is_empty() {
+                Ok(WaitEvent::ChildExited)
+            } else if fds[1..len].iter().any(|fd| !fd.revents().is_empty()) {
+                Ok(WaitEvent::OwnerGone)
+            } else {
+                Ok(WaitEvent::Timeout)
+            }
+        }
+        Err(rustix::io::Errno::INTR) => Ok(WaitEvent::Timeout),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// An observed launch obtains its last permission from the process that catches the user's
 /// interrupt. The per-receipt socket has no authority over an enclosing lease.
 #[derive(Debug)]
@@ -107,21 +215,24 @@ impl Foreground {
         })
     }
 
-    /// Returns true when the one launch decision has been delivered.
-    pub(crate) fn answer(&self, launcher: u32) -> io::Result<bool> {
+    /// Delivers the one launch decision and keeps the connected socket open when granted so
+    /// starter death wakes the launcher immediately.
+    pub(crate) fn answer(&self, launcher: u32) -> io::Result<ForegroundReply> {
         let mut stream = match self.listener.accept() {
             Ok((stream, _)) => stream,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                return Ok(ForegroundReply::Waiting);
+            }
             Err(e) => return Err(e),
         };
         verify_peer(&stream, launcher)?;
         stream.set_write_timeout(Some(SPAWN_TIMEOUT))?;
-        stream.write_all(if self.asked.load(Ordering::Relaxed) {
-            b"n"
-        } else {
-            b"y"
-        })?;
-        Ok(true)
+        if self.asked.load(Ordering::Relaxed) {
+            stream.write_all(b"n")?;
+            return Ok(ForegroundReply::Denied);
+        }
+        stream.write_all(b"y")?;
+        Ok(ForegroundReply::Granted(OwnerHold(stream)))
     }
 
     /// Wake on either the launcher's exit or its request for permission.
@@ -146,7 +257,10 @@ impl Foreground {
 
 pub(crate) const FOREGROUND: &str = "--fastgate-foreground";
 
-pub(crate) fn foreground_permits(name: &str, deadline: Option<Instant>) -> io::Result<bool> {
+pub(crate) fn foreground_permits(
+    name: &str,
+    deadline: Option<Instant>,
+) -> io::Result<Option<OwnerLife>> {
     let starter = name
         .strip_prefix("fastgate-start-")
         .and_then(|suffix| suffix.split_once('-'))
@@ -164,8 +278,12 @@ pub(crate) fn foreground_permits(name: &str, deadline: Option<Instant>) -> io::R
     let mut reply = [0];
     stream.read_exact(&mut reply)?;
     match reply {
-        [b'y'] => Ok(true),
-        [b'n'] => Ok(false),
+        [b'y'] => Ok(Some(OwnerLife {
+            stream: Some(stream),
+            test_owner: None,
+            already_gone: false,
+        })),
+        [b'n'] => Ok(None),
         _ => Err(io::Error::other("invalid foreground authorization")),
     }
 }
@@ -335,17 +453,50 @@ mod tests {
         let worker = std::thread::spawn(move || foreground_permits(&addr, None));
         flag.store(true, Ordering::Relaxed);
         let deadline = Instant::now() + SPAWN_TIMEOUT;
-        while !approval
-            .answer(std::process::id())
-            .expect("reply to launch gate")
-        {
+        while matches!(
+            approval
+                .answer(std::process::id())
+                .expect("reply to launch gate"),
+            ForegroundReply::Waiting
+        ) {
             assert!(
                 Instant::now() < deadline,
                 "launcher did not ask for permission"
             );
             std::thread::sleep(POLL);
         }
-        assert!(!worker.join().unwrap().expect("valid refusal"));
+        assert!(worker.join().unwrap().expect("valid refusal").is_none());
+    }
+
+    #[test]
+    fn dropping_owner_hold_wakes_wait_with_owner_gone() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let nonce = format!("t+owner-life-{}", std::process::id());
+        let approval = Foreground::listen(std::path::Path::new(&nonce), flag).expect("listen");
+        let addr = approval.name.clone();
+        let worker = std::thread::spawn(move || foreground_permits(&addr, None));
+        let deadline = Instant::now() + SPAWN_TIMEOUT;
+        let hold = loop {
+            match approval.answer(std::process::id()).expect("reply") {
+                ForegroundReply::Waiting => {
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(POLL);
+                }
+                ForegroundReply::Granted(hold) => break hold,
+                ForegroundReply::Denied => panic!("expected grant"),
+            }
+        };
+        let life = worker.join().unwrap().expect("grant").expect("owner life");
+        let me = fastgate_base::process::linux::pin(std::process::id()).expect("pin self");
+        assert_eq!(
+            wait_child_or_owner(&me, Some(&life), Duration::from_millis(10)).expect("poll"),
+            WaitEvent::Timeout
+        );
+        drop(hold);
+        assert_eq!(
+            wait_child_or_owner(&me, Some(&life), Duration::from_secs(1)).expect("poll"),
+            WaitEvent::OwnerGone
+        );
     }
 
     #[test]

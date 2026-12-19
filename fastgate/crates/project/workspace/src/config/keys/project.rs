@@ -59,6 +59,9 @@ pub struct ProjectFile {
     /// Cross-language typecheck defaults (`threads`).
     #[serde(default)]
     pub typecheck: CategoryThreadsSection,
+    /// The rungs `fastgate gate` leaves out on purpose.
+    #[serde(default)]
+    pub gate: super::gate::GateSection,
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
@@ -192,6 +195,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "lint",
     "format",
     "typecheck",
+    "gate",
     "selection",
     "cache",
     "retention",

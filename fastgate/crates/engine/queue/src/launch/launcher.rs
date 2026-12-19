@@ -329,6 +329,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         mut child,
         proof,
         resources,
+        owner,
         handoff_wait,
     } = match call.start(&store, &asked, temp_root.as_deref(), &mut ack) {
         Ok(Some(attached)) => attached,
@@ -378,7 +379,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         .err()
         .or_else(|| written.err().map(|e| e.to_string()));
     super::supervise::run(
-        &call, &store, &mut child, &mut ack, &asked, resources, trouble,
+        &call, &store, &mut child, &mut ack, &asked, resources, owner, trouble,
     )
 }
 
@@ -386,6 +387,7 @@ struct Attached {
     child: Payload,
     proof: ExecProof,
     resources: Resources,
+    owner: Option<super::handoff::OwnerLife>,
     handoff_wait: Option<super::HandoffWait>,
 }
 
@@ -444,10 +446,11 @@ impl Call {
             )
         });
         match grant {
-            Ok(Some(proof)) => Ok(Some(Attached {
+            Ok(Some((proof, owner))) => Ok(Some(Attached {
                 child,
                 proof,
                 resources,
+                owner,
                 handoff_wait: notes.handoff_wait(),
             })),
             outcome => {
@@ -561,7 +564,7 @@ impl Call {
         pending: Pending,
         deadline: Option<Instant>,
         scope_owner: &crate::scope::SliceOwnership,
-    ) -> Result<Option<ExecProof>, String> {
+    ) -> Result<Option<(ExecProof, Option<super::handoff::OwnerLife>)>, String> {
         let wait = self.startup.memory != StartWindow::No;
         let check = super::check_start(deadline, wait, |deadline| {
             let result = self.check_start(store, asked, deadline, scope_owner, notes);
@@ -580,12 +583,16 @@ impl Call {
         if asked.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        if let Some(foreground) = &self.options.foreground
-            && !super::handoff::foreground_permits(foreground, deadline)
+        let owner = match &self.options.foreground {
+            Some(foreground) => match super::handoff::foreground_permits(foreground, deadline)
                 .map_err(|err| err.to_string())?
-        {
-            return Ok(None);
-        }
+            {
+                Some(owner) => Some(owner),
+                None => return Ok(None),
+            },
+            None => None,
+        };
+        let owner = super::handoff::OwnerLife::with_test_owner(owner)?;
         super::check_time(deadline, None).map_err(|d| d.cause)?;
         if asked.load(Ordering::Relaxed) {
             return Ok(None);
@@ -602,7 +609,7 @@ impl Call {
         }
         let proof = pending.authorize().map_err(|e| e.to_string())?;
         a.release().map_err(|e| e.to_string())?;
-        Ok(Some(proof))
+        Ok(Some((proof, owner)))
     }
 
     fn check_start(

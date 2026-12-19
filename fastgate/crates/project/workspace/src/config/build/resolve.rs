@@ -45,6 +45,8 @@ pub struct Config {
     pub fail_fast: bool,
     /// `[log]`: whether every run writes its log, and the folder that keeps it.
     pub log: Log,
+    /// `[gate] without`: the rungs the project leaves empty on purpose, each once, in order.
+    pub gate_without: Vec<crate::config::keys::gate::GateRung>,
     /// Everything selection needs.
     pub model: std::sync::Arc<Model>,
     /// What each target runs, by target name.
@@ -234,6 +236,7 @@ pub fn resolve(
     let today = EndDate::at(std::time::SystemTime::now());
     super::skips::apply(file, today, &mut runs, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
+    let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
     if !faults.is_empty() {
         return Err(faults);
     }
@@ -249,6 +252,7 @@ pub fn resolve(
             budget,
             fail_fast: resolver.fail_fast(),
             log,
+            gate_without,
             model: model.into(),
             graph: RunGraph::compile(&runs),
             runs,

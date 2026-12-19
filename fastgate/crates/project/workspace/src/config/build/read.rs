@@ -26,6 +26,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         lint: section(top, "lint", sink),
         format: section(top, "format", sink),
         typecheck: section(top, "typecheck", sink),
+        gate: section(top, "gate", sink),
         selection: section(top, "selection", sink),
         cache: section(top, "cache", sink),
         retention: section(top, "retention", sink),

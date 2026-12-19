@@ -11,7 +11,7 @@ const GIB: u64 = 1 << 30;
 /// A run that exited `code`, with `used` bytes sampled and `peak` as the kernel's own peak.
 fn exited(code: i32, used: u64, peak: u64) -> Finished {
     Finished {
-        ended: Ended::Exited(crate::machine::procs::status_from_raw(code << 8)),
+        ended: Ended::Exited(crate::machine::procs::status_from_code(code)),
         wall_ms: 5,
         measured: Some(Measured {
             at_ms: 0,

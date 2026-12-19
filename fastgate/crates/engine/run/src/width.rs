@@ -19,6 +19,7 @@ struct Leaf<Id> {
     id: Id,
     command: bool,
     max: u32,
+    ceiling: u32,
     /// Whether its least width is its cap when no other leaf funds its builds.
     capped: bool,
 }
@@ -30,6 +31,10 @@ struct Leaf<Id> {
 /// after a miss only jobs that fit the backfill window may pass. Spare width fills the chosen leaves
 /// up to their maximums. Command peers divide the spare threads evenly. Without `parallel`, at most one leaf runs at a time.
 ///
+/// The optional measured CPU share funds a service client while jobs compete.
+/// Its database still owns its own server slot. Give any unclaimed threads
+/// back to clients, so a lone job can still use its full ceiling.
+///
 /// The backfill predicate sees the candidate and the first job chosen in this walk.
 /// A capped Rust target builds on its own width, so it starts at one thread only when `pooled`
 /// says another leaf funds its builds: one of the other leaves chosen with it, or one that already
@@ -38,7 +43,7 @@ pub fn split<'a, Id>(
     width: u32,
     active: &[u32],
     parallel: bool,
-    ready: impl IntoIterator<Item = (Id, &'a RunKind)>,
+    ready: impl IntoIterator<Item = (Id, &'a RunKind, Option<NonZeroU32>)>,
     pooled: impl Fn(&Id, &[&Id]) -> bool,
     backfill: impl Fn(&Id, Option<&Id>) -> bool,
 ) -> BTreeMap<Id, u32>
@@ -84,7 +89,7 @@ fn walk<'a, Id>(
     width: u32,
     mut spare: u32,
     parallel: bool,
-    ready: &mut impl Iterator<Item = (Id, &'a RunKind)>,
+    ready: &mut impl Iterator<Item = (Id, &'a RunKind, Option<NonZeroU32>)>,
     seen: &mut Vec<Leaf<Id>>,
     alone: &std::collections::BTreeSet<usize>,
     backfill: &impl Fn(&Id, Option<&Id>) -> bool,
@@ -99,10 +104,12 @@ fn walk<'a, Id>(
             let Some(leaf) = ready.next() else {
                 break;
             };
-            let (id, kind) = leaf;
+            let (id, kind, share) = leaf;
+            let ceiling = leaf_width(kind);
             seen.push(Leaf {
                 id,
-                max: leaf_width(kind),
+                max: share.map_or(ceiling, |cores| ceiling.min(cores.get())),
+                ceiling,
                 capped: kind.starts_at_cap(),
                 command: matches!(kind, RunKind::Command { .. } | RunKind::PerFile(_)),
             });
@@ -144,7 +151,7 @@ fn fill<Id: Ord + Clone>(
         chosen.sort_unstable_by_key(|at| (seen[*at].max, *at));
     }
     let mut left = chosen.len() as u32;
-    for at in chosen {
+    for &at in &chosen {
         let leaf = &seen[at];
         let min = if alone.contains(&at) {
             leaf.max.min(width)
@@ -156,6 +163,18 @@ fn fill<Id: Ord + Clone>(
         spare -= extra;
         left -= 1;
         widths.insert(leaf.id.clone(), min + extra);
+    }
+    for at in chosen {
+        if spare == 0 {
+            break;
+        }
+        let leaf = &seen[at];
+        if leaf.max < leaf.ceiling {
+            let funded = widths.get_mut(&leaf.id).expect("chosen leaf");
+            let extra = spare.min(leaf.ceiling - *funded);
+            *funded += extra;
+            spare -= extra;
+        }
     }
     widths
 }

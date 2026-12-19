@@ -37,6 +37,11 @@
       "description": "Cross-language typecheck defaults (`threads`).",
       "default": {}
     },
+    "gate": {
+      "$ref": "#/$defs/GateSection",
+      "description": "The rungs `fastgate gate` leaves out on purpose.",
+      "default": {}
+    },
     "selection": {
       "$ref": "#/$defs/SelectionSection",
       "description": "How changed paths are found.",
@@ -1500,6 +1505,35 @@
           "default": []
         }
       }
+    },
+    "GateSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "without": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GateRung"
+          },
+          "description": "The rungs this project checks nothing in, on purpose. A gate whose config has no unit for\na rung that is not listed here cannot pass, because a rung that checked nothing would read\nas green. A listed rung must have no unit."
+        }
+      },
+      "description": "`[gate]`: the gate's own settings."
+    },
+    "GateRung": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "lint",
+          "description": "Lint and format units."
+        },
+        {
+          "type": "string",
+          "const": "typecheck",
+          "description": "Typecheck units."
+        }
+      ],
+      "description": "A gate rung that a project's config can leave empty."
     },
     "TestSection": {
       "type": "object",

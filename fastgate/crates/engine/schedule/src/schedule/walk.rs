@@ -34,6 +34,8 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
 #[derive(Clone)]
 pub(super) struct Walk<'a> {
     pub room: Room,
+    /// Earlier offers in this pass are charged already but have no live lease yet.
+    pub planned: Vec<(u32, u64)>,
     /// The first starved run that cannot start until shared room frees up.
     pub ahead: Option<RunId>,
     /// Whether an earlier run waits for memory, so a run granted after it passes it.
@@ -99,6 +101,12 @@ impl Walk<'_> {
                 let threads = width.threads;
                 let memory = self.grant_memory(w, threads, width.kept);
                 self.start(w, threads, memory);
+                if t.parent.is_none()
+                    && threads > 0
+                    && let Some(ms) = super::share::usual(t, threads)
+                {
+                    self.planned.push((threads, ms));
+                }
                 Verdict::Granted {
                     threads,
                     memory,

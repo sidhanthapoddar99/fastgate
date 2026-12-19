@@ -131,6 +131,7 @@ Let each test set up the data it reads, because a step's containers stay up betw
 | the project uses Ruff, oxlint, oxfmt, Clippy, rustfmt, mypy, ty or tsc | one unit per tool and scope, with `version`, `follows`, and `root` and `executable` where the tool lives | `02_config.md` § Lint, format and typecheck units |
 | tsc over a `tsconfig.json` with `references` | a unit whose `project-file` names a config without them, because one with them is refused | `02_config.md` § Lint, format and typecheck units |
 | any other linter or formatter: ESLint, Prettier, `ruff format`, `go vet`, golangci-lint, clang-tidy, `dotnet format` | no unit runs it. Run it from the project's own gate script under `fastgate queue exec` | `09_wiring.md` |
+| no tool in the first row lints or formats the project, or none checks its types | `without = ["lint"]` or `["typecheck"]` under `[gate]`, because `fastgate gate` cannot pass while a rung has no unit | `02_config.md` § Lint, format and typecheck units |
 
 ## 4. Verify
 
@@ -142,7 +143,7 @@ Let each test set up the data it reads, because a step's containers stay up betw
 6. Check whether the reviewed declarations match the commit at `HEAD`. Staging alone does not establish reuse. For an uncommitted setup, report the fresh run and leave reuse unverified until the files land.
 7. Once committed, repeat the same run to verify reuse. For a target that runs again, inspect `fastgate why <target>`. See `04_reuse.md` § A target runs every time? for the checks to make.
 8. Use `fastgate run --changed HEAD` on a known edit to confirm which boundaries it reaches. Compare with `fastgate run <boundary> --changed HEAD` to verify the narrower selection. An ignored-only change can run zero tests.
-9. Run `fastgate gate --all` to check the automatic test targets and the configured check units. Note any missing rung before reporting the result.
+9. Run `fastgate gate --all` to check the automatic test targets and the configured check units. A lint or typecheck rung with no unit makes it exit 3 (FG9014) until `[gate] without` names that rung.
 10. For a large project, try `fastgate run --cache-shadow` to compare fresh results with eligible passes (`04_reuse.md` § How fastgate checks itself).
 
 Report the setup as working only when `fastgate gate --all` exits 0, and name the command.
