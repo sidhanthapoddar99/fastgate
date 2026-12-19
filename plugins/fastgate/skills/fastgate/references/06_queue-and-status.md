@@ -44,8 +44,9 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 | Key | Effect |
 |---|---|
 | `[share] cpu` and `[share] memory` | the most that all worktrees of this project may hold at once, such as `cpu = "50%"` or `memory = "32GiB"`. Without them, a project may use everything fastgate may use |
-| `threads` on a `command` target | the most threads the command can receive. Ready commands can share a smaller grant, but never less than half of `threads`. Read the assigned count from `FASTGATE_LEASE_THREADS` |
-| `threads` on another test target | the most test threads. A run of pytest, Vitest, Jest or Bun targets alone reserves no more than its widest one may use. A target that builds first may reserve more, for its build. Inside a run, a target with `threads` starts once half of them are free, and not on fewer, because it keeps the count it starts with. A Rust target starts on one thread when another Rust target of its Cargo folder funds its build, and its cases take more threads as they free up |
+| `threads` on a `command` target | the most threads the command can receive. Ready commands can share a smaller grant, but never less than half of the smaller of `threads` and the run's grant, rounded up. Read the assigned count from `FASTGATE_LEASE_THREADS` |
+| `threads` on another test target | the most test threads. A run of pytest, Vitest, Jest or Bun targets alone reserves no more than its widest one may use. A target that builds first may reserve more, for its build. Inside a run, a pytest, Vitest, Jest or Bun target with `threads` starts once half of the smaller of `threads` and the run's grant is free, rounded up, and not on fewer, because it keeps the count it starts with. The CPU a past run measured never lowers that start |
+| `threads` on a Rust target | the most threads its build and cases use. When no other Rust target of its Cargo folder funds its build, it starts once half of the smaller of its measured share and the run's grant is free, rounded up. When one does, it starts on one thread and its build runs on the threads of the targets that wait for it. Its cases take more threads, up to `threads`, as they free up |
 
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
