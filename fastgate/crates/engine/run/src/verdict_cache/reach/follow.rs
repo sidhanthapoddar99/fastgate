@@ -1,7 +1,7 @@
 //! Which files a line of words leads to.
 
 use super::recipes::reached;
-use super::{DEEPEST, Line, Reader, argv, base, expand, script, shell, source::Source};
+use super::{DEEPEST, Line, Reader, argv, base, expand, script, source::Source};
 
 use fastgate_cache::files::Kind;
 use std::collections::BTreeSet;
@@ -205,7 +205,7 @@ impl Reader<'_> {
                     .lines()
                     .map(|l| l.trim_start().trim_start_matches(['@', '-', '+']))
                     .collect::<Vec<_>>();
-                self.commands(line, &shell::parse(&lines.join("\n")));
+                self.commands(line, &self.sources.shell(&lines.join("\n")));
             }
         } else if self.seen.insert(shown.to_owned()) {
             let words = if matches!(mode, Mode::Pytest) {

@@ -14,6 +14,10 @@ pub(super) fn parse(text: &str) -> Commands {
         nested: 0,
     }
     .parse(text);
+    // Only an engine setting changes the meaning of a later command.
+    commands
+        .settings
+        .retain(|word| super::super::containers::engine_setting(word));
     commands
 }
 

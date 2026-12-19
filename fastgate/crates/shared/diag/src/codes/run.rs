@@ -313,7 +313,7 @@ pub const PROJECT_DRIVER: Code = Code {
     exit: ExitClass::Usage,
     title: "the project driver selects its own test inputs",
     explain: "The final `{args}` hands selection to a project command. Its results are valid for this run. To reuse passes, remove the driver and set `paths` and `args` on the native runner.",
-    next: Some("fastgate help runners"),
+    next: Some("fastgate config explain target.launcher"),
 };
 
 pub const ALL: &[&Code] = &[

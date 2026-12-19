@@ -15,7 +15,10 @@ type Key = (PathBuf, [u8; 32]);
 type Cell = Arc<OnceLock<Option<Arc<Source>>>>;
 
 #[derive(Default)]
-pub(in crate::verdict_cache) struct Sources(Mutex<BTreeMap<Key, Cell>>);
+pub(in crate::verdict_cache) struct Sources {
+    files: Mutex<BTreeMap<Key, Cell>>,
+    inline: Mutex<BTreeMap<String, Arc<OnceLock<Arc<Commands>>>>>,
+}
 
 pub(super) enum Source {
     Program(Commands),
@@ -35,11 +38,24 @@ impl Recipe {
 }
 
 impl Sources {
+    /// A -c body or the selected recipes of a make invocation. Keep the
+    /// syntax before target-specific variable expansion whenever possible.
+    pub(super) fn shell(&self, text: &str) -> Arc<Commands> {
+        let cell = {
+            let mut entries = self.inline.lock().unwrap_or_else(PoisonError::into_inner);
+            entries
+                .get(text)
+                .cloned()
+                .unwrap_or_else(|| Arc::clone(entries.entry(text.to_owned()).or_default()))
+        };
+        Arc::clone(cell.get_or_init(|| Arc::new(shell::parse(text))))
+    }
+
     pub(super) fn get(&self, files: &Files, path: &Path) -> Option<Arc<Source>> {
         let digest = files.file(path)?.digest;
         let key = (path.to_owned(), digest);
         let cell = {
-            let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut entries = self.files.lock().unwrap_or_else(PoisonError::into_inner);
             Arc::clone(entries.entry(key).or_default())
         };
         cell.get_or_init(|| {

@@ -185,6 +185,16 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
         .filter_map(|line| line.split_once(": "))
         .map(|(label, text)| (label.to_owned(), text.to_owned()))
         .collect();
+    for warning in rows(doc, "diagnostics")
+        .filter(|d| d["code"] == fastgate_diag::codes::select::COMPUTED_PROGRAM.id)
+    {
+        if let Some(cause) = warning["cause"].as_str() {
+            tail.push((
+                fastgate_diag::codes::select::COMPUTED_PROGRAM.id.to_owned(),
+                cause.to_owned(),
+            ));
+        }
+    }
     tail.extend(agent::cache_information(doc).map(|line| ("cache".to_owned(), line)));
     if doc["next_action"].is_object() {
         let next = agent::next_line(doc);

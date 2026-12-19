@@ -155,7 +155,7 @@ impl Reader<'_> {
             if let argv::Action::Shell(body) = argv::action(&line.words) {
                 if line.depth < DEEPEST {
                     line.depth += 1;
-                    self.commands(&line, &shell::parse(body));
+                    self.commands(&line, &self.sources.shell(body));
                 } else {
                     self.found.git = true;
                 }
