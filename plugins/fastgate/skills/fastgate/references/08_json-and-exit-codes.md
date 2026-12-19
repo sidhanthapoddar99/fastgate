@@ -54,8 +54,13 @@ The fields of `run` in detail:
 | `next_action` | the next move, when there is one. `kind` is `fix` (with `location`), `rerun` (with `command`), `wait` or `setup` |
 | `targets[]` | each target's `name`, `status`, `cases`, `log`, and `cache.why` for why it was reused or ran |
 | `cases.overlap`, for the run and for each target | how many of the passed and failed cases an earlier target of the run had judged too: the same ID, runner and folder. The other counts include them. Absent when there is none, null when fastgate did not keep the case IDs |
+| `targets[].idle_ms` | at least this long no process of the target used a CPU after it started. It can include lock waits. `waiting_ms` holds the same number for readers older than 0.3.4 |
+| `targets[].in_run_queue_ms`, `targets[].in_run_queue_reason` | the time from the run's grant to the target's start, and why it waited: `setup` (the first targets), `threads` or `serial`. Absent for a reused target |
+| `targets[].file_lock` | on Linux, a file lock the target was seen waiting on: `device_inode`, `waiter_pid`, `holder_pid`, and `holder_target` when the holder is a live target of the run, else null |
+| `reserve` | the reserve in force for this command: `cpu`, `memory` (null means the automatic amount) and `memory_floor`, from the home config or `--set reserve.*` |
+| `admission` | the grant the run started under: `run_id` (the run that owns it, which is the outer run for a nested one), `threads`, `memory_bytes`, and the `reserve_threads`, `reserve_memory_bytes` and `memory_floor_bytes` that applied then. null when the run needed no grant, as when every target reused its pass |
 
-In a gate, the `details` of the test rung hold the fields of `run`. `verdict` and `next_action` are there only when the rung did not pass. Measurements such as `phases` and `effective_width` can be null. For a split target, `effective_width` counts the CPU time of the parts that ran. A reused part adds no work. If every part reused its pass or a part ran without a CPU reading, the target’s width is unknown.
+In a gate, the `details` of the test rung hold the fields of `run`. `verdict` and `next_action` are there only when the rung did not pass. Measurements such as `phases`, `effective_width` and `idle_ms` can be null. For a split target, `effective_width` counts the CPU time of the parts that ran. A reused part adds no work. If every part reused its pass or a part ran without a CPU reading, the target’s width is unknown.
 
 ## The event stream
 

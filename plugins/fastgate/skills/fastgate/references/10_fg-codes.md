@@ -18,6 +18,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG1029 | 3 | the download is not the program the release names | Run `fastgate update` once more. If it fails again, tell the user, and do not install the file by hand |
 | FG1030 | 3 | a run is active, so fastgate was not updated | Wait until `fastgate queue` shows no run, then update again. Never end another session's run for it |
 | FG1031 | 3 | the installed program could not be replaced | The cause says which: its folder cannot be written to, so ask the user; another update is running, so wait for it; or it is a development build, which `install.sh` replaces with a release. `fastgate update --help` has the command's forms |
+| FG2038 | 2 | `--set` names a key it cannot set, or a project file sets `[reserve]` | `--set` takes the keys in `02_config.md` § Where the config lives, and of the machine's settings only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, for one command. Keep `[reserve]` in the home's `fastgate.toml`, and change it only on the user's word (`06_queue-and-status.md` § Limits for one project or target) |
 | FG2043 | 2 | no project file | Use `--dir` to start in the right project or run `fastgate init` at its root. Machine commands work outside a project |
 | FG2047 | 2 | invalid boundaries | Check each target’s `boundary`, the boundary names and `uses` links. See `02_config.md` § Boundaries, filters and warnings |
 | FG2053 | 2 | a boundary's file does not fit | Keep each boundary and each target in one file, `.fastgate/boundaries/<name>.toml`. Remove a `boundary` key from a target there, put project-wide settings in `fastgate.toml`, and move any other file out of the folder. See `02_config.md` § Boundaries, filters and warnings |
@@ -33,9 +34,11 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6024 | 3 | a program could not start | Install the tool that the cause names. When the cause names a version manager's stand-in, set the tool's version there |
 | FG6024 | 3 | `--log` names a path outside the home's `logs/` folder | Leave `--log` out, or name a path below that folder |
 | FG6024 | 0 | a warning about scratch folders of other runs | Nothing. The next run tries to remove them again |
+| FG6024 | 3 | `pytest-xdist requires the full test selection` | A pytest target with `worker-urls-env` runs its whole suite. Run it without `--filter` or `--case`, and with no current `[[skip]]` entry for it |
 | FG6027 | 3 | a producer left a process running on Windows | Check the image and parent PID in the log. Make the command wait for its children. fastgate ends and logs a lone MSVC telemetry helper only when it can verify that the same build’s `link.exe` started `vctip.exe` and the Job then emptied |
 | FG6031 | 3 | fastgate cannot start its memory guard | In CI, follow `09_wiring.md` § In CI. On a person's machine, ask the user, because user systemd is broken there |
 | FG6036 | 3 | a file of a reused target changed during the run | `04_reuse.md` § How fastgate checks itself |
+| FG8006 | 2 | a request inside a run, such as a target's `fastgate queue exec`, asks for more threads than the run still holds | A run's grant only shrinks as its targets finish. Ask for fewer threads, or a range such as `--threads 1-4` (`06_queue-and-status.md` § Run another command in the queue) |
 | FG8011 | 3 | `the gate could not lock the checkout` | Another gate or run works in this checkout. Wait for it to end |
 | FG8011 | 3 | `the admission deadline expired` | The target's `timeout` ended while the run still waited in the queue. Run again when `fastgate queue` shows room |
 | FG8024, FG8027 | 3, 1 | the run was stopped for memory, or a job hit its memory limit | `06_queue-and-status.md` § How memory is asked for. Most often, run the same command again |
