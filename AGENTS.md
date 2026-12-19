@@ -21,7 +21,7 @@ This brief is a contract: audits compare the repo against the tables below, not 
 
 These bind every agent on every change.
 
-- Run this repo's tests with the installed fastgate, `fastgate run`, because the program must serve its own repo first; § Commands says how. `ctl` sets up, checks, gates and merges the repo, and owns worktrees and AWS. `fastgate` on `PATH` is the last release. Never put a build of this repo there, because a broken build would then judge itself.
+- Run this repo's tests with the installed fastgate, `fastgate run`, because the program must serve its own repo first; § Commands says how. `ctl` sets up and checks the repo, owns worktrees and AWS, and shows release status; the installed `fastgate gate` checks a change and `fastgate merge` lands it. `fastgate` on `PATH` is the last release. Never put a build of this repo there, because a broken build would then judge itself.
 - Keep settings in the ignored root `.env`, grouped by kind with two-line hash headers. Read `.env.template` for the contract.
 - Measure each stage before and after, on a warm testbed, and record the numbers in its subtask.
 - Pin every tool version from a live source, never from memory.
