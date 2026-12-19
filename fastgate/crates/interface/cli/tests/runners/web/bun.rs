@@ -94,5 +94,9 @@ fn a_project_launcher_receives_the_native_reporter_arguments_once() {
     assert_eq!(&args[..3], &["partition.ts", "first", "--reporter=junit"]);
     assert!(!args.contains(&"test"));
     assert!(!args.contains(&"{args}"));
+    assert!(
+        !args.iter().any(|arg| arg.starts_with("--parallel")),
+        "the driver chooses its own configuration"
+    );
     assert_eq!(doc["cases"]["passed"], 1);
 }
