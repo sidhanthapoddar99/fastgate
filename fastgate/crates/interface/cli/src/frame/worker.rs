@@ -21,11 +21,21 @@ pub(super) struct Handed<P> {
     pub own_output: Vec<FileId>,
 }
 
+/// What the queue charged for database workers. The report and reuse keys retain the full
+/// selection, while the shared service budget covers only targets that still need to run.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct DatabaseWork {
+    pub targets: Vec<String>,
+    pub checkers: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "worker", content = "plan", rename_all = "snake_case")]
 pub(crate) enum WorkerPlan {
     Gate {
         binding: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        databases: Option<DatabaseWork>,
         /// The test targets the gate settled from their stored passes before it asked the queue.
         #[serde(default, skip_serializing_if = "Answered::is_empty")]
         answered: Answered,
@@ -35,6 +45,8 @@ pub(crate) enum WorkerPlan {
     },
     Run {
         targets: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        databases: Option<DatabaseWork>,
         coordinator: Option<Coordinator>,
         /// The build lane the run's starter took before it asked the queue, or why it took none.
         /// `None` when it was not asked to.
@@ -52,6 +64,8 @@ pub(crate) enum WorkerPlan {
 #[serde(deny_unknown_fields)]
 pub(crate) struct TargetJob {
     pub selection: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub databases: Option<DatabaseWork>,
     pub target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
@@ -199,6 +213,14 @@ impl TargetJob {
 }
 
 impl WorkerPlan {
+    pub(crate) fn databases(&self) -> Option<&DatabaseWork> {
+        match self {
+            Self::Gate { databases, .. } | Self::Run { databases, .. } => databases.as_ref(),
+            Self::Target(job) => job.databases.as_ref(),
+            Self::Native { .. } => None,
+        }
+    }
+
     pub(crate) fn matches_run_selection(&self, selected: &[String]) -> bool {
         match self {
             Self::Gate { .. } | Self::Native { .. } => false,
@@ -383,6 +405,7 @@ selection = "opt-in"
     #[test]
     fn a_leaf_rechecks_the_full_seal_and_must_belong_to_it() {
         let job = TargetJob {
+            databases: None,
             selection: vec!["first".into(), "second".into()],
             target: "second".into(),
             part: None,
@@ -444,6 +467,7 @@ selection = "opt-in"
             Some("a".repeat(64).as_str())
         );
         let plan = WorkerPlan::Run {
+            databases: None,
             targets: current.clone(),
             coordinator: None,
             lane: None,

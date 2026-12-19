@@ -16,7 +16,8 @@ pub type BorrowerMaintenance = fn(&Store, BorrowerAction<'_>) -> fastgate_diag::
 /// The queue to consult for borrower proof, with caller-owned maintenance.
 #[derive(Clone, Copy)]
 pub struct Borrowers<'a> {
-    store: &'a Store,
+    pub(crate) store: &'a Store,
+    pub(crate) funding: Option<&'a fastgate_queue::Lease>,
     maintain: BorrowerMaintenance,
     /// A run that still holds its lease, while nothing in it borrows any more.
     returned: Option<&'a RunId>,
@@ -28,6 +29,7 @@ impl<'a> Borrowers<'a> {
             store,
             maintain,
             returned: None,
+            funding: None,
         }
     }
 

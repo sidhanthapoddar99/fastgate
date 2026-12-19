@@ -54,26 +54,34 @@ fn unknown_or_changed_birth_blocks_adoption_but_keeps_cleanup_possible() {
     }
 }
 
-#[test]
-fn the_socket_worker_gets_the_recorded_identity_in_the_hook_environment() {
+fn socket_worker<const N: usize>(
+    run: &mut RunFile,
+) -> std::thread::JoinHandle<[serde_json::Value; N]> {
     use crate::control::message::{receive, send};
     use std::io::BufReader;
     use std::os::unix::net::UnixListener;
 
-    let dir = tempfile::tempdir().unwrap();
-    let (mut run, mut lease) = fixture(dir.path());
-    let path = dir.path().join("hook.sock");
+    let path = run.project_root.join("hook.sock");
     let listener = UnixListener::bind(&path).unwrap();
     run.hook_socket = Some(crate::hook_worker::Worker::ready(&path, std::process::id()).unwrap());
-    let worker = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         let _probe = listener.accept().unwrap();
-        let (mut stream, _) = listener.accept().unwrap();
-        let request: serde_json::Value = receive(&mut BufReader::new(&stream)).unwrap().unwrap();
-        send(&mut stream, &serde_json::json!({"ok": true})).unwrap();
-        request
-    });
+        std::array::from_fn(|_| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = receive(&mut BufReader::new(&stream)).unwrap().unwrap();
+            send(&mut stream, &serde_json::json!({"ok": true})).unwrap();
+            request
+        })
+    })
+}
+
+#[test]
+fn the_socket_worker_gets_the_recorded_identity_in_the_hook_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut run, mut lease) = fixture(dir.path());
+    let worker = socket_worker::<1>(&mut run);
     invoke(&run, &mut lease, "after-copy").expect("socket hook");
-    let request = worker.join().unwrap();
+    let [request] = worker.join().unwrap();
     assert_eq!(request["owner_pid"], lease.owner_pid);
     assert_eq!(request["schemas"], serde_json::json!(lease.schemas));
     assert_eq!(
@@ -120,4 +128,93 @@ fn schema_setup_uses_each_own_url_and_expands_only_when_requested() {
         assert_eq!(actual, urls.schema_url(i).unwrap());
     }
     assert_eq!(bound.set["APP_URL"], urls.schema_url(0).unwrap());
+}
+
+fn expanded(
+    run: &RunFile,
+    lease: &mut Lease,
+    hook: &crate::Hook,
+    phase: &str,
+) -> fastgate_diag::Result<()> {
+    let urls = urls(run, lease);
+    let bound = bound_for(run, &urls, lease)?;
+    setup::invoke(run, &urls, &bound, lease, hook, phase, None)
+}
+
+#[test]
+fn expanded_cleanup_accepts_a_legacy_lease_without_birth() {
+    use crate::spec::Expansion;
+    let dir = tempfile::tempdir().unwrap();
+    let (run, mut lease) = fixture(dir.path());
+    lease.owner_birth = None;
+    for expand in [Expansion::Copy, Expansion::Schema] {
+        let hook = crate::Hook {
+            expand,
+            command: [
+                "sh",
+                "-ec",
+                r#"test -z "$1" && test -z "$FASTGATE_DB_WRAPPER_BIRTH" && echo "$2" >> cleaned"#,
+                "hook",
+                "{owner-birth}",
+                "{schema}",
+            ]
+            .map(String::from)
+            .to_vec(),
+            cases: vec![],
+        };
+        assert!(expanded(&run, &mut lease, &hook, "after-copy").is_err());
+        expanded(&run, &mut lease, &hook, "before-drop").expect("recover old lease");
+    }
+    let cleaned = fs::read_to_string(dir.path().join("cleaned")).unwrap();
+    let [a, b] = &lease.schemas[..] else { panic!() };
+    assert_eq!(cleaned, format!("{a}\n{a}\n{b}\n"));
+}
+
+#[test]
+fn expanded_socket_schemas_match_each_url_and_argument() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut run, mut lease) = fixture(dir.path());
+    let worker = socket_worker::<2>(&mut run);
+    let hook = crate::Hook {
+        expand: crate::spec::Expansion::Schema,
+        command: vec!["worker".into(), "{schema}".into()],
+        cases: vec![],
+    };
+    expanded(&run, &mut lease, &hook, "before-rename").unwrap();
+    let urls = urls(&run, &lease);
+    for (i, request) in worker.join().unwrap().iter().enumerate() {
+        assert_eq!(request["arguments"][1], lease.schemas[i]);
+        assert_eq!(request["environment"]["DATABASE_URL"], request["urls"][0]);
+        for j in 0..2 {
+            let k = (j + i) % 2;
+            assert_eq!(request["schemas"][j], lease.schemas[k]);
+            assert_eq!(request["urls"][j], urls.schema_url(k).unwrap());
+        }
+    }
+}
+
+#[test]
+fn expanded_hook_checks_tokens_and_unescapes_a_literal_open_brace() {
+    let dir = tempfile::tempdir().unwrap();
+    let (run, mut lease) = fixture(dir.path());
+    let mut hook = crate::Hook {
+        expand: crate::spec::Expansion::Copy,
+        command: [
+            "sh",
+            "-c",
+            r#"printf '%s' "$1" > argument"#,
+            "hook",
+            "{{schema}",
+        ]
+        .map(String::from)
+        .to_vec(),
+        cases: vec![],
+    };
+    expanded(&run, &mut lease, &hook, "after-copy").unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("argument")).unwrap(),
+        "{schema}"
+    );
+    hook.command[4] = "{shema}".into();
+    assert!(expanded(&run, &mut lease, &hook, "after-copy").is_err());
 }

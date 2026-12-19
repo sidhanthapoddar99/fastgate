@@ -3,6 +3,7 @@
 //! slice's allowance. The queue keeps charging the entire original grant.
 use crate::commands::run::selected_leaves;
 use crate::frame::spec::Failure;
+use crate::frame::worker::DatabaseWork;
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_queue::Lease;
 use fastgate_schedule::Request;
@@ -19,13 +20,17 @@ struct Pools {
     mixed: bool,
 }
 
-fn pools(loaded: &Loaded, selection: &[String]) -> fastgate_diag::Result<Option<Pools>> {
+fn pools(
+    loaded: &Loaded,
+    selection: &[String],
+    checkers: bool,
+) -> fastgate_diag::Result<Option<Pools>> {
     if loaded.project.database.is_empty() {
         return Ok(None);
     }
     let mut controllers = 0;
     let mut widest = 0;
-    let mut mixed = false;
+    let mut mixed = checkers;
     // Equal ordinary server layouts share their Docker caps, even across distinct templates.
     let mut layouts = std::collections::BTreeSet::new();
     for (_, kind) in selected_leaves(&loaded.config, selection) {
@@ -122,10 +127,11 @@ impl Pools {
 pub(in crate::commands) fn require_room(
     loaded: &Loaded,
     selection: &[String],
+    checkers: bool,
     request: &mut Request,
     queue: &fastgate_queue::Queue,
 ) -> Result<(), Failure> {
-    if let Some(pool) = pools(loaded, selection)? {
+    if let Some(pool) = pools(loaded, selection, checkers)? {
         let minimum = pool.minimum()?;
         let (_, ceiling) = queue.stable_capacity(request)?;
         if minimum > ceiling {
@@ -151,27 +157,40 @@ pub(in crate::commands) fn require_room(
 pub(in crate::commands) fn reserve(
     loaded: &Loaded,
     selection: &[String],
+    checkers: bool,
     lease: &mut Lease,
-) -> Result<(), Failure> {
-    if let Some(pool) = pools(loaded, selection)? {
-        let (_, bytes) = pool.split(lease.memory(), lease.threads())?;
-        lease.reserve_external_memory(bytes)?;
-    }
-    Ok(())
+) -> Result<Option<DatabaseWork>, Failure> {
+    let Some(pool) = pools(loaded, selection, checkers)? else {
+        return Ok(None);
+    };
+    let (_, bytes) = pool.split(lease.memory(), lease.threads())?;
+    lease.reserve_external_memory(bytes)?;
+    Ok(Some(DatabaseWork {
+        targets: selection.to_vec(),
+        checkers,
+    }))
 }
 
 #[cfg(target_os = "linux")]
 pub(super) fn verified(
     loaded: &Loaded,
-    selection: &[String],
+    work: Option<&DatabaseWork>,
     lease: &Lease,
     db: &fastgate_workspace::config::WorkerDatabase,
     width: u32,
 ) -> fastgate_diag::Result<u32> {
+    let work = work.ok_or_else(|| refused("no database workers were reserved for this run"))?;
+    let selection = &work.targets;
+    if selection
+        .iter()
+        .any(|name| !loaded.config.runs.contains_key(name))
+    {
+        return Err(refused("the database worker selection changed"));
+    }
     let found = selected_leaves(&loaded.config, selection)
         .filter_map(|(_, kind)| kind.suite())
         .any(|suite| matches!(&suite.tool,SuiteTool::Pytest{database:Some(asked),..} if asked==db));
-    let pool = pools(loaded, selection)?
+    let pool = pools(loaded, selection, work.checkers)?
         .filter(|_| found && width > 0)
         .ok_or_else(|| refused("could not verify the worker database selection"))?;
     let (max, bytes) = pool.split(lease.memory(), lease.threads())?;

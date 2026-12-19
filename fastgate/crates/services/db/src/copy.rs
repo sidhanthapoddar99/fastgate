@@ -14,13 +14,22 @@ mod ownership;
 pub(crate) use ownership::activate;
 
 /// A copy a case can use.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Copy {
     pub name: String,
     /// The copy's schemas, in the template's order.
     pub schemas: Vec<String>,
     /// The password of the copy's own login role, which has the copy's name.
     pub password: String,
+}
+
+impl std::fmt::Debug for Copy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Copy")
+            .field("name", &self.name)
+            .field("schemas", &self.schemas)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Copy {

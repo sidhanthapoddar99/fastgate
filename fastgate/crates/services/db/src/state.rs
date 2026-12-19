@@ -31,7 +31,7 @@ fn digest(db: &Database, image: &str) -> fastgate_diag::Result<String> {
         .map(|one| one.as_ref().map(hook).transpose())
         .collect::<fastgate_diag::Result<Vec<_>>>()?;
     let key = template::key(db, &server::identity(&db.server, image, 0))?;
-    let all = (key, &db.env, hooks, "connection-share-v1");
+    let all = (key, &db.env, hooks, "connection-share-v2");
     let bytes = serde_json::to_vec(&all).expect("a database's state serializes");
     Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
 }
@@ -110,6 +110,12 @@ mod tests {
             change(&mut other);
             assert_ne!(of(&other, "sha256:1"), first, "{what}");
         }
+        let mut setup = db.clone();
+        setup.before_rename = setup.after_copy.take();
+        let before = of(&setup, "sha256:1");
+        write("hook.sh", "two");
+        assert_ne!(of(&setup, "sha256:1"), before);
+        write("hook.sh", "one");
         for name in ["m.sql", "build.sh", "hook.sh"] {
             write(name, "two");
             assert_ne!(of(&db, "sha256:1"), first, "{name}");

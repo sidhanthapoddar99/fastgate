@@ -24,8 +24,9 @@ pub(super) fn start(
     identity: &Identity,
     image_id: &str,
     spec: &Spec,
+    funding: Option<&fastgate_queue::Lease>,
 ) -> fastgate_diag::Result<()> {
-    start_with_setup(db_dir, dir, identity, image_id, spec, set_up)
+    start_with_setup(db_dir, dir, identity, image_id, spec, funding, set_up)
 }
 
 fn start_with_setup(
@@ -34,6 +35,7 @@ fn start_with_setup(
     identity: &Identity,
     image_id: &str,
     spec: &Spec,
+    funding: Option<&fastgate_queue::Lease>,
     setup: impl Fn(&Shard, &str) -> fastgate_diag::Result<()>,
 ) -> fastgate_diag::Result<()> {
     let tag = home_tag(db_dir);
@@ -50,7 +52,7 @@ fn start_with_setup(
         shards: Vec::new(),
     };
     let outcome = (|| {
-        start_shards(db_dir, &tag, spec, &password, &mut record)?;
+        start_shards(db_dir, &tag, spec, &password, &mut record, funding)?;
         #[cfg(feature = "test-fixtures")]
         crate::test_fixture::startup_stage(
             "waiting for PostgreSQL to answer and initializing the broker",
@@ -87,13 +89,15 @@ fn start_shards(
     spec: &Spec,
     password: &str,
     record: &mut Record,
+    funding: Option<&fastgate_queue::Lease>,
 ) -> fastgate_diag::Result<()> {
     #[cfg(feature = "test-fixtures")]
     crate::test_fixture::startup_stage("admitting Docker memory");
-    let _admission = docker::reserve_memory(&spec.memory, spec.shards)?;
+    let (_admission, engine) = docker::reserve_memory(&spec.memory, spec.shards)?;
     #[cfg(feature = "test-fixtures")]
     crate::test_fixture::startup_stage("starting the Docker containers");
     for index in 0..spec.shards {
+        check_running()?;
         let name = format!(
             "{}{tag}-{}-{index}",
             ident::CONTAINER_PREFIX,
@@ -108,7 +112,11 @@ fn start_shards(
             &record.settings,
             password,
         );
-        record.shards.push(start_shard(db_dir, launch)?);
+        record.shards.push(start_shard(
+            db_dir,
+            launch,
+            funding.map(|lease| (lease, engine.as_str())),
+        )?);
     }
     Ok(())
 }
@@ -171,11 +179,15 @@ fn set_up(shard: &Shard, password: &str) -> fastgate_diag::Result<()> {
         })
 }
 
-fn start_shard(db_dir: &Path, mut launch: docker::Launch<'_>) -> fastgate_diag::Result<Shard> {
+fn start_shard(
+    db_dir: &Path,
+    mut launch: docker::Launch<'_>,
+    funding: Option<(&fastgate_queue::Lease, &str)>,
+) -> fastgate_diag::Result<Shard> {
     for _ in 0..8 {
         let port = random_port()?;
         launch.port = port;
-        match docker::start(&launch, db_dir)? {
+        match docker::start(&launch, db_dir, funding)? {
             Ok(id) => {
                 return Ok(Shard {
                     container: launch.name.to_owned(),
@@ -202,6 +214,7 @@ fn start_shard(db_dir: &Path, mut launch: docker::Launch<'_>) -> fastgate_diag::
 fn wait_ready(shard: &Shard, password: &str, deadline: Instant) -> fastgate_diag::Result<()> {
     let mut last = String::new();
     while Instant::now() < deadline {
+        check_running()?;
         match management(shard.port, password).and_then(|mut c| c.execute("SELECT 1")) {
             Ok(()) => return Ok(()),
             Err(e) => last = e.to_string(),
@@ -219,6 +232,17 @@ fn wait_ready(shard: &Shard, password: &str, deadline: Instant) -> fastgate_diag
     )
     .note(format!("last answer: {last}"))
     .boxed())
+}
+
+fn check_running() -> fastgate_diag::Result<()> {
+    if fastgate_exec::process::owned::stopping() {
+        return Err(Diagnostic::error(
+            &fastgate_diag::codes::run::INTERRUPTED,
+            "database startup interrupted",
+        )
+        .boxed());
+    }
+    Ok(())
 }
 
 fn random_port() -> fastgate_diag::Result<u16> {

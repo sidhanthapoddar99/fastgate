@@ -15,6 +15,7 @@ def test_binding(worker_id):
     assert len(urls) == 2 and len(ports) == 3
     assert all(urlparse(url).hostname == "127.0.0.1" for url in urls)
     print(urls)
+    print("worker password =", urlparse(urls[0]).password)
 "#;
 
 #[test]
@@ -54,20 +55,99 @@ fn check(sample: &Sample, exit: i32) {
     let out = command
         .env("DOCKER_HOST", &host)
         .env("PGSERVICE", "dummy")
+        .env("PGHOST", "invalid")
+        .env("PGPASSFILE", "/dummy")
+        .env("DATABASE_URL", "postgres://invalid")
         .args(["run", "py", "--json", "--no-fail-fast"])
         .output()
         .unwrap();
     let report = assert_json_exit(&out, exit);
-    let raw = regex::Regex::new(":[0-9a-f]{64}@").unwrap();
+    let raw = regex::Regex::new("(:[0-9a-f]{64}@|worker password = [0-9a-f]{64})").unwrap();
     assert!(!raw.is_match(&report.to_string()));
     let log = std::fs::read_to_string(report["targets"][0]["log"].as_str().unwrap()).unwrap();
     assert!(!raw.is_match(&log));
-    let status = sample.run_env(&["db", "status", "--json"], &[("DOCKER_HOST", &host)]);
-    let status = assert_json_exit(&status, 0);
-    for server in status["db"]["servers"].as_array().unwrap() {
-        for shard in server["shards"].as_array().unwrap() {
-            assert_eq!(shard["runs"], serde_json::json!([]));
-            assert_eq!(shard["copies"], serde_json::json!([]));
-        }
-    }
+    assert_no_workers(sample);
+}
+
+/// The template is run by the supervised worker. Its starter, outside the worker
+/// cgroup, must retire the entire private fleet when no hook in the worker can run.
+#[test]
+fn killed_pool_worker_returns_no_live_servers_to_the_queue() {
+    let (sample, _fixture) = database_sample();
+    configure_kill(&sample);
+    let out = sample
+        .kept_command()
+        .env("FG_TEST_COLD_MEMORY_MIB", "4096")
+        .env("DOCKER_HOST", docker_host())
+        .args(["run", "py", "--json", "--no-fail-fast"])
+        .output()
+        .unwrap();
+    assert!(
+        sample.dir.path().join("killed").exists(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(!out.status.success());
+    assert_no_workers(&sample);
+}
+
+fn assert_no_workers(sample: &Sample) {
+    let home = sample.home.path().join("fastgate");
+    let db_dir = fastgate_store::Area::Db.path(&home);
+    assert!(db_dir.is_dir());
+    let report = sample.run_env(
+        &["db", "status", "--json"],
+        &[("DOCKER_HOST", &docker_host())],
+    );
+    let status = assert_json_exit(&report, 0);
+    let db = &status["db"];
+    assert_eq!(db["docker"], true);
+    assert_eq!(db["stray_containers"], serde_json::json!([]));
+    // Stopped servers keep empty folders and status still lists those folders.
+    assert!(
+        db["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["shards"] == serde_json::json!([])),
+        "{db}"
+    );
+    assert!(
+        fastgate_db::status::home_containers(&db_dir)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+fn configure_kill(sample: &Sample) {
+    let binary = env!("CARGO_BIN_EXE_fastgate");
+    let config = format!(
+        r#"
+[target.py]
+runner = "pytest"
+database = "d"
+worker-urls-env = "WORKER_URLS"
+threads = 1
+split = false
+cache-inputs = "never"
+budget = "30s"
+[database.d]
+image = "postgres:19.0-alpine"
+schemas = ["test_d"]
+inputs = ["m.sql"]
+build-template = ["sh", "kill-worker.sh", "{binary}"]
+"#
+    );
+    sample.write("fastgate.toml", &bounded(config));
+    sample.write(
+        "kill-worker.sh",
+        r#"
+set -eu
+test "/proc/$PPID/exe" -ef "$1"
+echo killed > killed
+kill -KILL "$PPID"
+"#,
+    );
+    sample.write("test_db.py", "def test_unreachable(): assert False");
+    commit(sample.dir.path(), "a failed pool worker");
 }

@@ -1,7 +1,7 @@
 //! The broker's servers and sessions: `db status`, `db gc` and `db session`, which start or read
 //! the shared server and its runs.
 
-pub(super) mod resolve;
+mod resolve;
 mod session;
 mod status;
 mod target;
@@ -25,7 +25,7 @@ pub(super) fn served(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     }
 }
 
-fn maintain_borrower(
+pub(super) fn maintain_borrower(
     store: &fastgate_queue::Store,
     action: fastgate_db::BorrowerAction<'_>,
 ) -> fastgate_diag::Result<()> {

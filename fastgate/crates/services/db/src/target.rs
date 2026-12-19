@@ -100,12 +100,20 @@ impl Target {
                 Err(error)
             }
         });
-        if let Some(failed) = failed
-            && !failed.close().is_empty()
-        {
-            unfinished(failed);
+        match (result, failed) {
+            (Err(mut error), Some(failed)) => {
+                let faults = failed.close();
+                if !faults.is_empty() {
+                    for fault in faults {
+                        error.notes.push(format!("cleanup failed: {}", fault.cause));
+                        error.notes.extend(fault.notes);
+                    }
+                    unfinished(failed);
+                }
+                Err(error)
+            }
+            (result, _) => result,
         }
-        result
     }
 
     /// A fresh copy for `case`: its name, and the variables that lead to it.
@@ -146,5 +154,17 @@ impl Target {
             *state = State::Closed;
         }
         Vec::new()
+    }
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        // A launcher that lost control of a borrower cannot assume it exited.
+        // Its starter recovers the registered fleet after verifying retirement.
+        if !fastgate_exec::process::owned::launches_blocked() {
+            for failure in self.close() {
+                eprintln!("database cleanup failed: {}", failure.cause);
+            }
+        }
     }
 }

@@ -319,6 +319,12 @@ impl Driver<'_, '_> {
                 let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
                 let job = TargetJob {
                     selection: self.work.selection.to_vec(),
+                    databases: self
+                        .ctx
+                        .run_worker
+                        .as_ref()
+                        .and_then(|plan| plan.databases())
+                        .cloned(),
                     target: target.into(),
                     part: part.map(str::to_owned),
                     registration: self.lease.registration(),

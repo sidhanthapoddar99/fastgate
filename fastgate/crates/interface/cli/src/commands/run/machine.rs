@@ -64,8 +64,7 @@ fn is_gate(lease: &Lease) -> bool {
     lease.record().ticket.who.target == crate::commands::gate::TARGET
 }
 
-/// The memory of a native gate's grant that `builds` leaves, or `None` for a lease that is not a
-/// gate's.
+/// Gates and runs with external services share the runner's remaining memory with builds.
 fn gate_memory(lease: &Lease, builds: &BuildFolder) -> Option<u64> {
     (is_gate(lease) || lease.external_memory() > 0).then(|| builds.leaves(lease.runner_memory()))
 }
@@ -516,6 +515,7 @@ pub(super) fn gate_launch(
     queue: &Queue,
     lease: &Lease,
     work: &Work<'_>,
+    databases: Option<crate::frame::worker::DatabaseWork>,
 ) -> Result<Outcome, Failure> {
     use fastgate_exec::process::capture::{ObservedExit, Session};
     use std::process::Command;
@@ -526,6 +526,7 @@ pub(super) fn gate_launch(
     })
     .map_err(jobs::capture_fault)?;
     let plan = crate::frame::WorkerPlan::Run {
+        databases,
         targets: work.selection.to_vec(),
         coordinator: Some(crate::frame::worker::Coordinator::current(RunId::new(
             work.run_id,
@@ -720,7 +721,6 @@ fn supervised(
         .map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
-    crate::commands::db::workers::reserve(work.loaded, work.selection, lease)?;
     let finished = lease.run_to_end(
         &args,
         StartWait::For(timeout),
@@ -738,6 +738,7 @@ fn supervised(
             |slice: &Path| sample_peaks(slice, work, peaks)
         },
     );
+    crate::commands::db::finish_workers(lease)?;
     let interrupted = interrupt.requested();
     match finished {
         Ok(None)

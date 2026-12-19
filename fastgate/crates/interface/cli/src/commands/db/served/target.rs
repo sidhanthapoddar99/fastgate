@@ -3,7 +3,7 @@
 
 use super::resolve;
 use crate::frame::spec::Failure;
-use fastgate_base::sync::lock;
+use crate::frame::worker::DatabaseWork;
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_exec::process::owned;
 use fastgate_queue::Lease;
@@ -11,13 +11,13 @@ use fastgate_run::database::{self, Copy, Session};
 use fastgate_store::{Area, Home};
 use fastgate_workspace::config::Loaded;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, mpsc};
+use std::time::Instant;
 
 pub(crate) struct Databases<'a> {
     loaded: &'a Loaded,
     home: &'a Home,
-    lease: Option<(&'a Lease, &'a [String])>,
+    lease: Option<(&'a Lease, Option<&'a DatabaseWork>)>,
 }
 
 impl<'a> Databases<'a> {
@@ -26,7 +26,7 @@ impl<'a> Databases<'a> {
     pub(crate) fn new(
         loaded: &'a Loaded,
         home: &'a Home,
-        lease: Option<(&'a Lease, &'a [String])>,
+        lease: Option<(&'a Lease, Option<&'a DatabaseWork>)>,
     ) -> Self {
         Self {
             loaded,
@@ -86,7 +86,7 @@ impl database::Databases for Databases<'_> {
 }
 
 impl Databases<'_> {
-    fn grant(&self) -> fastgate_diag::Result<(&Lease, &[String])> {
+    fn grant(&self) -> fastgate_diag::Result<(&Lease, Option<&DatabaseWork>)> {
         self.lease.ok_or_else(|| {
             Diagnostic::error(
                 &code::BAD_STATE,
@@ -105,13 +105,10 @@ impl Databases<'_> {
     ) -> fastgate_diag::Result<(Arc<Open>, Option<Copy>)> {
         let (lease, _) = self.grant()?;
         let database = self.named(name)?;
-        let opened = Arc::new(Mutex::new(None::<Arc<Open>>));
-        let mut opening = lock(&opened);
-        let stopped = Arc::clone(&opened);
-        owned::at_stop(move || end(&stopped));
-        let unfinished = |failed| {
+        let stop = Stop::register();
+        let unfinished = |failed: fastgate_db::Target| {
             if owned::stopping() {
-                *opening = Some(Arc::new(Open(failed)));
+                let _ = stop.0.send(Box::new(move || drop(failed.close())));
             }
         };
         let dir = self.home.path(Area::Db);
@@ -130,15 +127,7 @@ impl Databases<'_> {
                     pool,
                     unfinished,
                 )?;
-                let copy = Copy {
-                    name: name.into(),
-                    set: bound.set,
-                    removed: bound
-                        .remove
-                        .into_iter()
-                        .map(|k| k.to_string_lossy().into_owned())
-                        .collect(),
-                };
+                let copy = binding(name.into(), bound);
                 (target, Some(copy))
             }
             None => (
@@ -146,22 +135,46 @@ impl Databases<'_> {
                 None,
             ),
         };
-        let open = Arc::new(Open(target));
-        *opening = Some(Arc::clone(&open));
-        Ok((open, binding))
+        Ok((stop.attach(target), binding))
     }
 }
 
-fn end(opened: &Mutex<Option<Arc<Open>>>) {
-    // An interrupted template build closes the session before releasing
-    // this lock. Give that cleanup the worker's full shutdown grace.
-    let until = Instant::now() + fastgate_queue::launch::GRACE;
-    while Instant::now() < until {
-        if let Ok(session) = opened.try_lock() {
-            drop(session.as_ref().map(|session| session.close()));
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
+/// The stop handler can await startup without locking it. Only an interrupted
+/// open that still needs cleanup transfers ownership to the handler.
+struct Stop(mpsc::SyncSender<Box<dyn FnOnce() + Send>>);
+
+impl Stop {
+    fn register() -> Self {
+        let (send, receive) = mpsc::sync_channel::<Box<dyn FnOnce() + Send>>(1);
+        owned::at_stop(move || {
+            if let Ok(close) = receive.recv_timeout(fastgate_queue::launch::GRACE) {
+                close();
+            }
+        });
+        Self(send)
+    }
+
+    fn attach(self, target: fastgate_db::Target) -> Arc<Open> {
+        let open = Arc::new(Open(target));
+        let session = Arc::downgrade(&open);
+        let _ = self.0.send(Box::new(move || {
+            if let Some(open) = session.upgrade() {
+                drop(open.close());
+            }
+        }));
+        open
+    }
+}
+
+fn binding(name: String, bound: fastgate_db::bind::Bound) -> Copy {
+    Copy {
+        name,
+        set: bound.set,
+        removed: bound
+            .remove
+            .into_iter()
+            .map(|k| k.to_string_lossy().into_owned())
+            .collect(),
     }
 }
 
@@ -170,12 +183,7 @@ struct Open(fastgate_db::Target);
 impl Session for Open {
     fn copy(&self, case: &str) -> fastgate_diag::Result<Copy> {
         let (name, bound) = self.0.copy(case)?;
-        let text = |name: std::ffi::OsString| name.to_string_lossy().into_owned();
-        Ok(Copy {
-            name,
-            set: bound.set,
-            removed: bound.remove.into_iter().map(text).collect(),
-        })
+        Ok(binding(name, bound))
     }
 
     fn drop(&self, copy: &Copy) -> fastgate_diag::Result<()> {

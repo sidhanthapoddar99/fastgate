@@ -1,6 +1,7 @@
 //! Bind a project command to a copy or to each of its schemas in turn.
 use super::{Bound, Lease, RunFile, Urls, bound_for, hook_error, run_hook};
 use crate::spec::{Expansion, Hook};
+use fastgate_base::hook_args::HookArgs;
 use std::sync::atomic::AtomicBool;
 
 pub(super) fn invoke(
@@ -15,37 +16,31 @@ pub(super) fn invoke(
     if hook.expand == Expansion::Literal {
         return run_hook(run, urls, bound, lease, &hook.command, phase, stop);
     }
-    let Some(birth) = lease.owner_birth.clone() else {
-        return Err(hook_error(
-            phase,
-            urls,
-            vec!["unknown borrower start time".into()],
-        ));
+    let invoke_one = |current: &Urls, vars: &Bound, lease: &mut Lease| {
+        let args =
+            arguments(current, lease, hook).map_err(|why| hook_error(phase, current, vec![why]))?;
+        run_hook(run, current, vars, lease, &args, phase, stop)
     };
-    let count = if hook.expand == Expansion::Schema {
-        urls.schemas.len()
-    } else {
-        1
-    };
-    if urls.schemas.is_empty() {
-        return Err(hook_error(phase, urls, vec!["no schema to bind".into()]));
-    }
-    let pid = lease.owner_pid.to_string();
-    for i in 0..count {
+    invoke_one(urls, bound, lease)?;
+    if hook.expand == Expansion::Schema && urls.schemas.len() > 1 {
         let mut current = urls.clone();
-        current.schemas.swap(0, i);
-        let vars = bound_for(run, &current, lease)?;
-        let args = hook
-            .command
-            .iter()
-            .map(|word| {
-                word.replace("{schema}", &current.schemas[0])
-                    .replace("{database}", &current.database)
-                    .replace("{owner-pid}", &pid)
-                    .replace("{owner-birth}", &birth)
-            })
-            .collect::<Vec<_>>();
-        run_hook(run, &current, &vars, lease, &args, phase, stop)?;
+        for i in 1..urls.schemas.len() {
+            current.schemas.swap(0, i);
+            let vars = bound_for(run, &current, lease)?;
+            invoke_one(&current, &vars, lease)?;
+            current.schemas.swap(0, i);
+        }
     }
     Ok(())
+}
+
+fn arguments(urls: &Urls, lease: &Lease, hook: &Hook) -> Result<Vec<String>, String> {
+    // run_hook checks liveness for setup. Recovery can encounter a lease predating birth records.
+    HookArgs {
+        schema: urls.schemas.first().ok_or("no schema to bind")?,
+        database: &urls.database,
+        owner_pid: &lease.owner_pid.to_string(),
+        owner_birth: lease.owner_birth.as_deref().unwrap_or_default(),
+    }
+    .expand(&hook.command)
 }

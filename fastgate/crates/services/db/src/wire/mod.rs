@@ -22,7 +22,7 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 /// How to reach and sign in to a server.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Target {
     pub host: String,
     pub port: u16,
@@ -31,6 +31,15 @@ pub struct Target {
     pub database: String,
     /// How long connecting, and each read or write, may take.
     pub timeout: Duration,
+}
+
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target")
+            .field("database", &self.database)
+            .field("port", &self.port)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One result row; `None` is SQL NULL.

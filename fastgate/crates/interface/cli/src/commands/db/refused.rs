@@ -21,7 +21,11 @@ pub(super) fn served(_ctx: &Ctx, _args: &ArgMatches) -> Result<Outcome, Failure>
 pub(crate) struct Databases;
 
 impl Databases {
-    pub(crate) fn new(_: &Loaded, _: &Home, _: Option<(&Lease, &[String])>) -> Self {
+    pub(crate) fn new(
+        _: &Loaded,
+        _: &Home,
+        _: Option<(&Lease, Option<&crate::frame::worker::DatabaseWork>)>,
+    ) -> Self {
         Self
     }
 }

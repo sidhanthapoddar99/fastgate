@@ -15,7 +15,10 @@ pub(crate) fn total_memory(per_shard: &str, shards: u16) -> fastgate_diag::Resul
         .ok_or_else(|| state("the aggregate Docker memory limit is invalid"))
 }
 
-pub(crate) fn reserve_memory(per_shard: &str, shards: u16) -> fastgate_diag::Result<Held> {
+pub(crate) fn reserve_memory(
+    per_shard: &str,
+    shards: u16,
+) -> fastgate_diag::Result<(Held, String)> {
     let requested = total_memory(per_shard, shards)?;
     let (engine, total) = engine_memory()?;
     let directory = lock::admission_dir().map_err(|e| state(format!("database admission: {e}")))?;
@@ -23,7 +26,7 @@ pub(crate) fn reserve_memory(per_shard: &str, shards: u16) -> fastgate_diag::Res
     let held = lock::acquire(&path, Mode::Exclusive)
         .map_err(|e| crate::server::state_error(&path, "locked", &e))?;
     check(total, charged_memory()?, requested)?;
-    Ok(held)
+    Ok((held, engine))
 }
 
 pub(crate) fn engine_memory() -> fastgate_diag::Result<(String, u64)> {

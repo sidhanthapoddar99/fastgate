@@ -143,6 +143,7 @@ fn gate_and_native_plans_cannot_be_run_workers() {
             binding: "b".into(),
         },
         WorkerPlan::Gate {
+            databases: None,
             binding: "b".into(),
             answered: Default::default(),
         },

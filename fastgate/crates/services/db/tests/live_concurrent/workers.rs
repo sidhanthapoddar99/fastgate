@@ -206,3 +206,22 @@ fn check_workers(target: &Target, bound: &fastgate_db::bind::Bound) {
         .expect("only its worker may retire the database");
     assert!(target.close().is_empty());
 }
+
+#[test]
+fn unwinding_pool_guard_retires_its_own_servers() {
+    in_live_fixture(
+        "live_concurrent::workers::unwinding_pool_guard_retires_its_own_servers",
+        |root| {
+            let dir = home().db_dir();
+            let db = database(root, &home().marks());
+            let lease = application(&dir, root, &db);
+            let target = open_one(&dir, &db, &lease).unwrap();
+            drop(target);
+            assert!(
+                fastgate_db::status::home_containers(&dir)
+                    .unwrap()
+                    .is_empty()
+            );
+        },
+    );
+}

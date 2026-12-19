@@ -17,7 +17,7 @@ use fastgate_schedule::{Request, Wait};
 use std::path::{Path, PathBuf};
 
 mod registration;
-use registration::write_run_file;
+use registration::{record, remove_run_file, undo_record, unleased, write_run_file};
 
 /// Optional resource limits for a database run.
 #[derive(Debug, Default)]
@@ -99,8 +99,9 @@ impl Session {
         createdb_cases: Vec<String>,
         on_error: impl FnOnce(Self),
     ) -> fastgate_diag::Result<Session> {
-        let borrowers = Borrowers::new(lease.store(), maintenance);
+        let mut borrowers = Borrowers::new(lease.store(), maintenance);
         let isolated = createdb_cases.len();
+        borrowers.funding = (isolated != 0).then_some(lease);
         let server = server::ensure_with_isolation(db_dir, &db.server, isolated, Some(borrowers))?;
         crate::gc::ended_runs(&server, borrowers);
         let start = Self::register_target(db_dir, db, &server, lease, within, createdb_cases);
@@ -486,82 +487,4 @@ pub(crate) fn finish_available(
         failures.push(*e);
     }
     Closed { cleaned, failures }
-}
-
-fn remove_run_file(run: &RunFile) -> fastgate_diag::Result<()> {
-    let path = run.closing_path();
-    match std::fs::remove_file(&path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(server::state_error(&path, "removed", &e)),
-    }
-    let parent = path.parent().expect("run records have a parent directory");
-    std::fs::File::open(parent)
-        .and_then(|dir| dir.sync_all())
-        .map_err(|e| server::state_error(parent, "flushed", &e))
-}
-
-/// The databases on `shard` named as copies of the run of `rf` that it holds no lease for.
-fn unleased(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Vec<String>> {
-    let mut mgmt = rf
-        .management(shard)
-        .map_err(|e| sql_error("reach the management database", &e))?;
-    let rows = mgmt
-        .query(&format!(
-            "SELECT datname FROM pg_database WHERE starts_with(datname, {})",
-            literal(&ident::run_prefix(&rf.run))
-        ))
-        .map_err(|e| sql_error("list the run's copies", &e))?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|r| r[0].clone())
-        .filter(|n| !crate::lifecycle::leased(rf, n))
-        .collect())
-}
-
-/// Record the run on every shard before any copy is made, so every copy has a recorded owner.
-fn record(server: &Server, row: &RunRow, connections: u32) -> fastgate_diag::Result<()> {
-    let _held = crate::capacity::lock_admissions(&server.dir)?;
-    for shard in 0..server.record.shards.len() {
-        if let Err(e) = record_shard(server, shard, row, connections) {
-            return Err(undo_record(server, &row.run, shard, e));
-        }
-    }
-    Ok(())
-}
-
-fn record_shard(
-    server: &Server,
-    shard: usize,
-    row: &RunRow,
-    connections: u32,
-) -> fastgate_diag::Result<()> {
-    let mut mgmt = server
-        .management(shard)
-        .map_err(|e| sql_error("reach the management database", &e))?;
-    records::check_format(&mut mgmt)
-        .map_err(|e| sql_error("read the broker's record format", &e))?;
-    crate::capacity::check(&mut mgmt, connections)?;
-    records::reserve_run(&mut mgmt, row, connections).map_err(|e| sql_error("record the run", &e))
-}
-
-fn undo_record(
-    server: &Server,
-    run: &str,
-    shards: usize,
-    mut error: Box<fastgate_diag::Diagnostic>,
-) -> Box<fastgate_diag::Diagnostic> {
-    for shard in 0..shards {
-        if let Err(e) = server
-            .management(shard)
-            .and_then(|mut m| records::forget_run(&mut m, run))
-        {
-            error = (*error)
-                .note(format!(
-                    "could not release shard {shard}'s reservation: {e}"
-                ))
-                .boxed();
-        }
-    }
-    error
 }

@@ -37,13 +37,14 @@ const AVAILABLE: &str = "current_setting('max_connections')::int
 const CASE_POOL: u32 = 16;
 
 fn case_limit(pool: u32, threads: u32) -> u32 {
-    // Reserve one registration, a broker connection per copy, and at least two shares
-    // so a single-threaded run does not monopolize the server.
+    // Keep room for a peer registration and a broker connection even when the
+    // service pool floor dominates the share. Three slots fit only one target.
+    let overhead = if pool == 3 { 2 } else { 3 };
     let share = pool.saturating_sub(1) / threads.max(2);
     share
         .saturating_sub(1)
         .max(CASE_POOL)
-        .min(pool.saturating_sub(2))
+        .min(pool.saturating_sub(overhead))
 }
 
 /// How long a command's session waits for the cases that hold the server's connections now.
@@ -92,6 +93,9 @@ impl Grant {
 
 /// The connections that runs can reserve on the smallest shard.
 fn pool(server: &Server) -> fastgate_diag::Result<u32> {
+    if server.record.shards.is_empty() {
+        return Err(rejected("the server has no shards"));
+    }
     let mut pool = u32::MAX;
     for shard in 0..server.record.shards.len() {
         let available = server
@@ -107,20 +111,36 @@ fn pool(server: &Server) -> fastgate_diag::Result<u32> {
 }
 
 /// Runs `take` until the server has room for what it reserves. Room returns as cases end, so a full
-/// server is an error only past `until`.
+/// server is an error only past `until`. A stopping run makes no further reservations.
 pub(crate) fn when_free<T>(
     until: Option<Instant>,
+    take: impl FnMut() -> fastgate_diag::Result<T>,
+) -> fastgate_diag::Result<T> {
+    wait_for_room(until, take, fastgate_exec::process::owned::stopping)
+}
+
+fn wait_for_room<T>(
+    until: Option<Instant>,
     mut take: impl FnMut() -> fastgate_diag::Result<T>,
+    stopping: impl Fn() -> bool,
 ) -> fastgate_diag::Result<T> {
     let until = until.unwrap_or_else(|| Instant::now() + ROOM_WAIT);
-    loop {
+    while !stopping() {
         match take() {
             Err(full) if full.code.id == code::SERVER_FULL.id && Instant::now() < until => {
+                if stopping() {
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(20));
             }
             taken => return taken,
         }
     }
+    Err(Diagnostic::error(
+        &fastgate_diag::codes::run::INTERRUPTED,
+        "the run stopped while waiting for test database connections",
+    )
+    .boxed())
 }
 
 /// Standalone sessions and worker groups already reserve their connections for the whole run.
@@ -211,13 +231,21 @@ pub(crate) fn check(conn: &mut Conn, requested: u32) -> fastgate_diag::Result<()
     let rows = conn
         .query(&format!(
             "SELECT {AVAILABLE}, COALESCE(sum(connections), 0),
-                       count(*) FILTER (WHERE connections IS NULL) FROM fastgate_runs"
+                       count(*) FILTER (WHERE connections IS NULL), count(*) FROM fastgate_runs"
         ))
         .map_err(|e| crate::server::sql_error("read the server's connection reservations", &e))?;
-    let [available, reserved, unreserved_runs] = counts(&rows)
+    let [available, reserved, unreserved_runs, registrations] = counts(&rows)
         .map_err(|e| crate::server::sql_error("read the server's connection reservations", &e))?;
     if unreserved_runs > 0 {
         return Err(rejected("an active unsized run holds this server"));
+    }
+    // Only per-case registrations request a single slot. Even when every case
+    // finishes, registrations stay charged until close. Leave space for the
+    // largest possible case plus its broker beside those persistent charges.
+    if requested == 1 && registrations + 2 + case_limit(available, 1) > available {
+        return Err(rejected(format!(
+            "{registrations} active runs leave no room for another run and its first case"
+        )));
     }
     if requested > available.saturating_sub(reserved) {
         return Err(rejected(format!(
@@ -227,8 +255,13 @@ pub(crate) fn check(conn: &mut Conn, requested: u32) -> fastgate_diag::Result<()
     Ok(())
 }
 
-fn counts(rows: &[Vec<Option<String>>]) -> Result<[u32; 3], PgError> {
-    Ok([count(rows, 0)?, count(rows, 1)?, count(rows, 2)?])
+fn counts(rows: &[Vec<Option<String>>]) -> Result<[u32; 4], PgError> {
+    Ok([
+        count(rows, 0)?,
+        count(rows, 1)?,
+        count(rows, 2)?,
+        count(rows, 3)?,
+    ])
 }
 
 fn count(rows: &[Vec<Option<String>>], index: usize) -> Result<u32, PgError> {
@@ -248,6 +281,37 @@ fn service_cases_share_the_available_database_pool() {
     }
     assert_eq!(case_limit(397, 1), case_limit(397, 2));
     assert_eq!(case_limit(397, 64), 16);
-    assert_eq!(case_limit(10, 64), 8);
+    assert_eq!(case_limit(10, 64), 7);
+    assert_eq!(case_limit(3, 1), 1);
     assert_eq!(case_limit(2, 1), 0);
+}
+
+#[test]
+fn two_registered_targets_leave_room_for_a_case_and_its_broker() {
+    for pool in 6..=40 {
+        for threads in [1, 2, 8, 64] {
+            let needed = 2 + 1 + case_limit(pool, threads);
+            assert!(
+                needed <= pool,
+                "{pool} slots cannot cover {needed} reservations"
+            );
+        }
+    }
+}
+
+#[test]
+fn cancellation_prevents_a_new_database_reservation_or_retry() {
+    use std::cell::Cell;
+    for initially_stopping in [true, false] {
+        let stop = Cell::new(initially_stopping);
+        let take = || {
+            assert!(
+                !stop.replace(true),
+                "reservation attempted after cancellation"
+            );
+            Err::<(), _>(rejected("busy"))
+        };
+        let error = wait_for_room(None, take, || stop.get()).unwrap_err();
+        assert_eq!(error.code.id, fastgate_diag::codes::run::INTERRUPTED.id);
+    }
 }

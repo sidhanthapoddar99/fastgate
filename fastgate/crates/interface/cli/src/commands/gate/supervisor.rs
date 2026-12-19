@@ -312,12 +312,21 @@ impl Coordinator<'_, '_> {
             return Ok(());
         }
         let mut lease = admitted?;
-        crate::commands::db::workers::reserve(loaded, &picked.targets, &mut lease)?;
+        let databases = crate::commands::db::workers::reserve(
+            loaded,
+            &left.targets,
+            !admission.test_only,
+            &mut lease,
+        )?;
         report.lease = Some(id.to_string());
         if let Some(origin) = &mut report.origin {
             origin.granted(lease.memory(), lease.threads());
         }
-        let plan = crate::frame::WorkerPlan::Gate { binding, answered };
+        let plan = crate::frame::WorkerPlan::Gate {
+            binding,
+            answered,
+            databases,
+        };
         launch_worker(&mut lease, &plan, timeout, interrupt, report)
     }
 }
@@ -346,9 +355,10 @@ fn launch_worker(
         },
         |_| |_: &std::path::Path| {},
     );
+    crate::commands::db::finish_workers(lease)?;
     report.await_stages();
     let capture = (capture, known.len() as u64);
-    settle::settle(report, capture, launched, interrupt, lease.memory())
+    settle::settle(report, capture, launched, interrupt, lease.runner_memory())
 }
 
 pub(super) fn io_fault(why: impl std::fmt::Display) -> Failure {

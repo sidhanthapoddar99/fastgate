@@ -31,7 +31,13 @@ pub(in crate::commands) fn gate_request(
     request.target = TARGET.into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
     size_suite(queue, &work, &mut request, test_only)?;
-    crate::commands::db::workers::require_room(loaded, &picked.targets, &mut request, queue)?;
+    crate::commands::db::workers::require_room(
+        loaded,
+        &picked.targets,
+        !test_only,
+        &mut request,
+        queue,
+    )?;
     if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }
@@ -114,7 +120,12 @@ impl Tests<'_> {
             return self.reused(ctx, answered);
         }
         self.with(&left, Some(answered), |work| {
-            machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work)
+            let databases = ctx
+                .run_worker
+                .as_ref()
+                .and_then(|plan| plan.databases())
+                .cloned();
+            machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work, databases)
         })
     }
 

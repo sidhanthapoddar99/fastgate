@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// A resolved `[database.<name>]`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Database {
     /// The queue's project identity, shared by its worktrees.
     pub project_id: String,
@@ -32,6 +32,15 @@ pub struct Database {
     /// How long another server of this home may sit unused before this run's start stops it: the
     /// global `[db] idle-stop-minutes`.
     pub idle_stop: std::time::Duration,
+}
+
+impl std::fmt::Debug for Database {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Database")
+            .field("project_id", &self.project_id)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Literal commands preserve the original argument bytes, including braces.
@@ -92,7 +101,7 @@ fn compiled(cases: &[String]) -> Arc<[GlobMatcher]> {
 }
 
 /// What the placeholders of one database (a copy, or a template build) expand to.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Urls {
     /// `postgresql://user:password@host:port`, with no database.
     pub server: String,
@@ -100,6 +109,15 @@ pub struct Urls {
     pub schemas: Vec<String>,
     /// The checkout whose tests or template this database serves.
     pub root: PathBuf,
+}
+
+impl std::fmt::Debug for Urls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Urls")
+            .field("database", &self.database)
+            .field("schemas", &self.schemas)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Urls {

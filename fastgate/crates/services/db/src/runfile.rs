@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 pub const FORMAT: u32 = 3;
 pub(crate) const CLOSING_EXTENSION: &str = "closing";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RunFile {
     pub format: u32,
@@ -58,6 +58,16 @@ pub struct RunFile {
     pub(crate) within: Option<crate::target::Within>,
     /// Where each case writes its record and its hooks' logs.
     pub cases_dir: PathBuf,
+}
+
+impl std::fmt::Debug for RunFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunFile")
+            .field("run", &self.run)
+            .field("queue_run", &self.queue_run)
+            .field("identity", &self.identity)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RunFile {
@@ -152,6 +162,11 @@ impl RunFile {
             return Err(bad(
                 "the shared and isolated shards do not match the run's cases".into(),
             ));
+        }
+        if file.before_rename.is_some()
+            && (file.pool_copies.is_some() || !file.createdb_cases.is_empty())
+        {
+            return Err(bad("before-rename requires ordinary unpooled copies".into()));
         }
         if file.pool_copies.is_some_and(|depth| {
             file.capacity.is_none()
@@ -280,5 +295,58 @@ mod tests {
             refused.cause.contains("unknown field `password`"),
             "{refused}"
         );
+    }
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
+
+    #[test]
+    fn private_credentials_stay_out_of_debug() {
+        let run = RunFile::fixture(Path::new("."));
+        let mut copy = crate::copy::plan(&run.run, 1).unwrap();
+        copy.password = run.password.clone();
+        let urls = crate::spec::Urls {
+            server: copy.server_url(42000),
+            database: copy.name.clone(),
+            schemas: copy.schemas.clone(),
+            root: run.project_root.clone(),
+        };
+        let target = copy.target(42000, &copy.name);
+        for (name, text) in [
+            ("run", format!("{run:?}")),
+            ("copy", format!("{copy:?}")),
+            ("target", format!("{target:?}")),
+            ("urls", format!("{urls:?}")),
+        ] {
+            assert!(!text.contains(&run.password), "{name} exposed a credential");
+        }
+    }
+
+    #[test]
+    fn run_file_rejects_prepared_copies_with_before_rename() {
+        let root = tempfile::tempdir().unwrap();
+        let mut file = RunFile::fixture(root.path());
+        file.before_rename = Some(Hook {
+            expand: Default::default(),
+            cases: vec![],
+            command: vec!["true".into()],
+        });
+        let path = root.path().join("run.json");
+        for pooled in [true, false] {
+            file.pool_copies = pooled.then_some(1);
+            if !pooled {
+                file.ports.push(5433);
+                file.createdb_cases.push("a".into());
+            }
+            file.write(&path).unwrap();
+            assert!(
+                RunFile::read(&path)
+                    .unwrap_err()
+                    .cause
+                    .contains("before-rename")
+            );
+        }
     }
 }

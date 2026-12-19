@@ -503,6 +503,7 @@ struct Started<'a> {
     scratch: &'a fastgate_exec::scratch::Scratch,
     machine: &'a machine::Reserved,
     job: Option<&'a crate::frame::TargetJob>,
+    databases: Option<&'a crate::frame::worker::DatabaseWork>,
     args: &'a ArgMatches,
     /// Whether the run reuses nothing.
     fresh: bool,
@@ -533,7 +534,7 @@ fn targets(
         only_go_source: work.picked.only_go_source,
         funding,
         lease: run.machine.lease(),
-        selection: run.job.map_or(work.selection, |job| &job.selection),
+        databases: run.databases,
     };
     let project = (work.loaded, run.home, work.project);
     crate::languages::of_project(project, Some(running), |languages| {
