@@ -6,6 +6,10 @@
 //! only when it could be a secret, so `--private myrepo` or `SORT_KEY=1` does not blank every
 //! `myrepo` or `1` in a log.
 
+mod url;
+
+pub use url::{url_password_spans, url_passwords};
+
 /// What a secret value is replaced with, wherever fastgate shows text that could hold one.
 pub const MASK: &str = "[redacted]";
 
@@ -74,6 +78,22 @@ impl Always {
         };
         holds_any(&normalized, words) || (self == Self::Variables && normalized.ends_with(b"_KEY"))
     }
+}
+
+/// The secret values among variables: the value of each whose name marks a secret for a log, with
+/// each of its lines, because logs are read a line at a time, and the password of any URL.
+pub fn values<'a>(vars: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<&'a str> {
+    let mut found = Vec::new();
+    for (name, value) in vars {
+        // This switch is no secret, and hiding its `1` would hide every 1 in the output.
+        if name != crate::env::PRIVATE_QUEUE_ENV && hides(name, value, Always::Variables) {
+            found.push(value);
+            found.extend(value.lines());
+        }
+        found.extend(url_passwords(value));
+    }
+    found.retain(|value| !value.trim().is_empty());
+    found
 }
 
 /// Whether a view that hides its `always` names hides this value of `name`: always for those

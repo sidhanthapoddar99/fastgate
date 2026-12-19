@@ -79,7 +79,7 @@ fn mask(rows: &mut [Row]) {
                     *text = fastgate_base::secret::MASK.to_owned();
                 } else {
                     let mut passwords: Vec<_> =
-                        crate::config::secret::url_passwords(text).collect();
+                        fastgate_base::secret::url_passwords(text).collect();
                     if !passwords.is_empty() {
                         passwords
                             .sort_unstable_by_key(|password| std::cmp::Reverse(password.len()));
