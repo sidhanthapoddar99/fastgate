@@ -31,7 +31,7 @@ pub use answered::{Answer, Answered, Asked, Moved};
 pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
-pub use handoff::BeforeHandoff;
+pub use handoff::{BeforeHandoff, SealedFile};
 pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;

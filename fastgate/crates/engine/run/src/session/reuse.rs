@@ -78,7 +78,8 @@ fn look_up_eligible<'t>(
             .is_err()
     {
         decision.reused.remove(name);
-        done.unverified();
+        let first = job.passed.first().map_or(name, String::as_str);
+        done.unverified(cache.blocked_preparation(name, first, &job.seal, req.invocation_folder));
     }
     decision.reused
 }

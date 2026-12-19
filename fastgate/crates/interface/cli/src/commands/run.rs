@@ -927,11 +927,10 @@ fn new_run_id(started: SystemTime) -> String {
 /// `None` so the worker asks Cargo itself.
 fn load_shared_metadata(
     invocation_folder: &Folder,
-    meta_ref: &crate::frame::worker::SharedMetadataRef,
+    meta_ref: &fastgate_run::verdict_cache::SealedFile,
 ) -> Option<fastgate_run::verdict_cache::SharedMetadata> {
-    let bytes = load_sealed_bytes(
+    let bytes = meta_ref.read(
         invocation_folder,
-        meta_ref,
         fastgate_run::verdict_cache::SharedMetadata::MAX_BYTES,
     )?;
     serde_json::from_slice(&bytes).ok()
@@ -939,38 +938,13 @@ fn load_shared_metadata(
 
 fn load_before_handoff(
     invocation_folder: &Folder,
-    handoff_ref: &crate::frame::worker::SharedMetadataRef,
+    handoff_ref: &fastgate_run::verdict_cache::SealedFile,
 ) -> Option<fastgate_run::verdict_cache::BeforeHandoff> {
-    let bytes = load_sealed_bytes(
+    let bytes = handoff_ref.read(
         invocation_folder,
-        handoff_ref,
         fastgate_run::verdict_cache::BeforeHandoff::MAX_BYTES,
     )?;
     fastgate_run::verdict_cache::BeforeHandoff::from_bytes(&bytes)
-}
-
-fn load_sealed_bytes(
-    invocation_folder: &Folder,
-    meta_ref: &crate::frame::worker::SharedMetadataRef,
-    max_bytes: usize,
-) -> Option<Vec<u8>> {
-    use fastgate_base::fs::regular;
-    use sha2::{Digest, Sha256};
-    let valid_name = !meta_ref.file.is_empty()
-        && !meta_ref.file.contains(['/', '\\'])
-        && meta_ref.file != "."
-        && meta_ref.file != "..";
-    if !valid_name {
-        return None;
-    }
-    let path = invocation_folder.path().join(&meta_ref.file);
-    let file = regular::open(&path).ok()??;
-    if file.metadata().ok()?.len() > max_bytes as u64 {
-        return None;
-    }
-    let bytes = regular::read_from(file, max_bytes).ok()?;
-    let actual = fastgate_base::hex::encode(Sha256::digest(&bytes));
-    (actual == meta_ref.sha256).then_some(bytes)
 }
 
 #[cfg(test)]

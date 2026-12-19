@@ -91,11 +91,11 @@ pub(crate) struct TargetJob {
     /// Pre-run `cargo metadata` answers captured by the coordinator in the invocation folder,
     /// sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared_metadata: Option<SharedMetadataRef>,
+    pub shared_metadata: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Pre-run `before`-snapshots and checkout look captured by the coordinator in the invocation
     /// folder for wave-0 workers, sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before_handoff: Option<SharedMetadataRef>,
+    pub before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Digest of the coordinator's starting snapshot of this target, when it took one, so a worker
     /// that uses another target's build stores a pass only if its inputs did not move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -146,14 +146,6 @@ impl BuildFolder {
             Self::Lane(_) | Self::Disk(_) => memory,
         }
     }
-}
-
-/// Reference to a coordinator's pre-run `cargo metadata` answers in the run's invocation folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SharedMetadataRef {
-    pub file: String,
-    pub sha256: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

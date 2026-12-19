@@ -394,3 +394,46 @@ fn shared_preparation_keeps_intentional_cache_opt_outs() {
         );
     }
 }
+
+#[test]
+fn shared_preparation_names_a_late_change_for_only_the_blocked_consumer() {
+    let s = guarded_stage(false);
+    // A FIFO makes these consumers run in series. Whichever one runs
+    // first changes only its sibling's input after the recipe settled.
+    s.write("prepare", r#"mkfifo "$FASTGATE_RUN_DIR/pipe""#);
+    s.write(
+        "check",
+        r#"
+other=$(printf %s "$1" | tr ab ba)
+echo edited > "$other"
+"#,
+    );
+    common::commit(s.dir.path(), "a change between consumers");
+    let (doc, out) = s.json_env(
+        &["run", "--cache", "--no-fail-fast"],
+        &[common::FIXED_QUEUE],
+    );
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 1, "{}", doc["diagnostics"]);
+    let name = ["a", "b"]
+        .into_iter()
+        .find(|name| {
+            std::fs::read_to_string(s.dir.path().join(name))
+                .unwrap()
+                .trim()
+                == "edited"
+        })
+        .unwrap();
+    let target = common::target(&doc, name);
+    let note = &target["cache"]["preparation"];
+    assert_eq!(note["paths"], serde_json::json!([name]), "{note}");
+    assert_eq!(note["outcome"], "blocked");
+    let errors = doc["diagnostics"].to_string();
+    assert!(
+        errors.contains("FG6025") && errors.contains(&format!("1 path, `{name}`")),
+        "{doc}"
+    );
+    let (why, out) = s.json(&["why", name]);
+    assert_eq!(code(&out), 0, "{why}");
+    assert_eq!(why["explanation"]["cache"]["preparation"], *note, "{why}");
+}

@@ -134,9 +134,9 @@ struct Batch {
     sampled: BTreeSet<String>,
     /// Pre-run `cargo metadata` answers captured by the coordinator for ready targets that run in
     /// workers.
-    shared_metadata: Option<crate::frame::worker::SharedMetadataRef>,
+    shared_metadata: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Pre-run `before`-snapshots and checkout look captured by the coordinator for wave-0 workers.
-    before_handoff: Option<crate::frame::worker::SharedMetadataRef>,
+    before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Starting snapshot digest of each target the coordinator snapshotted before any worker ran.
     provisional: BTreeSet<String>,
     baseline: fastgate_run::verdict_cache::preparation::Revisions,
@@ -282,6 +282,7 @@ impl Driver<'_, '_> {
         steps: Option<prepare::Steps<'_>>,
     ) -> Result<(), Failure> {
         let logs = LogDirectory::Invocation(dir.identity());
+        let mut evidence = fastgate_run::verdict_cache::preparation::Evidence::new(dir);
         let mut saved = None;
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
@@ -338,7 +339,7 @@ impl Driver<'_, '_> {
                     {
                         charge.update(self, batch)?;
                         self.recall_spare(batch);
-                        self.start_ready(batch, logs, |id, job| {
+                        self.start_ready(batch, logs, &mut evidence, |id, job| {
                             let send = send.clone();
                             let abort = &abort;
                             thread::Builder::new()
@@ -419,6 +420,7 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         logs: LogDirectory,
+        evidence: &mut fastgate_run::verdict_cache::preparation::Evidence<'_>,
         mut launch: impl FnMut(JobId, TargetJob) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let ready = self.widths(batch);
@@ -479,11 +481,9 @@ impl Driver<'_, '_> {
                         .filter(|_| prepare::needs_steps(&self.work.loaded.config, id))
                         .cloned()
                         .map(|mut prepared| {
-                            prepared.seal.folders = batch
-                                .baseline
-                                .get(id.run_name())
-                                .and_then(Option::as_ref)
-                                .map(|row| row.paths.digest());
+                            if let Some(Some(row)) = batch.baseline.get(id.run_name()) {
+                                evidence.attach(&mut prepared.seal, &row.paths);
+                            }
                             prepared
                         }),
                     selection: self.work.selection.to_vec(),

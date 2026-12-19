@@ -103,7 +103,7 @@ enum Handoff {
     #[default]
     Pending,
     Installed,
-    Changed,
+    Changed(String),
 }
 
 impl Prepared {
@@ -130,8 +130,8 @@ impl Prepared {
 }
 
 impl Done {
-    pub(super) fn unverified(&mut self) {
-        self.handoff = Handoff::Changed;
+    pub(super) fn unverified(&mut self, why: String) {
+        self.handoff = Handoff::Changed(why);
     }
 
     fn install(&mut self, req: &Request<'_>, prepared: &Prepared) -> Result<(), String> {
@@ -141,7 +141,7 @@ impl Done {
             return Err(change.message());
         }
         match self.handoff {
-            Handoff::Changed => return Err("inputs changed during shared preparation".into()),
+            Handoff::Changed(ref why) => return Err(why.clone()),
             Handoff::Pending if !prepared.serial => {
                 staging::copy(&prepared.staging, &req.scratch.staging()).map_err(|e| {
                     format!("cannot copy the prepared files into private scratch: {e}")
@@ -371,8 +371,8 @@ pub(super) fn blocked(
         req.dir
     };
     let log = dir.path().join(log_name(step));
-    let reason = match req.prepared.and_then(|p| p.seal.change.as_ref()) {
-        Some(change) if req.prepared.is_some_and(|p| p.seal.blocked()) => change.message(),
+    let reason = match (req.prepared, why) {
+        (Some(prepared), Some(reason)) if prepared.failed.is_none() => reason.to_owned(),
         _ => failed_text(step, why, &log),
     };
     let d = Diagnostic::error(
