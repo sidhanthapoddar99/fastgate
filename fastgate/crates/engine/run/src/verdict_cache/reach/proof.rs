@@ -210,11 +210,21 @@ impl super::Reach {
         let Some(source) = &parent.from else { return };
         self.data_files.insert(root.join(source));
         for folder in &parent.folders {
-            self.declared_paths
-                .extend(names.iter().map(|name| folder.join(name)));
+            self.data_in(folder, names);
         }
         self.declarations
             .extend(names.iter().map(|name| (source.clone(), name.clone())));
+    }
+
+    /// A literal change of directory adds another place the same script
+    /// can read its data. Keep the original possibilities as well.
+    pub(super) fn data_in(
+        &mut self,
+        folder: &std::path::Path,
+        names: &std::collections::BTreeSet<String>,
+    ) {
+        self.declared_paths
+            .extend(names.iter().map(|name| folder.join(name)));
     }
 
     /// Count the filename in every resolution context, even if it names

@@ -358,7 +358,7 @@ impl Reader<'_> {
             ..parent.clone()
         };
         self.evidence(parent, &inherited, commands);
-        self.launches(&inherited, &commands.calls, forwarded);
+        self.launches(&inherited, commands, forwarded);
     }
 
     fn evidence(&mut self, parent: &Line, inherited: &Line, commands: &Commands) {
@@ -390,24 +390,29 @@ impl Reader<'_> {
         }
     }
 
-    fn launches(&mut self, parent: &Line, calls: &[Call], forwarded: &[String]) {
+    fn launches(&mut self, parent: &Line, commands: &Commands, forwarded: &[String]) {
         let mut folders = parent.folders.clone();
-        for Call { words: argv, cwd } in calls {
+        for Call { words: argv, cwd } in &commands.calls {
             if let [cd, dir, ..] = argv.as_slice()
                 && cd == "cd"
             {
                 for folder in &parent.folders {
                     if let Some(next) = follow::joined(folder, dir)
                         && !folders.contains(&next)
-                        && self.files.holds_folder(&next)
                     {
-                        folders.push(next);
+                        self.found.data_in(&next, &commands.declared);
+                        if self.files.holds_folder(&next) {
+                            folders.push(next);
+                        }
                     }
                 }
             }
             let mut at = folders.clone();
             if let Some(cwd) = cwd {
-                at.extend(folders.iter().filter_map(|dir| follow::joined(dir, cwd)));
+                for next in folders.iter().filter_map(|dir| follow::joined(dir, cwd)) {
+                    self.found.data_in(&next, &commands.declared);
+                    at.push(next);
+                }
             }
             self.enqueue(Line {
                 words: argv.iter().chain(forwarded).cloned().collect(),
