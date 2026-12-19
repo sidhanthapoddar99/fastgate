@@ -296,115 +296,119 @@ fn shared_go_list_refuses_after_vendored_file_or_settler_change() {
     assert_eq!(f.lookup(&shared, &keys), None);
 }
 
-#[cfg(unix)]
-#[test]
-fn coordinator_go_list_is_shared_before_run_and_never_carried_into_after_phase() {
-    use crate::verdict_cache::tools::Answers;
-    use fastgate_cache::files::Files;
-    use fastgate_workspace::git::Repo;
-    use std::process::Command;
-    use std::sync::Arc;
-    use std::time::{Duration, Instant};
+#[cfg(all(test, unix))]
+mod recording {
+    use super::*;
 
-    let f = GoFixture::new(false);
-    let home = f.dir.path().join("home");
-    let real_path = std::env::var("PATH").unwrap_or_default();
-    for args in [&["init", "-q"][..], &["add", "--", "."][..]] {
-        let ok = Command::new("git")
-            .args(args)
-            .current_dir(&f.root)
-            .env_clear()
-            .env("PATH", &real_path)
-            .status()
-            .unwrap()
-            .success();
-        assert!(ok, "{args:?}");
+    #[test]
+    fn coordinator_go_list_is_shared_before_run_and_never_carried_into_after_phase() {
+        use crate::verdict_cache::tools::Answers;
+        use fastgate_cache::files::Files;
+        use fastgate_workspace::git::Repo;
+        use std::process::Command;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let f = GoFixture::new(false);
+        let home = f.dir.path().join("home");
+        let real_path = std::env::var("PATH").unwrap_or_default();
+        for args in [&["init", "-q"][..], &["add", "--", "."][..]] {
+            let ok = Command::new("git")
+                .args(args)
+                .current_dir(&f.root)
+                .env_clear()
+                .env("PATH", &real_path)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "{args:?}");
+        }
+        let version_file = f.dir.path().join("version.txt");
+        let env_file = f.dir.path().join("env.txt");
+        let list_file = f.dir.path().join("list.txt");
+        let list_log = f.dir.path().join("list.calls");
+        fs::write(&version_file, &f.go_version).unwrap();
+        fs::write(&env_file, &f.go_env_json).unwrap();
+        fs::write(&list_file, &f.answer).unwrap();
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\nversion) cat '{}' ;;\nenv) cat '{}' ;;\nlist) echo hit >> '{}'; cat '{}' ;;\nesac\n",
+            version_file.display(),
+            env_file.display(),
+            list_log.display(),
+            list_file.display(),
+        );
+        let tmp_script = f.dir.path().join("go-script");
+        make_executable(&tmp_script, &script);
+        let bin_go = f.dir.path().join("bin/go");
+        assert!(
+            Command::new("cp")
+                .arg(&tmp_script)
+                .arg(&bin_go)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut env = f.env.clone();
+        env.insert(
+            "PATH".into(),
+            format!("{}:/usr/bin:/bin", f.dir.path().join("bin").display()),
+        );
+        let eff = effective(&env);
+        let repo = Repo::open(&f.root).unwrap();
+        let index = f.dir.path().join("index");
+        let files = Arc::new(
+            Files::look(
+                &repo,
+                &index,
+                &std::collections::BTreeSet::new(),
+                Instant::now() + Duration::from_secs(10),
+            )
+            .unwrap(),
+        );
+        let settlers = f.settlers();
+
+        let mut coordinator = Answers::new(Home::fixture(&home).case_keys().unwrap());
+        coordinator.record_shared();
+        coordinator.look_at(&files);
+        assert_eq!(
+            coordinator
+                .ask_settled(&f.query, (&eff, &env), (&files, &settlers))
+                .unwrap(),
+            f.answer
+        );
+        let shared = coordinator.export_shared();
+        assert!(!shared.is_empty());
+        assert_eq!(fs::read_to_string(&list_log).unwrap().lines().count(), 1);
+
+        // Worker reuses coordinator's go list before commands without spawning go list.
+        let mut worker = Answers::new(Home::fixture(&home).case_keys().unwrap());
+        worker.install_shared(shared);
+        worker.look_at(&files);
+        assert_eq!(
+            worker
+                .ask_settled(&f.query, (&eff, &env), (&files, &settlers))
+                .unwrap(),
+            f.answer
+        );
+        assert_eq!(
+            fs::read_to_string(&list_log).unwrap().lines().count(),
+            1,
+            "worker must reuse coordinator go list before its run"
+        );
+
+        // After commands, coordinator's shared answer is never carried into the after-run ask.
+        worker.next_phase();
+        worker.look_at(&files);
+        assert_eq!(
+            worker
+                .ask_settled(&f.query, (&eff, &env), (&files, &settlers))
+                .unwrap(),
+            f.answer
+        );
+        assert_eq!(
+            fs::read_to_string(&list_log).unwrap().lines().count(),
+            2,
+            "after-run check must ask go list fresh when pre-run came from coordinator"
+        );
     }
-    let version_file = f.dir.path().join("version.txt");
-    let env_file = f.dir.path().join("env.txt");
-    let list_file = f.dir.path().join("list.txt");
-    let list_log = f.dir.path().join("list.calls");
-    fs::write(&version_file, &f.go_version).unwrap();
-    fs::write(&env_file, &f.go_env_json).unwrap();
-    fs::write(&list_file, &f.answer).unwrap();
-    let script = format!(
-        "#!/bin/sh\ncase \"$1\" in\nversion) cat '{}' ;;\nenv) cat '{}' ;;\nlist) echo hit >> '{}'; cat '{}' ;;\nesac\n",
-        version_file.display(),
-        env_file.display(),
-        list_log.display(),
-        list_file.display(),
-    );
-    let tmp_script = f.dir.path().join("go-script");
-    make_executable(&tmp_script, &script);
-    let bin_go = f.dir.path().join("bin/go");
-    assert!(
-        Command::new("cp")
-            .arg(&tmp_script)
-            .arg(&bin_go)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let mut env = f.env.clone();
-    env.insert(
-        "PATH".into(),
-        format!("{}:/usr/bin:/bin", f.dir.path().join("bin").display()),
-    );
-    let eff = effective(&env);
-    let repo = Repo::open(&f.root).unwrap();
-    let index = f.dir.path().join("index");
-    let files = Arc::new(
-        Files::look(
-            &repo,
-            &index,
-            &std::collections::BTreeSet::new(),
-            Instant::now() + Duration::from_secs(10),
-        )
-        .unwrap(),
-    );
-    let settlers = f.settlers();
-
-    let mut coordinator = Answers::new(Home::fixture(&home).case_keys().unwrap());
-    coordinator.record_shared();
-    coordinator.look_at(&files);
-    assert_eq!(
-        coordinator
-            .ask_settled(&f.query, (&eff, &env), (&files, &settlers))
-            .unwrap(),
-        f.answer
-    );
-    let shared = coordinator.export_shared();
-    assert!(!shared.is_empty());
-    assert_eq!(fs::read_to_string(&list_log).unwrap().lines().count(), 1);
-
-    // Worker reuses coordinator's go list before commands without spawning go list.
-    let mut worker = Answers::new(Home::fixture(&home).case_keys().unwrap());
-    worker.install_shared(shared);
-    worker.look_at(&files);
-    assert_eq!(
-        worker
-            .ask_settled(&f.query, (&eff, &env), (&files, &settlers))
-            .unwrap(),
-        f.answer
-    );
-    assert_eq!(
-        fs::read_to_string(&list_log).unwrap().lines().count(),
-        1,
-        "worker must reuse coordinator go list before its run"
-    );
-
-    // After commands, coordinator's shared answer is never carried into the after-run ask.
-    worker.next_phase();
-    worker.look_at(&files);
-    assert_eq!(
-        worker
-            .ask_settled(&f.query, (&eff, &env), (&files, &settlers))
-            .unwrap(),
-        f.answer
-    );
-    assert_eq!(
-        fs::read_to_string(&list_log).unwrap().lines().count(),
-        2,
-        "after-run check must ask go list fresh when pre-run came from coordinator"
-    );
 }
