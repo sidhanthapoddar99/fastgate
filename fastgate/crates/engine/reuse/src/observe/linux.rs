@@ -1,6 +1,9 @@
 //! Arming and finishing on Linux: the bound in time, the watches and the reading thread.
 
-use std::thread::{self, JoinHandle};
+use std::{
+    sync::mpsc,
+    thread::{self, JoinHandle},
+};
 
 use rustix::{
     event::{EventfdFlags, eventfd},
@@ -10,40 +13,41 @@ use rustix::{
 };
 
 use super::{Gap, Observed, Watched, drain::drain, table::Table, walk};
+use walk::wide::Directory;
 
 pub(super) struct Armed {
-    before: (i64, i64),
-    gaps: Vec<Gap>,
+    observed: Observed,
+    directories: Vec<Directory>,
     /// None when there is nothing to watch, or watching could not start.
     running: Option<Running>,
 }
 
 impl Armed {
-    pub(super) fn arm(watched: Watched<'_>, bound: usize) -> Self {
-        let before = before_now();
-        let mut gaps = Vec::new();
-        let running = start(watched, bound, &mut gaps).unwrap_or_else(|why| {
-            gaps.push(Gap::Unavailable(why));
-            None
-        });
+    pub(super) fn arm(watched: Watched<'_>, bound: usize, wide: bool) -> Self {
+        let mut observed = Observed {
+            before: before_now(),
+            ..Observed::default()
+        };
+        let mut directories = Vec::new();
+        let running =
+            start(watched, bound, wide, &mut observed, &mut directories).unwrap_or_else(|why| {
+                observed.gaps.push(Gap::Unavailable(why));
+                None
+            });
+        Directory::check(&directories, "while setting up the audit", &mut observed);
         Self {
-            before,
-            gaps,
+            observed,
             running,
+            directories,
         }
     }
 
     pub(super) fn finish(self) -> Observed {
         let Self {
-            before,
-            gaps,
+            mut observed,
             running,
+            directories,
         } = self;
-        let mut observed = Observed {
-            before,
-            gaps,
-            ..Observed::default()
-        };
         if let Some(mut running) = running {
             match running.halt() {
                 Some(table) => table.conclude(&mut observed),
@@ -52,6 +56,7 @@ impl Armed {
                     .push(Gap::Lost("the event reader failed".to_owned())),
             }
         }
+        Directory::check(&directories, "during the audit", &mut observed);
         observed
     }
 }
@@ -68,31 +73,55 @@ pub(super) fn before_now() -> (i64, i64) {
 fn start(
     watched: Watched<'_>,
     bound: usize,
-    gaps: &mut Vec<Gap>,
+    wide: bool,
+    observed: &mut Observed,
+    directories: &mut Vec<Directory>,
 ) -> Result<Option<Running>, String> {
-    if watched.roots.is_empty() && watched.files.is_empty() {
+    if !wide && watched.roots.is_empty() && watched.files.is_empty() {
         return Ok(None);
     }
     let inotify = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
         .map_err(|error| format!("inotify_init1: {error}"))?;
     let mut table = Table::default();
-    walk::walk(&inotify, &watched, bound, &mut table, gaps);
-    walk::files(&inotify, watched.files, bound, &mut table, gaps);
+    if wide {
+        table.wide = true;
+        *directories = walk::wide::arm(&inotify, &watched, bound, &mut table, observed);
+    } else {
+        walk::walk(&inotify, &watched, bound, &mut table, &mut observed.gaps);
+    }
+    walk::files(
+        &inotify,
+        watched.files,
+        bound,
+        &mut table,
+        &mut observed.gaps,
+    );
     if table.folders.is_empty() {
         return Ok(None);
     }
+    reader(inotify, table, wide).map(Some)
+}
+
+/// The audit may launch a busy target immediately. Wait for its reader to be ready to drain.
+fn reader(inotify: OwnedFd, table: Table, wide: bool) -> Result<Running, String> {
     let stop = eventfd(0, EventfdFlags::CLOEXEC).map_err(|error| format!("eventfd: {error}"))?;
     let signal = stop
         .try_clone()
         .map_err(|error| format!("eventfd: {error}"))?;
+    let (ready, started) = wide.then(|| mpsc::sync_channel(0)).unzip();
     let thread = thread::Builder::new()
         .name("fastgate-observe".to_owned())
-        .spawn(move || drain(inotify, stop, table))
+        .spawn(move || drain(inotify, stop, table, ready))
         .map_err(|error| format!("starting a thread: {error}"))?;
-    Ok(Some(Running {
+    if let Some(started) = started {
+        started
+            .recv()
+            .map_err(|_| "the event reader failed to start")?;
+    }
+    Ok(Running {
         signal,
         thread: Some(thread),
-    }))
+    })
 }
 
 struct Running {

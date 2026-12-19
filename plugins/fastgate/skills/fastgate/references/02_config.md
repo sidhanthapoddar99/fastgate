@@ -585,10 +585,10 @@ A file a test reads that no boundary path, `include` or `reads` names is not cou
 
 - a file in the target's boundary, or in one it uses, that the filters leave out, such as a doc: `include` on that boundary;
 - a file outside those boundaries: `reads` on the target;
-- a file Git ignores: the same lines. A run on Linux already counts one in the target's reach once a test opens it, and the line counts it on every system.
+- a file Git ignores: the same lines. Linux can count an eligible read only if the run observes it. An ordinary run can watch up to 4,096 folders. The audit can watch up to 65,536. The suggested line counts the file on every system.
 
 ```text
-`ui` opened 2 file(s) that its pass does not count, so an edit to them reuses the pass:
+`ui` opened 2 file(s) outside its initial pass key
   api/input  listed by Git, outside the target's boundaries
   web/README.md  listed by Git, in a boundary whose filters leave it out
 
@@ -604,7 +604,7 @@ reads = ["api/input"]
 - Each line goes in the boundary's own file. `include` goes above the first `[target.<name>]`, and `reads` under its target's header. Add to the list when the key is there already.
 - It answers from no pass, stores none and keeps nothing a later run reads. A failing target still gives its list.
 - The kernel does not say which program opened a file, so a file another program read meanwhile, such as an agent's search, shows up too. Check each one before you add it.
-- Only Linux can watch: elsewhere it exits 3 with FG2055, as it does when the watch could not start. When some folders could not be watched, FG2056 says so, and the list may miss files there. `reads` in `--json` holds the files, the lines (each with its `file` and `section`) and `complete`.
+- Only Linux can watch: elsewhere it exits 3 with FG2055, as it does when the watch could not start. FG2056 means the audit is incomplete. Check `reads.gaps` for missed folders or events. If fastgate could not build the input key, for example because it hit the ignored-entry limit, it still watches the checkout. It lists opens it cannot classify in `reads.unclassified` without suggesting config changes. These files may already count. `reads` in `--json` holds the files, the lines (each with its `file` and `section`) and `complete`.
 - Exit 0 once the target ran under the watch, whatever it found; exit 2 for an unknown target.
 
 ## `fastgate init`
