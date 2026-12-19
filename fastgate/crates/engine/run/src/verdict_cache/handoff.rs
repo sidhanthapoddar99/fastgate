@@ -363,8 +363,9 @@ impl Run<'_> {
             && bundle.exclude == self.place.exclude
     }
 
-    /// Re-runs every recorded version-manager `which` probe fresh for the matched targets and
-    /// rejects the handoff unless every manager still selects the coordinator's exact answer.
+    /// Re-runs every recorded version-manager `which` probe for each matched target's effective
+    /// environment and working directory, rejecting the handoff unless every manager still selects
+    /// the coordinator's exact answer.
     fn verify_manager_checks(
         &self,
         matched: &[MatchedHandoff<'_>],
@@ -374,9 +375,16 @@ impl Run<'_> {
             return true;
         }
         let keys = self.answers.keys();
-        for (_, effective, launched, _) in matched {
+        for (target, effective, launched, _) in matched {
+            let Some(run) = self.loaded.config.runs.get(target) else {
+                return false;
+            };
+            let target_cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
             let env_dig = env_digest(keys, effective);
-            for check in checks.iter().filter(|c| c.env_digest == env_dig) {
+            for check in checks
+                .iter()
+                .filter(|c| c.env_digest == env_dig && c.cwd == target_cwd)
+            {
                 let query = check.query();
                 if !is_manager_which(&query)
                     || fastgate_base::path::resolve_guarded(Path::new(&query.program)).is_none()
