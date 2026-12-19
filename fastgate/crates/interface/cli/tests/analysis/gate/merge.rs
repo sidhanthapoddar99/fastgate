@@ -133,3 +133,25 @@ fn a_red_gate_lands_nothing_and_names_the_checkout_to_fix() {
     assert_eq!(tip(root, "main"), base, "main did not move");
     assert!(doc["merge"]["landed"].is_null(), "{doc:#}");
 }
+
+/// A project in `tools/sub` whose only test fails, with `[merge]` landing on main.
+const NESTED: &str = "[share]\nmemory = \"1GiB\"\ncpu = \"2\"\n\n[boundary.sub]\npaths = [\"**\"]\n\n[target.sub-tests]\nrunner = \"command\"\ncommand = [\"/bin/sh\", \"-c\", \"exit 1\"]\ncache-inputs = \"declared\"\nboundary = \"sub\"\n\n[merge]\ninto = \"main\"\n";
+
+#[test]
+fn the_merge_gates_the_project_it_was_started_on() {
+    if guard_off() {
+        return;
+    }
+    let diverged = Diverged::new("pass\n");
+    let root = diverged.sample.dir.path();
+    crate::common::write(root, "tools/sub/fastgate.toml", NESTED);
+    commit(root, "a nested project whose test fails");
+    let base = tip(root, "main");
+    let args = ["merge", "feature", "--config", "tools/sub/fastgate.toml"];
+    let (doc, out) = diverged.sample.json_env(&args, &[LIGHT_JOBS]);
+    assert_eq!(code(&out), 1, "the nested project's gate is red: {doc:#}");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG3026", "{doc:#}");
+    let gated = doc["gate"]["root"].as_str().unwrap_or_default();
+    assert!(gated.ends_with("slot-1/tools/sub"), "{doc:#}");
+    assert_eq!(tip(root, "main"), base, "main did not move");
+}

@@ -98,15 +98,17 @@ Runs four rungs in order, under one share of the machine:
 `fastgate merge <branch>` lands a branch on the receiving branch: `--into <branch>`, else `into` under `[merge]`, else `origin/HEAD`. A worktree must have the branch checked out.
 
 1. It finds the merged tree with `git merge-tree`, which touches no checkout. A conflict stops it here (FG3020) and changes nothing. Merge the receiving branch into yours, settle the conflict, and run it again.
-2. It fast-forwards the branch's own checkout to the merge commit, so the gate builds where the branch's builds are warm.
-3. It runs `version` under `[merge]` there, with `{base}` as the receiving branch's commit and the words after `--` added, and commits what it changed.
-4. It runs `fastgate gate --all --exact <commit>` there. A red gate stops it (FG3026, or FG3028 when the gate could not run in full). The branch keeps the merge: fix it there, commit, and run the merge again, which reuses every pass.
-5. It moves the receiving branch only while it is still where the merge found it (FG3023 when another commit landed first), then runs `after` under `[merge]` with `{commit}`.
+2. It waits for any run in the branch's checkout, checks again that the checkout still holds the branch, clean and where the merge found it, and moves the checkout to the merge commit, so the gate builds where the branch's builds are warm.
+3. It runs `version` under `[merge]` there, with `{base}` as the receiving branch's commit and the words after `--` added. It commits what the command changed on top of the merge commit, and stops when the command moved the branch or its checkout.
+4. It runs `fastgate gate --all --exact <commit>` there, on the project it was started on. A red gate stops it (FG3026). So does a gate that could not run in full, or whose report does not say it checked exactly that commit in that project (FG3028). The branch keeps the merge: fix it there, commit, and run the merge again, which reuses every pass.
+5. It moves the receiving branch in one ref update that also checks the branch still holds the gated commit, and only while the receiving branch is still where the merge found it (FG3023 when another commit landed first). A checkout that holds the receiving branch at that moment takes the commit's files in the same step. Then it runs `after` under `[merge]` with `{commit}`.
 
-- One merge lands on a repository at a time. A second one waits for the first, then merges onto what the first landed.
-- It refuses a checkout of the branch with uncommitted or untracked files, and a checkout of the receiving branch with uncommitted changes (FG3021). It needs git 2.38 or later (FG3024).
+- One merge lands on a repository at a time, from any of its worktrees. A second one waits for the first, then merges onto what the first landed.
+- It refuses a checkout of the branch with uncommitted or untracked files, and a checkout of the receiving branch with uncommitted changes (FG3021). An index entry marked `assume-unchanged` or `skip-worktree` counts as a change. So does a file that git ignores where the merge would write a tracked file. It needs git 2.38 or later (FG3024).
 - `--dry-run` says whether the branch merges cleanly, and changes nothing.
 - Until the receiving branch moved, an interrupt leaves it where it was.
+- A checkout that a merge was moving when its process died is set right by the next merge there: it finishes or undoes the move. A state it cannot explain stops that merge (FG3021), with the checkout and its journal file named.
+- `version` and `after` are the project's own commands, run as the user, with the user's git access, like any script in the repository. Write them as the project's maintainers would. fastgate itself never pushes, but an `after` command that pushes does.
 
 ## `fastgate lint` and `fastgate typecheck`
 

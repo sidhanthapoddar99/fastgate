@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub(crate) struct Repo {
-    _dir: tempfile::TempDir,
+    pub(crate) _dir: tempfile::TempDir,
+    pub(crate) hooks: PathBuf,
     pub(crate) main: PathBuf,
     pub(crate) slot: PathBuf,
-    pub(crate) lease: PathBuf,
 }
 
 pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
@@ -30,6 +30,11 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
 impl Repo {
     /// `main` with `shared.txt`, and `feature` checked out in a linked worktree.
     pub(crate) fn new() -> Self {
+        Self::ignoring("")
+    }
+
+    /// As [`Repo::new`], with `ignore` as the start commit's `.gitignore` when it is not empty.
+    pub(crate) fn ignoring(ignore: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let main = dir.path().join("main");
         let hooks = dir.path().join("no-hooks");
@@ -46,10 +51,13 @@ impl Repo {
         }
         let repo = Self {
             slot: dir.path().join("slot"),
-            lease: dir.path().join("home/merge/project.lock"),
             main,
+            hooks,
             _dir: dir,
         };
+        if !ignore.is_empty() {
+            std::fs::write(repo.main.join(".gitignore"), ignore).unwrap();
+        }
         repo.commit_in(&repo.main, "shared.txt", "one\ntwo\nthree\n", "start");
         git(
             &repo.main,
@@ -71,6 +79,26 @@ impl Repo {
         self.tip_in(checkout)
     }
 
+    /// Holds `checkout`'s lock, as a run there does, until the guard drops.
+    pub(crate) fn hold(&self, checkout: &Path) -> fastgate_base::fs::flock::FileLock {
+        let git_dir = git(checkout, &["rev-parse", "--absolute-git-dir"]);
+        fastgate_store::checkout_lock::exclusive(Path::new(&git_dir)).unwrap()
+    }
+
+    /// Whether `checkout` has no change of any kind against its HEAD, untracked files included.
+    pub(crate) fn clean(&self, checkout: &Path) -> bool {
+        git(
+            checkout,
+            &["status", "--porcelain", "--untracked-files=all"],
+        )
+        .is_empty()
+    }
+
+    /// The merge lease's lock file, in the repository's common git folder.
+    pub(crate) fn lease(&self) -> PathBuf {
+        fastgate_merge::lease_path(&self.main).unwrap()
+    }
+
     pub(crate) fn tip_in(&self, checkout: &Path) -> String {
         git(checkout, &["rev-parse", "HEAD"])
     }
@@ -87,7 +115,6 @@ impl Repo {
             version: Vec::new(),
             version_args: Vec::new(),
             after: Vec::new(),
-            lease: self.lease.clone(),
             dry_run: false,
         }
     }

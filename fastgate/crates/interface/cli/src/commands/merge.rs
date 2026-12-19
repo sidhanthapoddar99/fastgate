@@ -1,16 +1,17 @@
 //! Land a branch: merge it with the receiving branch, gate the exact result, then move the
 //! receiving branch only while nobody else moved it.
 
-use super::load_args::{CONFIG_VARS, load_args};
+mod gate;
+
+use super::load_args::{CONFIG_VARS, given, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, Severity, codes::cli};
 use fastgate_merge::{Driver, GateVerdict, Request, Stop};
 use fastgate_queue::launch::Interrupt;
-use fastgate_store::{Area, Home};
+use fastgate_workspace::git::Repo;
 use std::io::{self, Write};
 use std::path::Path;
-use std::process::Stdio;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "merge",
@@ -70,11 +71,12 @@ fn command() -> Command {
         .about("Land a branch once its merge with the receiving branch passes the gate")
         .long_about(
             "Land a branch on the receiving branch. The merge is computed without touching a \
-             checkout, then fast-forwarded into the checkout that holds the branch, where its \
-             builds are warm. `[merge] version` runs there and its edits are committed. \
-             `fastgate gate --all` then checks that exact commit, and the receiving branch moves \
-             to it only while nobody else moved it. One merge lands on a repository at a time; a \
-             second one waits. `[merge] after` runs once it landed.",
+             checkout, then moved into the checkout that holds the branch, where its builds are \
+             warm. `[merge] version` runs there and its edits are committed. `fastgate gate --all` \
+             then checks that exact commit, and the receiving branch moves to it only while \
+             nobody else moved it. One merge lands on a repository at a time; a second one waits. \
+             `[merge] after` runs once it landed. `version` and `after` are the project's own \
+             commands and run with the user's rights; fastgate itself never pushes.",
         )
         .arg(
             Arg::new("branch")
@@ -106,8 +108,9 @@ fn command() -> Command {
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = crate::selection::load(m)?;
-    let project = crate::runview::project_id(&loaded)?;
-    let home = Home::open(&fastgate_store::locate()?)?;
+    let top = Repo::open(&loaded.root)?.top;
+    let project = gate::Project::new(&top, &loaded.file, given(m))
+        .map_err(|why| Diagnostic::error(&fastgate_diag::codes::git::GIT_FAILED, why))?;
     let merge = &loaded.config.merge;
     let request = Request {
         from: loaded.root.clone(),
@@ -122,9 +125,6 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             .map(|words| words.cloned().collect())
             .unwrap_or_default(),
         after: merge.after.clone(),
-        lease: home
-            .path(Area::Merge)
-            .join(format!("{}.lock", project.folder_name())),
         dry_run: m.get_flag("dry-run"),
     };
     let interrupt = Interrupt::catch().map_err(|why| {
@@ -138,6 +138,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         json: ctx.json,
         said: Vec::new(),
         gate: None,
+        project,
     };
     let ended = fastgate_merge::merge(&request, &mut driver);
     Ok(outcome(ended, &request, driver))
@@ -201,6 +202,7 @@ struct Terminal {
     json: bool,
     said: Vec<String>,
     gate: Option<serde_json::Value>,
+    project: gate::Project,
 }
 
 impl Driver for Terminal {
@@ -212,44 +214,35 @@ impl Driver for Terminal {
         }
     }
 
-    /// Runs `fastgate gate --all --exact <commit>` in the checkout, as the person would.
+    /// Runs `fastgate gate --all --exact <commit>` on the same project in the checkout. Its
+    /// report shows once it ends; with `--json` it goes into the merge's document.
     fn gate(&mut self, checkout: &Path, commit: &str) -> GateVerdict {
         self.say(&format!("gating {commit} in {}", checkout.display()));
-        let status = match self.run_gate(checkout, commit) {
-            Ok(status) => status,
+        let interrupt = &self.interrupt;
+        let gated = match gate::run(&self.project, checkout, commit, || interrupt.requested()) {
+            Ok(gated) => gated,
             Err(why) => {
                 self.say(&format!("the gate could not start: {why}"));
                 return GateVerdict::CouldNotRun;
             }
         };
-        match status {
-            _ if self.interrupt.requested() => GateVerdict::Interrupted,
-            Some(0) => GateVerdict::Passed,
-            Some(1) => GateVerdict::Failed,
-            Some(130) => GateVerdict::Interrupted,
-            _ => GateVerdict::CouldNotRun,
+        if let Some(rungs) = gated.document.as_ref().map(gate::rungs) {
+            self.say(&format!("gate: {rungs}"));
         }
+        if gated.verdict != GateVerdict::Passed {
+            self.say(&format!(
+                "the gate's log: `fastgate last --failed` in {}",
+                checkout.display()
+            ));
+        }
+        if let Some(doubt) = &gated.doubt {
+            self.say(&format!("the gate's pass does not count: {doubt}"));
+        }
+        self.gate = gated.document;
+        gated.verdict
     }
 
     fn interrupted(&self) -> bool {
         self.interrupt.requested()
-    }
-}
-
-impl Terminal {
-    /// The gate's exit code; with `--json`, its document is kept.
-    fn run_gate(&mut self, checkout: &Path, commit: &str) -> io::Result<Option<i32>> {
-        let mut gate = std::process::Command::new(std::env::current_exe()?);
-        gate.args(["gate", "--all", "--exact", commit])
-            .current_dir(checkout)
-            .stdin(Stdio::null());
-        if !self.json {
-            let mut child = fastgate_base::launch::spawn(&mut gate)?;
-            return Ok(child.wait()?.code());
-        }
-        gate.arg("--json").stdout(Stdio::piped());
-        let out = fastgate_base::launch::spawn(&mut gate)?.wait_with_output()?;
-        self.gate = serde_json::from_slice(&out.stdout).ok();
-        Ok(out.status.code())
     }
 }

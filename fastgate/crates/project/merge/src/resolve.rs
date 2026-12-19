@@ -1,13 +1,14 @@
-//! The first stage: what lands where, and the refusals that need no wait.
+//! The first stage: what lands where, and the refusals that need no wait. Each of them runs
+//! again under the checkout's lock before anything is written, because the repository may change
+//! while the landing waits.
 
 use crate::Request;
 use crate::git;
+use crate::moving;
+use crate::owner::{self, Untracked};
 use fastgate_diag::{Diagnostic, codes::git as code};
-use fastgate_workspace::git::Worktree;
+use fastgate_workspace::git::{Repo, Worktree};
 use std::path::{Path, PathBuf};
-
-/// How many paths a refusal names.
-const SHOWN: usize = 8;
 
 /// What a landing works on, found before it waits for anything.
 #[derive(Debug, Clone)]
@@ -20,6 +21,8 @@ pub(crate) struct Found {
     pub(crate) into_checkout: Option<PathBuf>,
     /// The repository's main worktree.
     pub(crate) main: PathBuf,
+    /// The repository's common git folder, which holds its merge lease.
+    pub(crate) common: PathBuf,
 }
 
 pub(crate) fn resolve(request: &Request) -> fastgate_diag::Result<Found> {
@@ -35,30 +38,44 @@ pub(crate) fn resolve(request: &Request) -> fastgate_diag::Result<Found> {
         ));
     }
     let into = into(request, &main)?;
-    let holding = |name: &str| {
-        let full = format!("refs/heads/{name}");
-        let found = worktrees
-            .iter()
-            .find(|tree| tree.branch.as_deref() == Some(&full));
-        found.map(|tree| tree.path.clone())
-    };
-    let checkout = holding(branch).ok_or_else(|| {
+    for name in [branch, &into] {
+        if git::is_symbolic(&main, &format!("refs/heads/{name}"))? {
+            return Err(refuse(
+                &code::MERGE_NO_TARGET,
+                format!(
+                    "`{name}` is a symbolic ref, another name for a branch; name the branch itself"
+                ),
+            ));
+        }
+    }
+    let checkout = owner::holder(&main, branch)?.ok_or_else(|| {
         refuse(
             &code::MERGE_NO_CHECKOUT,
             format!("no worktree has `{branch}` checked out; check it out in one, such as with `git worktree add <folder> {branch}`, and run the merge there"),
         )
     })?;
     let found = Found {
-        into_checkout: holding(&into),
+        into_checkout: owner::holder(&main, &into)?,
         into,
         checkout,
+        common: Repo::open(&main)?.common_dir()?,
         main,
     };
-    require_clean(&found.checkout, true)?;
+    early_clean(&found.checkout, Untracked::Count)?;
     if let Some(receiving) = &found.into_checkout {
-        require_clean(receiving, false)?;
+        early_clean(receiving, Untracked::Allow)?;
     }
     Ok(found)
+}
+
+/// Refuses a dirty checkout before any wait. A checkout that an earlier landing was moving is left
+/// to the locked stage, which settles that move first.
+fn early_clean(checkout: &Path, untracked: Untracked) -> fastgate_diag::Result<()> {
+    if moving::pending(checkout)? {
+        return Ok(());
+    }
+    let head = git::commit_of(checkout, "HEAD")?.unwrap_or_default();
+    owner::require_clean(checkout, &head, untracked)
 }
 
 /// The receiving branch: the request's, else the one `origin/HEAD` names. It must be a local
@@ -89,34 +106,6 @@ fn into(request: &Request, main: &Path) -> fastgate_diag::Result<String> {
         ));
     }
     Ok(into)
-}
-
-/// Refuses a checkout with uncommitted files, and with untracked ones when `untracked` is set.
-pub(crate) fn require_clean(checkout: &Path, untracked: bool) -> fastgate_diag::Result<()> {
-    let paths = git::changed(checkout, untracked)?;
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let more = paths.len().saturating_sub(SHOWN);
-    let more = if more > 0 {
-        format!(" and {more} more")
-    } else {
-        String::new()
-    };
-    let kind = if untracked {
-        "uncommitted or untracked files"
-    } else {
-        "uncommitted changes"
-    };
-    Err(refuse(
-        &code::MERGE_CHECKOUT_DIRTY,
-        format!(
-            "{} has {kind}: {}{more}; commit, move or remove them first (`git -C {} status`)",
-            checkout.display(),
-            paths[..paths.len().min(SHOWN)].join(", "),
-            checkout.display()
-        ),
-    ))
 }
 
 pub(crate) fn refuse(code: &'static fastgate_diag::Code, why: String) -> Box<Diagnostic> {

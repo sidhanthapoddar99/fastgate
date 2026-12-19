@@ -35,11 +35,10 @@ pub enum Area {
     Tui,
     Reports,
     Update,
-    Merge,
 }
 
 impl Area {
-    pub const ALL: [Area; 12] = [
+    pub const ALL: [Area; 11] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -51,7 +50,6 @@ impl Area {
         Self::Tui,
         Self::Reports,
         Self::Update,
-        Self::Merge,
     ];
 
     /// The entry's name inside the home.
@@ -68,7 +66,6 @@ impl Area {
             Self::Tui => "tui.toml",
             Self::Reports => "reports",
             Self::Update => "update.json",
-            Self::Merge => "merge",
         }
     }
 
@@ -76,7 +73,7 @@ impl Area {
         match self {
             Self::Config | Self::Store | Self::Tui | Self::Update => Kind::File,
             Self::Cache | Self::Runs | Self::Logs => Kind::PerProject,
-            Self::Queue | Self::Tools | Self::Db | Self::Reports | Self::Merge => Kind::Dir,
+            Self::Queue | Self::Tools | Self::Db | Self::Reports => Kind::Dir,
         }
     }
 
@@ -93,7 +90,6 @@ impl Area {
             Self::Db => "fastgate-db",
             Self::Tui | Self::Reports => "fastgate-store",
             Self::Update => "fastgate-update",
-            Self::Merge => "fastgate-merge",
         }
     }
 
@@ -124,10 +120,6 @@ impl Area {
                  its maintainers only when the person says yes"
             }
             Self::Update => "when fastgate last looked for a newer release, and what it found",
-            Self::Merge => {
-                "one lease file per project, so one merge at a time lands a branch on a \
-                 repository; no cleanup removes them, because a lease must outlive its waiters"
-            }
         }
     }
 

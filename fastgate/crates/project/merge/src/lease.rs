@@ -1,48 +1,68 @@
-//! The repository's merge lease: one landing at a time, machine-wide.
+//! The repository's merge lease: one landing at a time.
 //!
-//! It is a kernel file lock, so a waiter sleeps in the kernel until the holder ends, and the kernel
-//! drops the lock when its holder dies, so a crash never leaves a stale lease. Whoever holds it writes
-//! a line about itself to a file beside the lock, so a waiter can say what it waits for. A locked
-//! file's bytes cannot be read on every platform, which is why that line has a file of its own.
+//! The lock file lives in the repository's common git folder, so every worktree of a repository,
+//! under any fastgate home and any project ID, takes the same one, and two clones never wait on
+//! each other. It is a kernel file lock: a waiter sleeps in the kernel until the holder ends, and
+//! the kernel drops the lock when its holder dies, so a crash never leaves a stale lease. The
+//! holder writes a line about itself beside the lock, so a waiter can say what it waits for. That
+//! line is only information: a link, a pipe or a write error there never stops a landing.
 
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
+use fastgate_base::fs::{atomic, regular};
 use std::fs::TryLockError;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// The lock's name in the common git folder.
+const LOCK: &str = "fastgate-merge.lock";
+
+/// The holder line's name beside it.
+const HOLDER: &str = "fastgate-merge.holder";
+
+/// The longest holder line a waiter reads.
+const LONGEST: usize = 512;
+
 /// A held merge lease. Dropping it lets the next landing go.
 #[derive(Debug)]
 pub struct Lease {
-    _lock: FileLock,
+    lock: FileLock,
+}
+
+/// The lease's lock file for the repository whose common git folder is `common`.
+pub(crate) fn path(common: &Path) -> PathBuf {
+    common.join(LOCK)
 }
 
 impl Lease {
-    /// Takes the lease at `path`, the lock file of one repository. When another landing holds
-    /// it, `waiting` gets that landing's line once, and this call waits until it ends.
-    pub fn take(path: &Path, holder: &str, waiting: impl FnOnce(&str)) -> io::Result<Self> {
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let lock = match FileLock::try_exclusive(open_lock_file(path)?) {
+    /// Takes the lease of the repository whose common git folder is `common`. When another
+    /// landing holds it, `waiting` gets that landing's line once, and this call waits until it
+    /// ends.
+    pub fn take(common: &Path, holder: &str, waiting: impl FnOnce(&str)) -> io::Result<Self> {
+        let lock = match FileLock::try_exclusive(open_lock_file(&path(common))?) {
             Ok(lock) => lock,
             Err(TryLockError::WouldBlock) => {
-                let line = std::fs::read_to_string(holder_path(path)).unwrap_or_default();
-                waiting(line.trim());
-                FileLock::exclusive(open_lock_file(path)?)?
+                waiting(&read_holder(common));
+                FileLock::exclusive(open_lock_file(&path(common))?)?
             }
             Err(TryLockError::Error(why)) => return Err(why),
         };
-        // Written only while held, so the line always names the holder or an ended one.
-        std::fs::write(holder_path(path), format!("{holder}\n"))?;
-        Ok(Self { _lock: lock })
+        // Written only while held, so the line names the holder or one that ended.
+        let _ = atomic::write_unflushed(&common.join(HOLDER), format!("{holder}\n").as_bytes());
+        Ok(Self { lock })
+    }
+
+    /// The held lock, for a git writer to hold until it ends.
+    pub fn lock(&self) -> &FileLock {
+        &self.lock
     }
 }
 
-/// The file beside the lock that names its holder.
-fn holder_path(lock: &Path) -> PathBuf {
-    let mut name = lock.as_os_str().to_owned();
-    name.push(".holder");
-    PathBuf::from(name)
+/// The holder's line, or nothing when it cannot be read as a small regular file.
+fn read_holder(common: &Path) -> String {
+    match regular::read(&common.join(HOLDER), LONGEST) {
+        Ok(Some(bytes)) => String::from_utf8_lossy(&bytes).trim().to_owned(),
+        _ => String::new(),
+    }
 }
 
 #[cfg(test)]
@@ -53,14 +73,14 @@ mod tests {
     #[test]
     fn a_second_taker_waits_for_the_first_and_hears_its_line() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("merge").join("project.lock");
-        let first = Lease::take(&path, "branch a", |_| panic!("nobody holds it")).unwrap();
+        let common = dir.path();
+        let first = Lease::take(common, "branch a", |_| panic!("nobody holds it")).unwrap();
         let (heard, hear) = mpsc::channel();
         let (took, taken) = mpsc::channel();
         let second = std::thread::spawn({
-            let path = path.clone();
+            let common = common.to_owned();
             move || {
-                let lease = Lease::take(&path, "branch b", |line| {
+                let lease = Lease::take(&common, "branch b", |line| {
                     heard.send(line.to_owned()).unwrap();
                 })
                 .unwrap();
@@ -76,9 +96,27 @@ mod tests {
         drop(first);
         taken.recv().unwrap();
         drop(second.join().unwrap());
-        assert_eq!(
-            std::fs::read_to_string(holder_path(&path)).unwrap(),
-            "branch b\n"
-        );
+        assert_eq!(read_holder(common), "branch b");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_or_a_pipe_at_the_holder_line_neither_writes_through_nor_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let common = dir.path();
+        let sentinel = dir.path().join("sentinel");
+        std::fs::write(&sentinel, "keep\n").unwrap();
+        std::os::unix::fs::symlink(&sentinel, common.join(HOLDER)).unwrap();
+        let held = Lease::take(common, "branch a", |_| panic!("nobody holds it")).unwrap();
+        assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "keep\n");
+        drop(held);
+        let _ = std::fs::remove_file(common.join(HOLDER));
+        let made = std::process::Command::new("mkfifo")
+            .arg(common.join(HOLDER))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert_eq!(read_holder(common), "", "a pipe is no line, and no wait");
+        drop(Lease::take(common, "branch b", |_| {}).unwrap());
     }
 }

@@ -1,9 +1,12 @@
 //! The git commands a landing reads and writes. Every one runs through the workspace's git runner,
 //! so a variable a hook set for another repository never points git elsewhere.
 
+use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::{Diagnostic, codes::git as code};
-use fastgate_workspace::git::{command, run_git};
+use fastgate_workspace::git::{Ran, command, run_git};
+use std::io::Write as _;
 use std::path::Path;
+use std::process::Stdio;
 
 /// The oldest git with `merge-tree --write-tree`.
 const OLDEST: (u32, u32) = (2, 38);
@@ -121,97 +124,205 @@ pub(crate) fn commit_tree(
     Ok(first_line(&run_git(dir, &args, &[])?.stdout))
 }
 
-/// The files that differ from HEAD in `checkout`. With `untracked`, the untracked files that Git
-/// does not ignore count too.
-pub(crate) fn changed(checkout: &Path, untracked: bool) -> fastgate_diag::Result<Vec<String>> {
-    let which = if untracked {
-        "--untracked-files=all"
-    } else {
-        "--untracked-files=no"
-    };
-    let args = ["status", "--porcelain=v1", "-z", "--no-renames", which];
-    let ran = run_git(checkout, &args, &[])?;
-    // Each entry is two letters of state, a space and the path.
-    let entries = ran.stdout.split(|byte| *byte == 0);
-    let paths = entries
-        .filter_map(|entry| entry.get(3..))
-        .filter(|path| !path.is_empty());
-    Ok(paths
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect())
+/// The branch `checkout`'s HEAD is attached to, as a full ref, or `None` at a detached HEAD.
+pub(crate) fn symbolic_head(checkout: &Path) -> fastgate_diag::Result<Option<String>> {
+    let ran = run_git(checkout, &["symbolic-ref", "--quiet", "HEAD"], &[1])?;
+    Ok((ran.code == Some(0)).then(|| first_line(&ran.stdout)))
 }
 
-/// Fast-forwards the branch `checkout` holds to `commit`, files and all. Git refuses unless
-/// `commit` contains the branch's tip, so no commit is dropped. The command runs in its own process
-/// group, so an interrupt from the terminal cannot stop it halfway.
-pub(crate) fn fast_forward(checkout: &Path, commit: &str) -> fastgate_diag::Result<()> {
-    let mut git = command(checkout)?;
-    git.args(["merge", "--ff-only", "--quiet", "--no-edit", commit]);
-    alone(&mut git);
-    let out = fastgate_base::launch::output(&mut git).map_err(|why| {
-        Diagnostic::error(
-            &code::GIT_FAILED,
-            format!("`git merge --ff-only` could not start: {why}"),
+/// Whether the ref `name` is a symbolic ref, an alias of another branch.
+pub(crate) fn is_symbolic(dir: &Path, name: &str) -> fastgate_diag::Result<bool> {
+    let ran = run_git(dir, &["symbolic-ref", "--quiet", name], &[1, 128])?;
+    Ok(ran.code == Some(0))
+}
+
+/// The git folder of `checkout`'s own worktree, absolute.
+pub(crate) fn git_dir(checkout: &Path) -> fastgate_diag::Result<std::path::PathBuf> {
+    let ran = run_git(checkout, &["rev-parse", "--absolute-git-dir"], &[])?;
+    Ok(first_line(&ran.stdout).into())
+}
+
+/// Moves `checkout`'s index and files from the tree of `from` to the tree of `to` with
+/// `git read-tree -m -u`, which checks every path before it writes one. It refuses a local change
+/// to a path the move touches, and an untracked or ignored file in the way, so nothing of the
+/// person's is overwritten. The ref does not move.
+pub(crate) fn read_tree(
+    checkout: &Path,
+    from: &str,
+    to: &str,
+    locks: &[&FileLock],
+) -> fastgate_diag::Result<()> {
+    if let Some(path) = in_the_way(checkout, from, to)? {
+        return Err(Diagnostic::error(
+            &code::MERGE_CHECKOUT_DIRTY,
+            format!(
+                "{} has `{path}`, which git does not track there but the merge would write, so nothing moved; move it aside, then run the merge again",
+                checkout.display()
+            ),
         )
-        .boxed()
-    })?;
-    if out.status.success() {
+        .boxed());
+    }
+    let ran = writer(checkout, &["read-tree", "-m", "-u", from, to], None, locks)?;
+    if ran.code == Some(0) {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&out.stderr);
     Err(Diagnostic::error(
-        &code::GIT_FAILED,
+        &code::MERGE_CHECKOUT_DIRTY,
         format!(
-            "`git -C {} merge --ff-only {commit}` failed: {}",
+            "git would not move the files of {} from {} to {}, so nothing moved: {}; move the file it names, then run the merge again",
             checkout.display(),
-            said.trim()
+            short(from),
+            short(to),
+            ran.stderr
         ),
     )
     .boxed())
 }
 
-/// Moves `branch` to `new` only while it still points at `old`: git's own compare and swap. False
-/// when the branch had moved; an error when git failed for another reason.
-pub(crate) fn swap_ref(
+/// The first path that the move from `from` to `to` adds while something, even an ignored file,
+/// already stands at it or at a folder above it. `read-tree` refuses an untracked file there, but
+/// overwrites an ignored one, which may be a person's local settings.
+fn in_the_way(checkout: &Path, from: &str, to: &str) -> fastgate_diag::Result<Option<String>> {
+    let args = [
+        "diff-tree",
+        "-r",
+        "-z",
+        "--no-renames",
+        "--name-only",
+        "--diff-filter=AT",
+        from,
+        to,
+    ];
+    let ran = run_git(checkout, &args, &[])?;
+    for path in ran
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+    {
+        let path = String::from_utf8_lossy(path);
+        match std::fs::symlink_metadata(checkout.join(path.as_ref())) {
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) | Err(_) => return Ok(Some(path.into_owned())),
+        }
+    }
+    Ok(None)
+}
+
+/// One ref transaction: every `verify` ref must hold its commit, and the branch `update.0` moves
+/// from `update.2` to `update.1`, all or nothing. Refs are named in full and never followed
+/// through a symbolic ref. False when a ref was not where the transaction expected it; an error
+/// when git refused for another reason, such as a hook.
+pub(crate) fn transaction(
     dir: &Path,
-    branch: &str,
-    new: &str,
-    old: &str,
-    why: &str,
+    verify: &[(&str, &str)],
+    update: (&str, &str, &str),
+    locks: &[&FileLock],
 ) -> fastgate_diag::Result<bool> {
-    let name = format!("refs/heads/{branch}");
-    let args = ["update-ref", "-m", why, &name, new, old];
-    let mut git = command(dir)?;
-    git.args(args);
-    alone(&mut git);
-    let out = fastgate_base::launch::output(&mut git).map_err(|why| {
-        Diagnostic::error(
-            &code::GIT_FAILED,
-            format!("`git update-ref` could not start: {why}"),
-        )
-        .boxed()
-    })?;
-    if out.status.success() {
+    let (name, new, old) = update;
+    let mut input = String::from("start\n");
+    for (name, commit) in verify {
+        input.push_str(&format!("option no-deref\nverify {name} {commit}\n"));
+    }
+    input.push_str(&format!(
+        "option no-deref\nupdate {name} {new} {old}\nprepare\ncommit\n"
+    ));
+    let args = ["update-ref", "-m", "fastgate merge", "--stdin"];
+    let ran = writer(dir, &args, Some(&input), locks)?;
+    if ran.code == Some(0) {
         return Ok(true);
     }
-    if commit_of(dir, &name)?.as_deref() != Some(old) {
-        return Ok(false);
+    for (name, commit) in verify.iter().copied().chain([(name, old)]) {
+        if commit_of(dir, name)?.as_deref() != Some(commit) {
+            return Ok(false);
+        }
     }
-    let said = String::from_utf8_lossy(&out.stderr);
     Err(Diagnostic::error(
         &code::GIT_FAILED,
-        format!("`git update-ref {name}` failed: {}", said.trim()),
+        format!(
+            "git would not move {name} to {}: {}",
+            short(new),
+            ran.stderr
+        ),
     )
     .boxed())
 }
 
-/// Commits every change in `checkout` on the branch it holds, and returns the new commit.
-pub(crate) fn commit_all(checkout: &Path, message: &str) -> fastgate_diag::Result<String> {
-    run_git(checkout, &["add", "--all"], &[])?;
-    run_git(checkout, &["commit", "--quiet", "-m", message], &[])?;
-    commit_of(checkout, "HEAD")?.ok_or_else(|| {
-        Diagnostic::error(&code::GIT_FAILED, "the new commit cannot be read back").boxed()
+/// Stages every change in `checkout`, untracked files that Git does not ignore included, and
+/// returns the tree of its index.
+pub(crate) fn stage_all(checkout: &Path, locks: &[&FileLock]) -> fastgate_diag::Result<String> {
+    let staged = writer(checkout, &["add", "--all"], None, locks)?;
+    if staged.code != Some(0) {
+        return Err(Diagnostic::error(
+            &code::GIT_FAILED,
+            format!(
+                "`git add --all` failed in {}: {}",
+                checkout.display(),
+                staged.stderr
+            ),
+        )
+        .boxed());
+    }
+    Ok(first_line(&run_git(checkout, &["write-tree"], &[])?.stdout))
+}
+
+/// Runs a git command that writes: in its own process group, so an interrupt from the terminal
+/// cannot stop it halfway, and holding `locks`, so it keeps them until it ends even when fastgate
+/// dies first.
+fn writer(
+    dir: &Path,
+    args: &[&str],
+    input: Option<&str>,
+    locks: &[&FileLock],
+) -> fastgate_diag::Result<Ran> {
+    let mut git = command(dir)?;
+    git.args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    alone(&mut git);
+    let started = |why: std::io::Error| {
+        Diagnostic::error(
+            &code::GIT_FAILED,
+            format!("`git {}` could not start: {why}", args.join(" ")),
+        )
+        .boxed()
+    };
+    let child = holding(locks, || fastgate_base::launch::spawn(&mut git))
+        .and_then(|spawned| spawned)
+        .map_err(started)?;
+    let out = feed(child, input).map_err(started)?;
+    Ok(Ran {
+        code: out.status.code(),
+        stdout: out.stdout,
+        stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
     })
+}
+
+/// Writes `input` to the child's stdin, closes it, and waits for the child.
+fn feed(
+    mut child: std::process::Child,
+    input: Option<&str>,
+) -> std::io::Result<std::process::Output> {
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        stdin.write_all(input.as_bytes())?;
+    }
+    child.wait_with_output()
+}
+
+/// Runs `start` with every lock in `locks` passed on to the children it starts.
+fn holding<R>(locks: &[&FileLock], start: impl FnOnce() -> R) -> std::io::Result<R> {
+    match locks.split_first() {
+        None => Ok(start()),
+        Some((first, rest)) => first.shared_with_child(|| holding(rest, start))?,
+    }
+}
+
+pub(crate) fn short(commit: &str) -> &str {
+    commit.get(..12).unwrap_or(commit)
 }
 
 /// Starts `git` in a process group of its own, away from the terminal's interrupt.

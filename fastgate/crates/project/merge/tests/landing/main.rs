@@ -3,6 +3,8 @@
 mod concurrent;
 mod fixture;
 mod project_commands;
+mod races;
+mod recovery;
 
 use fastgate_merge::{GateVerdict, Stage, Stop};
 use fixture::{Fake, Repo, git, refused};
@@ -166,7 +168,7 @@ fn a_dry_run_finds_the_merged_tree_and_writes_nothing() {
     assert!(ended.report.tree.is_some());
     assert_eq!(ended.report.merge_commit, None);
     assert_eq!((repo.tip("main"), repo.tip("feature")), (base, tip));
-    assert!(!repo.lease.exists(), "a dry run takes no lease");
+    assert!(!repo.lease().exists(), "a dry run takes no lease");
     let stages: Vec<_> = ended
         .report
         .stages

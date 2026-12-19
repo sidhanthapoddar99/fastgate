@@ -9,6 +9,8 @@
 mod git;
 mod land;
 mod lease;
+mod moving;
+mod owner;
 mod resolve;
 mod run;
 mod stage;
@@ -36,8 +38,6 @@ pub struct Request {
     pub version_args: Vec<String>,
     /// The project's after-merge command, with `{commit}` to fill in. Empty: none.
     pub after: Vec<String>,
-    /// The repository's merge lease file.
-    pub lease: PathBuf,
     /// Find the merged tree and stop, with no lease, no commit and no ref moved.
     pub dry_run: bool,
 }
@@ -122,6 +122,13 @@ impl Report {
         let ms = fastgate_base::time::millis(took);
         self.stages.push(Timed { stage, ms });
     }
+}
+
+/// The merge lease's lock file of the repository that holds `from`: the same for every worktree
+/// of the repository, whatever fastgate home or project ID a run uses.
+pub fn lease_path(from: &Path) -> fastgate_diag::Result<PathBuf> {
+    let common = fastgate_workspace::git::Repo::open(from)?.common_dir()?;
+    Ok(lease::path(&common))
 }
 
 /// Lands `request.branch`, or stops with the receiving branch where it was.
