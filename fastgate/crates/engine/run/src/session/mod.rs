@@ -387,10 +387,14 @@ pub fn prepare(
     (staging, fresh): (std::path::PathBuf, bool),
 ) -> fastgate_diag::Result<Report> {
     verify_assignment(req)?;
-    supervised(req, |share, homes, _, done| {
+    let mut report = supervised(req, |share, homes, _, done| {
         let prepared = steps::shared(req, (names, staging, fresh), (homes, share), done);
         (Vec::new(), None, Some(prepared))
-    })
+    })?;
+    let failure =
+        (report.prepared.as_ref()).and_then(|prepared| steps::failure(prepared, &report.steps));
+    report.diagnostics.extend(failure);
+    Ok(report)
 }
 
 /// What a supervised run did: its targets, why it stopped, and the shared steps it ran.
