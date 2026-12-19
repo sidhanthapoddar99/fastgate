@@ -365,6 +365,9 @@ impl Whole {
         let mut created = Vec::new();
         for path in self.ignored.moved(now) {
             if publishing && self.ignored.appeared(now, &path) {
+                if now.declared_read(&path) {
+                    return Err(refusal("a declared read appeared during the command"));
+                }
                 created.push(path);
                 continue;
             }
@@ -382,6 +385,11 @@ impl Whole {
                     out.warning = Some(entry);
                 }
             }
+        }
+        if !self.ignored.same_read_parents(now) {
+            return Err(refusal(
+                "a folder covered by a declared read changed during the command",
+            ));
         }
         self.sort_created(created, out);
         if let Some(reason) = change {

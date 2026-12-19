@@ -246,6 +246,7 @@ impl Reader<'_> {
         environment: &[(OsString, OsString)],
         launched: &BTreeMap<String, String>,
         listing: &Listing<'_>,
+        preparation: Option<&mut Option<Unkeyable>>,
     ) -> Result<Snapshot, Unkeyable> {
         fastgate_base::trace::record_input_snapshot();
         self.answers.look_at(listing.files());
@@ -301,6 +302,7 @@ impl Reader<'_> {
                 (beside_it, !images.is_empty()),
                 launched,
                 listing,
+                preparation.filter(|_| !steps.is_empty()),
             )?
         } else {
             Reach::default()
@@ -446,6 +448,7 @@ impl Reader<'_> {
         (beside_it, images): (Vec<Vec<String>>, bool),
         env: &BTreeMap<String, String>,
         listing: &Listing<'_>,
+        mut preparation: Option<&mut Option<Unkeyable>>,
     ) -> Result<Reach, Unkeyable> {
         let run = &self.loaded.config.runs[target];
         let mut own = run.wrap.clone();
@@ -483,11 +486,20 @@ impl Reader<'_> {
             images,
             commands.clone(),
             uses_go,
+            preparation.as_deref_mut(),
         )?;
         if found.needs_checkout
             && let Some(all) = listing.checkout(until())?
         {
-            let mut complete = reach(self.sources, all.files(), env, images, commands, uses_go)?;
+            let mut complete = reach(
+                self.sources,
+                all.files(),
+                env,
+                images,
+                commands,
+                uses_go,
+                preparation,
+            )?;
             // The full scan revisits every command. Only it can tell an
             // omitted row from an unresolved launch. Use this same listing
             // for the key so the resolved sources keep their revisions.

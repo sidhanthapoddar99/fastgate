@@ -24,6 +24,29 @@ fn check_edit(project: &Project, path: &str, other: &str, computed: bool) {
     assert_eq!(project.ran(), 2, "{report}");
 }
 
+#[test]
+fn a_missing_plain_read_can_reuse_only_until_it_appears() {
+    let p = Project::command(&format!("{COMMAND}reads=['out/sub/optional.in']\n"));
+    p.write(".gitignore", "/out/\n");
+    p.write(".fastignore", "/out/\n");
+    p.write(
+        "note",
+        "echo run >> 'GIT/ran'\ntest ! -f out/sub/optional.in\n",
+    );
+    commit(p.root(), "an absent file under an ignored directory");
+    p.fresh_once("absence can be verified");
+    p.write("out/sub/optional.in", "present");
+    let out = p
+        .sample
+        .kept_command()
+        .args(["run", "--json", "t"])
+        .output()
+        .unwrap();
+    let (report, exit) = document(&out);
+    assert_eq!(exit, 1, "{report}");
+    assert_eq!(p.ran(), 2, "{report}");
+}
+
 fn addable(computed: bool) {
     let start = if computed {
         "tool=true\n\"$tool\""
@@ -201,3 +224,6 @@ fn mixed(read: &str) {
     assert_eq!(exit, 1, "{report}");
     assert_eq!(p.ran(), 3, "{report}");
 }
+
+#[cfg(unix)]
+mod late_read;

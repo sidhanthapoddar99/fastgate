@@ -236,7 +236,6 @@ impl<'a> Run<'a> {
         let jobs = self.prepare_jobs(asked);
         let taken = self.take(&jobs, &listing);
         for (job, outcome) in jobs.into_iter().zip(taken) {
-            self.observe_preparation(&job.target, outcome.as_ref().ok());
             if let Ok(before) = outcome {
                 digests.insert(job.target, before.digest().to_owned());
             }
@@ -297,10 +296,30 @@ impl<'a> Run<'a> {
         listing: &Listing<'_>,
     ) -> Vec<Result<Snapshot, Unkeyable>> {
         let reader = self.reader();
+        let preparing = self.revisions.is_some();
         let taken = run_parallel(jobs, self.snapshot_width(), |job| {
             let _snap = fastgate_base::trace::target_span("cache_before_snapshot", &job.target);
-            reader.snapshot(&job.target, &job.effective, &job.launched, listing)
+            let mut refusal = None;
+            let snapshot = reader.snapshot(
+                &job.target,
+                &job.effective,
+                &job.launched,
+                listing,
+                preparing.then_some(&mut refusal),
+            );
+            Ok((snapshot?, refusal))
         });
+        let taken: Vec<_> = jobs
+            .iter()
+            .zip(taken)
+            .map(|(job, outcome)| {
+                self.observe_preparation(&job.target, outcome.as_ref().ok().map(|(s, _)| s));
+                // The checkout proof is independent of a refusal to reuse.
+                // Never let a refused snapshot reach the pass store.
+                let (snapshot, refusal) = outcome?;
+                refusal.map_or(Ok(snapshot), Err)
+            })
+            .collect();
         let inputs = taken.iter().flatten().map(Snapshot::inputs);
         let (known, root) = (&self.place.hints, &self.loaded.root);
         // A read audit keeps nothing a later run reads, the stamps that save a read included.
@@ -324,7 +343,6 @@ impl<'a> Run<'a> {
         let taken = self.take(&jobs, lookups);
         let mut matched = Vec::new();
         for (job, outcome) in jobs.into_iter().zip(taken) {
-            self.observe_preparation(&job.target, outcome.as_ref().ok());
             match self.finish_lookup(job, outcome, lookups, snapshots) {
                 Ok(Some(found)) => matched.push(found),
                 Ok(None) => {}
@@ -359,6 +377,7 @@ impl<'a> Run<'a> {
                 &pending.environment,
                 &pending.launched,
                 &confirmations,
+                None,
             )?;
             pending.before.verify_unchanged(&after, None, redactor)
         });

@@ -247,7 +247,8 @@ impl<'a> Walk<'a> {
         if self.output(path) {
             return Ok(());
         }
-        if self.folder_links.contains(path)
+        if self.wanted.opens.is_none()
+            && self.folder_links.contains(path)
             && !self.chains.contains_key(path)
             && self.globs.declared(path, true)
         {

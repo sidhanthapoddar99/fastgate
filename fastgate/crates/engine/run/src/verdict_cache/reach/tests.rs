@@ -51,6 +51,7 @@ fn with_images(dir: &Path, cwd: &str, argv: &[&str], images: bool) -> Result<Rea
         images,
         [(files.root().join(cwd), argv)],
         |_| {},
+        None,
     )
     .map_err(|why| why.0)
 }

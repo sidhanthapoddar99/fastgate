@@ -71,6 +71,17 @@ impl Stamp {
         })())
     }
 
+    /// The revision of a resolved file or directory for an in-run comparison.
+    pub(super) fn revision(path: &Path) -> Option<[u8; 32]> {
+        let (_, stamp) = Self::behind(path).ok()??;
+        let bytes: Vec<_> = stamp
+            .numbers()
+            .into_iter()
+            .flat_map(u64::to_le_bytes)
+            .collect();
+        Some(sealed(&[&bytes]))
+    }
+
     /// The stamp as numbers, for the index.
     pub(super) fn numbers(&self) -> [u64; 8] {
         let (written, changed) = (self.written, self.changed);

@@ -32,6 +32,15 @@ impl Globs {
         })
     }
 
+    pub(super) fn read_folder(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.project)
+            .is_ok_and(|own| self.reads.can_contain(own) || self.reads.includes(own))
+    }
+
+    pub(super) fn into_reads(self) -> (PathBuf, GlobScope) {
+        (self.project, self.reads)
+    }
+
     fn inside<'p>(&self, path: &'p str) -> Option<&'p Path> {
         Path::new(path).strip_prefix(&self.project).ok()
     }
