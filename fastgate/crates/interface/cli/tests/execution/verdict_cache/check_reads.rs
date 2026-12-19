@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+mod parts;
+
 /// `ui` in `front`, which uses `shared`, reads with `cat` the files `reads` names. `back` is another
 /// lane. Git ignores `web/dist/` and `web/.cache/`, a cache by its name, and tracks `web/vendor/a.js`
 /// under a name the built-in list skips for an untracked file.

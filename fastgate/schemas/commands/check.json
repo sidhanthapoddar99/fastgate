@@ -69,7 +69,7 @@
           ]
         },
         "reads": {
-          "description": "With --reads: one fresh run of the target under a watch of the whole checkout. A file another program opened meanwhile shows up too.",
+          "description": "One fresh run watches regular files present when the target starts. New names created during the run are excluded. A file another program opened meanwhile shows up too.",
           "type": "object",
           "properties": {
             "target": {
@@ -100,11 +100,11 @@
             },
             "complete": {
               "type": "boolean",
-              "description": "Whether the audit covered every eligible folder and lost no events."
+              "description": "Whether all parts covered the eligible folders for files present at launch and lost no events."
             },
             "folders": {
               "$ref": "#/$defs/folders",
-              "description": "Totals across the target's watches. Each part of a split target counts its own walk."
+              "description": "Totals across the target's watches. Each part counts its own walk. Counts are lower bounds when discovery stops early."
             },
             "roots": {
               "type": "object",

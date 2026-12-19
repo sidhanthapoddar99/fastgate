@@ -13,9 +13,12 @@ use rustix::{
 };
 
 use super::{Gap, Observed, Watched, drain::drain, table::Table, walk};
+use walk::wide::Directory;
 
 pub(super) struct Armed {
     observed: Observed,
+    directories: Vec<Directory>,
+    launched: Option<(i64, i64)>,
     /// None when there is nothing to watch, or watching could not start.
     running: Option<Running>,
 }
@@ -26,17 +29,27 @@ impl Armed {
             before: before_now(),
             ..Observed::default()
         };
-        let running = start(watched, bound, wide, &mut observed).unwrap_or_else(|why| {
-            observed.gaps.push(Gap::Unavailable(why));
-            None
-        });
-        Self { observed, running }
+        let mut directories = Vec::new();
+        let running =
+            start(watched, bound, wide, &mut observed, &mut directories).unwrap_or_else(|why| {
+                observed.gaps.push(Gap::Unavailable(why));
+                None
+            });
+        Directory::check(&directories, None, &mut observed);
+        Self {
+            observed,
+            running,
+            directories,
+            launched: wide.then(before_now),
+        }
     }
 
     pub(super) fn finish(self) -> Observed {
         let Self {
             mut observed,
             running,
+            directories,
+            launched,
         } = self;
         if let Some(mut running) = running {
             match running.halt() {
@@ -46,6 +59,7 @@ impl Armed {
                     .push(Gap::Lost("the event reader failed".to_owned())),
             }
         }
+        Directory::check(&directories, launched, &mut observed);
         observed
     }
 }
@@ -64,6 +78,7 @@ fn start(
     bound: usize,
     wide: bool,
     observed: &mut Observed,
+    directories: &mut Vec<Directory>,
 ) -> Result<Option<Running>, String> {
     if !wide && watched.roots.is_empty() && watched.files.is_empty() {
         return Ok(None);
@@ -72,7 +87,8 @@ fn start(
         .map_err(|error| format!("inotify_init1: {error}"))?;
     let mut table = Table::default();
     if wide {
-        walk::wide(&inotify, &watched, bound, &mut table, observed);
+        table.wide = true;
+        *directories = walk::wide::arm(&inotify, &watched, bound, &mut table, observed);
     } else {
         walk::walk(&inotify, &watched, bound, &mut table, &mut observed.gaps);
     }

@@ -3,6 +3,86 @@ use std::{fs, path::Path};
 use super::super::{Folders, Gap, Observer, Watched, linux::Armed};
 use super::support::{put, quiet, read, root, set, settle};
 
+/// The descendant callback runs after its ancestor's listing, before any registration.
+fn change_during_walk(replace: bool) {
+    let (_dir, root) = root();
+    let listed = root.join("listed");
+    let input = listed.join("new");
+    fs::create_dir_all(listed.join("a/trigger")).unwrap();
+    if replace {
+        put(&listed.join("old"), "old");
+    }
+    settle(&[&listed, &listed.join("a/trigger")]);
+    let observer = Observer::arm_wide(Watched {
+        roots: std::slice::from_ref(&root),
+        files: &[],
+        prune: &|path| {
+            if path.ends_with("trigger") {
+                if replace {
+                    fs::rename(&listed, root.join("aside")).unwrap();
+                }
+                put(&input, "input");
+                return true;
+            }
+            false
+        },
+        cache: None,
+    });
+    read(&input);
+    let seen = observer.finish();
+    assert!(
+        seen.stable.contains(&input)
+            || seen.changed.contains(&input)
+            || seen.gaps.iter().any(|g| matches!(g, Gap::Folder { .. })),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn replacing_a_listed_folder_before_launch_cannot_look_complete() {
+    change_during_walk(true);
+}
+
+#[test]
+fn filling_an_empty_folder_before_launch_cannot_look_complete() {
+    change_during_walk(false);
+}
+
+fn replace_during_run(which: &str) {
+    let (_dir, root) = root();
+    let earlier = root.join("earlier");
+    let input = root.join("fixtures/current/input");
+    put(&earlier, "keep");
+    put(&input, "old");
+    settle(&[&earlier, &input]);
+    let observer = Observer::arm_wide(Watched {
+        roots: std::slice::from_ref(&root),
+        files: &[],
+        prune: &|_| false,
+        cache: None,
+    });
+    read(&earlier);
+    fs::rename(root.join(which), root.join("aside")).unwrap();
+    put(&input, "replacement");
+    read(&input);
+    let seen = observer.finish();
+    assert!(seen.stable.contains(&earlier) || seen.changed.contains(&earlier));
+    assert!(
+        seen.gaps.iter().any(|g| matches!(g, Gap::Folder { .. })),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn replacing_a_watched_leaf_cannot_look_complete() {
+    replace_during_run("fixtures/current");
+}
+
+#[test]
+fn replacing_an_unwatched_parent_cannot_look_complete() {
+    replace_during_run("fixtures");
+}
+
 /// A read from a walk callback is a deterministic witness for a watch installed too soon.
 #[test]
 fn the_wide_watch_ignores_its_own_walk_but_catches_the_first_target_read() {
@@ -35,6 +115,7 @@ fn an_empty_tree_with_only_a_link_needs_no_watches() {
     let (_dir, root) = root();
     fs::create_dir_all(root.join("a/b")).unwrap();
     std::os::unix::fs::symlink(&root, root.join("a/b/link")).unwrap();
+    settle(&[&root.join("a/b")]);
     let seen = Observer::arm_wide(Watched {
         roots: std::slice::from_ref(&root),
         files: &[],

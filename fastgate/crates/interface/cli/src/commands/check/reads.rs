@@ -16,7 +16,7 @@ use fastgate_workspace::config::Loaded;
 use lines::{Found, Line};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the JSON document's `reads` holds.
 #[derive(Serialize)]
@@ -84,16 +84,19 @@ fn report(
     audits: Vec<Audit>,
     mut diagnostics: Vec<Diagnostic>,
 ) -> Result<Outcome, Failure> {
-    let watched: Vec<&Audit> = audits.iter().filter(|a| a.unwatched.is_none()).collect();
-    if watched.is_empty() {
+    if audits.iter().all(|audit| audit.unwatched.is_some()) {
         return Err(unwatched(target, &run, &audits, diagnostics));
     }
     let mut files = Vec::new();
-    let mut gaps = Vec::new();
+    let mut gaps = missing_parts(loaded, target, &audits);
     let mut roots = BTreeMap::<String, Folders>::new();
     let mut folders = Folders::default();
-    for audit in &watched {
-        files.extend(lines::found(&loaded.project, &audit.target, &audit.files));
+    for audit in &audits {
+        if let Some(why) = &audit.unwatched {
+            gaps.push(format!("could not audit `{}` because {why}", audit.target));
+        } else {
+            files.extend(lines::found(&loaded.project, &audit.target, &audit.files));
+        }
         gaps.extend(audit.gaps.iter().cloned());
         for (root, counts) in &audit.roots {
             *roots.entry(root.clone()).or_default() += *counts;
@@ -123,8 +126,8 @@ fn report(
         complete: gaps.is_empty(),
         folders,
         roots,
-        lost_events: watched.iter().any(|audit| audit.lost_events),
-        protected: watched.iter().map(|audit| audit.protected).sum(),
+        lost_events: audits.iter().any(|audit| audit.lost_events),
+        protected: audits.iter().map(|audit| audit.protected).sum(),
         lines: lines::lines(loaded, &files),
         files,
         gaps,
@@ -136,6 +139,20 @@ fn report(
         .field("reads", &report)
         .diagnostics(diagnostics)
         .next(format!("fastgate run {target}")))
+}
+
+/// The graph also names parts whose worker never handed back a report.
+fn missing_parts(loaded: &Loaded, target: &str, audits: &[Audit]) -> Vec<String> {
+    let Some(expected) = loaded.config.graph.leaves(target) else {
+        return vec![format!("could not verify the parts of `{target}`")];
+    };
+    let reported: BTreeSet<_> = audits.iter().map(|a| a.target.as_str()).collect();
+    expected
+        .iter()
+        .map(|leaf| leaf.id.run_name())
+        .filter(|name| !reported.contains(name))
+        .map(|name| format!("no read audit was reported for `{name}`"))
+        .collect()
 }
 
 /// Why nothing was watched: the first audit's reason, or what the run itself said.
@@ -180,7 +197,7 @@ fn text(report: &Report<'_>) -> String {
     }
     if report.complete && report.files.is_empty() && report.protected == 0 {
         text.push_str(&format!(
-            "`{target}` opened no file that its pass does not count\n"
+            "`{target}` opened no uncounted file that existed at launch\n"
         ));
     } else if !report.files.is_empty() {
         text.push_str(&format!(

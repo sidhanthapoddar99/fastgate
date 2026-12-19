@@ -102,6 +102,24 @@ fn a_watch_that_could_not_start_is_no_audit() {
 }
 
 #[test]
+fn an_unavailable_reader_cannot_erase_event_loss_or_folder_counts() {
+    let mut seen = observed(
+        &[],
+        &[],
+        vec![
+            Gap::Lost("reader failed".into()),
+            Gap::Unavailable("no reader".into()),
+        ],
+    );
+    seen.roots.entry("src".into()).or_default().eligible = 3;
+    let found = sorted(seen);
+    assert!(found.unwatched.is_some());
+    assert!(found.lost_events);
+    assert_eq!(found.roots["src"].eligible, 3);
+    assert_eq!(found.gaps.len(), 1);
+}
+
+#[test]
 fn protected_ignored_audit_gap_has_no_folder_name() {
     let gap = Gap::Folder {
         folder: Path::new(TOP).join("proj/.env.private-audit"),

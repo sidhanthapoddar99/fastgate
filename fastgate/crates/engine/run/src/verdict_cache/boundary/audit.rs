@@ -7,6 +7,7 @@
 
 use super::watch::{Reach, Watch};
 use super::{Claims, Pending, Run};
+use crate::process::redact::Redactor;
 use crate::session::{Report, TargetReport};
 use crate::verdict_cache::Finished;
 use fastgate_reuse::observe::{Folders, Gap, Observed};
@@ -59,11 +60,34 @@ impl Audit {
             gaps: Vec::new(),
         }
     }
+
+    /// A failed reader or a later failure to classify files cannot erase watch evidence.
+    fn coverage(target: &str, observed: &Observed, root: &Path, redactor: &Redactor) -> Self {
+        let mut found = Self {
+            target: target.to_owned(),
+            unwatched: None,
+            files: Vec::new(),
+            protected: 0,
+            roots: visible_roots(redactor, &observed.roots),
+            lost_events: false,
+            gaps: Vec::new(),
+        };
+        for gap in &observed.gaps {
+            let text = super::notice::gap_text(gap, root, redactor);
+            if matches!(gap, Gap::Unavailable(_)) {
+                found.unwatched = Some(text);
+            } else {
+                found.lost_events |= matches!(gap, Gap::Lost(_));
+                found.gaps.push(text);
+            }
+        }
+        found
+    }
 }
 
 /// What the look before the run knew, to sort the files the watch saw.
 pub(super) struct Sorting<'a> {
-    pub(super) redactor: &'a crate::process::redact::Redactor,
+    pub(super) redactor: &'a Redactor,
     /// The checkout's top, which `observed` paths begin with.
     pub(super) root: &'a Path,
     /// The project's folder relative to the top.
@@ -79,28 +103,13 @@ pub(super) struct Sorting<'a> {
 /// The audit of `target` from what its watch saw. A watch that could not start is no audit,
 /// because an empty list would read as a target that read nothing.
 pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> Audit {
-    let Observed {
-        stable,
-        changed,
-        gaps,
-        roots,
-        ..
-    } = observed;
-    let lost_events = gaps.iter().any(|gap| matches!(gap, Gap::Lost(_)));
-    let mut said = Vec::new();
-    for gap in gaps {
-        if let Gap::Unavailable(_) = gap {
-            return Audit::unwatched(
-                target,
-                super::notice::gap_text(&gap, sorting.root, sorting.redactor),
-            );
-        }
-        said.push(super::notice::gap_text(
-            &gap,
-            sorting.root,
-            sorting.redactor,
-        ));
+    let found = Audit::coverage(target, &observed, sorting.root, sorting.redactor);
+    if found.unwatched.is_some() {
+        return found;
     }
+    let Observed {
+        stable, changed, ..
+    } = observed;
     let opened: BTreeSet<PathBuf> = stable.into_iter().chain(changed).collect();
     let files = opened.iter().filter(|path| !(sorting.claims)(path));
     let mut files: Vec<_> = files.filter_map(|path| sorting.sort(path)).collect();
@@ -108,40 +117,39 @@ pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> 
     let visible = |name: &str| sorting.redactor.visible_ignored(Path::new(name)).is_some();
     files.retain(|file| visible(&file.path) && file.own.as_deref().is_none_or(visible));
     Audit {
-        target: target.to_owned(),
-        unwatched: None,
         protected: total - files.len(),
-        roots: sorting.roots(roots),
-        lost_events,
         files,
-        gaps: said,
+        ..found
     }
 }
 
-impl Sorting<'_> {
-    /// Keep the largest trees visible without shipping a directory inventory to the CLI.
-    /// A single component cannot collide with the labels containing a slash.
-    fn roots(&self, roots: BTreeMap<PathBuf, Folders>) -> BTreeMap<String, Folders> {
-        const LIMIT: usize = 32;
-        let mut totals = BTreeMap::<String, Folders>::new();
-        let mut trees: Vec<_> = roots.into_iter().collect();
-        trees.sort_by_key(|(_, folders)| std::cmp::Reverse(folders.listed));
-        for (index, (path, folders)) in trees.into_iter().enumerate() {
-            let key = if path.as_os_str().is_empty() {
-                ".".to_owned()
-            } else if index >= LIMIT {
-                "./other".to_owned()
-            } else {
-                self.redactor
-                    .visible_ignored(&path)
-                    .filter(|name| !name.contains(char::is_control))
-                    .unwrap_or_else(|| "./protected".to_owned())
-            };
-            *totals.entry(key).or_default() += folders;
-        }
-        totals
+/// Keep the largest trees visible without shipping a directory inventory to the CLI.
+/// A single component cannot collide with the labels containing a slash.
+fn visible_roots(
+    redactor: &Redactor,
+    roots: &BTreeMap<PathBuf, Folders>,
+) -> BTreeMap<String, Folders> {
+    const LIMIT: usize = 32;
+    let mut totals = BTreeMap::<String, Folders>::new();
+    let mut trees: Vec<_> = roots.iter().collect();
+    trees.sort_by_key(|(_, folders)| std::cmp::Reverse(folders.listed));
+    for (index, (path, folders)) in trees.into_iter().enumerate() {
+        let key = if path.as_os_str().is_empty() {
+            ".".to_owned()
+        } else if index >= LIMIT {
+            "./other".to_owned()
+        } else {
+            redactor
+                .visible_ignored(path)
+                .filter(|name| !name.contains(char::is_control))
+                .unwrap_or_else(|| "./protected".to_owned())
+        };
+        *totals.entry(key).or_default() += *folders;
     }
+    totals
+}
 
+impl Sorting<'_> {
     /// The file at the absolute `path` as the audit names it. Git's own files are no input.
     fn sort(&self, path: &Path) -> Option<Unclaimed> {
         let relative = path.strip_prefix(self.root).ok()?;
@@ -201,7 +209,13 @@ impl Run<'_> {
         };
         let claims = match self.claims(target, &pending) {
             Ok(claims) => claims,
-            Err(why) => return Some(Audit::unwatched(name, self.redactor().apply(&why))),
+            Err(why) => {
+                let redactor = self.redactor();
+                let mut found =
+                    Audit::coverage(name, &observed, pending.before.files.root(), redactor);
+                found.unwatched.get_or_insert_with(|| redactor.apply(&why));
+                return Some(found);
+            }
         };
         Some(self.sorted(name, observed, &pending, &claims))
     }
