@@ -361,3 +361,14 @@ fn the_runs_listed_are_a_machine_setting_of_a_thousand_that_a_save_changes() {
         "[retention]\nlisted-runs = 2500\n"
     );
 }
+
+#[test]
+fn the_old_builds_cleanup_is_offered_for_the_machine_alone() {
+    let read = Place::new(PROJECT).read();
+    for key in [
+        "retention.old-builds-after-days",
+        "retention.old-builds-keep",
+    ] {
+        assert_eq!(entry(&read, key).layers, [Layer::Global], "{key}");
+    }
+}
