@@ -151,7 +151,9 @@ fn runnable(
     }
     for covered in lane.covered {
         if !native(&covered.target.name) {
-            // A command unit that another unit covers is left out, as a covered test is.
+            // A cover is native evidence for native units only: a command unit stays selected,
+            // so a rung that cannot run it says so rather than passing it unseen.
+            commands.push(covered.target.name);
             continue;
         }
         let pick = planned(kind, loaded, covered.target, global);

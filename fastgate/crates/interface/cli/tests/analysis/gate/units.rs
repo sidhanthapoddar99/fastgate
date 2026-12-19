@@ -204,3 +204,25 @@ fn a_command_unit_on_a_native_rung_is_refused_not_skipped() {
     refused(&["gate"]);
     refused(&["lint"]);
 }
+
+#[test]
+fn a_covered_command_unit_on_a_native_rung_is_still_refused() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    let config = format!(
+        "{CONFIG}\n[target.app-style]\nboundary = 'lane-app-tests'\nrunner = \"command\"\nrung = \"lint\"\ncommand = [\"/bin/sh\", \"-c\", \"exit 0\"]\ncache-inputs = \"declared\"\nfollows = [\"app-tests\"]\ncovered-by = [\"app-lint\"]\n"
+    );
+    crate::common::write(root, "fastgate.toml", &config);
+    crate::common::commit(root, "a lint command unit that app-lint covers");
+    fs::write(root.join("app/lint.py"), "changed = True\n").unwrap();
+    let out = sample.run(&["gate"]);
+    let said = format!("{}{}", stdout(&out), stderr(&out));
+    assert_eq!(code(&out), 3, "{said}");
+    assert!(
+        said.contains("selected target `app-style` has no native"),
+        "{said}"
+    );
+}
