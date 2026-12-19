@@ -278,6 +278,13 @@ fn a_view_s_aside_after_a_label_is_no_value_but_a_bracketed_secret_is() {
         let (out, _) = Redactor::default().apply(&text);
         assert_eq!(out, text);
     }
-    let (out, _) = Redactor::default().apply("password=(TEST_ONLY_OLD) and more\n");
-    assert!(!out.contains("TEST_ONLY_OLD"), "{out}");
+    for text in [
+        "password=(TEST_ONLY_OLD) and more\n",
+        // Brackets that close a line later, or hold other words, are no aside a view writes.
+        "password=(TEST_ONLY_SPAN\nlater, left out)\n",
+        "password=(TEST_ONLY_WORDS, left out)\n",
+    ] {
+        let (out, _) = Redactor::default().apply(text);
+        assert!(!out.contains("TEST_ONLY_"), "{out}");
+    }
 }

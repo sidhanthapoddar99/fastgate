@@ -111,17 +111,10 @@ fn value_after(text: &str, from: usize) -> Option<Range<usize>> {
             .find(|c: char| c == char::from(q) || c == '\\' || c == '\n')
             .unwrap_or(rest.len()),
         // A view's aside, such as `(text, left out)`, says what stood there; it is no value.
-        None if rest.starts_with('(') && aside(rest) => return None,
+        None if crate::commands::report::config::opens_with_aside(rest) => return None,
         None => rest.find(stops).unwrap_or(rest.len()),
     };
     (end > 0).then(|| start..start + end)
-}
-
-/// Whether `rest` opens with a view's own aside: brackets that close with
-/// [`LEFT_OUT`](crate::commands::report::config::LEFT_OUT).
-fn aside(rest: &str) -> bool {
-    rest.find(')')
-        .is_some_and(|end| rest[..=end].ends_with(crate::commands::report::config::LEFT_OUT))
 }
 
 /// A character no unquoted value runs past.

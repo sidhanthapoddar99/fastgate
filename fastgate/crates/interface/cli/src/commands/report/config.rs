@@ -45,9 +45,25 @@ pub(super) fn text(loaded: &Result<Loaded, Failure>) -> String {
     text
 }
 
-/// How each kind a view leaves out ends, such as `(text, left out)`, so the scrubber knows the
-/// aside for what it is and never cuts it as a value.
-pub(crate) const LEFT_OUT: &str = ", left out)";
+/// How each kind a view leaves out ends, such as `(text, left out)`.
+const LEFT_OUT: &str = ", left out)";
+
+/// Whether `text` opens with one of the asides [`shown`] writes in place of a value: `(text, left
+/// out)`, `(<n> values, left out)` or `(a table, left out)`, so the scrubber never cuts one as a
+/// value and takes nothing else for one.
+pub(crate) fn opens_with_aside(text: &str) -> bool {
+    let Some(inside) = text.strip_prefix('(') else {
+        return false;
+    };
+    let Some(at) = inside.find(LEFT_OUT) else {
+        return false;
+    };
+    let kind = &inside[..at];
+    let values = kind
+        .strip_suffix(" values")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    kind == "text" || kind == "a table" || values
+}
 
 /// A number or a yes or no as it is; a plain word under one of [`SHOWN`]'s keys as it is; any
 /// other value as its kind only.
