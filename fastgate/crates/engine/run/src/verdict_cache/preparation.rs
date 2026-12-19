@@ -27,6 +27,7 @@ pub struct Seal {
 /// inputs. Missing details cannot change the admission decision.
 pub struct Evidence<'a> {
     dir: &'a Claimed,
+    remaining: usize,
     files: BTreeMap<[u8; 32], Option<SealedFile>>,
 }
 
@@ -34,6 +35,9 @@ impl<'a> Evidence<'a> {
     pub fn new(dir: &'a Claimed) -> Self {
         Self {
             dir,
+            // One run can have many distinct proofs. Bound all attempts,
+            // including an index whose write fails partway through.
+            remaining: 32 << 20,
             files: BTreeMap::new(),
         }
     }
@@ -48,7 +52,7 @@ impl<'a> Evidence<'a> {
                 .entry(digest)
                 .or_insert_with(|| {
                     let name = format!(".prepared-{next}.bin");
-                    SealedFile::write(self.dir, &name, &paths.worker_details()?)
+                    SealedFile::write(self.dir, &name, &paths.worker_details(&mut self.remaining)?)
                 })
                 .clone();
         }

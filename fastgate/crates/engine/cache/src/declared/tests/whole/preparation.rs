@@ -10,14 +10,32 @@ fn proof(checkout: &Checkout) -> Preparation {
         .unwrap()
 }
 
+fn details_of(proof: &Preparation) -> Vec<u8> {
+    let mut remaining = usize::MAX;
+    proof.worker_details(&mut remaining).unwrap()
+}
+
 fn changed(before: &Preparation, after: &Preparation, name: &str) {
     assert_ne!(before.digest(), after.digest(), "{name}");
-    let details = before.worker_details().unwrap();
+    let details = details_of(before);
     assert_eq!(before.worker_changes(&details), (Vec::new(), 0));
     assert_eq!(after.worker_changes(&details), before.changed(after));
     let (paths, removed) = before.changed(after);
     assert_eq!(removed, 0);
     assert!(paths.contains(&PathBuf::from(name)), "{name}: {paths:?}");
+}
+
+#[test]
+fn worker_details_share_one_budget_across_distinct_snapshots() {
+    let c = Checkout::new("");
+    let first = proof(&c);
+    let mut budget = details_of(&first).len();
+    assert!(first.worker_details(&mut budget).is_some());
+    c.write("app/src.txt", "changed");
+    let second = proof(&c);
+    assert_ne!(first.digest(), second.digest());
+    assert!(second.worker_details(&mut budget).is_none());
+    assert_eq!(budget, 0);
 }
 
 #[test]
@@ -39,10 +57,11 @@ fn removed_files_are_counted_without_returning_their_names() {
     c.write("app/dist/seed", "present");
     let before = proof(&c);
     c.remove("app/dist/seed");
-    let details = before.worker_details().unwrap();
-    assert!(!details.windows(4).any(|word| word == b"seed"));
+    let details = details_of(&before);
+    let name = b"app/dist/seed";
+    assert!(!details.windows(name.len()).any(|word| word == name));
     let after = proof(&c);
-    assert_eq!(after.worker_changes(&details).1, 1);
+    assert_eq!(after.worker_changes(&details), before.changed(&after));
     let (names, removed) = before.changed(&after);
     assert_eq!(removed, 1);
     assert!(names.is_empty(), "{names:?}");
