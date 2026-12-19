@@ -170,6 +170,10 @@ fn rejects_invalid_requests(db: &Database, rejected: impl Fn(&Database, u32, &st
 
 fn check_workers(target: &Target, bound: &fastgate_db::bind::Bound) {
     assert!(!bound.set.contains_key("PGOPTIONS"));
+    assert!(
+        !bound.set.keys().any(|key| key.starts_with("PG")),
+        "controller defaults must not redirect worker connections"
+    );
     let base = &bound.set["DATABASE_URL"];
     assert!(!base.contains('?'));
     assert!(

@@ -68,14 +68,14 @@ fn check_env(db: &Database, env: &BTreeMap<String, String>, name: &str) -> Resul
             "the worker URL variable must have a valid, unused name",
         ));
     }
-    if db.env.contains_key("PGOPTIONS")
+    if db.env.keys().any(|key| key.starts_with("PG"))
         || db
             .env
             .get("DATABASE_URL")
             .is_some_and(|v| v != "{base-url}")
     {
         return Err(invalid(
-            "database workers require the base URL and no PGOPTIONS",
+            "database workers require the base URL without libpq defaults",
         ));
     }
     Ok(())
@@ -89,8 +89,9 @@ fn bindings(file: &RunFile, worker_env: &str) -> Result<Bound> {
     let open = |case: &str| lifecycle::open(file, Some(case), By::Handout, std::process::id());
     let base = open("controller")?;
     let mut bound = base.bound;
-    // A new database created by a worker has none of the template's renamed schemas.
-    bound.set.remove("PGOPTIONS");
+    // Different clients combine libpq defaults with explicit URLs differently. A controller
+    // database name or search path can override even a fully qualified worker URL.
+    bound.set.retain(|key, _| !key.starts_with("PG"));
     bound.set.insert("DATABASE_URL".into(), base.urls.base());
     let urls = file
         .createdb_cases

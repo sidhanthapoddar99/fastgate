@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 def test_binding(worker_id):
     assert os.environ["PYTEST_XDIST_WORKER_COUNT"] == "2"
     assert worker_id in ("gw0", "gw1")
-    assert "PGSERVICE" not in os.environ
+    assert not any(key.startswith("PG") for key in os.environ)
     urls = os.environ["WORKER_URLS"].split()
     ports = {urlparse(url).port for url in [os.environ["DATABASE_URL"], *urls]}
     assert len(urls) == 2 and len(ports) == 3
