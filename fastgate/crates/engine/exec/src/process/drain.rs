@@ -139,12 +139,15 @@ pub fn wait(
     wait_with(child, limits, started, out, err, kill, &mut spawn)
 }
 
+/// Who sees each stdout line and each stderr line of a wait.
+pub type Lines<'a> = (&'a mut dyn FnMut(&str), &'a mut dyn FnMut(&str));
+
 /// [`wait`], asking `observe` meanwhile whether the child must stop, so a stop ends it at once.
 pub fn wait_observed(
     child: Producer,
     limits: &Limits,
     started: Instant,
-    (out, err): (&mut dyn FnMut(&str), &mut dyn FnMut(&str)),
+    (out, err): Lines<'_>,
     kill: &mut dyn FnMut() -> bool,
     observe: &mut dyn FnMut() -> Observation,
 ) -> Result<Drained, MonitorFailed> {

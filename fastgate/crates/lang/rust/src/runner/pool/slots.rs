@@ -89,6 +89,9 @@ impl Lending {
     }
 }
 
+/// The look a wake's thread runs.
+type Look = Box<dyn FnOnce() + Send>;
+
 /// The wake of a member that lends: for the moment the run has a target waiting.
 enum Wake {
     /// The run keeps no lending file, as a run with one target does: no target ever waits.
@@ -102,7 +105,7 @@ enum Wake {
 
 /// Starts a thread on `spawn` that blocks on a shared lock of the run's lending file, which it gets
 /// only once the coordinator lets the file go.
-fn waiter(dir: &Path, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>) -> Wake {
+fn waiter(dir: &Path, spawn: impl FnOnce(Look) -> std::io::Result<()>) -> Wake {
     let path = dir.join(LENDING);
     if !path.exists() {
         return Wake::Never;
@@ -124,7 +127,7 @@ fn waiter(dir: &Path, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::R
 }
 
 /// Starts `look` on a thread of its own.
-fn thread(look: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+fn thread(look: Look) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("fastgate lending wake".into())
         .spawn(look)
@@ -429,7 +432,7 @@ impl Member {
     fn linger_on(
         &self,
         stop: impl Fn() -> bool,
-        spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+        spawn: impl FnOnce(Look) -> std::io::Result<()>,
     ) -> Duration {
         let Some(dir) = self.dir.as_ref() else {
             return Duration::ZERO;

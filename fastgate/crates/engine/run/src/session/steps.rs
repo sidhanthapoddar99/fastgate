@@ -83,14 +83,10 @@ impl Preparation<'_> {
 }
 
 /// Whether the shared steps' processes end, and are shown ended, apart from every other process of
-/// the run: each step has a slice of its own in `unit`, or the platform starts each producer in a
-/// process group or Job of its own. Where neither holds, a step's kill and the check that its tree
-/// ended reach every process of the run, so nothing may run beside the steps.
+/// the run in `unit`. Where they do not, a step's kill and the check that its tree ended reach every
+/// process of the run, so nothing may run beside the steps.
 pub fn run_apart(unit: Option<&fastgate_exec::isolation::Unit>) -> bool {
-    cfg!(not(target_os = "linux"))
-        || unit
-            .and_then(|unit| unit.target(FIRST_STEP_SLICE))
-            .is_some()
+    fastgate_exec::isolation::Unit::ends_apart(unit, FIRST_STEP_SLICE)
 }
 
 /// Why a step did not run or did not end: the run stopped first.

@@ -106,9 +106,12 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
         .collect()
 }
 
+/// The first run of a group that agrees, and the steps its parents wait for.
+type Agreement<'c> = (&'c Run, BTreeSet<&'c str>);
+
 /// Every declared group of two or more targets, in target name order.
 pub fn declared(config: &Config) -> Vec<RustGroup> {
-    let mut agreeing: Vec<((&Run, BTreeSet<&str>), Vec<RustShare>)> = Vec::new();
+    let mut agreeing: Vec<(Agreement<'_>, Vec<RustShare>)> = Vec::new();
     for (name, run) in &config.runs {
         let RunKind::Rust(test) = &run.kind else {
             continue;
@@ -117,9 +120,8 @@ pub fn declared(config: &Config) -> Vec<RustGroup> {
             continue;
         };
         let waits = parents_wait_for(config, name);
-        let joins = |((first, theirs), _): &&mut ((&Run, BTreeSet<&str>), _)| {
-            *theirs == waits && agree(first, run)
-        };
+        let joins =
+            |((first, theirs), _): &&mut (Agreement<'_>, _)| *theirs == waits && agree(first, run);
         match agreeing.iter_mut().find(joins) {
             Some((_, shares)) => shares.push(share),
             None => agreeing.push(((run, waits), vec![share])),

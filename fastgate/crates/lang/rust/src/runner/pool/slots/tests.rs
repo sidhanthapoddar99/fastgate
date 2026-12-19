@@ -366,13 +366,12 @@ fn the_run_wakes_a_waiting_look_when_a_target_starts_to_wait() {
 fn a_member_whose_wake_fails_stops_lending() {
     let dir = pool();
     let _lending = Lending::at(dir.path().to_owned()).expect("the run lends");
-    let refused = |_: Box<dyn FnOnce() + Send>| Err(std::io::Error::other("no thread"));
-    let dropped = |look: Box<dyn FnOnce() + Send>| {
+    let refused = |_: Look| Err(std::io::Error::other("no thread"));
+    let dropped = |look: Look| {
         drop(look);
         Ok(())
     };
-    let failures: [&dyn Fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()>; 2] =
-        [&refused, &dropped];
+    let failures: [&dyn Fn(Look) -> std::io::Result<()>; 2] = [&refused, &dropped];
     for spawn in failures {
         let a = member_until(dir.path(), 1, Instant::now() + Duration::from_secs(30));
         let b = member(dir.path(), 1);

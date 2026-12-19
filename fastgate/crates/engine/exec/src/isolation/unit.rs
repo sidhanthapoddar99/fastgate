@@ -223,6 +223,19 @@ impl Unit {
         }
     }
 
+    /// Whether a producer started for the run's `index`th target or step in `unit` ends, and is
+    /// shown ended, apart from the run's other processes: it gets a slice of its own, or the
+    /// platform starts each producer in a process group or Job of its own.
+    pub fn ends_apart(unit: Option<&Self>, index: usize) -> bool {
+        #[cfg(target_os = "linux")]
+        return unit.and_then(|unit| unit.target(index)).is_some();
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (unit, index);
+            true
+        }
+    }
+
     /// The slice of the run's `index`th target or step, inside this one; none where no slice
     /// holds the run.
     pub fn target(&self, index: usize) -> Option<crate::producer::Slice> {
