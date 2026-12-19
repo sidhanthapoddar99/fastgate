@@ -655,10 +655,14 @@ impl<'a> Run<'a> {
         {
             return Ok(why);
         }
-        if unchanged.is_err() && pass.is_some() {
-            self.tell_what_it_writes(&target.name, outputs.warning.take());
+        if let Err(why) = unchanged {
+            return Err(self.ignored_write_reason(
+                &target.name,
+                outputs.warning,
+                why,
+                pass.is_some(),
+            ));
         }
-        unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
             return Err(Unkeyable(format!(
                 "the tool read `{path}`, which the pass key does not hold, so its pass is not stored"
@@ -791,22 +795,44 @@ impl<'a> Run<'a> {
         Unkeyable(text)
     }
 
-    /// Says which ignored file keeps `target` from ever reusing a pass, when the run before wrote
-    /// in the same place: the first run that makes a folder may be the last to change it. A person
-    /// has to decide whether a test reads it, so it is told where they read the verdict.
-    fn tell_what_it_writes(&mut self, target: &str, moved: Option<(PathBuf, String)>) {
+    /// Check the file and the proposed exclusion together. A loose file's
+    /// exclusion is its own name and must not disclose it a second time.
+    fn ignored_write_reason(
+        &mut self,
+        target: &str,
+        moved: Option<(PathBuf, String)>,
+        why: Unkeyable,
+        warn: bool,
+    ) -> Unkeyable {
         let Some((path, name)) = moved else {
-            return;
+            return why;
         };
-        let shown = self.redactor().apply(&path.display().to_string());
-        self.wrong.push(Diagnostic::warning(
-            &fastgate_diag::codes::run::RUN_WRITES_INPUT,
-            format!(
-                "`{shown}` changed while `{target}` ran, and Git ignores it, so the pass is not \
+        let visible = self
+            .visible_ignored(&path)
+            .zip(self.visible_ignored(Path::new(&name)));
+        let (reason, message) = match visible {
+            Some((shown, label)) => (
+                why,
+                format!(
+                    "`{shown}` changed while `{target}` ran, and Git ignores it, so the pass is not \
                  kept and the next run starts `{target}` again. If no test reads what an earlier \
-                 run left there, add `{name}` to `[cache] exclude`"
+                 run left there, add `{label}` to `[cache] exclude`"
+                ),
             ),
-        ));
+            None => (
+                Unkeyable("1 protected ignored file changed during the command".into()),
+                format!(
+                    "1 protected ignored file changed while `{target}` ran. The pass was not stored."
+                ),
+            ),
+        };
+        if warn {
+            self.wrong.push(Diagnostic::warning(
+                &fastgate_diag::codes::run::RUN_WRITES_INPUT,
+                self.redactor().apply(&message),
+            ));
+        }
+        reason
     }
 
     /// Says which counted ignored files a run that stored its pass left behind, when its pass does
