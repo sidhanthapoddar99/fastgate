@@ -2,7 +2,8 @@
 //!
 //! Targets join a group when they agree on everything that changes how Cargo builds or when it may
 //! build it, apart from the packages, features and target kinds they name: folder, command
-//! wrapper, variables, steps, manifest, output folder and profile. The group's call names every
+//! wrapper, variables, steps (those of every target that runs it as a part included), manifest,
+//! output folder and profile. The group's call names every
 //! member's packages, turns each member's features on in its own package by writing them
 //! `package/feature`, and selects every target kind a member names; each member takes only its
 //! own tests from it. Targets that take Cargo's default kinds group only with each other, because
@@ -107,7 +108,7 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
 
 /// Every declared group of two or more targets, in target name order.
 pub fn declared(config: &Config) -> Vec<RustGroup> {
-    let mut agreeing: Vec<(&Run, Vec<RustShare>)> = Vec::new();
+    let mut agreeing: Vec<((&Run, BTreeSet<&str>), Vec<RustShare>)> = Vec::new();
     for (name, run) in &config.runs {
         let RunKind::Rust(test) = &run.kind else {
             continue;
@@ -115,14 +116,18 @@ pub fn declared(config: &Config) -> Vec<RustGroup> {
         let Some(share) = share(name, test) else {
             continue;
         };
-        match agreeing.iter_mut().find(|(first, _)| agree(first, run)) {
+        let waits = parents_wait_for(config, name);
+        let joins = |((first, theirs), _): &&mut ((&Run, BTreeSet<&str>), _)| {
+            *theirs == waits && agree(first, run)
+        };
+        match agreeing.iter_mut().find(joins) {
             Some((_, shares)) => shares.push(share),
-            None => agreeing.push((run, vec![share])),
+            None => agreeing.push(((run, waits), vec![share])),
         }
     }
     agreeing
         .into_iter()
-        .map(|(first, shares)| {
+        .map(|((first, _), shares)| {
             let build_settings = match &first.kind {
                 RunKind::Rust(test) => test.build.settings.clone(),
                 _ => BuildSettings::default(),
@@ -392,6 +397,19 @@ fn plain(package: &str) -> bool {
 /// A feature of the package itself, not a dependency's or a dependency's own name.
 fn plain_feature(feature: &str) -> bool {
     !feature.is_empty() && !feature.contains(['/', ':', '?'])
+}
+
+/// The steps every target that runs `name` as a part waits for. A part's leaf waits for them
+/// beside its own, so a Cargo call that builds it with a run whose parents wait for other steps
+/// could build it before its steps made what it reads.
+fn parents_wait_for<'c>(config: &'c Config, name: &str) -> BTreeSet<&'c str> {
+    let parents = config.runs.values().filter(
+        |run| matches!(&run.kind, RunKind::Parts(parts) if parts.iter().any(|part| part == name)),
+    );
+    parents
+        .flat_map(|run| &run.needs)
+        .map(String::as_str)
+        .collect()
 }
 
 /// Whether two Rust runs build the same way apart from their packages, features and kinds. Kinds

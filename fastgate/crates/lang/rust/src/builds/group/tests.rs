@@ -419,3 +419,38 @@ fn a_target_that_meets_the_run_pools_by_folder_and_one_apart_only_by_its_group()
     assert_eq!(pool(&config, &groups, "elsewhere", false), None);
     assert_eq!(pool(&config, &groups, "missing", true), None);
 }
+
+/// A part waits for its parent's steps as well as its own, so it builds only with runs that wait
+/// for the same steps: a call for a run that waits for none could build it before they ran.
+#[test]
+fn a_part_groups_only_with_runs_that_wait_for_its_parents_steps() {
+    let targets = r#"
+[step.generate]
+command = ["true"]
+[target.a]
+boundary = "workspace"
+packages = ["a"]
+selection = "opt-in"
+[target.b]
+boundary = "workspace"
+packages = ["b"]
+selection = "opt-in"
+[target.ab]
+boundary = "workspace"
+runner = "parts"
+parts = ["a", "b"]
+needs = ["generate"]
+[target.c]
+boundary = "workspace"
+packages = ["c"]
+[target.d]
+boundary = "workspace"
+packages = ["d"]
+"#;
+    let config = loaded("", targets).config;
+    let members: Vec<Vec<String>> = declared(&config)
+        .into_iter()
+        .map(|group| group.members)
+        .collect();
+    assert_eq!(members, [names(&["a", "b"]), names(&["c", "d"])]);
+}
