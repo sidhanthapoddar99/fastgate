@@ -221,11 +221,21 @@ fn text(report: &Report<'_>) -> String {
         ));
     } else if !report.files.is_empty() {
         text.push_str(&format!(
-            "`{target}` opened {} file(s) that its pass does not count, so an edit to them reuses the pass:\n",
+            "`{target}` opened {} file(s) outside its initial pass key\n",
             report.files.len()
         ));
+        let mut eligible = false;
         for file in &report.files {
+            eligible |= file.counted_on_linux;
             text.push_str(&format!("  {}  {}\n", file.path, kind(file)));
+        }
+        if eligible {
+            use crate::runview::model::human::count;
+            use fastgate_reuse::observe::{FOLDERS, WIDE};
+            text.push_str(&format!(
+                "Linux can count an eligible read only if the run observes it. An ordinary run can watch up to {} folders. This audit can watch up to {} folders.\n",
+                count(FOLDERS), count(WIDE)
+            ));
         }
     }
     let mut file = None;
@@ -254,9 +264,7 @@ fn text(report: &Report<'_>) -> String {
 fn kind(file: &Found) -> &'static str {
     match (&file.place, file.git, file.counted_on_linux) {
         (None, ..) => "outside the project's folder, so no line in its config can name it",
-        (Some(_), "ignored", true) => {
-            "ignored by Git; a run on Linux already counts it once a test opens it"
-        }
+        (Some(_), "ignored", true) => "ignored by Git, eligible for automatic tracking on Linux",
         (Some(_), "ignored", false) => "ignored by Git, and no run watches it",
         (Some(place), ..) if place.key == "include" => {
             "listed by Git, in a boundary whose filters leave it out"

@@ -48,8 +48,8 @@ pub struct Unclaimed {
     pub own: Option<String>,
     /// Whether Git lists the file, tracked or one it would add; otherwise Git ignores it.
     pub listed: bool,
-    /// For a file Git ignores: whether an ordinary run on Linux watches it, so that an open adds
-    /// its content to the pass.
+    /// Whether the file is eligible for an ordinary Linux watch. The audit
+    /// has a larger watch budget, so an ordinary run can still miss the read.
     pub watched: bool,
 }
 

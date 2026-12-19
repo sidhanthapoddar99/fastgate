@@ -288,6 +288,14 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
         text.contains("commit these lines in .fastgate/boundaries/front.toml:\n\n# at the top of the file, above its first [table]\ninclude = [\"web/README.md\", \"web/dist/out\"]"),
         "{text}"
     );
+    assert!(
+        text.contains("web/dist/out  ignored by Git, eligible for automatic tracking on Linux"),
+        "{text}"
+    );
+    assert!(
+        text.contains("4,096 folders") && text.contains("65,536 folders"),
+        "{text}"
+    );
     assert!(text.contains("another program"), "{text}");
 }
 

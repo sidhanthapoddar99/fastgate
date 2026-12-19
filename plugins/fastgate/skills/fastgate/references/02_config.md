@@ -585,10 +585,10 @@ A file a test reads that no boundary path, `include` or `reads` names is not cou
 
 - a file in the target's boundary, or in one it uses, that the filters leave out, such as a doc: `include` on that boundary;
 - a file outside those boundaries: `reads` on the target;
-- a file Git ignores: the same lines. A run on Linux already counts one in the target's reach once a test opens it, and the line counts it on every system.
+- a file Git ignores: the same lines. Linux can count an eligible read only if the run observes it. An ordinary run can watch up to 4,096 folders. The audit can watch up to 65,536. The suggested line counts the file on every system.
 
 ```text
-`ui` opened 2 file(s) that its pass does not count, so an edit to them reuses the pass:
+`ui` opened 2 file(s) outside its initial pass key
   api/input  listed by Git, outside the target's boundaries
   web/README.md  listed by Git, in a boundary whose filters leave it out
 
