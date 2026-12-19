@@ -159,6 +159,20 @@ pub(crate) fn boot_ms() -> u64 {
         .saturating_add((now.tv_nsec as u64) / 1_000_000)
 }
 
+/// inotify reports the last writable close. An implicit drop must leave
+/// the lock alive while the systemd client holds a copy.
+pub(crate) fn close_lease(
+    file: fastgate_base::fs::record_lock::RecordLock,
+    explicit: bool,
+) -> std::io::Result<()> {
+    if explicit {
+        file.unlock()?;
+    }
+    Ok(())
+}
+
+pub(crate) const ENTRY_WATCH: notify::RecursiveMode = notify::RecursiveMode::NonRecursive;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -308,6 +308,22 @@ pass is not stored.",
     next: Some("fastgate help config-files"),
 };
 
+pub const PROJECT_DRIVER: Code = Code {
+    id: "FG6043",
+    exit: ExitClass::Usage,
+    title: "the project driver selects its own test inputs",
+    explain: "The final `{args}` hands selection to a project command. Its results are valid for this run. To reuse passes, remove the driver and set `paths` and `args` on the native runner.",
+    next: Some("fastgate config explain target.launcher"),
+};
+
+pub const BUN_EXTRA_ARGS: Code = Code {
+    id: "FG6044",
+    exit: ExitClass::Usage,
+    title: "extra Bun arguments can change the selected test files",
+    explain: "This target runs fresh. To reuse passes with test-files, remove args. Set bunfig for a custom config.",
+    next: Some("fastgate config explain target.test-files"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -338,4 +354,6 @@ pub const ALL: &[&Code] = &[
     &RUN_WRITES_INPUT,
     &SKIP_MATCHES_NOTHING,
     &RUN_LEAVES_INPUT,
+    &PROJECT_DRIVER,
+    &BUN_EXTRA_ARGS,
 ];

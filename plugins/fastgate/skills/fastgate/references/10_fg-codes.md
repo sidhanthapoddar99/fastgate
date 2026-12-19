@@ -39,7 +39,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6027 | 3 | a producer left a process running on Windows | Check the image and parent PID in the log. Make the command wait for its children. fastgate ends and logs a lone MSVC telemetry helper only when it can verify that the same build’s `link.exe` started `vctip.exe` and the Job then emptied |
 | FG6031 | 3 | fastgate cannot start its memory guard | In CI, follow `09_wiring.md` § In CI. On a person's machine, ask the user, because user systemd is broken there |
 | FG6036 | 3 | a file of a reused target changed during the run | `04_reuse.md` § How fastgate checks itself |
-| FG8006 | 2 | a request inside a run, such as a target's `fastgate queue exec`, asks for more threads than the run still holds | A run's grant only shrinks as its targets finish. Ask for fewer threads, or a range such as `--threads 1-4` (`06_queue-and-status.md` § Run another command in the queue) |
+| FG8006 | 2 | a request inside a run, such as a target's `fastgate queue exec`, asks for more threads than the run holds | A run's grant never grows to meet such a request. Ask for fewer threads, or a range such as `--threads 1-4` (`06_queue-and-status.md` § Run another command in the queue) |
 | FG8011 | 3 | `the gate could not lock the checkout` | Another gate or run works in this checkout. Wait for it to end |
 | FG8011 | 3 | `the admission deadline expired` | The target's `timeout` ended while the run still waited in the queue. Run again when `fastgate queue` shows room |
 | FG8024, FG8027 | 3, 1 | the run was stopped for memory, or a job hit its memory limit | `06_queue-and-status.md` § How memory is asked for. Most often, run the same command again |
@@ -65,6 +65,10 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2056 | `fastgate check --reads` could not watch every folder | The list may miss files read there. The cause names the first folder or the bound it hit |
 | FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
 | FG4023 | two test targets have the same runner, folder, tests and settings, so a run of both runs each test twice | Put `covered-by = ["<the other target>"]` on one of them, or remove it |
+| FG4024 | A program name is computed. The pass includes the whole checkout | Use a literal command or disable reuse if it needs external state |
+| FG4025 | A file or word in `cache.data-names` went away | Check the declaration against the script and remove stale names |
+| FG6043 | A project driver selects the files | Use the native runner to reuse passes |
+| FG6044 | Extra Bun arguments can change the file selection | Remove `args` and use `bunfig` for a custom config |
 | FG6016 | on a `pytest` or `cmake` target, a test passed only alone or in the project's order. On any other target this is an error, exit 1 | `07_flaky-and-slow.md` |
 | FG6035 | `share-builds = true`, but the run built in its own folder | Nothing. The result is right |
 | FG6042, warning | a fresh run stored its pass and left ignored files or empty folders that the pass counts, so the next run starts the target again | If no test reads what a run leaves there, add the name it gives to `[cache] exclude`; if the target writes them, declare them in `rewrites`. A run whose new files `rewrites` all declares stores its pass for the files as it left them and warns of nothing. See `04_reuse.md` § Files a run writes |

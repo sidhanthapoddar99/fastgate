@@ -21,6 +21,8 @@ pub(super) struct Table {
     pub(super) seen: Arc<Vec<Option<Seen>>>,
     /// Why nothing stands for a listed path, such as a link to a folder outside the checkout.
     pub(super) refused: Arc<BTreeMap<String, String>>,
+    /// Whether any non-refused row was left unhashed (omitted by scope or lifted excluded private).
+    pub(super) has_omitted: bool,
 }
 
 impl Table {
@@ -65,19 +67,27 @@ impl Scan {
     pub(super) fn finish(self) -> Result<Table, Stop> {
         let mut refused = BTreeMap::new();
         let mut seen = Vec::with_capacity(self.rows.len());
+        let mut has_omitted = false;
         for (path, row) in self.paths.iter().zip(self.rows) {
             seen.push(match row {
                 Err(Stop::Refused(why)) => {
                     refused.insert(path.clone(), why);
                     None
                 }
-                row => row?,
+                row => {
+                    let item = row?;
+                    if item.is_none() {
+                        has_omitted = true;
+                    }
+                    item
+                }
             });
         }
         Ok(Table {
             paths: self.paths,
             seen: Arc::new(seen),
             refused: Arc::new(refused),
+            has_omitted,
         })
     }
 }
@@ -175,13 +185,13 @@ pub(super) fn widen(
     look: Look,
     table: &Table,
     was: &Table,
-    scopes: &crate::declared::Scopes,
+    scopes: Option<&crate::declared::Scopes>,
     untracked: &BTreeSet<String>,
 ) -> Scan {
     let left_out = |(at, (path, seen)): (usize, (&str, Option<Seen>))| {
         let wanted = seen.is_none() && !table.refused.contains_key(path);
         let tracking = Tracking::of(untracked.contains(path));
-        (wanted && scopes.needs(Path::new(path), tracking)).then_some(at)
+        (wanted && scopes.is_none_or(|scope| scope.needs(Path::new(path), tracking))).then_some(at)
     };
     let places: Arc<Vec<usize>> = Arc::new(table.rows().enumerate().filter_map(left_out).collect());
     let (until, paths, known) = (look.until, Arc::clone(&table.paths), was.clone());

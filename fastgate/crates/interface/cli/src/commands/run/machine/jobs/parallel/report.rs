@@ -26,7 +26,24 @@ pub(super) fn render_selection(
         .map(|(id, reason)| (id.clone(), reason));
     let steps = std::mem::take(&mut batch.steps);
     let mut warnings = std::mem::take(&mut batch.warnings);
-    let mut stale_shared = Vec::new();
+    // Folding part packets into the parent's report consumes their individual
+    // build evidence. Collect the same warning for every leaf before that fold.
+    let stale_shared: Vec<_> = batch
+        .results
+        .iter()
+        .filter_map(|(id, result)| {
+            let Settled::Judged(packet) = result else {
+                return None;
+            };
+            let stale = packet
+                .worker
+                .evidence
+                .as_ref()?
+                .stale_shared_build
+                .as_ref()?;
+            Some((id.run_name().to_owned(), stale.clone()))
+        })
+        .collect();
     let mut reports = reports::Reports::new(driver.work, driver.lease);
     for target in driver.work.selection {
         if let Some(parts) = driver.parts(target) {
@@ -50,7 +67,6 @@ pub(super) fn render_selection(
                 &mut batch,
                 stop.as_ref(),
                 &mut warnings,
-                &mut stale_shared,
             )?;
         }
     }
@@ -62,7 +78,7 @@ pub(super) fn render_selection(
         return Err(fault("the receipts do not cover the exact selection"));
     }
     let overlap = reports.overlap();
-    let timing = timings(driver.work, driver.width, reports.take_timings());
+    let timing = timings(driver.work, batch.peak_width, reports.take_timings());
     let mut outcome = reports.finish(dir.path(), warnings, steps, stop, &overlap)?;
     if batch.interrupted {
         let printed = outcome.supervised_output().expect("the combined report");
@@ -102,21 +118,12 @@ fn add_leaf(
     batch: &mut Batch,
     stop: Option<&(JobId, StopReason)>,
     warnings: &mut Vec<Diagnostic>,
-    stale_shared: &mut Vec<(String, fastgate_run::verdict_cache::StaleSharedBuild)>,
 ) -> Result<(), Failure> {
     let id = JobId::Target(target.into());
     let fail_fast =
         stop.is_some_and(|(trigger, reason)| *trigger != id && *reason == StopReason::CaseFailure);
     match batch.take(&id)? {
         Some(Settled::Judged(packet)) if packet.has_target() => {
-            if let Some(stale) = packet
-                .worker
-                .evidence
-                .as_ref()
-                .and_then(|evidence| evidence.stale_shared_build.clone())
-            {
-                stale_shared.push((target.to_owned(), stale));
-            }
             reports.push(*packet);
         }
         Some(Settled::Judged(packet)) => reports.refused(target, *packet),
@@ -596,11 +603,17 @@ mod tests {
     }
 
     fn report_batch() -> Batch {
+        with_runner("runner = 'command'\ncommand = ['true']").0
+    }
+
+    fn with_runner(runner: &str) -> (Batch, fastgate_workspace::config::Config) {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("fastgate.toml");
         fastgate_workspace::config::migrate::write_test_project(
             &file,
-            "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
+            format!(
+                "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\n{runner}\n"
+            ),
         )
         .unwrap();
         let config = fastgate_workspace::config::load(
@@ -610,7 +623,10 @@ mod tests {
         )
         .unwrap()
         .config;
-        Batch {
+        let batch = Batch {
+            width: 1,
+            peak_width: 1,
+            capacity_changed: false,
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
 
             steps: Vec::new(),
@@ -637,8 +653,17 @@ mod tests {
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             warnings: Vec::new(),
             started_at: None,
-            least: BTreeMap::new(),
-        }
+            times: BTreeMap::new(),
+        };
+        (batch, config)
+    }
+
+    #[test]
+    fn ready_pool_keeps_the_grant_before_the_first_submission() {
+        let (mut batch, config) = with_runner("runner = 'rust'\nlib = true\nthreads = 2");
+        batch.width = 8;
+        assert!(batch.active.is_empty());
+        assert_eq!(super::super::charge::demand(&config, &batch), 8);
     }
 
     #[test]

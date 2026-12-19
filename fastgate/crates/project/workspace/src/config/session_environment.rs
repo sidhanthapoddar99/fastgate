@@ -83,6 +83,8 @@ const BUILTIN: &[&str] = &[
     "DISPLAY",
     "WAYLAND_DISPLAY",
     "XAUTHORITY",
+    "XDG_SEAT",
+    "XDG_VTNR",
     "GDMSESSION",
     "GNOME_DESKTOP_SESSION_ID",
     "GNOME_SETUP_DISPLAY",
@@ -99,11 +101,28 @@ const BUILTIN: &[&str] = &[
     "LaunchInstanceID",
     "SECURITYSESSIONID",
     "__CFBundleIdentifier",
-    // systemd and wrappers
+    // systemd.exec(5), "Environment Variables in Spawned Processes". Match
+    // only invocation IDs, service protocol state and pressure monitors.
+    // Hook and directory settings can also be application inputs.
     "INVOCATION_ID",
-    "JOURNAL_STREAM",
     "MANAGERPID",
+    "MANAGERPIDFDID",
+    "LISTEN_FDS",
+    "LISTEN_PID",
+    "LISTEN_PIDFDID",
+    "LISTEN_FDNAMES",
+    "NOTIFY_SOCKET",
+    "WATCHDOG_PID",
+    "WATCHDOG_USEC",
     "SYSTEMD_EXEC_PID",
+    "JOURNAL_STREAM",
+    "MEMORY_PRESSURE_WATCH",
+    "MEMORY_PRESSURE_WRITE",
+    "CPU_PRESSURE_WATCH",
+    "CPU_PRESSURE_WRITE",
+    "IO_PRESSURE_WATCH",
+    "IO_PRESSURE_WRITE",
+    // Wrappers
     "GATE_LID",
 ];
 
@@ -231,6 +250,9 @@ mod tests {
             "PWD",
             "__MISE_DIFF",
             "JOURNAL_STREAM",
+            "MEMORY_PRESSURE_WATCH",
+            "MEMORY_PRESSURE_WRITE",
+            "LISTEN_FDNAMES",
             "GATE_LID",
         ] {
             assert!(
@@ -248,6 +270,18 @@ mod tests {
             "CODEX_API_KEY",
             "RUSTFLAGS",
             "CUSTOM_VAR",
+            "LISTEN_PORT",
+            "WATCHDOG_ENABLED",
+            "TRIGGER_BUILD",
+            "DATA_DIRECTORY",
+            "REMOTE_ADDR",
+            "EXIT_STATUS",
+            "CACHE_DIRECTORY",
+            "RUNTIME_DIRECTORY",
+            "TRIGGER_PATH",
+            "MAINPID",
+            "PIDFILE",
+            "SERVICE_RESULT",
         ] {
             assert!(
                 !strips(OsStr::new(keep), OsStr::new("1"), &[], &[]),

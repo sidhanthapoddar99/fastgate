@@ -440,12 +440,20 @@ impl Started {
     }
 
     fn answer_foreground(&mut self) -> fastgate_diag::Result<()> {
-        if let Some(foreground) = &self.foreground
-            && foreground
+        if let Some(foreground) = &self.foreground {
+            match foreground
                 .answer(self.child.id())
                 .map_err(|e| self.unknown(&format!("foreground authorization failed: {e}")))?
-        {
-            self.foreground = None;
+            {
+                super::handoff::ForegroundReply::Waiting => {}
+                super::handoff::ForegroundReply::Denied => {
+                    self.foreground = None;
+                }
+                super::handoff::ForegroundReply::Granted(hold) => {
+                    self.owner_hold = Some(hold);
+                    self.foreground = None;
+                }
+            }
         }
         Ok(())
     }
@@ -857,6 +865,7 @@ mod tests {
             began: Instant::now(),
             startup: crate::launch::StartTimers::begin(crate::launch::StartWindow::No),
             foreground: None,
+            owner_hold: None,
             progress: None,
             launcher_scope: None,
         }

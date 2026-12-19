@@ -27,6 +27,23 @@ typecheck` for `cargo check`.
 
 - A `ty` unit's native options go in `ty.toml` or in `[tool.ty]` in `pyproject.toml`.
 
+### Selecting Bun files and running Vitest under Bun
+
+A native Bun target can supply an exact set of files in place of `paths`.
+
+```toml
+[target.browser]
+runner = "bun"
+cwd = "web"
+test-files = { patterns = ["src/**/*.test.ts", "!src/native/**", "src/native/layout.test.ts"] }
+```
+
+Patterns apply in order. A leading `!` removes matches and a later pattern can bring one back. The last match wins. The runner selects regular files Git tracks or would add, skips deleted files and stops if nothing matches. It records the sorted filenames in the pass key and gives that list to Bun with `./` prefixes. Use `bunfig = "bunfig.unit.toml"` for a custom file under `cwd`. Its contents count in the pass and Bun runs without parallel workers loading the default config. A target using `test-files` with any extra `args` runs fresh with FG6044 because they can change the file list.
+
+Patterns start at `cwd`. If a preparation step makes a copy, set `test-files.root` to the original folder relative to the project. The runner selects from there and requires matching copies at the same relative paths under `cwd`.
+
+A Vitest target can set `runtime = "bun"` to start the installed Vitest script with Bun. The default runtime is Node. The pass counts the runtime and Vitest versions. Leave `launcher` and `executable` unset when choosing the runtime. A project driver ending in `{args}` selects its own inputs and runs fresh with FG6043.
+
 ### Runs and the queue
 
 - Fastgate names a job's own hard memory cap when it verifies a cap hit. This includes kills that also take down the launcher.
@@ -46,15 +63,25 @@ can use the staged files without that check and store no pass.
 Staging that contains links or special files such as pipes stays serial, as do
 shared outputs, external resources and ordered parts where required.
 
+### Scheduling
+
+Fastgate starts ready targets with the longest median full runs first.
+Ties and targets without timings keep their selection order. When other jobs
+need the cores, a database or container client first gets its measured CPU use,
+rounded up to a whole thread within its ceiling. Unclaimed threads remain
+available to it. The database keeps its own connection and memory limits.
+
 ### The built-in Rust runner
 
 The built-in Rust runner uses Cargo to build test executables and libtest to list
 their cases. A parallel pool starts a separate process group per case inside
 the target's allocation. A Linux subreaper retires descendants that leave
-the group. The runner applies the case timeout and records the result after cleanup. Cases that failed on their last run start
-first. In a run over a change, the cases of the packages that hold a changed file come next, because
-an edit most often breaks its own package's tests; this only orders, and every selected case still
-runs. Then come the cases with the longest recorded p95 passing times. With `database = "<name>"` each
+the group. The runner applies the case timeout and records the result after cleanup.
+
+The Rust runner starts ready cases that failed last time first. Within each group
+it starts the cases with the longest recorded p95 passing times first. Cases from
+edited packages take priority among equal or missing times.
+These priorities only change the order. With `database = "<name>"` each
 native case of a Rust target gets its own copy of the `[database.<name>]`. The target's worker opens one
 session for all of them, inside the run's own share of the machine.
 
@@ -140,6 +167,12 @@ the granting run ID, the grant in threads and bytes, and the reserve and
 floor that applied when the queue admitted the run. These can include
 protections held by other runs. A fully reused run needs no grant and reports
 `admission: null`. An inherited grant names the parent that owns it.
+
+A parallel run can gain CPU after admission when another run releases it.
+The queue serves existing waiters first and keeps each run inside its original
+memory limit and project caps. New targets can use the extra threads. An
+already running command keeps the width it started with. The admission fields
+continue to describe the initial grant.
 
 ### Disk reserve and temporary files
 
@@ -240,6 +273,13 @@ Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
 `Cargo.lock` is committed, because the program is a binary and its builds must be repeatable.
 
 ## Stack additions
+
+The pass lookup uses brush-parser 0.5.0 for shell commands and Oxc 0.163.0 for JavaScript and TypeScript. The parser, syntax tree, visitor, allocator and source type crates let it find program arguments in scripts without running the scripts or treating log messages as commands. Their default features are off. Oxc uses textwrap and ICU to display diagnostics. brush-parser requires peg for shell grammar, cached for repeated words and tracing for instrumentation. Its UUID and futures dependencies are specific to WebAssembly.
+
+The queue uses notify 8.2.2 for native filesystem events on live lease and ticket
+records. A coordinator can react to a release while its own workers are busy.
+A notification only wakes the coordinator. The queue lock and a new capacity
+check decide how many threads it can take.
 
 pulldown-cmark 0.13.6 parses Markdown for Rust doctests. Only code examples can invoke Rust file macros. The parser needs neither the command line nor the HTML renderer.
 

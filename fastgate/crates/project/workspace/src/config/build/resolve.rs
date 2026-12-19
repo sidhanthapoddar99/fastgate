@@ -181,6 +181,7 @@ pub fn resolve(
         .iter()
         .map(|name| name.value.clone())
         .collect();
+    check_data_names(file, &mut faults);
     for pass in &file.cache.pass_env {
         if let Some(strip) = file
             .cache
@@ -203,7 +204,16 @@ pub fn resolve(
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
         let effective_tier = resolver.target_tier(name);
-        let t = target_of(target, effective_tier, &mut faults);
+        let mut t = target_of(target, effective_tier, &mut faults);
+        let database = target.value.database.as_ref();
+        if let Some((name, db)) = database.and_then(|name| file.database.get_key_value(&name.value))
+        {
+            t.database = Some(name.clone());
+            model
+                .databases
+                .entry(name.clone())
+                .or_insert_with(|| super::database::paths(&db.value, root));
+        }
         let heavy = t.tier == Tier::Heavy;
         if let Some(tool) = target.value.runner.tool() {
             checks.extend(
@@ -418,6 +428,7 @@ fn target_of(
         reaches: names(&def.reaches, faults),
         reads: patterns(&def.reads, faults),
         rewrites: patterns(&def.rewrites, faults),
+        database: None,
         covered_by: names(&def.covered_by, faults),
         follows: if def.rung != Rung::Test && def.follows.is_empty() {
             names(def.boundary.as_slice(), faults)
@@ -426,5 +437,33 @@ fn target_of(
         },
         description: def.description.clone(),
         source: location(target, faults),
+    }
+}
+
+fn check_data_names(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
+    for (path, names) in &file.cache.data_names {
+        if !fastgate_base::path::checkout_label(path)
+            || fastgate_base::forbidden(Path::new(path))
+            || path.contains(['*', '?', '[', ']', '{', '}'])
+        {
+            faults.push(names.diagnostic(
+                &codes::config::BAD_VALUE,
+                "use one exact project-relative script path",
+            ));
+        }
+        if names.value.is_empty()
+            || names.value.iter().any(|name| {
+                !fastgate_base::path::checkout_label(name)
+                    || name.starts_with('-')
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        {
+            faults.push(names.diagnostic(
+                &codes::config::BAD_VALUE,
+                "list exact bare filenames without globs, options or paths",
+            ));
+        }
     }
 }

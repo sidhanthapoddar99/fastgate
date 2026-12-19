@@ -88,6 +88,17 @@ impl Drop for Sample {
                 eprint!("{text}");
             }
         }
+        let queue_root = self.runtime.path().join("fastgate/queue");
+        if queue_root.is_dir()
+            && let Ok(store) = fastgate_queue::store::Store::at(&queue_root)
+            && let Ok(scan) = store.scan()
+        {
+            for live in scan.leases {
+                if let Ok(Some(record)) = store.launch_record(live.lease.run()) {
+                    record.stop_verified_slice();
+                }
+            }
+        }
     }
 }
 

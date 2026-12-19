@@ -19,6 +19,10 @@ pub(crate) struct Package {
     pub(crate) test_imports: Vec<String>,
     #[serde(rename = "XTestImports")]
     pub(crate) x_test_imports: Vec<String>,
+    pub(crate) embed_patterns: Vec<String>,
+    pub(crate) test_embed_patterns: Vec<String>,
+    #[serde(rename = "XTestEmbedPatterns")]
+    pub(crate) x_test_embed_patterns: Vec<String>,
     #[serde(flatten, deserialize_with = "file_lists")]
     pub(super) files: Option<FileLists>,
     #[serde(skip)]
@@ -69,6 +73,14 @@ impl Package {
     pub(crate) fn calls_c(&self) -> bool {
         self.has("CgoFiles") || self.has("SwigFiles") || self.has("SwigCXXFiles")
     }
+
+    /// Whether this package or its same-package / external tests declare or match `//go:embed`.
+    pub(crate) fn has_embeds(&self) -> bool {
+        !self.embed_patterns.is_empty()
+            || !self.test_embed_patterns.is_empty()
+            || !self.x_test_embed_patterns.is_empty()
+            || self.has("EmbedFiles")
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -118,12 +130,20 @@ impl Module {
     }
 
     pub(crate) fn folder(&self) -> &Path {
-        &self.dir
+        self.replace
+            .as_deref()
+            .filter(|by| by.version.is_empty() && !by.dir.as_os_str().is_empty())
+            .map_or(self.dir.as_path(), |by| by.dir.as_path())
     }
 
     /// The `go.mod` that Go read for the module, which sets the language version and the runtime
     /// settings its code builds with.
     pub(crate) fn go_mod(&self) -> Option<&Path> {
-        Some(self.go_mod.as_path()).filter(|path| !path.as_os_str().is_empty())
+        let replaced = self
+            .replace
+            .as_deref()
+            .filter(|by| by.version.is_empty())
+            .and_then(|by| Some(by.go_mod.as_path()).filter(|p| !p.as_os_str().is_empty()));
+        replaced.or_else(|| Some(self.go_mod.as_path()).filter(|path| !path.as_os_str().is_empty()))
     }
 }

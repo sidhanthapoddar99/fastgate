@@ -456,6 +456,7 @@ mod tests {
             fate: Fate::Unowned,
             also_owned: Vec::new(),
             readers: Vec::new(),
+            databases: Vec::new(),
             shadowed: Vec::new(),
         };
         assert_eq!(
@@ -483,6 +484,7 @@ mod tests {
                 source: source.clone(),
             }],
             rewrites: Vec::new(),
+            database: None,
             covered_by: Vec::new(),
             follows: Vec::new(),
             description: None,

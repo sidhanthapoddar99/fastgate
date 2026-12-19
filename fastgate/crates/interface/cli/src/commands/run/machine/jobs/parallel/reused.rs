@@ -18,7 +18,7 @@ use fastgate_run::language::Languages;
 use fastgate_run::session::graph::State;
 use fastgate_run::session::{self, TargetReport};
 use fastgate_run::verdict_cache::{self, Notes};
-use fastgate_workspace::config::{Config, JobId};
+use fastgate_workspace::config::{Config, JobId, RunKind};
 use std::collections::BTreeMap;
 
 type Asked = Vec<(String, BTreeMap<String, String>)>;
@@ -136,7 +136,7 @@ impl Driver<'_, '_> {
     }
 
     // Parts decide reuse in the worker. Capture their input state before a common
-    // step can run, using exactly the parent steps that the worker will key.
+    // step or a shared Cargo build can run, including the parent steps the worker keys.
     fn snapshot_parts(
         &self,
         batch: &mut Batch,
@@ -148,7 +148,9 @@ impl Driver<'_, '_> {
         for id in batch.graph.nodes() {
             if let JobId::Part { parent, name } = id
                 && batch.graph.state(id) == Some(State::Ready)
-                && (!config.runs[parent].needs.is_empty() || !config.runs[name].needs.is_empty())
+                && (!config.runs[parent].needs.is_empty()
+                    || !config.runs[name].needs.is_empty()
+                    || matches!(&config.runs[name].kind, RunKind::Rust(test) if test.build.group.is_some()))
             {
                 parents.insert(name, &config.runs[parent].needs);
             }

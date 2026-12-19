@@ -4,8 +4,9 @@
 //! when this user has a systemd user manager, else in a process group of its own. The launcher
 //! looks for a cancel, starts the command, and stays its parent: it writes an acknowledgement of
 //! what came of the start and of how the command ended, and while the run lives it keeps the floor
-//! and ends the whole tree on a cancel. So the starter always knows whether the command ran, never
-//! starts it a second time, and a starter that is gone takes no watch with it. Each stage is
+//! and ends the whole tree on a cancel (and immediately on starter death for foreground runs). So
+//! the starter always knows whether the command ran, never starts it a second time, and a detached
+//! launch keeps its watch even after its starter exits. Each stage is
 //! recorded under the admission lock, so a cancel either finds the command where it runs, or is
 //! seen before the command starts.
 //!
@@ -164,6 +165,7 @@ pub struct Started {
     began: Instant,
     startup: StartTimers,
     foreground: Option<handoff::Foreground>,
+    owner_hold: Option<handoff::OwnerHold>,
     progress: Option<wait::CommandObserver>,
     /// The launcher's scope, pinned once it was proved to hold the launcher, so its kills and
     /// systemd-oomd marks can still be read once the launcher is lost and the scope collected.
@@ -375,6 +377,7 @@ impl Lease {
             began: Instant::now(),
             startup,
             foreground,
+            owner_hold: None,
             progress: None,
             launcher_scope: None,
         })))

@@ -1,10 +1,22 @@
-//! Whether a target may reuse a pass, and the one line that says why not.
+//! Whether a target may reuse a pass, and the reasons that say why not.
 
 use super::reach::SESSION_NAMES;
-use fastgate_workspace::config::{Config, Loaded, Run, RunKind, keys::target::CacheInputs};
-use std::borrow::Cow;
+use fastgate_diag::Code;
+use fastgate_workspace::config::{Config, Loaded, RunKind, keys::target::CacheInputs};
 
-type Reason = Cow<'static, str>;
+pub(super) struct Reason {
+    pub(super) why: String,
+    pub(super) code: Option<&'static Code>,
+}
+
+impl From<&str> for Reason {
+    fn from(why: &str) -> Self {
+        Self {
+            why: why.into(),
+            code: None,
+        }
+    }
+}
 
 const ALWAYS_RUNS: &str = "the target sets `cache-inputs = \"never\"`, so it always runs";
 
@@ -17,26 +29,42 @@ pub(super) fn refusal(loaded: &Loaded, target: &str) -> Option<Reason> {
     if matches!(run.kind, RunKind::Parts(_)) {
         return Some("each part keeps its own pass".into());
     }
-    let definition = loaded.project.target.get(target);
-    if definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Never) {
-        return Some(ALWAYS_RUNS.into());
+    let mut reasons = Vec::new();
+    if loaded
+        .project
+        .target
+        .get(target)
+        .is_some_and(|target| target.value.cache_inputs == CacheInputs::Never)
+    {
+        reasons.push(ALWAYS_RUNS);
     }
-    outside(loaded, target, run).map(Reason::from)
-}
-
-/// What the target reaches that its key does not hold: an external tree, or the database session
-/// that this run was started in. A command that opens a session is found where its words are read.
-fn outside(loaded: &Loaded, target: &str, run: &Run) -> Option<&'static str> {
     if matches!(&run.kind, RunKind::Rust(rust) if !rust.case_wrap.is_empty()) {
-        return Some("the target sets `case-wrap`, whose external state is outside the pass key");
+        reasons.push("the target sets `case-wrap`, whose external state is outside the pass key");
     }
     if reads_external(&loaded.config, target) {
-        return Some("the target reads an external tree outside the pass key");
+        reasons.push("the target reads an external tree outside the pass key");
     }
-    SESSION_NAMES
+    if SESSION_NAMES
         .iter()
         .any(|name| std::env::var_os(name).is_some())
-        .then_some("the run is inside a database session, whose state is outside the pass key")
+    {
+        reasons.push("the run is inside a database session, whose state is outside the pass key");
+    }
+    let code = run.kind.suite().and_then(|s| s.selection_refusal());
+    let message;
+    if let Some(code) = code {
+        message = format!("{} · {}. {}", code.id, code.title, code.explain);
+        reasons.push(&message);
+    }
+    if !reasons.is_empty() {
+        reasons.push(
+            "commands and their scripts were not inspected because the target already runs fresh",
+        );
+    }
+    (!reasons.is_empty()).then(|| Reason {
+        why: reasons.join("\n"),
+        code,
+    })
 }
 
 /// Whether a tree outside the checkout names the target, or a `parts` target that runs it.
@@ -70,7 +98,7 @@ mod tests {
     }
 
     fn why(body: &str, rest: &str) -> Option<String> {
-        refusal(&loaded(body, rest), "t").map(Cow::into_owned)
+        refusal(&loaded(body, rest), "t").map(|reason| reason.why)
     }
 
     #[test]

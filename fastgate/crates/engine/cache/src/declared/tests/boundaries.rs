@@ -226,13 +226,67 @@ fn the_index_does_not_hash_skipped_paths_and_rechecks_the_same_set() {
     let project = project(root);
     let request = request_for_project(&project, &project.root, &[]);
     let first = boundary_look(&request).unwrap();
+    let first_omitted = first.files().has_omitted_under("", |_| true);
     assert_eq!(first.files().hashed(), 7);
     assert!(first.files().file(Path::new("server/api.go")).is_none());
     assert!(first.files().file(Path::new("data/input.md")).is_some());
+    assert!(first.files().has_omitted_under("server", |_| true));
+    assert!(first.files().has_omitted_under("front", |_| true));
+    assert!(
+        !first
+            .files()
+            .has_omitted_under("front", |p| p.ends_with(".go"))
+    );
+    assert!(!first.files().has_omitted_under("admin", |_| true));
     fs::write(root.join("server/api.go"), "other").unwrap();
     let next = first.next(deadline()).unwrap();
     assert!(next.moved().is_empty());
     assert!(next.files().file(Path::new("server/api.go")).is_none());
+    assert!(first_omitted);
+    assert!(next.files().has_omitted_under("", |_| true));
+}
+
+#[cfg(unix)]
+#[test]
+fn scoped_look_never_opens_recent_out_of_scope_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = fixture();
+    let root = repo.path();
+    let outside = root.join("server/api.go");
+    fs::write(&outside, "package server\n// fresh\n").unwrap();
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o000)).unwrap();
+    let project = project(root);
+    let request = request_for_project(&project, &project.root, &[]);
+    let first = boundary_look(&request).unwrap();
+    assert_eq!(first.files().hashed(), 7);
+    assert!(first.files().has_omitted_under("server", |_| true));
+    assert!(first.files().has_omitted_under("front", |_| true));
+    assert!(!first.files().has_omitted_under("admin", |_| true));
+    assert!(first.files().file(Path::new("server/api.go")).is_none());
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn racy_forbidden_file_outside_boundary_is_never_opened() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = fixture();
+    let root = repo.path();
+    let secret = root.join("server/.env");
+    fs::write(&secret, "SECRET=1\n").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+    let project = project(root);
+    let request = request_for_project(&project, &project.root, &[]);
+    let first = boundary_look(&request).unwrap();
+    let state = first
+        .files()
+        .file(Path::new("server/.env"))
+        .expect("private file row");
+    assert_eq!(state.kind, crate::files::Kind::Private);
+    // Restore permissions so tempdir cleanup succeeds cleanly.
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 #[test]

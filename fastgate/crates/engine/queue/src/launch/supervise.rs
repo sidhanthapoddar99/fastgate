@@ -6,7 +6,7 @@ mod pressure;
 use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
 use super::{GRACE, POLL, budget_kill};
-use crate::machine::handoff::Payload;
+use crate::machine::handoff::{OwnerLife, Payload, WaitEvent, wait_child_or_owner};
 use crate::machine::procs::{self, Signal};
 use crate::machine::witness::GroupWitness;
 use crate::scope::{FailedScope, Slice, SliceMemory};
@@ -17,6 +17,7 @@ use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     call: &Call,
     store: &Store,
@@ -24,6 +25,7 @@ pub(super) fn run(
     ack: &mut AckFile,
     asked: &AtomicBool,
     mut resources: Resources,
+    owner: Option<OwnerLife>,
     trouble: Option<String>,
 ) -> i32 {
     let witness = resources.witness.take();
@@ -34,6 +36,7 @@ pub(super) fn run(
         ack,
         asked,
         resources,
+        owner,
         troubled: false,
         pressure: SlicePressure::Clear,
         witness,
@@ -57,6 +60,7 @@ struct Supervisor<'a> {
     ack: &'a mut AckFile,
     asked: &'a AtomicBool,
     resources: Resources,
+    owner: Option<OwnerLife>,
     troubled: bool,
     pressure: SlicePressure,
     witness: Option<GroupWitness>,
@@ -76,7 +80,11 @@ impl Supervisor<'_> {
             }
         };
         loop {
-            self.wait_for_exit(pidfd.as_ref(), &mut exited);
+            let owner_gone = self.wait_for_exit(pidfd.as_ref(), ending.is_none(), &mut exited);
+            if owner_gone && ending.is_none() {
+                self.note("retired owner gone");
+                self.end_now(&mut ending, StopReason::OwnerGone);
+            }
             if ending.is_none() {
                 self.end_if_asked(&mut ending);
             }
@@ -92,13 +100,33 @@ impl Supervisor<'_> {
         }
     }
 
-    /// Before the leader exits, notice its exit and stamp it. After it exits, wait one poll.
-    fn wait_for_exit(&mut self, pidfd: Option<&procs::Pinned>, exited: &mut Option<Instant>) {
+    /// Before the leader exits, notice its exit or its owner's death. After it exits, wait one
+    /// poll. Returns `true` when the foreground starter or test owner died.
+    fn wait_for_exit(
+        &mut self,
+        pidfd: Option<&procs::Pinned>,
+        watch_owner: bool,
+        exited: &mut Option<Instant>,
+    ) -> bool {
         if exited.is_some() {
             fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(POLL);
-        } else if self.child_exited(pidfd) {
-            *exited = Some(Instant::now());
+            return false;
+        }
+        match self.child_or_owner(pidfd, watch_owner) {
+            WaitEvent::ChildExited => {
+                *exited = Some(Instant::now());
+                false
+            }
+            WaitEvent::OwnerGone => true,
+            WaitEvent::OwnerWatchError(why) => {
+                // Report the watch error without stopping a live run: an OS failure in the
+                // exit watcher does not prove the starter died.
+                self.trouble(&why);
+                self.owner = None;
+                false
+            }
+            WaitEvent::Timeout => false,
         }
     }
 
@@ -175,10 +203,11 @@ impl Supervisor<'_> {
         }
     }
 
-    fn child_exited(&mut self, pidfd: Option<&procs::Pinned>) -> bool {
+    fn child_or_owner(&mut self, pidfd: Option<&procs::Pinned>, watch_owner: bool) -> WaitEvent {
+        let owner = watch_owner.then_some(self.owner.as_ref()).flatten();
         if let Some(fd) = pidfd {
-            match procs::exited_within(fd, POLL) {
-                Ok(exited) => return exited,
+            match wait_child_or_owner(fd, owner, POLL) {
+                Ok(event) => return event,
                 Err(why) => {
                     self.trouble(&why);
                     self.asked.store(true, Ordering::Relaxed);
@@ -188,10 +217,11 @@ impl Supervisor<'_> {
         fastgate_base::trace::record_poll_wakeup();
         std::thread::sleep(POLL);
         match self.child.try_wait() {
-            Ok(status) => status.is_some(),
+            Ok(Some(_)) => WaitEvent::ChildExited,
+            Ok(None) => WaitEvent::Timeout,
             Err(e) => {
                 self.trouble(&format!("the command could not be waited for: {e}"));
-                false
+                WaitEvent::Timeout
             }
         }
     }

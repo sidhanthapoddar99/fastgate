@@ -255,7 +255,7 @@ A target is `[target.<name>]` in the file of the boundary it tests. Its `runner`
 | `go` | `go test`, each top-level test, example and fuzz target judged on its own | `packages` (default `["./..."]`), `cwd`, `trimpath` |
 | `pytest` | the project's own pytest, in groups of test files side by side. In a run over a change, each group starts the files that import the changed code first; every file still runs | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process, `database` with `worker-urls-env` for a PostgreSQL server per xdist worker (§ A PostgreSQL server for each pytest-xdist worker) |
 | `cmake` | a CMake project's CTest tests, built in a folder of fastgate's own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `share-compiles = false` (no store of shared objects), `args` (words for CTest, such as `["-LE", "slow"]`) |
-| `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate` (Bun), `launcher` (words before the tool, or the project's own test command when it ends in `{args}`) |
+| `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate`, `test-files` and `bunfig` (Bun), `runtime` (Vitest), `launcher` (words before the tool, or the project's own test command when it ends in `{args}`) |
 | `dotnet` | `dotnet test`, once over one solution or project | `project-file` (default: the only one in `cwd`), `profile` (the configuration), `args`, `threads`, `cwd` |
 | `command` | one command, or one per test file | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in targets in a fixed order, as one target | `parts` |
@@ -313,6 +313,10 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 - In a shared build a header's `__FILE__` is a relative path, such as `../fastgate-checkout/include/log.h`, with the store or without it. A test that opens files through it may not find them, and fails. Set `share-compiles = false` on that target. A source file that names `__FILE__` itself keeps its whole path.
 
 ### Vitest, Jest and Bun
+
+- To give Bun an exact list, replace `paths` with `test-files = { patterns = ["src/**/*.test.ts", "!src/slow/**"] }`. Patterns apply in order under `cwd`. A leading `!` removes matches. At least one file must match. For a prepared copy set `test-files.root` to the original project-relative folder. The runner checks each selected copy against the original before starting Bun.
+- Use `bunfig = "bunfig.unit.toml"` for a custom file under `cwd`. Its contents count in the pass. Any `args` with `test-files` run fresh with FG6044 because Bun can take extra paths and change the selection.
+- Set `runtime = "bun"` on a Vitest target to start its installed Vitest script with Bun. Leave out `executable` and `launcher`. The default runtime is Node.
 
 - Install the packages first, because fastgate installs nothing.
 - Leave the reporter, the worker count and the snapshot mode out of `args`. fastgate sets them and refuses those flags.
@@ -391,7 +395,7 @@ components = ["clippy", "rustfmt"]
 - Format the whole project once before the first `fastgate gate`, because that first change to `fastgate.toml` checks every file.
 - A `command` target with `rung = "lint"` loads, but `gate` and `lint` do not run it. Run such a linter from the project's own gate (`09_wiring.md`).
 - No unit edits a file. Run the tool's own fix command to fix findings.
-- `fastgate gate` cannot pass while its lint or typecheck rung has no unit (FG9014). When the project has none on purpose, say so: `[gate]` then `without = ["lint", "typecheck"]`, or only the one. A rung listed there must have no unit (FG2013).
+- `fastgate gate` cannot pass while its lint or typecheck rung has no unit (FG9014). When the project has none on purpose, say so: `[gate]` then `without = ["lint", "typecheck"]`, or only the one. A rung listed there must have no unit (FG2013). A Rust project whose only unit is Clippy as `"lint"` lists `typecheck`, because that Clippy run already type-checks every crate and a second one only costs time.
 
 ### Clippy and rustfmt
 
@@ -504,6 +508,7 @@ env = { TEST_DATABASE_URL = "{url}" }
 - The target takes no `case-wrap` and no `doc = true`. Doctests and the build see no database.
 - A template that does not build, or a copy that cannot be made, ends the run with exit 3.
 - The target reuses its pass. The image, the `inputs`, the files that `build-template` names and the commands of the hooks below count too.
+- In a run over a change, a changed, new or deleted file that the `inputs` match, or that a word of `build-template` or of a hook below names, selects every target on the database, wherever the file lies. `fastgate plan` gives it the reason `database`.
 
 Commands around each copy, each a table with `command` and, optionally, `cases` (globs over case names):
 
@@ -628,6 +633,7 @@ reads = ["api/input"]
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
 | `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days` and `old-builds-keep`. The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`. Each command is a list of words, not a shell line (`03_commands.md`) |
+| `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes. A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
 
 ## Room for stored passes
@@ -652,8 +658,8 @@ fastgate removes variables that belong to one terminal or login session, because
 | terminal and shell | `TERM`, `TERM_PROGRAM`, `COLORTERM`, `COLORFGBG`, `LS_COLORS`, `PAGER`, `LESS`, `SHLVL`, `PWD`, `OLDPWD`, and the variables of tmux, screen, Zellij and each terminal program |
 | editor | the `VSCODE_*` variables of its terminal, and `TERMINAL_EMULATOR` |
 | agent | `AI_AGENT`, `CLAUDECODE`, `CLAUDE_CODE_*`, `GEMINI_CLI`, `CODEX_SANDBOX`, `CODEX_THREAD_ID` and others that name one session, and the variables by which other agents, such as Cursor, Copilot, Amp and Goose, say that they are there. `AGENT` goes only when it names a known agent. `CODEX_HOME` and `CODEX_API_KEY` stay |
-| desktop and login | `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `GPG_AGENT_INFO`, `XDG_SESSION_*` |
-| systemd | `INVOCATION_ID`, `JOURNAL_STREAM`, `MANAGERPID` |
+| desktop and login | `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `GPG_AGENT_INFO`, `XDG_SEAT`, `XDG_VTNR`, `XDG_SESSION_*` |
+| systemd | what it sets for one start of a service, its service protocol and its pressure watch: `INVOCATION_ID`, `MANAGERPID`, `MANAGERPIDFDID`, `SYSTEMD_EXEC_PID`, `JOURNAL_STREAM`, `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_PIDFDID`, `LISTEN_FDNAMES`, `NOTIFY_SOCKET`, `WATCHDOG_PID`, `WATCHDOG_USEC`, `MEMORY_PRESSURE_WATCH`, `MEMORY_PRESSURE_WRITE`, `CPU_PRESSURE_WATCH`, `CPU_PRESSURE_WRITE`, `IO_PRESSURE_WATCH` and `IO_PRESSURE_WRITE`. Its folder and hook variables, such as `STATE_DIRECTORY` or `EXIT_STATUS`, stay, because a test may read them |
 | locale | on Linux and macOS, `LANG`, `LANGUAGE` and `LC_*`, replaced by one `LC_ALL`: `C.UTF-8`, else `en_US.UTF-8`, else `C` |
 
 | To | Write |

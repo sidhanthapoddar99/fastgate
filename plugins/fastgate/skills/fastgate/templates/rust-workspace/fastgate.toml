@@ -15,3 +15,6 @@
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
+
+[gate]                       # Clippy's lint unit already compiles and type-checks every crate,
+without = ["typecheck"]      # so a second Clippy run for the typecheck rung would only cost time.

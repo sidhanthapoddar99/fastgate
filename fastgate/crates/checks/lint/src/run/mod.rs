@@ -282,7 +282,9 @@ impl Watch {
                     roots.entry(path);
                 }
             }
-            native.external_roots(unit, ctx.root, &mut roots)?;
+            for path in native.external_candidates.drain(..) {
+                roots.candidate(path);
+            }
             receipts
                 .observe_roots(roots)
                 .map_err(|_| invoke::unreadable(unit, "could not record native config roots"))?;

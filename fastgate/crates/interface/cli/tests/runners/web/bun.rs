@@ -91,6 +91,20 @@ fn a_project_launcher_receives_the_native_reporter_arguments_once() {
     assert_eq!(exit, 0, "{doc:#}");
     let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
     assert!(why.contains("project driver"), "{why}");
+    assert_eq!(doc["targets"][0]["cache"]["code"], "FG6043", "{doc}");
+    assert!(why.contains("paths") && why.contains("FG6043"), "{why}");
+    let output = project
+        .sample
+        .kept_command()
+        .args(["run", "web", "--cache", "--agent"])
+        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success() && text.contains("FG6043") && text.contains("paths"),
+        "{text}"
+    );
     let args = project.told("args");
     let args: Vec<_> = args.lines().collect();
     assert_eq!(&args[..3], &["partition.ts", "first", "--reporter=junit"]);
@@ -101,4 +115,160 @@ fn a_project_launcher_receives_the_native_reporter_arguments_once() {
         "the driver chooses its own configuration"
     );
     assert_eq!(doc["cases"]["passed"], 1);
+}
+
+/// Report each operand and fail exactly when a selected file contains "fail".
+const SELECTED: &str = r#"#!/bin/sh
+test "$*" != --version || { echo 1.4.5; exit; }
+printf '%s\n' "$@" > "$(dirname "$0")/args"
+echo 'bun test v1.4.5 (abc) 2x PARALLEL'
+count=0 failed=0 cases=''
+for word; do
+  case $word in
+    --reporter-outfile=*) report=${word#*=} ;;
+    ./*.test.ts)
+      name=${word#./}
+      count=$((count+1))
+      result=pass error=''
+      if grep -q fail "$word"; then failed=1; result=fail; error='<failure message="red"/>'; fi
+      printf '%s:\n(%s) check\n' "$name" "$result" >&2
+      cases="$cases<testsuite name=\"$name\" file=\"$name\" tests=\"1\"><testcase name=\"check\" time=\"0.01\" file=\"$name\">$error</testcase></testsuite>" ;;
+  esac
+done
+printf '<testsuites tests="%s">%s</testsuites>' "$count" "$cases" > "$report"
+exit "$failed"
+"#;
+
+#[test]
+fn bun_uses_the_same_sorted_selection_for_execution_and_reuse() {
+    let project = Project::narrow(
+        "runner = 'bun'\ntest-files = { patterns = ['**/*.test.ts', '!slow/**', 'slow/also.test.ts'] }",
+    );
+
+    write_script(&project.bin.path().join("bun"), SELECTED);
+    project.sample.write("slow/also.test.ts", "");
+    project.sample.write("slow/ignored.test.ts", "");
+    project.sample.write("b.test.ts", "");
+    crate::common::commit(project.sample.dir.path(), "tests");
+    let run = |state: &str, expected: i32| {
+        let (doc, exit) = project.run(&["--cache"]);
+        assert_eq!(exit, expected, "{doc}");
+        assert_eq!(doc["targets"][0]["cache"]["state"], state, "{doc}");
+        project
+            .told("args")
+            .lines()
+            .filter(|a| a.ends_with(".test.ts"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        run("fresh", 0),
+        ["./a.test.ts", "./b.test.ts", "./slow/also.test.ts"]
+    );
+    run("reused", 0);
+    project.sample.write("slow/ignored.test.ts", "fail");
+    run("reused", 0);
+    project.sample.write("new.test.ts", "fail");
+    assert_eq!(
+        run("fresh", 1),
+        [
+            "./a.test.ts",
+            "./b.test.ts",
+            "./new.test.ts",
+            "./slow/also.test.ts"
+        ]
+    );
+    project.sample.write("new.test.ts", "ok");
+    run("fresh", 0);
+    run("reused", 0);
+    project.sample.write("new.test.ts", "fail again");
+    run("fresh", 1);
+}
+
+#[test]
+fn bunfig_is_an_input_even_outside_the_boundary() {
+    let project = Project::narrow(
+        "runner='bun'\ncwd='web'\ntest-files={patterns=['*.test.ts']}\nbunfig='custom.toml'",
+    );
+
+    project.sample.write("web/b.test.ts", "");
+    project.sample.write("web/custom.toml", "[test]");
+    project.ends(0, "b.test.ts:\n(pass) adds\n");
+    write(project.bin.path(), "report", &junit(CASES, 1));
+    crate::common::commit(project.sample.dir.path(), "tests");
+    let run = |state: &str| {
+        let (doc, exit) = project.run(&["--cache"]);
+        assert_eq!(exit, 0, "{doc}");
+        assert_eq!(doc["targets"][0]["cache"]["state"], state, "{doc}");
+    };
+    run("fresh");
+    let args = project.told("args");
+    assert!(
+        args.contains("--config=./custom.toml") && !args.contains("--parallel"),
+        "{args}"
+    );
+    run("reused");
+    project
+        .sample
+        .write("web/custom.toml", "[test]\ntimeout=100");
+    run("fresh");
+}
+
+#[test]
+fn empty_file_globs_never_start_an_unfiltered_bun_test() {
+    let project = Project::new("runner = 'bun'\ntest-files = { patterns = ['missing/**'] }");
+    let (doc, exit) = project.run(&["--no-cache"]);
+    assert_eq!(exit, 3, "{doc}");
+    assert!(doc.to_string().contains("matched no test files"), "{doc}");
+    assert!(!project.bin.path().join("args").exists());
+}
+
+#[test]
+fn a_prepared_folder_must_hold_the_selected_test_bytes() {
+    let project = Project::new(
+        "runner = 'bun'\ncwd = 'prepared'\ntest-files = { root = 'source', patterns = ['*.test.ts'] }\nargs = ['--config=./bunfig.custom.toml']",
+    );
+    project.sample.write("source/b.test.ts", "new");
+    project.sample.write("prepared/b.test.ts", "stale");
+    project.ends(0, "b.test.ts:\n(pass) adds\n");
+    write(project.bin.path(), "report", &junit(CASES, 1));
+    crate::common::commit(project.sample.dir.path(), "test sources");
+    let (doc, exit) = project.run(&["--cache"]);
+    assert_eq!(exit, 3, "{doc}");
+    assert!(doc.to_string().contains("b.test.ts"), "{doc}");
+    assert!(!project.bin.path().join("args").exists());
+    project.sample.write("prepared/b.test.ts", "new");
+    let (doc, exit) = project.run(&["--cache"]);
+    assert_eq!(exit, 0, "{doc}");
+    let args = project.told("args");
+    assert!(args.lines().any(|w| w == "./b.test.ts"), "{args}");
+    assert!(!args.contains("--parallel"), "{args}");
+    assert!(args.contains("--config=./bunfig.custom.toml"), "{args}");
+}
+
+#[test]
+fn extra_bun_arguments_always_run_fresh() {
+    for arg in [
+        "./other.test.ts",
+        "--test-file-list=names",
+        "--cwd=other",
+        "--config=custom.toml",
+    ] {
+        let project = Project::new(&format!(
+            "runner='bun'\ntest-files={{patterns=['b.test.ts']}}\nargs=['{arg}']"
+        ));
+        project.sample.write("b.test.ts", "");
+        project.sample.write("other.test.ts", "");
+        project.ends(0, "b.test.ts:\n(pass) adds\n");
+        write(project.bin.path(), "report", &junit(CASES, 1));
+        crate::common::commit(project.sample.dir.path(), "tests");
+        for _ in 0..2 {
+            let (doc, exit) = project.run(&["--cache"]);
+            assert_eq!(exit, 0, "{doc}");
+            let cache = &doc["targets"][0]["cache"];
+            assert_eq!(cache["code"], "FG6044", "{cache}");
+            assert_ne!(cache["state"], "reused");
+            assert!(project.told("args").lines().any(|word| word == arg));
+        }
+    }
 }

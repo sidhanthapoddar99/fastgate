@@ -96,6 +96,7 @@ impl M {
                 reaches: names(&format!("target.{name}.reaches"), reaches),
                 reads: reads.iter().map(|g| pat(g)).collect(),
                 rewrites: Vec::new(),
+                database: None,
                 covered_by: names(&format!("target.{name}.covered-by"), covered_by),
                 follows: Vec::new(),
                 description: None,

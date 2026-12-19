@@ -488,6 +488,41 @@ fn a_run_waits_for_a_busy_lane_and_makes_one_more_when_that_takes_too_long() {
     release(a, holder);
 }
 
+/// Freezes the run's launcher mid-supervision so a starter kill leaves the test running during the
+/// teardown window, and always resumes it on drop.
+struct PausedLauncher(rustix::process::Pid);
+
+impl PausedLauncher {
+    fn pause_sole_run(lab: &Lab) -> Self {
+        use rustix::process::{Pid, Signal, kill_process};
+        let store = fastgate_queue::store::Store::at(&lab.sample.runtime().join("fastgate/queue"))
+            .expect("private queue store");
+        let scan = store.scan().expect("scan private queue");
+        assert_eq!(scan.leases.len(), 1, "expected one live lease in lab");
+        let record = store
+            .launch_record(scan.leases[0].lease.run())
+            .expect("read launch record")
+            .expect("live launch record");
+        let (supervisor_pid, _) = record.supervisor.expect("live launcher supervisor");
+        let pid = Pid::from_raw(i32::try_from(supervisor_pid).expect("pid fits i32"))
+            .expect("non-zero launcher pid");
+        kill_process(pid, Signal::STOP).expect("SIGSTOP launcher");
+        let guard = Self(pid);
+        let status_path = format!("/proc/{supervisor_pid}/status");
+        until("the launcher stopped", || {
+            fs::read_to_string(&status_path)
+                .is_ok_and(|text| text.lines().any(|l| l.starts_with("State:\tT")))
+        });
+        guard
+    }
+}
+
+impl Drop for PausedLauncher {
+    fn drop(&mut self) {
+        let _ = rustix::process::kill_process(self.0, rustix::process::Signal::CONT);
+    }
+}
+
 #[test]
 fn a_test_that_outlives_its_run_keeps_the_lane() {
     let Some(lab) = Lab::new() else { return };
@@ -495,17 +530,22 @@ fn a_test_that_outlives_its_run_keeps_the_lane() {
     lab.run(a).built_in(1, 0);
     lab.patience(Duration::from_millis(1));
     let mut holder = lab.hold(a);
+    // Hold the launcher before SIGKILLing the starter so the test survives past the starter's own
+    // FD closing, exercising the inherited lane lock across the teardown window.
+    let paused = PausedLauncher::pause_sole_run(&lab);
     holder.kill().expect("kill the run");
     holder.wait().expect("the killed run");
     let began = a.join("app/began");
     fs::remove_file(&began).expect("began");
     until("the test still runs", || began.exists());
     lab.run(&b).built_in(2, 0);
-    fs::remove_file(a.join("app/slow")).expect("slow");
+    // Resuming the launcher lets starter-death teardown stop the test even while `slow` remains.
+    drop(paused);
     until("the lane is free", || {
         let lock = fs::File::open(lab.lanes().join("1/lock")).expect("lock");
         lock.try_lock().is_ok()
     });
+    fs::remove_file(a.join("app/slow")).expect("slow");
     Lab::give(a, 5, 5);
     lab.run(a).built_in(1, 0);
 }

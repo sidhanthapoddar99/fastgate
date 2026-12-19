@@ -332,14 +332,11 @@ impl<'a> Run<'a> {
     /// The second look at every match, side by side through a fresh listing made after every first
     /// look ended, then the config and each target's cache generation, read once more.
     fn confirm_all(&mut self, matched: Vec<Matched>, lookups: Listing<'a>, decided: &mut Decided) {
-        if self.answers.has_shared() {
-            // A worker that matched a cached pass using coordinator pre-run metadata asks Cargo
-            // fresh before confirming reuse.
-            self.answers.reset();
-        }
+        self.answers.begin_confirmation();
         let confirmations = match lookups.next(until()) {
             Ok(confirmations) => confirmations,
             Err(why) => {
+                self.answers.discard_confirmation();
                 for found in matched {
                     self.refuse(&found.looked.target, why.0.clone());
                 }
@@ -360,10 +357,14 @@ impl<'a> Run<'a> {
             pending.before.verify_unchanged(&after, None)
         });
         let mut confirmed = Vec::new();
+        let mut changed = false;
         for (found, outcome) in matched.into_iter().zip(outcomes) {
             match outcome {
                 Ok(()) => confirmed.push(found),
-                Err(why) => self.refuse(&found.looked.target, why.0),
+                Err(why) => {
+                    changed = true;
+                    self.refuse(&found.looked.target, why.0);
+                }
             }
         }
         // One config check after every second look covers each of them.
@@ -380,6 +381,7 @@ impl<'a> Run<'a> {
         });
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
             if let Err(why) = outcome {
+                changed = true;
                 self.refuse(&found.looked.target, why.0);
                 continue;
             }
@@ -394,6 +396,10 @@ impl<'a> Run<'a> {
                     decided.sampled.insert(target);
                 }
             }
+        }
+        if changed {
+            // Discard settled probes from a changed snapshot while preserving coordinator records.
+            self.answers.discard_confirmation();
         }
     }
 
@@ -488,6 +494,18 @@ impl<'a> Run<'a> {
             Ok(before) => before,
             Err(why) => return Err((target, why.0)),
         };
+        for site in &before.computed {
+            let cause = format!(
+                "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
+            );
+            let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
+            if !self.wrong.iter().any(|d| d.cause == cause) {
+                self.wrong.push(fastgate_diag::Diagnostic::warning(
+                    &fastgate_diag::codes::select::COMPUTED_PROGRAM,
+                    cause,
+                ));
+            }
+        }
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
@@ -578,8 +596,9 @@ impl<'a> Run<'a> {
         let Looked {
             target,
             mut pending,
-            note,
+            mut note,
         } = looked;
+        note.why.push_str(&pending.before.data_note);
         pending.sampled = sampled;
         self.plan_watch(&target, &mut pending);
         // A read audit reports what a pass would count with no record: it reads none.
@@ -620,6 +639,7 @@ impl<'a> Run<'a> {
                 false => format!(" of {part} alone, not of the whole target"),
             });
         }
+        note.why.push_str(&pending.before.data_note);
         self.decisions.insert(target, (Some(pending.key), note));
         let reused = ReusedPass {
             origin: pass.origin,

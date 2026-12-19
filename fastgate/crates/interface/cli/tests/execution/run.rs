@@ -1040,7 +1040,7 @@ fn assert_changed_recipe_report(report: &Value) {
 fn interrupting_a_queued_leaf_stops_it_while_the_holder_stays() {
     use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     let s = crate::queue::sample();
     let full = crate::queue::fill(&s);
@@ -1081,17 +1081,15 @@ timeout = "30s"
     };
     let pidfd = pidfd_open(Pid::from_child(&queued), PidfdFlags::empty()).unwrap();
     pidfd_send_signal(pidfd, Signal::INT).unwrap();
-    let sent = Instant::now();
-    while queued.try_wait().unwrap().is_none() && sent.elapsed() < Duration::from_secs(4) {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let was_prompt = queued.try_wait().unwrap().is_some();
+    let out = crate::common::interrupt::output_within(
+        queued,
+        Duration::from_secs(4),
+        "interrupt was deferred until the holder left",
+    );
     let holder = crate::queue::queue(&s)["running"][0].clone();
     drop(full);
     assert_eq!(holder["run"], "full", "{holder}");
     assert_eq!(holder["holder_alive"], true, "{holder}");
-    let out = queued.wait_with_output().unwrap();
-    assert!(was_prompt, "interrupt was deferred until the holder left");
     assert_eq!(code(&out), 130, "{}", stdout(&out));
     assert!(!root.join("leaf-ran").exists());
     let ledger = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();

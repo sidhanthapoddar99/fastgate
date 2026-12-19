@@ -4,12 +4,16 @@
 //! modules build, and the folder of each package, which a key that the reads table narrows counts
 //! in place of the whole module. Whatever this cannot place is an error, so the target runs fresh.
 
+#[path = "pass/gomod.rs"]
+mod gomod;
+
 use crate::goflags;
 use crate::listed::{self, Listed};
 use crate::settings::Settings;
 use fastgate_base::executable::{candidates, is_executable};
-use fastgate_run::language::{Ask, Ignored, PassInputs, Settles, ToolQuery};
+use fastgate_run::language::{Ask, Ignored, PassInputs, SettledAnswer, Settles, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -18,8 +22,31 @@ use std::path::{Path, PathBuf};
 const VERSION: [&str; 1] = ["version"];
 const SETTINGS: [&str; 2] = ["env", "-json"];
 
+/// Parsed `go list`, local replacement manifests, and resolved `go.sum` existence captured during
+/// `settled_answer` so the surrounding `inputs` call on the same thread reuses them once without
+/// re-parsing JSON, re-reading `go.mod`, or re-statting `go.sum`.
+struct Observed {
+    printed: String,
+    listed: Listed,
+    gomod: Option<(PathBuf, Vec<PathBuf>)>,
+    sums: BTreeMap<PathBuf, Option<PathBuf>>,
+}
+
+thread_local! {
+    static OBSERVED: RefCell<Option<Observed>> = const { RefCell::new(None) };
+}
+
+struct ClearObserved;
+
+impl Drop for ClearObserved {
+    fn drop(&mut self) {
+        OBSERVED.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
 /// What a pass of the Go target `run` depends on. `ask` runs Go in the target's environment.
 pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs, String> {
+    let _clear = ClearObserved;
     let RunKind::Go(go) = &run.kind else {
         return Err("the target is not a Go target".into());
     };
@@ -40,6 +67,12 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
         )
     });
     let settings = Settings::read(&settings?)?;
+    let printed = printed?;
+    let mut observed = OBSERVED.with(|slot| slot.borrow_mut().take());
+    let (listed, cached_replaces, mut sums) = match observed.take() {
+        Some(obs) if obs.printed == printed => (obs.listed, obs.gomod, obs.sums),
+        _ => (listed::read(&printed)?, None, BTreeMap::new()),
+    };
     let mut found = PassInputs {
         build_outputs: settings.outputs(cwd),
         facts: vec![("go".to_owned(), version?), settings.fact()],
@@ -48,12 +81,19 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
         ..PassInputs::default()
     };
     let top = fastgate_base::path::canonical(root).map_err(|why| why.to_string())?;
-    let (files, compiler) = beside(&settings, (&top, cwd, run), &question, &mut found);
-    let listed = listed::read(&printed?)?;
+    let (files, compiler) = beside(
+        &settings,
+        (&top, cwd, run),
+        ask,
+        &question,
+        cached_replaces,
+        &mut sums,
+        &mut found,
+    )?;
     if let Some(why) = native(&listed, &settings, &run.env, compiler) {
         return Err(why);
     }
-    own(listed, (settings.vendor(), files), &mut found)?;
+    own(&listed, (settings.vendor(), files), &mut sums, &mut found)?;
     Ok(found)
 }
 
@@ -63,21 +103,35 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
 fn beside(
     settings: &Settings,
     (top, cwd, run): (&Path, &Path, &Run),
+    ask: &Ask<'_>,
     question: &Question<'_>,
+    cached_replaces: Option<(PathBuf, Vec<PathBuf>)>,
+    sums: &mut BTreeMap<PathBuf, Option<PathBuf>>,
     found: &mut PassInputs,
-) -> (Vec<PathBuf>, Option<String>) {
+) -> Result<(Vec<PathBuf>, Option<String>), String> {
     let search = run.env.get("PATH").map_or_else(
         || std::env::var_os("PATH").unwrap_or_default(),
         OsString::from,
     );
     let mut files = settings.work();
+    if matches!(settings.get("GOWORK"), "" | "off") {
+        let gomod_path = settings.get("GOMOD");
+        if !matches!(gomod_path, "" | "off" | "/dev/null" | "NUL") {
+            let path = Path::new(gomod_path);
+            let replaces = match cached_replaces {
+                Some((seen, manifests)) if seen == path => manifests,
+                _ => gomod::local_replace_manifests(path, cwd, ask, sums)?,
+            };
+            files.extend(replaces);
+        }
+    }
     let compilers = compilers(settings, (top, cwd, &search), question, &mut found.facts);
     files.extend(compilers.files);
     match settings.profile(cwd) {
         Ok(profile) => files.extend(profile),
         Err(why) => found.unlisted = found.unlisted.take().or(Some(why)),
     }
-    (files, compilers.odd)
+    Ok((files, compilers.odd))
 }
 
 /// Why Go's build cache may hand the tests an object built before an edit, so that no pass of the
@@ -176,37 +230,242 @@ fn compilers(
     found
 }
 
-/// What settles Go's list of packages beside the checkout's files: Go's release and its settings,
-/// which hold the platform, the build tags, the module mode and the files that name the modules.
-/// The settings count as the key holds them, because one names a new temporary folder each time.
-/// Every other question is asked again once the run's commands ran.
+/// What settles Go's list of packages and `go mod edit -json` beside the checkout's files: Go's
+/// release and, for `go list`, its settings (which hold the platform, build tags, module mode, and
+/// main module path). Every other question is asked again once the run's commands ran.
 pub(crate) fn settled_by(asked: &ToolQuery) -> Vec<Settles> {
-    let lists = asked.program == "go" && asked.args.first().is_some_and(|word| word == "list");
-    if !lists {
+    if asked.program != "go" {
         return Vec::new();
     }
-    let release = Settles {
+    let release = || Settles {
         query: ToolQuery::new("go", VERSION, &asked.cwd),
         counted: str::to_owned,
         rests_on: |_| Some(Vec::new()),
     };
-    let settings = Settles {
-        query: ToolQuery::new("go", SETTINGS, &asked.cwd),
-        counted: counted_settings,
-        rests_on: module_files,
-    };
-    vec![release, settings]
+    if asked.args.first().is_some_and(|word| word == "list") {
+        let settings = Settles {
+            query: ToolQuery::new("go", SETTINGS, &asked.cwd),
+            counted: counted_settings,
+            rests_on: module_files,
+        };
+        return vec![release(), settings];
+    }
+    if is_mod_edit_json(asked) {
+        return vec![release()];
+    }
+    Vec::new()
 }
 
-/// The files that name the main modules, `go.mod` and `go.work`, as `go env -json` printed them.
-/// Each one decides the list, also one outside the checkout. `None` for text that is not settings.
+fn is_mod_edit_json(asked: &ToolQuery) -> bool {
+    asked.program == "go"
+        && asked.args.len() == 4
+        && asked.args[0] == "mod"
+        && asked.args[1] == "edit"
+        && asked.args[2] == "-json"
+}
+
+/// The files that name the main module and vendor list, as `go env -json` printed them. Workspace
+/// mode loads every member's manifest and GOPATH / outside-module runs have no single manifest, so
+/// both return `None` to ask Go afresh.
 fn module_files(printed: &str) -> Option<Vec<PathBuf>> {
     let settings = Settings::read(printed).ok()?;
-    let named = ["GOMOD", "GOWORK"].map(|name| settings.get(name));
-    let named = named
-        .into_iter()
-        .filter(|file| !matches!(*file, "" | "off"));
-    Some(named.map(PathBuf::from).collect())
+    if !matches!(settings.get("GOWORK"), "" | "off") {
+        return None;
+    }
+    let gomod = settings.get("GOMOD");
+    if matches!(gomod, "" | "off" | "/dev/null" | "NUL") {
+        return None;
+    }
+    let gomod_path = Path::new(gomod);
+    let mut files = vec![gomod_path.to_owned()];
+    if let Some(sum) = gomod::sum_beside(gomod_path) {
+        files.push(sum);
+    }
+    if let Some(vendor) = settings.vendor() {
+        files.push(vendor);
+    }
+    Some(files)
+}
+
+/// The checkout files and module folders that an earlier `go list` or `go mod edit -json` answer
+/// rests on. For `go list`, includes every own or replaced module's `go.mod` and `go.sum`, every
+/// local directory replacement manifest decoded by Go, every listed own or vendored source/embed
+/// file, and every own module folder.
+pub(crate) fn settled_answer(
+    asked: &ToolQuery,
+    printed: &str,
+    settlers: &[(&ToolQuery, &str)],
+    ask: &Ask<'_>,
+) -> Option<SettledAnswer> {
+    if is_mod_edit_json(asked) {
+        return Some(SettledAnswer {
+            files: vec![PathBuf::from(&asked.args[3])],
+            ..SettledAnswer::default()
+        });
+    }
+    let lists = asked.program == "go" && asked.args.first().is_some_and(|word| word == "list");
+    if !lists {
+        return Some(SettledAnswer::default());
+    }
+    let listed = listed::read(printed).ok()?;
+    if listed.own.is_empty() {
+        return None;
+    }
+    let settings = settlers
+        .iter()
+        .find(|(query, _)| query.program == "go" && query.args == SETTINGS)
+        .and_then(|(_, raw)| Settings::read(raw).ok());
+    let vendor = settings.as_ref().and_then(Settings::vendor);
+    let mut files = BTreeSet::new();
+    let mut folders = BTreeSet::new();
+    let mut go_mods = BTreeSet::new();
+    let mut sums = BTreeMap::new();
+    let mut cached_gomod = None;
+    if let Some(settings) = &settings
+        && matches!(settings.get("GOWORK"), "" | "off")
+    {
+        let gomod = settings.get("GOMOD");
+        if !matches!(gomod, "" | "off" | "/dev/null" | "NUL") {
+            let gomod_path = Path::new(gomod);
+            let replaces =
+                gomod::local_replace_manifests(gomod_path, &asked.cwd, ask, &mut sums).ok()?;
+            cached_gomod = Some((gomod_path.to_owned(), replaces.clone()));
+            files.extend(replaces);
+        }
+    }
+    for own in &listed.own {
+        folders.insert(own.module.clone());
+        if let Some(go_mod) = &own.go_mod {
+            go_mods.insert(go_mod.clone());
+        }
+        files.extend(own.files.iter().cloned());
+    }
+    for go_mod in go_mods {
+        files.extend(gomod::sum_beside_cached(&mut sums, &go_mod));
+        files.insert(go_mod);
+    }
+    files.extend(vendored_files(&listed, vendor.as_deref()));
+    let outputs = settings
+        .map(|settings| settings.outputs(&asked.cwd))
+        .unwrap_or_default();
+    let skip_ignored: fn(&str, bool) -> bool = if listed.has_embeds {
+        |_, _| false
+    } else if pattern_names_hidden_dir(asked) {
+        skip_private_only
+    } else {
+        skip_private_and_hidden_dirs
+    };
+    let omitted_affects: fn(&str) -> bool = if listed.has_embeds {
+        |_| true
+    } else {
+        is_go_build_input
+    };
+    OBSERVED.with(|slot| {
+        *slot.borrow_mut() = Some(Observed {
+            printed: printed.to_owned(),
+            listed,
+            gomod: cached_gomod,
+            sums,
+        });
+    });
+    Some(SettledAnswer {
+        files: files.into_iter().collect(),
+        folders: folders.into_iter().collect(),
+        outputs,
+        skip_ignored,
+        omitted_affects,
+    })
+}
+
+/// Whether a checkout path can affect `go list` when no package uses `//go:embed`: Go module /
+/// workspace / vendor / PGO manifests and the exact source extensions recognized by `go/build`.
+fn is_go_build_input(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if matches!(
+        name,
+        "go.mod" | "go.sum" | "go.work" | "go.work.sum" | "default.pgo"
+    ) || path == "vendor/modules.txt"
+        || path.ends_with("/vendor/modules.txt")
+    {
+        return true;
+    }
+    let Some((_, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        ext,
+        "go" | "c"
+            | "cc"
+            | "cpp"
+            | "cxx"
+            | "m"
+            | "h"
+            | "hh"
+            | "hpp"
+            | "hxx"
+            | "f"
+            | "F"
+            | "for"
+            | "f90"
+            | "s"
+            | "S"
+            | "sx"
+            | "swig"
+            | "swigcxx"
+            | "syso"
+            | "pgo"
+    )
+}
+
+fn skip_private_only(path: &str, is_folder: bool) -> bool {
+    !is_folder && fastgate_base::forbidden(Path::new(path))
+}
+
+fn skip_private_and_hidden_dirs(path: &str, is_folder: bool) -> bool {
+    skip_private_only(path, is_folder) || (is_folder && is_go_hidden_dir(path))
+}
+
+/// Go's recursive `...` search skips directories starting with `.` or `_`, or named `testdata`.
+fn is_go_hidden_dir(path: &str) -> bool {
+    path.split('/')
+        .any(|part| part.starts_with('.') || part.starts_with('_') || part == "testdata")
+}
+
+/// Whether any package pattern argument to `go list` explicitly enters a `.`-, `_`-, or `testdata`
+/// directory segment (excluding `.`, `..`, and `...`).
+fn pattern_names_hidden_dir(asked: &ToolQuery) -> bool {
+    asked
+        .args
+        .iter()
+        .skip(1)
+        .filter(|arg| !arg.starts_with('-'))
+        .any(|pattern| {
+            pattern.split(['/', '\\']).any(|part| {
+                !matches!(part, "" | "." | ".." | "...")
+                    && (part.starts_with('.') || part.starts_with('_') || part == "testdata")
+            })
+        })
+}
+
+/// Listed files of non-standard dependency packages compiled directly from `vendor/`.
+fn vendored_files(listed: &Listed, vendor: Option<&Path>) -> Vec<PathBuf> {
+    let Some(vendor_dir) = vendor.and_then(Path::parent) else {
+        return Vec::new();
+    };
+    let canonical_vendor = fastgate_base::path::canonical(vendor_dir).ok();
+    let mut files = Vec::new();
+    for (dir, pkg_files) in &listed.foreign_packages {
+        let in_vendor = dir.starts_with(vendor_dir)
+            || canonical_vendor.as_deref().is_some_and(|cv| {
+                fastgate_base::path::canonical(dir)
+                    .ok()
+                    .is_some_and(|cd| cd.starts_with(cv))
+            });
+        if in_vendor {
+            files.extend(pkg_files.iter().cloned());
+        }
+    }
+    files
 }
 
 /// The settings that `go env -json` printed, as a key holds them. Text that is not settings counts
@@ -221,8 +480,9 @@ fn counted_settings(printed: &str) -> String {
 /// are files that set how they build. Vendored code is built from the folder of the `vendor` list, which is then a
 /// package of its own.
 fn own(
-    listed: Listed,
+    listed: &Listed,
     (vendor, beside): (Option<PathBuf>, Vec<PathBuf>),
+    sums: &mut BTreeMap<PathBuf, Option<PathBuf>>,
     found: &mut PassInputs,
 ) -> Result<(), String> {
     let mut folders = BTreeSet::new();
@@ -231,14 +491,23 @@ fn own(
         .filter_map(|list| list.parent())
         .map(Path::to_owned)
         .collect();
-    let mut files: BTreeSet<PathBuf> = vendor.into_iter().chain(beside).collect();
-    for package in listed.assembly {
+    let mut files: BTreeSet<PathBuf> = vendor.iter().cloned().chain(beside).collect();
+    let mut go_mods = BTreeSet::new();
+    files.extend(vendored_files(listed, vendor.as_deref()));
+    for package in &listed.assembly {
         files.extend(package.files());
     }
-    for own in listed.own {
-        folders.insert(own.module);
-        packages.insert(own.dir);
-        files.extend(own.files.into_iter().chain(own.go_mod));
+    for own in &listed.own {
+        folders.insert(own.module.clone());
+        packages.insert(own.dir.clone());
+        if let Some(go_mod) = &own.go_mod {
+            go_mods.insert(go_mod.clone());
+        }
+        files.extend(own.files.iter().cloned());
+    }
+    for go_mod in go_mods {
+        files.extend(gomod::sum_beside_cached(sums, &go_mod));
+        files.insert(go_mod);
     }
     if let Some(private) = files.iter().find(|path| fastgate_base::forbidden(path)) {
         let shown = private.display();
@@ -247,7 +516,12 @@ fn own(
     if folders.is_empty() {
         return Err("`go list` named no package of this checkout".into());
     }
-    let releases = listed.releases.into_iter().collect::<Vec<_>>().join("\n");
+    let releases = listed
+        .releases
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
     found.facts.push(("modules".to_owned(), releases));
     found.folders = folders.into_iter().collect();
     found.packages = packages.into_iter().collect();

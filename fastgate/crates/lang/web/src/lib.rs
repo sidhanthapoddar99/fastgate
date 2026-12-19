@@ -60,7 +60,18 @@ fn suite(run: &Run) -> Option<&Suite> {
     run.kind.suite().filter(|suite| {
         matches!(
             suite.tool,
-            SuiteTool::Vitest | SuiteTool::Jest | SuiteTool::Bun { .. }
+            SuiteTool::Vitest { .. } | SuiteTool::Jest | SuiteTool::Bun { .. }
         )
     })
+}
+
+/// The runtime both the version probe and the installed tool launch use.
+fn runtime(suite: &Suite) -> &'static str {
+    use fastgate_workspace::config::keys::target::WebRuntime;
+    match suite.tool {
+        SuiteTool::Vitest {
+            runtime: WebRuntime::Bun,
+        } => "bun",
+        _ => "node",
+    }
 }

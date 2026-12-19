@@ -62,15 +62,22 @@ pub(crate) fn restrict(loaded: &Loaded, plan: &mut Plan, names: &[String]) {
             }
         }
     }
-    let opted = names.iter().filter(|name| {
-        loaded.config.model.targets[*name].selection == SelectionKind::OptIn
-            && plan.reached.contains_key(*name)
-    });
+    // A named opt-in target runs when a changed path reached it, or built or served its test
+    // database, which reaches no target and so is not in `reached`.
+    let opted = names
+        .iter()
+        .filter(|name| loaded.config.model.targets[*name].selection == SelectionKind::OptIn);
     for name in opted {
-        plan.run.push(fastgate_workspace::select::Planned {
-            name: name.clone(),
-            reasons: Vec::new(),
-        });
+        let databases = plan.paths.iter().flat_map(|path| path.database_reasons());
+        let reasons: Vec<_> = databases
+            .filter(|(target, _)| target == name)
+            .map(|(_, reason)| reason)
+            .collect();
+        if plan.reached.contains_key(name) || !reasons.is_empty() {
+            let name = name.clone();
+            plan.run
+                .push(fastgate_workspace::select::Planned { name, reasons });
+        }
     }
     plan.run.sort_by(|a, b| a.name.cmp(&b.name));
     plan.run.dedup_by(|a, b| a.name == b.name);

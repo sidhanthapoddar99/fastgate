@@ -46,6 +46,75 @@ mod tests {
     use super::*;
     use crate::server::Spec;
 
+    /// A database built from `db/*.sql` by `build.sh`, with `hook.sh` after each copy.
+    fn migrated(root: &std::path::Path) -> Database {
+        let words = |file: &str| vec!["sh".to_owned(), file.to_owned()];
+        Database {
+            project_id: "p".into(),
+            name: "d".into(),
+            project_root: root.into(),
+            server: Spec {
+                image: "postgres:18".into(),
+                initdb_args: Vec::new(),
+                settings: Vec::new(),
+                shards: 1,
+                max_connections: 100,
+                memory: "1g".into(),
+                tmpfs: "1g".into(),
+            },
+            schemas: vec!["s".into()],
+            inputs: vec!["db/*.sql".into()],
+            build: words("build.sh"),
+            build_env: Default::default(),
+            env: Default::default(),
+            before_rename: None,
+            after_copy: Some(Hook {
+                expand: Default::default(),
+                command: words("hook.sh"),
+                cases: Vec::new(),
+            }),
+            before_drop: None,
+            idle_stop: std::time::Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn an_added_or_deleted_migration_a_seed_and_a_removed_script_change_the_state() {
+        let root = tempfile::tempdir().expect("a project");
+        let path = |name: &str| root.path().join(name);
+        std::fs::create_dir(path("db")).expect("a folder");
+        for name in ["db/1.sql", "db/seed.sql", "build.sh", "hook.sh"] {
+            std::fs::write(path(name), "one").expect("a file");
+        }
+        let db = migrated(root.path());
+        let state = || digest(&db, "sha256:1").expect("a state");
+        let template = || {
+            let identity = server::identity(&db.server, "sha256:1", 0);
+            template::key(&db, &identity).expect("a template key")
+        };
+        let mut seen = vec![state()];
+        let mut built = template();
+        let mut changed = |what: &str, rebuilds: bool| {
+            let now = state();
+            assert!(!seen.contains(&now), "{what}");
+            seen.push(now);
+            let before = std::mem::replace(&mut built, template());
+            assert_eq!(built != before, rebuilds, "{what}");
+        };
+        std::fs::write(path("db/2.sql"), "two").expect("an added migration");
+        changed("an added migration", true);
+        std::fs::remove_file(path("db/1.sql")).expect("a deleted migration");
+        changed("a deleted migration", true);
+        std::fs::write(path("db/seed.sql"), "two").expect("a seed");
+        changed("the seed", true);
+        std::fs::write(path("hook.sh"), "two").expect("a hook");
+        changed("the hook's script, which builds no template", false);
+        std::fs::remove_file(path("hook.sh")).expect("a removed hook script");
+        changed("a removed hook script", false);
+        std::fs::remove_file(path("build.sh")).expect("a removed build script");
+        changed("a removed build script", true);
+    }
+
     #[test]
     fn each_thing_that_a_case_gets_is_in_the_state() {
         let root = tempfile::tempdir().expect("a project");

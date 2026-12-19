@@ -7,6 +7,7 @@
 mod trees;
 
 use crate::common::{Sample, code, fixture, git, write};
+use fastgate_workspace::config::keys::gate::GateRung;
 use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,26 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
             assert!(
                 loaded.project.target.contains_key(&target),
                 "{name}: the target `{target}` of a template file did not load"
+            );
+        }
+        // `fastgate gate` cannot pass while a rung has no unit that `[gate] without` leaves
+        // unnamed, so a project set up from a template could never pass its gate.
+        for rung in [GateRung::Lint, GateRung::Typecheck] {
+            let has_unit = loaded
+                .project
+                .target
+                .values()
+                .any(|target| rung.units().contains(&target.value.rung));
+            let left_out = loaded
+                .project
+                .gate
+                .without
+                .iter()
+                .any(|entry| entry.value == rung);
+            assert!(
+                has_unit || left_out,
+                "{name}: no {} unit, and `[gate] without` does not name the rung",
+                rung.name()
             );
         }
 

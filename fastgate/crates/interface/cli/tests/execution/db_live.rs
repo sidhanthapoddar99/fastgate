@@ -11,6 +11,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::time::Duration;
 
+mod changed;
 mod pool;
 mod pytest;
 mod selection;
@@ -142,7 +143,7 @@ fn collect(s: &Sample, host: &str) -> serde_json::Value {
 }
 
 #[test]
-fn a_killed_starter_leaves_template_setup_in_the_admitted_tree() {
+fn a_killed_starter_stops_template_setup_and_retires_the_tree() {
     let (sample, _fixture) = database_sample();
     let host = docker_host();
     let dir = sample.dir.path();
@@ -167,14 +168,16 @@ fn a_killed_starter_leaves_template_setup_in_the_admitted_tree() {
     let queue = store(&sample);
     let scan = queue.scan().unwrap();
     let run = scan.leases[0].lease.run().clone();
-    starter.child.kill().unwrap();
-    starter.child.wait().unwrap();
+    // While template setup is live, GC must keep the server running.
     assert_eq!(queue.tree(&run).unwrap(), TreeState::Running);
     assert_eq!(
         collect(&sample, &host)["stopped_servers"],
         serde_json::json!([])
     );
-    std::fs::write(dir.join("setup.release"), "").unwrap();
+    // Under the foreground death-watch contract, SIGKILLing the starter stops template setup at
+    // once without waiting for setup.release.
+    starter.child.kill().unwrap();
+    starter.child.wait().unwrap();
     wait_for_retirement(&queue, &run);
     assert_eq!(
         collect(&sample, &host)["stopped_servers"]
@@ -234,17 +237,19 @@ fn gc_keeps_a_copy_used_by_a_tree_that_cleared_its_environment() {
     let dir = s.dir.path();
     let mut starter = start_copy_borrower(&s, &host);
     let run = borrower_ready(&mut starter, dir);
-    starter.child.kill().expect("kill the session starter");
-    starter.child.wait().expect("reap starter");
     let queue = store(&s);
+    // While the borrower tree is live, GC must keep both the copy and its server.
     assert_eq!(
         queue.tree(&run.queue_run).expect("tree"),
         TreeState::Running
     );
     let during = collect(&s, &host);
-    std::fs::write(dir.join("release"), "").expect("release the child");
     assert_eq!(during["dropped_copies"], serde_json::json!([]));
     assert_eq!(during["stopped_servers"], serde_json::json!([]));
+    // SIGKILLing the foreground starter stops the borrower tree immediately without writing
+    // `release`, after which GC collects the orphaned copy.
+    starter.child.kill().expect("kill the session starter");
+    starter.child.wait().expect("reap starter");
     wait_for_retirement(&queue, &run.queue_run);
     expire_ordinary_retirement(&queue, &run.queue_run);
     assert_eq!(queue.tree(&run.queue_run).unwrap(), TreeState::Exited);

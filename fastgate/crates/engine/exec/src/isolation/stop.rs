@@ -34,14 +34,16 @@ pub enum StopReason {
     Leftovers,
     /// The run crossed a limit: memory, pressure, temporary space or writes.
     OverLimit,
+    /// The process that started this foreground run is gone, so the run ends at once.
+    OwnerGone,
 }
 
 impl StopReason {
-    /// The step a stop for this reason starts with: a run over a limit is killed at once,
-    /// anything else is first asked to end.
+    /// The step a stop for this reason starts with: a run over a limit or whose owner died is
+    /// killed at once; anything else is first asked to end.
     pub const fn first(self) -> StopStep {
         match self {
-            Self::OverLimit => StopStep::Hard,
+            Self::OverLimit | Self::OwnerGone => StopStep::Hard,
             Self::Cancel | Self::Trouble | Self::Leftovers => StopStep::Polite,
         }
     }
