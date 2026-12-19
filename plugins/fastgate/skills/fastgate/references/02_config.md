@@ -91,6 +91,7 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 | `.fastgate/local/*.toml` | one person's own targets and settings | ignores it, by the line `local/` in `.fastgate/.gitignore` |
 | `.fastgate/scripts/` | the project's own scripts; fastgate does nothing with them | keeps it |
 
+- Never let `.gitignore` ignore `fastgate.toml`, `.fastgate/.fastignore` or anything in `.fastgate/boundaries/`. A line such as `.*` ignores the whole `.fastgate/` folder. Git then cannot commit those files, the config never matches `HEAD`, and fastgate stores no pass, so every target runs every time. Check with `git check-ignore -v fastgate.toml .fastgate/.fastignore .fastgate/boundaries/*.toml`, which prints nothing when none is ignored. Only `.fastgate/local/` is meant to be ignored.
 - Boundaries and targets go only in `.fastgate/boundaries/`. fastgate does not start when one stands in `fastgate.toml` or in a file that it includes (FG2057).
 - A target is `default` unless it says otherwise. Give a slow suite `selection = "opt-in"`, so that a plain run leaves it out. It then runs by name, through its boundary or with `fastgate run --all`. `fastgate plan` names the opt-in targets it leaves out.
 - A local file may change a boundary or a target with `[boundary.<name>]` and `[target.<name>]`. It may also define a target of one person's own, which names its `boundary` and is opt-in.
@@ -308,8 +309,8 @@ Keys every test target can take:
 | `covered-by` | targets that run this one's work too; when one is selected, this one is skipped |
 | `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes), `opt-in` (skipped by automatic selection). Explicit names and `run --all` can run all three. A target is `default` unless it or its boundary says otherwise; only a target that a local file alone defines starts as `opt-in` |
 | `tier`, `budget`, `timeout` | § Time limits |
-| `needs` | steps that run before this target, once per run. A target with no `needs` starts while the steps run, so name every step whose output a target reads |
-| `wrap` | a command that every process of the target starts under, as in `wrap = ["mise", "exec", "--"]`. Its first word must exist, and counts in the pass key. Never start services in it, because it runs around each process. On a Rust target it turns off the shared build folders, builds in memory and package narrowing, because the wrapper controls Cargo's environment; on a Go target Go runs every test. A wrapper that names `git` makes the target run again after each commit |
+| `needs` | steps that run before this target (§ Where a step's files go). A target with no `needs` starts while the steps run, so name every step whose output a target reads |
+| `wrap` | a command that every process of the target starts under, as in `wrap = ["mise", "exec", "--"]`. Its first word must exist, and counts in the pass key. Never start services in it, because it runs around each process. On a Rust target it turns off the shared build folders and builds in memory, because the wrapper controls Cargo's environment, and it stops narrowing (§ Which packages a changed data file runs, last bullet); on a Go target Go runs every test. A wrapper that names `git` makes the target run again after each commit |
 | `env` | variables for every child of the target. `{root}` in a value becomes the checkout's absolute path, as in `env = { TZDIR = "{root}/testdata/zoneinfo" }`, so one config serves every worktree. Other words in braces stay as written |
 | `cache-inputs` | which files decide whether a pass still holds: `"auto"` (default), `"declared"` or `"never"` (`04_reuse.md`) |
 | `container-images` | the images its containers start from, as in `["postgres:17"]`. A target that starts containers can then reuse a pass (`04_reuse.md` § Containers) |
@@ -361,7 +362,7 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 - Update snapshots with the tool itself. A missing snapshot fails, as on CI, and so does a Vitest file with an obsolete one.
 - Vitest needs version 3 or newer, and Jest 29 or newer. Run an older one as a `command`.
 - A skipped test does not fail the target. The verdict line counts it, as in `2 skipped`. A forgotten `.only` fails in Vitest and Bun. In Jest only the skipped count shows it.
-- When the package's own script must pick the test files or load its own config, end `launcher` with `{args}`, as in `launcher = ["bun", "run", "test:unit", "{args}"]`. fastgate then runs that command and hands it the paths, the reporter and the flags it would give the tool. The script must pass them on and end with the tool's exit status. For Bun it also schedules the files. Such a target takes no `executable`, always runs fresh, and says why, so leave out `cache-inputs`; `"declared"` is refused. 0.3.3 and older cannot run it.
+- When the package's own script must pick the test files or load its own config, end `launcher` with `{args}`, as in `launcher = ["bun", "run", "test:unit", "{args}"]`. fastgate then runs that command and hands it the paths, the reporter and the flags it would give the tool. The script must pass them on and end with the tool's exit status. For Bun it also schedules the files. Such a target takes no `executable`, always runs fresh, and says why, so leave out `cache-inputs`; `"declared"` is refused.
 
 ### .NET
 
@@ -372,7 +373,7 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 
 ## Preparation steps
 
-A step prepares what tests read, such as a built bundle or started services. Several targets can `needs` one step, and it runs at most once per run, before the first target that needs it. `12_worked-examples.md` § Preparation steps whose outputs tests read shows a whole project.
+A step prepares what tests read, such as a built bundle or started services. Several targets can `needs` one step. It runs before the targets that need it, and § Where a step's files go says how many times. `12_worked-examples.md` § Preparation steps whose outputs tests read shows a whole project.
 
 ```toml
 # fastgate.toml, or a file it includes; never a boundary's file (FG2053)
@@ -395,9 +396,17 @@ env = { NODE_ENV = "production" }   # `{root}` is filled as in a target's `env`;
 
 - A step passes only when its command exits 0 within `timeout` and every process it started has ended, because a target must not read an output that is still being written. So a service it starts must leave its process tree, as `docker compose up --detach` does. When a step fails, each target that needs it does not run (FG6025) and the run exits 3; the other targets still run.
 - fastgate looks for a pass before it starts a step, so a reused target starts no step.
-- `outputs`, an absolute input, or an input with `*`, `?`, `[` or `{` makes the run serial (warning FG6015) and takes a lock for the whole account. While another run holds that lock, this run cannot start and exits 3. So name literal paths in `inputs`, and leave out `outputs` unless the tests read the files in the checkout.
+- `outputs` makes the run serial, and so does an absolute input, or an input with `*`, `?`, `[` or `{`, when every target lists the same steps. A serial run warns (FG6015) and takes a lock for the whole account. While another run holds that lock, this run cannot start and exits 3. So name literal paths in `inputs`, and leave out `outputs` unless the tests read the files in the checkout.
 - A target stores no pass when its step sets `PATH` in `env`, reads or writes an absolute path outside the checkout, or names no `inputs` while the target has `cache-inputs = "declared"`. `cache.why` names the reason.
-- `needs` on a Rust target turns off package narrowing, and on a Go target the skip of unchanged packages, so a run over a change runs all of that target. Put a step on the narrow target that reads its output, not on the whole workspace's target.
+- `needs` on a Go target turns off the skip of unchanged packages, and on a Rust target it stops narrowing (§ Which packages a changed data file runs, last bullet), so a run over a change runs all of that target. Put a step on the narrow target that reads its output, not on the whole workspace's target.
+
+### Where a step's files go
+
+- Every step and every process of a target gets `FASTGATE_RUN_DIR`, the path of a folder that no other run sees. Write what a step makes there, and have the tests read it from there, because files in it need no `outputs` and so keep the run parallel.
+- The steps run once, and each target gets its own copy of their folder, when the run is parallel and the targets that still have to run after the pass lookup and need steps are at least two and all list the same steps in the same order.
+- Otherwise each target runs the steps it needs itself, in its own folder. So when two targets list different steps, a step they share runs once for each of them.
+- A folder that holds something other than files and folders, such as a pipe or a link, is not copied: the targets then share the one folder.
+- A serial run (`outputs`, above) has one folder for the whole run, so every target in it must list the same steps in the same order. When two list different steps, the run stops with FG8011 and exits 3.
 
 ## Selection: from changed paths to targets
 
@@ -485,10 +494,18 @@ components = ["clippy", "rustfmt"]
 - Never name a unit in a rule, in `reaches` or in `selects` (FG9009), because the test plan is made without units.
 - Lint and format units check the changed files. Typecheck and Clippy units check their whole scope. A change to `fastgate.toml` or to a tool's own config makes a unit check its whole scope.
 - Format the whole project once before the first `fastgate gate`, because that first change to `fastgate.toml` checks every file.
-- A `command` target with `rung = "lint"`, `"typecheck"` or `"check"` runs in `fastgate gate` on that rung, inside the gate's lease, and its row lists it under `commands`. Like a test target, it runs when its change selects it, a change to a Git-ignored file it declares included, answers from its stored pass when nothing it reads changed, and fails the rung when its command fails. Like a test target, it gives way to a command unit that covers it and runs; a native unit's cover never leaves it out. A rung may hold command units alone. The check rung selects its command units from the tree as it finds it when the tests end. `fastgate lint` and `fastgate typecheck` alone refuse it with exit 3 and name the gate; `fastgate run <name>` runs it alone. It counts as the rung's unit for FG9014, but not as a checker of `.rs`, `.py`, `.ts` or `.js` files, so a changed one of those still needs a native unit. 0.4.0 and older refuse `rung = "check"` (FG2013), and stop the gate on a command unit of any rung.
-- A command unit can also take `rung = "format"`, which the gate runs and reports with the lint rung. `follows` may name a native unit, so a change to that tool's own config selects the command unit too. `include-ignored` on the unit makes a change to a Git-ignored file it reads select it, even when `git status` shows nothing.
+- A `command` target with `rung = "lint"`, `"typecheck"` or `"check"` is a command unit. `fastgate gate` runs it on that rung, inside the gate's lease, and the rung's row lists it under `commands`. A rung may hold command units alone.
+- It runs when a changed path reaches a name it `follows` or matches its own `reads`, and every default unit runs when the test plan is the full run. An opt-in unit runs only by name.
+- `include-ignored` on the unit makes a change to a Git-ignored file it reads select it, even when `git status` shows nothing.
+- It answers from its stored pass when nothing it reads changed.
+- It fails the rung when its command fails.
+- It skips itself when a command unit named in its `covered-by` runs. A native unit never stands in for it.
+- The check rung selects its command units from the tree as it finds it when the tests end.
+- `fastgate lint` and `fastgate typecheck` alone refuse it with exit 3 and name the gate. `fastgate run <name>` runs it alone.
+- It counts as the rung's unit for FG9014. It never stands in for a native unit on a source file FG9016 covers (`03_commands.md` § `fastgate gate`), so a changed one of those still needs a native unit.
+- A command unit can also take `rung = "format"`, which the gate runs and reports with the lint rung. `follows` may name a native unit, so a change to that tool's own config selects the command unit too.
 - A command unit takes every key a `command` target takes, `env`, `wrap`, `needs` and `budget` included. A native unit refuses those keys (FG6002).
-- `12_worked-examples.md` § Command units on the gate's rungs shows ESLint, a formatter check, a cross-target check and a check-rung script beside native units. `03_commands.md` § `fastgate gate` says which changed files still need a native unit (FG9016).
+- `12_worked-examples.md` § Command units on the gate's rungs shows ESLint, a formatter check, a cross-target check and a check-rung script beside native units.
 - No unit edits a file. Run the tool's own fix command to fix findings.
 - `fastgate gate` cannot pass while its lint or typecheck rung has no unit (FG9014). When the project has none on purpose, say so: `[gate]` then `without = ["lint", "typecheck"]`, or only the one. A rung listed there must have no unit (FG2013). A Rust project whose only unit is Clippy as `"lint"` lists `typecheck`, because that Clippy run already type-checks every crate and a second one only costs time.
 
@@ -497,7 +514,7 @@ components = ["clippy", "rustfmt"]
 - Clippy needs Rust 1.97 or newer and a committed `Cargo.lock`.
 - A Clippy unit at the workspace root checks every workspace package. One whose `root` is a member checks that member. Choose packages with `args = ["--package=<name>"]`.
 - `args` also takes `--features=<list>`, `--all-features` and `--no-default-features`.
-- `args = ["--target=<triple>"]` checks the code for another system, such as `x86_64-pc-windows-msvc`, under the same stale-build guard. The pinned toolchain must hold that target's standard library (`rustup target add <triple>`), or the unit could not run. 0.4.0 and older refuse it (FG9008).
+- `args = ["--target=<triple>"]` checks the code for another system, such as `x86_64-pc-windows-msvc`, under the same stale-build guard. The pinned toolchain must hold that target's standard library (`rustup target add <triple>`), or the unit could not run.
 - Clippy runs with `--all-targets` and `--no-deps`. Set `all-targets = false` or `no-deps = false` under `[rust]`, `[rust.lint]` or `[rust.typecheck]` to change that, in `fastgate.toml` or a file it includes, because a local file may not change what the gate checks (FG2018).
 - A warning from Clippy fails the unit.
 - To check Clippy on both the lint and the typecheck rung, give both units the same root, version and arguments. The typecheck rung then reuses the lint result.
@@ -546,7 +563,6 @@ case-prefixes = ["db::", "storage::read::"]
 - Name the tests to build with `lib = true`, `bins = true`, `tests = true` or `test = [...]`. Without one, the key is an error (FG2013).
 - Each path starts at the root of its test program, ends in `::`, and must not lie inside another. Each must match a case that `run-ignored` lets run, or the target stops before any case starts.
 - `--filter` and `--case` can only narrow the set. The key counts in the pass key, and it belongs on a target, not in `[rust]`.
-- 0.3.3 and older refuse `case-prefixes`.
 
 ### Which packages a changed data file runs
 
@@ -571,7 +587,7 @@ Each line is a glob, relative to the project root, and the packages that read th
 - Include workspace manifests, lockfiles and toolchain settings in the boundary so an edit can select every affected package.
 - Both names of a moved file count.
 - A glob that matches no file, and a package or a test that does not exist, stop the run and `fastgate check` with exit 2 (FG4015), because the readers of a moved file would be left out.
-- The setting does nothing on a target that sets `packages`, `features`, `filter`, `needs`, `env`, `wrap`, `cwd` or the tests to build. A run over a change runs all of such a target.
+- A change narrows a Rust target to some of its packages, and its `data-readers` take effect, only when the target sets none of these keys: `packages`, `features`, `filter`, `cwd`, `env`, `wrap`, `needs`, `doc = true`, or the tests to build (`lib`, `bins`, `tests`, `test`). Cargo reads those keys against the package list, so fastgate keeps the exact list you gave. A run over a change runs all of such a target. Keep these keys off the whole-workspace target, and put them on a narrow target beside it.
 
 To find the readers, search the packages for paths that leave their own folder: `../` in strings, `CARGO_MANIFEST_DIR`, `include_str!`, symlinks, and helpers that walk up to the workspace root. A reader that you miss is left out of runs over a change, so a test that the change breaks can stay unseen there. `04_reuse.md` § Runs over a change says what still finds it.
 
@@ -618,7 +634,7 @@ The keys of `[database.<name>]`, which goes in `fastgate.toml` or a file it incl
 `env` and `build-env` values take these placeholders: `{url}`, the same as `{url:0}`; `{url:N}` and `{schema:N}`, counted from 0 over `schemas`; `{urls}`, every schema's URL; `{schema}`; `{base-url}`; `{database}`; and `{root}`, the checkout's path. Any other word in braces stops the load, so write `{{` for a literal brace. A target's own `env` fills only `{root}` and leaves other braces as written.
 
 - Put a variable that only these cases need in the `env` of `[database.<name>]`, not of the target. Name no `lib` or `test` either, unless you select modules with `case-prefixes` (§ Rust targets). The package's plain target then shares the same build.
-- Each case may hold the server's free connections divided by the run's threads, and at least 16 unless the server has fewer. When the server has no more, the next case waits.
+- Each case may hold a share of the server's free connections: those divided by the run's threads, and at least 16 unless the server has fewer. When the cases have used fastgate's share, the next case waits for one to end. A server that refuses a sign-in because every connection it allows is taken stops the case instead (FG7017), because other runs hold them: wait and run again, and ask the user to raise `[db] max-connections` (below) if it keeps happening.
 - The target takes no `case-wrap` and no `doc = true`. Doctests and the build see no database.
 - A template that does not build, or a copy that cannot be made, ends the run with exit 3.
 - The target reuses its pass. The image, the `inputs`, the files that `build-template` names and the commands of the hooks below count too.
@@ -627,10 +643,10 @@ The keys of `[database.<name>]`, which goes in `fastgate.toml` or a file it incl
 A `command` target can name `database` too, whether it runs once or once per file:
 
 - The whole command runs on one fresh copy, and each file of a per-file command gets its own. Every test the launch runs shares that copy. The copy is dropped once the launch's processes have ended, and is never reset or handed on.
-- The launch finds its copy in the variables of the table's `env` and in `DATABASE_URL`. Every other variable that leads to a database, such as `PGSERVICE` or a second URL, is taken away, one the runner adds included. With no step before the target, such a variable stays out of the pass key too, so a change to it alone does not rerun the target.
+- The launch finds its copy in the variables of the table's `env`, in `DATABASE_URL`, and in libpq's `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`, which point at the copy, so `psql` with no URL reaches it. `PGOPTIONS` sets the `search_path` to the first schema when `schemas` names one. Every other variable that leads to a database, such as `PGSERVICE` or a second URL, is taken away, one the runner adds included. With no step before the target, such a variable stays out of the pass key too, so a change to it alone does not rerun the target.
 - The command gets what is left of the target's `timeout` once its copy and the `after-copy` command are ready, and does not start when nothing is left.
 - A command that starts `fastgate db session` or `fastgate wrap-db` itself is refused, because the target's session already serves it.
-- 0.4.0 and older refuse `database` on a command target (FG6002).
+- `12_worked-examples.md` § Database suites shows a filled command target with `database`.
 
 Commands around each copy, each a table with `command` and, optionally, `cases` (globs over case names):
 
@@ -654,7 +670,6 @@ cases = ["storage::*"]
 - Each command runs from the project root with the test's variables, `FASTGATE_DB_URL`, `FASTGATE_DB_URLS`, `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`, `FASTGATE_DB_CASE`, and the owner's `FASTGATE_DB_WRAPPER_PID` and `FASTGATE_DB_WRAPPER_BIRTH` (its Linux start time). It starts from what the test's launch starts from, so under `env-mode = "strict"` it sees only the declared variables and the tools' own list.
 - Arguments are taken as written. `expand = "copy"` fills in `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` once per copy, and `expand = "schema"` runs the command once for each schema, with that schema and its URL first. Write `{{` and `}}` for a literal brace. The program's name is never filled in, and a misspelled word stops the load with FG2013. Keep URLs and passwords in the variables.
 - A hook has no time limit of its own yet, and the target's `timeout` does not cover it. A hook that hangs for its own reasons holds its copy, and the run, until it ends, so give a command that can wait, such as a network call, a limit of its own.
-- 0.3.3 and older refuse `before-rename` and `expand`.
 
 The machine's database servers take their size from `[db]` in the global config, which only the user edits, because every project on the machine shares the servers:
 
@@ -685,8 +700,7 @@ worker-urls-env = "TEST_WORKER_DATABASE_URLS"
 - The workers inherit none of the controller's libpq variables, such as `PGHOST`.
 - The tests must close the databases they create before the controller exits.
 - `--filter`, `--case` or a current `[[skip]]` entry for it stops the target with FG6024 and exit 3, because the suite runs whole or not at all.
-- The pass key holds the database's state: its image, server settings, `inputs`, build commands and hooks. So an unchanged suite reuses its pass, and a changed migration runs it again. 0.4.0 and older run such a target fresh every time.
-- 0.3.3 and older refuse `worker-urls-env`.
+- The pass key holds the database's state: its image, server settings, `inputs`, build commands and hooks. So an unchanged suite reuses its pass, and a changed migration runs it again.
 
 ## TypeScript, Python and Go settings
 
@@ -772,12 +786,12 @@ reads = ["api/input"]
 | `[step.<name>]` | a preparation command that several targets `needs`, run once per run (§ Preparation steps) |
 | `[share]` | the most of the machine this project may hold at once (`06_queue-and-status.md`) |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed |
-| `[cache]` | `reuse` (`true`, `"whole"` or `false`; the removed `"opened"` stops the config from loading); `exclude`, names of output that count for nothing, matched at any depth (`04_reuse.md` § File inputs, which has its traps); `include-ignored`, `git-ignore` and `default-excludes` (§ Targets); and the variable keys `env-mode`, `pass-env` and `strip-session-env` (§ The variables a test sees) |
+| `[cache]` | `reuse` (`true`, `"whole"` or `false`; any other word, such as `"opened"`, stops the config from loading); `exclude`, names of output that count for nothing, matched at any depth (`04_reuse.md` § File inputs, which has its traps); `include-ignored`, `git-ignore` and `default-excludes` (§ Targets); and the variable keys `env-mode`, `pass-env` and `strip-session-env` (§ The variables a test sees) |
 | `[log]` | `enabled` (default `true`) writes `run.log` and `report.json` for every run; `false` stops that, but `--headless` writes them anyway. `dir` must lie below the `logs/` folder of fastgate's home, else the run does not start, so it cannot put logs in the project |
 | `[external.<name>]` | a folder outside Git that targets read, as `root = "~/models"` with `targets = ["inference"]`. Each listed target never reuses a pass and is selected by every run over a change. `root` must exist as a folder when the config loads, else every command stops (FG2013), so a machine without it cannot load the project |
 | `config-dir` | the folder of the machine settings instead of fastgate's home, for one checkout. It warns on every load (FG2028), the folder must hold a readable `fastgate.toml` (FG2027), and a `[reserve]` there has no effect (FG2029). Prefer `--config-dir` or `FASTGATE_CONFIG_DIR` in CI |
 | `[beta]` | `intelligence.enabled` is reserved and changes nothing yet |
-| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs the live view's Runs page lists (default 1,000, 100 to 10,000; `06_queue-and-status.md`; 0.4.0 and older ignore it with a warning). The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
+| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs the live view's Runs page lists (default 1,000, 100 to 10,000; `06_queue-and-status.md`). `clean-old-builds = false` loads as `old-builds-after-days = 0`, with a warning that names the new key; write `old-builds-after-days` |
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`. Each command is a list of words, not a shell line (`03_commands.md` § `fastgate merge`), as in the example below |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes: `cpu`, `memory`, `memory-floor`, `disk-floor` (default `5%`, the free space kept on each output filesystem; `0` turns it off) and `starve-after` (default `10m`, how long a run waits before nothing new may pass it). A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |

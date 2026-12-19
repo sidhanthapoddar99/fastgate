@@ -1,6 +1,14 @@
 # Worked examples for complex setups
 
-Open this page when a project needs more than one template shows: several languages in one repository, a step that makes files the tests read, database suites, services in Docker, or a project's own linters in the gate. Each section gives the tree it fits, every config file in full, the traps, and the commands that prove the config. Copy the section closest to the project, then change the names and paths to the project's own. `02_config.md` holds every key's detail. A test loads every section here through fastgate's config loader, so each one loads as written.
+Open this page when a project needs more than one template shows. Each section is one project: the tree it fits, every config file in full, the traps that this project shows, and the commands that prove the config. Copy the section closest to the project, then change the names and paths to the project's own. `02_config.md` holds each key's rules, and `04_reuse.md` what keeps a pass. A test loads every section here through fastgate's config loader, so each one loads as written.
+
+Contents:
+
+- § A monorepo of three languages: Rust, Python and TypeScript with a shared boundary, a rule, a group and `data-readers`
+- § Preparation steps whose outputs tests read: a step that generates code, and how each tool finds it
+- § Database suites: Rust cases, a pytest-xdist suite and per-file SQL checks, each on a fresh copy
+- § Docker services: a Compose stack started by a step, and Testcontainers
+- § Command units on the gate's rungs: a project's own linters, formatters and checks in `fastgate gate`
 
 Each block starts with a comment that names its file. A boundary's file is `.fastgate/boundaries/<name>.toml`. A boundary cannot share its name with a target or a group (FG2047), so a file `web.toml` that holds `[target.web]` is refused.
 
@@ -14,7 +22,7 @@ crates/core/, crates/server/                  Rust; server's `api` test also rea
 services/ml/                                  Python with uv: pyproject.toml, uv.lock, .venv/
 apps/web/                                     TypeScript tested with Vitest: package.json, bun.lock, tsconfig.json
 schema/api.json                               the API that all three read
-scripts/gen-types.sh                          writes apps/web/src/gen/ from schema/api.json
+scripts/gen-types.sh                          writes apps/web/src/gen/ and services/ml/src/ml/gen/ from schema/api.json
 .mise.toml                                    pins node, python and uv for every project
 docs/, README.md, .github/                    read by no test
 ```
@@ -22,7 +30,7 @@ docs/, README.md, .github/                    read by no test
 ```toml
 # fastgate.toml
 [general]
-min-version = "0.4.0"         # the oldest fastgate that every machine and CI job runs
+min-version = "0.3.3"         # the newest release whose keys this config uses (`02_config.md` § Which version a key needs)
 
 [boundaries]
 docs = "exclude"              # Markdown, docs/ and README count for no test
@@ -35,7 +43,7 @@ ignore = true
 
 [[rule]]
 paths = ["scripts/gen-types.sh"]
-owner = "api-users"           # the generator feeds the web client and the Python service
+owner = "api-users"           # the generator writes code for the web client and the Python service
 
 # A group names targets that a rule can select together. `reaches` also runs what those targets
 # reach. `selects` would pick them alone.
@@ -66,8 +74,9 @@ paths = [
 ]
 uses = ["shared"]
 
-# One target for the whole workspace, with no `packages`, `features`, `env`, `needs` or `cwd`.
-# A run over a change then runs only the crates that the edit reaches through Cargo's graph.
+# One target for the whole workspace, with none of the keys that turn off narrowing
+# (`02_config.md` § Which packages a changed data file runs, last bullet). A run over a change
+# then runs only the crates that the edit reaches through Cargo's graph.
 [target.rust]
 runner = "rust"
 
@@ -77,7 +86,7 @@ runner = "rust"
 "crates/core/fixtures/**" = ["server --test api"]
 
 # Clippy on both gate rungs, with the same root, version and arguments. The typecheck rung then
-# reuses the lint result, and a changed .rs file is covered on both rungs (FG9016).
+# reuses the lint result, and a changed Rust file is covered on both rungs (FG9016).
 [target.rust-clippy]
 runner = "clippy"
 rung = "lint"
@@ -116,7 +125,7 @@ version = "0.17.7"
 follows = ["ml"]
 
 # A Python type checker on the typecheck rung, because that rung runs for the other languages
-# and a changed .py file needs a unit there too (FG9016).
+# and a changed Python file needs a unit there too (FG9016).
 [target.ml-mypy]
 runner = "mypy"
 rung = "typecheck"
@@ -153,7 +162,7 @@ version = "7.0.2"
 follows = ["web"]
 ```
 
-What each kind of change selects:
+What each kind of change selects, as `fastgate plan --explain <path>` shows it:
 
 | A change to | Runs | Because of |
 |---|---|---|
@@ -165,93 +174,101 @@ What each kind of change selects:
 
 Traps:
 
-- Put `fastgate.toml`, `.fastgate/**` and the tool pins in one shared boundary, not in each boundary's `paths`. A copy in each file drifts when someone adds a boundary.
-- Never give the whole-workspace Rust target `packages`, `features`, `env`, `needs`, `wrap` or `cwd`, because any of them turns off the narrowing by Cargo's graph and `data-readers`. Put such a suite in a second target beside it.
-- Give every language a native unit on each gate rung that runs, or `fastgate gate` ends `could-not-run` on a change to that language's files (FG9016). A rung that the project leaves out goes in `[gate] without`, which only works while the rung has no unit at all.
+- Put `fastgate.toml`, `.fastgate/**` and the tool pins in one shared boundary, not in each boundary's `paths`, because a copy in each file drifts when someone adds a boundary.
+- Keep the whole-workspace Rust target free of the keys that turn off narrowing (`02_config.md` § Which packages a changed data file runs, last bullet). Put a suite that needs one in a second target beside it.
+- Give every language a native unit on each gate rung that runs. A change to a source file FG9016 covers (`03_commands.md` § `fastgate gate`) with no unit on a rung leaves that rung `could-not-run`.
 - Take each tool's `version` from the tool the project pins. The values here are examples.
 
 Prove it:
 
 - `fastgate check` loads the config and checks every glob against the tracked files.
-- `fastgate plan --explain schema/api.json` and `fastgate plan --changed main` show what a change selects, and why.
+- `fastgate plan --explain <path>` for each row of the table above gives that row's targets.
 - `fastgate gate --delta main` runs every rung once over the branch.
 
 ## Preparation steps whose outputs tests read
 
-The tree: `proto/` holds `orders.proto` and `users.proto`. `scripts/gen-protos.sh` writes Python and TypeScript code from them. `services/api/` is a Python service tested with pytest, and `web/` is a TypeScript client tested with Vitest. `data/seed.csv` and `scripts/build-fixtures.sh` make the SQLite fixtures that the API's fixture tests open at the fixed path `gen/fixtures/`, which Git ignores.
+The tree: `proto/orders.proto` and `proto/users.proto` describe the API. `scripts/gen-protos.sh` generates Python and TypeScript code from them into the folder that `FASTGATE_RUN_DIR` names. `services/api/` is a Python service tested with pytest, and `web/` is a TypeScript client tested with Vitest. Both import the generated code. `02_config.md` § Preparation steps holds the rules of a step: when it runs once for several targets, what its keys count for, and when it locks the run.
 
 ```toml
 # fastgate.toml
+[general]
+min-version = "0.4.0"         # the newest release whose keys this config uses (`02_config.md` § Which version a key needs)
+
 [boundaries]
 docs = "exclude"
 
 [gate]
 without = ["lint", "typecheck"]   # only to keep this example short; a real project names its units
 
-# A step prepares files that tests read. It runs from the project root, because a step has no
-# `cwd`. It runs before the first target that `needs` it, and at most once per run. It passes
-# only when it exits 0 within `timeout` and every process it started has ended.
-#
-# Write what the step makes below $FASTGATE_RUN_DIR, the run's staging folder. When every waiting
-# target lists the same steps in the same order, the step runs once and each target gets its own
-# copy of that folder.
+# The step writes the generated code below $FASTGATE_RUN_DIR, not into the checkout, so it needs
+# no `outputs` and the run keeps its targets side by side. Both targets below need this step alone,
+# which meets the rule in `02_config.md` § Preparation steps for one step run that serves them all.
 [step.protos]
 description = "Python and TypeScript code from proto/"
 command = ["sh", "scripts/gen-protos.sh"]     # writes "$FASTGATE_RUN_DIR/gen/py" and ".../gen/ts"
-# What the step reads. Each input counts by its content in the pass key of every target that
-# needs the step, even when Git ignores it or no boundary owns it. A change to one selects those
-# targets under --changed. Name files literally: a glob (* ? [ {) puts the run under an
-# account-wide lock, so two worktrees cannot run such targets at once.
-inputs = ["proto/orders.proto", "proto/users.proto", "scripts/gen-protos.sh"]
-timeout = "5m"                                # the default is 60m
-env = { PROTO_ROOT = "{root}/proto" }         # {root} is each checkout's own path; worktrees still share passes
+inputs = ["proto/orders.proto", "proto/users.proto", "scripts/gen-protos.sh"]   # each file by name: a glob locks the run
+timeout = "5m"
+```
 
-# A tool that must find the files at a fixed path in the checkout gets them through `outputs`.
-# Outputs under a Git-ignored path count in no key and are never watched, so a fresh write keeps
-# the pass. Any `outputs` puts the run under the same account-wide lock as a glob input.
-[step.fixtures]
-description = "The SQLite fixtures the API's fixture tests open"
-command = ["sh", "scripts/build-fixtures.sh"] # writes gen/fixtures/*.db from data/seed.csv
-inputs = ["data/seed.csv", "scripts/build-fixtures.sh"]
-outputs = ["gen/fixtures/**"]
+```toml
+# .fastgate/boundaries/protocol.toml
+# The protocol and its generator, which both clients read. No target: each boundary that lists it
+# in `uses` runs when it changes.
+paths = ["proto/**", "scripts/gen-protos.sh"]
 ```
 
 ```toml
 # .fastgate/boundaries/server.toml
-paths = ["services/api/**", "proto/**"]
+paths = ["services/api/**"]
+uses = ["protocol"]
 
 [target.api]
 runner = "pytest"
 cwd = "services/api"
-paths = ["tests/unit"]
-needs = ["protos"]        # name every step whose files the target reads; without it the target
-                          # starts beside the step and finds no generated code
-
-[target.api-fixtures]
-runner = "pytest"
-cwd = "services/api"
-paths = ["tests/fixtures"]
-needs = ["fixtures"]
+needs = ["protos"]        # without it the target starts beside the step and finds no generated code
 ```
 
 ```toml
 # .fastgate/boundaries/client.toml
-paths = ["web/**", "proto/**"]
+paths = ["web/**"]
+uses = ["protocol"]
 
 [target.web]
 runner = "vitest"
 cwd = "web"
-needs = ["protos"]        # the same steps in the same order as `api`, so one step run serves both
+needs = ["protos"]
+```
+
+A target's `env` fills only `{root}`, so it cannot name the run folder. Each tool reads `FASTGATE_RUN_DIR` itself, which fastgate sets for every target to the folder that holds what its steps staged:
+
+```python
+# services/api/tests/conftest.py
+import os
+import sys
+from pathlib import Path
+
+# The step's generated code. Outside fastgate, set FASTGATE_RUN_DIR to a folder and run
+# scripts/gen-protos.sh first.
+sys.path.insert(0, str(Path(os.environ["FASTGATE_RUN_DIR"]) / "gen" / "py"))
+```
+
+```ts
+// web/vitest.config.ts
+import { join } from "node:path";
+import { defineConfig } from "vitest/config";
+
+const run = process.env.FASTGATE_RUN_DIR;
+if (!run) throw new Error("set FASTGATE_RUN_DIR and run scripts/gen-protos.sh first");
+
+export default defineConfig({
+  resolve: { alias: { "@gen": join(run, "gen", "ts") } },   // import { Order } from "@gen/orders"
+});
 ```
 
 Traps:
 
-- A step that leaves a process running fails (FG6027), and every target that needs it does not run (FG6025): the run exits 3. Start a service in a step only when it detaches, as `docker compose up --detach` does.
-- A step's `env` that sets `PATH`, or an input or output outside the checkout, stores no pass for the targets that need the step. `fastgate why <target>` names the cause.
-- A target with `cache-inputs = "declared"` stores no pass while a step it needs names no `inputs`.
-- `needs` on the whole-workspace Rust target turns off the narrowing by Cargo's graph, and on a Go target Go runs every package. Put the step on the narrow target that reads its files.
-- A name in `needs` with no `[step.<name>]` stops the load (FG6001). A `[step.*]` table in a boundary's file stops it too (FG2053), because steps belong to the whole project.
-- A step's input edited while the step runs stores no pass, and the run exits 3.
+- Name the step in `needs` on every target that imports the generated code. A target without it starts at once and fails on a missing import.
+- The step passes only when every process it started has ended, on Linux too (FG6027), and each target that needs a failed step does not run (FG6025). So `gen-protos.sh` must not leave a watcher or a server behind.
 
 Prove it:
 
@@ -261,12 +278,12 @@ Prove it:
 
 ## Database suites
 
-The tree: a Rust crate `store` with database cases marked `#[ignore]`, a Python API tested with pytest-xdist, and a folder of SQL report checks run by `reports/check.sh`. All three use one schema that `scripts/migrate.sh` builds from `migrations/`. Every database suite needs Linux and Docker. `02_config.md` § A fresh database for each case and § A PostgreSQL server for each pytest-xdist worker hold each key's detail.
+The tree: a Rust crate `store` with database cases marked `#[ignore]`, a Python API tested with pytest-xdist, and a folder of SQL report checks run by `reports/check.sh`. All three use one schema that `scripts/migrate.sh` builds from `migrations/`, and `scripts/seed-files.sh` and `scripts/drop-files.sh` set up files beside each copy. Every database suite needs Linux and Docker. `02_config.md` § A fresh database for each case and § A PostgreSQL server for each pytest-xdist worker hold each key's rules.
 
 ```toml
 # fastgate.toml
 [general]
-min-version = "0.4.1"         # 0.4.0 and older refuse `database` on a command target (FG6002)
+min-version = "0.4.1"         # the newest release whose keys this config uses (`02_config.md` § Which version a key needs): `database` on a command target
 
 [boundaries]
 docs = "exclude"
@@ -274,30 +291,26 @@ docs = "exclude"
 [gate]
 without = ["lint", "typecheck"]   # only to keep this example short
 
-# One template database, built once per run from the migrations and again when an input changes.
-# Each Rust case, each command launch and each file of a per-file command gets a fresh copy.
-# A [database.*] table goes in fastgate.toml or an included file, never in a boundary's file.
+# A [database.*] table never goes in a boundary's file (FG2053). `02_config.md` § Which file
+# takes which key lists where it may go.
 [database.app]
 description = "The app's schema, migrated"
-image = "postgres:18"                          # pin what production runs; the image's ID keys the pass
-schemas = ["app"]                              # each copy renames it to a fresh name
-inputs = ["migrations/*.sql", "scripts/migrate.sh"]   # required: an empty list stops the load (FG2013)
-build-template = ["sh", "scripts/migrate.sh"]  # runs once per schema, with FASTGATE_DB_URL naming it
-# The build sees almost no variables of the run: give it what its script reads.
-build-env = { DATABASE_URL = "{url}" }
-settings = ["max_prepared_transactions=4"]     # passed to the server as `-c name=value`
-env = { APP_DATABASE_URL = "{url}" }           # what the tests read; DATABASE_URL and PG* are set too
+image = "postgres:18"
+schemas = ["app"]
+inputs = ["migrations/*.sql", "scripts/migrate.sh"]   # a change to one selects every target on this database
+build-template = ["sh", "scripts/migrate.sh"]
+build-env = { DATABASE_URL = "{url}" }       # migrate.sh reads DATABASE_URL, and the build sees no other
+settings = ["max_prepared_transactions=4"]
+env = { APP_DATABASE_URL = "{url}" }         # where the tests look for their copy
 
-# Commands around each copy, for state the project keeps outside the database. Each runs for every
-# Rust case and every command launch, so keep them fast. `cases` limits a hook to some cases.
+# Hooks run for every Rust case and every command launch, so keep them fast.
 [database.app.after-copy]
 command = ["sh", "scripts/seed-files.sh"]
 
 [database.app.before-drop]
-command = ["sh", "scripts/drop-files.sh"]      # must be safe to run twice
+command = ["sh", "scripts/drop-files.sh"]    # must be safe to run twice
 
-# pytest-xdist gets one private server per worker. It needs a table of its own: one shard and no
-# commands around copies.
+# The pytest-xdist suite needs a table of its own: one shard and no hooks.
 [database.api]
 image = "postgres:18"
 schemas = ["api"]
@@ -308,68 +321,63 @@ build-env = { DATABASE_URL = "{url}" }
 
 ```toml
 # .fastgate/boundaries/storage.toml
-paths = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/**", "migrations/**", "scripts/**"]
+# No migrations or scripts here: the tables' `inputs` and hook scripts select the database
+# targets already, and a copy here would also run the whole workspace on a migration change.
+paths = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/**"]
 
 # The whole workspace without a database, so a run over a change runs only the crates it reaches.
 [target.rust]
 runner = "rust"
 
-# The database cases carry #[ignore], so `cargo test` and the target above skip them. Each case
-# runs on its own copy, beside the others.
+# The database cases carry #[ignore], so `cargo test` and the target above skip them.
 [target.store-db]
 runner = "rust"
 packages = ["store"]
 run-ignored = "only"
-database = "app"
-# Put no database URL in this target's `env`: fastgate removes every variable of the target that
-# leads to a database, so the test would see it empty. The table's `env` is the place.
+database = "app"          # on the target, not at the top of the file (see the traps)
 ```
 
 ```toml
 # .fastgate/boundaries/service.toml
-paths = ["services/api/**", "migrations/**", "scripts/migrate.sh"]
+paths = ["services/api/**"]
 
 [target.api]
 runner = "pytest"
 cwd = "services/api"
-split = false                                  # required with worker-urls-env
+split = false
 database = "api"
-worker-urls-env = "TEST_WORKER_DATABASE_URLS"  # one URL per xdist worker, separated by spaces, gw0 first
-# Leave -n and --numprocesses out of `args`: fastgate sets the worker count from the run's grant.
+worker-urls-env = "TEST_WORKER_DATABASE_URLS"
 ```
 
 ```toml
 # .fastgate/boundaries/reports.toml
-paths = ["reports/**", "migrations/**", "scripts/migrate.sh"]
+paths = ["reports/**"]
 
-# Each SQL report check runs on its own fresh copy. The command finds it in DATABASE_URL and in
-# APP_DATABASE_URL from the table's `env`. Every other variable that leads to a database, such as
-# PGSERVICE, is taken away.
+# Each SQL file runs on its own fresh copy.
 [target.report-checks]
 runner = "command"
 database = "app"
 per-file = { files = ["reports/sql/*.sql"], command = ["sh", "reports/check.sh", "{file}"] }
-timeout = "10m"           # the command gets what is left once its copy and after-copy are ready
+timeout = "10m"
 ```
 
 Traps:
 
-- The template build starts with a nearly empty environment: `PATH`, `HOME`, the user, the locale, `FASTGATE_DB_URL` and `build-env`. A migration script that reads `DATABASE_URL` sees nothing unless `build-env` sets it, and the template build fails (FG7007).
-- A hook script that starts `docker`, even in a branch that never runs, makes the target run every time, because fastgate cannot see what the container keeps. Keep Docker out of the scripts a database target starts.
-- A command that starts `fastgate db session` or `fastgate wrap-db` itself is refused (FG2013), because the target's session already serves it.
-- `--filter`, `--case` or a skip entry on the pytest-xdist target stops it (FG6024), because its servers serve the whole suite only.
-- In a boundary's file, `database = "<name>"` at the top gives every target of the file that database. Set it on each target instead.
-- A server that is full stops a case (FG7017). Raise `max-connections` in the global `[db]` table, then run `fastgate db gc --stop` once nothing runs, so the next run starts a new server.
+- Put a variable that leads to a database in the table's `env`, not in a target's, because fastgate removes it from the target and the test sees it empty.
+- Set `database` on `store-db`, not at the top of `storage.toml`. A key at a boundary file's top passes to every target in the file, so `rust` would get the database too: every migration change would then run the whole workspace, each case on its own copy.
+- Keep Docker out of `seed-files.sh` and `drop-files.sh`. A hook script that starts `docker`, even in a branch that never runs, makes every target on the database run every time.
+- `--filter`, `--case` or a skip entry on `api` stops it (FG6024), because its worker servers serve the whole suite only. Run it whole.
+- A server with no free connection stops a case (FG7017). Wait and run again. Ask the user to raise `[db] max-connections` in the home's file if it keeps happening (`10_fg-codes.md` FG7017).
 
 Prove it:
 
 - `fastgate check` checks every table, name and glob.
-- `fastgate plan --explain migrations/0002_orders.sql` selects all three targets, because a change to a database input selects every target on that database.
+- `fastgate plan --explain migrations/0002_orders.sql` selects `store-db`, `api` and `report-checks`, each because it "builds or serves the test database", and not `rust`.
 - `fastgate db status` lists the servers and copies a run left behind.
 
 ## Docker services
 
-The tree: `backend/` is a Python service whose tests talk to PostgreSQL, Redis and a search server that `compose.test.yaml` starts. The search server's image is built from `docker/search/`. `worker/` is a Go module whose tests start PostgreSQL themselves with Testcontainers.
+`04_reuse.md` § Containers holds the rules for targets that use containers. This section shows them in one project. The tree: `backend/` is a Python service whose tests talk to PostgreSQL, Redis and a search server that `compose.test.yaml` starts. The search server's image is built from `docker/search/` and named `shop/search-test:1` in the Compose file. `worker/` is a Go module whose tests start PostgreSQL themselves with Testcontainers.
 
 ```toml
 # fastgate.toml
@@ -379,9 +387,8 @@ docs = "exclude"
 [gate]
 without = ["lint", "typecheck"]   # only to keep this example short
 
-# A step that starts the services. It passes when its command exits 0 and every process it started
-# has ended, so the services must outlive it, as containers do. It must be safe to run again, as
-# `up --detach --wait` is. A target that reuses its pass starts no step.
+# `up --detach --wait` returns once the services are healthy and leaves no process of its own, so
+# the step can pass, and it is safe to run again.
 [step.stack]
 description = "PostgreSQL, Redis and the search test image"
 command = ["docker", "compose", "--file", "compose.test.yaml", "up", "--detach", "--wait", "--build"]
@@ -398,15 +405,8 @@ paths = ["backend/**", "compose.test.yaml", "docker/**"]
 runner = "pytest"
 cwd = "backend"
 needs = ["stack"]
-# Every image the containers start from. The pass holds each image's ID, asked of
-# `docker image inspect`, which starts and pulls nothing. A new ID runs the target again.
-# Without this list, a target whose command or step names docker runs every time. Name the images
-# only when each test sets up the data it reads and nothing outside the checkout is mounted.
-# A built image needs a fixed name in the Compose file, because Compose's own name holds the
-# folder's name, which differs between worktrees.
-container-images = ["postgres:18", "redis:8", "shop/search-test:1"]
-# The ports must match compose.test.yaml. Two worktrees share these containers, which is safe only
-# because each test sets up the data it reads.
+container-images = ["postgres:18", "redis:8", "shop/search-test:1"]   # every image compose.test.yaml starts
+# The ports match compose.test.yaml.
 env = { DATABASE_URL = "postgresql://test:test@127.0.0.1:55432/test", REDIS_URL = "redis://127.0.0.1:56379" }
 ```
 
@@ -415,8 +415,7 @@ env = { DATABASE_URL = "postgresql://test:test@127.0.0.1:55432/test", REDIS_URL 
 paths = ["worker/**"]
 
 # The tests start their own containers with Testcontainers, so no step. Name the images anyway,
-# or fastgate keeps the pass after an image changes. With no engine word in the command, fastgate
-# asks `docker` for the IDs.
+# or the pass outlives an image that changed.
 [target.worker]
 runner = "go"
 cwd = "worker"
@@ -425,25 +424,23 @@ container-images = ["postgres:18"]
 
 Traps:
 
-- Keep `container-images` in step with the Compose file by hand. fastgate does not compare them, and an image left out can change without a rerun.
-- An engine the command picks itself, such as `--context`, `--host` or `DOCKER_HOST=`, makes the target run every time, because fastgate cannot ask that engine for the IDs.
-- Without the `docker` command, such as on Podman with no docker CLI, a Testcontainers target cannot key its images and runs every time.
-- `kubectl`, `ssh` and `scp` in a command make the target run every time. `container-images` does not change that.
-- After an update to 0.4.1, each target with `container-images` runs once fresh. When it runs, `go test` gets `-count=1` and CTest programs run again, so no tool's own cache answers for another image.
+- Two worktrees that run `backend` at once share the same containers on the same ports. That is safe here only because each test sets up the data it reads. A test that relies on data another test left needs containers of its own per run.
+- Keep `container-images` in step with `compose.test.yaml` by hand. An image you add to the Compose file and not here can change without a rerun.
+- The search image gets a fixed `image:` name in the Compose file, because Compose's own name for a built image holds the folder's name, which differs between worktrees.
 
 Prove it:
 
+- `fastgate plan --explain compose.test.yaml` selects `backend`.
 - Run `fastgate run` twice. `fastgate why backend` after the second run says the pass held.
-- `docker pull redis:8` that brings a new ID makes the next run start `backend` again.
 
 ## Command units on the gate's rungs
 
-A command unit is a `runner = "command"` target with a `rung`. `fastgate gate` runs it on that rung, so the project's own linters, formatters and checks run inside the gate with the native units. The tree: `apps/web/` is TypeScript tested with Vitest and linted by ESLint and Prettier as well as oxlint, `services/api/` is Python, `tools/cli/` is a Go module, and `scripts/check-generated.sh` checks that the generated files in `apps/web/src/gen/` match `schema/api.json`.
+A command unit is a `runner = "command"` target with a `rung`. `fastgate gate` runs it on that rung, beside the native units. `02_config.md` § Lint, format and typecheck units holds its rules. The tree: `apps/web/` is TypeScript tested with Vitest and checked by oxlint, ESLint and Prettier. `services/api/` is Python. `tools/cli/` is a Go module. `scripts/check-generated.sh` checks that the files in `apps/web/src/gen/` match `schema/api.json`.
 
 ```toml
 # fastgate.toml
 [general]
-min-version = "0.4.1"         # 0.4.0 refuses `rung = "check"` and stops the gate on a command unit
+min-version = "0.4.1"         # the newest release whose keys this config uses (`02_config.md` § Which version a key needs): command units in the gate
 
 [boundaries]
 docs = "exclude"
@@ -451,13 +448,13 @@ docs = "exclude"
 
 ```toml
 # .fastgate/boundaries/frontend.toml
-paths = ["apps/web/**", "schema/**"]
+paths = ["apps/web/**", "schema/**", "scripts/check-generated.sh"]
 
 [target.web]
 runner = "vitest"
 cwd = "apps/web"
 
-# Native units: they cover the changed .ts files on both rungs (FG9016).
+# Native units cover the changed TypeScript files on both rungs (FG9016).
 [target.web-oxlint]
 runner = "oxlint"
 rung = "lint"
@@ -474,9 +471,8 @@ executable = "node_modules/.bin/tsc"
 version = "7.0.2"
 follows = ["web"]
 
-# ESLint has no native unit, so it runs as a command unit on the lint rung. It runs when a change
-# selects `web`, keeps its pass while nothing it reads changed, and fails the rung when it exits
-# non-zero. It covers no file for FG9016, so oxlint above stays.
+# ESLint and Prettier have no native unit, so they run as command units. A command unit covers no
+# file for FG9016, so oxlint stays beside ESLint.
 [target.web-eslint]
 runner = "command"
 rung = "lint"
@@ -484,16 +480,15 @@ cwd = "apps/web"
 command = ["node_modules/.bin/eslint", "--max-warnings=0", "src"]
 follows = ["web"]
 
-# A formatter's check. A command on the format rung shows in the lint rung's row.
 [target.web-prettier]
 runner = "command"
-rung = "format"
+rung = "format"               # the gate shows the format rung in its lint row
 cwd = "apps/web"
 command = ["node_modules/.bin/prettier", "--check", "src"]
 follows = ["web"]
 
-# The check rung runs after the tests, on the tree as the tests left it, so a check of the whole
-# tree belongs there, such as generated files that must match their source.
+# The check rung runs after the tests, on the tree as the tests left it, so a check of generated
+# files belongs there.
 [target.types-fresh]
 runner = "command"
 rung = "check"
@@ -534,7 +529,7 @@ paths = ["tools/cli/**"]
 runner = "go"
 cwd = "tools/cli"
 
-# Go has no native unit, and FG9016 asks for none for .go files, so a command unit is enough.
+# FG9016 asks for no native unit for Go files, so a command unit is enough here.
 [target.cli-vet]
 runner = "command"
 rung = "lint"
@@ -545,13 +540,11 @@ follows = ["cli"]
 
 Traps:
 
-- A command unit never covers a changed `.rs`, `.py`, `.ts` or `.js` file. Each rung that runs still needs a native unit for those, or it ends `could-not-run` (FG9016).
-- `fastgate lint` and `fastgate typecheck` alone stop with exit 3 (FG9014) when a change selects a command unit. `fastgate gate` runs it, and `fastgate run <name>` runs it alone.
-- A rung that holds any unit, a command unit included, cannot go in `[gate] without` (FG2013).
-- A command unit takes a test target's keys, such as `env`, `wrap`, `needs` and `timeout`. A native unit refuses them (FG6002). A boundary's top-level `env` or `wrap` is copied into every target of the file, so keep native units in a file whose top sets none.
-- `include-ignored` on a command unit makes a change to a Git-ignored file it reads select it, even when `git status` shows nothing.
+- Prove this project with `fastgate gate`, not `fastgate lint`, because a lone `lint` or `typecheck` stops when a change selects a command unit (`03_commands.md` § `fastgate lint` and `fastgate typecheck`).
+- Keep the native units in files whose top sets no `env`, `wrap` or `needs`, because a boundary's top-level keys pass to every target in the file, and a native unit refuses them (FG6002).
 
 Prove it:
 
-- `fastgate plan --rung lint --changed main` and `fastgate plan --rung check --changed main` list the units a change selects, with the reason for each.
-- `fastgate gate --delta main --json` lists each rung's command units under `details.commands`, with `reused` for those that kept their pass.
+- `fastgate plan --rung lint --explain apps/web/src/a.ts` lists `web-oxlint` and `web-eslint`.
+- `fastgate plan --rung check --explain scripts/check-generated.sh` lists `types-fresh`.
+- `fastgate gate --delta main --json` lists each rung's command units under `details.commands`.

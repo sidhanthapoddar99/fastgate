@@ -1,6 +1,6 @@
 ---
 name: fastgate
-description: Set up, run and read fastgate, the command-line program that runs a project's tests, lint and type checks, reuses every pass a change cannot affect, and shares one machine between many runs. Use it whenever a repository has a fastgate.toml or the user mentions fastgate; to add fastgate to a project or set it up properly, also beyond what `fastgate init` writes: a monorepo, a Rust workspace of many crates, several languages, services, shared data, slow suites or a CI to match; to write or fix fastgate.toml, its targets, rules or boundaries; to run or read `fastgate run`, `gate`, `plan`, `why` or `last`; for an FG error code such as FG6021 or exit 3 ("could not run"); to parse its `--json`; to find out why a target reruns, waits, is slow or is flaky; or to call it from a script or CI. Use it too when the user never says fastgate but asks to run only the tests a change touches, to stop worktrees rebuilding and retesting the same thing, or to keep several agents' test runs from overloading one machine.
+description: Set up, run and read fastgate, the command-line program that runs a project's tests, lint and type checks, reuses every pass a change cannot affect, and shares one machine between many runs. Use it whenever a repository has a fastgate.toml or the user mentions fastgate; to add fastgate to a project or set it up properly, also beyond what `fastgate init` writes: a monorepo, a Rust workspace of many crates, several languages, services, shared data, database or Docker test suites, steps that build what tests read, slow suites, the project's own linters in the gate, or a CI to match; to write or fix fastgate.toml, its targets, rules or boundaries; to run or read `fastgate run`, `gate`, `plan`, `why` or `last`; for an FG error code such as FG6021 or exit 3 ("could not run"); to parse its `--json`; to find out why a target reruns, waits, is slow or is flaky; or to call it from a script or CI. Use it too when the user never says fastgate but asks to run only the tests a change touches, to stop worktrees rebuilding and retesting the same thing, or to keep several agents' test runs from overloading one machine.
 ---
 
 # fastgate
@@ -40,7 +40,7 @@ When this skill and the installed program disagree, follow the program, because 
 
 ## Prove a change
 
-Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target stands in the file of the boundary it tests, `.fastgate/boundaries/<name>.toml`. Review and commit the declarations before relying on pass reuse. `fastgate run --all` includes opt-in targets. Check side effects before running them.
+Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target stands in the file of the boundary it tests, `.fastgate/boundaries/<name>.toml`. Commit `fastgate.toml` and `.fastgate/` before you rely on reuse, because no pass is stored while they differ from `HEAD`. `fastgate run --all` includes opt-in targets, so read their commands first, because opt-in suites are often slow or reach services.
 
 Run fastgate on the checkout you edited. From another folder, add `--dir <folder>` or `--worktree <branch>` to any command, because a green for another checkout proves nothing about your change. The verdict line of `run` and `gate` ends with the checkout it tested, so read it before you report.
 
@@ -53,7 +53,7 @@ fastgate gate --all                        # the whole project, with lint and ty
 ```
 
 - Name the change set, the changes a command checks, every time, because a bare `fastgate gate` checks only uncommitted changes and so passes on a clean tree having tested nothing. On `run`, `--changed HEAD` names your uncommitted work and `--changed <branch>` all work since that branch. On `gate`, name branch work with `--delta <branch>`, because its `--changed` takes no branch.
-- Prove a change with `fastgate gate`, not `fastgate lint` and `fastgate typecheck`, because only the gate runs the project's command units, and it exits 3 (FG9016) when a changed source file has no native unit on a rung (`references/03_commands.md` § `fastgate gate`).
+- Prove a change with `fastgate gate`, not `fastgate lint` and `fastgate typecheck`, because only the gate runs the project's command units. Read `references/03_commands.md` § `fastgate gate` when it exits 3 with FG9016.
 - Answer each `fastgate drift` finding in your reply: say why a test changed, or undo the change.
 - Leave out `--no-cache`, because a reused pass counts and fastgate already reruns a sample of reused targets to check itself.
 - Report green only for exit 0 over a named change set. Name the command that proved it, so the user can run it again.
@@ -62,7 +62,7 @@ fastgate gate --all                        # the whole project, with lint and ty
 
 Decide these yourself and keep going: names, boundary paths and dependencies, filters for files no check reads, which projects that `init` left out to add, and which command proves the change.
 
-Leave out what fastgate 0.3.4 and newer does by itself:
+fastgate does these by itself, so leave them out:
 
 - Do not copy Cargo's `[env]` table into a target's `env`. The built-in Rust runner gives its tests those variables, as `cargo test` does, and a copy in `env` would win over the Cargo config and drift from it.
 - You need not write `cache-inputs = "never"` on a target whose `launcher` ends in `{args}`, because it always runs fresh.
@@ -70,7 +70,7 @@ Leave out what fastgate 0.3.4 and newer does by itself:
 Decide these yourself, then name each one in your reply, because each one makes fastgate prove less and the user must know what it left out:
 
 - a larger `budget`, or a target in the heavy tier;
-- a path in `[cache] exclude`;
+- a name in `[cache] exclude`, because it hides that name at any depth, test data included (`references/04_reuse.md` § File inputs);
 - `cache-inputs = "declared"`, each `data-readers` entry, each entry of the reads table and each `container-images` list;
 - `selection = "opt-in"`;
 - a rung in `[gate] without`, because the gate then passes with nothing checked there;

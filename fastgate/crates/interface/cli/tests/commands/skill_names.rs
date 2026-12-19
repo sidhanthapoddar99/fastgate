@@ -48,7 +48,10 @@ fn a_name_counts_only_where_it_is_written_as_code() {
         assert!(names_key(text, key), "{text:?} names `{key}`");
     }
     for unnamed in ["the dir it uses", "`directory`", "`dir-name`", "`sub_dir`"] {
-        assert!(!names_key(unnamed, "dir"), "{unnamed:?} does not name `dir`");
+        assert!(
+            !names_key(unnamed, "dir"),
+            "{unnamed:?} does not name `dir`"
+        );
     }
     assert!(names_command("run `fastgate db status`.", "db"));
     assert!(!names_command("run `fastgate dbx`.", "db"));
@@ -109,14 +112,19 @@ fn collect_keys(node: &Value, keys: &mut BTreeSet<String>) {
 /// The program's own top-level commands, from its catalog.
 fn top_level_commands() -> BTreeSet<String> {
     let (doc, _) = Sample::new().json(&["help"]);
-    let commands = doc["catalog"]["commands"].as_array().expect("the catalog's commands");
+    let commands = doc["catalog"]["commands"]
+        .as_array()
+        .expect("the catalog's commands");
     let commands: BTreeSet<String> = commands
         .iter()
         .filter_map(|c| c["path"].as_str())
         .filter_map(|path| path.split(' ').next())
         .map(str::to_owned)
         .collect();
-    assert!(commands.contains("run"), "the catalog lists `run`: {commands:?}");
+    assert!(
+        commands.contains("run"),
+        "the catalog lists `run`: {commands:?}"
+    );
     commands
 }
 

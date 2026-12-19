@@ -1,11 +1,11 @@
-//! Every worked example in the skill's `12_worked-examples.md` loads through the real config
+//! Every worked example on the skill's worked-examples page loads through the real config
 //! loader, so an example that drifts from the program fails here. Each `## ` section is one
 //! project: every TOML block in it is a file, named by the comment on its first line.
 
 use crate::common::{Sample, git, write};
 use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The sections the page must hold, in order, so a dropped example fails too.
 const SECTIONS: [&str; 5] = [
@@ -16,10 +16,31 @@ const SECTIONS: [&str; 5] = [
     "Command units on the gate's rungs",
 ];
 
+/// The one reference page whose name ends in `_worked-examples.md`, found by that ending because
+/// the pages' number prefixes change when a page is added.
+fn page() -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../plugins/fastgate/skills/fastgate/references");
+    let mut found: Vec<PathBuf> = fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{dir:?}: {e}"))
+        .map(|entry| entry.expect("a reference page").path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with("_worked-examples.md"))
+        })
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "one worked-examples page in {dir:?}: {found:?}"
+    );
+    found.remove(0)
+}
+
 #[test]
 fn every_worked_example_loads() {
-    let page = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../plugins/fastgate/skills/fastgate/references/12_worked-examples.md");
+    let page = page();
     let page = fs::read_to_string(&page).unwrap_or_else(|e| panic!("{page:?}: {e}"));
     let sections = sections(&page);
     let titles: Vec<&str> = sections.iter().map(|(title, _)| *title).collect();
