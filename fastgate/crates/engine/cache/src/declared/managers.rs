@@ -103,16 +103,19 @@ fn manager(
     let Some(owner) = shims_owner(path) else {
         return Ok(None);
     };
+    use fastgate_base::path::{GuardedPath, inspect_guarded};
+
     for candidate in candidates(cwd, search, owner.1)
         .chain(["bin", "libexec"].map(|folder| owner.0.join(folder).join(owner.1)))
     {
-        let Some(resolved) = fastgate_base::path::resolve_guarded(&candidate) else {
-            return Err(refusal(
-                "a version manager lookup crosses a private or unreadable path",
-            ));
-        };
-        if is_executable(&resolved) {
-            return Ok(Some(candidate));
+        match inspect_guarded(&candidate) {
+            GuardedPath::Safe(resolved) if is_executable(&resolved) => return Ok(Some(candidate)),
+            GuardedPath::Safe(_) | GuardedPath::Unsearchable => continue,
+            GuardedPath::Blocked => {
+                return Err(refusal(
+                    "a version manager lookup crosses a private or unreadable path",
+                ));
+            }
         }
     }
     Err(absent(owner.1))

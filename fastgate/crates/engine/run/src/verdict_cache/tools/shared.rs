@@ -436,13 +436,20 @@ fn hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
 }
 
 fn resolve_tool(query: &ToolQuery, launched: &BTreeMap<String, String>) -> Option<ToolIdentity> {
+    use fastgate_base::path::{GuardedPath, inspect_guarded};
+
     let path = launched.get("PATH").map(OsStr::new).unwrap_or_default();
     for candidate in fastgate_base::executable::candidates(&query.cwd, path, &query.program) {
         // Decline sharing without stating if any earlier candidate on PATH is forbidden or passes
-        // through a forbidden symlink target.
-        let resolved = resolve_guarded(&candidate)?;
-        if fastgate_base::executable::is_executable(&resolved) {
-            return resolve_path_with(candidate, resolved);
+        // through a forbidden symlink target; an unsearchable folder is a proven miss.
+        match inspect_guarded(&candidate) {
+            GuardedPath::Safe(resolved) => {
+                if fastgate_base::executable::is_executable(&resolved) {
+                    return resolve_path_with(candidate, resolved);
+                }
+            }
+            GuardedPath::Unsearchable => continue,
+            GuardedPath::Blocked => return None,
         }
     }
     None

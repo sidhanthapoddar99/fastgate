@@ -127,11 +127,17 @@ fn locate(
     which: Option<&super::Which<'_>>,
     mut seen: impl FnMut(&Path),
 ) -> Result<Option<PathBuf>, Unkeyable> {
+    use fastgate_base::path::{GuardedPath, inspect_guarded};
+
     for path in candidates(cwd, search, name) {
-        let Some(resolved) = fastgate_base::path::resolve_guarded(&path) else {
-            return Err(refusal(
-                "an executable lookup crosses a private or unreadable path",
-            ));
+        let resolved = match inspect_guarded(&path) {
+            GuardedPath::Safe(resolved) => resolved,
+            GuardedPath::Unsearchable => continue,
+            GuardedPath::Blocked => {
+                return Err(refusal(
+                    "an executable lookup crosses a private or unreadable path",
+                ));
+            }
         };
         seen(&path);
         if !is_executable(&resolved) {
@@ -227,5 +233,48 @@ mod tests {
             clean_observed,
             vec![empty_dir.join("mytool"), real_bin.join("mytool")]
         );
+    }
+
+    #[test]
+    fn locate_treats_unsearchable_early_path_folder_as_proven_miss() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked-bin");
+        let real_bin = dir.path().join("real-bin");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::create_dir_all(&real_bin).unwrap();
+        let perm = std::fs::metadata(std::env::current_exe().unwrap())
+            .unwrap()
+            .permissions();
+        std::fs::write(locked.join("mytool"), "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(locked.join("mytool"), perm.clone()).unwrap();
+        std::fs::write(real_bin.join("mytool"), "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(real_bin.join("mytool"), perm).unwrap();
+
+        struct Restore(PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _restore = Restore(locked.clone());
+        if std::fs::symlink_metadata(locked.join("mytool")).is_ok() {
+            // Running as root ignores 000 permissions.
+            return;
+        }
+
+        let search = OsString::from(format!("{}:{}", locked.display(), real_bin.display()));
+        let mut observed = Vec::new();
+        let found = locate(dir.path(), &search, "mytool", None, |p| {
+            observed.push(p.to_path_buf());
+        });
+        assert_eq!(
+            found.ok().flatten(),
+            Some(real_bin.join("mytool")),
+            "unsearchable (EACCES) early PATH folder must be treated as a proven miss"
+        );
+        assert_eq!(observed, vec![real_bin.join("mytool")]);
     }
 }
