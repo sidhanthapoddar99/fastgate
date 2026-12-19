@@ -33,7 +33,9 @@ pub struct SharedMetadata {
 
 /// One prepared shared entry, built outside the `recorded` mutex so settling queries never nest
 /// under it.
-pub(super) enum PreparedEntry {
+pub(super) struct PreparedEntry(PreparedKind);
+
+enum PreparedKind {
     Cargo(SharedEntry),
     Go(SharedGoEntry),
 }
@@ -101,12 +103,12 @@ impl SharedMetadata {
             if manifests.is_empty() {
                 return None;
             }
-            return Some(PreparedEntry::Cargo(SharedEntry {
+            return Some(PreparedEntry(PreparedKind::Cargo(SharedEntry {
                 key_digest: key_digest(keys, query, effective),
                 cargo,
                 manifests,
                 answer: answer.to_owned(),
-            }));
+            })));
         }
         if go::is_go_list(query) {
             return go::prepare(
@@ -117,14 +119,14 @@ impl SharedMetadata {
                 ask_settler,
                 answer,
             )
-            .map(PreparedEntry::Go);
+            .map(|entry| PreparedEntry(PreparedKind::Go(entry)));
         }
         None
     }
 
     pub(super) fn insert(&mut self, entry: PreparedEntry) {
-        match entry {
-            PreparedEntry::Cargo(entry) => {
+        match entry.0 {
+            PreparedKind::Cargo(entry) => {
                 if !self
                     .entries
                     .iter()
@@ -133,7 +135,7 @@ impl SharedMetadata {
                     self.entries.push(entry);
                 }
             }
-            PreparedEntry::Go(entry) => {
+            PreparedKind::Go(entry) => {
                 if !self
                     .go_entries
                     .iter()

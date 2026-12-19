@@ -20,13 +20,15 @@ use std::path::{Path, PathBuf};
 /// Cap on stamped files and directories in one shared Go entry so a huge tree refuses cleanly.
 const MAX_STAMPS: usize = 50_000;
 
+type FileStamps = Vec<(PathBuf, Option<FileStamp>)>;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SharedGoEntry {
     key_digest: String,
     tool: ToolIdentity,
     settlers: Vec<SettlerStamp>,
-    files: Vec<(PathBuf, Option<FileStamp>)>,
+    files: FileStamps,
     dirs: Vec<DirStamp>,
     answer: String,
 }
@@ -431,7 +433,7 @@ impl StampPlan {
         Some(())
     }
 
-    fn freeze(self) -> Option<(Vec<(PathBuf, Option<FileStamp>)>, Vec<DirStamp>)> {
+    fn freeze(self) -> Option<(FileStamps, Vec<DirStamp>)> {
         let mut files = Vec::with_capacity(self.files.len());
         let mut count = 0usize;
         for path in self.files {

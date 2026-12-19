@@ -184,7 +184,7 @@ impl GoFixture {
 }
 
 #[test]
-fn shared_go_list_reuses_until_source_ignored_module_vendor_or_env_changes() {
+fn shared_go_list_refuses_after_source_ignored_or_new_package_edit() {
     let f = GoFixture::new(false);
     let keys = Home::fixture(f.dir.path().join("home"))
         .case_keys()
@@ -226,22 +226,30 @@ fn shared_go_list_reuses_until_source_ignored_module_vendor_or_env_changes() {
     // 4. Adding a new package subfolder under ./... invalidates even in the same tick.
     fs::create_dir(f.root.join("newpkg")).unwrap();
     assert_eq!(f.lookup(&shared, &keys), None);
+}
+
+#[test]
+fn shared_go_list_refuses_after_module_sum_or_vendor_creation() {
+    let f = GoFixture::new(false);
+    let keys = Home::fixture(f.dir.path().join("home"))
+        .case_keys()
+        .unwrap();
     let shared = f.record(&keys);
     assert!(f.lookup(&shared, &keys).is_some());
 
-    // 5. Editing go.mod invalidates.
+    // Editing go.mod invalidates.
     fs::write(f.root.join("go.mod"), "module example.test/app\ngo 1.25\n").unwrap();
     assert_eq!(f.lookup(&shared, &keys), None);
     let shared = f.record(&keys);
     assert!(f.lookup(&shared, &keys).is_some());
 
-    // 6. Creating go.sum invalidates.
+    // Creating go.sum invalidates.
     fs::write(f.root.join("go.sum"), "example.test/x v1.0.0 h1:abc=\n").unwrap();
     assert_eq!(f.lookup(&shared, &keys), None);
     let shared = f.record(&keys);
     assert!(f.lookup(&shared, &keys).is_some());
 
-    // 7. Creating vendor/modules.txt invalidates.
+    // Creating vendor/modules.txt invalidates.
     fs::create_dir(f.root.join("vendor")).unwrap();
     fs::write(f.root.join("vendor/modules.txt"), "# dep\n").unwrap();
     assert_eq!(f.lookup(&shared, &keys), None);

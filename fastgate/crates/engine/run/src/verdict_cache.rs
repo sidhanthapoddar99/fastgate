@@ -66,6 +66,9 @@ use std::{
 /// under the run.
 pub type Reload<'a> = Box<dyn Fn() -> Option<LoadOptions> + 'a>;
 
+/// Effective and launched environments recorded for one target lookup in the current phase.
+type ProbeEnv = (Vec<(OsString, OsString)>, BTreeMap<String, String>);
+
 /// What one run's verdict decisions need: its config, home, project, run ID and run folder, the
 /// languages that derive a target's own inputs.
 pub struct Scope<'a> {
@@ -112,7 +115,7 @@ pub struct Run<'a> {
     pending: BTreeMap<String, Pending>,
     /// Environments of targets whose lookup ran in the current phase, including unkeyable ones
     /// whose tool answers still succeeded in this phase.
-    probe_envs: BTreeMap<String, (Vec<(OsString, OsString)>, BTreeMap<String, String>)>,
+    probe_envs: BTreeMap<String, ProbeEnv>,
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
     /// `Some` in shadow mode, which reuses nothing.
     shadow: Option<shadow::Ledger>,
