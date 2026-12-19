@@ -12,6 +12,8 @@ pub enum Completion {
     /// A verified pass and a retired tree.
     Passed,
     Filtered,
+    /// A failed preparation prevents only its own consumers from running.
+    Blocked,
     Failed(StopReason),
     NotRun,
     Stopped,
@@ -74,7 +76,10 @@ impl<H: Eq> Phase<H> {
                 if *owned == handle
                     && !matches!(
                         result,
-                        Completion::Passed | Completion::Filtered | Completion::NotRun
+                        Completion::Passed
+                            | Completion::Filtered
+                            | Completion::Blocked
+                            | Completion::NotRun
                     ) =>
             {
                 Self::Finished(result)
@@ -174,7 +179,7 @@ pub struct Graph<H> {
 }
 
 impl<H: Eq> Graph<H> {
-    /// Select the executable leaves. Each one's own worker runs its prepare commands.
+    /// Select executable leaves before deciding which preparation they share.
     /// An unknown executable target is returned by name.
     pub fn select(
         graph: &RunGraph,
@@ -198,6 +203,21 @@ impl<H: Eq> Graph<H> {
             admission: Admission::Open,
             fail_fast,
         })
+    }
+
+    /// Share a staging directory only among ready leaves with the same ordered recipe.
+    /// A worker with no peers can run its own steps after its final cache lookup.
+    pub fn common_recipe<'a>(
+        &self,
+        graph: &'a RunGraph,
+        targets: &'a [String],
+        filter: Option<&Filter>,
+    ) -> Option<&'a [String]> {
+        let mut pending = recipes(graph, targets, None, filter)
+            .filter(|leaf| self.state(&leaf.id) == Some(State::Ready));
+        let first = &pending.next()?.prepares;
+        let next = pending.next()?;
+        (next.prepares == *first && pending.all(|leaf| leaf.prepares == *first)).then_some(first)
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &JobId> {
@@ -273,7 +293,9 @@ impl<H: Eq> Graph<H> {
             Observation::Finished(
                 Completion::Stopped | Completion::NotRun | Completion::Unjudged,
             ) => Some(StopReason::CouldNotRun),
-            Observation::Finished(Completion::Passed | Completion::Filtered) => None,
+            Observation::Finished(
+                Completion::Passed | Completion::Filtered | Completion::Blocked,
+            ) => None,
         };
         Ok(failure.and_then(|reason| self.stop(id, reason)))
     }

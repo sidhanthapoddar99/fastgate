@@ -254,6 +254,7 @@ impl Absence {
 }
 
 pub(super) struct Reports<'a> {
+    lease: &'a fastgate_queue::Lease,
     work: &'a Work<'a>,
     packets: Vec<Packet>,
     untouched: Vec<String>,
@@ -262,8 +263,9 @@ pub(super) struct Reports<'a> {
 }
 
 impl<'a> Reports<'a> {
-    pub(super) fn new(work: &'a Work<'a>) -> Self {
+    pub(super) fn new(work: &'a Work<'a>, lease: &'a fastgate_queue::Lease) -> Self {
         Self {
+            lease,
             work,
             packets: Vec::new(),
             untouched: Vec::new(),
@@ -354,7 +356,7 @@ impl<'a> Reports<'a> {
         let floor = match stop {
             Some((_, StopReason::CouldNotRun)) => 3,
             Some(_) => 1,
-            None if !self.unsettled.is_empty() => 3,
+            None if !self.unsettled.is_empty() || steps.iter().any(|s| s["passed"] != true) => 3,
             None => 0,
         };
         let exit = self
@@ -411,6 +413,8 @@ impl<'a> Reports<'a> {
             "base": self.work.picked.base,
             "no_work": null,
             "queue": "machine",
+            "admission": crate::runview::output::admission(self.lease),
+            "reserve": crate::runview::output::reserve(&self.work.loaded.reserve.effective),
             "targets": self.packets.iter().flat_map(|packet| {
                 packet.worker.document["targets"].as_array().into_iter().flatten().cloned()
             }).collect::<Vec<_>>(),

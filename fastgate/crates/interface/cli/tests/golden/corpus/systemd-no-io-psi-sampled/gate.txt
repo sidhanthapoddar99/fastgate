@@ -140,6 +140,19 @@ exit: Some(0)
         "no_work": null,
         "stopped": null,
         "queue": "machine",
+        "reserve": {
+          "cpu": "25%",
+          "memory": null,
+          "memory_floor": "1.5GiB"
+        },
+        "admission": {
+          "run_id": "<gate-run>",
+          "threads": 2,
+          "memory_bytes": 805306368,
+          "reserve_threads": 4,
+          "reserve_memory_bytes": 8589934592,
+          "memory_floor_bytes": 1610612736
+        },
         "width": 2,
         "machine": {
           "load_max": <live>,
@@ -401,6 +414,12 @@ exit: Some(0)
         "no_work": null,
         "stopped": null,
         "queue": "machine",
+        "reserve": {
+          "cpu": "25%",
+          "memory": null,
+          "memory_floor": "1.5GiB"
+        },
+        "admission": null,
         "width": 0,
         "machine": {
           "load_max": null,
@@ -673,6 +692,19 @@ exit: Some(1)
           "rerun": null
         },
         "queue": "machine",
+        "reserve": {
+          "cpu": "25%",
+          "memory": null,
+          "memory_floor": "1.5GiB"
+        },
+        "admission": {
+          "run_id": "<gate-run>",
+          "threads": 2,
+          "memory_bytes": 805306368,
+          "reserve_threads": 4,
+          "reserve_memory_bytes": 8589934592,
+          "memory_floor_bytes": 1610612736
+        },
         "width": 2,
         "machine": {
           "load_max": <live>,

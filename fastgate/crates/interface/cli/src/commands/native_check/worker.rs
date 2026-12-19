@@ -35,9 +35,8 @@ pub(super) fn run(
 ) -> Result<Outcome, Failure> {
     let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
-    let (mut queue, mut warnings) = queue::open_for(&home)?;
-    warnings.retain(|w| !loaded.warnings.contains(w));
-    warnings.extend(home.warnings().iter().cloned());
+    let mut queue = queue::open_for(&home, &loaded.reserve)?;
+    let mut warnings = home.warnings().to_vec();
     if ctx.run_worker.is_none() {
         crate::commands::cache::old_builds::AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
         warnings.extend(crate::commands::cache::record_limit(

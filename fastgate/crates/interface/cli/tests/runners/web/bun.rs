@@ -82,13 +82,15 @@ fn an_old_bun_runs_its_files_one_by_one_and_the_run_says_so() {
 
 #[test]
 fn a_project_launcher_receives_the_native_reporter_arguments_once() {
-    let project = Project::new(
-        "runner = 'bun'\ncache-inputs = 'never'\nlauncher = ['bun', 'partition.ts', 'first', '{args}']",
-    );
+    let project =
+        Project::new("runner = 'bun'\nlauncher = ['bun', 'partition.ts', 'first', '{args}']");
     write(project.bin.path(), "report", &junit(CASES, 1));
     project.ends(0, "b.test.ts:\n(pass) adds\n");
-    let (doc, exit) = project.run(&[]);
+    crate::common::commit(project.sample.dir.path(), "web");
+    let (doc, exit) = project.run(&["--cache"]);
     assert_eq!(exit, 0, "{doc:#}");
+    let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
+    assert!(why.contains("project driver"), "{why}");
     let args = project.told("args");
     let args: Vec<_> = args.lines().collect();
     assert_eq!(&args[..3], &["partition.ts", "first", "--reporter=junit"]);

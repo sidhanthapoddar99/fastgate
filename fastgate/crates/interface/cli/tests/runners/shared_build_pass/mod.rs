@@ -340,7 +340,7 @@ fn target_after_step_stores_no_pass_and_next_run_fails() {
     let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(checkout.builds().len(), 1, "{doc}");
-    // A shared step makes the run a serial one, which stores no pass the edit reached either.
+    // The shared step ends before both consumers start. An edit still invalidates the shared build.
     for name in ["leaf", "leaf2"] {
         let why = target(&doc, name)["cache"]["why"].as_str().unwrap();
         assert!(!why.contains("was stored"), "{doc}");

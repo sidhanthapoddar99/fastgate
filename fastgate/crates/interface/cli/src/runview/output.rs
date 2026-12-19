@@ -27,6 +27,8 @@ pub(crate) struct Shown<'a> {
         String,
         std::collections::BTreeMap<String, fastgate_workspace::config::Place>,
     >,
+    pub lease: Option<&'a fastgate_queue::Lease>,
+    pub reserve: &'a fastgate_workspace::config::global::Reserve,
     /// Raw `--set <key>=<value>` overrides passed to this run, in order.
     pub set_overrides: &'a [&'a str],
     pub picked: &'a Picked,
@@ -46,6 +48,25 @@ impl<'a> Shown<'a> {
         let run = self.runs.get(target);
         run.map_or(Folders { root, cwd: root }, |run| Folders::of(root, run))
     }
+}
+
+/// A worker can be running under a parent grant. Name the owner and keep the
+/// admission snapshot distinct from today's live protection and the leaf width.
+pub(crate) fn admission(lease: &fastgate_queue::Lease) -> Value {
+    let grant = lease.record().grant;
+    json!({
+        "run_id": lease.run(),
+        "threads": grant.threads,
+        "memory_bytes": grant.memory,
+        "reserve_threads": grant.reserve.map(|r| r.threads),
+        "reserve_memory_bytes": grant.reserve.map(|r| r.memory),
+        "memory_floor_bytes": grant.reserve.map(|r| r.floor),
+    })
+}
+
+/// Configured admission settings. An absent memory amount uses the machine-dependent default.
+pub(crate) fn reserve(settings: &fastgate_workspace::config::global::Reserve) -> Value {
+    json!({"cpu":settings.cpu.value,"memory":settings.memory.as_ref().map(|m| &m.value),"memory_floor":settings.memory_floor.value})
 }
 
 /// Case counts of one target or of the run.
@@ -171,6 +192,8 @@ fn fields(
         ("no_work", json!(s.report.no_work)),
         ("stopped", super::stopped::document(s)),
         ("queue", json!(s.report.queue)),
+        ("reserve", reserve(s.reserve)),
+        ("admission", s.lease.map_or(Value::Null, admission)),
         ("width", json!(s.report.width)),
         (
             "machine",
@@ -213,17 +236,13 @@ fn overlapping(s: &Shown<'_>) -> overlap::Found {
     overlap::count(s.runs, s.root, &ran.collect::<Vec<_>>())
 }
 
-/// The steps that ran, and the targets left out, each with why.
+/// One step in either a coordinator or a worker report.
+pub(crate) fn step(st: &fastgate_run::session::StepReport) -> Value {
+    json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log})
+}
+
 fn steps_and_left_out(s: &Shown<'_>) -> (Vec<Value>, Vec<Value>) {
-    let steps = s
-        .report
-        .steps
-        .iter()
-        .map(|st| {
-            let row = json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log});
-            row
-        })
-        .collect();
+    let steps = s.report.steps.iter().map(step).collect();
     let left_out = s
         .picked
         .left_out

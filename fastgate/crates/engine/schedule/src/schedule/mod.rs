@@ -220,14 +220,14 @@ pub enum Reason {
 #[serde(tag = "verdict", rename_all = "kebab-case")]
 pub enum Verdict {
     Granted {
+        /// The binding budget after live leases and earlier grants in this plan.
+        #[serde(skip)]
+        reserve: crate::model::Kept,
         threads: u32,
         memory: u64,
     },
     /// `place` counts from 1 among the waiting runs.
-    Waits {
-        reason: Reason,
-        place: usize,
-    },
+    Waits { reason: Reason, place: usize },
 }
 
 /// Each waiter's verdict in planning order.
@@ -325,6 +325,18 @@ pub fn plan_with_child_rooms(
         let place = at + 1;
         let policy = w.ticket.policy;
         let own = policy.budget(machine).strictest(&kept);
+        let shared = policy.shared.unwrap_or(policy.kept);
+        let protected = if policy.shared.is_some() {
+            crate::model::WaitingPolicy {
+                kept: shared,
+                ..policy
+            }
+            .budget(machine)
+            .strictest(&kept)
+            .kept()
+        } else {
+            own.kept()
+        };
         walk.room.set_budget(own);
         let mut adjusted;
         let w = match w
@@ -350,12 +362,13 @@ pub fn plan_with_child_rooms(
         };
         let behind = order[at + 1..].iter().map(|&i| &waiters[i]);
         let pass = Pass {
+            reserve: own.kept(),
             starved: order::starved(&w.ticket, boot_ms),
             waited_ms: boot_ms.saturating_sub(w.ticket.registered_tick),
             place,
             leases,
             behind: behind
-                .map(|w| (w, w.ticket.policy.budget(machine).strictest([&own.kept()])))
+                .map(|w| (w, w.ticket.policy.budget(machine).strictest([&protected])))
                 .collect(),
         };
         let verdict = walk.decide(w, &pass);
@@ -363,7 +376,7 @@ pub fn plan_with_child_rooms(
             && w.ticket.parent.is_none()
             && !w.ticket.ask.claims_only()
         {
-            kept.push(policy.kept);
+            kept.push(shared);
         }
         if matches!(verdict, Verdict::Granted { .. })
             && let Some(parent) = w.ticket.supplemental_parent()

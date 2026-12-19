@@ -605,6 +605,7 @@ fn run_targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
+        prepared: run.job.and_then(|job| job.prepared.as_ref()),
         build_cache: &run.machine.build_cache(),
         shares_passes: run.job.is_some_and(|job| job.started_at.is_some()),
         queue_job: run.job.is_some(),
@@ -626,11 +627,14 @@ fn run_targets(
     if let Some(verdicts) = verdicts.as_mut()
         && let Some(job) = run.job
     {
+        if let Some(part) = &job.part {
+            verdicts.check_part_owners(part, &job.selection);
+        }
         if job.sample {
             verdicts.sample_every_match();
         }
         verdicts.set_coordinator_snapshot(
-            job.target.clone(),
+            job.part.as_ref().unwrap_or(&job.target).clone(),
             job.coordinator_snapshot.clone(),
             job.started_at,
         );

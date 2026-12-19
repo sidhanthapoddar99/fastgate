@@ -252,8 +252,15 @@ impl<'a, 'r> Group<'a, 'r> {
         let launcher = self.log.launch(cwd, &self.t.run.wrap, &env, &folder, slice);
         let (share, redactor) = (self.t.share, self.redactor.clone());
         let isolated = config.strict_env;
-        let launcher = environment::equipped(launcher, self.req, share, redactor, own, isolated)
-            .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten());
+        let launcher = environment::equipped(
+            launcher,
+            (self.req.config, self.req.languages),
+            share,
+            redactor,
+            own,
+            isolated,
+        )
+        .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten());
         let launcher = match &self.home {
             Some(home) => launcher.in_home(home.case(index, self.deadline).map_err(bad)?),
             None => launcher,

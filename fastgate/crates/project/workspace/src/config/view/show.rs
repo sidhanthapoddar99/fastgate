@@ -44,8 +44,26 @@ pub fn set_values(loaded: &Loaded) -> Vec<Row> {
             secret: secret_path(path),
         });
     });
+    reserve_flags(loaded, &mut rows);
     mask(&mut rows);
     rows
+}
+
+fn reserve_flags(loaded: &Loaded, rows: &mut Vec<Row>) {
+    for layer in &loaded.layers {
+        if layer.kind == LayerKind::Reserve && layer.file.is_none() {
+            leaves(&layer.tree, &mut Vec::new(), &mut |path, node| {
+                rows.push(Row {
+                    key: dotted(path),
+                    value: node.to_json(),
+                    source: node.source.clone(),
+                    from_key: None,
+                    overrides: shadows(loaded, path, &node.source),
+                    secret: false,
+                });
+            });
+        }
+    }
 }
 
 /// Hides every secret value in the rows: an `env` entry whose name marks a secret, and any URL's
@@ -117,6 +135,7 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
         }
     }
     rows.sort_by(|a, b| a.key.cmp(&b.key));
+    reserve_flags(loaded, &mut rows);
     mask(&mut rows);
     rows
 }
@@ -169,7 +188,9 @@ fn shadows(loaded: &Loaded, path: &[Step], winner: &Source) -> Vec<Shadow> {
     if section == "rule" || section == "skip" {
         return Vec::new();
     }
-    let shared = SHARED_SECTIONS.contains(&section.as_str()) || section == PASS_LIMIT[0];
+    let shared = section == "reserve"
+        || SHARED_SECTIONS.contains(&section.as_str())
+        || section == PASS_LIMIT[0];
     loaded
         .layers
         .iter()

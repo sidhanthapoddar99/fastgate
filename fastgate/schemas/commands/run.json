@@ -42,6 +42,31 @@
           ],
           "description": "First failure, neighbourhood results and the selection left unrun."
         },
+        "admission": {
+          "type": ["object", "null"],
+          "description": "Grant and binding reserve at admission. The run ID names the owner of an inherited grant. The field is null when no grant was needed. Older leases lack the resolved reserve.",
+          "additionalProperties": false,
+          "required": ["run_id", "threads", "memory_bytes", "reserve_threads", "reserve_memory_bytes", "memory_floor_bytes"],
+          "properties": {
+            "run_id": { "type": "string" },
+            "threads": { "type": "integer", "minimum": 0 },
+            "memory_bytes": { "type": "integer", "minimum": 0 },
+            "reserve_threads": { "type": ["integer", "null"], "minimum": 0 },
+            "reserve_memory_bytes": { "type": ["integer", "null"], "minimum": 0 },
+            "memory_floor_bytes": { "type": ["integer", "null"], "minimum": 0 }
+          }
+        },
+        "reserve": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cpu", "memory", "memory_floor"],
+          "description": "Configured reserve for this invocation. A null memory amount uses the automatic reserve.",
+          "properties": {
+            "cpu": { "type": "string" },
+            "memory": { "type": ["string", "null"] },
+            "memory_floor": { "type": "string" }
+          }
+        },
         "queue": {
           "type": "string",
           "description": "The queue that granted the run's share of the machine, or `none` when nothing was reserved."

@@ -227,10 +227,10 @@ pub(super) fn kind(
             && (i == 0
                 || i + 1 != def.launcher.len()
                 || def.executable.is_some()
-                || def.cache_inputs != crate::config::keys::target::CacheInputs::Never)
+                || def.cache_inputs == crate::config::keys::target::CacheInputs::Declared)
         {
             faults.push(def.launcher[i].diagnostic(&code::BAD_VALUE,
-                "use one final `{args}` after a launcher command, no executable and cache-inputs = \"never\""));
+                "use one final `{args}` after a launcher command, no executable and automatic or never cache inputs"));
         }
     }
     faults.extend(def.args.iter().filter_map(|arg| owned(arg, rules.owned)));

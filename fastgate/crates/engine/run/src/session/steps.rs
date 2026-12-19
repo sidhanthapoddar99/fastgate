@@ -11,8 +11,65 @@ use crate::process::{Ended, Launcher};
 use crate::verdict::{self, TargetStatus};
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
 use fastgate_workspace::config::Run;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// The coordinator owns the staging folder until all consumers have retired.
+/// Only the authenticated job plan can supply the result to a worker.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Prepared {
+    staging: PathBuf,
+    serial: bool,
+    pub passed: Vec<String>,
+    pub failed: Option<(String, Option<String>)>,
+}
+
+/// Inputs used to supervise a step in either a local session or its coordinator.
+pub struct Preparation<'a> {
+    pub root: &'a Path,
+    pub config: &'a fastgate_workspace::config::Config,
+    pub languages: &'a crate::language::Languages<'a>,
+    pub dir: &'a fastgate_base::fs::claimed::Claimed,
+    pub staging: PathBuf,
+    pub filter: Option<&'a crate::contract::Filter>,
+}
+
+impl Request<'_> {
+    pub(super) fn staging(&self) -> PathBuf {
+        self.prepared
+            .filter(|p| p.serial)
+            .map_or_else(|| self.scratch.staging(), |p| p.staging.clone())
+    }
+}
+
+impl Preparation<'_> {
+    /// Stop at the first failed prerequisite. Each consumer reports its own blocked state.
+    pub fn run(
+        self,
+        names: &[String],
+        share: &dyn crate::machine::Share,
+    ) -> (Prepared, Vec<StepReport>) {
+        let mut done = Done::default();
+        let mut result = Prepared {
+            staging: self.staging.clone(),
+            serial: false,
+            passed: Vec::new(),
+            failed: None,
+        };
+        for name in names {
+            if !run_one(&self, name, &mut done, share.unit(), share) {
+                result.failed = Some((
+                    name.clone(),
+                    done.reports.last().and_then(|r| r.why.clone()),
+                ));
+                break;
+            }
+            result.passed.push(name.clone());
+        }
+        result.serial = !staging::can_copy(&result.staging);
+        (result, done.reports)
+    }
+}
 
 /// The slices of steps are numbered from here, after any target's.
 const FIRST_STEP_SLICE: usize = 1000;
@@ -21,6 +78,48 @@ const FIRST_STEP_SLICE: usize = 1000;
 #[derive(Default)]
 pub(super) struct Done {
     pub reports: Vec<StepReport>,
+    handoff: Handoff,
+}
+
+mod staging;
+
+#[derive(Default)]
+enum Handoff {
+    #[default]
+    Pending,
+    Installed,
+    Local,
+    Changed,
+}
+
+impl Prepared {
+    pub fn serial(&self) -> bool {
+        self.serial
+    }
+}
+
+impl Done {
+    pub(super) fn unverified(&mut self, mismatch: crate::verdict_cache::PreparationMismatch) {
+        use crate::verdict_cache::PreparationMismatch;
+        self.handoff = match mismatch {
+            PreparationMismatch::Changed => Handoff::Changed,
+            PreparationMismatch::Unproven => Handoff::Local,
+        };
+    }
+
+    fn install(&mut self, req: &Request<'_>, prepared: &Prepared) -> Result<(), String> {
+        match self.handoff {
+            Handoff::Changed => return Err("inputs changed during shared preparation".into()),
+            Handoff::Pending if !prepared.serial => {
+                staging::copy(&prepared.staging, &req.scratch.staging()).map_err(|e| {
+                    format!("cannot copy the prepared files into private scratch: {e}")
+                })?;
+                self.handoff = Handoff::Installed;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 /// A step's log. A target name holds no `.`, so no target's log or folder can take this name.
@@ -38,13 +137,35 @@ pub(super) fn run_needed(
     share: &dyn crate::machine::Share,
 ) -> Option<(String, Option<String>)> {
     for name in &run.needs {
+        if let Some(prepared) = req.prepared
+            && !matches!(done.handoff, Handoff::Local)
+        {
+            if prepared.passed.contains(name) {
+                if let Err(why) = done.install(req, prepared) {
+                    return Some((name.clone(), Some(why)));
+                }
+                continue;
+            }
+            return prepared
+                .failed
+                .clone()
+                .or_else(|| Some((name.clone(), Some("missing preparation evidence".into()))));
+        }
         if let Some(prev) = done.reports.iter().find(|s| &s.name == name) {
             if !prev.passed {
                 return Some((name.clone(), prev.why.clone()));
             }
             continue;
         }
-        if !run_one(req, name, done, slice, share) {
+        let local = Preparation {
+            root: req.root,
+            config: req.config,
+            languages: req.languages,
+            dir: req.dir,
+            staging: req.staging(),
+            filter: req.filter,
+        };
+        if !run_one(&local, name, done, slice, share) {
             let why = done.reports.last().and_then(|report| report.why.clone());
             return Some((name.clone(), why));
         }
@@ -53,7 +174,7 @@ pub(super) fn run_needed(
 }
 
 fn run_one(
-    req: &Request<'_>,
+    req: &Preparation<'_>,
     name: &str,
     done: &mut Done,
     slice: Option<&RunUnit>,
@@ -80,7 +201,7 @@ fn verify_needed(req: &Request<'_>, run: &Run) -> Option<(String, String)> {
 /// Runs one step, judged as a whole command by the same judge as every target: it passes only
 /// when it exits 0 inside its limit, its tree ends by itself and no fault was met.
 fn one(
-    req: &Request<'_>,
+    req: &Preparation<'_>,
     name: &str,
     slice: Option<crate::process::scope::Slice>,
     share: &dyn crate::machine::Share,
@@ -100,7 +221,7 @@ fn one(
     if let Err(d) = req.config.verify_step_paths(req.root, step) {
         return failed(log, d.to_string());
     }
-    let mut env = super::environment::run(req, &step.env, share);
+    let mut env = super::environment::run(req.root, &req.staging, &step.env, share);
     if req.config.strict_env {
         let (config, languages) = (req.config, req.languages);
         match super::environment::strict(config, languages, req.root, &step.env, env) {
@@ -109,10 +230,7 @@ fn one(
         }
     }
     if !crate::process::metered_tmpdir() {
-        env.insert(
-            "TMPDIR".into(),
-            req.scratch.staging().to_string_lossy().into_owned(),
-        );
+        env.insert("TMPDIR".into(), req.staging.to_string_lossy().into_owned());
     }
     let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice, share)
     {
@@ -121,8 +239,14 @@ fn one(
     };
     let redactor = super::run_redactor(req.config, req.filter);
     let isolated = req.config.strict_env;
-    let launcher =
-        super::environment::equipped(launcher, req, share, redactor, &step.env, isolated);
+    let launcher = super::environment::equipped(
+        launcher,
+        (req.config, req.languages),
+        share,
+        redactor,
+        &step.env,
+        isolated,
+    );
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
     let id = format!("step.{name}");
@@ -179,7 +303,12 @@ pub(super) fn blocked(
     step: &str,
     why: Option<&str>,
 ) -> TargetReport {
-    let log = req.dir.path().join(log_name(step));
+    let dir = if req.prepared.is_some() {
+        req.invocation_folder
+    } else {
+        req.dir
+    };
+    let log = dir.path().join(log_name(step));
     let told = why.map_or_else(|| format!("see {}", log.display()), str::to_owned);
     let d = Diagnostic::error(
         &code::STEP_FAILED,

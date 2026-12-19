@@ -76,8 +76,8 @@ impl Machine {
     fn open(inputs: &Inputs) -> Result<Self, Failure> {
         let home = Home::open(&fastgate_store::locate()?)?;
         let project = runview::project_id_with(&inputs.loaded, || Ok(inputs.repo.common_dir()?))?;
-        let (queue, mut warnings) = queue::open_for(&home)?;
-        warnings.retain(|w| !inputs.loaded.warnings.contains(w));
+        let queue = queue::open_for(&home, &inputs.loaded.reserve)?;
+        let warnings = Vec::new();
         // The gate's memory high line needs a memory cap whatever the guard says, so the guard
         // is not read here.
         let declared = fastgate_exec::isolation::host::declared(queue.scopes);

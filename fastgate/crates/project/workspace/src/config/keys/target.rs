@@ -116,7 +116,7 @@ definitions! {
     pub root: Option<Sourced<String>>,
     /// For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.
     /// End a web launcher with `{args}` to invoke a project command directly with the native
-    /// paths, reporter and flags. Use `cache-inputs = "never"` with this form.
+    /// paths, reporter and flags. A project driver selects its own inputs and always runs fresh.
     #[serde(default)]
     pub launcher: Vec<Sourced<String>>,
     /// For a tool runner: path to the tool binary. For pytest: the Python to run it with. For

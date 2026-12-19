@@ -475,7 +475,6 @@ pub(super) fn launch(
     ctx: &Ctx<'_>,
     home: &Home,
     queue: &Queue,
-    mut warnings: Vec<Diagnostic>,
     work: &Work<'_>,
     mut tracked: Option<Vec<String>>,
 ) -> Result<Outcome, Failure> {
@@ -485,13 +484,13 @@ pub(super) fn launch(
     let answered = work.look(home, queue, |files| {
         tracked.get_or_insert_with(|| files.tracked());
     });
-    warnings.extend(super::run_warnings(
+    let mut warnings = super::run_warnings(
         ctx,
         work.checkout,
         work.loaded,
         work.picked,
         tracked.as_deref(),
-    )?);
+    )?;
     drop(tracked);
     let picked = look::left(work.picked, &answered);
     if picked.targets.is_empty() {

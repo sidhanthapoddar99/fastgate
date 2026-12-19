@@ -47,6 +47,7 @@ pub(super) struct Walk<'a> {
 
 /// What the pass knows about one waiter beside its own ticket.
 pub(super) struct Pass<'a> {
+    pub reserve: crate::model::Kept,
     pub starved: bool,
     /// How long it has waited since it registered.
     pub waited_ms: u64,
@@ -98,7 +99,11 @@ impl Walk<'_> {
                 let threads = width.threads;
                 let memory = self.grant_memory(w, threads, width.kept);
                 self.start(w, threads, memory);
-                Verdict::Granted { threads, memory }
+                Verdict::Granted {
+                    threads,
+                    memory,
+                    reserve: pass.reserve,
+                }
             }
             Err(reason) => {
                 if !super::nested_claim(t) {

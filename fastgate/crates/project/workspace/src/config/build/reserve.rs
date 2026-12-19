@@ -1,6 +1,9 @@
 //! `[reserve]` parsed into plain values: the shares of the machine it keeps free and how long a run
 //! may wait. The queue takes these values and never reads config itself.
 
+mod admission;
+pub use admission::AdmissionReserve;
+
 use crate::config::global::Reserve;
 use fastgate_base::amount::{self, Amount, Unit};
 use fastgate_diag::{Diagnostic, codes::queue as code};

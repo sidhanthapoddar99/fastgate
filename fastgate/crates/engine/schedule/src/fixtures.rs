@@ -82,6 +82,7 @@ impl Ticket {
             memory_estimate: None,
             pace: None,
             policy: WaitingPolicy {
+                shared: None,
                 kept: Kept {
                     threads: 0,
                     memory: 0,
@@ -100,6 +101,7 @@ impl Lease {
     pub fn fixture(ticket: Ticket, threads: u32) -> Self {
         Self {
             grant: Grant {
+                reserve: None,
                 threads,
                 memory: ticket.ask.memory,
                 at_ms: 0,

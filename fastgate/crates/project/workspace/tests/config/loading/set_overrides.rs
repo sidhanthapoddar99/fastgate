@@ -152,7 +152,10 @@ fn budget_flag_and_set_share_flags_layer_order() {
 fn set_refuses_disallowed_legacy_machine_nonexistent_target_and_malformed_values() {
     for (arg, want_fragment) in [
         ("ram.budget=0", "[ram] belongs to the machine"),
-        ("reserve.cpu=1", "[reserve] belongs to the machine"),
+        (
+            "reserve.disk-floor=1GiB",
+            "[reserve] belongs to the machine",
+        ),
         ("defaults.budget=5s", "test.budget"),
         ("rust.build-once=false", "rust.test.build-once"),
         ("rust.test-profile.debug=0", "rust.test.profile.debug"),
@@ -184,4 +187,47 @@ fn set_refuses_disallowed_legacy_machine_nonexistent_target_and_malformed_values
     )
     .expect_err("earlier invalid --set must not be hidden by later valid --set");
     assert!(!bad_earlier.is_empty());
+}
+
+#[test]
+fn run_reserve_stays_out_of_project_files_even_with_a_flag() {
+    let text = format!("{CFG}\n[reserve]\ncpu='1'\n");
+    let error = load_with_flags(&text, "", vec![]).unwrap_err();
+    assert_eq!(error[0].code.id, "FG2038");
+    assert!(load_with_flags(&text, "", vec![FlagValue::set("reserve.cpu=0")]).is_err());
+}
+
+#[test]
+fn run_reserve_validates_each_value_and_allows_only_three_keys() {
+    let home = "[reserve]\ncpu='20%'\nmemory='3GiB'\n";
+    for invalid in [
+        "reserve.cpu=101%",
+        "reserve.cpu=-1",
+        "reserve.memory=bogus",
+        "reserve.memory-floor=2",
+        "reserve.disk-floor=1GiB",
+        "reserve.starve-after=1s",
+    ] {
+        assert!(
+            load_with_flags(
+                CFG,
+                home,
+                vec![FlagValue::set(invalid), FlagValue::set("reserve.cpu=0")]
+            )
+            .is_err(),
+            "{invalid}"
+        );
+    }
+    let flags = [
+        "reserve.cpu=10%",
+        "reserve.cpu=0",
+        "reserve.memory-floor=512MiB",
+        "test.budget=1s",
+    ];
+    let loaded = load_with_flags(CFG, home, flags.map(FlagValue::set).to_vec()).unwrap();
+    assert_eq!(loaded.config.budget, Duration::from_secs(1));
+    let rows = fastgate_workspace::config::view::show::set_values(&loaded);
+    let cpu = rows.iter().find(|r| r.key == "reserve.cpu").unwrap();
+    assert_eq!(cpu.value, "0");
+    assert_eq!(cpu.overrides[0].value, "20%");
 }

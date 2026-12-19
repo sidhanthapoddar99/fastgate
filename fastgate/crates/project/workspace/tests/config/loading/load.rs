@@ -806,11 +806,13 @@ inputs = ["m.sql"]
 build-template = ["true"]
 "#;
     let load = |text: &str| Setup::new(&[("fastgate.toml", text)], &[]).load(&[], &[]);
+    load(&template.replace("cache-inputs = \"never\"", ""))
+        .expect("automatic inputs for isolated workers");
     load(template).expect("single controller and private worker databases");
     load(&format!("{template}env.DATABASE_URL = '{{base-url}}'\n")).expect("base URL");
     for (from, to) in [
         ("split = false", "split = true"),
-        ("cache-inputs = \"never\"", ""),
+        ("cache-inputs = \"never\"", "cache-inputs = 'declared'"),
         ("database = \"local\"", ""),
         ("worker-urls-env = \"TEST_WORKER_URLS\"", ""),
         ("TEST_WORKER_URLS", "PATH"),

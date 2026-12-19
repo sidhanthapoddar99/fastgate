@@ -103,7 +103,7 @@ fn serial_run_stores_every_cacheable_pass_in_one_run() {
     let names: Vec<String> = (1..=17).map(|i| format!("t{i:02}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let config = format!(
-        "{ONE_THREAD}[step.prep]\ncommand = ['true']\n{}{}",
+        "{ONE_THREAD}[step.prep]\ncommand = ['true']\noutputs = ['generated/**']\n{}{}",
         targets(&names[..2], &format!("needs = ['prep']\n{DECLARED}")),
         targets(&names[2..], DECLARED)
     );

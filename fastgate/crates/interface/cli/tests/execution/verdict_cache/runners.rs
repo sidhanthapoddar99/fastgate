@@ -271,3 +271,17 @@ fn another_interpreter_first_on_the_search_path_misses() {
     project.run(0);
     assert_eq!(project.ran("t"), 3);
 }
+
+#[test]
+fn a_no_cache_comparison_leaves_no_pass_for_the_next_run() {
+    let project = Project::new(COMMAND);
+    let out = project
+        .0
+        .invoke(&["run", "--no-cache", "--json", "t"], "one");
+    assert_json_exit(&out, 0);
+    project.run(0);
+    assert_eq!(project.ran("t"), 2);
+    let reused = project.run(0);
+    assert_reused(&reused, &["t"]);
+    assert!(reused["admission"].is_null(), "{reused}");
+}

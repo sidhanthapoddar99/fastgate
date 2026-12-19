@@ -359,3 +359,36 @@ fn a_stopped_run_reuses_nothing_more() {
         Some(State::NotRun(StopReason::CaseFailure))
     );
 }
+
+#[test]
+fn shared_preparation_blocks_only_consumers_even_with_fail_fast() {
+    let mut graph = graph(None, true);
+    let mut queue = Queue::default();
+    let peer = target("peer");
+    queue.publish_where(&mut graph, |id| *id == peer);
+    assert_eq!(queue.retired(&mut graph, &peer, Completion::Blocked), None);
+    assert_eq!(
+        graph.state(&peer),
+        Some(State::Finished(Completion::Blocked))
+    );
+    queue.publish(&mut graph);
+    assert_eq!(queue.submitted.len(), 4);
+}
+
+#[test]
+fn shared_preparation_excludes_reused_jobs_and_preserves_step_order() {
+    let (config, targets) = project();
+    let mut graph = graph(None, true);
+    let common = |g: &Graph<u32>| g.common_recipe(&config.graph, &targets, None);
+    assert!(
+        common(&graph).is_none(),
+        "the first part also needs a local step"
+    );
+    graph.reuse(&part("first")).unwrap();
+    assert_eq!(common(&graph).unwrap(), &["prepare"]);
+    graph.reuse(&target("consumer")).unwrap();
+    assert!(
+        common(&graph).is_none(),
+        "a lone worker prepares after checking its pass"
+    );
+}

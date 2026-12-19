@@ -17,7 +17,7 @@ use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -109,6 +109,14 @@ impl Session {
             slice,
             index: AtomicUsize::new(0),
         })
+    }
+
+    /// Claim a staging folder that lives until the captured consumers retire.
+    pub fn begin_staging(&self) -> std::io::Result<PathBuf> {
+        let path = self.scratch.staging();
+        std::fs::create_dir(&path)?;
+        owned::own_scratch(self.scratch.path());
+        Ok(path)
     }
 
     /// Callers that launch other children concurrently must use [tree::with_parallel_children].
@@ -552,6 +560,9 @@ pub(super) fn unproved_for_test(command: &Command, run: ObservedRun) -> Observed
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if owned::launches_blocked() {
+            self.scratch.retain_for_recovery();
+        }
         if let Some(slice) = &self.slice {
             let stopped = tree::with_parallel_children(|| slice.stop().is_ok());
             if stopped == Ok(true) {

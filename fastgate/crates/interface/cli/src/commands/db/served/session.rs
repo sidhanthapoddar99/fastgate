@@ -30,8 +30,7 @@ pub(crate) fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     diagnostics.extend(loaded.warnings.iter().cloned());
     let db = resolve::database(&loaded, name)?;
     let home = Home::open(&fastgate_store::locate()?)?;
-    let (queue, warnings) = crate::commands::queue::open_for(&home)?;
-    diagnostics.extend(warnings);
+    let queue = crate::commands::queue::open_for(&home, &loaded.reserve)?;
     if let Some(file) = std::env::var_os(DB_SETUP_FILE_ENV) {
         return scoped_command(Path::new(&file), &db, &queue, &argv, m);
     }

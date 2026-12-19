@@ -107,7 +107,11 @@ pub fn flag_layer(flags: &[FlagValue]) -> (Node, Vec<Diagnostic>) {
                 let mut single = Node::empty_table();
                 match super::set::apply(&mut single, raw) {
                     Ok(()) => {
-                        let single_faults = crate::config::build::check::project_layer(&single);
+                        let single_faults = if single.at(&["reserve"]).is_some() {
+                            crate::config::build::check::global_layer(&single)
+                        } else {
+                            crate::config::build::check::project_layer(&single)
+                        };
                         if single_faults.is_empty() {
                             let _ = super::set::apply(&mut root, raw);
                         } else {

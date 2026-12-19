@@ -144,13 +144,21 @@ fn a_later_target_whose_log_cannot_be_made_leaves_the_earlier_result_standing() 
 fn a_step_whose_log_cannot_be_made_says_why_in_place_of_pointing_at_it() {
     let s = Sample::new();
     let path = s.dir.path().join("steplog.toml");
-    // `a` puts a folder where the step's log goes, in its own run's folder.
-    crate::common::write_project(
-        &path,
-        "[step.build]\ncommand = [\"true\"]\n\n\
-         [target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/logs/*/*/ | head -1); mkdir \\\"${d}step.build.log\\\"\"]\n\n\
-         [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"build\"]\n",
-    )
+    // A prior step occupies the next step's log before either consumer can run.
+    crate::common::write_project(&path, r#"
+[step.prime]
+command = ["sh", "-ec", 'd=$(ls -td "$FASTGATE_HOME"/logs/*/*/ | head -1); mkdir "${d}step.build.log"']
+[step.build]
+command = ["true"]
+[target.a]
+runner = "command"
+command = ["true"]
+needs = ["prime", "build"]
+[target.b]
+runner = "command"
+command = ["true"]
+needs = ["prime", "build"]
+"#)
     .expect("write");
     let (doc, out) = s.json(&["run", "a", "b", "--config", path.to_str().expect("UTF-8")]);
     assert_eq!(code(&out), 3, "{doc}");
@@ -319,3 +327,6 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
     assert!(!outside.path().join("proof").exists());
     assert!(!root.join("ran").exists());
 }
+
+/// The reader cannot succeed until the writer runs, and neither may run before prep.
+mod preparation;

@@ -166,6 +166,8 @@ pub struct Loaded {
     pub tree: Node,
     /// The typed file read from `tree`, with defaults filled in.
     pub project: ProjectFile,
+    /// Machine defaults plus any reserve supplied by this invocation.
+    pub reserve: crate::config::build::reserve::AdmissionReserve,
     pub config: Config,
     /// Winning setting places per target, beside `Run.settings`, for `run --json`. Never hashed.
     pub setting_sources: BTreeMap<String, BTreeMap<String, Place>>,
@@ -377,7 +379,9 @@ fn load_found(options: &LoadOptions, mut found: Found) -> Result<Loaded, Vec<Dia
     // cannot select, so no command gets it.
     let compiled = crate::select::Compiled::new(std::sync::Arc::clone(&config.model))
         .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
+    let reserve = crate::config::build::reserve::AdmissionReserve::from_layers(&layers)?;
     Ok(Loaded {
+        reserve,
         root,
         machine_folder,
         file,
@@ -523,6 +527,16 @@ fn gather(
         .collect();
     layers::check_roles(&layers, found);
     if let Some(flags_layer) = flags.as_mut() {
+        // A command-line reserve has no project representation or pass-key effect.
+        if let Some(entry) = flags_layer.tree.take(&["reserve"]) {
+            let mut tree = Node::empty_table();
+            tree.put(&["reserve"], entry);
+            layers.push(Layer {
+                kind: LayerKind::Reserve,
+                file: None,
+                tree,
+            });
+        }
         crate::config::keys::set::check_target_overrides(
             &mut flags_layer.tree,
             &layers,

@@ -1,6 +1,6 @@
 //! Workload inputs shared by the cache lookup and the launcher.
 
-use super::{Request, Share, search_path};
+use super::{Share, search_path};
 use crate::language::Languages;
 use crate::process::{Launcher, redact::Redactor};
 use fastgate_base::env::{fixed_locale, fold_name, is_locale_name};
@@ -34,7 +34,8 @@ fn hides_locale<'a>(
 /// The variables fastgate sets for a workload over its own: the lease's, the configured ones, the
 /// run's folder and the tidied `PATH`. They are the same whether the run reuses passes or not.
 pub(super) fn run(
-    req: &Request<'_>,
+    root: &Path,
+    staging: &Path,
     configured: &BTreeMap<String, String>,
     share: &dyn Share,
 ) -> BTreeMap<String, String> {
@@ -42,10 +43,10 @@ pub(super) fn run(
     env.extend(configured.clone());
     env.insert(
         fastgate_base::env::RUN_DIR_ENV.into(),
-        req.scratch.staging().to_string_lossy().into_owned(),
+        staging.to_string_lossy().into_owned(),
     );
     // A path that cannot be tidied stays as it is inherited, and then no key can hold it.
-    let _ = tidy_path(req.root, &mut env);
+    let _ = tidy_path(root, &mut env);
     env
 }
 
@@ -148,15 +149,15 @@ pub(super) fn strict(
 /// and `isolated` says whether its environment stands alone instead of over fastgate's.
 pub(super) fn equipped(
     launcher: Launcher,
-    req: &Request<'_>,
+    (config, languages): (&Config, &Languages<'_>),
     share: &dyn Share,
     redactor: Redactor,
     own: &BTreeMap<String, String>,
     isolated: bool,
 ) -> Launcher {
-    let removed = drops_fixed_locale(own, &req.config.pass_env).then_some("LC_ALL");
+    let removed = drops_fixed_locale(own, &config.pass_env).then_some("LC_ALL");
     launcher
-        .with_unexported_env(req.languages.unexported_env())
+        .with_unexported_env(languages.unexported_env())
         .with_removed_env(removed.into_iter().collect())
         .with_isolated_environment(isolated)
         .with_redactor(redactor)

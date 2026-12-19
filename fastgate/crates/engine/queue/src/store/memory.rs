@@ -133,14 +133,15 @@ impl Store {
 
     fn elect(&self, watch: &Watch) -> Result<Retirement> {
         let scan = self.scan()?;
+        // A private start floor can wake the watcher. Only published protections
+        // can authorize stopping a different root under the admission lock.
         let floor = scan
             .leases
             .iter()
             .filter_map(|l| l.lease.kept)
             .map(|k| k.floor)
             .max()
-            .unwrap_or(0)
-            .max(watch.floor);
+            .unwrap_or(0);
         let why = match watch.sample() {
             Ok(reading) => reading.breach(floor),
             Err(why) => Some(why),

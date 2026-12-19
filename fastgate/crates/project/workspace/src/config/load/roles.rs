@@ -103,7 +103,11 @@ fn refuse(tree: &mut Node, dotted: &str, what: &str, place: &str, found: &mut Fo
     let path: Vec<&str> = dotted.split('.').collect();
     if let Some(entry) = tree.take(&path) {
         let diag = Diagnostic::error(
-            &codes::config::NOT_IN_INCLUDE,
+            if dotted == "reserve" {
+                &codes::config::BAD_SET
+            } else {
+                &codes::config::NOT_IN_INCLUDE
+            },
             format!("`{dotted}` is set in {what}; set it in {place}"),
         );
         found.faults.push(entry.key_source.place(diag, dotted));

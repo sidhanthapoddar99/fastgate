@@ -54,7 +54,7 @@ impl In<'_> {
     }
 
     pub(super) fn environment(&self, req: &Request<'_>) -> BTreeMap<String, String> {
-        let mut env = super::environment::run(req, &self.run.env, self.share);
+        let mut env = super::environment::run(req.root, &req.staging(), &self.run.env, self.share);
         if self.run.kind.command_width().is_some() {
             let width_names = std::iter::once(THREADS_ENV).chain(TOOL_WIDTH_ENV_NAMES);
             env.extend(
@@ -445,10 +445,16 @@ fn launcher(
     }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?;
     let redactor = super::run_redactor(req.config, req.filter);
-    let launcher =
-        super::environment::equipped(launcher, req, t.share, redactor, &t.run.env, isolated)
-            .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-            .with_lease_slice(t.share.unit());
+    let launcher = super::environment::equipped(
+        launcher,
+        (req.config, req.languages),
+        t.share,
+        redactor,
+        &t.run.env,
+        isolated,
+    )
+    .in_unit(t.slice, t.index, t.part.map(|part| part.index))
+    .with_lease_slice(t.share.unit());
     Ok((folder, launcher))
 }
 

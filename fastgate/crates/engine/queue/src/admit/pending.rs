@@ -41,7 +41,7 @@ struct Offer {
     threads: u32,
     memory: u64,
     kept: model::Kept,
-    floor: u64,
+    reserve: model::Kept,
 }
 
 impl Offer {
@@ -50,6 +50,7 @@ impl Offer {
             kept: self.ticket.parent.is_none().then_some(self.kept),
             ticket: self.ticket.clone(),
             grant: Grant {
+                reserve: Some(self.reserve),
                 threads: self.threads,
                 memory: self.memory,
                 at_ms: now_ms(),
@@ -260,7 +261,7 @@ impl Queue {
             };
             let order = self.store.next_seq(&a)?;
             let record = offer.record(order);
-            let mut lease = self.grant(&a, record, offer.floor, pending.started)?;
+            let mut lease = self.grant(&a, record, offer.reserve.floor, pending.started)?;
             pending.file.remove();
             lease.slice = pending.slice.clone();
             return Ok(Step::Granted(Box::new(lease)));
@@ -336,23 +337,19 @@ impl Queue {
         waiting_for.check(&t.run)?;
         self.store.check_child_waiter(&scan, t)?;
         match plan.verdict(&t.run).cloned() {
-            Some(Verdict::Granted { threads, memory }) => {
+            Some(Verdict::Granted {
+                threads,
+                memory,
+                reserve,
+            }) => {
                 let ticket = within::project_claim(t.clone(), &scan)?;
                 let kept = self.limits.budget(&machine)?.kept();
-                let floor = scan
-                    .leases
-                    .iter()
-                    .filter_map(|l| l.lease.kept)
-                    .map(|k| k.floor)
-                    .max()
-                    .unwrap_or(0)
-                    .max(kept.floor);
                 Ok(Planned::Grant(Box::new(Offer {
+                    kept: ticket.policy.shared.unwrap_or(kept),
                     ticket,
                     threads,
                     memory,
-                    kept,
-                    floor,
+                    reserve,
                 })))
             }
             Some(v @ Verdict::Waits { .. }) => Ok(Planned::Wait(v)),

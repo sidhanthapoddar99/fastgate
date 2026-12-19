@@ -41,6 +41,7 @@ pub(crate) fn from_request(
         memory_estimate: request.memory_estimate,
         pace: request.pace,
         policy: WaitingPolicy {
+            shared: None,
             kept: budget.kept(),
             starve_after_ms: budget.starve_after_ms,
         },

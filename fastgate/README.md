@@ -34,6 +34,18 @@ typecheck` for `cargo check`.
 - A command with its own job starts with the standard cold memory request. Recent passing runs at the same width and tool-width settings can raise that request within the existing admission caps. Shared serial and enclosing leases keep their own memory budgets.
 - Targets and prepare steps cannot set environment names that begin with `FASTGATE_LEASE`, because the queue sets them.
 
+### Shared preparation
+
+When several targets need the same private setup, fastgate checks for stored
+passes first. It runs the remaining shared steps once and keeps their staging
+folder until the workers finish. Each parallel worker gets a private copy of
+regular staged files. When fastgate took an input snapshot before setup, a
+change detected at the worker’s cache lookup blocks that consumer and prevents
+a stored pass. Runs without snapshots, including filtered and uncached runs,
+can use the staged files without that check and store no pass.
+Staging that contains links or special files such as pipes stays serial, as do
+shared outputs, external resources and ordered parts where required.
+
 ### The built-in Rust runner
 
 The built-in Rust runner uses Cargo to build test executables and libtest to list
@@ -110,6 +122,24 @@ touched by five or more fix or revert commits in the last 24 hours when
 those commits did not reduce the net text line count. Use `--json` for
 structured diagnostics. `[beta.intelligence]` is a separate opt-in
 extension setting for future read-only analyzers.
+
+### Reserve for one command
+
+By default fastgate leaves 25% of CPU threads free. On a dedicated machine,
+`fastgate run --set reserve.cpu=0` allows admission up to the machine's full
+width. Active grants, project limits and the process's own limits still apply.
+Use `--set reserve.memory=10%` or `--set reserve.memory-floor=1GiB` to
+change the memory reserve or minimum free memory for this invocation.
+These settings also work with gate, lint, typecheck, queue exec and db session.
+
+Only the home config can persist `[reserve]`. A project cannot set it.
+`fastgate config show --set reserve.cpu=0` identifies the flag. Both
+`run --json` and the saved report show configured settings in `reserve`.
+A null memory value uses the automatic reserve. The `admission` field gives
+the granting run ID, the grant in threads and bytes, and the reserve and
+floor that applied when the queue admitted the run. These can include
+protections held by other runs. A fully reused run needs no grant and reports
+`admission: null`. An inherited grant names the parent that owns it.
 
 ### Disk reserve and temporary files
 

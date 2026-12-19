@@ -27,7 +27,7 @@ pub(super) fn render_selection(
     let steps = std::mem::take(&mut batch.steps);
     let mut warnings = std::mem::take(&mut batch.warnings);
     let mut stale_shared = Vec::new();
-    let mut reports = reports::Reports::new(driver.work);
+    let mut reports = reports::Reports::new(driver.work, driver.lease);
     for target in driver.work.selection {
         if let Some(parts) = driver.parts(target) {
             let packet = render(driver, target, parts, dir, &mut batch)?;
@@ -614,6 +614,7 @@ mod tests {
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
 
             steps: Vec::new(),
+            prepared: None,
             results: Default::default(),
             report_bytes: 0,
             timing_bytes: 0,

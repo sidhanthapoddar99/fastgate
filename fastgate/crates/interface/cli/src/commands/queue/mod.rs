@@ -14,6 +14,7 @@ use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 use fastgate_queue::{Queue, Store};
 use fastgate_schedule::Limits;
 use fastgate_store::{Area, Home};
+use fastgate_workspace::config::{FlagValue, build::reserve::AdmissionReserve};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "queue",
@@ -97,27 +98,33 @@ fn observe() -> Result<(Option<Queue>, Limits, Vec<Diagnostic>), Failure> {
 
 /// The home, opened, and the queue in it with the global config's limits, and the warnings both
 /// raised.
-fn open() -> Result<(Home, Queue, Vec<Diagnostic>), Failure> {
+fn open(flags: &[FlagValue]) -> Result<(Home, Queue, Vec<Diagnostic>), Failure> {
     let located = fastgate_store::locate()?;
     let home = Home::open(&located)?;
-    let (queue, global) = open_for(&home)?;
+    let global = fastgate_workspace::config::load_global(home.root()).map_err(Failure)?;
+    let reserve = AdmissionReserve::for_queue(global.global.reserve, flags).map_err(Failure)?;
+    let queue = open_for(&home, &reserve)?;
     let mut warnings = home.warnings().to_vec();
-    warnings.extend(global);
+    warnings.extend(global.warnings);
     Ok((home, queue, warnings))
 }
 
 /// Opens the queue for a caller that already opened its selected home.
-pub(super) fn open_for(home: &Home) -> Result<(Queue, Vec<Diagnostic>), Failure> {
-    let global = fastgate_workspace::config::load_global(home.root()).map_err(Failure)?;
-    let limits = limits(&global.global.reserve)?;
-    let mut queue = Queue::new(Store::open(home)?, limits);
+pub(super) fn open_for(home: &Home, reserve: &AdmissionReserve) -> Result<Queue, Failure> {
+    let mut queue = Queue::new(
+        Store::open(home)?,
+        limits(reserve.machine.as_ref().unwrap_or(&reserve.effective))?,
+    );
+    if reserve.machine.is_some() {
+        queue.override_reserve(limits(&reserve.effective)?);
+    }
     queue.disk_paths.extend([
         home.root().to_path_buf(),
         Area::Cache.path(home.root()),
         Area::Runs.path(home.root()),
         Area::Logs.path(home.root()),
     ]);
-    Ok((queue, global.warnings))
+    Ok(queue)
 }
 
 /// The queue's limits from the global config's `[reserve]`.

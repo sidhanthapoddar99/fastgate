@@ -1307,7 +1307,7 @@
           "items": {
             "type": "string"
           },
-          "description": "For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.\nEnd a web launcher with `{args}` to invoke a project command directly with the native\npaths, reporter and flags. Use `cache-inputs = \"never\"` with this form.",
+          "description": "For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.\nEnd a web launcher with `{args}` to invoke a project command directly with the native\npaths, reporter and flags. A project driver selects its own inputs and always runs fresh.",
           "default": []
         },
         "executable": {
@@ -2014,7 +2014,7 @@
           "items": {
             "type": "string"
           },
-          "description": "For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.\nEnd a web launcher with `{args}` to invoke a project command directly with the native\npaths, reporter and flags. Use `cache-inputs = \"never\"` with this form.",
+          "description": "For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.\nEnd a web launcher with `{args}` to invoke a project command directly with the native\npaths, reporter and flags. A project driver selects its own inputs and always runs fresh.",
           "default": []
         },
         "executable": {
