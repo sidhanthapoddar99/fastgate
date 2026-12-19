@@ -78,6 +78,7 @@ mod tests {
                 "gate",
                 "last",
                 "lint",
+                "merge",
                 "plan",
                 "run",
                 "times",

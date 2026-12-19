@@ -228,6 +228,7 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
     let sample = match path {
         "lint" | "typecheck" => native_check_sample(),
         "gate" => crate::analysis::gate::fixture(),
+        "merge" => crate::analysis::gate::merge::sample().0,
         _ => Sample::new(),
     };
     if path == "init" {
@@ -247,7 +248,7 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
         .into_iter()
         .map(|e| (e, false));
     for ((run, does), fails) in all.chain(failing.into_iter().map(|e| (e, true))) {
-        if path == "gate" && !fails && common::guard_off() {
+        if matches!(path, "gate" | "merge") && !fails && common::guard_off() {
             continue;
         }
         if !fails

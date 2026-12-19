@@ -47,6 +47,8 @@ pub struct Config {
     pub log: Log,
     /// `[gate] without`: the rungs the project leaves empty on purpose, each once, in order.
     pub gate_without: Vec<crate::config::keys::gate::GateRung>,
+    /// `[merge]`: where `fastgate merge` lands branches and the commands around it.
+    pub merge: Merge,
     /// Everything selection needs.
     pub model: std::sync::Arc<Model>,
     /// What each target runs, by target name.
@@ -107,6 +109,28 @@ impl Config {
             return Ok(());
         }
         super::paths::verify_step(root, &self.external, step)
+    }
+}
+
+/// `[merge]` resolved: plain words, with their places dropped.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Merge {
+    /// The branch that branches land on, when the file names one.
+    pub into: Option<String>,
+    /// The version command's words, empty when the project has none.
+    pub version: Vec<String>,
+    /// The words of the command that runs after a landing, empty when there is none.
+    pub after: Vec<String>,
+}
+
+impl Merge {
+    fn of(section: &crate::config::keys::merge::MergeSection) -> Self {
+        let words = |list: &[Sourced<String>]| list.iter().map(|word| word.value.clone()).collect();
+        Self {
+            into: section.into.as_ref().map(|into| into.value.clone()),
+            version: words(&section.version),
+            after: words(&section.after),
+        }
     }
 }
 
@@ -254,6 +278,7 @@ pub fn resolve(
             fail_fast: resolver.fail_fast(),
             log,
             gate_without,
+            merge: Merge::of(&file.merge),
             model: model.into(),
             graph: RunGraph::compile(&runs),
             runs,
