@@ -355,10 +355,19 @@ fn launch_worker(
         },
         |_| |_: &std::path::Path| {},
     );
-    crate::commands::db::finish_workers(lease, &launched)?;
+    let cleanup = crate::commands::db::retire_workers(lease);
     report.await_stages();
     let capture = (capture, known.len() as u64);
-    settle::settle(report, capture, launched, interrupt, lease.runner_memory())
+    // The worker's verdicts settle first, so a failed cleanup adds to them and erases none.
+    let settled = settle::settle(report, capture, launched, interrupt, lease.runner_memory());
+    match (settled, cleanup) {
+        (Ok(()), cleanup) => cleanup,
+        (Err(failure), Ok(())) => Err(failure),
+        (Err(mut failure), Err(cleanup)) => {
+            failure.0.extend(cleanup.0);
+            Err(failure)
+        }
+    }
 }
 
 pub(super) fn io_fault(why: impl std::fmt::Display) -> Failure {

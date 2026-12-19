@@ -37,7 +37,7 @@ fn finished(report: &str, ended: Ended, interrupted: bool) -> (u8, String) {
     let outcome = finish(
         &ctx,
         file,
-        (&finished, interrupted),
+        (&finished, interrupted, Vec::new()),
         Vec::new(),
         peaks,
         None,
