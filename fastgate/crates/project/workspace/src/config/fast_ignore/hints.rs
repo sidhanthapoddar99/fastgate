@@ -20,6 +20,11 @@ fn literal(path: &Path) -> Option<String> {
     (!line.is_empty()).then_some(line)
 }
 
+fn rule_file(base: &Path) -> Option<String> {
+    let file = fastgate_base::path::slashes(&base.join(".fastignore"))?;
+    (!file.contains('`') && !file.contains(char::is_control)).then_some(file)
+}
+
 impl FastIgnore {
     pub fn has_exceptions(&self) -> bool {
         !self.rules.exceptions.is_empty()
@@ -39,32 +44,51 @@ impl FastIgnore {
             .skip(1)
             .find(|p| self.rules.folders.contains_key(*p) && !local.skips(p, true))
             .unwrap_or(Path::new(""));
-        let file = fastgate_base::path::slashes(&base.join(".fastignore"))?;
-        if file.contains('`') || file.contains(char::is_control) {
-            return None;
-        }
+        let file = rule_file(base)?;
         let line = literal(path.strip_prefix(base).ok()?)?;
-        let mut parents = Vec::new();
-        let mut keep = Vec::new();
-        for parent in path
+        let keep = local.reopen(base, path)?;
+        Some(format!(
+            "{START}{line}` to `{file}`. If a test reads it, add {keep} to keep it counted and silence this hint. {END}"
+        ))
+    }
+
+    /// Every parent we reopen activates its own rules. Start a new group
+    /// there so older exceptions cannot also expose the child's siblings.
+    fn reopen<'p>(&self, mut base: &'p Path, path: &'p Path) -> Option<String> {
+        let closed = path
             .ancestors()
             .skip(1)
-            .filter(|p| !p.as_os_str().is_empty())
+            .take_while(|p| *p != base)
+            .collect::<Vec<_>>();
+        let mut steps = Vec::new();
+        let mut lines = Vec::new();
+        for parent in closed
+            .into_iter()
+            .rev()
+            .skip_while(|p| !self.skips(p, true))
         {
-            if local.skips(parent, true) {
-                parents.push(parent)
+            let folder = literal(parent.strip_prefix(base).ok()?)?;
+            lines.push(format!("!{folder}/"));
+            if self.rules.folders.contains_key(parent) {
+                steps.push(format!(
+                    "`{}` to `{}`",
+                    lines.join("`, then `"),
+                    rule_file(base)?
+                ));
+                base = parent;
+                lines.clear();
+                lines.push("/*".to_owned());
+            } else {
+                lines.push(format!("{folder}/*"));
             }
         }
-        for parent in parents.into_iter().rev() {
-            let folder = literal(parent.strip_prefix(base).ok()?)?;
-            keep.push(format!("!{folder}/"));
-            keep.push(format!("{folder}/*"));
+        lines.push(format!("!{}", literal(path.strip_prefix(base).ok()?)?));
+        let mut last = format!("`{}`", lines.join("`, then `"));
+        if !steps.is_empty() {
+            last.push_str(&format!(" to `{}`", rule_file(base)?))
         }
-        keep.push(format!("!{line}"));
-        let keep = keep.join("`, then `");
-        Some(format!(
-            "{START}{line}` to `{file}`. If a test reads it, add `{keep}` to keep it counted and silence this hint. {END}"
-        ))
+        steps.push(last);
+        Some(steps.join(", then add "))
     }
 
     /// The advice alone, without unrelated output from the saved run.

@@ -266,7 +266,7 @@ impl<'a> Walk<'a> {
                 (children, kind)
             }
         };
-        if by_name.is_none() && kind == Kind::Cache && !self.lifted(path, Proof::Tagged) {
+        if by_name.is_none() && kind == Kind::Cache && !self.lifted(path, true, Proof::Tagged) {
             return Ok(());
         }
         if kind != Kind::Files {
@@ -312,16 +312,16 @@ impl<'a> Walk<'a> {
         // A link leads elsewhere, so its name says nothing of the folder it leads to: that
         // folder's own files decide, as they did before names made outputs.
         let by_text = matches!(proof, Proof::Cache | Proof::Made);
-        if by_text && is_link(&self.look.root.join(path)) || self.lifted(path, proof) {
+        if by_text && is_link(&self.look.root.join(path)) || self.lifted(path, dir, proof) {
             return None;
         }
         Some(proof)
     }
 
-    fn lifted(&self, path: &str, proof: Proof) -> bool {
+    fn lifted(&self, path: &str, dir: bool, proof: Proof) -> bool {
         match proof {
             Proof::Made => false,
-            Proof::Excluded => self.globs.lifts(path, &self.look.exclude),
+            Proof::Excluded => self.globs.lifts(path, dir),
             Proof::Tool | Proof::Tagged | Proof::Cache => {
                 self.globs.spells(path)
                     || self.globs.named(path)

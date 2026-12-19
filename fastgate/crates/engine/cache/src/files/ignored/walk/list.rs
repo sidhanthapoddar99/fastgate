@@ -84,7 +84,7 @@ impl Walk<'_> {
             if !self.look.exclude.is_empty() {
                 let at = format!("{path}/{name}");
                 if self.look.exclude.skips(at.as_ref(), kind.is_dir())
-                    && !self.globs.lifts(&at, &self.look.exclude)
+                    && !self.globs.lifts(&at, kind.is_dir())
                 {
                     continue;
                 }

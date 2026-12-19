@@ -2,6 +2,7 @@
 //! its runner needs. Other projects can narrow the boundary to the paths they use.
 
 mod budget;
+mod explicit_reads;
 mod hints;
 
 pub(super) use hints::assert_hint;

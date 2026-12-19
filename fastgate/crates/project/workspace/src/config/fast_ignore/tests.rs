@@ -104,3 +104,38 @@ fn the_hint_uses_the_deepest_file_that_can_decide_and_quotes_git_literals() {
     fixed.refresh_hints(&mut hint);
     assert!(hint.is_empty());
 }
+
+#[test]
+fn reopening_a_parent_also_handles_its_newly_active_rules() {
+    let mut files = BTreeMap::from([
+        (".fastignore".to_owned(), "/logs/\n".to_owned()),
+        (
+            "logs/.fastignore".to_owned(),
+            "/input\n!/other\n".to_owned(),
+        ),
+    ]);
+    let path = Path::new("logs/input");
+    let mut hint = FastIgnore::parse(files.clone())
+        .unwrap()
+        .hint(path)
+        .unwrap();
+    let (_, advice) = hint.split_once("If a test reads it, add ").unwrap();
+    let (steps, _) = advice.split_once(" to keep it counted").unwrap();
+    for step in steps.split(", then add ") {
+        let (lines, file) = step
+            .split_once("` to `")
+            .map_or((step, ".fastignore"), |(lines, file)| {
+                (lines, file.trim_end_matches('`'))
+            });
+        let text = files.get_mut(file).expect("a named rule file");
+        for line in lines.split("`, then `") {
+            text.push_str(line.trim_matches('`'));
+            text.push('\n');
+        }
+    }
+    let fixed = FastIgnore::parse(files).unwrap();
+    assert!(fixed.keeps(path, false), "{hint}");
+    assert!(fixed.skips("logs/other".as_ref(), false), "{hint}");
+    fixed.refresh_hints(&mut hint);
+    assert!(hint.is_empty());
+}

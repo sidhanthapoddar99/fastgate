@@ -19,7 +19,6 @@ use super::{Files, Opens, Stop};
 use crate::Unkeyable;
 use crate::key::feed;
 use crate::outputs::Outputs;
-use crate::outputs::excluded;
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Pattern;

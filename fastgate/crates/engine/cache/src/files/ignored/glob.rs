@@ -1,6 +1,6 @@
 //! The globs and folders of a [`Wanted`], for paths relative to the checkout's top.
 
-use super::{Wanted, excluded};
+use super::Wanted;
 use crate::Unkeyable;
 use crate::globs::{GlobScope, literal};
 use fastgate_workspace::boundary::{Scope, Tracking};
@@ -102,20 +102,17 @@ impl Globs {
                 })
     }
 
-    /// The path counts although `exclude` takes one of its names out, because the config names it
-    /// more closely.
-    pub(super) fn lifts(
-        &self,
-        path: &str,
-        exclude: &fastgate_workspace::config::FastIgnore,
-    ) -> bool {
-        let also = |path| self.also.includes(path) || self.also.can_contain(path);
+    /// Explicit inputs override project exclusions. A matching prefix justifies
+    /// entering a folder, never retaining an unrelated file inside it.
+    pub(super) fn lifts(&self, path: &str, dir: bool) -> bool {
         let at = Path::new(path);
-        let near = |start: &PathBuf| at.starts_with(start) || start.starts_with(at);
-        let mut starts = self
-            .starts
+        self.inside(path).is_some_and(|own| {
+            self.also.includes(own)
+                || self.reads.includes(own)
+                || dir && (self.also.can_contain(own) || self.reads.can_contain(own))
+        }) || self
+            .whole
             .iter()
-            .filter(|start| excluded(exclude, start) || exclude.skips(start, true));
-        self.inside(path).is_some_and(also) || starts.any(near)
+            .any(|folder| at.starts_with(folder) || dir && folder.starts_with(at))
     }
 }
