@@ -41,6 +41,12 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
 
 3. Repeat the same run to check eligibility. Inspect `fastgate why <target>` if the second run still launches the target. A fresh run can be required.
 
+When ignored inputs differ from a verified pass, `fastgate why <target>` shows up to eight added or changed paths and the run that supplied the pass. Use `fastgate why <target> --run <id>` for the comparison saved at that lookup. In JSON, `cache.changed_ignored.origin` identifies the pass. The separate `changed` list compares with the previous decision, which could have failed. A change can be a file stamp. The comparison cannot say who wrote a file.
+
+Fastgate takes every displayed name from the checkout at lookup time. It counts removed paths without naming them. It also counts names hidden by the current redactor. In JSON these counts are `removed` and `protected` under `cache.changed_ignored`. A partial comparison gives lower bounds. A saved report keeps the names that were visible at that lookup.
+
+The evidence has a 1 MiB limit per checkout and target. Large maps keep both ends in path order. A partial result can omit paths because of that limit, the display limit, protected names or missing evidence. Older runs may have no path detail. On Linux, `fastgate cache status` counts this evidence as traces and `fastgate cache prune --apply` applies the trace budget. Removing evidence leaves the pass valid. A cache hit does not rebuild the evidence. A busy writer skips the trace and leaves the verdict intact.
+
 Never exclude a file that a test reads, because fastgate would then reuse a pass after that file changed.
 
 Look at the other targets too. A target that writes into a shared folder makes every target that reads the folder run again, so fix the writer.

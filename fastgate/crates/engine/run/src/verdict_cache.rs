@@ -95,6 +95,7 @@ pub struct Run<'a> {
     languages: &'a Languages<'a>,
     answers: tools::Answers,
     sources: reach::Sources,
+    redactor: std::sync::OnceLock<crate::process::redact::Redactor>,
     reload: Reload<'a>,
     run_id: &'a str,
     dir: &'a fastgate_base::fs::claimed::Claimed,
@@ -213,6 +214,7 @@ pub struct Finished {
 }
 
 struct Pending {
+    missed: bool,
     /// The watch on the ignored files the key leaves out, while the target runs.
     watch: boundary::Watch,
     /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
@@ -257,6 +259,7 @@ impl<'a> Run<'a> {
             scoped: run.scoped,
             languages: run.languages,
             answers: tools::Answers::new(keys),
+            redactor: std::sync::OnceLock::new(),
             sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
             reload,
             run_id: run.run_id,
@@ -376,16 +379,24 @@ impl<'a> Run<'a> {
         self.keep_notes(reused)
     }
 
+    fn redactor(&self) -> &crate::process::redact::Redactor {
+        self.redactor
+            .get_or_init(|| run_redactor(&self.loaded.config, None))
+    }
+
     /// Keeps each decision's note with the store, its reason masked as the run's output is.
     fn keep_notes(
         &self,
         decisions: impl IntoIterator<Item = (String, (Option<VerdictKey>, VerdictNote))>,
     ) -> Notes {
-        let redactor = run_redactor(&self.loaded.config, None);
+        let redactor = self.redactor();
         decisions
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                if let Some(changes) = &mut note.changed_ignored {
+                    changes.redact(|name| redactor.protects(name));
+                }
                 let _ = self
                     .store
                     .keep_verdict_note(&self.loaded.root, &name, key, note.clone());
@@ -421,6 +432,22 @@ impl<'a> Run<'a> {
             || self.store.stored_since(&pending.key, pending.looked)
     }
 
+    fn explain_ignored_miss(&mut self, name: &str, pending: &Pending) {
+        // The starter and coordinator discard misses. Only the run that
+        // retains this decision compares the original snapshot, before publication.
+        if pending.missed
+            && let Some((_, note)) = self.decisions.get_mut(name)
+        {
+            note.changed_ignored = self.store.ignored_changes(
+                &self.loaded.root,
+                name,
+                &pending.key,
+                pending.before.inputs().whole(),
+                note.ignored_pass.as_ref(),
+            );
+        }
+    }
+
     /// Stores the passes the run proved. `cap` says whether the run's unit kept clear of its hard
     /// memory cap, read once every target here has ended: an `Err` gives why no pass is stored,
     /// because an allocation the cap refused can end in a passing exit.
@@ -441,6 +468,7 @@ impl<'a> Run<'a> {
             let Some(mut pending) = self.pending.remove(&target.name) else {
                 continue;
             };
+            self.explain_ignored_miss(&target.name, &pending);
             if target.reused.is_none()
                 && target.status != TargetStatus::NotRun
                 && let Some(cause) = pending.before.warning.as_deref()
@@ -448,7 +476,7 @@ impl<'a> Run<'a> {
             {
                 self.wrong.push(Diagnostic::warning(
                     &fastgate_diag::codes::select::TEST_INPUTS_UNKNOWN,
-                    run_redactor(&self.loaded.config, None).apply(cause),
+                    self.redactor().apply(cause),
                 ));
             }
             if target.ran_red() && self.can_have_a_pass(&target.name, &pending) {
@@ -522,7 +550,7 @@ impl<'a> Run<'a> {
                 *note = fresh("the run could not retain the reuse evidence");
             }
         }
-        let redactor = run_redactor(&self.loaded.config, None);
+        let redactor = self.redactor();
         let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
             report
                 .targets
@@ -567,6 +595,24 @@ impl<'a> Run<'a> {
             }
         }
         ended
+    }
+
+    fn record_ignored(&mut self, name: &str, key: &VerdictKey, snapshot: &Snapshot) {
+        let Some((_, note)) = self.decisions.get_mut(name) else {
+            return;
+        };
+        let whole = snapshot.inputs().whole();
+        if self.store.bind_ignored(note, key, whole, self.run_id)
+            && let Some(whole) = whole
+        {
+            let redactor = self
+                .redactor
+                .get_or_init(|| run_redactor(&self.loaded.config, None));
+            self.store
+                .keep_ignored(&self.loaded.root, name, note, whole, |path| {
+                    redactor.protects(path)
+                });
+        }
     }
 
     fn publish(
@@ -669,9 +715,14 @@ impl<'a> Run<'a> {
                 pass,
                 artifacts,
             );
+            if let Some(created) = &reused {
+                self.record_ignored(&target.name, created, &after);
+            } else if saved.is_ok() {
+                self.record_ignored(&target.name, key, &pending.before);
+            }
             if saved.is_ok() {
                 self.keep_learned(&target.name, learned, &after);
-                if !reused {
+                if reused.is_none() {
                     self.tell_what_it_left(&target.name, &outputs);
                 }
                 return Ok(match self.scoped.contains_key(&target.name) {
@@ -743,7 +794,7 @@ impl<'a> Run<'a> {
         let Some((path, name)) = moved else {
             return;
         };
-        let shown = run_redactor(&self.loaded.config, None).apply(&path.display().to_string());
+        let shown = self.redactor().apply(&path.display().to_string());
         self.wrong.push(Diagnostic::warning(
             &fastgate_diag::codes::run::RUN_WRITES_INPUT,
             format!(
@@ -762,7 +813,7 @@ impl<'a> Run<'a> {
         let Some(text) = left::left_behind(target, appeared, appeared.exclude(), written) else {
             return;
         };
-        let shown = run_redactor(&self.loaded.config, None).apply(&text);
+        let shown = self.redactor().apply(&text);
         self.wrong.push(Diagnostic::warning(
             &fastgate_diag::codes::run::RUN_LEAVES_INPUT,
             shown,
@@ -774,7 +825,7 @@ impl<'a> Run<'a> {
         let Some(boundary) = self.run_started else {
             return Vec::new();
         };
-        let redactor = run_redactor(&self.loaded.config, None);
+        let redactor = self.redactor();
         before
             .inputs()
             .changed_since(boundary, 3)
@@ -964,6 +1015,8 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         code: None,
         why: why.into(),
         changed: Vec::new(),
+        changed_ignored: None,
+        ignored_pass: None,
         changed_environment: ChangedEnvironment::Unchanged,
         origin: None,
         unwatched: Vec::new(),

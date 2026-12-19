@@ -116,6 +116,12 @@ impl Redactor {
         masked.with_values([filter.text().to_owned(), private_name.to_owned()])
     }
 
+    /// Whether masking could cover any part of this name, without allocating
+    /// the masked text for each candidate in a file inventory.
+    pub(crate) fn protects(&self, text: &str) -> bool {
+        self.values.iter().any(|value| text.contains(value)) || url_passwords(text).next().is_some()
+    }
+
     /// Masks the original text once, including overlapping values.
     pub fn apply(&self, text: &str) -> String {
         mask_values(text, &self.values)

@@ -42,6 +42,15 @@ fn a_run_that_leaves_a_counted_ignored_file_says_so_and_the_next_run_counts_it()
     let report = project.fresh("the run after it counts the new file");
     let changed = &target(&report, "t")["cache"]["changed"];
     assert_eq!(changed, &serde_json::json!(["ignored files"]), "{report}");
+    let diff = &target(&report, "t")["cache"]["changed_ignored"];
+    assert!(
+        diff["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == "gen/f1.txt" && entry["change"] == "added"),
+        "{diff}"
+    );
     assert!(left(&report).is_empty(), "nothing appeared: {report}");
     project.reused("the third run");
 
@@ -81,3 +90,76 @@ fn many_files_left_behind_are_named_up_to_a_bound_and_counted() {
     assert_eq!(said.len(), 1, "{report}");
     assert!(said[0].contains("and 65 more files appeared"), "{report}");
 }
+
+#[test]
+fn ignored_paths_are_compared_with_the_pass_and_frozen_for_why() {
+    let project = Project::command(COMMAND);
+    project.write(".gitignore", "/target\n/gen/\n");
+    project.write("gen/a.txt", "previous");
+    project.write("gen/b.txt", "removed");
+    commit(project.root(), "count ignored data");
+    let first = project.fresh_once("baseline pass");
+    project.write("gen/a.txt", "secret contents never shown");
+    std::fs::remove_file(project.root().join("gen/b.txt")).unwrap();
+    project.write("gen/c.txt", "added");
+    let report = project.fresh("ignored files differ");
+    let detail = &target(&report, "t")["cache"]["changed_ignored"];
+    assert_eq!(
+        detail,
+        &serde_json::json!({
+            "origin": first["run_id"], "partial": false, "removed": 1,
+            "paths": [
+                {"path":"gen/a.txt", "change":"changed"},
+                {"path":"gen/c.txt", "change":"added"}
+            ]
+        })
+    );
+    let id = report["run_id"].as_str().unwrap();
+    for args in [vec!["why", "t"], vec!["why", "t", "--run", id, "--json"]] {
+        let out = project.sample.kept_command().args(&args).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            out.status.success() && !text.contains("gen/b.txt"),
+            "{text}"
+        );
+        assert!(!text.contains("secret contents"), "{text}");
+        if args.len() == 2 {
+            assert!(
+                text.contains("1 ignored file removed") && text.contains("gen/c.txt"),
+                "{text}"
+            );
+            let same = project.reused("replacement pass");
+            assert!(target(&same, "t")["cache"].get("changed_ignored").is_none());
+        }
+    }
+}
+
+#[test]
+fn a_failed_run_cannot_replace_the_ignored_baseline() {
+    let project = Project::command(COMMAND);
+    project.write("note", &format!("{NOTE}test ! -f 'GIT/stop'\n"));
+    project.write(".gitignore", "/target\n/gen/\n");
+    project.write("gen/a.txt", "old");
+    commit(project.root(), "one failed attempt");
+    let first = project.fresh("baseline");
+    project.write("gen/a.txt", "new");
+    let stop = project.git.join("stop");
+    std::fs::write(&stop, "").unwrap();
+    let output = project
+        .sample
+        .kept_command()
+        .args(["run", "--json", "t"])
+        .output()
+        .unwrap();
+    let (failed, code) = crate::common::document(&output);
+    assert_eq!(code, 1, "{failed}");
+    std::fs::remove_file(stop).unwrap();
+    let retry = project.fresh_once("retry with the same ignored files");
+    let cache = &target(&retry, "t")["cache"];
+    assert!(cache.get("changed").is_none(), "{cache}");
+    assert_eq!(cache["changed_ignored"]["origin"], first["run_id"]);
+    assert_eq!(cache["changed_ignored"]["paths"][0]["path"], "gen/a.txt");
+}
+
+#[cfg(target_os = "linux")]
+mod evidence;
