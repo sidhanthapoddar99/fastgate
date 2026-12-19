@@ -16,7 +16,8 @@ use fastgate_diag::codes::config::LOCAL_CHANGES_GATE;
 use fastgate_workspace::config::load::{LayerKind, Loaded};
 use fastgate_workspace::config::tree::Node;
 use fastgate_workspace::git::{Repo, run_git};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// The flag's name.
@@ -138,46 +139,110 @@ fn defined_by(repo: &Repo, commit: &str, loaded: &Loaded) -> Result<(), String> 
     ))
 }
 
-/// Adds `file`, and each link it passes through to the file it reaches, as paths from `top`.
+/// Adds `file`, each link on the way to it, folder links included, and the file it reaches, as
+/// paths from `top`. The path is walked one name at a time, so a link is named before it is
+/// followed; resolving a folder first would hide a link that only this checkout has.
 fn chain(top: &Path, file: &Path, wanted: &mut BTreeSet<String>) -> Result<(), String> {
-    let mut at = file.to_owned();
-    for _ in 0..HOPS {
-        let named = match (at.parent(), at.file_name()) {
-            (Some(folder), Some(name)) => real_folder(folder)?.join(name),
-            _ => return Err(format!("{} is not a file", at.display())),
-        };
-        let from_top = named
-            .strip_prefix(top)
-            .ok()
-            .and_then(Path::to_str)
-            .ok_or_else(|| {
-                format!(
-                    "the config file {} is outside the checkout {}",
-                    named.display(),
-                    top.display()
-                )
-            })?;
-        wanted.insert(from_top.replace(std::path::MAIN_SEPARATOR, "/"));
-        let meta = std::fs::symlink_metadata(&named)
-            .map_err(|why| format!("{} could not be read ({why})", named.display()))?;
-        if !meta.file_type().is_symlink() {
-            return Ok(());
+    let mut left = names(&inside(top, file)?)?;
+    let (mut at, mut hops) = (top.to_owned(), 0);
+    while let Some(name) = left.pop_front() {
+        if name == ".." {
+            if at == top {
+                return Err(outside(top, file));
+            }
+            at.pop();
+            continue;
         }
-        let target = std::fs::read_link(&named)
-            .map_err(|why| format!("{} could not be read ({why})", named.display()))?;
-        at = named
-            .parent()
-            .map_or(target.clone(), |folder| folder.join(&target));
+        at.push(&name);
+        let meta = std::fs::symlink_metadata(&at).map_err(|why| unreadable(&at, &why))?;
+        let link = meta.file_type().is_symlink();
+        if link || left.is_empty() {
+            wanted.insert(from_top(top, &at)?);
+        }
+        if !link {
+            continue;
+        }
+        hops += 1;
+        if hops > HOPS {
+            return Err(format!(
+                "{} passes through more than {HOPS} links",
+                file.display()
+            ));
+        }
+        for name in names(&followed(top, &mut at)?)?.into_iter().rev() {
+            left.push_front(name);
+        }
     }
-    Err(format!(
-        "{} passes through more than {HOPS} links",
-        file.display()
-    ))
+    Ok(())
+}
+
+/// `file` as a path from `top`. One given through a folder outside the checkout has that folder
+/// resolved, because only links inside the checkout can be named.
+fn inside(top: &Path, file: &Path) -> Result<PathBuf, String> {
+    if let Ok(inside) = file.strip_prefix(top) {
+        return Ok(inside.to_owned());
+    }
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+        return Err(outside(top, file));
+    };
+    let real = real_folder(folder)?.join(name);
+    real.strip_prefix(top)
+        .map(Path::to_owned)
+        .map_err(|_| outside(top, file))
+}
+
+/// The link at `at`'s target, as names to walk from its folder, which `at` becomes; an absolute
+/// target is walked from `top`.
+fn followed(top: &Path, at: &mut PathBuf) -> Result<PathBuf, String> {
+    let target = std::fs::read_link(&*at).map_err(|why| unreadable(at, &why))?;
+    at.pop();
+    if !target.is_absolute() {
+        return Ok(target);
+    }
+    *at = top.to_owned();
+    target
+        .strip_prefix(top)
+        .map(Path::to_owned)
+        .map_err(|_| outside(top, &target))
+}
+
+/// `at` as a path from `top`, with `/` between names, as git names it.
+fn from_top(top: &Path, at: &Path) -> Result<String, String> {
+    let inside = at.strip_prefix(top).ok().and_then(Path::to_str);
+    let inside = inside.ok_or_else(|| outside(top, at))?;
+    Ok(inside.replace(std::path::MAIN_SEPARATOR, "/"))
+}
+
+fn outside(top: &Path, path: &Path) -> String {
+    format!(
+        "the config file {} is outside the checkout {}",
+        path.display(),
+        top.display()
+    )
+}
+
+fn unreadable(path: &Path, why: &std::io::Error) -> String {
+    format!("{} could not be read ({why})", path.display())
+}
+
+/// The names of a relative path, with `.` left out and `..` kept.
+fn names(path: &Path) -> Result<VecDeque<OsString>, String> {
+    use std::path::Component;
+    path.components()
+        .filter(|part| *part != Component::CurDir)
+        .map(|part| match part {
+            Component::Normal(name) => Ok(name.to_owned()),
+            Component::ParentDir => Ok(OsString::from("..")),
+            _ => Err(format!(
+                "{} is not a path inside the checkout",
+                path.display()
+            )),
+        })
+        .collect()
 }
 
 fn real_folder(folder: &Path) -> Result<PathBuf, String> {
-    std::fs::canonicalize(folder)
-        .map_err(|why| format!("{} could not be read ({why})", folder.display()))
+    std::fs::canonicalize(folder).map_err(|why| unreadable(folder, &why))
 }
 
 /// With `--exact`, a warning that names what the machine's local files define or change in the
