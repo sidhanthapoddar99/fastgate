@@ -103,6 +103,19 @@ pub(crate) fn status_from_raw(raw: i32) -> std::process::ExitStatus {
     }
 }
 
+/// The status of a process that exited with `code`: Unix keeps the code above the signal byte, Windows keeps it as is.
+#[cfg(test)]
+pub(crate) fn status_from_code(code: i32) -> std::process::ExitStatus {
+    #[cfg(unix)]
+    {
+        status_from_raw(code << 8)
+    }
+    #[cfg(windows)]
+    {
+        status_from_raw(code)
+    }
+}
+
 /// The signal that ended a process, where the platform ends processes by signal.
 pub(crate) fn ending_signal(status: std::process::ExitStatus) -> Option<i32> {
     #[cfg(unix)]
