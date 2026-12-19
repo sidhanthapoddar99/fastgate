@@ -2141,7 +2141,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of every file the template is built from, such as the\nmigrations and the script that applies them. A change to any of them builds a new template.\nAt least one. A word of `build-template` that names a project file is hashed too.",
+          "description": "Globs, relative to the project root, of every file the template is built from, such as the\nmigrations and the script that applies them. A change to any of them builds a new template.\nAt least one. A word of `build-template` that names a project file is hashed too. Under\n`--changed`, a changed, added or deleted file that one of them names selects every target on\nthe database. Git lists no ignored file, so a new file that Git ignores selects a target\nonly when the target names it in `include-ignored`.",
           "default": []
         },
         "build-template": {

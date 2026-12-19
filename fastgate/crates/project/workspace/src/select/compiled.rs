@@ -3,6 +3,7 @@
 //! [`Compiled::new`] is the one way to get one, so selection never meets a dangling name or a glob
 //! that was never compiled.
 
+mod database;
 mod shape;
 
 use crate::boundary::Tracking;
@@ -25,8 +26,8 @@ struct CompiledModel {
     filters: BTreeMap<usize, crate::boundary::Filter>,
     /// Each target's `reads`, for the targets that have any.
     reads: BTreeMap<String, PatternSet>,
-    /// Each target's `database_reads`, for the targets that have any.
-    database_reads: BTreeMap<String, PatternSet>,
+    /// Each test database that a target names, by name, with the targets that name it.
+    databases: BTreeMap<String, (database::Matcher, Vec<String>)>,
     ignore_untracked: PatternSet,
 }
 
@@ -62,7 +63,7 @@ impl Compiled {
             }
         }
         let mut reads = BTreeMap::new();
-        let mut database_reads = BTreeMap::new();
+        let databases = database::matchers(&model);
         for (name, target) in &model.targets {
             let what = format!("the `reads` of target `{name}`");
             let inputs: Vec<_> = target.inputs().cloned().collect();
@@ -70,12 +71,6 @@ impl Compiled {
                 && !set.is_empty()
             {
                 reads.insert(name.clone(), set);
-            }
-            let what = format!("the database paths of target `{name}`");
-            if let Some(set) = PatternSet::new(&target.database_reads, &what, &mut faults)
-                && !set.is_empty()
-            {
-                database_reads.insert(name.clone(), set);
             }
         }
         let ignore_untracked = PatternSet::new(
@@ -90,7 +85,7 @@ impl Compiled {
                     rules,
                     filters,
                     reads,
-                    database_reads,
+                    databases,
                     ignore_untracked,
                 }),
             }),
@@ -113,33 +108,50 @@ impl Compiled {
         &self.data.rules
     }
 
-    /// The targets whose `reads`, `rewrites` or database paths match the path, each once, with the
-    /// glob that matched, its own reads first.
+    /// The targets whose `reads` or `rewrites` match the path, each with the glob that matched.
     pub fn readers<'a>(
         &'a self,
         path: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a crate::select::model::Pattern)> + 'a {
-        let first = move |(name, set): (&'a String, &'a PatternSet)| {
-            set.first_match(path).map(|p| (name.as_str(), p))
-        };
-        let reads = &self.data.reads;
-        let own = reads.iter().filter_map(first);
-        let database = self.data.database_reads.iter().filter(move |(name, _)| {
-            reads
-                .get(*name)
-                .is_none_or(|set| set.first_match(path).is_none())
-        });
-        own.chain(database.filter_map(first))
+        self.data
+            .reads
+            .iter()
+            .filter_map(move |(name, set)| set.first_match(path).map(|p| (name.as_str(), p)))
     }
 
-    /// The glob of the target's database paths that matches the path, when one does: the path
-    /// builds or serves the database that every case of the target runs on.
+    /// The targets whose test database the path builds or serves, each with the database's name
+    /// and the input or command word that matched.
+    pub fn database_readers<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'a str, &'a crate::select::model::Pattern)> + 'a {
+        self.data
+            .databases
+            .iter()
+            .flat_map(move |(name, (matcher, targets))| {
+                let hit = matcher.first_match(path);
+                let targets = hit.map_or(&[][..], |_| targets.as_slice());
+                targets
+                    .iter()
+                    .filter_map(move |target| Some((target.as_str(), name.as_str(), hit?)))
+            })
+    }
+
+    /// The input or command word of the target's test database that matches the path, when the
+    /// target names a database and one does.
     pub fn database_read(
         &self,
         target: &str,
         path: &str,
     ) -> Option<&crate::select::model::Pattern> {
-        self.data.database_reads.get(target)?.first_match(path)
+        let name = self.data.model.targets.get(target)?.database.as_ref()?;
+        self.data.databases.get(name)?.0.first_match(path)
+    }
+
+    /// Whether the target names a test database.
+    pub fn has_database(&self, target: &str) -> bool {
+        let target = self.data.model.targets.get(target);
+        target.is_some_and(|target| target.database.is_some())
     }
 
     /// Every target `reads` glob or `rewrites` file that matches the path: the target and the

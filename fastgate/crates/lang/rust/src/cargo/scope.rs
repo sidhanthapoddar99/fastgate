@@ -82,8 +82,12 @@ const DATABASE: &str =
 /// A changed path that builds or serves the target's test database. Any case of any package may
 /// read the database, so the change narrows the target to no package.
 fn database_path<'c>(loaded: &Loaded, target: &str, changes: &'c Changes) -> Option<&'c str> {
+    let compiled = &loaded.compiled;
+    if !compiled.has_database(target) {
+        return None;
+    }
     let mut paths = changes.paths.iter().map(String::as_str);
-    paths.find(|path| loaded.compiled.database_read(target, path).is_some())
+    paths.find(|path| compiled.database_read(target, path).is_some())
 }
 
 /// What a target runs when `readers` says who reads its `data` files.

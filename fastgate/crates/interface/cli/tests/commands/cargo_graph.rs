@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::fs;
 
 mod data_readers;
+mod database;
 mod scope;
 
 #[test]
