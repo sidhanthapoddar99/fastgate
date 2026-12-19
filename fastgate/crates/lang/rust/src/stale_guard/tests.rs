@@ -429,3 +429,21 @@ fn a_package_outside_the_workspace_is_known_by_its_manifest() {
     assert_eq!(found.linked(&outer).map(String::as_str), Some("outer"));
     assert!(found.roots.contains(&root.join("m")));
 }
+
+#[test]
+fn a_clock_probe_in_an_existing_store_keeps_the_output_root_still() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("build");
+    // A clock sample alone cannot make a cold folder eligible for cleanup.
+    assert!(state::touch_marker(&output).is_some());
+    assert!(!state::has_records(&output));
+    let store = state::store_dir(&output);
+    fs::create_dir(&store).unwrap();
+    if let Ok(folder) = fs::File::open(&output) {
+        folder.set_modified(std::time::UNIX_EPOCH).unwrap();
+    }
+    let before = fs::metadata(&output).unwrap().modified().unwrap();
+    assert!(state::touch_marker(&output).is_some());
+    assert_eq!(fs::metadata(&output).unwrap().modified().unwrap(), before);
+    assert!(fs::read_dir(store).unwrap().next().is_none());
+}

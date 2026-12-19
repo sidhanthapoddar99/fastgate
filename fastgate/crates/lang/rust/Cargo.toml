@@ -19,6 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 syn.workspace = true
+tempfile.workspace = true
 toml.workspace = true
 
 # Every process a run starts inherits the open lock of its build lane, which the standard library
@@ -31,7 +32,6 @@ fastgate-workspace = { workspace = true, features = ["test-project"] }
 # A test build takes its scratch from the fixture runtime, never the account's.
 fastgate-exec = { workspace = true, features = ["test-scratch"] }
 fastgate-run = { workspace = true, features = ["test-scratch"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

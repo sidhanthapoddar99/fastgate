@@ -140,3 +140,19 @@ fn a_worker_reports_only_the_real_change_beside_installed_packages() {
     assert_eq!(before.changed(&after), expected);
     assert_eq!(after.worker_changes(&details_of(&before)), expected);
 }
+
+#[test]
+fn guard_records_are_private_but_an_adjacent_cargo_program_is_observed() {
+    let c = Checkout::new("");
+    c.write("app/dist/build/.rustc_info.json", "{}");
+    let guard = "app/dist/build/.fastgate-build-guard";
+    c.write(&format!("{guard}/u-test.rec"), "old");
+    c.write("app/dist/build/debug/tool.wasm", "one");
+    let before = proof(&c);
+    c.write(&format!("{guard}/u-test.rec"), "new");
+    c.write(&format!("{guard}/max-invoked-test.rec"), "new");
+    let after = proof(&c);
+    assert_eq!(before, after);
+    c.write("app/dist/build/debug/tool.wasm", "two");
+    changed(&after, &proof(&c), "app/dist/build/debug/tool.wasm");
+}
