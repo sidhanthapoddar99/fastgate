@@ -315,6 +315,21 @@
         "why": { "type": "string" },
         "origin": { "type": "string" },
         "changed": { "type": "array", "items": { "type": "string" } },
+        "preparation": {
+          "type": "object",
+          "description": "Input changes across shared step execution. The named step identifies the recipe. Another process may have written the files.",
+          "required": ["step", "outcome", "count", "paths", "protected", "removed", "remedy"],
+          "additionalProperties": false,
+          "properties": {
+            "step": { "type": "string" },
+            "outcome": { "enum": ["blocked", "retried", "unproven"] },
+            "count": { "type": "integer", "minimum": 0, "description": "Total differing paths including protected and removed entries, or zero when no path evidence is available." },
+            "paths": { "type": "array", "maxItems": 3, "items": { "type": "string" } },
+            "protected": { "type": "integer", "minimum": 0 },
+            "removed": { "type": "integer", "minimum": 0 },
+            "remedy": { "type": "string" }
+          }
+        },
         "changed_ignored": {
           "type": "object",
           "description": "Ignored entries differing from the verified pass at lookup. An entry can reflect a stamp change. Partial results omit some or all paths.",

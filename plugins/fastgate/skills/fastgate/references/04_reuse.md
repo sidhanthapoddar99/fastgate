@@ -349,7 +349,7 @@ needs = ["stack"]
 container-images = ["postgres:17", "redis:8"]
 ```
 
-Start the containers in a step, as here. A step runs from the project's folder, once per run, before the first target that needs it. It passes only when its command exits 0 and every process it started has ended, so the services must run outside it, as containers do. fastgate stops nothing that a step started, so make the command safe to run again, as `up --detach --wait` is. Do not start them in `wrap`, because `wrap` runs around each process of the target, and pytest starts one for each group of files.
+Start the containers in a step, as here. A step runs from the project's folder before its consumers. Shared preparation can repeat once if inputs move. It passes only when its command exits 0 and every process it started has ended, so the services must run outside it, as containers do. fastgate stops nothing that a step started, so make the command safe to run again, as `up --detach --wait` is. Do not start them in `wrap`, because `wrap` runs around each process of the target, and pytest starts one for each group of files.
 
 The target then keeps its pass until one of the images has another ID, or anything else in its key changes. Include the Compose files and Dockerfiles in the boundary or the target’s `reads`, because an image name alone cannot describe how a container starts.
 

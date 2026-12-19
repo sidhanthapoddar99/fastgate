@@ -440,3 +440,30 @@ fn the_inventory_identifies_the_exact_environment_already_keyed() {
         scoped(root).unwrap().whole().unwrap().parts()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn preparation_catches_a_transient_child_beside_an_ignored_sibling_in_scope() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "/front/cache/\n").unwrap();
+    let nested = root.join("front/cache/nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("keep"), "persistent").unwrap();
+    fs::File::open(&nested)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let proof = || scoped(root).unwrap().preparation().unwrap();
+    let before = proof();
+    let temporary = nested.join("temporary");
+    fs::write(&temporary, "good").unwrap();
+    assert_eq!(fs::read(&temporary).unwrap(), b"good");
+    fs::remove_file(temporary).unwrap();
+    let after = proof();
+    assert_ne!(before.digest(), after.digest());
+    assert_eq!(
+        before.changed(&after),
+        (vec!["front/cache/nested".into()], 0)
+    );
+}

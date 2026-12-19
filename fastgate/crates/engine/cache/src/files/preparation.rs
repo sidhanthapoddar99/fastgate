@@ -1,0 +1,281 @@
+//! A shared recipe can read an input and then put it back. Compare revisions,
+//! including those of directories where a temporary name could have vanished.
+//! All evidence here lives only for this invocation.
+
+use super::ignored::{Entries, Ignored};
+use super::stamp::{Stamp, sealed};
+use super::{Files, Kind};
+use crate::Unkeyable;
+use crate::input::InputStamp;
+use crate::key::feed;
+use fastgate_base::fs::{file, link, windows_rules::Input};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+// Hundreds of leaves may retain a proof. Drop spare path capacity and
+// one machine word per key when moving the sorted rows out of a look.
+type Rows = BTreeMap<Box<Path>, [u8; 32]>;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Preparation {
+    files: Rows,
+    directories: Rows,
+}
+
+impl Preparation {
+    /// The worker can compare this proof without receiving any file names.
+    pub fn digest(&self) -> [u8; 32] {
+        let mut hash = Sha256::new_with_prefix(b"fastgate-preparation-v1\0");
+        for rows in [&self.files, &self.directories] {
+            hash.update((rows.len() as u64).to_le_bytes());
+            for (name, revision) in rows {
+                feed(&mut hash, name.as_os_str().as_encoded_bytes(), revision);
+            }
+        }
+        hash.finalize().into()
+    }
+
+    /// Prefer the changed child to its directory. A directory that changed
+    /// alone is evidence in its own right. Never display a removed name.
+    pub fn changed(&self, after: &Self) -> (Vec<PathBuf>, usize) {
+        let mut paths = BTreeSet::new();
+        let mut parents = BTreeSet::new();
+        let mut removed = 0;
+        for (old, new) in [
+            (&self.files, &after.files),
+            (&self.directories, &after.directories),
+        ] {
+            for (name, revision) in new {
+                if old.get(name) != Some(revision) {
+                    paths.insert(name.to_path_buf());
+                    parents.extend(name.ancestors().skip(1));
+                }
+            }
+            for name in old.keys().filter(|name| !new.contains_key(*name)) {
+                removed += 1;
+                parents.extend(name.ancestors().skip(1));
+            }
+        }
+        paths.retain(|path| !parents.contains(path.as_path()));
+        (
+            paths
+                .into_iter()
+                .map(|path| {
+                    if path.as_os_str().is_empty() {
+                        ".".into()
+                    } else {
+                        path
+                    }
+                })
+                .collect(),
+            removed,
+        )
+    }
+}
+
+/// Shared by all leaves using the same listing moment. A later look may
+/// borrow the same file index, but must take new directory observations.
+#[derive(Default)]
+pub(crate) struct Directories {
+    collapsed: OnceLock<Result<BTreeSet<PathBuf>, Unkeyable>>,
+    seen: Mutex<Rows>,
+}
+
+impl Directories {
+    pub(crate) fn capture(
+        &self,
+        files: &Files,
+        entries: &Entries,
+        ignored: &Ignored,
+        opens: impl Fn(&Path) -> bool,
+        stamps: &[InputStamp],
+        until: Instant,
+    ) -> Result<Preparation, Unkeyable> {
+        let collapsed = self
+            .collapsed
+            .get_or_init(|| collapsed(files, entries, until));
+        let mut directories = collapsed.clone()?;
+        let mut rows = listed(files, opens, until)?;
+        for (name, revision) in &ignored.revisions {
+            rows.insert(Path::new(name).into(), *revision);
+        }
+        for name in ignored.installed.keys() {
+            remaining(until)?;
+            if !name.starts_with("../") {
+                let stamp = observed(&files.root.join(name))?;
+                rows.insert(Path::new(name).into(), stamp);
+            }
+        }
+        for name in ignored.counted().keys().filter(|name| name.ends_with('/')) {
+            directories.insert(name.trim_end_matches('/').into());
+        }
+        directories.extend(ignored.visited.iter().map(PathBuf::from));
+        let project = files.root.join(&files.repo.prefix);
+        add_stamps(&mut rows, stamps, &project, files.root());
+        for name in rows.keys().filter(|p| !p.starts_with("..")) {
+            for parent in name.ancestors().skip(1) {
+                if !directories.contains(parent) {
+                    directories.insert(parent.to_owned());
+                }
+            }
+        }
+        let directories = self.observe(files.root(), directories, until)?;
+        Ok(Preparation {
+            files: rows,
+            directories,
+        })
+    }
+
+    fn observe(
+        &self,
+        root: &Path,
+        dirs: BTreeSet<PathBuf>,
+        until: Instant,
+    ) -> Result<Rows, Unkeyable> {
+        let mut seen = self.seen.lock().map_err(|_| unavailable())?;
+        let mut rows = Rows::new();
+        for path in dirs {
+            remaining(until)?;
+            if fastgate_base::forbidden(&path) || path.starts_with(".git") {
+                continue;
+            }
+            let stamp = if let Some(stamp) = seen.get(path.as_path()) {
+                *stamp
+            } else {
+                let stamp = observed(&root.join(&path))?;
+                seen.insert(path.clone().into_boxed_path(), stamp);
+                stamp
+            };
+            rows.insert(path.into_boxed_path(), stamp);
+        }
+        Ok(rows)
+    }
+}
+
+fn listed(files: &Files, opens: impl Fn(&Path) -> bool, until: Instant) -> Result<Rows, Unkeyable> {
+    let mut rows = Rows::new();
+    for (name, seen) in files.table.rows() {
+        remaining(until)?;
+        let Some(seen) = seen.filter(|row| row.kind != Kind::Absent) else {
+            continue;
+        };
+        let path = Path::new(name);
+        if !opens(path) {
+            continue;
+        }
+        let mut hash = Sha256::new();
+        for number in seen.revision().into_iter().flatten() {
+            hash.update(number.to_le_bytes());
+        }
+        if seen.kind == Kind::Link {
+            let full = files.root.join(path);
+            link::trace_within(
+                &files.root,
+                &full,
+                |_, _| true,
+                |at, meta, _| {
+                    let Ok(id) = file::id_with_metadata(at, meta) else {
+                        return false;
+                    };
+                    for n in Stamp::new(meta, id).numbers() {
+                        hash.update(n.to_le_bytes());
+                    }
+                    true
+                },
+            )
+            .ok_or_else(unavailable)?;
+        }
+        rows.insert(path.into(), hash.finalize().into());
+    }
+    Ok(rows)
+}
+
+fn add_stamps(rows: &mut Rows, stamps: &[InputStamp], project: &Path, root: &Path) {
+    for stamp in stamps {
+        let path = stamp.path_from(project);
+        let Ok(name) = path.strip_prefix(root) else {
+            continue;
+        };
+        let mut hash = Sha256::new();
+        if let Some(prior) = rows.get(name) {
+            hash.update(prior);
+        }
+        stamp.feed_verdict_state(&mut hash);
+        rows.insert(name.into(), hash.finalize().into());
+    }
+}
+
+fn observed(path: &Path) -> Result<[u8; 32], Unkeyable> {
+    let (_, stamp) = Stamp::behind(path).ok().flatten().ok_or_else(unavailable)?;
+    let bytes: Vec<_> = stamp
+        .numbers()
+        .into_iter()
+        .flat_map(u64::to_le_bytes)
+        .collect();
+    Ok(sealed(&[&bytes]))
+}
+
+/// Only wholly untracked directories can contain nested empty directories
+/// that neither a Git file row nor the ignored walk records.
+fn collapsed(
+    files: &Files,
+    entries: &Entries,
+    until: Instant,
+) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    let mut dirs = BTreeSet::from([PathBuf::new()]);
+    if files.trees.iter().all(|tree| tree.folders.is_empty()) {
+        return Ok(dirs);
+    }
+    let hidden: BTreeSet<_> = entries
+        .iter()
+        .filter_map(|(p, folder)| folder.then_some(Path::new(p)))
+        .collect();
+    let mut todo = Vec::new();
+    for tree in &files.trees {
+        todo.extend(tree.folders.iter().map(|p| Path::new(&tree.prefix).join(p)));
+    }
+    while let Some(path) = todo.pop() {
+        remaining(until)?;
+        if hidden.contains(path.as_path())
+            || fastgate_base::forbidden(&path)
+            || files.exclude.skips(&path, true)
+            || files
+                .nested
+                .contains(path.to_str().ok_or_else(unavailable)?)
+        {
+            continue;
+        }
+        let here = files.root.join(&path);
+        let meta = std::fs::symlink_metadata(&here).map_err(|_| unavailable())?;
+        if !meta.is_dir() || Input::of(&meta) == Input::Redirect {
+            return Err(unavailable());
+        }
+        if crate::outputs::tagged(&here) {
+            continue;
+        }
+        for child in std::fs::read_dir(&here).map_err(|_| unavailable())? {
+            remaining(until)?;
+            let child = child.map_err(|_| unavailable())?;
+            if child.file_type().map_err(|_| unavailable())?.is_dir() && child.file_name() != ".git"
+            {
+                todo.push(path.join(child.file_name()));
+            }
+        }
+        dirs.insert(path);
+    }
+    Ok(dirs)
+}
+
+fn remaining(until: Instant) -> Result<(), Unkeyable> {
+    if Instant::now() >= until {
+        return Err(unavailable());
+    }
+    Ok(())
+}
+
+fn unavailable() -> Unkeyable {
+    Unkeyable("shared preparation could not verify every file and folder revision".into())
+}

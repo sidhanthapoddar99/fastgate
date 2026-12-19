@@ -138,7 +138,7 @@ pub struct ProjectFile {
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub database: BTreeMap<String, Sourced<crate::config::keys::database::DatabaseDef>>,
     /// Steps several targets share, by name, such as staging a build that their tests read. A
-    /// target that `needs` a step runs after it, and a step runs at most once per run.
+    /// target that `needs` a step waits for it. Shared setup retries once if inputs move.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub step: BTreeMap<String, Sourced<StepDef>>,

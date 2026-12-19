@@ -14,6 +14,7 @@ use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
 use crate::files::ignored::{Entries, Ignored, Wanted, Where};
+use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
 pub use created::Created;
 use fastgate_workspace::config::FastIgnore;
@@ -36,6 +37,7 @@ type Links = Vec<(PathBuf, PathBuf)>;
 #[derive(Default)]
 pub(super) struct Shared {
     kept: OnceLock<Arc<Kept>>,
+    directories: Arc<Directories>,
     entries: OnceLock<Result<Arc<Entries>, Unkeyable>>,
     /// Each listed link to a folder of the checkout, with that folder.
     linked: OnceLock<Arc<Links>>,
@@ -107,6 +109,7 @@ pub struct Outputs {
 /// The whole checkout as one target's key holds it.
 pub struct Whole {
     kept: Arc<Kept>,
+    preparation: Option<(Arc<Directories>, Arc<Entries>)>,
     made: Made,
     ignored: Arc<Ignored>,
     moved: Arc<Vec<PathBuf>>,
@@ -120,6 +123,24 @@ pub struct Whole {
     behind: Vec<PathBuf>,
     /// When the look must be done, for a file that a scoped look did not read.
     until: Instant,
+}
+
+impl super::RunInputs {
+    /// Capture file and directory revisions for one side of shared preparation.
+    /// A handed-off look cannot provide current directory observations.
+    pub fn preparation(&self) -> Result<Preparation, Unkeyable> {
+        let unavailable = || refusal("shared preparation requires a fresh checkout inventory");
+        let whole = self.whole.as_ref().ok_or_else(unavailable)?;
+        let (folders, entries) = whole.preparation.as_ref().ok_or_else(unavailable)?;
+        folders.capture(
+            &whole.kept.files,
+            entries,
+            &whole.ignored,
+            |path| whole.opens(path),
+            &self.stamps,
+            whole.until,
+        )
+    }
 }
 
 impl Whole {
@@ -145,6 +166,10 @@ impl Whole {
         Ok(Self {
             opens,
             reach_all: false,
+            preparation: Some((
+                Arc::clone(&listing.whole.directories),
+                entries(listing, until)?,
+            )),
             kept,
             made: Made::of(request, listing)?,
             links,

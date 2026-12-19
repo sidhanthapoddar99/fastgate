@@ -1,4 +1,4 @@
-//! The steps a target needs, each run at most once per run, before the first target that needs it.
+//! The steps a target needs, each run once per preparation attempt.
 //! A step passes only when its command exits 0 inside its time limit and its whole tree ends by
 //! itself, because a target that reads a step's output must not start while the step still writes.
 
@@ -20,6 +20,8 @@ use std::time::Duration;
 pub struct Prepared {
     staging: PathBuf,
     serial: bool,
+    #[serde(default)]
+    pub seal: crate::verdict_cache::preparation::Seal,
     pub passed: Vec<String>,
     pub failed: Option<(String, Option<String>)>,
 }
@@ -65,6 +67,7 @@ pub(super) fn shared(
     let mut result = Prepared {
         staging: preparation.staging.clone(),
         serial: false,
+        seal: Default::default(),
         passed: Vec::new(),
         failed: None,
     };
@@ -120,6 +123,7 @@ impl Prepared {
         Self {
             staging,
             serial: false,
+            seal: Default::default(),
             passed: Vec::new(),
             failed: Some((step.to_owned(), Some(STOPPED.to_owned()))),
         }
@@ -136,6 +140,11 @@ impl Done {
     }
 
     fn install(&mut self, req: &Request<'_>, prepared: &Prepared) -> Result<(), String> {
+        if prepared.seal.blocked()
+            && let Some(change) = &prepared.seal.change
+        {
+            return Err(change.message());
+        }
         match self.handoff {
             Handoff::Changed => return Err("inputs changed during shared preparation".into()),
             Handoff::Pending if !prepared.serial => {
@@ -353,9 +362,14 @@ pub(super) fn blocked(
     };
     let log = dir.path().join(log_name(step));
     let told = why.map_or_else(|| format!("see {}", log.display()), str::to_owned);
+    let reason = if req.prepared.is_some_and(|p| p.seal.blocked()) {
+        told
+    } else {
+        format!("step `{step}` failed; {told}")
+    };
     let d = Diagnostic::error(
         &code::STEP_FAILED,
-        format!("target `{name}` did not run: step `{step}` failed; {told}"),
+        format!("target `{name}` did not run: {reason}"),
     );
     faulted(name, log, d)
 }

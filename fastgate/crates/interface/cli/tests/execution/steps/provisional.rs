@@ -23,7 +23,10 @@ fn consumers() -> Sample {
         "prepare",
         r#"set -e
 echo setup >> .git/steps
-if test -p .git/barrier; then
+test ! -e "$FASTGATE_RUN_DIR/ready"
+test ! -f .git/fail-step
+if test -p .git/barrier && test ! -e .git/released; then
+    touch .git/released
     echo waiting
     read token < .git/barrier
 fi
@@ -90,6 +93,29 @@ fn a_provisional_hit_runs_after_shared_preparation_changes_its_input() {
     assert!(names(&run(), "steps").is_empty());
     assert_eq!(
         fs::read_to_string(root.join(".git/steps")).unwrap(),
-        "setup\nsetup\n"
+        "setup\nsetup\nsetup\n"
     );
+}
+
+#[test]
+fn a_provisional_hit_does_not_skip_a_failed_shared_step() {
+    let s = consumers();
+    let run = || {
+        s.json_env(
+            &["run", "--cache", "--no-fail-fast"],
+            &[common::FIXED_QUEUE],
+        )
+    };
+    let (first, out) = run();
+    assert!(out.status.success(), "{first}");
+    s.write("b", "new");
+    s.write(".git/fail-step", "fail");
+    let (blocked, out) = run();
+    assert_eq!(code(&out), 3, "{blocked}");
+    assert_eq!(names(&blocked, "steps"), ["setup"]);
+    for name in ["a", "b"] {
+        let target = common::target(&blocked, name);
+        assert!(target["reused"].is_null(), "{blocked}");
+        assert_ne!(target["status"], "passed", "{blocked}");
+    }
 }

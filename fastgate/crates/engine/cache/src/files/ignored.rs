@@ -89,10 +89,12 @@ pub enum Where {
 }
 
 pub struct Ignored {
-    installed: Digests,
+    pub(super) installed: Digests,
+    // Directories visited by this look, including those with no retained file.
+    pub(super) visited: Vec<String>,
     files: Digests,
     /// The revision of everything above, which also shows a change that was undone.
-    revisions: Digests,
+    pub(super) revisions: Digests,
     /// The ignored folders that were looked into.
     folders: Vec<String>,
     /// Those that count by what was installed there.
@@ -145,6 +147,7 @@ impl Ignored {
     pub(crate) fn from_handoff(handoff: IgnoredHandoff) -> Self {
         Self {
             installed: handoff.installed,
+            visited: Vec::new(),
             files: handoff.files,
             revisions: handoff.revisions,
             folders: handoff.folders,
@@ -423,7 +426,7 @@ fn collect(
         links: aliases.into_iter().collect(),
         cover,
     };
-    let mut read = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
+    let (mut read, cover) = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
     for (name, chain) in chains {
         chain.bind(&name, &mut read)?;
     }
@@ -444,6 +447,7 @@ fn collect(
     Ok(Ignored {
         named,
         installed: packages.content,
+        visited: cover.listed,
         files: read.files,
         revisions,
         folders: looked,

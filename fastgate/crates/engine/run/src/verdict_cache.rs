@@ -15,6 +15,8 @@ mod left;
 mod narrowed;
 mod outside;
 mod permit;
+pub mod preparation;
+pub mod preparation_note;
 mod proof;
 mod python;
 mod reach;
@@ -132,7 +134,10 @@ pub struct Run<'a> {
     contracts: boundary::Contracts,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
-    /// Starting snapshot digests captured before the run started any target, keyed by target name.
+    /// Shared setup evidence is separate from the bounded diagnostic notes.
+    revisions: Option<preparation::Revisions>,
+    preparation: BTreeMap<String, fastgate_cache::ordinary::PreparationChange>,
+    /// The accepted starting snapshot for each target, before its build.
     starting_snapshots: BTreeMap<String, String>,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
     /// or `None` when it took none. A file that changed later is named when a shared build is
@@ -295,6 +300,8 @@ impl<'a> Run<'a> {
             wrong: Vec::new(),
             contracts: boundary::Contracts::default(),
             drawn: BTreeSet::new(),
+            revisions: None,
+            preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
@@ -413,6 +420,7 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                note.preparation = self.preparation.get(&name).cloned();
                 if let Some(changes) = &mut note.changed_ignored {
                     changes.redact(|name| redactor.protects(name));
                 }
@@ -930,13 +938,15 @@ impl Run<'_> {
         &mut self,
         target: &str,
         now: Option<&String>,
+        seal: &preparation::Seal,
     ) -> Result<(), PreparationMismatch> {
         let prior = self.starting_snapshots.get(target);
         // An unkeyable worker with no snapshot at either end has no pass to publish.
-        if prior == now {
+        if prior == now && self.confirms(target, seal) {
             return Ok(());
         }
         let mismatch = match prior {
+            _ if seal.blocked() || seal.folders.is_some() => PreparationMismatch::Changed,
             Some(_) => PreparationMismatch::Changed,
             None => PreparationMismatch::Unproven,
         };
@@ -1060,6 +1070,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         why: why.into(),
         changed: Vec::new(),
         changed_ignored: None,
+        preparation: None,
         ignored_pass: None,
         changed_environment: ChangedEnvironment::Unchanged,
         origin: None,

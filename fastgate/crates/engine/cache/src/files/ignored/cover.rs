@@ -9,7 +9,7 @@ use std::path::Path;
 #[derive(Default)]
 pub(super) struct Cover {
     /// The folders whose entries were listed, relative to the checkout's top, one entry each.
-    listed: Vec<String>,
+    pub(super) listed: Vec<String>,
 }
 
 impl Cover {

@@ -183,6 +183,7 @@ impl Whole {
         let without: BTreeSet<PathBuf> = handoff.without.into_iter().collect();
         Some(Self {
             kept: Kept::new(&files, without),
+            preparation: None,
             made,
             ignored: Arc::new(Ignored::from_handoff(handoff.ignored)),
             moved: Arc::new(Vec::new()),

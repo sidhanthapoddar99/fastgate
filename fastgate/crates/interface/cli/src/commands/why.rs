@@ -167,6 +167,9 @@ fn describe(name: &str, target: &explain::Target) -> String {
                 "  {count} protected ignored {entries} outside the pass key"
             );
         }
+        if let Some(message) = runview::cache::preparation(cache) {
+            let _ = writeln!(text, "  {message}");
+        }
         if let Some(detail) = cache.get("changed_ignored") {
             describe_ignored(&mut text, detail);
         }
