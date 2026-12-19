@@ -95,6 +95,27 @@ fn a_python_environment_counts_wherever_it_lies() {
     never_kept(&project, "own.pth");
 }
 
+/// A refusal names an environment's file outside the checkout, but never a protected folder it
+/// leads to.
+#[test]
+fn a_refusal_never_names_a_protected_folder_a_python_environment_leads_to() {
+    let beside = tempfile::tempdir().expect("a folder");
+    let home = beside.path().join("tools");
+    environment(&home, "1");
+    let private = beside.path().join(".env.local/lib");
+    fs::create_dir_all(&private).expect("a folder");
+    let python = home.join("bin/python");
+    let project = Project::command(&words(&format!("'{}', 'note'", python.display())));
+    project.fresh_once("the first run");
+    let own = home.join("lib/python3.12/site-packages/own.pth");
+    fs::write(own, format!("{}\n", private.display())).expect("written");
+    let report = project.fresh("own.pth");
+    let why = why(&report);
+    assert!(why.contains("own.pth"), "{report}");
+    assert!(!why.contains(".env.local"), "{report}");
+    assert!(!report.to_string().contains(".env.local"), "{report}");
+}
+
 #[test]
 fn a_tool_that_hides_its_python_environment_runs_fresh() {
     let project = Project::command(COMMAND);
@@ -449,12 +470,10 @@ fn a_step_or_a_wrapper_of_a_rust_target_is_looked_through() {
     for config in [step, "wrap = ['./tool']\n"] {
         let project = Project::rust(&format!("{RUST}{config}"));
         let tool = project.root().join("tool");
-        project.write(
-            "tool",
+        crate::common::write_script(
+            &tool,
             "#!/bin/sh\ngit describe --always > /dev/null\n\"$@\"\n",
         );
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        fs::set_permissions(&tool, mode).expect("a program");
         commit(project.root(), "a tool that names its version");
         project.fresh_once("the version is the commit");
         let empty = ["commit", "-q", "--allow-empty", "-m", "the same files"];

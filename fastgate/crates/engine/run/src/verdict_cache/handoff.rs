@@ -17,7 +17,7 @@ use fastgate_base::fs::file::FileId;
 use fastgate_cache::{
     declared::RunInputsHandoff,
     files::Files,
-    ordinary::{Attempt, AttemptHandoff, VerdictKey, VerdictNote, VerdictPass},
+    ordinary::{Attempt, AttemptHandoff, VerdictKey, VerdictNote, VerdictPass, ignored},
     outputs::{Outputs, OutputsHandoff},
 };
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,11 @@ struct TargetHandoff {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sampled: Option<VerdictPass>,
     note: VerdictNote,
+    /// The note's baseline of the ignored files at the last pass, which the note never writes out
+    /// because no report holds it. The worker that keeps the miss compares against it to name the
+    /// ignored files that changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ignored_pass: Option<ignored::Baseline>,
 }
 
 impl BeforeHandoff {
@@ -261,6 +266,7 @@ impl Run<'_> {
                 looked: pending.looked,
                 sampled: pending.sampled.clone(),
                 note: note.clone(),
+                ignored_pass: note.ignored_pass.clone(),
             };
             let mut counter = ByteCounter::new(budget);
             serde_json::to_writer(&mut counter, &entry).ok()?;
@@ -465,7 +471,10 @@ impl Run<'_> {
                     launched,
                     sampled: entry.sampled.clone(),
                 },
-                note: entry.note.clone(),
+                note: VerdictNote {
+                    ignored_pass: entry.ignored_pass.clone(),
+                    ..entry.note.clone()
+                },
             });
         }
         Some(built)

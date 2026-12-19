@@ -6,7 +6,7 @@ use super::packages::{Packages, names};
 use super::walk::Walk;
 use crate::files::Stop;
 use crate::files::seen::Look;
-use crate::files::stamp::refused;
+use crate::files::stamp::{refused, refused_outside};
 use fastgate_base::fs::file::{is_absent, without_mark};
 use std::collections::BTreeSet;
 
@@ -138,11 +138,7 @@ fn stays(look: &Look, path: &str) -> Result<(), Stop> {
     if store || real.starts_with(&look.root) {
         return Ok(());
     }
-    let why = format!(
-        "is a link to `{}`, outside the checkout, where an edit leaves no sign",
-        real.display()
-    );
-    Err(refused(path, &why))
+    Err(refused_outside(path, "is a link to", &real))
 }
 
 /// The version that a manifest gives, or all of its bytes when it gives none that can be read. A

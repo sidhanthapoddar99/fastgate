@@ -587,7 +587,6 @@ fn a_dependency_manifest_change_invalidates_an_unchanged_inventory() {
 
 #[test]
 fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
-    use std::os::unix::fs::PermissionsExt;
     let sample = fixture();
     let root = sample.dir.path();
     let outside = tempfile::tempdir().unwrap();
@@ -601,7 +600,7 @@ fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
     let installed = library.join("main.py");
     fs::write(&installed, "old checker\n").unwrap();
     let interpreter = bin.join("python");
-    fs::write(&interpreter, "#!/bin/sh\nexec sh \"$@\"\n").unwrap();
+    crate::common::write_script(&interpreter, "#!/bin/sh\nexec sh \"$@\"\n");
     let tool = bin.join("mypy");
     let driver = MYPY
         .replace(
@@ -613,10 +612,7 @@ fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
             ),
         )
         .replace("source a", "touch ../.git/checker.ran\nsource a");
-    fs::write(&tool, format!("#!{}\n{driver}", interpreter.display())).unwrap();
-    for executable in [&tool, &interpreter] {
-        fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::common::write_script(&tool, &format!("#!{}\n{driver}", interpreter.display()));
     let config = root.join("fastgate.toml");
     let text = crate::common::project_text(&config).unwrap().replace(
         "launcher = [\"sh\"]\nexecutable = \"./mypy\"",
@@ -804,8 +800,6 @@ fn a_new_external_user_site_invalidates_the_typecheck() {
 }
 
 fn pth_fixture(root: &Path, interpreter: &str, pth: &str, driver: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
     let env = root.join("app/.venv");
     let bin = env.join("bin");
     let site = env.join("lib/python3.14/site-packages");
@@ -814,12 +808,9 @@ fn pth_fixture(root: &Path, interpreter: &str, pth: &str, driver: &str) {
     write(&env, "pyvenv.cfg", "include-system-site-packages = false\n");
     fs::write(site.join("external.pth"), pth).unwrap();
     let python = bin.join(interpreter);
-    fs::write(&python, "#!/bin/sh\nexec sh \"$@\"\n").unwrap();
+    crate::common::write_script(&python, "#!/bin/sh\nexec sh \"$@\"\n");
     let mypy = bin.join("mypy");
-    fs::write(&mypy, format!("#!{}\n{driver}", python.display())).unwrap();
-    for entry in [python, mypy] {
-        fs::set_permissions(entry, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::common::write_script(&mypy, &format!("#!{}\n{driver}", python.display()));
     let config = root.join("fastgate.toml");
     let text = crate::common::project_text(&config).unwrap().replace(
         "launcher = [\"sh\"]\nexecutable = \"./mypy\"",

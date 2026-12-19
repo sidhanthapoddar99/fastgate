@@ -382,8 +382,6 @@ GOTOOLCHAIN = 'local'
 #[cfg(unix)]
 #[test]
 fn warm_hit_rejects_stale_pass_when_ignored_testdata_embed_changes_during_listing() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sample = project(PASSES);
     let dir = sample.dir.path();
     fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
@@ -440,8 +438,7 @@ GOTOOLCHAIN = 'local'
         real_go = real_go,
         extra = extra.display(),
     );
-    fs::write(&wrapper, script).expect("wrapper");
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod");
+    crate::common::write_script(&wrapper, &script);
     let path = format!(
         "{}:{}",
         bin_dir.path().display(),
@@ -470,8 +467,6 @@ GOTOOLCHAIN = 'local'
 #[cfg(unix)]
 #[test]
 fn warm_hit_rejects_stale_pass_when_ignored_sub_go_mod_is_removed_during_listing() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sample = project(PASSES);
     let dir = sample.dir.path();
     fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
@@ -526,8 +521,7 @@ GOTOOLCHAIN = 'local'
         real_go = real_go,
         sub_mod = sub_mod.display(),
     );
-    fs::write(&wrapper, script).expect("wrapper");
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod");
+    crate::common::write_script(&wrapper, &script);
     let path = format!(
         "{}:{}",
         bin_dir.path().display(),
@@ -590,8 +584,6 @@ fn run_kept_with_path(
 #[cfg(unix)]
 #[test]
 fn warm_hit_rejects_stale_pass_when_goenv_changes_during_listing() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sample = project(PASSES);
     let dir = sample.dir.path();
     // Add a build-tagged test that fails when GOFLAGS enables `-tags=failtag`.
@@ -655,8 +647,7 @@ fn warm_hit_rejects_stale_pass_when_goenv_changes_during_listing() {
         real_go = real_go,
         goenv = goenv.display(),
     );
-    fs::write(&wrapper, script).expect("write go wrapper");
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod");
+    crate::common::write_script(&wrapper, &script);
 
     let path = format!(
         "{}:{}",
@@ -709,8 +700,6 @@ fn warm_hit_rejects_stale_pass_when_external_test_only_embed_changes_during_list
 
 #[cfg(unix)]
 fn assert_test_only_embed_invalidates_warm_hit(external_pkg: bool) {
-    use std::os::unix::fs::PermissionsExt;
-
     let sample = project(PASSES);
     let dir = sample.dir.path();
     fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
@@ -770,8 +759,7 @@ GOTOOLCHAIN = 'local'
         real_go = real_go,
         extra = extra.display(),
     );
-    fs::write(&wrapper, script).expect("wrapper");
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod");
+    crate::common::write_script(&wrapper, &script);
     let path = format!(
         "{}:{}",
         bin_dir.path().display(),
@@ -804,8 +792,6 @@ GOTOOLCHAIN = 'local'
 #[cfg(unix)]
 #[test]
 fn quoted_graph_only_local_replace_with_real_mvs_bump_invalidates_pass() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sample = project(PASSES);
     let dir = sample.dir.path();
     fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
@@ -906,8 +892,7 @@ GOTOOLCHAIN = 'local'
         real_go = real_go,
         tools_mod = tools_mod.display(),
     );
-    fs::write(&wrapper, script).expect("wrapper");
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod");
+    crate::common::write_script(&wrapper, &script);
     let path = format!(
         "{}:{}",
         bin_dir.path().display(),

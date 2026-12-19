@@ -187,9 +187,7 @@ pub(crate) fn shim(folder: &Path, tool: &str, body: &str) -> String {
         real.display()
     );
     let shim = bin.join(tool);
-    std::fs::write(&shim, script).expect("write");
-    std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    super::write_script(&shim, &script);
     let path = std::env::var("PATH").unwrap_or_default();
     format!("{}:{path}", bin.display())
 }
