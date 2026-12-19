@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-const WIRE_MAGIC: &[u8] = b"fgbh1";
+const WIRE_MAGIC: &[u8] = b"fgbh2";
 
 type MatchedHandoff<'h> = (
     String,
@@ -40,6 +40,8 @@ type MatchedHandoff<'h> = (
 #[derive(Clone)]
 pub struct BeforeHandoff {
     files_bin: Vec<u8>,
+    /// Shared unscoped full-checkout widened look (`""`), encoded once for all targets that use it.
+    checkout_wide_bin: Vec<u8>,
     bundle: TargetBundle,
 }
 
@@ -111,18 +113,42 @@ struct TargetHandoff {
 }
 
 impl BeforeHandoff {
+    /// Maximum encoded size for `.before-handoff.bin`, enforced before writing and before reading.
+    pub const MAX_BYTES: usize = 64 << 20;
+
     /// Whether this bundle carries no target snapshots.
     pub fn is_empty(&self) -> bool {
         self.bundle.entries.is_empty()
     }
 
-    /// Encodes the bundle as `[magic][u64 files_len][files_bin][json TargetBundle]`.
+    /// Encodes the bundle as
+    /// `[magic][u64 files_len][files_bin][u64 wide_len][checkout_wide_bin][json TargetBundle]`,
+    /// returning `None` if it exceeds [`Self::MAX_BYTES`].
     pub fn to_bytes(&self) -> Option<Vec<u8>> {
+        self.to_bytes_bounded(Self::MAX_BYTES)
+    }
+
+    /// Like [`Self::to_bytes`] with an explicit byte cap enforced before building the final buffer.
+    pub fn to_bytes_bounded(&self, max_bytes: usize) -> Option<Vec<u8>> {
+        let prefix_len = WIRE_MAGIC
+            .len()
+            .checked_add(16)?
+            .checked_add(self.files_bin.len())?
+            .checked_add(self.checkout_wide_bin.len())?;
+        if prefix_len > max_bytes {
+            return None;
+        }
         let json = serde_json::to_vec(&self.bundle).ok()?;
-        let mut out = Vec::with_capacity(WIRE_MAGIC.len() + 8 + self.files_bin.len() + json.len());
+        let total = prefix_len.checked_add(json.len())?;
+        if total > max_bytes {
+            return None;
+        }
+        let mut out = Vec::with_capacity(total);
         out.extend_from_slice(WIRE_MAGIC);
         out.extend_from_slice(&(self.files_bin.len() as u64).to_le_bytes());
         out.extend_from_slice(&self.files_bin);
+        out.extend_from_slice(&(self.checkout_wide_bin.len() as u64).to_le_bytes());
+        out.extend_from_slice(&self.checkout_wide_bin);
         out.extend_from_slice(&json);
         Some(out)
     }
@@ -132,10 +158,14 @@ impl BeforeHandoff {
         let rest = bytes.strip_prefix(WIRE_MAGIC)?;
         let (len_bytes, rest) = rest.split_at_checked(8)?;
         let files_len = usize::try_from(u64::from_le_bytes(len_bytes.try_into().ok()?)).ok()?;
-        let (files_bin, json) = rest.split_at_checked(files_len)?;
+        let (files_bin, rest) = rest.split_at_checked(files_len)?;
+        let (wide_len_bytes, rest) = rest.split_at_checked(8)?;
+        let wide_len = usize::try_from(u64::from_le_bytes(wide_len_bytes.try_into().ok()?)).ok()?;
+        let (checkout_wide_bin, json) = rest.split_at_checked(wide_len)?;
         let bundle: TargetBundle = serde_json::from_slice(json).ok()?;
         Some(Self {
             files_bin: files_bin.to_vec(),
+            checkout_wide_bin: checkout_wide_bin.to_vec(),
             bundle,
         })
     }
@@ -165,6 +195,11 @@ impl Run<'_> {
         let mut entries = Vec::with_capacity(self.pending.len());
         for (target, pending) in &self.pending {
             if !Arc::ptr_eq(&pending.before.files, base_files) {
+                continue;
+            }
+            // Never write raw Go environment facts (which may hold private GOPROXY credentials or
+            // depend on parent go.work discovery) to the worker handoff file.
+            if pending.before.facts().iter().any(|(k, _)| k == "go env") {
                 continue;
             }
             let Some((_, note)) = self.decisions.get(target) else {
@@ -198,8 +233,14 @@ impl Run<'_> {
         if entries.is_empty() {
             return None;
         }
+        let checkout_wide_bin = if entries.iter().any(|e| e.inputs.uses_checkout_wide()) {
+            base_files.export_widened("")?
+        } else {
+            Vec::new()
+        };
         Some(BeforeHandoff {
             files_bin: base_files.export_handoff(),
+            checkout_wide_bin,
             bundle: TargetBundle {
                 root: self.loaded.root.clone(),
                 prefix: self.place.repo.prefix.clone(),
@@ -241,7 +282,21 @@ impl Run<'_> {
             return false;
         };
         let base_files = Arc::new(base_files);
-        let Some(built) = self.build_handoff_looked(matched, &base_files) else {
+        let checkout_wide = if handoff.checkout_wide_bin.is_empty() {
+            None
+        } else {
+            let Some(wide) = base_files.import_widened(
+                "",
+                &handoff.checkout_wide_bin,
+                &self.place,
+                &self.loaded.project,
+            ) else {
+                return false;
+            };
+            Some(wide)
+        };
+        let Some(built) = self.build_handoff_looked(matched, &base_files, checkout_wide.as_ref())
+        else {
             return false;
         };
         self.files = Some(Arc::clone(&base_files));
@@ -289,6 +344,7 @@ impl Run<'_> {
         &self,
         matched: Vec<MatchedHandoff<'_>>,
         base_files: &Arc<Files>,
+        checkout_wide: Option<&Arc<Files>>,
     ) -> Option<Vec<Looked>> {
         let project_prefix = Path::new(&self.place.repo.prefix);
         let mut built = Vec::with_capacity(matched.len());
@@ -297,6 +353,7 @@ impl Run<'_> {
             let inputs = fastgate_cache::declared::RunInputs::from_handoff(
                 entry.inputs.clone(),
                 base_files,
+                checkout_wide,
                 &target,
                 &self.place,
                 &self.loaded.project,

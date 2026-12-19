@@ -378,3 +378,174 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
         "data_note must not be appended twice: {why}"
     );
 }
+
+#[test]
+fn s1_go_env_fact_is_never_exported_in_before_handoff() {
+    const SENTINEL: &str = "https://user:s3cr3t-goproxy-sentinel@proxy.internal";
+    let fixture = Fixture::new(&[]);
+    let coord_lang = CountingLang::default();
+    let coord_langs = Languages::new().with(&coord_lang);
+    let coord_dir = fixture.claim("coord");
+    let mut coord = fixture.run(&coord_dir, &coord_langs);
+    let _ = coord.decide_all(&fixture.asked());
+
+    let pending = coord.pending.get_mut("alpha").expect("pending alpha");
+    let mut facts = pending.before.facts().to_vec();
+    facts.push(("go env".to_owned(), format!("GOPROXY={SENTINEL}\nGOWORK=")));
+    pending.before = Snapshot::new(
+        pending.before.warning.clone(),
+        Arc::clone(&pending.before.files),
+        fastgate_cache::declared::RunInputs::from_handoff(
+            pending
+                .before
+                .inputs()
+                .to_handoff(&pending.before.files, "alpha")
+                .unwrap(),
+            &pending.before.files,
+            None,
+            "alpha",
+            &coord.place,
+            &coord.loaded.project,
+            until(),
+        )
+        .unwrap(),
+        facts,
+        Outputs::from_handoff(
+            pending.before.outputs.to_handoff(),
+            pending.before.files.root(),
+            Path::new(&coord.place.repo.prefix),
+            &coord.place.exclude,
+            &coord.loaded.root,
+        )
+        .unwrap(),
+    );
+
+    if let Some(handoff) = coord.before_handoff()
+        && let Some(bytes) = handoff.to_bytes()
+    {
+        assert!(
+            !bytes
+                .windows(SENTINEL.len())
+                .any(|w| w == SENTINEL.as_bytes()),
+            "raw go env credentials must never appear in .before-handoff.bin"
+        );
+    }
+}
+
+#[test]
+fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("repo");
+    fs::create_dir_all(root.join("extra")).unwrap();
+    for i in 0..20 {
+        fs::write(
+            root.join(format!("extra/file_{i:02}.txt")),
+            format!("payload-{i}-{}", "x".repeat(100)),
+        )
+        .unwrap();
+    }
+    for t in ["t1", "t2", "t3", "t4"] {
+        fs::create_dir_all(root.join(t)).unwrap();
+        fs::write(root.join(format!("{t}/run.sh")), "#!/bin/sh\n$CMD\n").unwrap();
+    }
+    let config = "\
+[boundary.b1]\npaths = ['t1/**']\n\
+[boundary.b2]\npaths = ['t2/**']\n\
+[boundary.b3]\npaths = ['t3/**']\n\
+[boundary.b4]\npaths = ['t4/**']\n\
+[boundary.b_extra]\npaths = ['extra/**']\n\
+[target.t1]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['sh', 't1/run.sh']\n\
+[target.t2]\nboundary = 'b2'\nrunner = 'command'\ncommand = ['sh', 't2/run.sh']\n\
+[target.t3]\nboundary = 'b3'\nrunner = 'command'\ncommand = ['sh', 't3/run.sh']\n\
+[target.t4]\nboundary = 'b4'\nrunner = 'command'\ncommand = ['sh', 't4/run.sh']\n\
+[target.extra]\nboundary = 'b_extra'\nrunner = 'command'\ncommand = ['true']\n";
+    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
+        .unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .current_dir(&root)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "init"]);
+
+    let home = Home::fixture(dir.path().join("home"));
+    let loaded = load(&LoadOptions::files_only(Find::File(
+        root.join("fastgate.toml"),
+    )))
+    .unwrap();
+    let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let langs = Languages::new();
+    let options = loaded.options.clone();
+    let make_run = |name: &str| {
+        let dir_claim = Folder::claim(&dir.path().join(name)).unwrap();
+        (dir_claim, options.clone())
+    };
+    let (coord_dir, opts) = make_run("coord");
+    let mut coord = Run::new(
+        super::super::Scope {
+            loaded: &loaded,
+            scoped: &NONE_EMPTY,
+            home: &home,
+            project: &project,
+            run_id: "s4-coord",
+            dir: &coord_dir,
+            languages: &langs,
+            shadow: false,
+            repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
+        },
+        Box::new(move || Some(opts.clone())),
+    )
+    .unwrap();
+    coord.checks = super::super::check::Checks::Drawn;
+    let asked: Vec<(String, BTreeMap<String, String>)> = ["t1", "t2", "t3", "t4"]
+        .into_iter()
+        .map(|t| (t.to_owned(), env.clone()))
+        .collect();
+    let _ = coord.decide_all(&asked);
+    let handoff = coord.before_handoff().expect("exports handoff");
+    assert!(
+        !handoff.checkout_wide_bin.is_empty(),
+        "computed targets must share one bundle-level widened checkout look"
+    );
+    let bytes = handoff.to_bytes().expect("fits under default cap");
+    assert!(
+        handoff.to_bytes_bounded(bytes.len() - 1).is_none(),
+        "exceeding the byte cap must return None before writing"
+    );
+
+    // Round-trip into a worker for t1 succeeds cleanly.
+    let (worker_dir, opts2) = make_run("worker");
+    let mut worker = Run::new(
+        super::super::Scope {
+            loaded: &loaded,
+            scoped: &NONE_EMPTY,
+            home: &home,
+            project: &project,
+            run_id: "s4-worker",
+            dir: &worker_dir,
+            languages: &langs,
+            shadow: false,
+            repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
+        },
+        Box::new(move || Some(opts2.clone())),
+    )
+    .unwrap();
+    worker.checks = super::super::check::Checks::Drawn;
+    worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
+    let decided = worker.decide_all(&[("t1".to_owned(), env)]);
+    assert!(decided.snapshots.contains_key("t1"));
+}
+
+static NONE_EMPTY: BTreeMap<String, TargetConfig> = BTreeMap::new();

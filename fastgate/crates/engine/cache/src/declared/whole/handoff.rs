@@ -30,17 +30,22 @@ pub(crate) struct WholeHandoff {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     behind: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    widened: Option<WidenedHandoff>,
+    widened: Option<WidenedRef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WidenedHandoff {
-    /// Whether this widened look is an unscoped full-checkout look (`""`) rather than a target's
-    /// whole-reach look.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    checkout: bool,
-    bytes: Vec<u8>,
+enum WidenedRef {
+    /// Shares the bundle-level unscoped full-checkout widened look (`""`).
+    Checkout,
+    /// Target-specific whole-reach widened rows.
+    Target(Vec<u8>),
+}
+
+impl WholeHandoff {
+    pub(crate) fn uses_checkout_wide(&self) -> bool {
+        matches!(self.widened, Some(WidenedRef::Checkout))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,18 +71,12 @@ impl Whole {
             .widened(target)
             .is_some_and(|wide| Arc::ptr_eq(&wide, &self.kept.files))
         {
-            Some(WidenedHandoff {
-                checkout: false,
-                bytes: base_files.export_widened(target)?,
-            })
+            Some(WidenedRef::Target(base_files.export_widened(target)?))
         } else if base_files
             .widened("")
             .is_some_and(|wide| Arc::ptr_eq(&wide, &self.kept.files))
         {
-            Some(WidenedHandoff {
-                checkout: true,
-                bytes: base_files.export_widened("")?,
-            })
+            Some(WidenedRef::Checkout)
         } else {
             return None;
         };
@@ -131,15 +130,16 @@ impl Whole {
     pub(crate) fn from_handoff(
         handoff: WholeHandoff,
         base_files: &Arc<Files>,
+        checkout_wide: Option<&Arc<Files>>,
         target: &str,
         place: &Place<'_>,
         project: &ProjectFile,
         until: Instant,
     ) -> Option<Self> {
         let files = match handoff.widened {
-            Some(wide) => {
-                let key = if wide.checkout { "" } else { target };
-                base_files.import_widened(key, &wide.bytes, place, project)?
+            Some(WidenedRef::Checkout) => Arc::clone(checkout_wide?),
+            Some(WidenedRef::Target(bytes)) => {
+                base_files.import_widened(target, &bytes, place, project)?
             }
             None => Arc::clone(base_files),
         };

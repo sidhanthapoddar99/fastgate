@@ -157,7 +157,7 @@ impl Earlier {
         }
         self.shared_stamps
             .as_ref()?
-            .lookup_entry(keys, query, &asked.1, launched)
+            .lookup_post_run_entry(keys, query, &asked.1, launched)
     }
 
     pub(super) fn ignored(&self) -> Option<&Entries> {

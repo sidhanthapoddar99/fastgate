@@ -880,7 +880,11 @@ fn load_before_handoff(
     invocation_folder: &Folder,
     handoff_ref: &crate::frame::worker::SharedMetadataRef,
 ) -> Option<fastgate_run::verdict_cache::BeforeHandoff> {
-    let bytes = load_sealed_bytes(invocation_folder, handoff_ref, 64 << 20)?;
+    let bytes = load_sealed_bytes(
+        invocation_folder,
+        handoff_ref,
+        fastgate_run::verdict_cache::BeforeHandoff::MAX_BYTES,
+    )?;
     fastgate_run::verdict_cache::BeforeHandoff::from_bytes(&bytes)
 }
 

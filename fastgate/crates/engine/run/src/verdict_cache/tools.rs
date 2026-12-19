@@ -475,8 +475,11 @@ impl Answers {
                     std::thread::sleep(self.run_delay);
                 }
             }
+            let pre = shared::capture_pre_state(query, env);
             let result = run(query, env, limit);
-            if let Some(entry) = shared::capture_entry(&self.keys, query, effective, env, &result) {
+            if let Some(entry) =
+                shared::capture_entry(&self.keys, query, effective, env, &result, pre.as_ref())
+            {
                 if let Some(recorded) = &self.recorded {
                     recorded
                         .lock()

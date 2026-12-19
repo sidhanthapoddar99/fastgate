@@ -18,6 +18,15 @@ pub struct RunInputsHandoff {
     whole: Option<WholeHandoff>,
 }
 
+impl RunInputsHandoff {
+    /// Whether this target references the shared bundle-level full-checkout widened look (`""`).
+    pub fn uses_checkout_wide(&self) -> bool {
+        self.whole
+            .as_ref()
+            .is_some_and(WholeHandoff::uses_checkout_wide)
+    }
+}
+
 impl RunInputs {
     pub fn to_handoff(&self, base_files: &Arc<Files>, target: &str) -> Option<RunInputsHandoff> {
         let whole = match &self.whole {
@@ -33,6 +42,7 @@ impl RunInputs {
     pub fn from_handoff(
         handoff: RunInputsHandoff,
         base_files: &Arc<Files>,
+        checkout_wide: Option<&Arc<Files>>,
         target: &str,
         place: &Place<'_>,
         project: &ProjectFile,
@@ -40,7 +50,13 @@ impl RunInputs {
     ) -> Option<Self> {
         let whole = match handoff.whole {
             Some(whole) => Some(Whole::from_handoff(
-                whole, base_files, target, place, project, until,
+                whole,
+                base_files,
+                checkout_wide,
+                target,
+                place,
+                project,
+                until,
             )?),
             None => None,
         };

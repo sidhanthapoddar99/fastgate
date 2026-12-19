@@ -103,7 +103,7 @@ impl Files {
 
     /// Encodes only the rows widened under `key` (a target name for whole-reach or `""` for a full
     /// checkout look) beyond this base look, when one was widened.
-    pub(crate) fn export_widened(&self, key: &str) -> Option<Vec<u8>> {
+    pub fn export_widened(&self, key: &str) -> Option<Vec<u8>> {
         let wide = self.widened(key)?;
         if wide.table.paths.len() != self.table.paths.len() {
             return None;
@@ -135,7 +135,7 @@ impl Files {
 
     /// Restores a widened look under `key` (a target name for whole-reach, or `""` for an unscoped
     /// full checkout look) onto `self` and registers it in `self.widened`.
-    pub(crate) fn import_widened(
+    pub fn import_widened(
         &self,
         key: &str,
         bytes: &[u8],

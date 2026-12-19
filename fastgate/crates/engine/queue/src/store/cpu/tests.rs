@@ -22,8 +22,159 @@ fn the_newest_reading_a_window_old_is_the_reference() {
     let young_and_old = [at(1_000, 0, 0), at(9_950, 0, 0)];
     assert_eq!(pick(&young_and_old, 10_000).map(|r| r.boot_ms), Some(1_000));
     assert!(pick(&ring[2..], 9_900).is_none(), "100 ms is too short");
-    // Older than KEEP_MS still answers from the stored reading rather than sleeping.
-    assert_eq!(pick(&ring[..1], 20_000).map(|r| r.boot_ms), Some(1_000));
+    // Older than KEEP_MS must be dropped rather than averaged over an arbitrarily long gap.
+    assert!(
+        pick(&ring[..1], 20_000).is_none(),
+        "reading older than KEEP_MS must not be picked"
+    );
+}
+
+#[test]
+fn stale_idle_reading_never_over_grants_on_busy_host() {
+    use fastgate_schedule::model::{Budget, Machine, Ticket};
+    use fastgate_schedule::schedule::{Verdict, Waiter, plan};
+
+    let budget = Budget {
+        threads: 6,
+        reserve_threads: 2,
+        memory: 12 << 30,
+        reserve_memory: 2 << 30,
+        floor: 1 << 30,
+        starve_after_ms: 60_000,
+    };
+    let schedule = |busy: f64, window: Option<u64>, load1: f64, now_ms: u64| {
+        let machine = Machine {
+            threads: 8,
+            memory_total: 16 << 30,
+            memory_available: 16 << 30,
+            load1,
+            busy_threads: busy,
+            cpu_window_ms: window,
+            memory_full10: None,
+        };
+        let mut ticket = Ticket::fixture("ask", 6, 1);
+        ticket.ask.threads_min = 1;
+        let waiter = Waiter {
+            ticket,
+            bounds: Vec::new(),
+            waits: true,
+        };
+        plan(&budget, &machine, &[], &[waiter], now_ms)
+    };
+    let sample_at = |ms: u64, busy: u64, total: u64| Reading {
+        boot_ms: ms,
+        ticks: CpuTicks {
+            busy,
+            total,
+            cpus: 8,
+        },
+        before: BTreeMap::new(),
+        after: BTreeMap::new(),
+    };
+
+    // 1. Idle-to-busy after a 1-hour gap: 8-thread build ran for 20s before admission.
+    // The expired reading must be dropped and the current load signal must prevent over-granting.
+    let mut ring = Ring {
+        format: fastgate_schedule::model::FORMAT,
+        readings: vec![sample_at(1_000, 0, 100_000)],
+        boot_id: "boot".into(),
+    };
+    let now = sample_at(3_601_000, 16_000, 2_980_000);
+    let (busy, window) = measure_with(&mut ring, now, &mut [], 2.3, Some(9));
+    assert!(window.is_none());
+    assert!((busy - 8.0).abs() < 1e-9, "{busy}");
+    let p = schedule(busy, window, 2.3, 3_601_000);
+    assert!(
+        matches!(
+            p.entries.first().map(|(_, v)| v),
+            Some(Verdict::Waits { .. })
+        ),
+        "idle-to-busy gap must not grant onto a saturated 8-CPU host: {p:?}"
+    );
+
+    // 2. Busy-to-idle after a 1-hour gap: expired busy reading is dropped; bounded initial grant
+    // follows current load, and once 200 ms elapse the fresh delta grants full width.
+    let mut ring = Ring {
+        format: fastgate_schedule::model::FORMAT,
+        readings: vec![sample_at(1_000, 100_000, 100_000)],
+        boot_id: "boot".into(),
+    };
+    let t0 = sample_at(3_601_000, 2_960_000, 2_980_000);
+    let (busy, window) = measure_with(&mut ring, t0, &mut [], 5.5, Some(1));
+    assert!(window.is_none());
+    let p = schedule(busy, window, 5.5, 3_601_000);
+    assert!(
+        matches!(
+            p.entries.first().map(|(_, v)| v),
+            Some(Verdict::Granted { threads: 2, .. })
+        ),
+        "busy-to-idle gap should give bounded initial grant: {p:?}"
+    );
+    let t1 = sample_at(3_601_500, 2_960_000, 2_980_400);
+    let (busy, window) = measure_with(&mut ring, t1, &mut [], 5.0, Some(1));
+    assert_eq!(window, Some(500));
+    assert!((busy - 0.0).abs() < 1e-9, "{busy}");
+    let p = schedule(busy, window, 5.0, 3_601_500);
+    assert!(
+        matches!(
+            p.entries.first().map(|(_, v)| v),
+            Some(Verdict::Granted { threads: 6, .. })
+        ),
+        "fresh 500 ms idle delta must grant full 6 threads: {p:?}"
+    );
+
+    // 3. Empty ring: busy host waits; idle host grants full 6 threads immediately.
+    let mut empty_busy = Ring::default();
+    let (busy, window) = measure_with(
+        &mut empty_busy,
+        sample_at(5_000, 0, 10_000),
+        &mut [],
+        1.0,
+        Some(9),
+    );
+    let p = schedule(busy, window, 1.0, 5_000);
+    assert!(
+        matches!(
+            p.entries.first().map(|(_, v)| v),
+            Some(Verdict::Waits { .. })
+        ),
+        "{p:?}"
+    );
+
+    let mut empty_idle = Ring::default();
+    let (busy, window) = measure_with(
+        &mut empty_idle,
+        sample_at(5_000, 0, 10_000),
+        &mut [],
+        0.0,
+        Some(1),
+    );
+    let p = schedule(busy, window, 0.0, 5_000);
+    assert!(
+        matches!(
+            p.entries.first().map(|(_, v)| v),
+            Some(Verdict::Granted { threads: 6, .. })
+        ),
+        "{p:?}"
+    );
+
+    // 4. First admission after reclaim within KEEP_MS reuses the stored reading directly.
+    let (busy, window) = measure_with(
+        &mut empty_idle,
+        sample_at(5_500, 0, 10_400),
+        &mut [],
+        0.0,
+        Some(1),
+    );
+    assert_eq!(window, Some(500));
+    let p = schedule(busy, window, 0.0, 5_500);
+    assert!(
+        matches!(
+            p.entries.first().map(|(_, v)| v),
+            Some(Verdict::Granted { threads: 6, .. })
+        ),
+        "{p:?}"
+    );
 }
 
 #[test]
@@ -249,7 +400,7 @@ mod machine_counters {
         };
         store.write_ring(&ring, None).expect("seed");
         let started = std::time::Instant::now();
-        let (_, window) = store.sample_cpu(&admission, &mut [], None).expect("sample");
+        let (_, window) = store.sample_cpu(&admission, &mut [], 0.0).expect("sample");
         assert!(
             started.elapsed() < std::time::Duration::from_millis(100),
             "delta from stored reading must not sleep"
@@ -263,7 +414,7 @@ mod machine_counters {
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let admission = store.admission().expect("admission");
         store
-            .sample_cpu(&admission, &mut [], None)
+            .sample_cpu(&admission, &mut [], 0.0)
             .expect("first look");
         let boot = crate::store::boot_id().expect("boot");
         let kept = parse_ring(store.read_stored().as_deref(), boot);
@@ -272,7 +423,7 @@ mod machine_counters {
         let started = std::time::Instant::now();
         let looks = 20;
         for _ in 0..looks {
-            store.sample_cpu(&admission, &mut [], None).expect("look");
+            store.sample_cpu(&admission, &mut [], 0.0).expect("look");
         }
         let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let written = u64::try_from(writes() - before).expect("small");
@@ -301,7 +452,7 @@ mod machine_counters {
         };
         let started = std::time::Instant::now();
         store
-            .sample_cpu(&admission, std::slice::from_mut(&mut live), Some(0))
+            .sample_cpu(&admission, std::slice::from_mut(&mut live), 0.0)
             .expect("cold admission look");
         assert!(
             started.elapsed() < max_allowed,
@@ -309,11 +460,11 @@ mod machine_counters {
             started.elapsed()
         );
 
-        // Immediate follow-up while the stored reading is younger than MIN_MS (with spare = None
-        // as `explain()` uses): must also take no fixed sleep.
+        // Immediate follow-up while the stored reading is younger than MIN_MS:
+        // must also take no fixed sleep.
         let started = std::time::Instant::now();
         store
-            .sample_cpu(&admission, &mut [], None)
+            .sample_cpu(&admission, &mut [], 0.0)
             .expect("follow-up look");
         assert!(
             started.elapsed() < max_allowed,
@@ -334,7 +485,7 @@ mod machine_counters {
         );
         let started = std::time::Instant::now();
         store
-            .sample_cpu(&admission, &mut [], Some(0))
+            .sample_cpu(&admission, &mut [], 0.0)
             .expect("post-reclaim look");
         assert!(
             started.elapsed() < max_allowed,

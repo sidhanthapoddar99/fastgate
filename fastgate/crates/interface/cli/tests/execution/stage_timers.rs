@@ -208,9 +208,10 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
         Some(1 + workers),
         "{counts:?}"
     );
+    // 1 coordinator pre-run metadata + 1 shared build + 3 post-run worker refreshes.
     assert_eq!(
         counts["cargo_metadata_calls"].as_u64(),
-        Some(2),
+        Some(5),
         "{counts:?}"
     );
     assert_eq!(

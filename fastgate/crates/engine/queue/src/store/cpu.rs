@@ -42,20 +42,22 @@ struct Ring {
 
 impl Store {
     /// Measures the CPU over the last stored window without sleeping: sets each lease's
-    /// `cpu_threads`, and returns the busy threads and the window length in ms. When no stored
-    /// baseline is old enough yet, records one now and leaves the reserve to guard other work.
+    /// `cpu_threads`, and returns the busy threads and the window length in ms. Readings older
+    /// than `KEEP_MS` are expired and never averaged; when no recent delta is available, uses the
+    /// current conservative load signal (`max(procs_running - 1, load1)` minus fastgate's own
+    /// top-level grants) while recording `now` for the next look.
     pub fn sample_cpu(
         &self,
         _: &Admission,
         leases: &mut [Live],
-        _spare: Option<u32>,
+        load1: f64,
     ) -> fastgate_diag::Result<(f64, Option<u64>)> {
         let boot = super::boot_id()?;
         let stored = self.read_stored();
         let mut ring = parse_ring(stored.as_deref(), boot);
         ring.format = fastgate_schedule::model::FORMAT;
         ring.boot_id = boot.to_owned();
-        let busy = measure(&mut ring, leases)?;
+        let busy = measure(&mut ring, leases, load1)?;
         self.write_ring(&ring, stored.as_deref())?;
         Ok(busy)
     }
@@ -124,8 +126,8 @@ fn lease_counters(leases: &[Live]) -> BTreeMap<String, u64> {
 }
 
 /// The newest reading at least a window old within `KEEP_MS`, else the oldest at least `MIN_MS`
-/// within `KEEP_MS`, else the newest older reading from this boot. Readings younger than `MIN_MS`
-/// are skipped in favour of an older stored reading rather than waiting.
+/// within `KEEP_MS`. Readings older than `KEEP_MS` are never used, because averaging across a long
+/// idle gap hides recent load. Readings younger than `MIN_MS` are skipped rather than waiting.
 fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
     let age = |r: &Reading| boot_ms.checked_sub(r.boot_ms).unwrap_or(u64::MAX);
     let fresh = |r: &&Reading| age(r) <= KEEP_MS;
@@ -140,12 +142,6 @@ fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
                 .filter(fresh)
                 .filter(|r| age(r) >= MIN_MS)
                 .min_by_key(|r| r.boot_ms)
-        })
-        .or_else(|| {
-            readings
-                .iter()
-                .filter(|r| boot_ms >= r.boot_ms && age(r) >= MIN_MS)
-                .max_by_key(|r| r.boot_ms)
         })
 }
 
@@ -220,7 +216,8 @@ impl CpuWindow {
                 ..Ring::default()
             };
         }
-        measure(&mut self.ring, leases)
+        let load1 = machine::probe().map_or(0.0, |m| m.load1);
+        measure(&mut self.ring, leases, load1)
     }
 
     /// The threads the whole machine kept busy since this reader's last look.
@@ -229,15 +226,58 @@ impl CpuWindow {
     }
 }
 
-/// Measures against the ring's stored reference without sleeping, keeping `now` in the ring.
-fn measure(ring: &mut Ring, leases: &mut [Live]) -> fastgate_diag::Result<(f64, Option<u64>)> {
+/// Measures against the ring's stored reference within `KEEP_MS` without sleeping, keeping `now`
+/// in the ring. When no recent baseline exists, falls back to the current conservative load signal
+/// so an expired or missing reading never over-grants onto a busy machine.
+fn measure(
+    ring: &mut Ring,
+    leases: &mut [Live],
+    load1: f64,
+) -> fastgate_diag::Result<(f64, Option<u64>)> {
     let now = reading(leases)?;
+    let running = machine::running_threads();
+    Ok(measure_with(ring, now, leases, load1, running))
+}
+
+fn measure_with(
+    ring: &mut Ring,
+    now: Reading,
+    leases: &mut [Live],
+    load1: f64,
+    running: Option<u32>,
+) -> (f64, Option<u64>) {
     let busy = match pick(&ring.readings, now.boot_ms) {
         Some(reference) => rates(reference, &now, leases),
-        None => (0.0, None),
+        None => fallback_busy(now.ticks.cpus, load1, running, leases),
     };
     keep(ring, now);
-    Ok(busy)
+    busy
+}
+
+/// Conservative load estimate when no `/proc/stat` delta in `[MIN_MS..=KEEP_MS]` is available.
+/// Uses the greater of currently runnable threads (excluding this process) and 1-minute load
+/// average, capped at `cpus`, minus top-level fastgate grants that the scheduler already charges
+/// when `cpu_window_ms` is `None`.
+fn fallback_busy(
+    cpus: u32,
+    load1: f64,
+    running: Option<u32>,
+    leases: &[Live],
+) -> (f64, Option<u64>) {
+    let cpus = f64::from(cpus);
+    let instant = running.map_or(cpus, |n| f64::from(n.saturating_sub(1)));
+    let load = if load1.is_finite() && load1 >= 0.0 {
+        load1
+    } else {
+        cpus
+    };
+    let raw = instant.max(load).clamp(0.0, cpus);
+    let granted: f64 = leases
+        .iter()
+        .filter(|l| l.lease.ticket.parent.is_none())
+        .map(|l| f64::from(l.charged_threads()))
+        .sum();
+    ((raw - granted).max(0.0), None)
 }
 
 /// Adds `now` to the ring when the ring is empty or the newest reading is old enough, and drops

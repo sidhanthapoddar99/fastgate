@@ -2,21 +2,20 @@
 //!
 //! Each entry is keyed by an HMAC-SHA256 digest (using the store's private `case-key`) over the
 //! query and effective environment, the executable path found on `PATH` and its canonical target
-//! with their file identities, and every state file the answer depends on (or its absence). Script
-//! wrappers for version/environment probes are never shared because their output can change without
-//! any file identity moving. A worker that cannot verify every part asks the tool itself, and any
-//! confirmation of a warm hit or post-run snapshot drops shared answers completely.
+//! with their file identities, and every selector/state file the answer depends on (or its
+//! absence). Only managers whose selector files are completely covered (`mise`, `rustup`) and
+//! non-script binaries are shared or stamp-verified across phases, positive answers only, with
+//! matching state captured on both sides of the probe.
 
 mod state;
 
-use super::NO_ANSWER;
 use crate::language::ToolQuery;
 use fastgate_base::fs::inspect::Identity;
 use fastgate_store::CaseKeys;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use state::{
-    append_manager_state, go_env_files, metadata_manifests, mise_state_files, rust_state_files,
+    append_manager_state, metadata_manifests, mise_state_files, resolve_guarded, rust_state_files,
     stamp_optional,
 };
 use std::collections::BTreeMap;
@@ -24,8 +23,12 @@ use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Version managers whose `<manager> which <name>` answers may be shared pre-run.
-const MANAGERS: [&str; 9] = [
+/// Version managers whose selector state is completely covered and may be shared pre-run.
+const SUPPORTED_MANAGERS: [&str; 2] = ["mise", "rustup"];
+
+/// All known version managers; any `<manager> which` probe that cannot be stamped prevents
+/// before-snapshot handoff so workers re-check manager selection fresh.
+const ALL_MANAGERS: [&str; 9] = [
     "asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv", "rustup", "volta",
 ];
 
@@ -44,14 +47,7 @@ pub(super) struct SharedEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     target_tool: Option<ToolIdentity>,
     files: Vec<(PathBuf, Option<Identity>)>,
-    outcome: SharedOutcome,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-enum SharedOutcome {
-    Answer(String),
-    NoAnswer(String),
+    answer: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,13 +59,19 @@ struct ToolIdentity {
     resolved_identity: Identity,
 }
 
+/// Selector and binary state captured immediately before running a stampable tool probe, compared
+/// against the post-probe state so a switch during the probe never pairs an old answer with a new
+/// stamp.
+pub(super) struct PreProbeState {
+    tool: ToolIdentity,
+    files: Vec<(PathBuf, Option<Identity>)>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProbeKind {
     CargoMetadata,
     ManagerWhich,
     RustVersion,
-    GoVersion,
-    GoEnv,
 }
 
 impl SharedMetadata {
@@ -104,11 +106,28 @@ impl SharedMetadata {
         classify_probe(query)?;
         let digest = key_digest(keys, query, effective);
         let entry = self.entries.iter().find(|e| e.key_digest == digest)?;
-        verify_entry(entry, query, launched).then(|| (entry.outcome_result(), entry.clone()))
+        verify_entry(entry, query, launched).then(|| (Ok(entry.answer.clone()), entry.clone()))
+    }
+
+    /// Like [`Self::lookup_entry`], applying the post-run eligibility rule ([`verify_tool_entry`],
+    /// excluding `cargo metadata`) so workers with imported before-snapshots refresh workspace
+    /// graphs after tests run just like local runs do.
+    pub(super) fn lookup_post_run_entry(
+        &self,
+        keys: &CaseKeys,
+        query: &ToolQuery,
+        effective: &[(OsString, OsString)],
+        launched: &BTreeMap<String, String>,
+    ) -> Option<(Result<String, String>, SharedEntry)> {
+        let digest = key_digest(keys, query, effective);
+        let entry = self.entries.iter().find(|e| e.key_digest == digest)?;
+        let outcome = verify_tool_entry(entry, query, launched)?;
+        Some((outcome, entry.clone()))
     }
 
     /// Records a pre-run tool probe outcome when its executable and state files can be identified
-    /// cleanly. Script wrappers for version/environment probes are never recorded.
+    /// cleanly. Script wrappers, unsupported managers, Go probes, and negative answers are never
+    /// recorded.
     #[cfg(test)]
     pub(super) fn record(
         &mut self,
@@ -118,7 +137,8 @@ impl SharedMetadata {
         launched: &BTreeMap<String, String>,
         result: &Result<String, String>,
     ) {
-        if let Some(entry) = capture_entry(keys, query, effective, launched, result) {
+        let pre = capture_pre_state(query, launched);
+        if let Some(entry) = capture_entry(keys, query, effective, launched, result, pre.as_ref()) {
             self.push(entry);
         }
     }
@@ -136,58 +156,86 @@ impl SharedMetadata {
     }
 }
 
-impl SharedEntry {
-    fn outcome_result(&self) -> Result<String, String> {
-        match &self.outcome {
-            SharedOutcome::Answer(text) => Ok(text.clone()),
-            SharedOutcome::NoAnswer(err) => Err(err.clone()),
-        }
+/// Whether failing to stamp `query` means a coordinator's before-snapshot cannot safely be handed
+/// to workers (for example, a script wrapper around `rustc`/a manager, an unsupported manager such
+/// as `rbenv`, Go version/env probes that depend on parent `go.work`, or a container daemon).
+pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
+    if matches!(
+        classify_probe(query),
+        Some(ProbeKind::RustVersion | ProbeKind::ManagerWhich)
+    ) {
+        return true;
     }
+    let Some(stem) = Path::new(&query.program)
+        .file_stem()
+        .and_then(OsStr::to_str)
+    else {
+        return false;
+    };
+    if Path::new(&query.program).is_absolute()
+        && query.args.len() == 2
+        && query.args[0] == "which"
+        && ALL_MANAGERS.iter().any(|m| stem.eq_ignore_ascii_case(m))
+    {
+        return true;
+    }
+    if stem.eq_ignore_ascii_case("go")
+        && (query.args == ["version"]
+            || (query.args.first().map(String::as_str) == Some("env")
+                && query.args.iter().any(|a| a == "-json")))
+    {
+        return true;
+    }
+    matches!(stem.to_ascii_lowercase().as_str(), "docker" | "podman")
 }
 
-/// Whether failing to stamp `query` means a coordinator's before-snapshot cannot safely be handed
-/// to workers (for example, a script wrapper around `rustc`/`go`, or an external container daemon).
-pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
-    matches!(
-        classify_probe(query),
-        Some(ProbeKind::RustVersion | ProbeKind::GoVersion | ProbeKind::GoEnv)
-    ) || matches!(
-        Path::new(&query.program)
-            .file_stem()
-            .and_then(OsStr::to_str)
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("docker" | "podman")
-    )
+/// Captures binary and selector state immediately before running a stampable probe so
+/// [`capture_entry`] can prove nothing shifted while the probe executed.
+pub(super) fn capture_pre_state(
+    query: &ToolQuery,
+    launched: &BTreeMap<String, String>,
+) -> Option<PreProbeState> {
+    let kind = classify_probe(query)?;
+    if kind == ProbeKind::CargoMetadata {
+        return None;
+    }
+    let tool = resolve_tool(query, launched)?;
+    if is_script(&tool.resolved_path) != Some(false) {
+        return None;
+    }
+    let files = selector_state(kind, query, &tool, launched)?;
+    Some(PreProbeState { tool, files })
 }
 
 /// Captures a stampable tool probe outcome (for coordinator sharing or post-run stamp
-/// verification). Returns `None` for unsupported queries, script version wrappers, or any path
-/// that is forbidden or cannot be cleanly identified.
+/// verification). Returns `None` for unsupported queries, script wrappers, negative answers,
+/// mid-probe selector changes, or any path that is forbidden or cannot be cleanly identified.
 pub(super) fn capture_entry(
     keys: &CaseKeys,
     query: &ToolQuery,
     effective: &[(OsString, OsString)],
     launched: &BTreeMap<String, String>,
     result: &Result<String, String>,
+    pre: Option<&PreProbeState>,
 ) -> Option<SharedEntry> {
     let kind = classify_probe(query)?;
+    let Ok(answer) = result else {
+        return None;
+    };
     let tool = resolve_tool(query, launched)?;
-    if matches!(
-        kind,
-        ProbeKind::RustVersion | ProbeKind::GoVersion | ProbeKind::GoEnv
-    ) && is_script(&tool.resolved_path) != Some(false)
+    if matches!(kind, ProbeKind::RustVersion | ProbeKind::ManagerWhich)
+        && is_script(&tool.resolved_path) != Some(false)
     {
         return None;
     }
-    let captured = capture_state(kind, query, &tool, launched, result)?;
+    let captured = capture_state(kind, query, &tool, launched, answer, pre)?;
     let key_digest = key_digest(keys, query, effective);
     Some(SharedEntry {
         key_digest,
         tool,
         target_tool: captured.target_tool,
         files: captured.files,
-        outcome: captured.outcome,
+        answer: answer.clone(),
     })
 }
 
@@ -202,13 +250,39 @@ pub(super) fn verify_tool_entry(
     if kind == ProbeKind::CargoMetadata {
         return None;
     }
-    verify_entry(entry, query, launched).then(|| entry.outcome_result())
+    verify_entry(entry, query, launched).then(|| Ok(entry.answer.clone()))
 }
 
 struct CapturedState {
     target_tool: Option<ToolIdentity>,
     files: Vec<(PathBuf, Option<Identity>)>,
-    outcome: SharedOutcome,
+}
+
+fn selector_state(
+    kind: ProbeKind,
+    query: &ToolQuery,
+    tool: &ToolIdentity,
+    launched: &BTreeMap<String, String>,
+) -> Option<Vec<(PathBuf, Option<Identity>)>> {
+    let is_mise = Path::new(&tool.resolved_path)
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .is_some_and(|s| s.eq_ignore_ascii_case("mise"));
+    match kind {
+        ProbeKind::ManagerWhich => {
+            let mut files = Vec::new();
+            append_manager_state(&query.program, &query.cwd, launched, &mut files)?;
+            Some(files)
+        }
+        ProbeKind::RustVersion => {
+            let mut files = rust_state_files(&query.cwd, launched)?;
+            if is_mise {
+                files.extend(mise_state_files(&query.cwd, launched)?);
+            }
+            Some(files)
+        }
+        ProbeKind::CargoMetadata => Some(Vec::new()),
+    }
 }
 
 fn capture_state(
@@ -216,65 +290,47 @@ fn capture_state(
     query: &ToolQuery,
     tool: &ToolIdentity,
     launched: &BTreeMap<String, String>,
-    result: &Result<String, String>,
+    answer: &str,
+    pre: Option<&PreProbeState>,
 ) -> Option<CapturedState> {
-    let is_mise = Path::new(&tool.resolved_path)
-        .file_stem()
-        .and_then(OsStr::to_str)
-        .is_some_and(|s| s.eq_ignore_ascii_case("mise"));
-    let state = |target_tool, files, outcome| {
-        Some(CapturedState {
-            target_tool,
-            files,
-            outcome,
-        })
-    };
-    match (kind, result) {
-        (ProbeKind::CargoMetadata, Ok(answer)) => {
+    match kind {
+        ProbeKind::CargoMetadata => {
             let manifests = metadata_manifests(query, answer)?;
             if manifests.is_empty() {
                 return None;
             }
-            state(None, manifests, SharedOutcome::Answer(answer.clone()))
+            Some(CapturedState {
+                target_tool: None,
+                files: manifests,
+            })
         }
-        (ProbeKind::ManagerWhich, Ok(answer)) => {
+        ProbeKind::ManagerWhich => {
+            let pre = pre?;
             let chosen = PathBuf::from(answer.trim());
             if !chosen.is_absolute() {
                 return None;
             }
             let target = resolve_path(chosen)?;
-            let mut files = Vec::new();
-            append_manager_state(&query.program, &query.cwd, launched, &mut files)?;
-            state(Some(target), files, SharedOutcome::Answer(answer.clone()))
-        }
-        (ProbeKind::ManagerWhich, Err(why)) if why.ends_with(NO_ANSWER) => {
-            let mut files = Vec::new();
-            append_manager_state(&query.program, &query.cwd, launched, &mut files)?;
-            state(None, files, SharedOutcome::NoAnswer(why.clone()))
-        }
-        (ProbeKind::RustVersion, Ok(answer)) => {
-            let mut files = rust_state_files(&query.cwd, launched)?;
-            if is_mise {
-                files.extend(mise_state_files(&query.cwd, launched)?);
+            let files = selector_state(kind, query, tool, launched)?;
+            if pre.tool != *tool || pre.files != files {
+                return None;
             }
-            state(None, files, SharedOutcome::Answer(answer.clone()))
+            Some(CapturedState {
+                target_tool: Some(target),
+                files,
+            })
         }
-        (ProbeKind::GoVersion, Ok(answer)) => {
-            let files = if is_mise {
-                mise_state_files(&query.cwd, launched)?
-            } else {
-                Vec::new()
-            };
-            state(None, files, SharedOutcome::Answer(answer.clone()))
-        }
-        (ProbeKind::GoEnv, Ok(answer)) => {
-            let mut files = go_env_files(answer)?;
-            if is_mise {
-                files.extend(mise_state_files(&query.cwd, launched)?);
+        ProbeKind::RustVersion => {
+            let pre = pre?;
+            let files = selector_state(kind, query, tool, launched)?;
+            if pre.tool != *tool || pre.files != files {
+                return None;
             }
-            state(None, files, SharedOutcome::Answer(answer.clone()))
+            Some(CapturedState {
+                target_tool: None,
+                files,
+            })
         }
-        _ => None,
     }
 }
 
@@ -311,7 +367,9 @@ fn classify_probe(query: &ToolQuery) -> Option<ProbeKind> {
     if Path::new(&query.program).is_absolute()
         && query.args.len() == 2
         && query.args[0] == "which"
-        && MANAGERS.iter().any(|m| stem.eq_ignore_ascii_case(m))
+        && SUPPORTED_MANAGERS
+            .iter()
+            .any(|m| stem.eq_ignore_ascii_case(m))
     {
         return Some(ProbeKind::ManagerWhich);
     }
@@ -319,15 +377,6 @@ fn classify_probe(query: &ToolQuery) -> Option<ProbeKind> {
         && query.args == ["-vV"]
     {
         return Some(ProbeKind::RustVersion);
-    }
-    if stem.eq_ignore_ascii_case("go") && query.args == ["version"] {
-        return Some(ProbeKind::GoVersion);
-    }
-    if stem.eq_ignore_ascii_case("go")
-        && query.args.first().map(String::as_str) == Some("env")
-        && query.args.iter().any(|a| a == "-json")
-    {
-        return Some(ProbeKind::GoEnv);
     }
     None
 }
@@ -360,20 +409,28 @@ fn hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
 
 fn resolve_tool(query: &ToolQuery, launched: &BTreeMap<String, String>) -> Option<ToolIdentity> {
     let path = launched.get("PATH").map(OsStr::new).unwrap_or_default();
-    let found_path = fastgate_base::executable::which(&query.cwd, path, &query.program)?;
-    resolve_path(found_path)
+    for candidate in fastgate_base::executable::candidates(&query.cwd, path, &query.program) {
+        // Decline sharing without stating if any earlier candidate on PATH is forbidden or passes
+        // through a forbidden symlink target.
+        let resolved = resolve_guarded(&candidate)?;
+        if fastgate_base::executable::is_executable(&resolved) {
+            return resolve_path_with(candidate, resolved);
+        }
+    }
+    None
 }
 
 fn resolve_path(found_path: PathBuf) -> Option<ToolIdentity> {
-    if fastgate_base::forbidden(&found_path) {
+    let resolved_path = resolve_guarded(&found_path)?;
+    resolve_path_with(found_path, resolved_path)
+}
+
+fn resolve_path_with(found_path: PathBuf, resolved_path: PathBuf) -> Option<ToolIdentity> {
+    if fastgate_base::forbidden(&found_path) || fastgate_base::forbidden(&resolved_path) {
         return None;
     }
     let found_meta = std::fs::symlink_metadata(&found_path).ok()?;
     let found_identity = Identity::from_path(&found_path, &found_meta).ok()?;
-    let resolved_path = fastgate_base::path::canonical(&found_path).ok()?;
-    if fastgate_base::forbidden(&resolved_path) {
-        return None;
-    }
     let resolved_meta = std::fs::metadata(&resolved_path).ok()?;
     if !resolved_meta.is_file() {
         return None;
@@ -390,17 +447,15 @@ fn resolve_path(found_path: PathBuf) -> Option<ToolIdentity> {
 /// Whether `path` is a text/batch script rather than a compiled binary. Returns `None` if the
 /// path is forbidden or cannot be read.
 fn is_script(path: &Path) -> Option<bool> {
-    if fastgate_base::forbidden(path) {
-        return None;
-    }
-    if let Some(ext) = path.extension().and_then(OsStr::to_str)
+    let resolved = resolve_guarded(path)?;
+    if let Some(ext) = resolved.extension().and_then(OsStr::to_str)
         && ["bat", "cmd", "ps1", "sh"]
             .iter()
             .any(|s| ext.eq_ignore_ascii_case(s))
     {
         return Some(true);
     }
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = std::fs::File::open(&resolved).ok()?;
     let mut head = [0u8; 2];
     let n = file.read(&mut head).ok()?;
     Some(n == 2 && head == *b"#!")
