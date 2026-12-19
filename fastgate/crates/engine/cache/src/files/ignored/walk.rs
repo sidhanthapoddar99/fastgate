@@ -4,6 +4,7 @@
 mod kind;
 mod links;
 mod list;
+
 pub(super) use kind::runs;
 pub(super) use links::Chain;
 
@@ -134,14 +135,41 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Git lists ignored files individually beside tracked source. A file
+    /// kept from that listing costs the same as one found by our own walk.
+    pub(super) fn loose(&mut self, path: &str) -> Result<bool, Stop> {
+        let folder = path.rsplit_once('/').map_or(".", |(parent, _)| parent);
+        self.check_time(folder)?;
+        if self.globs.file(path) {
+            let named = self.globs.named(path);
+            if named || !noise(path, is_link(&self.look.root.join(path))) {
+                if named || self.wanted.seen.takes(path) {
+                    self.count(folder)?;
+                    return Ok(true);
+                }
+                self.unwatched.push(path.into());
+            }
+        }
+        // An omitted link can still supply a key entry.
+        let before = self.kept();
+        self.omit(path)?;
+        if self.kept() != before {
+            self.count(folder)?;
+        }
+        Ok(false)
+    }
+
     /// Takes a folder that holds no file and that Git does not ignore.
-    pub(super) fn empty_folder(&mut self, path: &str) {
+    pub(super) fn empty_folder(&mut self, path: &str) -> Result<(), Stop> {
+        self.check_time(path)?;
         let take = self.take(path, Take::Named);
         let takes = take.is_some_and(|take| take != Take::Named);
         let out = excluded(&self.look.exclude, Path::new(path)) || self.output(path);
         if takes && !out && self.globs.folder(path) {
+            self.count(path)?;
             self.counted.push(path.to_owned());
         }
+        Ok(())
     }
 
     /// Takes every file below `path`, such as code that a tool generated into a package folder.
@@ -318,8 +346,8 @@ impl<'a> Walk<'a> {
     }
 
     fn kept(&self) -> usize {
-        let folder = self.folders.last().expect("a folder is walked");
-        folder.files.len() + self.folder_links.len() + self.file_links.len()
+        let files = self.folders.last().map_or(0, |folder| folder.files.len());
+        files + self.folder_links.len() + self.file_links.len()
     }
 
     fn child(
@@ -405,6 +433,9 @@ const VENDOR: &[&str] = &["modules.txt", "composer/installed.json"];
 
 /// Why an ignored folder means a fresh run, with the line that leaves it out.
 pub(super) fn too_much(folder: &str, what: &str) -> Stop {
+    if folder == "." {
+        return refused(folder, what);
+    }
     let line = name(folder);
     refused(
         folder,

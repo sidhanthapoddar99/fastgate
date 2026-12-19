@@ -367,28 +367,15 @@ fn collect(
             walk.ignored_folder(path)?;
             continue;
         }
-        if !globs.file(path) {
-            walk.omit(path)?;
-            continue;
-        }
-        let takes = globs.named(path) || wanted.seen.takes(path);
-        let link = std::fs::symlink_metadata(look.root.join(path)).is_ok_and(|it| it.is_symlink());
-        if noise(path, link) && !globs.named(path) {
-            walk.omit(path)?;
-            continue;
-        }
-        if takes {
+        if walk.loose(path)? {
             loose.push(path.clone());
-        } else {
-            walk.unwatched.push(path.into());
-            walk.omit(path)?;
         }
     }
     for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
         // Git names a folder here too that holds only ignored ones, which were walked above.
         let mut ignored = entries.ignored.iter();
         if !walk.output(path) && !ignored.any(|entry| Path::new(&entry.path).starts_with(path)) {
-            walk.empty_folder(path);
+            walk.empty_folder(path)?;
         }
     }
     if wanted.node && !look.exclude.contains("node_modules") {

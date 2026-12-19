@@ -245,3 +245,22 @@ fn discarded_children_do_not_spend_the_ignored_input_budget() {
         .0;
     assert!(why.contains("50,000"), "{why}");
 }
+
+#[test]
+fn loose_ignored_files_beside_tracked_source_spend_the_same_budget() {
+    let fixture = ignoring("*.dat\n");
+    let dir = fixture.root.join("src");
+    for i in 0..50_001 {
+        File::create(dir.join(format!("{i}.dat"))).unwrap();
+    }
+    let files = fixture.look();
+    let entries = files.ignored_entries(until()).unwrap();
+    assert_eq!(entries.iter().filter(|(_, folder)| !folder).count(), 50_001);
+    let why = files
+        .ignored(&entries, &all(), until())
+        .err()
+        .expect("no key")
+        .0;
+    assert!(why.contains("50,000") && why.contains("`src`"), "{why}");
+    of(&files, &Wanted::default()).expect("unselected loose files are free");
+}
