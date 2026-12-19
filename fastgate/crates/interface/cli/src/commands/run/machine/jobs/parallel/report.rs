@@ -45,6 +45,20 @@ pub(super) fn render_selection(
     batch: &mut Batch,
 ) -> Result<Outcome, Failure> {
     let _report = fastgate_base::trace::span("report");
+    // An interrupt skips the final input check. A worker may have
+    // overwritten what a reused leaf read. Withhold it in both the
+    // cooperative report and the signal writer's copy, before folding parts.
+    if batch.interrupted {
+        for (id, result) in &mut batch.results {
+            if result.reused() {
+                let why = format!(
+                    "the run stopped before it could recheck the inputs of `{}`",
+                    id.run_name()
+                );
+                *result = Settled::Unjudged(Diagnostic::error(&code::INTERRUPTED, why).into());
+            }
+        }
+    }
     let stop = batch
         .graph
         .stopped()
