@@ -182,11 +182,11 @@ impl Inputs {
     pub(super) fn chosen(
         &self,
         pick: &pick::Pick,
-    ) -> Result<(Loaded, Vec<fastgate_diag::Diagnostic>), Failure> {
+    ) -> Result<(Loaded, crate::selection::Chosen), Failure> {
         let mut checked = self.checked.clone();
-        let notes = crate::selection::checkers(&mut checked, &pick.names())?;
+        let chosen = crate::selection::checkers(&mut checked, &pick.names())?;
         crate::selection::cold(&mut checked);
-        Ok((checked, notes))
+        Ok((checked, chosen))
     }
 
     pub(super) fn native(&self, kind: Kind) -> Result<pick::Pick, Failure> {

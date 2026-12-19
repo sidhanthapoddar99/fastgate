@@ -217,3 +217,18 @@ fn a_failure_clears_the_state_of_the_twin_it_answered() {
     assert_eq!(calls(&project), ["warm", "cold"], "{text}");
     assert_eq!(kept_states(&project), 0, "{text}");
 }
+
+#[test]
+fn a_bun_check_target_stops_on_a_transform_plugin() {
+    if guard_off() {
+        return;
+    }
+    let project = project();
+    let plugins =
+        "{ \"compilerOptions\": { \"plugins\": [{ \"transform\": \"typia/lib/transform\" }] } }\n";
+    project.write("web/tsconfig.json", plugins);
+    let (doc, exit) = project.check("bun");
+    assert_eq!(exit, 3, "{doc}");
+    assert!(calls(&project).is_empty(), "{doc}");
+    assert!(doc.to_string().contains("transform plugin"), "{doc}");
+}

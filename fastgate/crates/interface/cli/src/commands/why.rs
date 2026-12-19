@@ -71,6 +71,11 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
     let name = m.get_one::<String>("target").expect("required target");
     let run = m.get_one::<String>("run");
+    if run.is_none()
+        && let Some(outcome) = checker(&loaded, name)?
+    {
+        return Ok(outcome);
+    }
     let source = if run.is_some() { "recorded" } else { "current" };
     let target = match run {
         Some(run) => {
@@ -125,6 +130,37 @@ fn latest_cache(
         target,
     )?;
     serde_json::to_value(note).ok()
+}
+
+/// A TypeScript type-check unit's explanation: which program checks it, and where its Bun came
+/// from, the pin file or `PATH`. None for any other target.
+fn checker(
+    loaded: &fastgate_workspace::config::Loaded,
+    name: &str,
+) -> Result<Option<Outcome>, Failure> {
+    let typescript = loaded
+        .config
+        .checks
+        .get(name)
+        .is_some_and(|check| check.unit.tool.checks_typescript());
+    if !typescript {
+        return Ok(None);
+    }
+    let mut chosen = crate::selection::checkers(&mut loaded.clone(), &[name.to_owned()])?;
+    let checker = chosen
+        .checkers
+        .remove(name)
+        .unwrap_or_else(|| "tsc, as the project keeps it".to_owned());
+    Ok(Some(
+        Outcome::new()
+            .text(format!(
+                "{name}: a TypeScript type check\nchecker: {checker}\n"
+            ))
+            .field("target", name)
+            .field("source", "current")
+            .field("checker", checker)
+            .diagnostics(chosen.notes),
+    ))
 }
 
 fn describe(name: &str, target: &explain::Target) -> String {

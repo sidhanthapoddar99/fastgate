@@ -174,7 +174,7 @@ impl Work<'_, '_> {
                 Err(failure) => return (Err(failure), None),
             },
         };
-        let (checked, notes) = match self.inputs.chosen(pick) {
+        let (checked, chosen) = match self.inputs.chosen(pick) {
             Ok(chosen) => chosen,
             Err(failure) => return (Err(failure), None),
         };
@@ -192,7 +192,14 @@ impl Work<'_, '_> {
                 Ok((checked, current.repo, pick))
             },
         )
-        .map(|outcome| outcome.diagnostics(notes));
+        .map(|outcome| {
+            let outcome = outcome.diagnostics(chosen.notes);
+            if chosen.checkers.is_empty() {
+                outcome
+            } else {
+                outcome.field("checkers", chosen.checkers)
+            }
+        });
         (outcome, Some(pick.changed_configs.clone()))
     }
 

@@ -22,6 +22,7 @@ fn project() -> Project {
     let bin = project.root().join(".git/bin");
     let version = "if [ \"$1\" = --version ]; then echo asked >> \"$(dirname \"$0\")/../bun.versions\"; \
                    if [ -e \"$(dirname \"$0\")/hang\" ]; then exec sleep 60; fi; \
+                   if [ -e \"$(dirname \"$0\")/linger\" ]; then sleep 60 & fi; \
                    cat \"$(dirname \"$0\")/version\" 2>/dev/null || echo 1.5.0; exit 0; fi\n\
                    if [ \"$1\" = -p ]; then echo 7.0.2; exit 0; fi\n";
     let fake = format!("#!/bin/sh\n{version}{BUN}");
@@ -269,4 +270,116 @@ fn keeping_tsc_still_stops_on_a_transform_plugin_its_tsc_cannot_run() {
     let (doc, exit) = project.check("ts");
     assert_eq!(exit, 3, "{doc:#}");
     assert!(doc.to_string().contains("transform plugin"), "{doc:#}");
+}
+
+#[test]
+fn a_bun_whose_child_keeps_the_pipe_open_does_not_hang_the_choice() {
+    if guard_off() {
+        return;
+    }
+    let project = project();
+    project.write(".git/bin/linger", "");
+    let started = std::time::Instant::now();
+    let (doc, exit) = project.check("ts");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "{doc:#}"
+    );
+    assert_eq!(exit, 0, "{doc:#}");
+    // Output still held open is no answer, as for every tool, so tsc checks.
+    assert_eq!(bun_calls(&project), 0, "{doc:#}");
+    assert!(notes(&doc).contains("kept its output open"), "{doc:#}");
+}
+
+/// A `typescript` package at `dir` in the project, patched or not, linked from the
+/// `node_modules/.bin` beside it.
+fn typescript_package(project: &Project, dir: &str, patched: bool) {
+    let tsc = if patched {
+        "/* ts-patch */"
+    } else {
+        "/* tsc */"
+    };
+    project.write(
+        &format!("{dir}/node_modules/typescript/package.json"),
+        "{\"name\":\"typescript\"}",
+    );
+    project.write(&format!("{dir}/node_modules/typescript/lib/tsc.js"), tsc);
+    let bin = format!("{dir}/node_modules/typescript/bin/tsc");
+    project.write(&bin, "#!/bin/sh\nexit 0\n");
+    fs::set_permissions(project.root().join(&bin), fs::Permissions::from_mode(0o755))
+        .expect("it runs");
+    fs::create_dir_all(project.root().join(format!("{dir}/node_modules/.bin"))).expect(".bin");
+    let link = project.root().join(format!("{dir}/node_modules/.bin/tsc"));
+    std::os::unix::fs::symlink("../typescript/bin/tsc", link).expect("the link");
+}
+
+#[test]
+fn a_relative_path_entry_finds_the_tsc_of_the_units_folder() {
+    if guard_off() {
+        return;
+    }
+    let mut project = project();
+    let config =
+        crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
+    let unit = "\n[target.plain]\nboundary = 'fixture'\nrung = 'typecheck'\nrunner = 'tsc'\nroot = 'web'\n\
+                version = '7.0.2'\nproject-file = 'tsconfig.json'\nreads = ['web/**']\n";
+    project.write(
+        "fastgate.toml",
+        &format!("{}{unit}", config.replace("'bun-check'", "'tsc'")),
+    );
+    project.write("web/tsconfig.json", TRANSFORM);
+    typescript_package(&project, ".", true);
+    typescript_package(&project, "web", false);
+    let path = project
+        .env
+        .iter()
+        .find(|(name, _)| *name == "PATH")
+        .expect("a PATH")
+        .1
+        .clone();
+    let mut dirs = vec![std::path::PathBuf::from("node_modules/.bin")];
+    dirs.extend(std::env::split_paths(&path));
+    project.env.retain(|(name, _)| *name != "PATH");
+    project
+        .env
+        .push(("PATH", std::env::join_paths(dirs).expect("a PATH").into()));
+    let (doc, exit) = project.check("plain");
+    assert_eq!(
+        exit, 3,
+        "the patched tsc at the root is not the one web runs: {doc:#}"
+    );
+    assert!(doc.to_string().contains("transform plugin"), "{doc:#}");
+}
+
+#[test]
+fn the_report_and_why_name_the_bun_and_where_it_came_from() {
+    if guard_off() {
+        return;
+    }
+    let project = project();
+    let (doc, exit) = project.check("ts");
+    assert_eq!(exit, 0, "{doc:#}");
+    let checker = doc["checkers"]["ts"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        checker.contains("bun check 1.5.0") && checker.contains("PATH"),
+        "{doc:#}"
+    );
+    let out = project.run(&["why", "ts"]);
+    let text = crate::common::stdout(&out);
+    assert!(
+        text.contains("bun check 1.5.0") && text.contains("PATH"),
+        "{text}{}{:?}",
+        crate::common::stderr(&out),
+        out.status.code()
+    );
+    project.write("web/.bun-version", "1.5.0\n");
+    let (doc, _) = project.check("ts");
+    let checker = doc["checkers"]["ts"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(checker.contains(".bun-version"), "{doc:#}");
 }

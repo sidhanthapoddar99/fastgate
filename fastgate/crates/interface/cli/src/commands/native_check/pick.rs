@@ -43,6 +43,8 @@ pub(in crate::commands) struct Pick {
     pub(super) gate_sources: Vec<String>,
     /// What the change set warns of, such as an index flag that can hide an edit from it.
     pub(super) warnings: Vec<Diagnostic>,
+    /// Each TypeScript type-check unit's checker, as `selection::checkers` chose it.
+    pub(crate) checkers: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -219,6 +221,7 @@ fn picks<const N: usize>(
             changed_configs: configs.changed,
             gate_sources: Vec::new(),
             warnings: changed.hidden.iter().map(Hidden::warning).collect(),
+            checkers: Default::default(),
         }
     }))
 }
@@ -263,6 +266,7 @@ pub(in crate::commands) fn full(
         changed_configs: BTreeMap::new(),
         gate_sources: Vec::new(),
         warnings: Vec::new(),
+        checkers: Default::default(),
     })
 }
 

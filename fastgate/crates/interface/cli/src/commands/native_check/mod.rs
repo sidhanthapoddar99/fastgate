@@ -210,8 +210,9 @@ fn load_pick(
     let target = m.get_one::<String>("target").map(String::as_str);
     let pick = pick::pick(kind, &loaded, &repo, &changed, &inventory, target)?;
     let mut pick = pick.require_native(kind)?;
-    let notes = crate::selection::checkers(&mut loaded, &pick.names())?;
-    pick.warnings.extend(notes);
+    let chosen = crate::selection::checkers(&mut loaded, &pick.names())?;
+    pick.warnings.extend(chosen.notes);
+    pick.checkers = chosen.checkers;
     if let Some(notices) = notices {
         let names: Vec<_> = pick.units.iter().map(|unit| unit.name.clone()).collect();
         notices.extend(crate::selection::boundaries::warnings(
@@ -285,6 +286,11 @@ fn outcome(
         .field("skipped_units", skipped)
         .diagnostics(pick.warnings.iter().cloned())
         .diagnostics(report::problems(results));
+    let report = if pick.checkers.is_empty() {
+        report
+    } else {
+        report.field("checkers", &pick.checkers)
+    };
     let report = if summary.failed != 0 {
         report.diagnostic(Diagnostic::error(
             &code::FINDINGS,

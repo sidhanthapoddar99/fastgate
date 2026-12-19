@@ -60,42 +60,73 @@ pub(crate) fn reuses_nothing(m: &ArgMatches, config: &Config) -> bool {
     config.reuse == Reuse::Nothing || matches!(m.try_get_one("no-cache"), Ok(Some(true)))
 }
 
+/// What [`checkers`] chose: the notes to show, and each picked TypeScript unit's checker, with
+/// the Bun's path and where it came from, for the report and `fastgate why`. A unit that the
+/// project keeps on tsc is not listed.
+#[derive(Default)]
+pub(crate) struct Chosen {
+    pub(crate) notes: Vec<Diagnostic>,
+    pub(crate) checkers: std::collections::BTreeMap<String, String>,
+}
+
 /// Runs each `tsc` unit among `picked` as `bun check` where Bun 1.5 or later is found for it,
-/// unless the project keeps tsc, and returns the notes to show. A unit that stays on tsc says why,
-/// and a Bun unit says where its parity with tsc is weakest. A setup that neither checks right
-/// stops the command. Only the units a command checks are asked about, so an unrelated unit
-/// neither stops it nor makes it wait.
-pub(crate) fn checkers(loaded: &mut Loaded, picked: &[String]) -> Result<Vec<Diagnostic>, Failure> {
+/// unless the project keeps tsc. A unit that stays on tsc says why, and a Bun unit says where its
+/// parity with tsc is weakest. A setup that neither checks right stops the command, an explicit
+/// `bun-check` unit included. Only the units a command checks are asked about, so an unrelated
+/// unit neither stops it nor makes it wait.
+pub(crate) fn checkers(loaded: &mut Loaded, picked: &[String]) -> Result<Chosen, Failure> {
     use fastgate_diag::codes::lint::TYPESCRIPT_CHECKER;
-    use fastgate_lint::tools::js::checker::{Choice, choose};
+    use fastgate_lint::tools::js::checker::{Choice, choose, refused};
+    use fastgate_workspace::check::Tool;
     let keeps_tsc = loaded.config.keeps_tsc;
     let incremental = loaded.config.reuse != Reuse::Nothing;
-    let (mut notes, mut stops) = (Vec::new(), Vec::new());
+    let (mut chosen, mut stops) = (Chosen::default(), Vec::new());
+    let stop = |name: &str, why: String| {
+        Diagnostic::error(
+            &TYPESCRIPT_CHECKER,
+            format!("`{name}` cannot be checked: {why}"),
+        )
+    };
     for name in picked {
         let Some(check) = loaded.config.checks.get_mut(name) else {
             continue;
         };
-        if check.unit.tool != fastgate_workspace::check::Tool::Tsc {
-            continue;
-        }
         let say =
             |text: String| Diagnostic::warning(&TYPESCRIPT_CHECKER, format!("`{name}`: {text}"));
-        match choose(&check.unit, &loaded.root, keeps_tsc) {
-            Choice::Bun { unit, notes: said } => {
-                check.unit = unit;
-                check.unit.incremental = incremental;
-                notes.extend(said.into_iter().map(say));
-            }
-            Choice::Tsc(Some(why)) => notes.push(say(format!("checks with tsc: {why}"))),
-            Choice::Tsc(None) => {}
-            Choice::Stop(why) => stops.push(Diagnostic::error(
-                &TYPESCRIPT_CHECKER,
-                format!("`{name}` cannot be checked: {why}"),
-            )),
-        }
+        let checker = match check.unit.tool {
+            Tool::BunCheck => match refused(&check.unit, &loaded.root) {
+                Some(why) => {
+                    stops.push(stop(name, why));
+                    continue;
+                }
+                None => format!("bun check {}, as the target names it", check.unit.version),
+            },
+            Tool::Tsc => match choose(&check.unit, &loaded.root, keeps_tsc) {
+                Choice::Bun { unit, notes, from } => {
+                    let bun = unit.executable.clone().unwrap_or_default();
+                    let checker = format!("bun check {} ({bun}, from {from})", unit.version);
+                    check.unit = *unit;
+                    check.unit.incremental = incremental;
+                    chosen.notes.extend(notes.into_iter().map(say));
+                    checker
+                }
+                Choice::Tsc(Some(why)) => {
+                    chosen.notes.push(say(format!("checks with tsc: {why}")));
+                    format!("tsc, because {why}")
+                }
+                // A project that keeps tsc chose nothing, so the report stays as it was.
+                Choice::Tsc(None) => continue,
+                Choice::Stop(why) => {
+                    stops.push(stop(name, why));
+                    continue;
+                }
+            },
+            _ => continue,
+        };
+        chosen.checkers.insert(name.clone(), checker);
     }
     if stops.is_empty() {
-        Ok(notes)
+        Ok(chosen)
     } else {
         Err(Failure(stops))
     }

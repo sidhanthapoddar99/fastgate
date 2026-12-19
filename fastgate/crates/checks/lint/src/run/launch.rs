@@ -291,7 +291,7 @@ impl Entries {
     }
 }
 
-pub(super) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<PathBuf> {
+pub(crate) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<PathBuf> {
     if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
         let path = cwd.join(name);
         if path
