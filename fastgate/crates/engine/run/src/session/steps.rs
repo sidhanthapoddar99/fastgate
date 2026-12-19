@@ -310,14 +310,31 @@ fn one(
         launcher.note(&d.to_string());
     }
     let passed = verdict.status == TargetStatus::Passed;
-    let why = why_failed(passed, ended.as_ref().err().map(|d| &**d), &evidence.faults)
-        .map(|why| launcher.redact(&why));
+    let stopped = stopped_by(&ended, step.timeout);
+    let why =
+        why_failed(passed, stopped.as_ref(), &evidence.faults).map(|why| launcher.redact(&why));
     StepReport {
         name: name.to_owned(),
         passed,
         wall,
         log,
         why,
+    }
+}
+
+/// What stopped a step before it ended by itself: the error that ended its launch, or its time
+/// limit `limit`, at which fastgate killed its tree. A step that only exited nonzero has neither.
+fn stopped_by(ended: &fastgate_diag::Result<Ended>, limit: Duration) -> Option<Diagnostic> {
+    match ended {
+        Err(d) => Some((**d).clone()),
+        Ok(ended) if ended.killed => Some(Diagnostic::error(
+            &code::INTERRUPTED,
+            format!(
+                "the step ran past its time limit of {}s",
+                limit.as_secs_f64()
+            ),
+        )),
+        Ok(_) => None,
     }
 }
 
@@ -352,12 +369,30 @@ pub(super) fn blocked(
         req.dir
     };
     let log = dir.path().join(log_name(step));
-    let told = why.map_or_else(|| format!("see {}", log.display()), str::to_owned);
     let d = Diagnostic::error(
         &code::STEP_FAILED,
-        format!("target `{name}` did not run: step `{step}` failed; {told}"),
+        format!(
+            "target `{name}` did not run: {}",
+            failed_text(step, why, &log)
+        ),
     );
     faulted(name, log, d)
+}
+
+/// The error of the shared steps' own run when a step in `prepared` failed: the step, why, and the
+/// log in `steps`. Each target the step blocks says the same, so the run that ran them never ends
+/// failed without an error that says why.
+pub(super) fn failure(prepared: &Prepared, steps: &[StepReport]) -> Option<Diagnostic> {
+    let (step, why) = prepared.failed.as_ref()?;
+    let log = &steps.iter().find(|report| &report.name == step)?.log;
+    let text = failed_text(step, why.as_deref(), log);
+    Some(Diagnostic::error(&code::STEP_FAILED, text))
+}
+
+/// What a failed step says: its name, why it failed when that is known, and its log.
+fn failed_text(step: &str, why: Option<&str>, log: &Path) -> String {
+    let why = why.map_or_else(String::new, |why| format!(": {why}"));
+    format!("step `{step}` failed{why}; see {}", log.display())
 }
 
 #[cfg(test)]
