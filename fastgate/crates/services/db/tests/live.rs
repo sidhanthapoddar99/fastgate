@@ -219,14 +219,12 @@ fn mgmt(session: &Session) -> Conn {
     Conn::connect(&session.file.target(0, ident::MANAGEMENT_DB)).expect("management connection")
 }
 
-/// Three runs whose owner is dead: one that made nothing, one that leased a copy, and one whose copy
-/// has no lease and no run file. `gc` forgets the first, cleans up and forgets the second, and keeps
-/// and reports the third, whose `before-drop` cannot run. The live run's copy is kept.
-fn gc_drops_only_retired_runs(session: &Session, marks: &Path) {
-    let mut mgmt = mgmt(session);
-    let id = || fastgate_db::wire::random_hex(ident::RUN_LEN / 2).expect("a run ID");
-    let (nothing, leased, unleased) = (id(), id(), id());
-    let (nothing, leased, unleased) = (nothing.as_str(), leased.as_str(), unleased.as_str());
+fn orphaned_copy(
+    session: &Session,
+    marks: &Path,
+    mgmt: &mut Conn,
+    [nothing, leased, unleased]: [&str; 3],
+) -> fastgate_db::lease::Lease {
     let mut rf = session.file.clone();
     // The borrower must be live while after-copy runs. Closing its stdin
     // retires it deterministically before collection sees the orphan.
@@ -249,7 +247,7 @@ fn gc_drops_only_retired_runs(session: &Session, marks: &Path) {
             pid: owner.id(),
             started_at: String::new(),
         };
-        records::reserve_run(&mut mgmt, &row, 1).expect("recorded");
+        records::reserve_run(mgmt, &row, 1).expect("recorded");
     }
     rf.run = leased.into();
     rf.cases_dir = session.file.cases_dir.with_file_name(leased);
@@ -260,6 +258,18 @@ fn gc_drops_only_retired_runs(session: &Session, marks: &Path) {
     assert!(owner.wait().expect("reap the copy owner").success());
     let orphan = copy.expect("a leased copy").lease;
     assert!(marks.join(&orphan.name).is_file(), "after-copy ran");
+    orphan
+}
+
+/// Three runs whose owner is dead: one that made nothing, one that leased a copy, and one whose copy
+/// has no lease and no run file. `gc` forgets the first, cleans up and forgets the second, and keeps
+/// and reports the third, whose `before-drop` cannot run. The live run's copy is kept.
+fn gc_drops_only_retired_runs(session: &Session, marks: &Path) {
+    let mut mgmt = mgmt(session);
+    let id = || fastgate_db::wire::random_hex(ident::RUN_LEN / 2).expect("a run ID");
+    let (nothing, leased, unleased) = (id(), id(), id());
+    let (nothing, leased, unleased) = (nothing.as_str(), leased.as_str(), unleased.as_str());
+    let orphan = orphaned_copy(session, marks, &mut mgmt, [nothing, leased, unleased]);
     let target = |db: &str| session.file.target(0, db);
     let (template, schemas) = (&session.file.template, &session.file.schemas);
     let stray =
