@@ -14,18 +14,49 @@ use serde_json::{Value, json};
 use std::fmt::Write;
 use std::time::Duration;
 
+impl Settled {
+    /// Copy only the checked report for a forced stop. The final render owns
+    /// the timings and trace, and may still get a later worker's receipt.
+    pub(super) fn for_stop(&self) -> Self {
+        match self {
+            Self::Judged(packet) => Self::Judged(Box::new(reports::Packet {
+                worker: JobPacket {
+                    document: packet.worker.document.clone(),
+                    diagnostics: packet.worker.diagnostics.clone(),
+                    evidence: packet.worker.evidence.clone(),
+                    ..JobPacket::default()
+                },
+                exit: packet.exit,
+                bytes: packet.bytes,
+                timing: None,
+                untimed: Vec::new(),
+            })),
+            Self::NotRun(why) => Self::NotRun(why.clone()),
+            Self::Expired(why) => Self::Expired(why.clone()),
+            Self::Stopped(why) => Self::Stopped(why.clone()),
+            Self::Unjudged(why) => Self::Unjudged(Failure(why.0.clone())),
+        }
+    }
+}
+
 pub(super) fn render_selection(
     driver: &Driver<'_, '_>,
     dir: &Folder,
-    mut batch: Batch,
+    batch: &mut Batch,
 ) -> Result<Outcome, Failure> {
     let _report = fastgate_base::trace::span("report");
     let stop = batch
         .graph
         .stopped()
         .map(|(id, reason)| (id.clone(), reason));
-    let steps = std::mem::take(&mut batch.steps);
-    let mut warnings = std::mem::take(&mut batch.warnings);
+    let (steps, mut warnings) = if batch.checkpoint() {
+        (batch.steps.clone(), batch.warnings.clone())
+    } else {
+        (
+            std::mem::take(&mut batch.steps),
+            std::mem::take(&mut batch.warnings),
+        )
+    };
     // Folding part packets into the parent's report consumes their individual
     // build evidence. Collect the same warning for every leaf before that fold.
     let stale_shared: Vec<_> = batch
@@ -47,7 +78,7 @@ pub(super) fn render_selection(
     let mut reports = reports::Reports::new(driver.work, driver.lease);
     for target in driver.work.selection {
         if let Some(parts) = driver.parts(target) {
-            let packet = render(driver, target, parts, dir, &mut batch)?;
+            let packet = render(driver, target, parts, dir, batch)?;
             if packet.worker.document["targets"][0]["state"]
                 .as_str()
                 .is_some_and(|state| {
@@ -61,20 +92,14 @@ pub(super) fn render_selection(
             }
             reports.push(packet);
         } else {
-            add_leaf(
-                &mut reports,
-                target,
-                &mut batch,
-                stop.as_ref(),
-                &mut warnings,
-            )?;
+            add_leaf(&mut reports, target, batch, stop.as_ref(), &mut warnings)?;
         }
     }
     if !stale_shared.is_empty() {
         warnings.push(crate::commands::run::stale_shared_warning(&stale_shared));
     }
     let stop = stop.as_ref().map(|(id, reason)| (id.names().0, *reason));
-    if !batch.results.is_empty() {
+    if !batch.checkpoint() && !batch.results.is_empty() {
         return Err(fault("the receipts do not cover the exact selection"));
     }
     let overlap = reports.overlap();
@@ -209,9 +234,13 @@ fn render(
         ));
     }
     let log_name = format!("{target}.log");
-    dir.replace(&log_name, merged.lines.as_bytes())
-        .map_err(fault)?;
-    let log = dir.path().join(log_name);
+    let log = if batch.checkpoint() {
+        None
+    } else {
+        dir.replace(&log_name, merged.lines.as_bytes())
+            .map_err(fault)?;
+        Some(dir.path().join(log_name))
+    };
     let counts = reports::counts(&merged.packets)?;
     let stopped = merged.stopped(driver, target, trigger);
     let status = match merged.exit {
@@ -275,7 +304,7 @@ fn render(
         tool: None,
         peak_bytes: None,
         peak_scope: Some("none".into()),
-        log: Some(log.display().to_string()),
+        log: log.map(|path| path.display().to_string()),
     };
     let timing = record::Timing {
         commit: driver.work.commit.map(str::to_owned),
@@ -303,7 +332,7 @@ fn render(
     // A time that leaves out a part which reused its pass says little about the next fresh run.
     let reused = merged.rows.iter().any(|row| !row["reused"].is_null());
     let mut untimed = std::mem::take(&mut merged.cases);
-    let timing = (!wall.is_zero() && !reused).then(|| {
+    let timing = (!batch.checkpoint() && !wall.is_zero() && !reused).then(|| {
         (
             record::Pending {
                 id: driver.work.run_id.to_owned(),
@@ -647,6 +676,7 @@ mod tests {
                 Folder::claim(&root.path().join("pool")).unwrap(),
             ),
             interrupted: false,
+            stopping: Default::default(),
             sampled: Default::default(),
             shared_metadata: None,
             before_handoff: None,

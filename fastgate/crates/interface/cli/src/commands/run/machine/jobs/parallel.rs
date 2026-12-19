@@ -113,6 +113,9 @@ struct Batch {
     trace_stages: usize,
     spans: BTreeMap<JobId, JobSpan>,
     interrupted: bool,
+    /// Workers proved to have executed when asked to stop. A submission
+    /// alone cannot prove whether a worker reached exec before the interrupt.
+    stopping: BTreeSet<JobId>,
     /// The targets the run's reuse decision drew for a verification sample, whose workers run
     /// them fresh to compare with their matching passes.
     sampled: BTreeSet<String>,
@@ -140,6 +143,7 @@ fn borrows_slots(kind: &RunKind) -> bool {
 enum WorkerEvent {
     Capacity,
     Command(JobId, locks::Probe),
+    Stopping(JobId),
     CaseFailed(JobId, RunId),
     /// A leaf's result, and why its processes could not be shown retired when they could not.
     Finished(JobId, RunId, Settled, Option<String>),
@@ -148,7 +152,6 @@ enum WorkerEvent {
 impl Driver<'_, '_> {
     pub(super) fn parallel(&self, graph: Graph<RunId>) -> Result<super::Outcome, Failure> {
         let dir = super::super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
-        let logs = LogDirectory::Invocation(dir.identity());
         let started_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
@@ -172,6 +175,7 @@ impl Driver<'_, '_> {
             trace_stages: 0,
             spans: BTreeMap::new(),
             interrupted: false,
+            stopping: BTreeSet::new(),
             sampled: BTreeSet::new(),
             shared_metadata: None,
             before_handoff: None,
@@ -191,7 +195,7 @@ impl Driver<'_, '_> {
         }
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
-        let driven = self.drive(&mut batch, logs);
+        let driven = self.drive(&mut batch, &dir);
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
         // no keyed environment hashes remain in the run's log folder.
         if let Some(meta_ref) = batch.shared_metadata.take() {
@@ -208,7 +212,7 @@ impl Driver<'_, '_> {
         {
             batch.warnings.extend(builds::settle(cache, passed));
         }
-        report::render_selection(self, &dir, batch)
+        report::render_selection(self, &dir, &mut batch)
     }
 
     /// Place the builds left after reuse. Group membership depends on the full selection,
@@ -232,7 +236,13 @@ impl Driver<'_, '_> {
         builds::place(self.lease, plan, home, checkout, &left)
     }
 
-    fn drive(&self, batch: &mut Batch, logs: LogDirectory) -> Result<(), Failure> {
+    fn drive(
+        &self,
+        batch: &mut Batch,
+        dir: &fastgate_base::fs::claimed::Claimed,
+    ) -> Result<(), Failure> {
+        let logs = LogDirectory::Invocation(dir.identity());
+        let mut saved = None;
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
         thread::scope(|scope| {
@@ -291,6 +301,17 @@ impl Driver<'_, '_> {
                     if batch.active.is_empty() {
                         batch.interrupted = interrupted;
                         return Ok(());
+                    }
+                    // Finished events already carry checked receipts. Only on
+                    // interrupt, expose them to the signal writer before waiting
+                    // for the remaining workers, which may outlive our grace.
+                    let progress = (batch.results.len(), batch.stopping.len());
+                    if interrupted && saved != Some(progress) {
+                        batch.interrupted = true;
+                        if let Ok(partial) = report::render_selection(self, dir, batch) {
+                            crate::frame::stopped_worker::preserve(partial);
+                        }
+                        saved = Some(progress);
                     }
                     match receive.recv_timeout(Duration::from_millis(50)) {
                         Ok(event) => self.observe(batch, event)?,
@@ -498,6 +519,9 @@ impl Driver<'_, '_> {
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
         match event {
             WorkerEvent::Capacity => batch.capacity_changed = true,
+            WorkerEvent::Stopping(id) => {
+                batch.stopping.insert(id);
+            }
             WorkerEvent::Command(id, probe) => {
                 if let Some(span) = batch.spans.get_mut(&id) {
                     span.probe = Some(probe);
@@ -629,7 +653,11 @@ impl Driver<'_, '_> {
                 }
             }
             // An interrupt stops the running workers too, so the run settles them as stopped.
-            abort.load(Ordering::Acquire) || self.stop_for(&job.run) || self.interrupt.requested()
+            let stop = abort.load(Ordering::Acquire) || self.stop_for(&job.run);
+            if stop && verified_exec {
+                let _ = send.send(WorkerEvent::Stopping(id.clone()));
+            }
+            stop
         };
         let out = report.try_clone().map_err(output_fault)?;
         let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
@@ -800,7 +828,24 @@ impl Batch {
         }
     }
 
+    fn checkpoint(&self) -> bool {
+        self.interrupted && !self.active.is_empty()
+    }
+
     fn take(&mut self, id: &JobId) -> Result<Option<Settled>, Failure> {
+        if self.checkpoint() {
+            if let Some(result) = self.results.get(id) {
+                return Ok(Some(result.for_stop()));
+            }
+            if self.stopping.contains(id) {
+                return Ok(Some(Settled::Stopped("the run was interrupted".into())));
+            }
+            if self.active.contains_key(id) {
+                return Ok(Some(Settled::Unjudged(fault(
+                    "interrupted before execution could be verified",
+                ))));
+            }
+        }
         if let Some(result) = self.results.remove(id) {
             return Ok(Some(result));
         }
