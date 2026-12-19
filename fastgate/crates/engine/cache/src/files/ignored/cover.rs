@@ -15,6 +15,8 @@ pub(super) struct Cover {
 impl Cover {
     /// Notes that the folder at `folder` was listed.
     pub(super) fn listed(&mut self, folder: &str) {
+        #[cfg(test)]
+        crate::files::tests::listed_ignored(folder);
         self.listed.push(folder.to_owned());
     }
 
