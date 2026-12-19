@@ -223,8 +223,9 @@ fn proven(
             }
         }
         Summary::Found {
-            errors: counted, ..
-        } if code == Some(1) && counted == errors && errors > 0 => Ok(()),
+            errors: counted,
+            checked,
+        } if code == Some(1) && counted == errors && errors > 0 && checked > 0 => Ok(()),
         _ => Err("gave an exit code, errors and summary that disagree"),
     }
 }

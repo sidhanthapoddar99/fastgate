@@ -149,6 +149,12 @@ fn a_pass_needs_a_summary_that_proves_bun_covered_the_program() {
         ("", "", 0, "no summary"),
         (
             error,
+            "Found 1 error in 1 file, checked 0 files [1ms]\n",
+            1,
+            "errors from a check of no file",
+        ),
+        (
+            error,
             "✓ No type errors in 1 file [1.00ms]\n",
             0,
             "an error with a clean exit",

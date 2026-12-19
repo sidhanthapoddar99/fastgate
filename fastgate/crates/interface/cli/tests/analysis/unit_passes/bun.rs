@@ -3,16 +3,19 @@
 //! gate's failure clears the pass checked with state.
 
 use super::Project;
-use crate::common::{commit, guard_off, stdout};
+use crate::common::{commit, document, guard_off, stdout};
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-/// Logs `warm` or `cold` for each check in `.git/bun.calls`, and fails while `.git/fail` is there,
+/// Logs `warm` or `cold` for each check in `.git/bun.calls`, writes its state file when warm, and fails while `.git/fail` is there,
 /// which no key holds: so a check with state and one without can disagree on the same inputs.
 const BUN: &str = r#"
 if [ "$1" = "--version" ]; then echo '1.5.0'; exit 0; fi
 files() { printf '%s\n' 'bundled:///libs/lib.es5.d.ts' "$PWD/a.ts"; }
 case "$*" in *--listFilesOnly*) files; echo '✓ No type errors in 0 files [1ms]' >&2; exit 0 ;; esac
-case "$*" in *--incremental*) echo warm >> ../.git/bun.calls ;; *) echo cold >> ../.git/bun.calls ;; esac
+prev=''; for word in "$@"; do [ "$prev" = --tsBuildInfoFile ] && state="$word"; prev="$word"; done
+case "$*" in *--incremental*) echo warm >> ../.git/bun.calls; : > "$state.bun-check.tsbuildinfo" ;; *) echo cold >> ../.git/bun.calls ;; esac
 if [ -e ../.git/fail ]; then
   echo 'a.ts(1,1): error TS2322: wrong type'
   files
@@ -24,19 +27,25 @@ echo '✓ No type errors in 1 file [1ms]' >&2
 "#;
 
 fn project() -> Project {
+    with_units(&["bun"])
+}
+
+/// A project whose `units` all ask for the same check, so one run of Bun answers them all.
+fn with_units(units: &[&str]) -> Project {
     let project = Project::new();
-    let config = crate::common::project_text(project.root().join("fastgate.toml")).unwrap();
-    let unit = "[target.bun]\nrung = 'typecheck'\nlauncher = ['sh']\nrunner = 'bun-check'\nroot = 'web'\n\
-                executable = './bun'\nversion = '1.5.0'\nproject-file = 'tsconfig.json'\nreads = ['web/**']\n";
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!("{config}{unit}")),
-    );
+    let mut config = crate::common::project_text(project.root().join("fastgate.toml")).unwrap();
+    for name in units {
+        config.push_str(&UNIT.replace("NAME", name));
+    }
+    project.write("fastgate.toml", &crate::common::bounded(config));
     project.write("web/bun", BUN);
     commit(project.root(), "bun check");
     project.write("web/a.ts", "export const a = 2\n");
     project
 }
+
+const UNIT: &str = "[target.NAME]\nrung = 'typecheck'\nlauncher = ['sh']\nrunner = 'bun-check'\nroot = 'web'\n\
+                executable = './bun'\nversion = '1.5.0'\nproject-file = 'tsconfig.json'\nreads = ['web/**']\n";
 
 /// The checks Bun made, each `warm` or `cold`.
 fn calls(project: &Project) -> Vec<String> {
@@ -89,4 +98,122 @@ fn a_gate_failure_clears_the_pass_checked_with_state() {
     let (doc, exit) = project.check("bun");
     assert_eq!(exit, 1, "{doc}");
     assert_eq!(calls(&project), ["warm", "cold", "warm"], "{doc}");
+}
+
+/// The lock of the unit's kept state, which its first run with state made.
+fn state_lock(project: &Project) -> fs::File {
+    fn find(dir: &Path) -> Option<PathBuf> {
+        fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                find(&path)
+            } else {
+                (name.starts_with("bun-check-") && name.ends_with(".lock")).then_some(path)
+            }
+        })
+    }
+    let lock = find(project.sample.home.path()).expect("the state's lock");
+    fs::File::options()
+        .read(true)
+        .write(true)
+        .open(lock)
+        .expect("the lock opens")
+}
+
+#[test]
+fn a_failure_while_another_run_holds_the_state_clears_the_gates_pass() {
+    if guard_off() {
+        return;
+    }
+    let project = project();
+    project.settled("bun", "a run with state");
+    // An edit leaves the pass with state behind, so only the gate's pass answers these inputs.
+    project.write("web/a.ts", "export const a = 3\n");
+    let (text, exit) = gate(&project);
+    assert_eq!(exit, Some(0), "{text}");
+    assert_eq!(calls(&project), ["warm", "cold"]);
+    // Another run holds the state, so this one checks without it, and fails on the same inputs.
+    let held = state_lock(&project);
+    held.lock().expect("the state is held");
+    project.write(".git/fail", "");
+    let mut command = project.sample.kept_command();
+    for (name, value) in &project.env {
+        command.env(name, value);
+    }
+    let child = command.args(["typecheck", "bun", "--json"]);
+    let child = child
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("it starts");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while calls(&project).len() < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "Bun was never called: {:?}",
+            calls(&project)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        calls(&project),
+        ["warm", "cold", "cold"],
+        "a held state gives a check with none"
+    );
+    // The failed run waits for the holder before it deletes the state.
+    held.unlock().expect("the state is let go");
+    let (doc, exit) = document(&child.wait_with_output().expect("it ends"));
+    assert_eq!(exit, 1, "{doc}");
+    // That failure contradicts the gate's pass on the same inputs, so the next gate checks.
+    let (text, exit) = gate(&project);
+    assert_eq!(exit, Some(1), "{text}");
+    assert_eq!(calls(&project), ["warm", "cold", "cold", "cold"], "{text}");
+}
+
+/// The state files that runs kept and marked as judged, one for each unit with state.
+fn kept_states(project: &Project) -> usize {
+    fn count(dir: &Path) -> usize {
+        let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+        entries
+            .map(|entry| match entry.path() {
+                path if path.is_dir() => count(&path),
+                path => usize::from(
+                    path.file_name()
+                        .is_some_and(|name| name == "state.bun-check.tsbuildinfo"),
+                ),
+            })
+            .sum()
+    }
+    count(project.sample.home.path())
+}
+
+#[test]
+fn a_failure_clears_the_state_of_the_twin_it_answered() {
+    if guard_off() {
+        return;
+    }
+    let project = with_units(&["bun", "twin"]);
+    // A run keeps state only for files older than the current second.
+    let old = std::time::SystemTime::now() - Duration::from_secs(60);
+    for file in ["web/a.ts", "web/bun", "web/tsconfig.json"] {
+        let file = fs::File::options()
+            .append(true)
+            .open(project.root().join(file));
+        file.expect("a project file")
+            .set_modified(old)
+            .expect("its time");
+    }
+    let (doc, exit) = project.check("twin");
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(
+        kept_states(&project),
+        1,
+        "the twin's run keeps its state: {doc}"
+    );
+    project.write(".git/fail", "");
+    // One run of Bun answers both units, and its failure contradicts the twin's state too.
+    let (text, exit) = gate(&project);
+    assert_eq!(exit, Some(1), "{text}");
+    assert_eq!(calls(&project), ["warm", "cold"], "{text}");
+    assert_eq!(kept_states(&project), 0, "{text}");
 }

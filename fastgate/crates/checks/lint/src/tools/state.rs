@@ -93,3 +93,11 @@ pub(crate) fn settled(read: &BTreeSet<String>) -> bool {
     };
     read.iter().all(settled)
 }
+
+/// Deletes the state `unit` keeps, as a failed check with none does, so its next check with state
+/// starts empty. It waits for a run that holds that state.
+pub fn forget(unit: &Unit, ctx: &Ctx<'_>) {
+    if unit.tool == Tool::BunCheck {
+        bun_state::forget(unit, ctx);
+    }
+}

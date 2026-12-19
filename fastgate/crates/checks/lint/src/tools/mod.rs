@@ -8,7 +8,7 @@ pub mod js;
 pub(crate) mod python;
 #[cfg(test)]
 mod report_tests;
-pub(crate) mod state;
+pub mod state;
 #[cfg(test)]
 mod table_tests;
 
