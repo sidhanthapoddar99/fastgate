@@ -39,6 +39,7 @@ fastgate-lang-cmake.workspace = true
 fastgate-lang-dotnet.workspace = true
 fastgate-lang-unity.workspace = true
 fastgate-lint.workspace = true
+fastgate-merge.workspace = true
 fastgate-exec.workspace = true
 fastgate-link.workspace = true
 fastgate-queue.workspace = true

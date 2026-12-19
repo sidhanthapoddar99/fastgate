@@ -38,8 +38,9 @@ pub(super) fn run(
     let loaded = run::session_environment::load(args)?;
     let repo = Repo::open(&loaded.root)?;
     if let Some(worker) = &ctx.run_worker {
+        // The supervisor holds the checkout lock for its worker, so this check is under it.
+        super::exact::check(args, &repo, &loaded)?;
         crate::frame::worker::receive_known(ctx, 0);
-        // The supervisor holds the checkout lock for its worker.
         let selection = Selection::make(loaded, repo, mode)?;
         return work(ctx, args, mode, worker, selection, report);
     }
@@ -48,12 +49,17 @@ pub(super) fn run(
     // and the worker runs the selection made under this lock.
     let checkout = fastgate_store::checkout_lock::exclusive(&repo.git_dir)
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
+    super::exact::check(args, &repo, &loaded)?;
+    let local = super::exact::local_changes(args, &loaded);
     let selection = Selection::make(loaded, repo, mode)?;
     let locked = Locked {
         selection,
         _checkout: checkout,
     };
-    supervise(ctx, args, mode, &locked, report)
+    let mut warnings = supervise(ctx, args, mode, &locked, report)?;
+    warnings.extend(local);
+    report.exact = super::exact::confirm(args, &locked.selection.inputs.repo)?;
+    Ok(warnings)
 }
 
 /// The supervisor's selection, made while it holds the checkout lock. The lock lives as long as

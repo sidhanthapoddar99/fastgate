@@ -153,6 +153,7 @@ Every error code, its exit code and its title:
   FG2055  3  the files a target reads could not be watched
   FG2056  3  the read audit did not watch every folder
   FG2057  2  the project's config has the layout of fastgate 0.3.2 and older
+  FG2058  2  a local file changes what a commit's gate runs
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD
@@ -166,6 +167,19 @@ Every error code, its exit code and its title:
   FG3011  2  the `--git` path is not a worktree of this repository
   FG3012  3  the shallow clone stops before the merge base
   FG3013  2  the `--git` branch or commit has no checked-out files
+  FG3020  1  the branch conflicts with the branch it would land on
+  FG3021  1  a checkout the merge writes to has uncommitted files
+  FG3022  2  no worktree holds the branch to land
+  FG3023  1  the receiving branch moved while the merge ran
+  FG3024  3  git is too old for `fastgate merge`
+  FG3025  2  the branch to land on is not known
+  FG3026  1  the gate of the merged tree did not pass
+  FG3027  1  the project's version or after-merge command failed
+  FG3028  3  the gate of the merged tree could not run in full
+  FG3029  1  the branch moved, but a checkout's files did not follow
+  FG3030  3  it is not known whether the branch moved
+  FG3031  2  the repository reads its history through replacements
+  FG3032  3  `fastgate merge` cannot land on this system yet
   FG4001  2  a glob is not valid
   FG4002  2  a name refers to no target or group
   FG4003  2  a name is both a target and a group, or is reserved

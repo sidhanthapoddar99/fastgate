@@ -59,7 +59,8 @@ fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
             &configs,
             &mut None,
         )
-        .unwrap();
+        .unwrap()
+        .units;
         assert_eq!(named.len(), usize::from(!changes.paths.is_empty()));
         let owned = changes.paths.iter().any(|path| path == "app/a.py");
         assert_eq!(selected.len(), usize::from(owned));
