@@ -260,9 +260,14 @@ impl Processes {
         }
     }
 
+    /// Makes sure the payload is gone. A starter's death already stops its run's payload, so the
+    /// payload may have ended before this signal; the caller's exit check stays the proof.
     #[allow(dead_code)] // The caller's library fixture can kill the payload independently.
     pub(super) fn kill_payload(&self) {
-        pidfd_send_signal(&self.payload, Signal::KILL).expect("kill the held payload");
+        match pidfd_send_signal(&self.payload, Signal::KILL) {
+            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+            Err(error) => panic!("kill the held payload: {error}"),
+        }
     }
 
     #[allow(dead_code)] // The CLI crash fixture kills the supervisor before emptying its slice.
