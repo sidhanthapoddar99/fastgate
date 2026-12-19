@@ -5,7 +5,7 @@ use super::*;
 use crate::common::{Sample, stderr, write_script};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A transient user scope with a memory limit, stopped on drop.
 struct Capped(String);
@@ -188,24 +188,16 @@ fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
     waiter
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
-    let mut child = waiter.spawn().expect("starts");
+    let child = waiter.spawn().expect("starts");
     settles(&s, 1, 1);
     cap.set("1G");
-    let end = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("waits") {
-            break status;
-        }
-        if Instant::now() >= end {
-            let _ = child.kill();
-            panic!("the run still waits for room it can never have");
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    let mut err = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().expect("stderr"), &mut err)
-        .expect("reads");
-    assert!(!status.success());
+    let output = crate::common::interrupt::output_within(
+        child,
+        Duration::from_secs(10),
+        "the run still waits for room it can never have",
+    );
+    let err = stderr(&output);
+    assert!(!output.status.success());
     assert!(err.contains("FG8006"), "{err}");
 }
 

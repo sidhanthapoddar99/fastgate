@@ -10,7 +10,7 @@ mod metadata;
 use super::super::Fixture;
 use super::{NAMES, assert_only_ran, counted, executions, run_all, workspace};
 use crate::common::{Sample, assert_json_exit, assert_reused, commit, target, write};
-use busy::{Busy, piped, until};
+use busy::{Busy, piped};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,11 +26,13 @@ fn tickets(project: &Sample) -> String {
 
 /// Ends `run`, which must need no grant: the machine stays held while it runs.
 #[track_caller]
-fn at_once(mut run: Child) -> Value {
-    until("the run ends while the machine is held", || {
-        run.try_wait().unwrap().is_some()
-    });
-    assert_json_exit(&run.wait_with_output().unwrap(), 0)
+fn at_once(run: Child) -> Value {
+    let output = crate::common::interrupt::output_within(
+        run,
+        std::time::Duration::from_secs(20),
+        "the run did not end while the machine was held",
+    );
+    assert_json_exit(&output, 0)
 }
 
 /// The files of the passes stored in the fastgate home `home`.
@@ -314,4 +316,23 @@ fn a_run_inside_another_grant_still_asks_for_its_share() {
     assert_eq!(counted(nested), 2 * alone);
     let report: Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
     assert_reused(&report, &NAMES);
+}
+
+#[test]
+fn a_report_larger_than_both_small_pipes_finishes_without_waiting_for_space() {
+    // Set the capacities in the writer before it prints. An account under
+    // load can have much smaller pipes than the same test gets on its own.
+    let writer = r#"
+import fcntl, json, sys
+for fd in (1, 2):
+    size = fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, 4096)
+    assert size < 131072
+sys.stderr.write('e' * 131072)
+sys.stderr.flush()
+print(json.dumps({'payload':'x' * 131072}))
+"#;
+    let child =
+        piped(std::process::Command::new("/usr/bin/python3").args(["-I", "-S", "-c", writer]));
+    let report = at_once(child);
+    assert_eq!(report["payload"].as_str().unwrap().len(), 131072);
 }
