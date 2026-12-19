@@ -38,7 +38,7 @@ impl Queue {
         wait: Wait,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
-        if req.ask.threads_min > outer.threads() || req.ask.memory > outer.memory() {
+        if req.ask.threads_min > outer.threads() || req.ask.memory > outer.runner_memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
         outer.verify_share(&req.project, &req.worktree, req.cap, req.checkout_cap)?;
@@ -212,7 +212,7 @@ fn asks_more(req: &Request, outer: &Lease, what: &str) -> Box<Diagnostic> {
             req.ask.threads_min,
             fastgate_base::format::bytes(req.ask.memory),
             outer.threads(),
-            fastgate_base::format::bytes(outer.memory())
+            fastgate_base::format::bytes(outer.runner_memory())
         ),
     ))
 }
@@ -225,6 +225,31 @@ mod tests {
 
     fn ask() -> Ask {
         Ask::resources(1, 1)
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    mod linux {
+        use super::*;
+        #[test]
+        fn external_split_bytes_cannot_be_claimed_within_the_runner() {
+            let dir = tempfile::tempdir().unwrap();
+            let store = crate::Store::at(&dir.path().join("queue")).unwrap();
+            let mut queue = Queue::new(store, model::Limits::fixture(1));
+            queue.application = crate::admit::Application::Run;
+            queue.probe = crate::Probe::Fixed(model::Machine::fixed(2, 8 << 30, 8 << 30));
+            queue.cgroups.clear();
+            let mut grant = queue
+                .admit(Request::fixture("outer", 1, 2 << 30), Wait::No, &mut |_| {})
+                .unwrap();
+            grant.slice = Some(crate::scope::Slice::for_run(grant.run()));
+            grant.reserve_external_memory(1 << 30).unwrap();
+            let inner = Request::fixture("inner", 1, (1 << 30) + 1);
+            assert!(inner.ask.memory <= grant.memory() && inner.ask.memory > grant.runner_memory());
+            let err = queue
+                .within(grant, inner, Wait::No, &mut |_| {})
+                .unwrap_err();
+            assert_eq!(err.code.id, code::ASKS_MORE.id);
+        }
     }
 
     #[test]

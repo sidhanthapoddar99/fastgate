@@ -64,10 +64,9 @@ fn is_gate(lease: &Lease) -> bool {
     lease.record().ticket.who.target == crate::commands::gate::TARGET
 }
 
-/// The memory of a native gate's grant that `builds` leaves, or `None` for a lease that is not a
-/// gate's.
+/// Gates and runs with external services share the runner's remaining memory with builds.
 fn gate_memory(lease: &Lease, builds: &BuildFolder) -> Option<u64> {
-    is_gate(lease).then(|| builds.leaves(lease.memory()))
+    (is_gate(lease) || lease.external_memory() > 0).then(|| builds.leaves(lease.runner_memory()))
 }
 
 /// Whether a run's unit holds a kernel memory cap, from what its backend declares. Only a Job can
@@ -516,6 +515,7 @@ pub(super) fn gate_launch(
     queue: &Queue,
     lease: &Lease,
     work: &Work<'_>,
+    databases: Option<crate::frame::worker::DatabaseWork>,
 ) -> Result<Outcome, Failure> {
     use fastgate_exec::process::capture::{ObservedExit, Session};
     use std::process::Command;
@@ -526,6 +526,7 @@ pub(super) fn gate_launch(
     })
     .map_err(jobs::capture_fault)?;
     let plan = crate::frame::WorkerPlan::Run {
+        databases,
         targets: work.selection.to_vec(),
         coordinator: Some(crate::frame::worker::Coordinator::current(RunId::new(
             work.run_id,
@@ -597,7 +598,7 @@ fn keep_timings(
     }
 }
 
-pub(super) fn selected_leaves<'a>(
+pub(in crate::commands) fn selected_leaves<'a>(
     config: &'a fastgate_workspace::config::Config,
     names: &'a [String],
 ) -> impl Iterator<Item = (&'a str, &'a fastgate_workspace::config::RunKind)> {
@@ -737,6 +738,7 @@ fn supervised(
             |slice: &Path| sample_peaks(slice, work, peaks)
         },
     );
+    crate::commands::db::finish_workers(lease, &finished)?;
     let interrupted = interrupt.requested();
     match finished {
         Ok(None)

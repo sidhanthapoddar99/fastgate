@@ -3,7 +3,7 @@
 
 use super::resolve;
 use crate::frame::spec::Failure;
-use fastgate_base::sync::lock;
+use crate::frame::worker::DatabaseWork;
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_exec::process::owned;
 use fastgate_queue::Lease;
@@ -11,19 +11,23 @@ use fastgate_run::database::{self, Copy, Session};
 use fastgate_store::{Area, Home};
 use fastgate_workspace::config::Loaded;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, mpsc};
+use std::time::Instant;
 
 pub(crate) struct Databases<'a> {
     loaded: &'a Loaded,
     home: &'a Home,
-    lease: Option<&'a Lease>,
+    lease: Option<(&'a Lease, Option<&'a DatabaseWork>)>,
 }
 
 impl<'a> Databases<'a> {
     /// The databases of `loaded`. `lease` is the share of the run that may open them, and `None`
     /// where nothing but their state is asked.
-    pub(crate) fn new(loaded: &'a Loaded, home: &'a Home, lease: Option<&'a Lease>) -> Self {
+    pub(crate) fn new(
+        loaded: &'a Loaded,
+        home: &'a Home,
+        lease: Option<(&'a Lease, Option<&'a DatabaseWork>)>,
+    ) -> Self {
         Self {
             loaded,
             home,
@@ -57,46 +61,120 @@ impl database::Databases for Databases<'_> {
         env: &BTreeMap<String, String>,
         until: Instant,
     ) -> fastgate_diag::Result<Arc<dyn Session>> {
-        let lease = self.lease.ok_or_else(|| {
+        let (opened, _) = self.start(name, env, until, None)?;
+        Ok(opened)
+    }
+
+    fn workers(
+        &self,
+        db: &fastgate_workspace::config::WorkerDatabase,
+        env: &BTreeMap<String, String>,
+        width: u32,
+        until: Instant,
+    ) -> fastgate_diag::Result<database::Workers> {
+        let (lease, selection) = self.grant()?;
+        let count = verified(self.loaded, selection, lease, db, width)?;
+        let (session, binding) = self.start(&db.name, env, until, Some((count, &db.urls_env)))?;
+        let binding =
+            binding.ok_or_else(|| Diagnostic::error(&code::BAD_STATE, "missing worker URLs"))?;
+        Ok(database::Workers {
+            session,
+            binding,
+            count,
+        })
+    }
+}
+
+impl Databases<'_> {
+    fn grant(&self) -> fastgate_diag::Result<(&Lease, Option<&DatabaseWork>)> {
+        self.lease.ok_or_else(|| {
             Diagnostic::error(
                 &code::BAD_STATE,
                 "only a run's worker opens a database session",
             )
-        })?;
+            .boxed()
+        })
+    }
+
+    fn start(
+        &self,
+        name: &str,
+        env: &BTreeMap<String, String>,
+        until: Instant,
+        workers: Option<(u32, &str)>,
+    ) -> fastgate_diag::Result<(Arc<Open>, Option<Copy>)> {
+        let (lease, _) = self.grant()?;
         let database = self.named(name)?;
-        // A stopped worker never comes back to its target, so the stop ends the session.
-        let opened = Arc::new(Mutex::new(None::<Arc<Open>>));
-        let mut opening = lock(&opened);
-        let stopped = Arc::clone(&opened);
-        owned::at_stop(move || end(&stopped));
-        let open = Arc::new(Open(fastgate_db::Target::open(
-            &self.home.path(Area::Db),
-            &database,
-            (lease, super::maintain_borrower),
-            env.clone(),
-            until,
-            |failed| {
-                // The stop sweep may itself have killed the cleanup helper.
-                if owned::stopping() {
-                    *opening = Some(Arc::new(Open(failed)));
-                }
-            },
-        )?));
-        *opening = Some(Arc::clone(&open));
-        Ok(open)
+        let stop = Stop::register();
+        let unfinished = |failed: fastgate_db::Target| {
+            if owned::stopping() {
+                let _ = stop.0.send(Box::new(move || drop(failed.close())));
+            }
+        };
+        let dir = self.home.path(Area::Db);
+        let share = (
+            lease,
+            super::maintain_borrower as fastgate_db::BorrowerMaintenance,
+        );
+        let (target, binding) = match workers {
+            Some(pool) => {
+                let (target, bound) = fastgate_db::Target::open_workers(
+                    &dir,
+                    &database,
+                    share,
+                    env.clone(),
+                    until,
+                    pool,
+                    unfinished,
+                )?;
+                let copy = binding(name.into(), bound);
+                (target, Some(copy))
+            }
+            None => (
+                fastgate_db::Target::open(&dir, &database, share, env.clone(), until, unfinished)?,
+                None,
+            ),
+        };
+        Ok((stop.attach(target), binding))
     }
 }
 
-fn end(opened: &Mutex<Option<Arc<Open>>>) {
-    // An interrupted template build closes the session before releasing
-    // this lock. Give that cleanup the worker's full shutdown grace.
-    let until = Instant::now() + fastgate_queue::launch::GRACE;
-    while Instant::now() < until {
-        if let Ok(session) = opened.try_lock() {
-            drop(session.as_ref().map(|session| session.close()));
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
+/// The stop handler can await startup without locking it. Only an interrupted
+/// open that still needs cleanup transfers ownership to the handler.
+struct Stop(mpsc::SyncSender<Box<dyn FnOnce() + Send>>);
+
+impl Stop {
+    fn register() -> Self {
+        let (send, receive) = mpsc::sync_channel::<Box<dyn FnOnce() + Send>>(1);
+        owned::at_stop(move || {
+            if let Ok(close) = receive.recv_timeout(fastgate_queue::launch::GRACE) {
+                close();
+            }
+        });
+        Self(send)
+    }
+
+    fn attach(self, target: fastgate_db::Target) -> Arc<Open> {
+        let open = Arc::new(Open(target));
+        let session = Arc::downgrade(&open);
+        let _ = self.0.send(Box::new(move || {
+            if let Some(open) = session.upgrade() {
+                drop(open.close());
+            }
+        }));
+        open
+    }
+}
+
+fn binding(name: String, bound: fastgate_db::bind::Bound) -> Copy {
+    Copy {
+        name,
+        set: bound.set,
+        removed: bound
+            .remove
+            .into_iter()
+            .map(|k| k.to_string_lossy().into_owned())
+            .collect(),
     }
 }
 
@@ -105,12 +183,7 @@ struct Open(fastgate_db::Target);
 impl Session for Open {
     fn copy(&self, case: &str) -> fastgate_diag::Result<Copy> {
         let (name, bound) = self.0.copy(case)?;
-        let text = |name: std::ffi::OsString| name.to_string_lossy().into_owned();
-        Ok(Copy {
-            name,
-            set: bound.set,
-            removed: bound.remove.into_iter().map(text).collect(),
-        })
+        Ok(binding(name, bound))
     }
 
     fn drop(&self, copy: &Copy) -> fastgate_diag::Result<()> {
@@ -120,4 +193,37 @@ impl Session for Open {
     fn close(&self) -> Vec<Diagnostic> {
         self.0.close()
     }
+}
+
+fn verified(
+    loaded: &Loaded,
+    work: Option<&DatabaseWork>,
+    lease: &Lease,
+    db: &fastgate_workspace::config::WorkerDatabase,
+    width: u32,
+) -> fastgate_diag::Result<u32> {
+    use super::super::workers::{pools, refused};
+    use crate::commands::run::selected_leaves;
+    use fastgate_workspace::config::SuiteTool;
+    let work = work.ok_or_else(|| refused("no database workers were reserved for this run"))?;
+    let selection = &work.targets;
+    if selection
+        .iter()
+        .any(|name| !loaded.config.runs.contains_key(name))
+    {
+        return Err(refused("the database worker selection changed"));
+    }
+    let found = selected_leaves(&loaded.config, selection)
+        .filter_map(|(_, kind)| kind.suite())
+        .any(|suite| matches!(&suite.tool,SuiteTool::Pytest{database:Some(asked),..} if asked==db));
+    let pool = pools(loaded, selection, work.checkers)?
+        .filter(|_| found && width > 0)
+        .ok_or_else(|| refused("could not verify the worker database selection"))?;
+    let (max, bytes) = pool.split(lease.memory(), lease.threads())?;
+    if lease.external_memory() != bytes {
+        return Err(refused(
+            "the database servers are outside this run's reserved memory",
+        ));
+    }
+    Ok(width.min(max))
 }

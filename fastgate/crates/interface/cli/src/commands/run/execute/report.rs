@@ -87,6 +87,7 @@ impl Plan<'_> {
             scratch: &scratch,
             machine,
             job: self.role.job(),
+            databases: self.role.plan().and_then(|plan| plan.databases()),
             args: self.args,
             // A read audit has every tool run its tests, so none answers from its own cache.
             fresh: crate::selection::reuses_nothing(self.args, &work.loaded.config)

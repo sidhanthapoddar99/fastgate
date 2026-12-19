@@ -38,7 +38,7 @@ pub(super) fn until() -> Instant {
 }
 
 /// The commands of the hooks around each copy of the target's database, which run from the root.
-fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<String>> {
+pub(super) fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<String>> {
     let RunKind::Rust(rust) = &run.kind else {
         return Vec::new();
     };
@@ -46,7 +46,8 @@ fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<Stri
     let Some(database) = name.and_then(|name| loaded.project.database.get(name)) else {
         return Vec::new();
     };
-    let hooks = [&database.value.after_copy, &database.value.before_drop];
+    let db = &database.value;
+    let hooks = [&db.before_rename, &db.after_copy, &db.before_drop];
     let commands = hooks.into_iter().flatten();
     commands.map(|hook| hook.command.value.clone()).collect()
 }

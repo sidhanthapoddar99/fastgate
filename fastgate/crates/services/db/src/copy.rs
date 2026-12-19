@@ -14,13 +14,22 @@ mod ownership;
 pub(crate) use ownership::activate;
 
 /// A copy a case can use.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Copy {
     pub name: String,
     /// The copy's schemas, in the template's order.
     pub schemas: Vec<String>,
     /// The password of the copy's own login role, which has the copy's name.
     pub password: String,
+}
+
+impl std::fmt::Debug for Copy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Copy")
+            .field("name", &self.name)
+            .field("schemas", &self.schemas)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Copy {
@@ -86,6 +95,7 @@ pub(crate) struct Options {
     pub limit: Option<u32>,
     pub createdb: bool,
     pub standby: bool,
+    pub defer_rename: bool,
 }
 
 pub(crate) fn create_with_options(
@@ -122,11 +132,11 @@ pub(crate) fn create_with_options(
         }
         Err(e) => return Err(failed(name, "create it from the template", &e)),
     }
-    let made = elapsed(&mut timings.role_acl_us, || {
+    elapsed(&mut timings.role_acl_us, || {
         crate::roles::grant_copy(mgmt, planned, &options, &ownership::marker(planned))
     })
-    .map_err(|e| failed(name, "give it its own role", &e))
-    .and_then(|()| {
+    .map_err(|e| failed(name, "give it its own role", &e))?;
+    if !options.defer_rename {
         elapsed(&mut timings.prepare_schemas_us, || {
             let mut conn = Conn::connect(&copy_target(name))?;
             conn.execute(&rename_sql(template_schemas, &planned.schemas))?;
@@ -139,9 +149,8 @@ pub(crate) fn create_with_options(
             }
             Ok(())
         })
-        .map_err(|e| failed(name, "rename its schemas", &e))
-    });
-    made?;
+        .map_err(|e| failed(name, "rename its schemas", &e))?;
+    }
     if options.standby {
         mgmt.execute(&format!(
             "ALTER DATABASE {} ALLOW_CONNECTIONS false",

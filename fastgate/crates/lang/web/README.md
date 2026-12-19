@@ -64,3 +64,5 @@ Jest starts several test files in one process, one after another. A test that ch
 ## Tests
 
 Unit tests sit beside the code (`cargo test -p fastgate-lang-web`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/web.rs`, with a stand-in for each tool. The ignored ones in `web/real.rs` and `web/near.rs` start the real tools: `FG_WEB_VITEST` and `FG_WEB_JEST` each name a `node_modules` folder.
+
+A project that selects its own test files can use a launcher ending in `{args}`, for example `launcher = ["bun", "run", "test:unit", "{args}"]`. The driver receives the paths, native reporter flags and test arguments directly. For Bun the driver owns file scheduling because parallel workers can load the default preload alongside a custom configuration. It must forward the flags and tool exit status. Use `cache-inputs = "never"` because the driver owns selection.

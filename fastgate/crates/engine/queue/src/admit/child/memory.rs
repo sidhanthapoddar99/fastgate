@@ -72,7 +72,12 @@ impl Store {
             .slice_ownership
             .pin(dir)
             .map_err(|why| super::refused(parent, &why))?;
-        Ok((lease.grant.memory, launch, pin))
+        let memory = launch.runner_memory(lease)?;
+        if launch.external_memory.is_some() {
+            crate::scope::verify_memory_cap(dir, memory)
+                .map_err(|why| super::refused(parent, &why))?;
+        }
+        Ok((memory, launch, pin))
     }
 
     pub(crate) fn sample_child_rooms(&self, scan: &mut Scan, tickets: &[Ticket]) {
@@ -241,6 +246,46 @@ mod tests {
     #[cfg(all(test, target_os = "linux"))]
     mod cgroup_pressure {
         use super::*;
+
+        #[test]
+        fn external_memory_is_never_offered_to_children() {
+            const MIB: u64 = 1 << 20;
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(&dir.path().join("queue")).unwrap();
+            let group = dir.path().join("parent.slice");
+            std::fs::create_dir(&group).unwrap();
+            std::fs::write(group.join("memory.max"), (300 * MIB).to_string()).unwrap();
+            std::fs::write(group.join("memory.current"), "0").unwrap();
+            std::fs::write(group.join("memory.swap.max"), "0").unwrap();
+            let fastgate_base::fs::file::FileId { device, inode } =
+                crate::store::identity(&group).unwrap();
+            let parent = grant("parent", 1, 400 * MIB, None);
+            let registration = parent.ticket.registration();
+            let mut launch = LaunchRecord::admitted();
+            launch.registered = Some(registration.seq);
+            launch.stage = crate::store::Stage::Running;
+            launch.slice_dir = Some(group.clone());
+            launch.slice_ownership = crate::scope::SliceOwnership::Owned {
+                device,
+                inode,
+                invocation: "a".repeat(32),
+            };
+            let mut wire = serde_json::to_value(launch).unwrap();
+            wire["external_memory"] = serde_json::json!(100 * MIB);
+            let launch = serde_json::from_value(wire).unwrap();
+            let a = store.admission().unwrap();
+            let _held = store.write_lease_with_launch(&a, &parent, &launch).unwrap();
+            a.release().unwrap();
+            let scan = store.scan().unwrap();
+            assert_eq!(scan.leases[0].lease.grant.memory, 400 * MIB);
+            assert_eq!(
+                store.enclosing_memory(&scan, &registration).unwrap().0,
+                300 * MIB
+            );
+            assert_eq!(store.child_room(&scan, &registration).unwrap(), 300 * MIB);
+            std::fs::write(group.join("memory.max"), (400 * MIB).to_string()).unwrap();
+            assert!(store.child_room(&scan, &registration).is_err());
+        }
 
         #[test]
         fn a_sibling_pressure_spike_retries_handoff_with_the_original_deadline() {

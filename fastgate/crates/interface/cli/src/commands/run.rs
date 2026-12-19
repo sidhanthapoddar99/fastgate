@@ -26,7 +26,7 @@ mod machine;
 mod reuse;
 pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
-pub(super) use machine::{cap_clear, fault, queue_fault};
+pub(super) use machine::{cap_clear, fault, queue_fault, selected_leaves};
 pub(crate) mod per_file;
 pub(super) use gate::{Tests, gate_request};
 mod checkout;
@@ -503,6 +503,7 @@ struct Started<'a> {
     scratch: &'a fastgate_exec::scratch::Scratch,
     machine: &'a machine::Reserved,
     job: Option<&'a crate::frame::TargetJob>,
+    databases: Option<&'a crate::frame::worker::DatabaseWork>,
     args: &'a ArgMatches,
     /// Whether the run reuses nothing.
     fresh: bool,
@@ -533,6 +534,7 @@ fn targets(
         only_go_source: work.picked.only_go_source,
         funding,
         lease: run.machine.lease(),
+        databases: run.databases,
     };
     let project = (work.loaded, run.home, work.project);
     crate::languages::of_project(project, Some(running), |languages| {

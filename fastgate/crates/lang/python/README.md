@@ -43,3 +43,7 @@ A file that passes only on its second look is green with a warning, and no pass 
 ## Tests
 
 Unit tests sit beside the code (`cargo test -p fastgate-lang-python`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/pytest.rs`. They drive a real pytest and need `FG_PYTEST_PYTHON`, a Python with pytest and pytest-xdist, so plain runs skip them.
+
+## PostgreSQL for xdist
+
+For a full xdist suite, set `database` to a database with one shared shard and no copy hooks. Set `worker-urls-env` to a free project variable, `split = false` and `cache-inputs = "never"`. Fastgate supplies the controller's `DATABASE_URL` and a space-separated URL per worker in index order. The worker processes inherit no controller libpq defaults. The grant determines `--numprocesses`. Do not pass a second worker count. The project must close any databases it creates before the controller exits.

@@ -1,5 +1,7 @@
 //! A granted lease, as its holder sees it: what it may use, and the variables that tell its tools.
 
+mod external;
+
 use crate::store::{LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
 use fastgate_base::process::Identity;
@@ -19,6 +21,8 @@ pub struct Lease {
     /// The destination whose ancestors were charged at admission.
     pub(crate) slice: Option<crate::scope::Slice>,
     record: model::Lease,
+    /// The verified slice ceiling. The durable grant includes any external services too.
+    runner_memory: u64,
     /// `None` for the lease of an enclosing run, taken over rather than granted.
     pub(crate) file: Option<LeaseFile>,
     /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
@@ -70,6 +74,7 @@ impl Lease {
             store: queue.store.clone(),
             launcher: queue.launcher.clone(),
             slice: None,
+            runner_memory: record.grant.memory,
             record,
             file: Some(file),
             claim_files: Vec::new(),
@@ -104,6 +109,7 @@ impl Lease {
         self.record.grant.threads
     }
 
+    /// The full charge held in the queue, including any external services.
     pub fn memory(&self) -> u64 {
         self.record.grant.memory
     }
@@ -144,7 +150,7 @@ impl Lease {
     pub fn slice_applied(&self, root: &std::path::Path) -> fastgate_exec::capabilities::Applied {
         crate::machine::units::systemd::lease::applied(
             root,
-            self.memory(),
+            self.runner_memory(),
             crate::scope::weight(crate::launch::cpu_class(self.record.ticket.who.class)),
         )
     }
@@ -189,7 +195,7 @@ impl Lease {
         let record = self
             .store
             .registered_launch(&self.record.ticket.registration())?;
-        verify_capture_scope(record, self.memory())
+        verify_capture_scope(record, self.runner_memory())
     }
 
     /// A reusable check for starting another producer under this verified lease.
@@ -217,7 +223,7 @@ impl Lease {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
         let watch = crate::launch::Watch::for_lease(&self.record);
-        let memory = self.memory();
+        let memory = self.runner_memory();
         let inherited = self.is_inherited();
         let claims = self
             .claim_files
@@ -301,7 +307,7 @@ impl Lease {
             let count = slots.entry(name).or_default();
             *count = count.saturating_add(slot.taken(threads));
         }
-        crate::lease_env::bindings(self.run(), threads, self.memory(), slots)
+        crate::lease_env::bindings(self.run(), threads, self.runner_memory(), slots)
     }
 }
 
@@ -383,10 +389,15 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
     let Some(record) = store.read_lease(&path)? else {
         return Ok(None);
     };
+    let runner_memory = launch.runner_memory(&record)?;
+    if launch.external_memory.is_some() {
+        verify_capture_scope(launch, runner_memory)?;
+    }
     Ok(Some(Lease {
         store: store.clone(),
         launcher: queue.launcher.clone(),
         slice: None,
+        runner_memory,
         record,
         file: None,
         claim_files: Vec::new(),

@@ -8,10 +8,10 @@
 mod find;
 mod memory;
 
-pub(crate) use find::{Found, inspect, list};
-pub(crate) use memory::reserve_memory;
 #[cfg(feature = "test-fixtures")]
-pub(crate) use {find::list_with_label, memory::engine_memory};
+pub(crate) use find::list_with_label;
+pub(crate) use find::{Found, inspect, list};
+pub(crate) use memory::{engine_memory, reserve_memory, total_memory};
 
 use fastgate_diag::{Diagnostic, codes::db as code};
 use std::path::Path;
@@ -23,7 +23,7 @@ pub(crate) const HOME_LABEL: &str = "fastgate.db.home";
 pub(crate) const IDENTITY_LABEL: &str = "fastgate.db.identity";
 
 /// How the container of one shard is started.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct Launch<'a> {
     pub name: &'a str,
     pub image_id: &'a str,
@@ -111,6 +111,7 @@ pub(crate) enum NotStarted {
 pub(crate) fn start(
     l: &Launch<'_>,
     db_dir: &Path,
+    funding: Option<(&fastgate_queue::Lease, &str)>,
 ) -> fastgate_diag::Result<Result<String, NotStarted>> {
     #[cfg(feature = "test-fixtures")]
     let fixture = crate::test_fixture::launch(db_dir)?;
@@ -132,8 +133,28 @@ pub(crate) fn start(
             &out,
         ));
     }
-    let id = stdout(&out);
-    let started = docker(&["start", &id]).map_err(|mut error| {
+    start_created(l, stdout(&out), funding)
+}
+
+fn start_created(
+    l: &Launch<'_>,
+    id: String,
+    funding: Option<(&fastgate_queue::Lease, &str)>,
+) -> fastgate_diag::Result<Result<String, NotStarted>> {
+    // A created container consumes no server memory. Do not allow Docker to
+    // start it until the surviving starter knows the exact engine and ID.
+    let start = || {
+        if let Some((lease, engine)) = funding {
+            lease.register_service(crate::gc::worker_handle(
+                engine,
+                l.home_label,
+                l.identity,
+                &id,
+            )?)?;
+        }
+        docker(&["start", &id])
+    };
+    let started = start().map_err(|mut error| {
         if let Err(cleanup) = remove(&id, l.home_label, l.identity) {
             error
                 .notes

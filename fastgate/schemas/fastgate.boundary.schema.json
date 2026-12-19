@@ -93,7 +93,7 @@
       "items": {
         "type": "string"
       },
-      "description": "For a tool runner, Vitest, Jest and Bun: wrapper words before fastgate appends the tool.",
+      "description": "For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.\nEnd a web launcher with `{args}` to invoke a project command directly with the native\npaths, reporter and flags. Use `cache-inputs = \"never\"` with this form.",
       "default": []
     },
     "executable": {
@@ -186,6 +186,16 @@
       "type": "string",
       "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default.",
       "minLength": 1
+    },
+    "case-prefixes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 3,
+        "pattern": "^([_\\p{Alphabetic}][_\\p{Alphabetic}\\p{N}]*::)+$"
+      },
+      "description": "For native Rust cases: select module paths such as `api::read::`. A command-line\nfilter can only narrow this set. Select a native harness with lib, bins, tests or test.",
+      "minItems": 1
     },
     "run-ignored": {
       "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
@@ -305,7 +315,13 @@
     },
     "database": {
       "type": "string",
-      "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`."
+      "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`. For pytest, the controller's database with worker-urls-env."
+    },
+    "worker-urls-env": {
+      "type": "string",
+      "description": "For pytest with a database and split = false: the variable that receives the\nspace-separated private PostgreSQL URLs, one per xdist worker in index order.",
+      "minLength": 1,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
     },
     "env": {
       "type": "object",
@@ -462,7 +478,7 @@
           "items": {
             "type": "string"
           },
-          "description": "For a tool runner, Vitest, Jest and Bun: wrapper words before fastgate appends the tool.",
+          "description": "For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.\nEnd a web launcher with `{args}` to invoke a project command directly with the native\npaths, reporter and flags. Use `cache-inputs = \"never\"` with this form.",
           "default": []
         },
         "executable": {
@@ -555,6 +571,16 @@
           "type": "string",
           "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default.",
           "minLength": 1
+        },
+        "case-prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "pattern": "^([_\\p{Alphabetic}][_\\p{Alphabetic}\\p{N}]*::)+$"
+          },
+          "description": "For native Rust cases: select module paths such as `api::read::`. A command-line\nfilter can only narrow this set. Select a native harness with lib, bins, tests or test.",
+          "minItems": 1
         },
         "run-ignored": {
           "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
@@ -674,7 +700,13 @@
         },
         "database": {
           "type": "string",
-          "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`."
+          "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`. For pytest, the controller's database with worker-urls-env."
+        },
+        "worker-urls-env": {
+          "type": "string",
+          "description": "For pytest with a database and split = false: the variable that receives the\nspace-separated private PostgreSQL URLs, one per xdist worker in index order.",
+          "minLength": 1,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
         },
         "env": {
           "type": "object",

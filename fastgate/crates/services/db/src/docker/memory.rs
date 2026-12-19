@@ -8,18 +8,25 @@ use crate::lock::{self, Held, Mode};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use sha2::{Digest, Sha256};
 
-pub(crate) fn reserve_memory(per_shard: &str, shards: u16) -> fastgate_diag::Result<Held> {
-    let requested = size(per_shard)
+pub(crate) fn total_memory(per_shard: &str, shards: u16) -> fastgate_diag::Result<u64> {
+    size(per_shard)
         .and_then(|bytes| bytes.checked_mul(u64::from(shards)))
         .filter(|bytes| *bytes > 0)
-        .ok_or_else(|| state("the aggregate Docker memory limit is invalid"))?;
+        .ok_or_else(|| state("the aggregate Docker memory limit is invalid"))
+}
+
+pub(crate) fn reserve_memory(
+    per_shard: &str,
+    shards: u16,
+) -> fastgate_diag::Result<(Held, String)> {
+    let requested = total_memory(per_shard, shards)?;
     let (engine, total) = engine_memory()?;
     let directory = lock::admission_dir().map_err(|e| state(format!("database admission: {e}")))?;
     let path = directory.join(format!("docker-{engine}.lock"));
     let held = lock::acquire(&path, Mode::Exclusive)
         .map_err(|e| crate::server::state_error(&path, "locked", &e))?;
     check(total, charged_memory()?, requested)?;
-    Ok(held)
+    Ok((held, engine))
 }
 
 pub(crate) fn engine_memory() -> fastgate_diag::Result<(String, u64)> {

@@ -31,3 +31,5 @@ Holds everything fastgate knows about Rust and Cargo, behind the hooks the run a
 ## Tests
 
 Unit tests sit beside the code (`cargo test -p fastgate-lang-rust`). The end-to-end tests of Rust runs and of Clippy and rustfmt units are the CLI's, in `crates/interface/cli/tests/`, which drive a fake Cargo.
+
+Use `case-prefixes = ["api::", "storage::read::"]` with an explicit native harness selection to run complete modules. Paths start at the root of the harness and cannot overlap. Each must match a case eligible under `run-ignored` before a user filter narrows the run. The runner verifies the whole inventory before starting any selected case.

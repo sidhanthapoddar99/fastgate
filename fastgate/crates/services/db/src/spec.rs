@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// A resolved `[database.<name>]`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Database {
     /// The queue's project identity, shared by its worktrees.
     pub project_id: String,
@@ -26,6 +26,7 @@ pub struct Database {
     pub build_env: BTreeMap<String, String>,
     /// Variables for each test, with placeholders.
     pub env: BTreeMap<String, String>,
+    pub before_rename: Option<Hook>,
     pub after_copy: Option<Hook>,
     pub before_drop: Option<Hook>,
     /// How long another server of this home may sit unused before this run's start stops it: the
@@ -33,9 +34,29 @@ pub struct Database {
     pub idle_stop: std::time::Duration,
 }
 
+impl std::fmt::Debug for Database {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Database")
+            .field("project_id", &self.project_id)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Literal commands preserve the original argument bytes, including braces.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Expansion {
+    #[default]
+    Literal,
+    Copy,
+    Schema,
+}
+
 /// A command run around a copy, for the cases its filter matches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hook {
+    #[serde(default)]
+    pub expand: Expansion,
     pub command: Vec<String>,
     /// Globs over the case name, such as `canvas_http_ws::*`. Empty means every case.
     pub cases: Vec<String>,
@@ -80,7 +101,7 @@ fn compiled(cases: &[String]) -> Arc<[GlobMatcher]> {
 }
 
 /// What the placeholders of one database (a copy, or a template build) expand to.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Urls {
     /// `postgresql://user:password@host:port`, with no database.
     pub server: String,
@@ -88,6 +109,15 @@ pub struct Urls {
     pub schemas: Vec<String>,
     /// The checkout whose tests or template this database serves.
     pub root: PathBuf,
+}
+
+impl std::fmt::Debug for Urls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Urls")
+            .field("database", &self.database)
+            .field("schemas", &self.schemas)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Urls {
@@ -209,6 +239,7 @@ mod tests {
     #[test]
     fn a_hook_filter_matches_case_names() {
         let h = Hook {
+            expand: Default::default(),
             command: vec!["x".into()],
             cases: vec!["canvas_http_ws::*".into()],
         };
@@ -216,6 +247,7 @@ mod tests {
         assert!(!h.matches(Some("canvas_runtime::a")));
         assert!(!h.matches(None));
         let all = Hook {
+            expand: Default::default(),
             command: vec!["x".into()],
             cases: vec![],
         };
@@ -225,6 +257,7 @@ mod tests {
     #[test]
     fn a_filter_is_compiled_once_however_often_it_is_matched() {
         let h = Hook {
+            expand: Default::default(),
             command: vec!["x".into()],
             cases: vec!["once_only_filter::*".into(), "[".into()],
         };
@@ -246,6 +279,7 @@ mod tests {
     #[test]
     fn a_changed_filter_is_compiled_again_and_a_bad_glob_matches_nothing() {
         let mut h = Hook {
+            expand: Default::default(),
             command: vec!["x".into()],
             cases: vec!["changed_filter_a::*".into()],
         };

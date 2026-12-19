@@ -421,3 +421,30 @@ fn check_detached_lock(pipe_holder: &str) {
     let output = fs::read_to_string(log).unwrap();
     assert!(output.contains("a_leaves_the_lock_held"), "{output}");
 }
+
+#[test]
+fn module_selection_requires_every_requested_ignored_group() {
+    let sample = project(
+        r#"
+        mod selected {
+            #[test] #[ignore] fn one() {}
+            #[test] fn ordinary() { panic!("not ignored") }
+            mod nested { #[test] #[ignore] fn two() {} }
+        }
+        mod selected_more { #[test] #[ignore] fn outside() { panic!("outside") } }
+        mod other { #[test] #[ignore] fn three() {} }
+    "#,
+    );
+    let select = |path: &str| {
+        let text =
+            format!("{TARGET}run-ignored = 'only'\ncase-prefixes = ['selected::', '{path}::']\n");
+        common::write_project(sample.dir.path().join("fastgate.toml"), text).unwrap();
+    };
+    select("other");
+    let full = run(&sample, 0);
+    assert_eq!(full["cases"]["passed"], 3, "{full:#}");
+    select("absent");
+    let missed = run(&sample, 3);
+    assert_eq!(missed["cases"]["passed"], 0, "{missed:#}");
+    assert!(missed.to_string().contains("absent::"));
+}

@@ -303,6 +303,7 @@ impl RustRunner<'_> {
         };
         harness::Choice {
             mode: self.settings.run_ignored,
+            prefixes: &self.settings.case_prefixes,
             configured_filter,
             filter,
             left_out,

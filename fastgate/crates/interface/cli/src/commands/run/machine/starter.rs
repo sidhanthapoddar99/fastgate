@@ -97,6 +97,13 @@ impl Starter<'_> {
         }
         let role = launch_role(work, graph);
         let history = forecast::load(queue, work, &mut request)?;
+        crate::commands::db::workers::require_room(
+            work.loaded,
+            &work.picked.targets,
+            false,
+            &mut request,
+            queue,
+        )?;
         let fitted = queue
             .fit_default_memory(&mut request)
             .map_err(queue_fault)?;
@@ -180,7 +187,7 @@ impl Starter<'_> {
         Ok((interrupt, limit, lane))
     }
 
-    fn plan(&self, grant: &Grant) -> Result<(WorkerPlan, File), Failure> {
+    fn plan(&self, grant: &mut Grant) -> Result<(WorkerPlan, File), Failure> {
         let (ctx, queue, work, lease) = (self.ctx, self.queue, self.work, &grant.lease);
         if let Some(live) = ctx.live {
             live.granted(lease.memory(), lease.threads());
@@ -195,6 +202,12 @@ impl Starter<'_> {
         let _setup = fastgate_base::trace::span("run_setup");
         let plan = WorkerPlan::Run {
             targets: work.selection.to_vec(),
+            databases: crate::commands::db::workers::reserve(
+                work.loaded,
+                &work.picked.targets,
+                false,
+                &mut grant.lease,
+            )?,
             coordinator: None,
             lane: grant.lane.as_ref().map(|lane| {
                 lane.as_ref()
@@ -294,7 +307,7 @@ impl Starter<'_> {
             timing.memory = crate::commands::insights::memory_sample(
                 target,
                 fastgate_analytics::insights::UnitKind::Test,
-                lease.memory(),
+                lease.runner_memory(),
                 &finished,
             );
         }

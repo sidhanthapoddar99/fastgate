@@ -1,7 +1,7 @@
 //! What a database gives a case, as one digest that can be told without a server.
 
-use crate::spec::{Database, Hook};
-use crate::{capacity, docker, inputs, server, template};
+use crate::spec::{Database, Expansion, Hook};
+use crate::{docker, inputs, server, template};
 use sha2::{Digest, Sha256};
 
 /// The digest of the template's own key, which holds the server, its image by content and the files
@@ -15,14 +15,28 @@ pub fn state(db: &Database) -> fastgate_diag::Result<String> {
 fn digest(db: &Database, image: &str) -> fastgate_diag::Result<String> {
     let hook = |hook: &Hook| {
         let files = inputs::hash_named_files(&db.project_root, &hook.command)?;
-        Ok((hook.command.clone(), hook.cases.clone(), files))
+        // A hook may now depend on the owner's start ticks. Invalidate earlier hooked
+        // passes once, keeping the per-copy PID and start time out of the stable key.
+        Ok((
+            fastgate_base::env::DB_WRAPPER_BIRTH_ENV,
+            // The second argument grammar also unescapes closing braces.
+            match hook.expand {
+                Expansion::Literal => "Literal",
+                Expansion::Copy => "Copy-v2",
+                Expansion::Schema => "Schema-v2",
+            },
+            hook.command.clone(),
+            hook.cases.clone(),
+            files,
+        ))
     };
     let hooks = [&db.after_copy, &db.before_drop]
         .into_iter()
+        .chain(db.before_rename.is_some().then_some(&db.before_rename))
         .map(|one| one.as_ref().map(hook).transpose())
         .collect::<fastgate_diag::Result<Vec<_>>>()?;
     let key = template::key(db, &server::identity(&db.server, image, 0))?;
-    let all = (key, &db.env, hooks, capacity::CASE_CONNECTIONS);
+    let all = (key, &db.env, hooks, "connection-share-v2");
     let bytes = serde_json::to_vec(&all).expect("a database's state serializes");
     Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
 }
@@ -60,7 +74,9 @@ mod tests {
             build: words("build.sh"),
             build_env: [("URL".to_owned(), "{url}".to_owned())].into(),
             env: [("APP_URL".to_owned(), "{url}".to_owned())].into(),
+            before_rename: None,
             after_copy: Some(Hook {
+                expand: Default::default(),
                 command: words("hook.sh"),
                 cases: Vec::new(),
             }),
@@ -72,7 +88,7 @@ mod tests {
         assert_eq!(of(&db, "sha256:1"), first, "nothing changed");
         assert_ne!(of(&db, "sha256:2"), first, "another image");
         type Change = fn(&mut Database);
-        let changes: [(&str, Change); 8] = [
+        let changes: [(&str, Change); 10] = [
             ("a setting", |db| db.server.settings.push("fsync=on".into())),
             ("the schemas", |db| db.schemas.push("t".into())),
             ("the build", |db| db.build.push("more".into())),
@@ -88,6 +104,10 @@ mod tests {
             ("a hook's cases", |db| {
                 db.after_copy.as_mut().unwrap().cases.push("a".into());
             }),
+            ("expansion", |db| {
+                db.after_copy.as_mut().unwrap().expand = crate::spec::Expansion::Schema
+            }),
+            ("schema setup", |db| db.before_rename = db.after_copy.take()),
             ("which hook", |db| db.before_drop = db.after_copy.take()),
         ];
         for (what, change) in changes {
@@ -95,6 +115,12 @@ mod tests {
             change(&mut other);
             assert_ne!(of(&other, "sha256:1"), first, "{what}");
         }
+        let mut setup = db.clone();
+        setup.before_rename = setup.after_copy.take();
+        let before = of(&setup, "sha256:1");
+        write("hook.sh", "two");
+        assert_ne!(of(&setup, "sha256:1"), before);
+        write("hook.sh", "one");
         for name in ["m.sql", "build.sh", "hook.sh"] {
             write(name, "two");
             assert_ne!(of(&db, "sha256:1"), first, "{name}");

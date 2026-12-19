@@ -114,7 +114,9 @@ definitions! {
     /// For a tool runner: the working folder relative to the project root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<Sourced<String>>,
-    /// For a tool runner, Vitest, Jest and Bun: wrapper words before fastgate appends the tool.
+    /// For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.
+    /// End a web launcher with `{args}` to invoke a project command directly with the native
+    /// paths, reporter and flags. Use `cache-inputs = "never"` with this form.
     #[serde(default)]
     pub launcher: Vec<Sourced<String>>,
     /// For a tool runner: path to the tool binary. For pytest: the Python to run it with. For
@@ -176,6 +178,13 @@ definitions! {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub filter: Option<Sourced<String>>,
+    /// For native Rust cases: select module paths such as `api::read::`. A command-line
+    /// filter can only narrow this set. Select a native harness with lib, bins, tests or test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("items" = {
+        "type": "string", "minLength": 3, "pattern": r"^([_\p{Alphabetic}][_\p{Alphabetic}\p{N}]*::)+$"
+    })))]
+    pub case_prefixes: Option<Sourced<Vec<String>>>,
     /// For a Rust runner: whether cases marked `#[ignore]` run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_ignored: Option<RunIgnored>,
@@ -254,9 +263,14 @@ definitions! {
     pub case_wrap: Option<Sourced<Vec<String>>>,
     /// For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens
     /// one session for the target, and each case finds its copy in the variables of that table's
-    /// `env` and in `DATABASE_URL`.
+    /// `env` and in `DATABASE_URL`. For pytest, the controller's database with worker-urls-env.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub database: Option<Sourced<String>>,
+    /// For pytest with a database and split = false: the variable that receives the
+    /// space-separated private PostgreSQL URLs, one per xdist worker in index order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = crate::config::session_environment::NAME), length(min = 1)))]
+    pub worker_urls_env: Option<Sourced<String>>,
     /// Variables set for every child of this target. In a value, `{root}` becomes the absolute path
     /// of the checkout that runs. Any other word in braces stays as written.
     #[serde(default)]

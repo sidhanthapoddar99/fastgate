@@ -14,6 +14,15 @@ args = ["-m", "not slow"]
 executable = ".venv/bin/python"
 split = false
 threads = 4
+database = "workers"
+worker-urls-env = "APP_WORKER_URLS"
+cache-inputs = "never"
+
+[database.workers]
+image = "postgres:18"
+schemas = ["seed"]
+inputs = ["m.sql"]
+build-template = ["true"]
 
 [target.web]
 boundary = "tools"

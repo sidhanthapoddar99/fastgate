@@ -44,6 +44,7 @@ selection = "opt-in"
 
 [target.cargo]
 runner = "rust"
+case-prefixes = ["api::"]
 lib = true
 bins = true
 tests = true

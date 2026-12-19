@@ -1,0 +1,154 @@
+//! Lease the name and reserve capacity before issuing SQL for a fresh copy.
+use super::*;
+
+/// Write a lease, then create its copy; a taken name loses its lease and a new one is drawn.
+pub(super) fn lease_and_create(
+    rf: &RunFile,
+    case: Option<&str>,
+    by: By,
+    owner_pid: u32,
+    timings: &mut CopyTimings,
+) -> fastgate_diag::Result<Lease> {
+    let shared = rf.shared_shards;
+    let isolated = rf
+        .createdb_cases
+        .iter()
+        .position(|id| Some(id.as_str()) == case);
+    let _admitted = elapsed(&mut timings.admission_us, || admitted(rf))?;
+    if isolated.is_none()
+        && let Some(lease) = pool::borrow(rf, shared, case, by, owner_pid, timings)?
+    {
+        return Ok(lease);
+    }
+    draw_copy(rf, isolated, case, by, owner_pid, timings)
+}
+
+fn draw_copy(
+    rf: &RunFile,
+    isolated: Option<usize>,
+    case: Option<&str>,
+    by: By,
+    owner_pid: u32,
+    timings: &mut CopyTimings,
+) -> fastgate_diag::Result<Lease> {
+    let shard = match isolated {
+        Some(index) => rf.shared_shards + index,
+        None => pick_shared_shard(rf.shared_shards)?,
+    };
+    let defer_rename = rf
+        .before_rename
+        .as_ref()
+        .is_some_and(|hook| hook.matches(case));
+    for _ in 0..copy::DRAWS {
+        let planned =
+            copy::plan_with(&rf.run, rf.schemas.len(), |name| Ok(rf.copy_password(name)))?;
+        let lease = Lease::new(&planned, shard, case, by, owner_pid);
+        if !reserve_case(rf, &lease, timings)? {
+            continue;
+        }
+        let options = copy::Options {
+            limit: Some(rf.connection_limit),
+            createdb: isolated.is_some(),
+            standby: false,
+            defer_rename,
+        };
+        if create_reserved(rf, &lease, &planned, options, timings)? {
+            return Ok(lease);
+        }
+    }
+    Err(copy::all_taken())
+}
+
+pub(super) fn create_reserved(
+    rf: &RunFile,
+    lease: &Lease,
+    planned: &copy::Copy,
+    options: copy::Options,
+    timings: &mut CopyTimings,
+) -> fastgate_diag::Result<bool> {
+    let shard = lease.shard;
+    let mut mgmt = reserve_connections(rf, lease, timings)?;
+    let target = |d: &str| rf.target(shard, d);
+    match copy::create_with_options(
+        &mut mgmt,
+        &target,
+        &rf.template,
+        &rf.schemas,
+        planned,
+        options,
+        timings,
+    ) {
+        Ok(Created::Made) => Ok(true),
+        Ok(Created::Taken) => {
+            capacity::give_back(rf, &mut mgmt)?;
+            drop(mgmt);
+            retire_lease(rf, &lease.name).map(|()| false)
+        }
+        Err(e) => {
+            let discarded = copy::drop_copy(&mut mgmt, planned)
+                .and_then(|()| capacity::give_back(rf, &mut mgmt))
+                .is_ok();
+            drop(mgmt);
+            if discarded {
+                let _ = retire_lease(rf, &lease.name);
+            }
+            Err(e)
+        }
+    }
+}
+
+fn reserve_connections(
+    rf: &RunFile,
+    lease: &Lease,
+    timings: &mut CopyTimings,
+) -> fastgate_diag::Result<Conn> {
+    let shard = lease.shard;
+    let until = rf.within.as_ref().map(|within| within.until);
+    // The connection is let go between two tries, because the server has few for its broker.
+    capacity::when_free(until, || {
+        let mut mgmt = registered_management(rf, shard, timings)?;
+        capacity::take(rf, &mut mgmt).map(|()| mgmt)
+    })
+    .or_else(|error| {
+        retire_lease(rf, &lease.name)?;
+        Err(error)
+    })
+}
+
+pub(super) fn registered_management(
+    rf: &RunFile,
+    shard: usize,
+    timings: &mut CopyTimings,
+) -> fastgate_diag::Result<Conn> {
+    let mut connection = elapsed(&mut timings.management_connect_us, || management(rf, shard))?;
+    let registered = elapsed(&mut timings.admission_us, || {
+        crate::records::has_registration(&mut connection, &rf.run, &rf.queue_run)
+            .map_err(|e| crate::server::sql_error("verify the run's active reservation", &e))
+    })?;
+    if registered {
+        Ok(connection)
+    } else {
+        Err(ended_run(rf))
+    }
+}
+
+fn reserve_case(
+    rf: &RunFile,
+    lease: &Lease,
+    timings: &mut CopyTimings,
+) -> fastgate_diag::Result<bool> {
+    let _held = elapsed(&mut timings.admission_us, || case_width(rf))?;
+    elapsed(&mut timings.admission_us, || check_width(rf, false))?;
+    if lease.shard >= rf.shared_shards {
+        for path in crate::lease::list(&rf.cases_dir)? {
+            if Lease::read(&path)?.shard == lease.shard {
+                return Err(Diagnostic::error(
+                    &code::SERVER_FULL,
+                    "the CREATEDB case's isolated shard already has a copy",
+                )
+                .boxed());
+            }
+        }
+    }
+    elapsed(&mut timings.lease_write_us, || lease.reserve(&rf.cases_dir))
+}

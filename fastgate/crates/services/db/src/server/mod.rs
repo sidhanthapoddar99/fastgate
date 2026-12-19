@@ -102,13 +102,21 @@ pub struct Record {
 }
 
 /// A server in use: its record and password, and the shared lock that keeps it running.
-#[derive(Debug)]
 pub struct Server {
     pub dir: PathBuf,
     pub identity: Identity,
     pub record: Record,
     pub password: String,
     _lock: Held,
+}
+
+impl std::fmt::Debug for Server {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server")
+            .field("identity", &self.identity)
+            .field("record", &self.record)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Server {
@@ -224,7 +232,14 @@ pub(crate) fn ensure_with_isolation(
     #[cfg(feature = "test-fixtures")]
     crate::test_fixture::startup_stage("resolving the Docker image");
     let image_id = docker::image_id(&spec.image)?;
-    let identity = identity(&spec, &image_id, isolated);
+    // Dedicated worker fleets are never joined by standalone CREATEDB sessions.
+    let identity = if queue.and_then(|q| q.funding).is_some() {
+        let mut layout = spec.layout();
+        layout.push(format!("dedicated-workers={isolated}"));
+        Identity::new(&image_id, &spec.initdb_args, &spec.all_settings(), &layout)
+    } else {
+        identity(&spec, &image_id, isolated)
+    };
     #[cfg(feature = "test-fixtures")]
     crate::test_fixture::startup_stage("finding or locking the test server");
     ensure_running(db_dir, &spec, identity, &image_id, queue)
@@ -248,6 +263,13 @@ fn ensure_running(
             .map_err(|e| state_error(&lock_path, "locked", &e))?;
         let degraded = match found(db_dir, &dir, identity.as_str())? {
             Found::Ready(record, password) => {
+                if !started && queue.and_then(|q| q.funding).is_some() {
+                    return Err(Diagnostic::error(
+                        &code::SERVER_FULL,
+                        "another controller holds the private servers",
+                    )
+                    .boxed());
+                }
                 touch(&dir)?;
                 return Ok(Server::new(dir, identity, record, password, shared));
             }
@@ -306,7 +328,14 @@ fn start_if_free(
         }
     };
     if started {
-        start(db_dir, dir, identity, image_id, spec)?;
+        start(
+            db_dir,
+            dir,
+            identity,
+            image_id,
+            spec,
+            queue.and_then(|q| q.funding),
+        )?;
     }
     // Garbage collection stops only a server idle past its limit, and `used` is touched before the
     // exclusive lock is let go, so it cannot stop this one before the shared lock is taken again.

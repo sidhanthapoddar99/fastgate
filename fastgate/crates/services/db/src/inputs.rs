@@ -60,21 +60,28 @@ pub(crate) fn hash_named_files(
     root: &Path,
     words: &[String],
 ) -> fastgate_diag::Result<Vec<(String, String)>> {
-    hash_files(named_files(root, words))
+    hash_files(named_files(root, words)?)
 }
 
-fn named_files(root: &Path, words: &[String]) -> Vec<(String, PathBuf)> {
+fn named_files(root: &Path, words: &[String]) -> fastgate_diag::Result<Vec<(String, PathBuf)>> {
     let mut out = Vec::new();
     for word in words {
         let path = root.join(word);
         if word.is_empty() || !path.starts_with(root) {
             continue;
         }
-        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
-            out.push((word.clone(), path));
+        if let Ok(metadata) = std::fs::symlink_metadata(&path) {
+            if metadata.is_symlink() {
+                return Err(usage(format!(
+                    "the database command names the link `{word}`; name the file it points to instead"
+                )));
+            }
+            if metadata.is_file() {
+                out.push((word.clone(), path));
+            }
         }
     }
-    out
+    Ok(out)
 }
 
 fn hash_files(files: Vec<(String, PathBuf)>) -> fastgate_diag::Result<Vec<(String, String)>> {
@@ -147,6 +154,15 @@ fn io(path: &Path, e: &std::io::Error) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_database_named_hook_links_are_not_omitted() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("actual"), "hook").unwrap();
+        std::os::unix::fs::symlink("actual", root.path().join("hook.sh")).unwrap();
+        let error = hash_named_files(root.path(), &["sh".into(), "hook.sh".into()]).unwrap_err();
+        assert!(error.cause.contains("hook.sh"), "{}", error.cause);
+    }
 
     #[test]
     fn globs_match_inside_their_folder_and_a_missing_match_is_an_error() {

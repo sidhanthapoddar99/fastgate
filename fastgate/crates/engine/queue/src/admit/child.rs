@@ -275,7 +275,7 @@ fn verify(
         .ok_or_else(|| refused(registration, "the enclosing supervisor is missing"))?;
     let pin = crate::machine::cgroup::prove_membership(pin, supervisor)
         .map_err(|why| refused(registration, &why))?;
-    let lease = store
+    let mut lease = store
         .read_lease(&store.lease_path(&registration.run))?
         .filter(|lease| lease.ticket.registration() == *registration)
         .ok_or_else(|| {
@@ -284,6 +284,8 @@ fn verify(
                 "the lease disappeared while proving membership",
             )
         })?;
+    // Only this local view is narrowed. Machine admission continues to charge the whole grant.
+    lease.grant.memory = launch.runner_memory(&lease)?;
     if !crate::machine::cgroup::pinned_memory(pin)
         .map_err(|error| refused(registration, &error.to_string()))?
         .is_some_and(|memory| memory.max <= lease.grant.memory)

@@ -13,6 +13,22 @@ pub trait Databases: Sync {
     /// that rests on it is neither kept nor reused.
     fn state(&self, name: &str) -> Result<String, String>;
 
+    /// Opens a controller and one private server per admitted worker. This
+    /// path is optional on hosts without the broker.
+    fn workers(
+        &self,
+        _database: &fastgate_workspace::config::WorkerDatabase,
+        _env: &BTreeMap<String, String>,
+        _width: u32,
+        _until: Instant,
+    ) -> fastgate_diag::Result<Workers> {
+        Err(Diagnostic::error(
+            &fastgate_diag::codes::run::CANNOT_START,
+            "the database worker service is unavailable on this host",
+        )
+        .boxed())
+    }
+
     /// Opens one session of the database `name`, inside the share of the machine that the run has.
     /// `env` are the target's own variables, which the copies' hooks see too. It waits for room on
     /// the server until `until`.
@@ -44,4 +60,12 @@ pub struct Copy {
     pub set: BTreeMap<String, String>,
     /// The variables of the target that lead to another database, which the case must not see.
     pub removed: Vec<String>,
+}
+
+/// A controller uses one binding for its entire process tree. The session
+/// remains open until those processes are retired.
+pub struct Workers {
+    pub count: u32,
+    pub binding: Copy,
+    pub session: Arc<dyn Session>,
 }

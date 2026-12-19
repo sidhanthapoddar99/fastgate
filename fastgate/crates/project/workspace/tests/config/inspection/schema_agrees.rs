@@ -11,6 +11,50 @@ const TARGET: &str = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'
 const LOCAL_PART: &str = ".fastgate/local/part.toml";
 
 #[test]
+fn native_database_selector_schema_and_loader_agree() {
+    let schema = schema::merged();
+    let base = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\n";
+    for (selector, allowed) in [
+        ("['api::','db::read::']", true),
+        ("[]", false),
+        ("['']", false),
+        ("['api']", false),
+    ] {
+        let text = format!("{base}runner='rust'\nlib=true\ncase-prefixes={selector}\n");
+        assert_eq!(valid(&schema, &text), allowed, "{text}");
+        assert_eq!(loads(&[("fastgate.toml", &text)]), allowed, "{text}");
+    }
+    for (name, allowed) in [
+        ("APP_URLS", true),
+        ("", false),
+        ("2BAD", false),
+        ("a-b", false),
+    ] {
+        let text = format!(
+            "{base}runner='pytest'\nsplit=false\ncache-inputs='never'\n\
+            database='d'\nworker-urls-env='{name}'\n[database.d]\nimage='postgres:18'\n\
+            schemas=['seed']\ninputs=['m.sql']\nbuild-template=['true']\n"
+        );
+        assert_eq!(valid(&schema, &text), allowed, "{text}");
+        assert_eq!(loads(&[("fastgate.toml", &text)]), allowed, "{text}");
+    }
+}
+
+#[test]
+fn native_database_hook_expansion_schema_and_loader_agree() {
+    let schema = schema::merged();
+    for (mode, allowed) in [("copy", true), ("schema", true), ("all", false)] {
+        let text = format!(
+            "{TARGET}\n[database.d]\nimage='postgres:18'\nschemas=['seed']\n\
+            inputs=['m.sql']\nbuild-template=['true']\n\
+            before-rename={{command=['setup'], cases=['api::*'], expand='{mode}'}}\n"
+        );
+        assert_eq!(valid(&schema, &text), allowed, "{text}");
+        assert_eq!(loads(&[("fastgate.toml", &text)]), allowed, "{text}");
+    }
+}
+
+#[test]
 fn the_rust_test_profile_schema_and_loader_accept_the_same_values() {
     let project = schema::merged();
     let fragment = schema::fragment();

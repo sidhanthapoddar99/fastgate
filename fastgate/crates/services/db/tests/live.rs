@@ -55,7 +55,9 @@ fn database(name: &str, helper: &str, root: &Path, marks: &Path) -> Database {
             ("TEST_SCHEMA".into(), "{schema}".into()),
             ("TEST_URL".into(), "{url}".into()),
         ]),
+        before_rename: None,
         after_copy: Some(Hook {
+            expand: Default::default(),
             command: vec![
                 "sh".into(),
                 "-c".into(),
@@ -64,6 +66,7 @@ fn database(name: &str, helper: &str, root: &Path, marks: &Path) -> Database {
             cases: vec!["live::helper".into()],
         }),
         before_drop: Some(Hook {
+            expand: Default::default(),
             command: vec![
                 "sh".into(),
                 "-c".into(),

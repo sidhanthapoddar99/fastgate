@@ -107,6 +107,7 @@ fn a_second_shard_name_collision_retires_only_the_started_shard() {
         &fixture.identity,
         &fixture.image,
         &fixture.spec,
+        None,
     )
     .expect_err("the second name belongs to a different container");
     assert_eq!(error.code.id, code::NAME_TAKEN.id, "{error}");
@@ -123,6 +124,7 @@ fn a_setup_failure_retires_every_started_shard() {
         &fixture.identity,
         &fixture.image,
         &fixture.spec,
+        None,
         |shard, password| {
             let running = docker::list(&fixture.tag).unwrap();
             assert_eq!(running.iter().filter(|item| item.running).count(), 2);
@@ -135,4 +137,19 @@ fn a_setup_failure_retires_every_started_shard() {
     assert_eq!(error.code.id, code::SQL_FAILED.id, "{error}");
     assert!(error.cause.contains("division by zero"), "{error}");
     fixture.assert_unpublished();
+}
+
+#[test]
+fn database_server_debug_omits_the_login() {
+    let fixture = Fixture::new(1);
+    let server = crate::server::ensure(&fixture.db_dir, &fixture.spec).unwrap();
+    assert!(!format!("{server:?}").contains(&server.password));
+}
+
+#[test]
+fn an_empty_server_can_never_grant_connections() {
+    let fixture = Fixture::new(1);
+    let mut server = crate::server::ensure(&fixture.db_dir, &fixture.spec).unwrap();
+    server.record.shards.clear();
+    assert!(crate::capacity::Grant::workers(&server).is_err());
 }

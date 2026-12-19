@@ -6,6 +6,7 @@ mod handout;
 #[cfg_attr(not(target_os = "linux"), path = "refused.rs")]
 mod served;
 mod session;
+pub(in crate::commands) mod workers;
 
 pub(crate) use served::Databases;
 
@@ -172,4 +173,33 @@ pub(crate) fn passing_on(status: &std::process::ExitStatus) -> crate::frame::spe
         fastgate_db::cli::PassOn::Code(c) => crate::frame::spec::Exit::Child(c),
         fastgate_db::cli::PassOn::Signal(s) => crate::frame::spec::Exit::Signal(s),
     }
+}
+
+/// A failed cleanup must block a pass without hiding what stopped the worker.
+pub(in crate::commands) fn finish_workers(
+    lease: &fastgate_queue::Lease,
+    launch: &fastgate_diag::Result<Option<fastgate_queue::Finished>>,
+) -> Result<(), Failure> {
+    served::finish_workers(lease).map_err(|cleanup| with_launch_error(launch, cleanup))
+}
+
+fn with_launch_error<T>(launch: &fastgate_diag::Result<T>, mut cleanup: Failure) -> Failure {
+    if let Err(primary) = launch {
+        cleanup.0.insert(0, *primary.clone());
+    }
+    cleanup
+}
+
+#[test]
+fn failed_worker_cleanup_preserves_the_primary_launch_error() {
+    use fastgate_diag::{Diagnostic, codes::db::BAD_STATE};
+    let launched = Err::<(), _>(Diagnostic::error(&BAD_STATE, "launch").boxed());
+    let cleanup = Diagnostic::error(&BAD_STATE, "cleanup").into();
+    let failure = with_launch_error(&launched, cleanup);
+    let causes = failure
+        .0
+        .iter()
+        .map(|d| d.cause.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(causes, ["launch", "cleanup"]);
 }

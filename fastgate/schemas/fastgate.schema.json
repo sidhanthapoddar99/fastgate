@@ -737,6 +737,10 @@
           "description": "Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,\nseparated by spaces), `{schema}`, `{schema:N}`, `{base-url}`, `{database}` and `{root}`.",
           "default": {}
         },
+        "before-rename": {
+          "description": "Runs once on a fresh copy before its template schemas receive their new names.\nUse the base URL to register the planned names. Requires ordinary, unpooled copies.",
+          "$ref": "#/$defs/HookDef"
+        },
         "after-copy": {
           "description": "A command run after a copy is made, before the test starts.",
           "$ref": "#/$defs/HookDef"
@@ -761,12 +765,16 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "expand": {
+          "description": "Expand `{schema}`, `{database}`, `{owner-pid}` and `{owner-birth}` in arguments.\nOmit for a literal command. URLs and credentials remain in the environment.",
+          "$ref": "#/$defs/HookExpansion"
+        },
         "command": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "The program and its arguments, run from the project root with the test's variables,\n`FASTGATE_DB_URL` (the first schema's URL), `FASTGATE_DB_URLS` (every schema's, separated by\nspaces), `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`,\n`FASTGATE_DB_CASE` (the case's name) and `FASTGATE_DB_WRAPPER_PID`.",
+          "description": "The program and its arguments, run from the project root with the test's variables,\n`FASTGATE_DB_URL` (the first schema's URL), `FASTGATE_DB_URLS` (every schema's, separated by\nspaces), `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`,\n`FASTGATE_DB_CASE` (the case's name) `FASTGATE_DB_WRAPPER_PID` and `FASTGATE_DB_WRAPPER_BIRTH` (Linux process start ticks).",
           "minItems": 1
         },
         "cases": {
@@ -782,6 +790,21 @@
         "command"
       ],
       "description": "A command run around a copy."
+    },
+    "HookExpansion": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "copy",
+          "description": "Once with the copy's first schema."
+        },
+        {
+          "type": "string",
+          "const": "schema",
+          "description": "Once for each schema with its own URL first."
+        }
+      ],
+      "description": "How often a hook expands its arguments."
     },
     "GoSection": {
       "type": "object",

@@ -12,6 +12,8 @@ use std::path::Path;
 use std::time::Duration;
 
 mod pool;
+mod pytest;
+mod selection;
 mod target;
 
 const DATABASE: &str = r#"

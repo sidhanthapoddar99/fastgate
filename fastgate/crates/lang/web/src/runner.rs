@@ -107,7 +107,11 @@ impl Start<'_> {
             None => self.suite.paths.clone(),
         };
         let pattern = (self.chosen.pattern.iter()).map(|one| format!("--testNamePattern={one}"));
-        let launcher = self.suite.launcher.iter().chain(program).cloned();
+        let (launcher, program) = match self.suite.driver() {
+            Some(driver) => (driver, &[][..]),
+            None => (self.suite.launcher.as_slice(), program),
+        };
+        let launcher = launcher.iter().chain(program).cloned();
         launcher
             .chain(files)
             .chain(ours)

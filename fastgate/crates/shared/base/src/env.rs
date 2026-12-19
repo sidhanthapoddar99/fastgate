@@ -168,6 +168,9 @@ pub const DB_CASE_ENV: &str = "FASTGATE_DB_CASE";
 /// The process ID of the wrapper a hook runs under.
 pub const DB_WRAPPER_PID_ENV: &str = "FASTGATE_DB_WRAPPER_PID";
 
+/// Linux start ticks of the copy's original owner, paired with its PID in both hooks.
+pub const DB_WRAPPER_BIRTH_ENV: &str = "FASTGATE_DB_WRAPPER_BIRTH";
+
 /// Which hook runs.
 pub const DB_HOOK_ENV: &str = "FASTGATE_DB_HOOK";
 
@@ -191,7 +194,7 @@ pub const DB_SCHEMAS_ENV: &str = "FASTGATE_DB_SCHEMAS";
 pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 36] = [
+pub const ALL: [&str; 37] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -221,6 +224,7 @@ pub const ALL: [&str; 36] = [
     DB_COPY_ENV,
     DB_CASE_ENV,
     DB_WRAPPER_PID_ENV,
+    DB_WRAPPER_BIRTH_ENV,
     DB_HOOK_ENV,
     DB_URL_ENV,
     DB_URLS_ENV,
@@ -407,6 +411,15 @@ pub fn is_locale_name(name: &str) -> bool {
     matches!(name, "LANG" | "LANGUAGE") || name.starts_with("LC_")
 }
 
+const WINDOWS_EXTRA: &[&str] = &[
+    "TEMP",
+    "TMP",
+    "SYSTEMROOT",
+    "USERPROFILE",
+    "COMSPEC",
+    "PATHEXT",
+];
+
 /// Whether `name` belongs to the built-in tool list that strict environment mode forwards to tests
 /// beside declared `env`, `pass-env`, and language-specific variables.
 pub fn is_strict_tool_name(name: &str) -> bool {
@@ -441,14 +454,6 @@ pub fn is_strict_tool_name(name: &str) -> bool {
         "CMAKE_BUILD_PARALLEL_LEVEL",
         "CTEST_PARALLEL_LEVEL",
     ];
-    const WINDOWS_EXTRA: &[&str] = &[
-        "TEMP",
-        "TMP",
-        "SYSTEMROOT",
-        "USERPROFILE",
-        "COMSPEC",
-        "PATHEXT",
-    ];
     const CARGO_EXCLUDED_PREFIXES: &[&str] = &["CARGO_BIN_EXE_", "CARGO_PKG_", "CARGO_MANIFEST_"];
     const CARGO_EXCLUDED_EXACT: &[&str] = &[
         "CARGO_CRATE_NAME",
@@ -475,3 +480,6 @@ pub fn is_strict_tool_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+mod worker_urls;
+pub use worker_urls::{worker_database_env_error, worker_urls_name};

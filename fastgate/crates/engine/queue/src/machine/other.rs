@@ -7,6 +7,11 @@ use std::path::Path;
 use std::time::Duration;
 use sysinfo::System;
 
+/// The queue uses bytes where there is no Linux memory controller.
+pub(crate) fn runner_minimum_bytes() -> u64 {
+    1
+}
+
 /// This host's name, where the platform gives one.
 pub fn host() -> Option<String> {
     System::host_name().ok()

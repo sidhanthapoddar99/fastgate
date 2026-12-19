@@ -13,10 +13,19 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 
 /// What to take away from the caller's environment, and what to set.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Bound {
     pub remove: Vec<OsString>,
     pub set: BTreeMap<String, String>,
+}
+
+impl std::fmt::Debug for Bound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Bound")
+            .field("remove", &self.remove)
+            .field("names", &self.set.keys())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Bound {
@@ -173,6 +182,16 @@ mod tests {
 
     fn os(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
         pairs.iter().map(|(k, v)| (k.into(), v.into())).collect()
+    }
+
+    #[test]
+    fn worker_bindings_do_not_print_controller_or_worker_credentials() {
+        let (copy, urls) = copy();
+        let mut bound = bind([], &BTreeMap::new(), &urls, &copy, 5555).unwrap();
+        bound.set.insert("WORKER_URLS".into(), urls.base());
+        let shown = format!("{bound:?}");
+        assert!(!shown.contains("postgresql://"));
+        assert!(!shown.contains(&copy.password));
     }
 
     #[test]

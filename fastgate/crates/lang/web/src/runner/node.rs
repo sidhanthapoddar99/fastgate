@@ -139,6 +139,9 @@ fn near(
 
 /// The target's own program, or Node with the tool's script.
 fn program(start: &Start<'_>, oldest: u32) -> fastgate_diag::Result<Vec<String>> {
+    if start.suite.driver().is_some() {
+        return Ok(Vec::new());
+    }
     if let Some(own) = start.executable() {
         return Ok(vec![own]);
     }

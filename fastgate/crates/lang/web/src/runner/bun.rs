@@ -23,9 +23,16 @@ pub(super) fn run(
     let mut ours = vec![
         "--reporter=junit".to_owned(),
         format!("--reporter-outfile={}", report.display()),
-        format!("--parallel={}", start.width),
     ];
-    ours.extend((!isolate).then(|| "--no-isolate".to_owned()));
+    // A project driver may supply a custom bunfig. Bun's parallel workers also load
+    // the default config, which can import modules that the driver explicitly omitted.
+    let parallel = start.suite.driver().is_none();
+    if parallel {
+        ours.push(format!("--parallel={}", start.width));
+        ours.extend((!isolate).then(|| "--no-isolate".to_owned()));
+    } else if isolate {
+        ours.push("--isolate".to_owned());
+    }
     let own = start.executable().unwrap_or_else(|| "bun".to_owned());
     let mut printed = Printed::default();
     let mut header = None;
@@ -42,7 +49,7 @@ pub(super) fn run(
         &mut |line| printed.line(line),
     )?;
     if let Some(header) = header {
-        told_by(&header, results);
+        told_by(&header, parallel, results);
     }
     let retired = ctx.launcher.freeze().map(drop);
     let rows = retired
@@ -62,11 +69,11 @@ fn environment() -> [(String, String); 2] {
 }
 
 /// Reads Bun's first line: its version, and whether it spread the files, which it then names.
-fn told_by(header: &str, results: &mut Results<'_>) {
+fn told_by(header: &str, parallel: bool, results: &mut Results<'_>) {
     let version = header.split_whitespace().nth(2).unwrap_or_default();
     results.tool = Some(format!("bun {}", version.trim_start_matches('v')));
     // Bun takes any flag it does not know without a word.
-    if !header.ends_with("PARALLEL") {
+    if parallel && !header.ends_with("PARALLEL") {
         results.warning = Some(
             "this Bun has no `--parallel`, so `threads` and `isolate` do nothing: its files ran \
              one after another and shared their globals"

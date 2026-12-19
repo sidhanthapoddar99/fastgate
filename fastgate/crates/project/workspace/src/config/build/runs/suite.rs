@@ -65,6 +65,21 @@ pub struct Suite {
     pub threads: Option<NonZeroU32>,
 }
 
+impl Suite {
+    /// A project driver chooses the program and accepts the runner's own flags.
+    pub fn driver(&self) -> Option<&[String]> {
+        let (last, program) = self.launcher.split_last()?;
+        (last == "{args}").then_some(program)
+    }
+}
+
+/// The private worker servers for one controller. Its own database is distinct.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct WorkerDatabase {
+    pub name: String,
+    pub urls_env: String,
+}
+
 /// The tool that runs a suite, with the settings no other tool has.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -72,6 +87,8 @@ pub enum SuiteTool {
     Pytest {
         /// Whether the test files run in groups, side by side.
         split: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        database: Option<WorkerDatabase>,
     },
     Vitest,
     Jest,
@@ -192,7 +209,7 @@ pub(super) fn kind(
     let def = &target.value;
     let rules = rules(def.runner)?;
     let tool = match def.runner {
-        Runner::Pytest => pytest::tool(def),
+        Runner::Pytest => pytest::tool(def, faults),
         Runner::Vitest => SuiteTool::Vitest,
         Runner::Jest => SuiteTool::Jest,
         Runner::Bun => web::bun(def),
@@ -206,6 +223,15 @@ pub(super) fn kind(
     }
     if let Some(program) = def.launcher.first() {
         word(program, "the launcher's program", faults);
+        if let Some(i) = def.launcher.iter().position(|w| w.value == "{args}")
+            && (i == 0
+                || i + 1 != def.launcher.len()
+                || def.executable.is_some()
+                || def.cache_inputs != crate::config::keys::target::CacheInputs::Never)
+        {
+            faults.push(def.launcher[i].diagnostic(&code::BAD_VALUE,
+                "use one final `{args}` after a launcher command, no executable and cache-inputs = \"never\""));
+        }
     }
     faults.extend(def.args.iter().filter_map(|arg| owned(arg, rules.owned)));
     let executable = def

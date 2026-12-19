@@ -21,7 +21,11 @@ pub(super) fn served(_ctx: &Ctx, _args: &ArgMatches) -> Result<Outcome, Failure>
 pub(crate) struct Databases;
 
 impl Databases {
-    pub(crate) fn new(_: &Loaded, _: &Home, _: Option<&Lease>) -> Self {
+    pub(crate) fn new(
+        _: &Loaded,
+        _: &Home,
+        _: Option<(&Lease, Option<&crate::frame::worker::DatabaseWork>)>,
+    ) -> Self {
         Self
     }
 }
@@ -37,6 +41,18 @@ impl database::Databases for Databases {
         _: &BTreeMap<String, String>,
         _: Instant,
     ) -> fastgate_diag::Result<Arc<dyn database::Session>> {
+        Err(fastgate_db::unavailable().into())
+    }
+}
+
+pub(super) fn shard(_: &Loaded) -> fastgate_diag::Result<u64> {
+    Err(fastgate_db::unavailable().into())
+}
+
+pub(super) fn finish_workers(lease: &Lease) -> Result<(), Failure> {
+    if lease.external_memory() == 0 {
+        Ok(())
+    } else {
         Err(fastgate_db::unavailable().into())
     }
 }

@@ -17,11 +17,13 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
     Capabilities, Executed, Filter, Grain, ResultSink, RunCtx, Runner, Schedule,
 };
+use fastgate_run::database::{Databases, Workers};
 use fastgate_run::language::ToolQuery;
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_run::width::test_width;
 use fastgate_run::{CaseId, CaseResult};
-use fastgate_workspace::config::Suite;
+use fastgate_workspace::config::{Suite, SuiteTool};
+use std::time::Instant;
 use stop::{Proof, Stop, Watched, left};
 
 /// How often processes that died are followed by others for the files they left.
@@ -32,6 +34,7 @@ pub(crate) struct PytestRunner<'a> {
     /// Whether the test files may run in groups.
     pub split: bool,
     pub records: Folder<'a>,
+    pub databases: Option<&'a dyn Databases>,
     pub schedule: Schedule<'a>,
 }
 
@@ -73,7 +76,7 @@ impl Runner for PytestRunner<'_> {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             grain: Grain::Case,
-            filter: true,
+            filter: !crate::has_worker_database(self.suite),
         }
     }
 
@@ -94,8 +97,23 @@ impl Runner for PytestRunner<'_> {
             left_out: ctx.left_out,
             stop: None,
         };
-        match self.run(ctx, filter, &mut tally) {
-            Err(fault) if tally.rows.is_empty() => return Executed::stopped(*fault),
+        let workers = match self.workers(ctx, filter) {
+            Ok(workers) => workers,
+            Err(why) => return Executed::stopped(*why),
+        };
+        let result = self.run(ctx, filter, &mut tally, workers.as_ref());
+        if let Some(workers) = workers {
+            if fastgate_exec::process::owned::launches_blocked() {
+                tally.fault(
+                    ctx.target,
+                    "database worker retirement could not be verified",
+                );
+            } else {
+                tally.faults.extend(workers.session.close());
+            }
+        }
+        match result {
+            Err(fault) if tally.rows.is_empty() => return report::stopped(*fault, tally.faults),
             // Cases that ended before the fault keep their results beside it.
             Err(fault) => tally.faults.push(*fault),
             Ok(()) => {}
@@ -112,11 +130,40 @@ impl Runner for PytestRunner<'_> {
 }
 
 impl PytestRunner<'_> {
+    fn workers(
+        &self,
+        ctx: &RunCtx<'_>,
+        filter: Option<&Filter>,
+    ) -> fastgate_diag::Result<Option<Workers>> {
+        let SuiteTool::Pytest {
+            database: Some(db), ..
+        } = &self.suite.tool
+        else {
+            return Ok(None);
+        };
+        if filter.is_some()
+            || !ctx.left_out.is_empty()
+            || matches!(self.schedule, Schedule::Around(_))
+        {
+            return Err(ctx
+                .cannot_start("pytest-xdist requires the full test selection")
+                .boxed());
+        }
+        let broker = self
+            .databases
+            .ok_or_else(|| ctx.cannot_start("this run serves no database").boxed())?;
+        let width = test_width(self.suite.threads, ctx.width);
+        broker
+            .workers(db, &ctx.run.env, width, Instant::now() + ctx.run.timeout)
+            .map(Some)
+    }
+
     fn run(
         &self,
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
         tally: &mut Tally<'_>,
+        workers: Option<&Workers>,
     ) -> fastgate_diag::Result<()> {
         let (var, ask) = (
             |name: &str| ctx.launcher.variable(name),
@@ -125,7 +172,7 @@ impl PytestRunner<'_> {
         let search = Search::of(self.suite, ctx.run, ctx.root, &var, &ask);
         let python = search.find().map_err(|why| missing(ctx, &why))?;
         let install = search.installs_pytest(&python);
-        let bench = Bench::new(ctx, self.suite, python)?;
+        let bench = Bench::new(ctx, self.suite, python, workers)?;
         let mut records = Records::load(self.records, ctx.target);
         // The scan of the change ends with the run, before the bench's folder goes.
         let (mut jobs, _near) = match (self.schedule, filter) {

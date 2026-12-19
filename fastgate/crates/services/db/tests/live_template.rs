@@ -44,6 +44,7 @@ fn database(root: &Path, helper: &str, schemas: &[&str]) -> Database {
         build: helper_command("live_template::helper"),
         build_env,
         env: BTreeMap::new(),
+        before_rename: None,
         after_copy: None,
         before_drop: None,
         idle_stop: Duration::from_secs(1800),

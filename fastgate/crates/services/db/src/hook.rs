@@ -29,7 +29,7 @@ pub(crate) enum Base<'a> {
 }
 
 /// One command to run.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct Run<'a> {
     pub argv: &'a [String],
     pub cwd: &'a Path,
