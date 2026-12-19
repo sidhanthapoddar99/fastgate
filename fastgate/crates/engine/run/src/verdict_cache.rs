@@ -379,6 +379,10 @@ impl<'a> Run<'a> {
         self.keep_notes(reused)
     }
 
+    fn visible_ignored(&self, path: &Path) -> Option<String> {
+        self.redactor().visible_ignored(path)
+    }
+
     fn redactor(&self) -> &crate::process::redact::Redactor {
         self.redactor
             .get_or_init(|| run_redactor(&self.loaded.config, None))
@@ -633,7 +637,10 @@ impl<'a> Run<'a> {
         // A target that omitted work altogether is checked separately below.
         let pass = self.proved_pass(target);
         let mut outputs = fastgate_cache::declared::Outputs::default();
-        let unchanged = pending.before.verify_unchanged(&after, Some(&mut outputs));
+        let unchanged =
+            pending
+                .before
+                .verify_unchanged(&after, Some(&mut outputs), self.redactor());
         let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
@@ -651,8 +658,11 @@ impl<'a> Run<'a> {
         {
             return Ok(why);
         }
-        if unchanged.is_err() && pass.is_some() {
-            self.tell_what_it_writes(&target.name, outputs.warning.take());
+        if unchanged.is_err()
+            && pass.is_some()
+            && let Some(change) = outputs.warning.take()
+        {
+            self.tell_what_it_writes(&target.name, change);
         }
         unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
@@ -787,21 +797,28 @@ impl<'a> Run<'a> {
         Unkeyable(text)
     }
 
-    /// Says which ignored file keeps `target` from ever reusing a pass, when the run before wrote
-    /// in the same place: the first run that makes a folder may be the last to change it. A person
-    /// has to decide whether a test reads it, so it is told where they read the verdict.
-    fn tell_what_it_writes(&mut self, target: &str, moved: Option<(PathBuf, String)>) {
-        let Some((path, name)) = moved else {
-            return;
+    fn tell_what_it_writes(
+        &mut self,
+        target: &str,
+        change: fastgate_cache::declared::IgnoredChange,
+    ) {
+        use fastgate_cache::declared::IgnoredChange;
+        let message = match change {
+            IgnoredChange::Named { path, exclude } => format!(
+                "`{path}` changed while `{target}` ran, and Git ignores it, so the pass is not \
+                 kept and the next run starts `{target}` again. If no test reads what an earlier \
+                 run left there, add `{exclude}` to `[cache] exclude`"
+            ),
+            IgnoredChange::Protected => format!(
+                "1 protected ignored file changed while `{target}` ran. The pass was not stored."
+            ),
+            IgnoredChange::Removed => {
+                format!("1 ignored file was removed while `{target}` ran. The pass was not stored.")
+            }
         };
-        let shown = self.redactor().apply(&path.display().to_string());
         self.wrong.push(Diagnostic::warning(
             &fastgate_diag::codes::run::RUN_WRITES_INPUT,
-            format!(
-                "`{shown}` changed while `{target}` ran, and Git ignores it, so the pass is not \
-                 kept and the next run starts `{target}` again. If no test reads what an earlier \
-                 run left there, add `{name}` to `[cache] exclude`"
-            ),
+            self.redactor().apply(&message),
         ));
     }
 
@@ -810,7 +827,13 @@ impl<'a> Run<'a> {
     /// them and starts `target` again.
     fn tell_what_it_left(&mut self, target: &str, outputs: &fastgate_cache::declared::Outputs) {
         let (appeared, written) = (&outputs.appeared, &outputs.appeared_written);
-        let Some(text) = left::left_behind(target, appeared, appeared.exclude(), written) else {
+        let Some(text) = left::left_behind(
+            target,
+            appeared,
+            appeared.exclude(),
+            written,
+            self.redactor(),
+        ) else {
             return;
         };
         let shown = self.redactor().apply(&text);
@@ -825,18 +848,12 @@ impl<'a> Run<'a> {
         let Some(boundary) = self.run_started else {
             return Vec::new();
         };
-        let redactor = self.redactor();
         before
             .inputs()
             .changed_since(boundary, 3)
             .into_iter()
-            .map(|path| {
-                let shown = path
-                    .strip_prefix(&self.loaded.root)
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string();
-                redactor.apply(&shown)
+            .filter_map(|path| {
+                self.visible_ignored(path.strip_prefix(&self.loaded.root).unwrap_or(&path))
             })
             .collect()
     }
@@ -1020,6 +1037,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         changed_environment: ChangedEnvironment::Unchanged,
         origin: None,
         unwatched: Vec::new(),
+        protected_unwatched: 0,
     }
 }
 

@@ -20,7 +20,7 @@ pub use managers::Which;
 pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use verdict_tools::interpreter;
-pub use whole::{Created, FoundFiles, Outputs, Whole};
+pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
@@ -153,8 +153,20 @@ impl RunInputs {
         after: &Self,
         outputs: Option<&mut Outputs>,
     ) -> Result<(), Unkeyable> {
+        self.verify_with_names(after, outputs, &|path| {
+            crate::files::ignored::visible_path(path, |_| false)
+        })
+    }
+
+    /// The display policy affects only explanations, never comparison or admission.
+    pub fn verify_with_names(
+        &self,
+        after: &Self,
+        outputs: Option<&mut Outputs>,
+        visible: &dyn Fn(&Path) -> Option<String>,
+    ) -> Result<(), Unkeyable> {
         match (&self.whole, &after.whole) {
-            (Some(whole), Some(after)) => whole.verify_unchanged(after, outputs)?,
+            (Some(whole), Some(after)) => whole.verify_unchanged(after, outputs, visible)?,
             (None, None) => {}
             _ => {
                 return Err(refusal(

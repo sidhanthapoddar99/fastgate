@@ -90,6 +90,7 @@
               "type": "boolean",
               "description": "Whether every folder was watched. A list from a partial watch may miss files."
             },
+            "protected": { "type": "integer", "minimum": 0 },
             "gaps": {
               "type": "array",
               "items": {

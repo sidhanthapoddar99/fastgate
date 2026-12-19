@@ -163,3 +163,17 @@ fn a_failed_run_cannot_replace_the_ignored_baseline() {
 
 #[cfg(target_os = "linux")]
 mod evidence;
+
+#[test]
+fn a_new_protected_ignored_file_is_counted_without_an_exclusion_hint() {
+    let project = Project::command(COMMAND);
+    project.write(".gitignore", "/target\n/.env.*\n");
+    project.write("note", &format!("{NOTE}: > .env.private-fixture\n"));
+    commit(project.root(), "create a synthetic ignored entry");
+    let report = project.fresh("new ignored file");
+    let warning = left(&report);
+    assert_eq!(warning.len(), 1);
+    assert!(!report.to_string().contains("private-fixture"));
+    assert!(warning[0].contains("1 protected ignored file"));
+    assert!(!warning[0].contains("exclude"));
+}

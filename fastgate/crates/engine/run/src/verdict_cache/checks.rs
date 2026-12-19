@@ -103,12 +103,12 @@ impl<'a> Run<'a> {
             .iter()
             .map(|path| Path::new(path).components().collect());
         let path = covered.chain(read).find(|path| !held(path))?;
-        Some(
-            path.strip_prefix(root)
-                .unwrap_or(&path)
-                .display()
-                .to_string(),
-        )
+        Some(match path.strip_prefix(root) {
+            Ok(relative) => self
+                .visible_ignored(relative)
+                .unwrap_or_else(|| "1 protected file".into()),
+            Err(_) => self.redactor().apply(&path.display().to_string()),
+        })
     }
 }
 

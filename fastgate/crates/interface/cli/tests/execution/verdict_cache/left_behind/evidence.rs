@@ -329,3 +329,51 @@ fn a_failed_attempt_then_rotation_cannot_name_a_later_removal() {
         token,
     );
 }
+
+#[test]
+fn protected_unwatched_names_are_counted_on_a_miss_and_a_hit() {
+    let project = Project::rust_in_app(super::super::whole::RUST);
+    let token = "private-test-4821";
+    project.write(".gitignore", "target/\n/*.json\n");
+    project.write(&format!("{token}.json"), "private");
+    project.write("visible.json", "ordinary");
+    for state in ["fresh", "reused"] {
+        let report = invoke(&project, "t", token, 0);
+        let note = &target(&report, "t")["cache"];
+        assert_eq!(note["state"], state, "{note}");
+        assert_eq!(note["protected_unwatched"], 1);
+        assert!(
+            note["unwatched"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p == "visible.json")
+        );
+        assert!(note.get("changed_ignored").is_none());
+        let cache = project.sample.home.path().join("fastgate/cache");
+        let notes = check_reads::files(&cache);
+        let mut saved = notes
+            .iter()
+            .filter(|(name, _)| name.contains("stat-") && name.ends_with(".json"))
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes))
+            .filter(|text| text.contains("protected_unwatched"))
+            .peekable();
+        assert!(saved.peek().is_some());
+        assert!(saved.all(|text| !text.contains(token)));
+        let id = report["run_id"].as_str().unwrap();
+        for args in [
+            vec!["why", "t"],
+            vec!["why", "t", "--json"],
+            vec!["why", "t", "--run", id],
+            vec!["why", "t", "--run", id, "--json"],
+        ] {
+            let out = project.sample.kept_command().args(args).output().unwrap();
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(out.status.success() && !text.contains(token));
+            assert!(
+                text.contains("visible.json") && text.contains("protected"),
+                "{text}"
+            );
+        }
+    }
+}

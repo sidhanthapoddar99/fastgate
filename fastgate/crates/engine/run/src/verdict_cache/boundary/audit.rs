@@ -23,6 +23,8 @@ pub struct Audit {
     pub unwatched: Option<String>,
     /// The files the target opened that its key does not count, sorted by path.
     pub files: Vec<Unclaimed>,
+    #[serde(default)]
+    pub protected: usize,
     /// What could not be watched, so the list may miss files there.
     pub gaps: Vec<String>,
 }
@@ -47,6 +49,7 @@ impl Audit {
             target: target.to_owned(),
             unwatched: Some(why.into()),
             files: Vec::new(),
+            protected: 0,
             gaps: Vec::new(),
         }
     }
@@ -54,6 +57,7 @@ impl Audit {
 
 /// What the look before the run knew, to sort the files the watch saw.
 pub(super) struct Sorting<'a> {
+    pub(super) redactor: &'a crate::process::redact::Redactor,
     /// The checkout's top, which `observed` paths begin with.
     pub(super) root: &'a Path,
     /// The project's folder relative to the top.
@@ -78,16 +82,28 @@ pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> 
     let mut said = Vec::new();
     for gap in gaps {
         if let Gap::Unavailable(_) = gap {
-            return Audit::unwatched(target, gap.to_string());
+            return Audit::unwatched(
+                target,
+                super::notice::gap_text(&gap, sorting.root, sorting.redactor),
+            );
         }
-        said.push(gap.to_string());
+        said.push(super::notice::gap_text(
+            &gap,
+            sorting.root,
+            sorting.redactor,
+        ));
     }
     let opened: BTreeSet<PathBuf> = stable.into_iter().chain(changed).collect();
     let files = opened.iter().filter(|path| !(sorting.claims)(path));
+    let mut files: Vec<_> = files.filter_map(|path| sorting.sort(path)).collect();
+    let total = files.len();
+    let visible = |name: &str| sorting.redactor.visible_ignored(Path::new(name)).is_some();
+    files.retain(|file| visible(&file.path) && file.own.as_deref().is_none_or(visible));
     Audit {
         target: target.to_owned(),
         unwatched: None,
-        files: files.filter_map(|path| sorting.sort(path)).collect(),
+        protected: total - files.len(),
+        files,
         gaps: said,
     }
 }
@@ -145,14 +161,14 @@ impl Run<'_> {
         let name = &target.name;
         let Some(mut pending) = self.pending.remove(name) else {
             let (_, note) = self.decisions.get(name)?;
-            return Some(Audit::unwatched(name, note.why.clone()));
+            return Some(Audit::unwatched(name, self.redactor().apply(&note.why)));
         };
         let Some(observed) = std::mem::take(&mut pending.watch).observed() else {
             return Some(Audit::unwatched(name, "the target did not start"));
         };
         let claims = match self.claims(target, &pending) {
             Ok(claims) => claims,
-            Err(why) => return Some(Audit::unwatched(name, why)),
+            Err(why) => return Some(Audit::unwatched(name, self.redactor().apply(&why))),
         };
         Some(self.sorted(name, observed, &pending, &claims))
     }
@@ -176,6 +192,7 @@ impl Run<'_> {
             })
         };
         let sorting = Sorting {
+            redactor: self.redactor(),
             root: files.root(),
             prefix,
             listed: &|relative| files.lists(relative),

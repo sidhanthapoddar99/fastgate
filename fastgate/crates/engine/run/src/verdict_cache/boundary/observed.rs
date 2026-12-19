@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 /// What the target's look before its run knew.
 pub(super) struct View<'a> {
+    pub(super) redactor: &'a crate::process::redact::Redactor,
     /// The checkout's top, which the ignored entries are relative to.
     pub(super) root: &'a Path,
     /// The ignored entries the key leaves out, sorted, relative to `root`.
@@ -73,8 +74,8 @@ pub(super) fn conclude(observed: Observed, view: &View<'_>, bound: Bound) -> Con
     if let Some(path) = changed.iter().find_map(|path| view.unclaimed(path)) {
         return Concluded {
             withhold: Some(format!(
-                "the ignored `{}` was read and changed during the command, so no pass is stored",
-                path.display()
+                "{} was read and changed during the command, so no pass is stored",
+                view.redactor.ignored_description(&path)
             )),
             changed: Some((path.clone(), view.exclude_name(&path))),
             gaps,
@@ -119,9 +120,8 @@ fn stamp_all(opened: &[PathBuf], view: &View<'_>, before: (i64, i64), bound: Bou
                 done.stamps.clear();
                 done.learned.clear();
                 done.withhold = Some(format!(
-                    "the ignored `{}` that a test opened changed while fastgate recorded it, so \
-                     no pass is stored",
-                    relative.display()
+                    "{} that a test opened changed while fastgate recorded it, so no pass is stored",
+                    view.redactor.ignored_description(relative)
                 ));
                 return done;
             }

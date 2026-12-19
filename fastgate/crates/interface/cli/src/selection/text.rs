@@ -93,7 +93,12 @@ fn unseen(path: &str, by: Unseen) -> String {
         Unseen::Declared => {
             "the target counts ignored files its config names, which Git never shows".into()
         }
+        Unseen::Moved if path.is_empty() => "an ignored file the pass counts changed".into(),
         Unseen::Moved => format!("{path}: an ignored file the pass counts changed"),
+        Unseen::Linked if path.is_empty() => {
+            "a file changed in a folder the pass counts through a link".into()
+        }
+        Unseen::Reach if path.is_empty() => "a file changed in the reach of the pass".into(),
         Unseen::Linked => format!("{path}: in a folder the pass counts through a link"),
         Unseen::Reach => format!("{path}: in the reach of a pass that counts every listed file"),
     }

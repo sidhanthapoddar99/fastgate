@@ -36,6 +36,9 @@ pub struct VerdictNote {
     /// whole checkout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unwatched: Vec<String>,
+    /// Protected entries omitted from the bounded list above.
+    #[serde(default, skip_serializing_if = "ignored::zero")]
+    pub protected_unwatched: usize,
 }
 
 /// Which environment variables differed when `changed` includes `"environment"`.
@@ -261,6 +264,7 @@ mod tests {
                     changed_environment: ChangedEnvironment::Unchanged,
                     origin: None,
                     unwatched: Vec::new(),
+                    protected_unwatched: 0,
                 },
             )
             .expect("keep note");
@@ -331,6 +335,7 @@ mod tests {
             changed_environment: ChangedEnvironment::Unchanged,
             origin: Some("r1".into()),
             unwatched: Vec::new(),
+            protected_unwatched: 0,
         };
         let doc = serde_json::to_value(&unchanged).unwrap();
         assert!(doc.get("changed_environment").is_none(), "{doc}");
@@ -347,6 +352,7 @@ mod tests {
             changed_environment: ChangedEnvironment::Unknown,
             origin: None,
             unwatched: Vec::new(),
+            protected_unwatched: 0,
         };
         let doc = serde_json::to_value(&unknown).unwrap();
         assert_eq!(
@@ -366,6 +372,7 @@ mod tests {
             changed_environment: ChangedEnvironment::Names(vec!["FOO".into()]),
             origin: None,
             unwatched: Vec::new(),
+            protected_unwatched: 0,
         };
         let doc = serde_json::to_value(&named).unwrap();
         assert_eq!(doc["changed_environment"], serde_json::json!(["FOO"]));

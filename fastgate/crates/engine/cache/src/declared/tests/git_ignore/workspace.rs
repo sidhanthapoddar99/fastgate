@@ -31,7 +31,8 @@ fn linked(cache: &str) -> Fixture {
 #[test]
 fn check_lists_ignored_output_reachable_only_through_a_workspace_link() {
     let hints = |cache| {
-        let mut hints = super::super::super::ignored_hints(&linked(cache).project).unwrap();
+        let mut hints =
+            super::super::super::ignored_hints(&linked(cache).project, |_| true).unwrap();
         hints.retain(|hint| !hint.starts_with("declared input globs"));
         hints
     };

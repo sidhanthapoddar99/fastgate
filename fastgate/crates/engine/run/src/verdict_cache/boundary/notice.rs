@@ -2,7 +2,7 @@
 //! config line that settles it.
 
 use super::observed::{BOUND, Stamped};
-use crate::session::run_redactor;
+use crate::process::redact::Redactor;
 use crate::verdict_cache::Run;
 use fastgate_diag::{
     Diagnostic,
@@ -21,14 +21,20 @@ impl Run<'_> {
         if said || !self.loaded.project.warnings.unwatched_folder {
             return;
         }
-        if let Some(text) = gaps_text(gaps) {
+        if let Some(text) = gaps_text(gaps, &self.place.repo.top, self.redactor()) {
             self.warn(&UNWATCHED_FOLDER, &text);
         }
     }
 
     /// A test read `path`, an ignored file that changed during the run, so the run stores no pass.
     pub(super) fn warn_changed(&mut self, target: &str, path: &Path, name: &str) {
-        let shown = path.display();
+        let Some((shown, name)) = self
+            .visible_ignored(path)
+            .zip(self.visible_ignored(Path::new(name)))
+        else {
+            self.warn(&RUN_WRITES_INPUT, &format!("1 protected ignored file changed after a test read it while `{target}` ran. The pass was not stored."));
+            return;
+        };
         let mut text = format!(
             "`{shown}` changed while `{target}` ran, after a test read it, and Git ignores it, so \
              the pass is not stored and the next run starts `{target}` again."
@@ -56,30 +62,12 @@ impl Run<'_> {
         if !self.loaded.project.warnings.ignored_read {
             return;
         }
-        let first = stamped.first.display();
-        let own = stamped.first.strip_prefix(&self.place.repo.prefix);
-        let own = own.map_or(first.to_string(), |own| own.display().to_string());
-        let mut text = match stamped.count + stamped.private.len() + stamped.left_out {
-            1 => format!(
-                "The pass for `{target}` now checks ignored file `{first}`, which a test opened."
-            ),
-            n => format!(
-                "The pass for `{target}` now checks ignored file `{first}` and {} more, which a \
-                 test opened.",
-                n - 1
-            ),
-        };
-        text.push_str(&format!(
-            " If tests read it, add `include = [\"{own}\"]` to its boundary; if it is a cache, \
-             add `{}` to `[cache] exclude`.",
-            stamped.name
-        ));
-        if let Some(private) = stamped.private.first() {
-            text.push_str(&format!(
-                " fastgate never reads `{}`, so a change to it does not start `{target}` again.",
-                private.display()
-            ));
-        }
+        let mut text = stamped_text(
+            target,
+            stamped,
+            Path::new(&self.place.repo.prefix),
+            self.redactor(),
+        );
         if stamped.left_out > 0 {
             text.push_str(&format!(
                 " {} opened files past the first {} or {} MiB are not checked, so a change to \
@@ -93,14 +81,54 @@ impl Run<'_> {
     }
 
     fn warn(&mut self, code: &'static fastgate_diag::Code, text: &str) {
-        let shown = run_redactor(&self.loaded.config, None).apply(text);
+        let shown = self.redactor().apply(text);
         self.wrong.push(Diagnostic::warning(code, shown));
     }
 }
 
+fn stamped_text(target: &str, stamped: &Stamped, prefix: &Path, redactor: &Redactor) -> String {
+    let total = stamped.count + stamped.private.len() + stamped.left_out;
+    let own = stamped.first.strip_prefix(prefix).unwrap_or(&stamped.first);
+    let visible = redactor
+        .visible_ignored(&stamped.first)
+        .zip(redactor.visible_ignored(own))
+        .zip(redactor.visible_ignored(Path::new(&stamped.name)));
+    let more = if total > 1 {
+        format!(" and {} more", total - 1)
+    } else {
+        String::new()
+    };
+    let mut text = if let Some(((first, own), name)) = visible {
+        format!(
+            "The pass for `{target}` now checks ignored file `{first}`{more}, which a test opened. \
+            If tests read it, add `include = [\"{own}\"]` to its boundary; if it is a cache, add `{name}` to `[cache] exclude`."
+        )
+    } else {
+        format!("A test in `{target}` opened 1 protected ignored file{more}.")
+    };
+    if !stamped.private.is_empty() {
+        text.push_str(&format!(" fastgate never reads {} protected file(s), so a change to them does not start `{target}` again.",stamped.private.len()));
+    }
+    text
+}
+
+pub(super) fn gap_text(gap: &Gap, root: &Path, redactor: &Redactor) -> String {
+    if let Gap::Folder { folder, why } = gap {
+        let local = folder.strip_prefix(root).unwrap_or(folder);
+        if local.as_os_str().is_empty() {
+            return format!("cannot watch the checkout root: {}", redactor.apply(why));
+        }
+        return match redactor.visible_ignored(local) {
+            Some(shown) => format!("cannot watch {shown}: {}", redactor.apply(why)),
+            None => "cannot watch 1 protected ignored folder".into(),
+        };
+    }
+    redactor.apply(&gap.to_string())
+}
+
 /// The text of the one warning for `gaps`, naming the first cause.
-pub(super) fn gaps_text(gaps: &[Gap]) -> Option<String> {
-    let first = gaps.first()?;
+pub(super) fn gaps_text(gaps: &[Gap], root: &Path, redactor: &Redactor) -> Option<String> {
+    let first = gap_text(gaps.first()?, root, redactor);
     let more = match gaps.len() {
         1 => String::new(),
         n => format!(" ({} more)", n - 1),
@@ -109,4 +137,23 @@ pub(super) fn gaps_text(gaps: &[Gap]) -> Option<String> {
         "Not every ignored file a test may read was watched: {first}{more}. A pass stored now \
          does not check those files; name the ones tests read in `include`."
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_private_file_seen_after_a_public_one_is_only_counted() {
+        let stamped = Stamped {
+            first: "dist/public".into(),
+            name: "dist".into(),
+            count: 1,
+            private: vec!["dist/.env.private-later".into()],
+            ..Default::default()
+        };
+        let text = stamped_text("t", &stamped, Path::new(""), &Redactor::default());
+        assert!(text.contains("dist/public") && text.contains("protected"));
+        assert!(!text.contains("private-later"));
+    }
 }
