@@ -54,6 +54,7 @@ pub(super) fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> V
 pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
     pub(super) computed: BTreeSet<String>,
+    pub(super) test_files: Option<Vec<String>>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     // Once a snapshot is built its inputs and facts must stay fixed for its cached digests.
@@ -79,6 +80,7 @@ impl Snapshot {
         Self {
             warning,
             computed: BTreeSet::new(),
+            test_files: None,
             files,
             inputs,
             facts,
@@ -303,6 +305,7 @@ impl Reader<'_> {
             }
         }
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+        let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
         let which = around::which(self.answers, cwd, (environment, launched));
         let request = declared::Request {
             root: &loaded.root,
@@ -368,6 +371,7 @@ impl Reader<'_> {
         }
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
         snapshot.computed = reach.computed;
+        snapshot.test_files = test_files;
         Ok(snapshot)
     }
 

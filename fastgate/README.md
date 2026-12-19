@@ -27,6 +27,23 @@ typecheck` for `cargo check`.
 
 - A `ty` unit's native options go in `ty.toml` or in `[tool.ty]` in `pyproject.toml`.
 
+### Selecting Bun files and running Vitest under Bun
+
+A native Bun target can supply an exact set of files in place of `paths`.
+
+```toml
+[target.browser]
+runner = "bun"
+cwd = "web"
+test-files = { patterns = ["src/**/*.test.ts", "!src/native/**", "src/native/layout.test.ts"] }
+```
+
+Patterns apply in order. A leading `!` removes matches and a later pattern can bring one back. The last match wins. The runner selects regular files Git tracks or would add, skips deleted files and stops if nothing matches. It records the sorted filenames in the pass key and gives that list to Bun with `./` prefixes. An explicit `--config` in `args` keeps Bun on that configuration without parallel workers loading the default one.
+
+Patterns start at `cwd`. If a preparation step makes a copy, set `test-files.root` to the original folder relative to the project. The runner selects from there and requires matching copies at the same relative paths under `cwd`.
+
+A Vitest target can set `runtime = "bun"` to start the installed Vitest script with Bun. The default runtime is Node. The pass counts the runtime and Vitest versions. Leave `launcher` and `executable` unset when choosing the runtime. A project driver ending in `{args}` selects its own inputs and runs fresh with FG6043.
+
 ### Runs and the queue
 
 - Fastgate names a job's own hard memory cap when it verifies a cap hit. This includes kills that also take down the launcher.

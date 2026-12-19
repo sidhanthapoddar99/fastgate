@@ -52,7 +52,7 @@ pub(super) fn refusal(loaded: &Loaded, target: &str) -> Option<Reason> {
         reasons.push("the run is inside a database session, whose state is outside the pass key");
     }
     let driver = matches!(&run.kind, RunKind::Suite(suite)
-        if matches!(suite.tool, SuiteTool::Vitest | SuiteTool::Jest | SuiteTool::Bun{..}) && suite.driver().is_some());
+        if matches!(suite.tool, SuiteTool::Vitest {..} | SuiteTool::Jest | SuiteTool::Bun{..}) && suite.driver().is_some());
     let code = driver.then_some(&PROJECT_DRIVER);
     let message;
     if let Some(code) = code {

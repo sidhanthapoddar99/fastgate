@@ -725,7 +725,7 @@ fn budget_of(
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
 const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
     case-prefixes run-ignored data-readers target-dir wrap case-wrap database worker-urls-env env container-images budget needs parts threads lib bins tests test doc \
-    profile split isolate source preset configure share-compiles mode";
+    profile split isolate runtime test-files source preset configure share-compiles mode";
 
 /// An error for each key set on a target whose runner does not read it.
 pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
@@ -777,6 +777,8 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("profile", def.profile.is_some(), rust),
         ("split", def.split.is_some(), false),
         ("isolate", def.isolate.is_some(), false),
+        ("runtime", def.runtime.is_some(), false),
+        ("test-files", def.test_files.is_some(), false),
         ("source", def.source.is_some(), false),
         ("preset", def.preset.is_some(), false),
         ("configure", !def.configure.is_empty(), false),

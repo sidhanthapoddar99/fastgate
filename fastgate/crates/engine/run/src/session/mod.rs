@@ -720,6 +720,7 @@ fn launch(
                 && t.run.wrap.is_empty()
         })
         .and_then(|cache| cache.probes(t.name));
+    let test_files = cache.as_deref().and_then(|cache| cache.test_files(t.name));
     let leaf = target::run(
         req,
         &started,
@@ -727,7 +728,7 @@ fn launch(
         stage.progress,
         stage.phase,
         strict,
-        probes,
+        (probes, test_files),
     );
     if let Some(cache) = cache {
         cache.target_ends(t.name);

@@ -39,14 +39,26 @@ fn facts(files: &[(&str, &str)], suite: &Suite) -> (Vec<(String, String)>, Vec<S
 fn a_pass_holds_the_versions_of_the_tool_and_its_runtime_and_the_install() {
     let installed = [(VITEST, r#"{"version":"5.1.2","bin":"a"}"#), (LOCK, "")];
     let fact = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-    let (found, files) = facts(&installed, &suite(SuiteTool::Vitest, None, &[]));
+    let (found, files) = facts(
+        &installed,
+        &suite(
+            SuiteTool::Vitest {
+                runtime: Default::default(),
+            },
+            None,
+            &[],
+        ),
+    );
     assert_eq!(
         found,
         [fact("node", "node --version"), fact("vitest", "5.1.2")]
     );
     assert_eq!(files, [LOCK]);
 
-    let bun = SuiteTool::Bun { isolate: true };
+    let bun = SuiteTool::Bun {
+        isolate: true,
+        files: None,
+    };
     let (found, files) = facts(&[], &suite(bun.clone(), None, &["mise", "exec", "--"]));
     assert_eq!(found, [fact("bun", "mise exec -- bun --version")]);
     assert!(files.is_empty());
@@ -86,7 +98,13 @@ fn the_folder_fastgate_gives_jest_for_its_cache_is_named_before_it_exists() {
     let found = inputs(at, &suite(SuiteTool::Jest, None, &[]), &ask, &given).expect("inputs");
     assert_eq!(found.build_outputs, std::slice::from_ref(&cache));
     assert!(!cache.exists());
-    let vitest = suite(SuiteTool::Vitest, Some("/opt/vitest"), &[]);
+    let vitest = suite(
+        SuiteTool::Vitest {
+            runtime: Default::default(),
+        },
+        Some("/opt/vitest"),
+        &[],
+    );
     let found = inputs(at, &vitest, &ask, &given).expect("inputs");
     assert!(found.build_outputs.is_empty());
 }

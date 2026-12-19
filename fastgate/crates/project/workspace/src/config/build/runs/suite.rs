@@ -10,7 +10,7 @@ mod web;
 use super::{resolved, strings};
 use crate::config::build::paths::Paths;
 use crate::config::de::Sourced;
-use crate::config::keys::target::{Runner, TargetDef, UnityMode};
+use crate::config::keys::target::{Runner, TargetDef, TestFiles, UnityMode, WebRuntime};
 use fastgate_diag::{Diagnostic, codes::config as code};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -90,11 +90,15 @@ pub enum SuiteTool {
         #[serde(skip_serializing_if = "Option::is_none")]
         database: Option<WorkerDatabase>,
     },
-    Vitest,
+    Vitest {
+        runtime: WebRuntime,
+    },
     Jest,
     Bun {
         /// Whether each test file gets its own globals.
         isolate: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        files: Option<TestFiles>,
     },
     Cmake {
         /// The folder of the top `CMakeLists.txt`, below the project root, or `.`.
@@ -120,7 +124,7 @@ impl SuiteTool {
     /// Whether a run of the tool compiles the project before it tests it.
     pub fn builds(&self) -> bool {
         match self {
-            Self::Pytest { .. } | Self::Vitest | Self::Jest | Self::Bun { .. } => false,
+            Self::Pytest { .. } | Self::Vitest { .. } | Self::Jest | Self::Bun { .. } => false,
             Self::Cmake { .. } | Self::Dotnet { .. } | Self::Unity { .. } => true,
         }
     }
@@ -138,7 +142,7 @@ impl SuiteTool {
     const fn runner(&self) -> Runner {
         match self {
             Self::Pytest { .. } => Runner::Pytest,
-            Self::Vitest => Runner::Vitest,
+            Self::Vitest { .. } => Runner::Vitest,
             Self::Jest => Runner::Jest,
             Self::Bun { .. } => Runner::Bun,
             Self::Cmake { .. } => Runner::Cmake,
@@ -210,9 +214,9 @@ pub(super) fn kind(
     let rules = rules(def.runner)?;
     let tool = match def.runner {
         Runner::Pytest => pytest::tool(def, faults),
-        Runner::Vitest => SuiteTool::Vitest,
+        Runner::Vitest => web::vitest(def, faults),
         Runner::Jest => SuiteTool::Jest,
-        Runner::Bun => web::bun(def),
+        Runner::Bun => web::bun(def, faults),
         Runner::Cmake => cmake::tool(def, paths, faults)?,
         Runner::Dotnet => dotnet::tool(def, paths, faults)?,
         Runner::Unity => unity::tool(def),

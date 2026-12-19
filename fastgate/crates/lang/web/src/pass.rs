@@ -40,12 +40,12 @@ pub(crate) fn inputs(
     };
     let tool = suite.tool.name();
     let oldest = match suite.tool {
-        SuiteTool::Vitest => Some(OLDEST_VITEST),
+        SuiteTool::Vitest { .. } => Some(OLDEST_VITEST),
         SuiteTool::Jest => Some(OLDEST_JEST),
         _ => None,
     };
     if oldest.is_some() {
-        version("node")?;
+        version(crate::runtime(suite))?;
     }
     match (&suite.executable, oldest) {
         (Some(own), _) => version(&own.to_string_lossy())?,

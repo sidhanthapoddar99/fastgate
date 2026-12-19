@@ -35,6 +35,7 @@ struct Start<'a> {
     cwd: &'a Path,
     suite: &'a Suite,
     chosen: &'a Chosen,
+    paths: &'a [String],
     /// A folder of this start alone, for its report.
     folder: &'a Path,
     width: u32,
@@ -68,7 +69,17 @@ impl WebRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<Executed> {
         let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
-        let Some(chosen) = Chosen::of(ctx.root, cwd, &self.suite.paths, filter) else {
+        let files;
+        let paths = match &self.suite.tool {
+            SuiteTool::Bun {
+                files: Some(spec), ..
+            } => {
+                files = bun::files::selected(ctx, cwd, spec).map_err(|why| stopped(ctx, &why))?;
+                files.as_ref()
+            }
+            _ => &self.suite.paths[..],
+        };
+        let Some(chosen) = Chosen::of(ctx.root, cwd, paths, filter) else {
             let missed = filter.map(|filter| filter.missed(ctx.target));
             let missed = missed.expect("only a filter chooses nothing");
             return Ok(Executed::new(Listing::Missed(missed), None, Vec::new()));
@@ -80,13 +91,14 @@ impl WebRunner<'_> {
             cwd,
             suite: self.suite,
             chosen: &chosen,
+            paths,
             folder: temp.path(),
             width: fastgate_run::width::test_width(self.suite.threads, ctx.width),
         };
         let mut results = Results::new(filter, sink);
         let _run = fastgate_base::trace::target_span("web_test", ctx.target);
         let ended = match self.suite.tool {
-            SuiteTool::Bun { isolate } => bun::run(&start, isolate, &mut results)?,
+            SuiteTool::Bun { isolate, .. } => bun::run(&start, isolate, &mut results)?,
             _ => node::run(&start, self.jest_cache, self.fresh, &mut results)?,
         };
         Ok(report::executed(
@@ -104,7 +116,7 @@ impl Start<'_> {
     fn argv(&self, program: &[String], ours: Vec<String>) -> Vec<String> {
         let files = match &self.chosen.file {
             Some(file) => vec![file.to_string_lossy().into_owned()],
-            None => self.suite.paths.clone(),
+            None => self.paths.to_vec(),
         };
         let pattern = (self.chosen.pattern.iter()).map(|one| format!("--testNamePattern={one}"));
         let (launcher, program) = match self.suite.driver() {
