@@ -1,6 +1,7 @@
 //! The threads of the run that no target holds, lent to its Rust targets as test slots: those
-//! nobody took, and those a finished target gave back. The run keeps them while a target waits to
-//! start, and lends them once none does, so it never needs one back.
+//! nobody took, and those a finished target gave back. The run lends them while no ready target
+//! could start on them, and takes them back once one could: a case already on a slot taken back
+//! keeps its thread until it ends, as a killed worker's does.
 
 use super::share::TargetShare;
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -26,6 +27,18 @@ impl Spare {
     /// to the run with the worker, but nothing may start on them until those cases end.
     pub(super) fn orphaned(&self) -> u32 {
         SpareSlots::orphaned(&self.run)
+    }
+
+    /// Whether any thread is lent now.
+    pub(super) fn lends(&self) -> bool {
+        self.threads > 0
+    }
+
+    /// Takes every lent thread back. Nobody starts a case on them after; a case that runs on one
+    /// counts as [`Spare::orphaned`] until it ends.
+    pub(super) fn recall(&mut self) {
+        self.lent.clear();
+        self.threads = 0;
     }
 
     /// Lends every thread that no target holds and that is not lent yet, so the run has at most

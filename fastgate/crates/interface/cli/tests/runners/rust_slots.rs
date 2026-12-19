@@ -432,3 +432,47 @@ fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
     assert_eq!(started("borrower"), "setup", "{doc}");
     assert_eq!(started("third"), "threads", "{doc}");
 }
+
+/// The Studio case: four threads held, two free, and a ready Rust target that needs three to
+/// start. `quick` ends at once and leaves its two threads to the run while `borrower` runs on one
+/// and each `hold` on one. No ready target can start on two, so the run lends them: `borrower`
+/// runs its two cases at once only on a lent slot, and each `hold` ends only once both ran, so
+/// without the loan they all wait until their bound. Once they end, the run takes its slots back
+/// and `wide` starts.
+#[test]
+fn free_threads_are_lent_while_the_ready_target_needs_more_than_are_free() {
+    let hold = |name: &str| {
+        format!(
+            "[target.{name}]\nrunner = 'command'\nthreads = 1\ntimeout = '30s'\ncommand = ['sh', '-c', \
+             'n=0; until [ -e case-marks/b0 ] && [ -e case-marks/b1 ]; do n=$((n+1)); \
+             [ $n -lt 500 ] || exit 1; sleep 0.02; done']\n"
+        )
+    };
+    let config = format!(
+        "[share]\ncpu = '6'\n{}{}{}\
+         [target.a4]\nrunner = 'command'\nthreads = 2\ncommand = ['true']\n\
+         [target.borrower]\nrunner = 'rust'\npackages = ['borrower']\nlib = true\n\
+         [target.wide]\nrunner = 'rust'\npackages = ['wide']\nlib = true\nthreads = 6\n\
+         target-dir = 'target-wide'\n",
+        hold("a1"),
+        hold("a2"),
+        hold("a3"),
+    );
+    let borrower = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
+                    #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
+    let wide = "#[test] fn wide() {}\n";
+    let sample = workspace(&config, &[("borrower", borrower), ("wide", wide)]);
+    let (doc, exit) = run(&sample, &["a1", "a2", "a3", "a4", "borrower", "wide"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 7, "{doc}");
+    let borrower_log = log(target(&doc, "borrower"));
+    assert!(
+        borrower_log.contains("ran on slots the run lent"),
+        "{borrower_log}"
+    );
+    assert_eq!(
+        target(&doc, "wide")["in_run_queue_reason"],
+        "threads",
+        "{doc}"
+    );
+}
