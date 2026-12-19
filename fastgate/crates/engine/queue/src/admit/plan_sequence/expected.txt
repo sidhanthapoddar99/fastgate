@@ -53,7 +53,7 @@
   waiter wide: Suite Normal, ask 8-16 threads 1073741824 bytes
   verdict wide: {"verdict":"granted","threads":8,"memory":1073741824}
 > admit big suite 1 1 61440
-  refused FG8004: run big would wait, at place 1 in the queue: waiting for memory: need 74.0 GiB, available 64.0 GiB, reserve 4.0 GiB (job 60.0 GiB, existing charges 10.0 GiB, effective floor 4.0 GiB)
+  refused FG8004: run big would wait, at place 1 in the queue: waiting for memory: need 70.2 GiB, available 64.0 GiB, reserve 4.0 GiB (job 60.0 GiB, existing charges 10.0 GiB, effective floor 256.0 MiB)
   plan:
   budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
   machine: 16 threads, 68719476736 bytes, 68719476736 available
@@ -61,7 +61,7 @@
   lease s2: Suite Normal, granted 4 threads 8589934592 bytes
   lease wide: Suite Normal, granted 8 threads 1073741824 bytes
   waiter big: Suite Normal, ask 1-1 threads 64424509440 bytes
-  verdict big: {"verdict":"waits","reason":{"kind":"floor","available":57982058496,"floor":4294967296,"need":64424509440,"machine_available":68719476736,"charged":10737418240,"reserve":4294967296},"place":1}
+  verdict big: {"verdict":"waits","reason":{"kind":"floor","available":57982058496,"floor":268435456,"need":64424509440,"machine_available":68719476736,"charged":10737418240,"reserve":4294967296},"place":1}
 > release e1
 > release s2
 > release e2
@@ -75,13 +75,13 @@
   waiter big: Suite Normal, ask 1-1 threads 64424509440 bytes
   verdict big: {"verdict":"granted","threads":1,"memory":64424509440}
 > admit e3 edit 1 1 64
-  refused FG8004: run e3 would wait, at place 1 in the queue: waiting for memory: need 64.1 GiB, available 64.0 GiB, reserve 4.0 GiB (job 64.0 MiB, existing charges 60.0 GiB, effective floor 4.0 GiB)
+  refused FG8004: run e3 would wait, at place 1 in the queue: it needs 64.0 MiB and 0 B of fastgate's budget is free
   plan:
   budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
   machine: 16 threads, 68719476736 bytes, 68719476736 available
   lease big: Suite Normal, granted 1 threads 64424509440 bytes
   waiter e3: Edit Normal, ask 1-1 threads 67108864 bytes
-  verdict e3: {"verdict":"waits","reason":{"kind":"floor","available":4294967296,"floor":4294967296,"need":67108864,"machine_available":68719476736,"charged":64424509440,"reserve":4294967296},"place":1}
+  verdict e3: {"verdict":"waits","reason":{"kind":"memory","need":67108864,"free":0},"place":1}
 > release big
 > admit solo suite 1 2 1024 alone
   granted 2 threads 1073741824 bytes

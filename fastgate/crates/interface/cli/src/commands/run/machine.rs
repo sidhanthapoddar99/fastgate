@@ -35,15 +35,10 @@ pub(super) fn verify_scope(
     lease: &Lease,
     (loaded, opened): (&Loaded, &project::Checkout),
     id: &ProjectId,
-    targets: &[String],
-    assigned_job: bool,
 ) -> Result<PathBuf, Failure> {
     let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
     let checkout = opened.folder(loaded)?;
     lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?;
-    if !assigned_job {
-        verify_command_widths(&loaded.config, targets, lease)?;
-    }
     Ok(checkout)
 }
 
@@ -616,14 +611,10 @@ pub(super) fn selected_leaves<'a>(
         .map(|name| (name.as_str(), &runs[name].kind))
 }
 
-/// Serial targets share one lease, so the widest explicit command must fit, and no thread is worth
-/// asking for that none of them can use.
+/// A serial run can use at most the largest of its targets’ ceilings.
 pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
     let mut most = (!work.picked.targets.is_empty()).then_some(1);
     for (_, kind) in selected_leaves(&work.loaded.config, &work.picked.targets) {
-        if let Some(width) = kind.command_width() {
-            ask.threads_min = ask.threads_min.max(width);
-        }
         let own = kind.most_threads().map(std::num::NonZeroU32::get);
         most = most.zip(own).map(|(most, own)| most.max(own));
     }
@@ -634,24 +625,6 @@ pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
 
 pub(super) fn is_rust(kind: &RunKind) -> bool {
     matches!(kind, RunKind::Rust(_))
-}
-
-fn verify_command_widths(
-    config: &fastgate_workspace::config::Config,
-    names: &[String],
-    lease: &Lease,
-) -> Result<(), Failure> {
-    let held = lease.threads();
-    for (name, kind) in selected_leaves(config, names) {
-        if let Some(width) = kind.command_width()
-            && width > held
-        {
-            return Err(fault(format!(
-                "target `{name}` needs {width} threads, the enclosing lease holds {held}"
-            )));
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn request(

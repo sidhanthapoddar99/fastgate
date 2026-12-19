@@ -150,7 +150,7 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
 }
 
 #[test]
-fn a_command_receives_its_exact_cpu_grant_alone_and_beside_a_default_leaf() {
+fn a_command_reaches_its_ceiling_alone_and_beside_a_default_leaf() {
     let s = crate::queue::sample();
     crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
@@ -187,7 +187,7 @@ command = ["sh", "width-proof", "default"]
 }
 
 #[test]
-fn a_command_wider_than_its_project_cap_does_not_start() {
+fn a_command_ceiling_can_exceed_the_project_grant() {
     let s = Sample::new();
     crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
@@ -198,13 +198,44 @@ cpu = "2"
 [target.wide]
 runner = "command"
 threads = 3
-command = ["touch", "started"]
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
 "#,
     )
     .expect("config");
-    let (doc, out) = s.json(&["run", "wide"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    assert!(!s.dir.path().join("started").exists());
+    let (doc, out) = s.json_env(&["run", "wide"], &[common::FIXED_QUEUE]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(
+        std::fs::read_to_string(s.dir.path().join("width")).unwrap(),
+        "2\n"
+    );
+}
+
+#[test]
+fn command_ceilings_share_the_grant_between_ready_targets() {
+    let s = crate::queue::sample();
+    let mut config = String::from("[share]\ncpu = '8'\n");
+    for name in ["first", "second"] {
+        config.push_str(&format!(
+            r#"
+[target.{name}]
+runner = "command"
+threads = 8
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS > {name}"]
+"#
+        ));
+    }
+    common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+    let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
+    assert_eq!(code(&out), 0, "{doc}");
+    for target in doc["targets"].as_array().unwrap() {
+        assert_eq!(target["in_run_queue_reason"], "setup", "{target}");
+    }
+    for name in ["first", "second"] {
+        assert_eq!(
+            std::fs::read_to_string(s.dir.path().join(name)).unwrap(),
+            "4 4\n"
+        );
+    }
 }
 
 #[test]
@@ -353,15 +384,12 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TES
             std::fs::read(s.dir.path().join(format!("inner-{held}.json"))).expect("nested report");
         (serde_json::from_slice::<Value>(&receipt).unwrap(), out)
     };
-    let (refused, _) = inner("1");
-    assert_eq!(refused["exit_code"], 3, "{refused}");
-    assert!(
-        refused
-            .to_string()
-            .contains("needs 2 threads, the enclosing lease holds 1"),
-        "{refused}"
+    let (narrow, out) = inner("1");
+    assert_eq!(code(&out), 0, "{narrow}");
+    assert_eq!(
+        std::fs::read_to_string(s.dir.path().join("width")).unwrap(),
+        "1 1 1 1 1\n"
     );
-    assert!(!s.dir.path().join("width").exists());
     let (passed, out) = inner("3");
     assert_eq!(code(&out), 0, "{passed}");
     assert_eq!(passed["exit_code"], 0, "{passed}");
@@ -1074,6 +1102,7 @@ fn in_run_queue_separates_waiting_for_threads_from_idle_cpu() {
             format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\nthreads = 16\n")
         })
         .concat();
+    let config = format!("[share]\ncpu = '1'\n{config}");
     common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
     let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
     assert_eq!(code(&out), 0, "{doc}");
@@ -1101,14 +1130,22 @@ fn a_narrow_tail_returns_unused_threads_before_the_last_suite_starts() {
     let s = crate::queue::sample();
     std::fs::create_dir_all(s.runtime().join("fastgate")).unwrap();
     let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
+    // The build has no folder peer and needs the whole grant. Only after
+    // it retires can the narrow command start.
+    common::cargo::write_workspace(
+        s.dir.path(),
+        &[("one", "[lib]\ndoctest=false\n", "#[test] fn works() {}")],
+    );
+    common::cargo::generate_lockfile(s.dir.path());
     let config = format!(
         r#"
 [share]
 cpu = "8"
 
 [target.first]
-runner = "command"
-command = ["true"]
+runner = "rust"
+manifest = "Cargo.toml"
+packages = ["one"]
 threads = 8
 
 [target.tail]
@@ -1119,10 +1156,16 @@ threads = 2
         toml_string(store.root().join("leases").to_str().unwrap())
     );
     common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
-    let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
-    assert_eq!(code(&out), 0, "{doc}");
+    let out = s
+        .kept_command()
+        .envs([common::FIXED_QUEUE])
+        .args(["run", "--no-cache", "--json"])
+        .output()
+        .unwrap();
+    let (doc, exit) = common::document(&out);
+    assert_eq!(exit, 0, "{} {}", doc["diagnostics"], doc["failures"]);
     let record: Value =
         serde_json::from_slice(&std::fs::read(s.dir.path().join("charge")).unwrap()).unwrap();
     assert_eq!(record["remaining_threads"], 2, "{record}");
-    assert_eq!(doc["cases"]["passed"], 2);
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
 }

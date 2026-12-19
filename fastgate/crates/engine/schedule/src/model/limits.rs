@@ -132,7 +132,7 @@ impl WaitingPolicy {
 /// What fastgate may use on this machine: everything but the reserve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Budget {
-    /// Threads fastgate's runs may hold at once.
+    /// CPU budget for measured work and grants still starting.
     pub threads: u32,
     /// Bytes fastgate's runs may hold at once.
     pub memory: u64,

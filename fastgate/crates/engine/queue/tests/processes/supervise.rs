@@ -208,7 +208,7 @@ fn an_admitted_launch_waits_for_memory_and_starts_once_room_returns() {
 }
 
 #[test]
-fn an_admitted_launch_still_below_its_reserve_at_the_deadline_never_starts() {
+fn an_admitted_launch_still_below_its_floor_at_the_deadline_never_starts() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
     let (_lease, launch, _) = blocked_launch(dir.path(), Duration::from_millis(200));
@@ -217,7 +217,7 @@ fn an_admitted_launch_still_below_its_reserve_at_the_deadline_never_starts() {
         panic!("an expired memory wait cannot run");
     };
     assert!(
-        why.contains("deadline expired") && why.contains("below the reserve"),
+        why.contains("deadline expired") && why.contains("below the memory floor"),
         "{why}"
     );
     assert!(!dir.path().join("started").exists());

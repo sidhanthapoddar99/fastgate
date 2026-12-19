@@ -106,7 +106,7 @@ fn a_lease_using_more_than_its_grant_leaves_that_much_less_room() {
 
 #[test]
 fn old_run_usage_cannot_credit_a_new_host_read() {
-    let m = Machine::fixed(32, 128 * GIB, 42 * GIB);
+    let m = Machine::fixed(32, 128 * GIB, 18 * GIB);
     let mut live = live(suite("x", "q", 0), 4);
     live.lease.grant.memory = 16 * GIB;
     live.memory_now = Some(16 * GIB);
@@ -118,10 +118,10 @@ fn old_run_usage_cannot_credit_a_new_host_read() {
     assert_eq!(
         reason(&p, "a"),
         Reason::Floor {
-            available: 26 * GIB,
-            floor: budget(&m).reserve_memory,
+            available: 2 * GIB,
+            floor: budget(&m).floor,
             need: 16 * GIB,
-            machine_available: 42 * GIB,
+            machine_available: 18 * GIB,
             charged: 16 * GIB,
             reserve: budget(&m).reserve_memory,
         },
@@ -178,21 +178,20 @@ fn a_starved_run_held_back_by_its_own_limits_holds_back_no_one_else() {
 }
 
 #[test]
-fn the_memory_reserve_stays_free() {
-    // 128 GiB with an explicit 20% reserve: 25.6 GiB stay free for work outside fastgate.
-    let m = Machine::fixed(32, 128 * GIB, 28 * GIB);
+fn the_live_memory_floor_stays_free_after_outside_work_uses_the_reserve() {
+    let m = Machine::fixed(32, 128 * GIB, 27 * GIB);
     let p = run(&m, &[], vec![ticket("a", "p", Class::Edit, (1, 1), 26, 0)]);
     let Reason::Floor { floor, .. } = reason(&p, "a") else {
         panic!("{p:?}")
     };
-    assert_eq!(floor, budget(&m).reserve_memory);
-    let p = run(&m, &[], vec![ticket("a", "p", Class::Edit, (1, 1), 2, 0)]);
+    assert_eq!(floor, budget(&m).floor);
+    let p = run(&m, &[], vec![ticket("a", "p", Class::Edit, (1, 1), 25, 0)]);
     assert_eq!(granted(&p), vec![("a".into(), 1)]);
 }
 
 #[test]
 fn an_unmeasured_grant_counts_against_the_floor_until_its_run_ends() {
-    let m = Machine::fixed(32, 128 * GIB, 46 * GIB);
+    let m = Machine::fixed(32, 128 * GIB, 22 * GIB);
     let mut old = live(suite("x", "q", 0), 4);
     old.lease.grant.memory = 18 * GIB;
     old.memory_now = None;
@@ -232,11 +231,18 @@ fn two_warm_peers_cannot_spend_the_room_a_cold_job_needs() {
 
 #[test]
 fn an_admission_forecast_cannot_change_the_granted_memory_limit() {
-    let m = Machine::fixed(32, 128 * GIB, 29 * GIB);
+    let m = Machine::fixed(32, 128 * GIB, 5 * GIB);
     let mut ticket = super::ticket("run", "p", Class::Suite, (1, 1), 8, 0);
     let cold = run(&m, &[], vec![ticket.clone()]);
     assert!(matches!(reason(&cold, "run"), Reason::Floor { .. }));
     ticket.memory_estimate = Some(GIB);
+    let warm = run(&m, &[], vec![ticket.clone()]);
+    assert!(matches!(
+        reason(&warm, "run"),
+        Reason::Floor { need, .. } if need == 8 * GIB
+    ));
+
+    let m = Machine::fixed(32, 128 * GIB, budget(&m).floor + 8 * GIB);
     let p = run(&m, &[], vec![ticket.clone()]);
     assert_eq!(
         p.verdict(&ticket.run),

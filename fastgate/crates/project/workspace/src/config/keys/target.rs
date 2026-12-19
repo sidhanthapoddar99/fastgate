@@ -213,7 +213,7 @@ definitions! {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub profile: Option<Sourced<String>>,
-    /// For a command target: the exact CPU width to reserve when set.
+    /// For a command target: the most threads to assign from the shared grant.
     /// For a Rust target: the maximum number of test threads.
     /// For any other test runner: the ceiling for its parallelism.
     #[serde(skip_serializing_if = "Option::is_none")]

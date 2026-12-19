@@ -76,9 +76,10 @@ impl Queue {
             return Err(Box::new(Diagnostic::error(
                 &code::COMMAND_NOT_RUN,
                 format!(
-                    "run {} can never get a positive memory cap under its machine budget, share, \
-                     and enclosing cgroup limits",
-                    req.run
+                    "run {} needs {} but can never get a positive memory cap under its machine \
+                     budget, share, and enclosing cgroup limits",
+                    req.run,
+                    fastgate_base::format::bytes(req.ask.memory)
                 ),
             )));
         }
@@ -172,6 +173,32 @@ mod tests {
     }
 
     #[test]
+    fn the_host_reserve_is_charged_once_for_a_whole_budget_job() {
+        use fastgate_base::amount::Amount;
+
+        let dir = tempfile::tempdir().expect("temp");
+        let (mut queue, mut request) = fixture(dir.path(), 27 * GIB);
+        queue.cgroups.clear();
+        queue.limits.reserve_memory = Some(Amount::Count(6 * GIB));
+        queue.probe = Probe::Fixed(Machine::fixed(8, 32 * GIB, 30 * GIB));
+        let error = queue
+            .admit(request.clone(), Wait::No, &mut |_| panic!("cannot fit"))
+            .expect_err("an explicit ask must fit the hard budget");
+        assert_eq!(error.code.id, code::NEVER_FITS.id);
+        assert!(error.cause.contains("27.0 GiB") && error.cause.contains("26.0 GiB"));
+
+        request.class = Class::Suite;
+        queue
+            .fit_default_memory(&mut request)
+            .expect("size default");
+        assert!(request.ask.alone);
+        let lease = queue
+            .admit(request, Wait::No, &mut |_| {})
+            .expect("the OS uses 2 GiB of the reserve and the live floor still fits");
+        assert_eq!(lease.memory(), 26 * GIB);
+    }
+
+    #[test]
     fn a_default_above_the_budget_is_lowered_to_the_static_limit() {
         let dir = tempfile::tempdir().expect("temp");
         let (q, mut req) = fixture(dir.path(), 64 * GIB);
@@ -213,7 +240,7 @@ mod tests {
         let d = q.fit_default_memory(&mut req).expect_err("no legal cap");
         assert_eq!(d.exit_code(), 3);
         assert!(
-            d.cause.contains("can never get a positive memory cap"),
+            d.cause.contains("can never get a positive memory cap") && d.cause.contains("4.0 GiB"),
             "{}",
             d.cause
         );

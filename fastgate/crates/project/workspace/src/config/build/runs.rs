@@ -90,7 +90,7 @@ pub enum RunKind {
 }
 
 impl RunKind {
-    /// A command's exact CPU request. The Rust runner takes a share up to its ceiling.
+    /// A command's CPU ceiling. Its assigned share can be smaller.
     pub fn command_width(&self) -> Option<u32> {
         match self {
             Self::Command { threads, .. } | Self::PerFile(PerFile { threads, .. }) => {
@@ -100,8 +100,7 @@ impl RunKind {
         }
     }
 
-    /// The most threads a leaf declares it may use. A command declares an exact width instead,
-    /// in [`Self::command_width`].
+    /// The most threads a leaf declares it may use. Command ceilings are in [`Self::command_width`].
     pub fn thread_cap(&self) -> Option<NonZeroU32> {
         match self {
             Self::PerFile(PerFile { threads, .. })

@@ -3,9 +3,10 @@
 //! Two ledgers, and an ask must fit both:
 //! - fastgate's own: what its leases hold against the budget the reserve leaves. Outside CPU
 //!   past the reserve shrinks the thread budget, using the sampler's recent window.
-//! - the live floor: available memory now, less every existing grant, must stay at or above
-//!   the floor and the memory reserve after the ask. Independent usage reads cannot credit a
-//!   grant: the kernel may already have returned those bytes to available memory.
+//! - the live floor: available memory less every existing grant must cover the ask and the
+//!   floor. The budget already excludes the reserve, which other programs may be using.
+//!   Independent usage reads cannot credit a grant: the kernel may already have returned
+//!   those bytes to available memory.
 
 use super::{Live, Reason, child::Children};
 use crate::model::{Budget, Cap, LockMode, Machine, Registration, Ticket};
@@ -22,6 +23,7 @@ pub const PRESSURE_STOP: f64 = 10.0;
 pub(super) struct Room {
     budget: Budget,
     other_threads: i64,
+    cpu_window_ms: Option<u64>,
     available: u64,
     /// Threads left after fastgate's leases and the load outside it past the reserve.
     threads: i64,
@@ -74,28 +76,24 @@ impl Share {
 
 impl Room {
     pub(super) fn new(budget: &Budget, machine: &Machine, leases: &[Live]) -> Self {
-        let held_threads: i64 = leases
-            .iter()
-            .filter(|l| super::machine_charge(&l.lease.ticket, leases))
-            .map(|l| i64::from(l.charged_threads()))
-            .sum();
+        let (held_threads, other_threads) = cpu_charges(machine, leases);
         let held_memory = leases
             .iter()
             .filter(|l| super::machine_charge(&l.lease.ticket, leases))
             .map(Live::charged)
             .map(as_i64)
             .fold(0_i64, i64::saturating_add);
-        let others_threads = others_threads(machine, leases);
-        let over_threads = (others_threads - i64::from(budget.reserve_threads)).max(0);
+        let over_threads = (other_threads - i64::from(budget.reserve_threads)).max(0);
         let mut room = Self {
             budget: *budget,
-            other_threads: others_threads,
+            other_threads,
+            cpu_window_ms: machine.cpu_window_ms,
             available: machine.memory_available,
             threads: i64::from(budget.threads) - held_threads - over_threads,
             over_threads,
             memory: as_i64(budget.memory) - held_memory,
             live: as_i64(machine.memory_available) - held_memory,
-            floor: as_i64(budget.floor.max(budget.reserve_memory)),
+            floor: as_i64(budget.floor),
             alone: None,
             busy: false,
             pressure: machine.memory_full10,
@@ -110,10 +108,21 @@ impl Room {
         room
     }
 
-    /// The threads no run of fastgate's holds, granted in this plan or before, whatever the load
-    /// outside it: what runs that wait together divide among themselves.
+    /// What runs that wait together divide among themselves, before outside load.
+    /// Newly planned runs take their full width until the sampler sees them.
     pub(super) fn unleased_threads(&self) -> u32 {
         u32::try_from((self.threads + self.over_threads).max(0)).unwrap_or(u32::MAX)
+    }
+
+    /// An idle lease's exit frees no more CPU. Without its own counter there is no
+    /// evidence that waiting for it will give the next run a better width.
+    pub(super) fn ending_threads(&self, live: &Live) -> u32 {
+        let width = live.charged_threads();
+        if covered(self.cpu_window_ms, live) {
+            width.min(live.cpu_threads.unwrap_or_default().round() as u32)
+        } else {
+            width
+        }
     }
 
     pub(super) fn budget_threads(&self) -> u32 {
@@ -144,7 +153,10 @@ impl Room {
         if self.pressure.is_some_and(|value| value >= PRESSURE_STOP) {
             return 0;
         }
-        self.memory.min(self.live.saturating_sub(self.floor)).max(0) as u64
+        // Retained build files can outlive the grant. Only spare RAM above the reserve may
+        // hold them, even when an ordinary job could start closer to the floor.
+        let kept = self.floor.max(as_i64(self.budget.reserve_memory));
+        self.memory.min(self.live.saturating_sub(kept)).max(0) as u64
     }
 
     /// A different waiter may have a tighter budget. Keep all existing debits and rebase the
@@ -153,12 +165,13 @@ impl Room {
         let previous = self.budget;
         let change = |old: u64, new: u64| as_i64(new) - as_i64(old);
         let delta = change(u64::from(previous.threads), u64::from(next.threads));
-        let excess = |b: Budget| (self.other_threads - i64::from(b.reserve_threads)).max(0);
-        self.threads += delta + excess(previous) - excess(next);
+        let excess = (self.other_threads - i64::from(next.reserve_threads)).max(0);
+        self.threads += delta + self.over_threads - excess;
+        self.over_threads = excess;
         self.memory = self
             .memory
             .saturating_add(change(previous.memory, next.memory));
-        self.floor = as_i64(next.floor.max(next.reserve_memory));
+        self.floor = as_i64(next.floor);
         self.budget = next;
     }
 
@@ -197,13 +210,13 @@ impl Room {
         if let Some(p) = self.pressure.filter(|p| *p >= PRESSURE_STOP) {
             return Err(Reason::Pressure { full10: p });
         }
-        let need = as_i64(self.settled(t));
-        let demand = as_i64(t.admission_memory()).min(need);
-        if self.live - demand < self.floor {
+        // Even a warm job can use its full grant. A forecast cannot fund another grant.
+        let need = self.settled(t);
+        if self.live.saturating_sub(as_i64(need)) < self.floor {
             return Err(Reason::Floor {
                 available: self.live.max(0) as u64,
                 floor: self.floor as u64,
-                need: t.admission_memory(),
+                need,
                 machine_available: self.available,
                 charged: as_i64(self.available).saturating_sub(self.live).max(0) as u64,
                 reserve: self.budget.reserve_memory,
@@ -216,7 +229,7 @@ impl Room {
                 free: threads.max(0) as u32,
             });
         }
-        if memory < need {
+        if memory < as_i64(need) {
             return Err(Reason::Memory {
                 need: t.ask.memory,
                 free: memory.max(0) as u64,
@@ -248,7 +261,7 @@ impl Room {
     pub(super) fn attainable(&self, t: &Ticket) -> bool {
         self.budget.threads >= t.ask.threads_min
             && self.budget.memory >= t.ask.memory
-            && self.available.saturating_sub(self.floor as u64) >= t.admission_memory()
+            && self.available.saturating_sub(self.floor as u64) >= t.ask.memory
     }
 
     /// The threads `t`'s project's share leaves it, unbounded without a cap, or why the share
@@ -395,21 +408,44 @@ impl Room {
     }
 }
 
-/// The CPU work outside fastgate's leases, in threads: what the whole machine kept busy over the
-/// sampling window, less each lease's measured CPU. A lease with no measure takes nothing off, so
-/// an idle one never hides outside load: its grant is held in the ledger anyway. It is a rate over
-/// seconds, never the one-minute load average, which lags and would let a reserve be
-/// overcommitted for a minute.
-/// Whole threads busy outside fastgate, rounded to the nearest: an idle host's background
-/// fraction (0.3 of a thread) must not hold back a run that asks for every thread, and a
-/// fraction past one half is charged, so the error stays under half a thread either way.
-fn others_threads(machine: &Machine, leases: &[Live]) -> i64 {
-    let ours: f64 = leases
-        .iter()
-        .filter(|l| super::machine_charge(&l.lease.ticket, leases))
-        .filter_map(|l| l.cpu_threads)
-        .sum();
-    (machine.busy_threads - ours).max(0.0).round() as i64
+/// Allow a new run a second to start its workers and require a whole sampling interval.
+/// Its first rate can include time before it started.
+fn covered(window_ms: Option<u64>, live: &Live) -> bool {
+    window_ms.is_some_and(|window| live.age_ms >= window.max(1_000))
+}
+
+/// Split machine CPU into fastgate's charge and outside load, which can use the reserve.
+/// With no host interval, keep the granted widths. Otherwise charge the host's measured
+/// total once, plus only the part of new grants that has not shown up yet.
+fn cpu_charges(machine: &Machine, leases: &[Live]) -> (i64, i64) {
+    let mut grants = 0;
+    let mut measured = 0.0;
+    let mut starting = 0.0;
+    let mut unknown = 0.0;
+    for live in leases {
+        if !super::machine_charge(&live.lease.ticket, leases) {
+            continue;
+        }
+        let width = live.charged_threads();
+        grants += i64::from(width);
+        let used = live.cpu_threads.unwrap_or_default();
+        measured += used;
+        if !covered(machine.cpu_window_ms, live) {
+            starting += (f64::from(width) - used).max(0.0);
+        } else if live.cpu_threads.is_none() {
+            // Without a slice counter, first assign unattributed busy time to this run,
+            // up to its ceiling. Only the remainder may consume the reserve.
+            unknown += f64::from(width);
+        }
+    }
+    let outside = (machine.busy_threads - measured - unknown).max(0.0).round() as i64;
+    let held = if machine.cpu_window_ms.is_some() {
+        // Round the total once. Several small fractions can add up to a whole thread.
+        (machine.busy_threads.max(measured) + starting).round() as i64 - outside
+    } else {
+        grants
+    };
+    (held, outside)
 }
 
 fn as_i64(n: u64) -> i64 {

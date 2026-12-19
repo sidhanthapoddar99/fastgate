@@ -1129,7 +1129,7 @@ fn a_tmpdir_over_its_cap_cannot_pass_even_if_the_command_exits_zero() {
 }
 
 #[test]
-fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
+fn inherited_exec_does_not_require_the_reserve_twice() {
     use std::io::{BufRead, BufReader, Write};
 
     let s = sample();
@@ -1144,8 +1144,8 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
     stdout_pipe.read_line(&mut ready).expect("ready");
     assert_eq!(ready, "ready\n");
 
-    // Only this private fixture changes. The enclosing run can stay active while no new
-    // command can fit its reserve. Its copy of the hard floor stays below available memory.
+    // A larger reserve changes the budget for new leases. This command already
+    // owns its memory, and the live floor still holds.
     let root = s.runtime().join("fastgate/queue/v5");
     let store = fastgate_queue::Store::at(root.parent().expect("queue")).expect("store");
     let a = store.admission().expect("admission lock");
@@ -1157,21 +1157,11 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
     a.release().expect("release admission");
     let (why, out) = s.json(&["queue", "why", "parent-reserve"]);
     assert_eq!(code(&out), 0, "{why}");
-    assert!(
-        why["why"][0]["memory_start_block"]
-            .as_str()
-            .is_some_and(|why| why.contains("below the reserve")),
-        "{why}"
-    );
+    assert!(why["why"][0]["memory_start_block"].is_null(), "{why}");
     writeln!(outer.stdin.take().expect("stdin"), "go").expect("release the nested command");
     let out = outer.wait_with_output().expect("wait");
-    assert_eq!(code(&out), 3, "{}", stderr(&out));
-    assert!(
-        stderr(&out).contains("below the reserve"),
-        "{}",
-        stderr(&out)
-    );
-    assert!(!s.dir.path().join("nested-started").exists());
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert!(s.dir.path().join("nested-started").exists());
 }
 
 #[test]

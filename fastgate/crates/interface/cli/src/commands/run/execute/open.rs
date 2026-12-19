@@ -96,8 +96,6 @@ impl<'a> Plan<'a> {
             lease,
             (self.work.loaded, self.work.checkout),
             self.work.project,
-            &self.work.picked.targets,
-            self.role.job().is_some(),
         )
     }
 

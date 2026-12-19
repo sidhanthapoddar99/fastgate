@@ -315,6 +315,8 @@ pub struct Ticket {
     /// Expected wall time from completed runs of the same workload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_ms: Option<u64>,
+    /// Expected live use, retained for readers of older tickets. Admission must cover the
+    /// entire hard grant even when a previous run used less.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_estimate: Option<u64>,
     /// How fast its busiest recent run went, to choose a width beside other suites.
@@ -339,13 +341,6 @@ pub struct Ticket {
 }
 
 impl Ticket {
-    pub(crate) fn admission_memory(&self) -> u64 {
-        self.memory_estimate
-            .filter(|estimate| *estimate != 0)
-            .unwrap_or(self.ask.memory)
-            .min(self.ask.memory)
-    }
-
     pub fn explicit_share(&self) -> bool {
         self.parent.is_none()
             && !self.needs.iter().any(|need| need == APPLICATION_GRANT)

@@ -88,17 +88,35 @@ fn a_target_answered_before_another_one_wrote_its_files_is_no_pass() {
 /// would answer the next run, and the writer would move its files again.
 #[test]
 fn a_file_that_each_run_writes_takes_back_one_pass_and_no_more() {
-    let share = "[share]\ncpu = '2'\nmemory = '1GiB'\n";
+    let share = "[share]\ncpu = '1'\nmemory = '1GiB'\n";
     let wide = "threads = 2\n";
     let config = format!("{share}{COMMAND}{wide}{}", writer(wide));
     let project = project(&config, "echo x >> out/lines\n");
     green_and_fresh(&project);
     taken_back(&project, "`out/lines`");
+    let home = fastgate_store::Home::open(&fastgate_store::Located {
+        path: project.sample.home.path().join("fastgate"),
+        source: fastgate_store::Source::Variable,
+    })
+    .unwrap();
     for _ in 0..3 {
+        // The longer target starts first. Make the writer the longer one in
+        // the fixture history so host timing noise cannot reverse the test.
+        fastgate_analytics::Store::open(&home)
+            .unwrap()
+            .batch(|tx| {
+                tx.execute(
+                    "UPDATE target_run SET wall_ns = 60000000000 WHERE target = 'writer'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
         let report = green_and_fresh(&project);
         assert!(
             why(&report).contains("`out/lines` changed after the run began"),
-            "{report}"
+            "{}",
+            why(&report)
         );
     }
 

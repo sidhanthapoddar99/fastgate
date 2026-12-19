@@ -37,8 +37,18 @@ fn only_a_count_within_the_reserve_replaces_the_fresh_window() {
 
 #[test]
 fn busy_threads_are_the_busy_share_of_every_cpu() {
-    let busy = rates(&at(0, 1_000, 10_000), &at(1_000, 1_800, 13_200), &mut []);
+    let (busy, window) = rates(&at(0, 1_000, 10_000), &at(1_000, 1_800, 13_200), &mut []);
+    assert_eq!(window, Some(1_000));
     assert!((busy - 8.0).abs() < 1e-9, "{busy}");
+}
+
+#[test]
+fn only_a_complete_counter_window_proves_zero_busy_threads() {
+    let first = at(0, 10, 100);
+    assert_eq!(rates(&first, &at(500, 10, 200), &mut []), (0.0, Some(500)));
+    for last in [at(500, 10, 100), at(500, 9, 200), at(500, 150, 200)] {
+        assert_eq!(rates(&first, &last, &mut []), (32.0, None));
+    }
 }
 
 #[test]
