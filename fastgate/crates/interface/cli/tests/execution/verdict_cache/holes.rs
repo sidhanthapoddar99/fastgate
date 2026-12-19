@@ -209,8 +209,9 @@ fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
         said.contains("`state/db/log.txt` changed while `t` ran"),
         "{said}"
     );
-    assert!(said.contains("add `state` to `[cache] exclude`"), "{said}");
-    project.configure(&format!("[cache]\nexclude = ['state']\n{COMMAND}"));
+    super::whole::assert_hint(&said, "state/db/log.txt");
+    project.write(".fastignore", "/state/\n");
+    commit(project.root(), "exclude the generated state");
     assert_eq!(told(&project.fresh_once("nothing reads it")), None);
 
     // A folder that every run builds again from the same files says nothing of itself.
@@ -639,6 +640,6 @@ fn a_protected_loose_file_has_no_exclusion_hint() {
             "the warning exposed the protected name"
         );
         assert!(text.contains("1 protected ignored file"), "{text}");
-        assert!(!text.contains("[cache] exclude"), "{text}");
+        assert!(!text.contains(".fastignore"), "{text}");
     }
 }

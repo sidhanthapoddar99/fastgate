@@ -49,6 +49,11 @@ pub(super) fn paths<'a>(
         reads.extend(Walk::new(root, until, exclusions).paths(patterns.iter(), &[], false)?);
     }
     let mut found = listing.mapped(request.compiled, &units, owned, git)?;
+    // The inventory can supply an owned path even when the walk pruned its parent.
+    let rules = &request.project.fastignore;
+    if !rules.is_empty() {
+        found.retain(|path| !rules.skips(path, false));
+    }
     found.extend(reads);
     without_made(&mut found, request.around.made, git)?;
     Ok(found)
@@ -196,9 +201,7 @@ impl<'a> Walk<'a> {
             named: Some(NamedDirs::None),
         };
         if self.exclusions.skip_git(target, true)?
-            || target
-                .parent()
-                .is_some_and(|parent| self.exclusions.excludes_directory(parent))
+            || self.exclusions.excluded(target, true, &NamedDirs::None)
         {
             return Ok(());
         }
@@ -321,9 +324,6 @@ impl<'a> Walk<'a> {
         if !legacy && !may_contain_input && !scan.matches(relative) {
             return Ok(());
         }
-        if self.exclusions.skip_git(relative, may_contain_input)? {
-            return Ok(());
-        }
         let kind = child
             .file_type()
             .map_err(|_| refusal("an input glob's file type could not be read"))?;
@@ -333,13 +333,17 @@ impl<'a> Walk<'a> {
             }
             return Ok(());
         }
-        if self.exclusions.skip_git(relative, false)? {
+        if let Some(named) = &scan.named
+            && (self.exclusions.skip_git(relative, false)?
+                || self.exclusions.excluded(relative, false, named))
+        {
             return Ok(());
         }
         if kind.is_symlink() {
             let linked_dir = path.metadata().is_ok_and(|meta| meta.is_dir());
-            if (linked_dir || self.exclusions.is_dependency_store(relative))
-                && self.skip_default(relative, scan)?
+            if let Some(named) = &scan.named
+                && (linked_dir || self.exclusions.is_dependency_store(relative))
+                && self.exclusions.skip(relative, named)?
             {
                 return Ok(());
             }
@@ -357,16 +361,13 @@ impl<'a> Walk<'a> {
     }
 
     fn skip_directory(&mut self, relative: &Path, scan: &Scan<'_>) -> Result<bool, Unkeyable> {
+        let Some(named) = &scan.named else {
+            // Explicit reads and rewrites count even where the owner walk would prune.
+            return Ok(false);
+        };
         Ok(self.exclusions.skip_git(relative, true)?
-            || self.exclusions.excludes_directory(relative)
-            || self.skip_default(relative, scan)?)
-    }
-
-    fn skip_default(&mut self, relative: &Path, scan: &Scan<'_>) -> Result<bool, Unkeyable> {
-        match &scan.named {
-            Some(named) => self.exclusions.skip(relative, named),
-            None => Ok(false),
-        }
+            || self.exclusions.excluded(relative, true, named)
+            || self.exclusions.skip(relative, named)?)
     }
 
     fn check_budget(&mut self) -> Result<(), Unkeyable> {

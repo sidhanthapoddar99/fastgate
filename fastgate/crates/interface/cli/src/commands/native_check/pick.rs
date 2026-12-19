@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+mod inventory;
 mod selection;
 use selection::{Selected, selected};
 
@@ -220,6 +221,7 @@ fn picks<const N: usize>(
             gate_sources: Vec::new(),
             warnings: changed.hidden.iter().map(Hidden::warning).collect(),
         }
+        .project_inventory(loaded)
     }))
 }
 
@@ -263,7 +265,8 @@ pub(in crate::commands) fn full(
         changed_configs: BTreeMap::new(),
         gate_sources: Vec::new(),
         warnings: Vec::new(),
-    })
+    }
+    .project_inventory(loaded))
 }
 
 /// Refuses a config with no unit of `kind`, native or command, that a change or a full run can
@@ -371,14 +374,20 @@ impl Pick {
         baseline: &fastgate_lint::run::CommandBaseline,
         reference: &str,
     ) -> Result<String, Failure> {
-        let content =
-            serde_json::to_vec(&(&loaded.root, &loaded.project, reference, self, baseline))
-                .map_err(|error| {
-                    failure(format!(
-                        "could not bind the {} selection: {error}",
-                        self.kind.name()
-                    ))
-                })?;
+        let content = serde_json::to_vec(&(
+            &loaded.root,
+            &loaded.project,
+            loaded.project.fastignore.digest(),
+            reference,
+            self,
+            baseline,
+        ))
+        .map_err(|error| {
+            failure(format!(
+                "could not bind the {} selection: {error}",
+                self.kind.name()
+            ))
+        })?;
         Ok(fastgate_base::hex::encode(Sha256::digest(content)))
     }
 }
@@ -482,7 +491,11 @@ fn changed_configs<const N: usize>(
     let mut watched = watched_configs(loaded);
     let mut global: BTreeSet<_> = watched.intersection(&paths).cloned().collect();
     for path in &paths {
-        if loaded.declares_include(Path::new(path))? {
+        let file = Path::new(path);
+        let rule = file.is_relative()
+            && file.ends_with(".fastignore")
+            && !changed.untracked.contains(path);
+        if rule || loaded.declares_include(file)? {
             global.insert(path.clone());
             watched.insert(path.clone());
         }
@@ -574,6 +587,7 @@ fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
         .into_iter()
         .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
         .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
+        .chain(loaded.project.fastignore.files().map(str::to_owned))
         .collect()
 }
 

@@ -246,7 +246,7 @@ pub const REUSED_PASS_MOVED: Code = Code {
 The files the answered target depends on changed meanwhile, so its pass says nothing about the code \
 as it is now. Run again: the pass is deleted, so the next run runs the target fresh. When a run \
 writes such a file each time, that run stores no pass of the target, so the target runs each time. \
-Name the file or its folder in `[cache] exclude` if no test reads it, or give the target \
+Name the file or its folder in `.fastignore` if no test reads it, or give the target \
 `cache-inputs = \"never\"`.",
     next: Some("fastgate run"),
 };
@@ -276,7 +276,7 @@ themselves write it, such as a log or a database. If the target is the only prog
 the file during its run, commit the `rewrites` line the message prints: it names every such file of \
 the run at once, each by its path while they are few, and by a glob of a folder only where Git \
 lists no other file in it, and the key takes any glob of files. \
-When no test reads what an earlier run left there, name its folder in `[cache] exclude`. fastgate \
+When no test reads what an earlier run left there, name its folder in `.fastignore`. fastgate \
 then reuses the pass while nothing else changes.",
     next: Some("fastgate help config-files"),
 };
@@ -293,7 +293,7 @@ left them, the next run reuses it, and this warning does not appear. A run of a 
 target or of a group's build stores no such pass, so it warns, and the run after the next reuses. \
 Any other new file is new to the key, so the next run counts it, finds no matching pass and starts the target again; the \
 warning names what that run will newly count. If no test reads what a run leaves there, name its \
-folder in `[cache] exclude`; if the target writes it, declare it in `rewrites`.",
+folder in `.fastignore`; if the target writes it, declare it in `rewrites`.",
     next: Some("fastgate help config-files"),
 };
 

@@ -19,6 +19,7 @@ Find your task in the table. Open its file before your first command or edit for
 | Install fastgate or pin its version | `references/01_install.md` |
 | Move a project set up under 0.2 to 0.3, or a run stops with FG2047 | `references/01_install.md` § After an update from 0.2 to 0.3 |
 | Add or change a target, a rule, a boundary, a step, a database, a lint or typecheck unit, or a command the gate runs on its lint, typecheck or check rung | `references/02_config.md` |
+| Migrate old ignore settings, change a `.fastignore` file or resolve FG2059 | `references/02_config.md` § A project with the older layout and § Paths every boundary leaves out |
 | Choose a command, and which changes it checks: `run`, `gate`, `lint`, `typecheck`, `plan` | `references/03_commands.md` |
 | Land a branch once its merged tree passes the gate: `fastgate merge` and `[merge]` | `references/03_commands.md` § `fastgate merge` |
 | A target runs every time, or a pass looks wrong | `references/04_reuse.md` § A target runs every time? |
@@ -40,7 +41,7 @@ When this skill and the installed program disagree, follow the program, because 
 
 ## Prove a change
 
-Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target stands in the file of the boundary it tests, `.fastgate/boundaries/<name>.toml`. Commit `fastgate.toml` and `.fastgate/` before you rely on reuse, because no pass is stored while they differ from `HEAD`. `fastgate run --all` includes opt-in targets, so read their commands first, because opt-in suites are often slow or reach services.
+Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target stands in the file of the boundary it tests, `.fastgate/boundaries/<name>.toml`. Commit `fastgate.toml`, the shared files in `.fastgate/` and each `.fastignore` before you rely on reuse, because no pass is stored while they differ from `HEAD`. `fastgate run --all` includes opt-in targets, so read their commands first, because opt-in suites are often slow or reach services.
 
 Run fastgate on the checkout you edited. From another folder, add `--dir <folder>` or `--worktree <branch>` to any command, because a green for another checkout proves nothing about your change. The verdict line of `run` and `gate` ends with the checkout it tested, so read it before you report.
 
@@ -70,7 +71,7 @@ fastgate does these by itself, so leave them out:
 Decide these yourself, then name each one in your reply, because each one makes fastgate prove less and the user must know what it left out:
 
 - a larger `budget`, or a target in the heavy tier;
-- a name in `[cache] exclude`, because it hides that name at any depth, test data included (`references/04_reuse.md` § File inputs);
+- any new `.fastignore` rule, because it can hide tracked test data across boundaries. Prefer `/logs/` in the root file for root output. Bare `logs` matches at any depth (`references/04_reuse.md` § File inputs).
 - `cache-inputs = "declared"`, each `data-readers` entry, each entry of the reads table and each `container-images` list;
 - `selection = "opt-in"`;
 - a rung in `[gate] without`, because the gate then passes with nothing checked there;

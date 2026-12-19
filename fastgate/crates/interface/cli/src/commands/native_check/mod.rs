@@ -128,7 +128,6 @@ pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, 
 fn verify_receipt(
     receipt: &mut fastgate_lint::inputs::receipt::FileReceipt,
     loaded: &Loaded,
-    pick: &pick::Pick,
 ) -> Result<(), Failure> {
     let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
     receipt.verify().map_err(|why| {
@@ -138,61 +137,38 @@ fn verify_receipt(
     })?;
     receipt
         .verify_window()
-        .map_err(|why| scan_failed(&why, loaded, pick))?;
+        .map_err(|why| scan_failed(&why, loaded))?;
     Ok(())
 }
 
 /// A scan window that could not start, or could not be read, gives no pass, because it cannot
-/// tell an edit during the check from no edit. The scan reads every file below the checkout,
-/// Git-ignored ones too, but the names `[cache] exclude` lists where Git tracks nothing, so a path
-/// it cannot read must become readable or be left out.
-fn scan_failed(why: &std::io::Error, loaded: &Loaded, pick: &pick::Pick) -> Failure {
+/// tell an edit during the check from no edit.
+fn scan_failed(why: &std::io::Error, loaded: &Loaded) -> Failure {
     let unsure = "could not confirm that no file changed during the check: scan refused";
+    let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+    let hint = || {
+        let path = fastgate_lint::inputs::receipt::failed_at(why)?;
+        let root = fastgate_base::path::canonical(&loaded.root).ok()?;
+        let relative = path.strip_prefix(root).ok()?;
+        redactor.visible_ignored(relative)?;
+        loaded.project.fastignore.hint(relative)
+    };
     let text = match why.kind() {
         std::io::ErrorKind::InvalidData => format!("scan refused: {why}"),
-        std::io::ErrorKind::PermissionDenied => match exclusion(why, loaded, pick) {
-            Some(name) => format!(
+        std::io::ErrorKind::PermissionDenied => {
+            let mut text = format!(
                 "{unsure}: permission denied at {why}. Give the user that runs fastgate read \
-                 access to it, or, if no check reads it, leave it out of the scan with \
-                 `exclude = [{name}]` under `[cache]` in fastgate.toml. The scan reads every \
-                 file below the checkout, even one Git ignores, but leaves out each name that \
-                 list holds where Git tracks nothing"
-            ),
-            None => format!(
-                "{unsure}: permission denied at {why}. Give the user that runs fastgate read \
-                 access to it, or move it out of the folders the check reads; the scan reads \
-                 every file there, even one Git ignores"
-            ),
-        },
+                 access to it."
+            );
+            if let Some(hint) = hint() {
+                text.push(' ');
+                text.push_str(&hint);
+            }
+            text
+        }
         _ => format!("{unsure}: {why}"),
     };
-    let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
     probe::drift(redactor.apply(&text))
-}
-
-/// The name, written as TOML writes it, that `[cache] exclude` takes to leave out the path `why`
-/// names. None when that path is not below the checkout, Git tracks it or something below it, the
-/// key refuses its name, or the list holds it already.
-fn exclusion(why: &std::io::Error, loaded: &Loaded, pick: &pick::Pick) -> Option<String> {
-    let path = fastgate_lint::inputs::receipt::failed_at(why)?;
-    let root = fastgate_base::path::canonical(&loaded.root).ok()?;
-    let parts = path.strip_prefix(root).ok()?.components();
-    let parts: Option<Vec<_>> = parts.map(|part| part.as_os_str().to_str()).collect();
-    let below = parts?.join("/");
-    let name = path.file_name()?.to_str()?;
-    let tracked = |file: &String| {
-        file.strip_prefix(&below)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    };
-    let listed = loaded
-        .project
-        .cache
-        .exclude
-        .iter()
-        .any(|listed| listed.value == name);
-    let usable = fastgate_workspace::config::CacheSection::takes_exclusion(name);
-    (!below.is_empty() && usable && !listed && !pick.tracked.iter().any(tracked))
-        .then(|| toml::Value::String(name.to_owned()).to_string())
 }
 
 fn load_pick(

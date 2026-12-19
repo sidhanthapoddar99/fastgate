@@ -91,23 +91,9 @@ pub(crate) mod tests {
 
     /// Globs as a config names them.
     pub(crate) fn globs(globs: &[&str]) -> Vec<Pattern> {
-        use fastgate_workspace::config::{Find, LoadOptions, load};
-        let dir = tempfile::tempdir().expect("a folder");
-        std::fs::create_dir(dir.path().join(".git")).expect("a checkout");
-        let text =
-            format!("[boundary.suite]\npaths=['**']\n[cache]\ninclude-ignored = {globs:?}\n");
-        fastgate_workspace::config::migrate::write_test_project(
-            dir.path().join("fastgate.toml"),
-            text,
-        )
-        .expect("written");
-        let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
-        let loaded = load(&options).expect("a config");
-        let named = loaded.project.cache.include_ignored.iter();
-        let pattern = named.map(|glob| Pattern {
-            glob: glob.value.clone(),
-            source: glob.source.location("").expect("a place"),
-        });
-        pattern.collect()
+        globs
+            .iter()
+            .map(|glob| Pattern::in_file((*glob).to_owned(), std::path::Path::new("fastgate.toml")))
+            .collect()
     }
 }

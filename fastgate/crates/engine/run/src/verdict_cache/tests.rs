@@ -107,7 +107,7 @@ fn an_edited_include_or_boundary_does_not_match() {
     for (file, text) in [
         ("parts/a.toml", INCLUDED.replace("40s", "50s")),
         (FILE, BOUNDARY.replace("true", "false")),
-        (".fastgate/.fastignore", "*.tmp\n".into()),
+        (".fastignore", "*.tmp\n".into()),
     ] {
         let project = Project::new();
         project.write(file, &text);

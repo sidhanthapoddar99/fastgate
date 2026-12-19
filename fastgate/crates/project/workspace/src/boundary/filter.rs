@@ -96,6 +96,7 @@ impl Patterns {
 /// Project and boundary filters combined. Explicit includes win over all ignores.
 #[derive(Clone, Debug)]
 pub struct Filter {
+    pub(crate) fastignore: crate::config::FastIgnore,
     ignore: Patterns,
     subtrees: GlobSet,
     include: Patterns,
@@ -125,7 +126,9 @@ impl Filter {
     ) -> Result<Self, String> {
         let (ignore, mut include) = Self::globs(project, boundary);
         include.extend(more.map(str::to_owned));
-        Self::from_globs(&ignore, &include, Self::docs(project, boundary))
+        let mut filter = Self::from_globs(&ignore, &include, Self::docs(project, boundary))?;
+        filter.fastignore = project.fastignore.clone();
+        Ok(filter)
     }
 
     /// The boundary's own `docs`, else `[boundaries] docs`, else `exclude`.
@@ -146,7 +149,7 @@ impl Filter {
                 .collect()
         };
         (
-            both(&project.ignore, &boundary.ignore),
+            both(&[], &boundary.ignore),
             both(&project.include, &boundary.include),
         )
     }
@@ -164,6 +167,7 @@ impl Filter {
             }
         }
         Ok(Self {
+            fastignore: Default::default(),
             subtrees: subtrees.build().map_err(|why| why.to_string())?,
             ignore: Patterns::compile(ignore.iter())?,
             include: Patterns::compile(include.iter())?,
@@ -182,13 +186,16 @@ impl Filter {
     /// Whether an include explicitly overrides ignores. This does not check ownership.
     pub fn includes(&self, path: &str) -> bool {
         self.include.matches(path)
+            || (!self.ignore.matches(path) && self.fastignore.keeps(path.as_ref(), false))
     }
 
     /// Whether to skip a path after applying the combined include and ignore patterns. The
     /// built-in list applies as `tracking` and the boundary's `docs` say; the config's own lists
     /// apply to every file.
     pub fn ignored(&self, path: &str, tracking: Tracking) -> bool {
-        (builtin_ignored(path, tracking, self.docs) || self.ignore.matches(path))
+        (builtin_ignored(path, tracking, self.docs)
+            || self.ignore.matches(path)
+            || self.fastignore.skips(path.as_ref(), false))
             && !self.includes(path)
     }
 }
@@ -248,9 +255,11 @@ impl Scope {
         } else {
             format!("{}/", path.trim_end_matches('/'))
         };
-        self.0
-            .iter()
-            .any(|(paths, filter)| paths.below(&folder) && filter.include.below(&folder))
+        self.0.iter().any(|(paths, filter)| {
+            paths.below(&folder)
+                && (filter.include.below(&folder)
+                    || filter.fastignore.may_keep_below(path.as_ref()))
+        })
     }
 
     /// Whether a walk must enter a directory. A glob that matches just the directory name may
@@ -261,7 +270,10 @@ impl Scope {
         }
         let folder = format!("{}/", path.trim_end_matches('/'));
         self.0.iter().any(|(paths, filter)| {
-            paths.below(&folder) && (!filter.skips_tree(path) || filter.include.below(&folder))
+            paths.below(&folder)
+                && (!filter.skips_tree(path)
+                    || (filter.include.below(&folder)
+                        || filter.fastignore.may_keep_below(path.as_ref())))
         })
     }
 }

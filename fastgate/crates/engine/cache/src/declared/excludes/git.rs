@@ -2,12 +2,11 @@
 
 use super::refusal;
 use crate::Unkeyable;
-use crate::globs::{GlobScope, compile};
+use fastgate_workspace::config::FastIgnore;
 use fastgate_workspace::config::project::ProjectFile;
 use fastgate_workspace::git::Repo;
-use fastgate_workspace::select::{Pattern, matcher::PatternSet};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -15,14 +14,12 @@ use std::{
 pub(in crate::declared) type Entries = Arc<BTreeMap<PathBuf, bool>>;
 
 #[derive(Clone)]
-pub(in crate::declared) struct GitIgnored {
+pub(in crate::declared) struct GitIgnored<'a> {
     pub(super) entries: Entries,
-    include: GlobScope,
-    include_trees: PatternSet,
-    exclude: BTreeSet<String>,
+    pub(super) rules: &'a FastIgnore,
 }
 
-impl GitIgnored {
+impl<'a> GitIgnored<'a> {
     pub(in crate::declared) fn entries(repo: &Repo) -> Result<Entries, Unkeyable> {
         let mut entries: BTreeMap<_, _> = repo
             .ignored_candidates()
@@ -55,46 +52,8 @@ impl GitIgnored {
         Ok(Arc::new(entries))
     }
 
-    pub(super) fn new(
-        entries: Entries,
-        project: &ProjectFile,
-        unit: &str,
-    ) -> Result<Self, Unkeyable> {
-        let values = project.cache.include_ignored.iter().chain(
-            project
-                .target
-                .get(unit)
-                .into_iter()
-                .flat_map(|target| &target.value.include_ignored),
-        );
-        let patterns = values
-            .filter_map(|value| {
-                Some(Pattern {
-                    glob: value.value.trim_end_matches('/').into(),
-                    source: value.source.location(&value.key)?,
-                })
-            })
-            .collect::<Vec<_>>();
-        let trees = patterns
-            .iter()
-            .filter_map(|pattern| {
-                Some(Pattern {
-                    glob: pattern.glob.strip_suffix("/**")?.to_owned(),
-                    source: pattern.source.clone(),
-                })
-            })
-            .collect::<Vec<_>>();
-        Ok(Self {
-            entries,
-            include: GlobScope::new(&patterns)?,
-            include_trees: compile(&trees)?,
-            exclude: project
-                .cache
-                .exclude
-                .iter()
-                .map(|name| name.value.clone())
-                .collect(),
-        })
+    pub(super) fn new(entries: Entries, rules: &'a FastIgnore) -> Self {
+        Self { entries, rules }
     }
 
     pub(super) fn boundary(&self, path: &Path) -> Option<(&Path, bool)> {
@@ -104,44 +63,12 @@ impl GitIgnored {
         })
     }
 
-    pub(super) fn skip(&self, path: &Path, may_be_directory: bool) -> bool {
-        let Some((boundary, directory)) = self.boundary(path) else {
-            return false;
-        };
-        if directory
-            && boundary
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| self.exclude.contains(name))
-        {
-            return true;
-        }
-        !(self.include.includes(path) || may_be_directory && self.include.can_contain(path))
+    pub(super) fn skip(&self, path: &Path, directory: bool) -> bool {
+        self.boundary(path).is_some() && super::stays_ignored(self.rules, path, directory)
     }
 
     pub(super) fn skips_boundary(&self, path: &Path, directory: bool) -> bool {
-        self.excludes_directory(path)
-            || self.skip(path, false)
-                && (!directory
-                    || !path.ancestors().any(|ancestor| {
-                        ancestor
-                            .to_str()
-                            .is_some_and(|text| self.include_trees.is_match(text))
-                    }))
-    }
-
-    pub(super) fn excludes_directory(&self, path: &Path) -> bool {
-        !self.exclude.is_empty()
-            && self.boundary(path).is_some_and(|(boundary, _)| {
-                path.ancestors()
-                    .take_while(|ancestor| ancestor.starts_with(boundary))
-                    .any(|ancestor| {
-                        ancestor
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .is_some_and(|name| self.exclude.contains(name))
-                    })
-            })
+        self.boundary(path).is_some() && !self.rules.keeps(path, directory)
     }
 }
 

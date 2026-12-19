@@ -185,16 +185,16 @@ pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
         true => format!("Run again: the pass is deleted, so the next run runs `{target}` fresh"),
         false => "Run again with `--no-cache`, because the pass could not be deleted".to_owned(),
     };
-    let exclude = match &moved.exclude {
-        Some(name) => format!(". If a run writes this file each time, add `{name}` to `[cache] exclude`"),
-        None if moved.protected => String::new(),
-        None => ". If a run writes this file each time, name it in `[cache] exclude`, unless Git tracks it".to_owned(),
-    };
+    let hint = moved
+        .hint
+        .as_ref()
+        .map(|text| format!(". {text}"))
+        .unwrap_or_default();
     Diagnostic::error(
         &code::REUSED_PASS_MOVED,
         format!(
             "`{target}` was answered from its last pass, and then {what} while the rest of the run \
-             went on. {next}{exclude}"
+             went on. {next}{hint}"
         ),
     )
 }

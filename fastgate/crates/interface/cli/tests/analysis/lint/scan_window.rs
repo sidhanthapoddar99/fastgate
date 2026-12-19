@@ -1,6 +1,5 @@
 //! A scan window that could not start, or could not be read, gives the command no pass, whether or
-//! not a unit took an earlier unit's version answer. A name `[cache] exclude` lists is left out,
-//! unless Git tracks something there, and a refusal names the line that leaves a path out.
+//! not a unit took an earlier unit's version answer. A refusal can suggest project ignore rules.
 
 use super::{RUFF, fixture, fs};
 use crate::common::{Sample, code, git};
@@ -61,8 +60,38 @@ fn scan_refused(doc: &Value) -> bool {
     let cause = refusal(doc);
     cause.contains("scan refused: permission denied at ")
         && cause.contains("unreadable.txt")
-        && cause.contains("read access to it, or, if no check reads it, leave it out of the scan")
-        && cause.contains("`exclude = [\"unreadable.txt\"]` under `[cache]`")
+        && cause.contains("read access")
+        && cause.contains("If no test reads it, add `/unreadable.txt` to `.fastignore`.")
+        && cause.contains("If a test reads it, add `!/unreadable.txt`")
+}
+
+#[test]
+fn a_nested_warning_names_only_the_unreadable_path() {
+    let sample = an_unreadable_file();
+    let root = sample.dir.path();
+    fs::create_dir_all(root.join("bench/logs")).unwrap();
+    fs::rename(
+        root.join("unreadable.txt"),
+        root.join("bench/logs/unreadable.txt"),
+    )
+    .unwrap();
+    let (doc, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let cause = refusal(&doc);
+    assert!(cause.contains("`/bench/logs/unreadable.txt`"), "{doc}");
+    assert!(cause.contains("`!/bench/logs/unreadable.txt`"), "{doc}");
+}
+
+#[test]
+fn an_explicit_keep_silences_the_suggestion_but_cannot_make_a_file_readable() {
+    let sample = an_unreadable_file();
+    declare(&sample, "!/unreadable.txt");
+    let (doc, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let cause = refusal(&doc);
+    assert!(cause.contains("permission denied at "), "{doc}");
+    assert!(cause.contains("read access"), "{doc}");
+    assert!(!cause.contains(".fastignore"), "{doc}");
 }
 
 #[test]
@@ -143,15 +172,11 @@ fn ruff_that(sample: &Sample, step: &str) {
     );
 }
 
-/// Leaves `name` out with `[cache] exclude`, committed.
-fn declare(sample: &Sample, name: &str) {
+fn declare(sample: &Sample, rules: &str) {
     let root = sample.dir.path();
-    let config = root.join("fastgate.toml");
-    let text = crate::common::project_text(&config).unwrap();
-    let text = format!("{text}[cache]\nexclude = [\"{name}\"]\n");
-    crate::common::write_project(&config, text).unwrap();
-    git(root, &["add", "fastgate.toml", ".fastgate"]);
-    git(root, &["commit", "-qm", "leave a name out of the keys"]);
+    fs::write(root.join(".fastignore"), format!("{rules}\n")).unwrap();
+    git(root, &["add", ".fastignore"]);
+    git(root, &["commit", "-qm", "declare scan rules"]);
 }
 
 /// Runs `lint` with `pgdata` at `mode`, while the database writes to its file after the tool has
@@ -220,13 +245,23 @@ fn a_declared_folder_is_left_out_even_while_a_file_in_it_changes() {
 }
 
 #[test]
-fn a_declared_folder_that_git_tracks_a_file_in_is_still_scanned() {
+fn a_declared_folder_is_left_out_even_if_git_tracks_a_file_in_it() {
     let sample = a_database_volume();
     let root = sample.dir.path();
     fs::write(root.join("pgdata/README"), "the volume\n").unwrap();
     git(root, &["add", "-f", "pgdata/README"]);
     git(root, &["commit", "-qm", "a tracked file in the volume"]);
     declare(&sample, "pgdata");
+    let Some((doc, out)) = while_the_database_writes(&sample, 0o700) else {
+        return;
+    };
+    assert_eq!(code(&out), 0, "{doc}");
+}
+
+#[test]
+fn a_restored_folder_is_still_scanned() {
+    let sample = a_database_volume();
+    declare(&sample, "pgdata\n!/pgdata");
     let Some((doc, out)) = while_the_database_writes(&sample, 0o700) else {
         return;
     };
@@ -249,8 +284,8 @@ fn an_undeclared_folder_the_user_cannot_search_fails_and_names_the_line_that_lea
     let cause = refusal(&doc);
     assert!(cause.contains("permission denied at "), "{doc}");
     assert!(cause.contains("pgdata"), "{doc}");
-    let line = "leave it out of the scan with `exclude = [\"pgdata\"]` under `[cache]`";
-    assert!(cause.contains(line), "{doc}");
+    assert!(cause.contains("`/pgdata` to `.fastignore`"), "{doc}");
+    assert!(cause.contains("`!/pgdata`"), "{doc}");
 }
 
 #[test]

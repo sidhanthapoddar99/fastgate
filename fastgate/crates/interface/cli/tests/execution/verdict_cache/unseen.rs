@@ -16,11 +16,7 @@ const LANE: &str = "[boundary.fixture]\npaths = ['note', 'data/**']\ninclude = [
                     reads = ['data/fixture.log']\n";
 
 fn lane() -> Project {
-    lane_of(LANE)
-}
-
-fn lane_of(config: &str) -> Project {
-    let project = Project::command(config);
+    let project = Project::command(LANE);
     project.write(".gitignore", "/target\n/data/dist/\n/data/fixture.log\n");
     for path in [
         "data/dist/named.json",
@@ -84,7 +80,15 @@ fn an_edit_to_an_ignored_file_the_pass_counts_selects_the_target() {
 
 #[test]
 fn a_lost_record_costs_no_failure() {
-    let project = lane();
+    // With no declared read, a lost record leaves only the committed contract.
+    let project = Project::command(&LANE.replace("reads = ['data/fixture.log']", ""));
+    project.write(".gitignore", "/data/dist/\n");
+    project.write("data/dist/fixture.json", "A");
+    project.write(
+        "note",
+        "cat data/dist/fixture.json\necho run >> 'GIT/ran'\n",
+    );
+    commit(project.root(), "only the observed file");
     project.fresh_once("the first run");
     forget_records(project.sample.home.path());
     project.write("data/dist/fixture.json", "B");
@@ -102,7 +106,9 @@ fn a_lost_record_costs_no_failure() {
 /// because a new file there may count.
 #[test]
 fn a_target_that_names_ignored_files_is_looked_up_on_every_change_set() {
-    let project = lane_of(&format!("{LANE}include-ignored = ['data/dist/**']\n"));
+    let project = lane();
+    project.write(".fastignore", "!/data/dist/**\n");
+    commit(project.root(), "count ignored inputs");
     let (plan, exit) = planned(&project);
     assert_eq!(exit, 0, "{plan}");
     assert_eq!(kinds(&plan), ["ignored-declared"], "{plan}");

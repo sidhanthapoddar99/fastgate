@@ -207,13 +207,31 @@ fn an_ignore_rule_takes_a_file_out_until_the_target_reads_it() {
 }
 
 #[test]
-fn an_excluded_name_takes_a_file_out_unless_git_tracks_it() {
-    let checkout = Checkout::new("[cache]\nexclude = [\"notes.txt\", \"dist\", \"src.txt\"]\n");
+fn fastignore_skips_tracked_and_untracked_files_within_the_project() {
+    let checkout = Checkout::new("");
+    commit_rules(
+        checkout.dir.path(),
+        "app/.fastignore",
+        "notes.txt\ndist/\nsrc.txt\n",
+    );
     let first = checkout.parts();
     checkout.write("app/notes.txt", "one");
     checkout.write("app/dist/app.js", "one");
-    assert_eq!(checkout.parts(), first);
     checkout.write("app/src.txt", "two");
+    assert_eq!(checkout.parts(), first);
+    checkout.write("notes.txt", "one");
+    assert_ne!(checkout.parts(), first);
+}
+
+#[test]
+fn an_explicit_read_overrides_fastignore_for_a_whole_checkout() {
+    let checkout = Checkout::new("reads = ['dist/app.js']\n");
+    commit_rules(checkout.dir.path(), "app/.fastignore", "dist/\n");
+    checkout.write("app/dist/app.js", "one");
+    let first = checkout.parts();
+    checkout.write("app/dist/other.js", "one");
+    assert_eq!(checkout.parts(), first);
+    checkout.write("app/dist/app.js", "two");
     assert_ne!(checkout.parts(), first);
 }
 
@@ -243,7 +261,7 @@ fn a_change_during_the_run_names_its_file_also_when_it_was_undone() {
     );
     says(
         &|now| now.write("app/dist/app.js", "three"),
-        "add `dist` to `[cache] exclude`",
+        "add `/dist/app.js` to `.fastignore`",
     );
     says(
         &|now| now.write("app/dist/app.js", "three"),
@@ -341,4 +359,16 @@ fn a_file_written_again_with_its_bytes_counts_unless_the_target_says_it_writes_i
             "{path}"
         );
     }
+}
+
+#[test]
+fn explicit_reads_survive_fastignore_on_files_git_would_add() {
+    let checkout = Checkout::new("reads = ['out/source.txt']\n");
+    commit_rules(checkout.dir.path(), "app/.fastignore", "/out/\n");
+    checkout.write("app/out/source.txt", "A");
+    let first = checkout.parts();
+    checkout.write("app/out/transient.txt", "A");
+    assert_eq!(checkout.parts(), first);
+    checkout.write("app/out/source.txt", "B");
+    assert_ne!(checkout.parts(), first);
 }

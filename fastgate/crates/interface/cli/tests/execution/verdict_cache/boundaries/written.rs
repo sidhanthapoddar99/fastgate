@@ -36,10 +36,8 @@ fn excluded_output_can_be_reopened_and_removed_during_the_test() {
     let config = crate::common::project_text(path)
         .unwrap()
         .replace(r#"["cat", "web/input"]"#, cmd);
-    sample.write(
-        "fastgate.toml",
-        &format!("[cache]\nexclude = ['data']\n{config}"),
-    );
+    sample.write("fastgate.toml", &config);
+    sample.write(".fastignore", "/web/data/\n");
     sample.write(".gitignore", "/web/data/\n");
     sample.write("web/data/prior", "old");
     commit(sample.dir.path(), "excluded test state");
@@ -83,7 +81,7 @@ fn stored(doc: &Value) -> bool {
 /// The test writes an ignored file and reads it back. Where the file is new, nothing was there to
 /// read, so the pass is stored. Where an earlier run left it, the watch cannot tell the test's own
 /// write from another program's, so the run stores no pass and names both settling lines, and the
-/// earlier pass stays. A committed `[cache] exclude` of its folder then stores and reuses.
+/// earlier pass stays. Adding the file to `.fastignore` then lets the pass be stored and reused.
 #[test]
 fn an_ignored_file_a_test_writes_over_and_reads_back_needs_an_exclude_or_rewrites() {
     let sample = writes_then_reads("");
@@ -105,21 +103,11 @@ fn an_ignored_file_a_test_writes_over_and_reads_back_needs_an_exclude_or_rewrite
         cause.contains(OUTPUT) && cause.contains(&rewrites),
         "{cause}"
     );
-    let name = cause
-        .split("add `")
-        .nth(1)
-        .and_then(|rest| rest.split('`').next());
-    let name = name
-        .filter(|_| cause.contains("to `[cache] exclude`"))
-        .unwrap_or_else(|| panic!("{cause}"));
+    super::super::whole::assert_hint(cause, OUTPUT);
+    let name = format!("/{OUTPUT}");
     sample.write("admin/input", "first");
     run(&sample, "reused");
-    let file = sample.dir.path().join("fastgate.toml");
-    let config = crate::common::project_text(file).unwrap();
-    sample.write(
-        "fastgate.toml",
-        &format!("[cache]\nexclude = ['{name}']\n{config}"),
-    );
+    sample.write(".fastignore", &format!("{name}\n"));
     commit(sample.dir.path(), "the generated declarations are a cache");
     sample.write("admin/input", "second");
     assert!(stored(&run(&sample, "fresh")));

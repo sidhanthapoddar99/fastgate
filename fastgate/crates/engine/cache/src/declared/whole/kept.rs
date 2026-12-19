@@ -98,11 +98,14 @@ fn covered(listing: &Listing<'_>) -> BTreeSet<PathBuf> {
     let compiled = listing.place.compiled;
     let rules = &compiled.model().rules;
     let ignores = |rule: usize| matches!(rules[rule].action, RuleAction::Ignore);
-    if !(0..rules.len()).any(ignores) {
+    if listing.place.exclude.is_empty() && !(0..rules.len()).any(ignores) {
         return BTreeSet::new();
     }
     let prefix = &listing.place.repo.prefix;
     let covered = listing.files().paths().filter(|path| {
+        if listing.place.exclude.skips(path, false) {
+            return true;
+        }
         // A rule names paths below the project's own folder.
         let own = path.strip_prefix(prefix).ok();
         let own = own.and_then(fastgate_base::path::slashes);

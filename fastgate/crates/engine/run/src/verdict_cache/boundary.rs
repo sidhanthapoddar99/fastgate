@@ -39,6 +39,14 @@ impl Contracts {
                 let path = layer.file.as_ref()?.strip_prefix(&loaded.root).ok()?;
                 fastgate_base::path::slashes(path)
             })
+            .chain(
+                loaded
+                    .project
+                    .fastignore
+                    .files()
+                    .filter(|f| *f != ".fastignore")
+                    .map(str::to_owned),
+            )
             .collect::<Vec<_>>();
         let ids = repo.committed_blobs(&names).map_err(Unkeyable)?;
         let mut verified = BTreeSet::new();
@@ -57,6 +65,38 @@ impl Contracts {
         Ok(verified)
     }
 
+    pub(super) fn rules(
+        &self,
+        loaded: &Loaded,
+        repo: &Repo,
+    ) -> Result<Option<(String, String)>, Unkeyable> {
+        if let Some(path) = &loaded.missing_rule {
+            return Err(Unkeyable(format!(
+                "commit the removal of `{path}` before reusing a pass"
+            )));
+        }
+        if loaded.project.fastignore.is_empty() {
+            return Ok(None);
+        }
+        for file in loaded.project.fastignore.files() {
+            if !self
+                .0
+                .get_or_init(|| Self::verified(loaded, repo))
+                .as_ref()
+                .map_err(Clone::clone)?
+                .contains(file)
+            {
+                return Err(Unkeyable(format!(
+                    "commit `{file}` before relying on its ignore rules"
+                )));
+            }
+        }
+        Ok(Some((
+            ".fastignore".to_owned(),
+            fastgate_base::hex::encode(loaded.project.fastignore.digest()),
+        )))
+    }
+
     pub(super) fn check(
         &self,
         loaded: &Loaded,
@@ -70,7 +110,7 @@ impl Contracts {
             let assigns = ["boundary", "reads", "rewrites"]
                 .iter()
                 .any(|key| layer.tree.at(&["target", target, key]).is_some());
-            let excludes = ["exclude", "data-names"]
+            let excludes = ["data-names"]
                 .iter()
                 .any(|key| layer.tree.at(&["cache", key]).is_some());
             if !scopes && !assigns && !excludes && layer.file.as_ref() != Some(&loaded.file) {
@@ -186,6 +226,12 @@ impl Run<'_> {
         }
     }
 
+    /// A parent watch can still report a single excluded file in a mixed directory.
+    fn excluded_read(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.loaded.root)
+            .is_ok_and(|p| self.loaded.project.fastignore.skips(p, false))
+    }
+
     /// What the key of `target`, whose look before its run is in `pending`, counts.
     fn claims<'p>(
         &self,
@@ -227,7 +273,7 @@ impl Run<'_> {
         if observed.stable.is_empty() && observed.changed.is_empty() {
             return None;
         }
-        let whole = pending.before.inputs().whole()?;
+        pending.before.inputs().whole()?;
         let claims = match self.claims(target, pending) {
             Ok(claims) => claims,
             Err(why) => return Some(format!("{why}, so no pass is stored")),
@@ -236,12 +282,11 @@ impl Run<'_> {
         let view = observed::View {
             redactor: self.redactor(),
             root,
-            uncovered: whole.uncovered(),
-            claims: &|path| claims.holds(path),
+            claims: &|path| claims.holds(path) || self.excluded_read(path),
         };
         let done = observed::conclude(observed, &view, observed::BOUND);
-        if let Some((path, name)) = &done.changed {
-            self.warn_changed(&target.name, path, name);
+        if let Some(path) = &done.changed {
+            self.warn_changed(&target.name, path);
         }
         if let Some(stamped) = &done.stamped {
             self.warn_stamped(&target.name, stamped);

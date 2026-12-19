@@ -49,7 +49,7 @@ pub struct Wanted {
     pub seen: Where,
     /// The project's folder, relative to the checkout's top. The globs below begin there.
     pub project: PathBuf,
-    /// Ignored files and folders that `include-ignored` names. They count also where an excluded
+    /// Ignored files and folders that a rewrite names. They count also where an excluded
     /// name lies on the way.
     pub also: Vec<Pattern>,
     /// What the target or one of its steps says it reads. A pattern that begins with a wildcard
@@ -310,8 +310,7 @@ impl Files {
     /// Where the stamps of ignored files that were read are kept, for each scope on its own.
     pub(in crate::files) fn ignored_index(&self, wanted: &Wanted) -> PathBuf {
         let scope = format!("\0ignored {:?}", wanted.seen);
-        let parts = self.exclude.iter().cloned().chain([scope]).collect();
-        super::store::path(&self.folder, &self.root, &parts)
+        super::store::scoped_path(&self.folder, &self.root, &self.exclude, &scope)
     }
 }
 
@@ -335,7 +334,7 @@ impl Ignored {
         digest(&self.files)
     }
 
-    /// The counted files that `include-ignored`, `reads`, a boundary's `include` or `rewrites`
+    /// The counted files that `reads`, a boundary's `include` or `rewrites`
     /// names, relative to the checkout's top, sorted.
     pub fn named(&self) -> &[String] {
         &self.named
@@ -373,7 +372,7 @@ fn collect(
     let mut walk = Walk::new(look, (wanted, globs, outputs), repo);
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
-        if walk.output(path) {
+        if walk.proof(path, *folder).is_some() {
             continue;
         }
         if *folder {
@@ -391,7 +390,11 @@ fn collect(
             walk.empty_folder(path)?;
         }
     }
-    if wanted.node && !look.exclude.contains("node_modules") {
+    if wanted.node
+        && !look
+            .exclude
+            .skips(&wanted.project.join("node_modules"), true)
+    {
         node::above(look, &mut walk)?;
     }
     let guard_programs = !change_time && walk.over_listing_limit();

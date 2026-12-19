@@ -23,8 +23,15 @@ use fastgate_workspace::select::{Compiled, check_tree};
 /// Loads the project's config with every warning, the environment's first, or the diagnostics that
 /// stop the command, warnings included.
 pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
+    load_entering(m, |_| Ok(()))
+}
+
+pub(crate) fn load_entering(
+    m: &ArgMatches,
+    enter: fn(&Config) -> Result<(), Vec<Diagnostic>>,
+) -> Result<Loaded, Failure> {
     let (options, mut warnings) = load_options(m)?;
-    match fastgate_workspace::config::load(&options) {
+    match fastgate_workspace::config::load::after_environment(&options, enter) {
         Ok(mut loaded) => {
             warnings.append(&mut loaded.warnings);
             loaded.warnings = warnings;

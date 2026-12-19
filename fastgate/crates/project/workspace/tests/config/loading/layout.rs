@@ -200,7 +200,6 @@ fn per_key_file_roles_split_general_cache_ram_and_retention() {
         .filter(|w| w.code.id == "FG2010")
         .collect();
     assert_eq!(fg2010.len(), 4, "{:?}", l_cache.warnings);
-    assert!(l_cache.project.cache.exclude.is_empty());
     assert!(l_cache.project.cache.git_ignore.value);
 
     // Machine-only keys are refused in project files with FG2018.

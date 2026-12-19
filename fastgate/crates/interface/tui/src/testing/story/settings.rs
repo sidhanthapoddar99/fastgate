@@ -21,8 +21,8 @@ const CHANGED: [(&str, &str, &str); 7] = [
 /// Not set, so the built-in value holds.
 const DEFAULTS: &str = "\
 general.include=[]|general.show-insights=true|general.tier=fast|test.fail-fast=true|\
-selection.ignore-untracked=[]|cache.git-ignore=true|cache.include-ignored=[]|\
-cache.default-excludes=true|cache.exclude=[]|cache.strip-session-env=[]|cache.env-mode=inherit|\
+selection.ignore-untracked=[]|cache.git-ignore=true|\
+cache.default-excludes=true|cache.strip-session-env=[]|cache.env-mode=inherit|\
 cache.pass-env=[]|log.enabled=true|beta.intelligence.enabled=false|rust.test.build-once=true|\
 rust.test.one-target=alone|reserve.memory-floor=1.5GiB|reserve.disk-floor=5%|\
 reserve.starve-after=10m|retention.max-pass-bytes=536870912|\
@@ -33,7 +33,7 @@ target.fastgate.root=fastgate|target.fastgate.paths=[]|target.fastgate.packages=
 target.fastgate.features=[]|target.fastgate.needs=[]|target.fastgate.bins=false|\
 target.fastgate.reaches=[]|target.fastgate.reads=[]|target.fastgate.wrap=[]|\
 target.fastgate.case-wrap=[]|target.fastgate.cache-inputs=auto|target.fastgate.doc=true|\
-target.fastgate.git-ignore=true|target.fastgate.include-ignored=[]|target.fastgate.tier=fast|\
+target.fastgate.git-ignore=true|target.fastgate.tier=fast|\
 target.fastgate.selection=changed|target.fastgate.path-independent=false|\
 target.fastgate.run-ignored=false|target.fastgate.description=|target.lint.rung=lint|\
 target.lint.paths=[]|target.lint.needs=[]|target.lint.reads=[]|target.lint.tier=fast|\

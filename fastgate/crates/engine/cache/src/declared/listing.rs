@@ -69,8 +69,8 @@ pub struct Place<'a> {
     pub repo: Repo,
     /// The folder that holds the index of each checkout.
     pub folder: PathBuf,
-    /// The names that `[cache] exclude` takes out.
-    pub exclude: BTreeSet<String>,
+    /// The names that `.fastignore` takes out.
+    pub exclude: fastgate_workspace::config::FastIgnore,
     /// Stamps from an earlier run, for files that the index does not hold.
     pub hints: Hints,
 }

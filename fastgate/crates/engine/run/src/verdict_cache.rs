@@ -254,11 +254,14 @@ impl<'a> Run<'a> {
         let repo = run.repo;
         let store = Results::open_verdict(run.home, run.project).ok()?;
         let keys = run.home.case_keys().ok()?;
-        let excluded = run.loaded.project.cache.exclude.iter();
         let place = Place {
             compiled: &run.loaded.compiled,
             folder: store.folder().to_owned(),
-            exclude: excluded.map(|name| name.value.clone()).collect(),
+            exclude: run
+                .loaded
+                .project
+                .fastignore
+                .prefixed(std::path::Path::new(&repo.prefix)),
             hints: store.hints(&run.loaded.root),
             repo,
         };
@@ -799,7 +802,7 @@ impl<'a> Run<'a> {
         let mut text = format!(
             "{}. If `{target}` writes {it}, commit these lines in {}:\n[target.{target}]\n\
              {}\nOnly add this if this target is the only writer of the file during its run",
-            why.0,
+            why.0.trim_end_matches('.'),
             self.config_of(target),
             offer.line
         );
@@ -816,11 +819,17 @@ impl<'a> Run<'a> {
     ) {
         use fastgate_cache::declared::IgnoredChange;
         let message = match change {
-            IgnoredChange::Named { path, exclude } => format!(
-                "`{path}` changed while `{target}` ran, and Git ignores it, so the pass is not \
-                 kept and the next run starts `{target}` again. If no test reads what an earlier \
-                 run left there, add `{exclude}` to `[cache] exclude`"
-            ),
+            IgnoredChange::Named { path, hint } => {
+                let mut text = format!(
+                    "`{path}` changed while `{target}` ran, and Git ignores it, so the pass is not \
+                     kept and the next run starts `{target}` again."
+                );
+                if let Some(hint) = hint {
+                    text.push(' ');
+                    text.push_str(&hint);
+                }
+                text
+            }
             IgnoredChange::Protected => format!(
                 "1 protected ignored file changed while `{target}` ran. The pass was not stored."
             ),
@@ -842,7 +851,7 @@ impl<'a> Run<'a> {
         let Some(text) = left::left_behind(
             target,
             appeared,
-            appeared.exclude(),
+            &self.place.exclude,
             written,
             self.redactor(),
         ) else {
@@ -1038,6 +1047,7 @@ fn config_unchanged(loaded: &Loaded, options: &LoadOptions) -> bool {
     tests::RELOADS.with(|count| count.set(count.get() + 1));
     fastgate_workspace::config::load(options).is_ok_and(|current| {
         current.root == loaded.root
+            && current.missing_rule == loaded.missing_rule
             && current.project == loaded.project
             && current.consulted_files == loaded.consulted_files
     })

@@ -12,7 +12,6 @@ use fastgate_cache::declared::RunInputs;
 use fastgate_cache::ordinary::VerdictNote;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// A target or a part, its environment, and the steps that run above it.
 pub type Asked = (String, BTreeMap<String, String>, Vec<String>);
@@ -41,8 +40,8 @@ pub struct Moved {
     pub path: Option<String>,
     /// A change was found but neither its name nor its exclusion can be shown.
     pub protected: bool,
-    /// The name that `[cache] exclude` takes to leave it out, for one that Git ignores.
-    pub exclude: Option<String>,
+    /// Advice only for a visible ignored file whose rule the project has not settled.
+    pub hint: Option<String>,
     /// Whether its passes are deleted, so the next run starts it.
     pub forgotten: bool,
 }
@@ -196,31 +195,34 @@ impl Run<'_> {
             None if change.protected => "1 protected file".to_owned(),
             None => "a file".to_owned(),
         };
-        let exclude = change
-            .exclude
-            .map(|name| format!(". If no test reads it, add `{name}` to `[cache] exclude`"))
+        let hint = change
+            .hint
+            .map(|text| format!(". {text}"))
             .unwrap_or_default();
         Some(Unkeyable(format!(
             "{what} changed after the run began and before the target did, as in an earlier run, \
-             so its pass is not stored{exclude}"
+             so its pass is not stored{hint}"
         )))
     }
 
-    /// A file that changed since `since`, and the name that leaves it out if Git ignores it.
+    /// A file that changed since `since`, with advice when Git ignores it.
     fn change(&self, inputs: &RunInputs, since: (i64, i64)) -> Option<Moved> {
-        let (path, exclude) = if let Some(path) = inputs.changed_since(since, 1).first() {
+        let (path, hint) = if let Some(path) = inputs.changed_since(since, 1).first() {
             let own = path.strip_prefix(&self.loaded.root).unwrap_or(path);
             (self.visible_ignored(own), None)
         } else {
-            let (path, line) = inputs.whole()?.ignored_since(since)?;
-            self.visible_ignored(&path)
-                .zip(self.visible_ignored(Path::new(&line)))
-                .unzip()
+            let path = inputs.whole()?.ignored_since(since)?;
+            let shown = self.visible_ignored(&path);
+            let hint = shown
+                .as_ref()
+                .and_then(|_| self.place.exclude.hint(&path))
+                .filter(|hint| !self.redactor().protects(hint));
+            (shown, hint)
         };
         Some(Moved {
             protected: path.is_none(),
             path,
-            exclude,
+            hint,
             forgotten: false,
         })
     }

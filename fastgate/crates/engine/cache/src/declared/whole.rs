@@ -1,6 +1,6 @@
 //! The inputs of a target that declares none: every file of the checkout that Git tracks or would
-//! add, and the ignored state that its runner can see. Only an `ignore` rule takes a file that Git
-//! tracks out, and `[cache] exclude` any other one, because both say that no target reads it.
+//! add, and the ignored state that its runner can see. The project's `.fastignore` rules
+//! decide which paths it leaves out.
 
 mod created;
 mod found;
@@ -16,7 +16,7 @@ use crate::Unkeyable;
 use crate::files::ignored::{Entries, Ignored, Wanted, Where};
 use crate::files::{HEAD_LOG, Kind};
 pub use created::Created;
-use fastgate_workspace::select::Pattern;
+use fastgate_workspace::config::FastIgnore;
 pub use found::FoundFiles;
 pub(crate) use handoff::WholeHandoff;
 use kept::{Kept, kept, reads, rewrites};
@@ -44,27 +44,40 @@ pub(super) struct Shared {
 
 /// Only a current, displayable entry can supply names for the refusal and its hint.
 pub enum IgnoredChange {
-    Named { path: String, exclude: String },
+    Named { path: String, hint: Option<String> },
     Protected,
     Removed,
 }
 
 impl IgnoredChange {
-    fn of(now: &Ignored, path: &Path, visible: &dyn Fn(&Path) -> Option<String>) -> Self {
+    fn of(
+        now: &Ignored,
+        path: &Path,
+        visible: &dyn Fn(&Path) -> Option<String>,
+        rules: &FastIgnore,
+    ) -> Self {
         if !now.held(path) {
             return Self::Removed;
         }
-        match visible(path).zip(visible(Path::new(&now.line(path)))) {
-            Some((path, exclude)) => Self::Named { path, exclude },
+        match visible(path) {
+            Some(shown) => Self::Named {
+                path: shown,
+                hint: rules.hint(path),
+            },
             None => Self::Protected,
         }
     }
 
     fn reason(&self) -> String {
         match self {
-            Self::Named { path, exclude } => format!(
-                "the ignored `{path}` changed during the command. If no test reads it, add `{exclude}` to `[cache] exclude`"
-            ),
+            Self::Named { path, hint } => {
+                let mut why = format!("the ignored `{path}` changed during the command");
+                if let Some(hint) = hint {
+                    why.push_str(". ");
+                    why.push_str(hint);
+                }
+                why
+            }
             Self::Protected => "1 protected ignored file changed during the command".into(),
             Self::Removed => "1 ignored file was removed during the command".into(),
         }
@@ -75,7 +88,7 @@ impl IgnoredChange {
 #[derive(Default)]
 pub struct Outputs {
     /// An ignored entry that was there at the start and changed during the command, with the
-    /// name that `[cache] exclude` takes to leave it out.
+    /// optional advice for its `.fastignore` entry.
     pub warning: Option<IgnoredChange>,
     /// The files that were written during the command, hold what they held, and that the config
     /// does not say the run writes, when they are why no pass is stored.
@@ -245,7 +258,14 @@ impl Whole {
             out.put_back = FoundFiles::default();
         }
         changed?;
-        if let Some(why) = out.put_back.why_put_back(visible) {
+        let hint = |path: &Path| {
+            if self.ignored.held(path) {
+                self.kept.files.exclusions().hint(path)
+            } else {
+                None
+            }
+        };
+        if let Some(why) = out.put_back.why_put_back(visible, hint) {
             return Err(refusal(&why));
         }
         let head = Path::new(HEAD_LOG);
@@ -323,32 +343,29 @@ impl Whole {
             }
             if self.ignored.same(now, &path) {
                 if !self.made.may_write(&path, publishing) {
-                    out.put_back.add_ignored(path, |path| now.line(path));
+                    out.put_back.add(path);
                 }
                 continue;
             }
             let warn = publishing && out.warning.is_none() && self.ignored.held(&path);
             if change.is_none() || warn {
-                let entry = IgnoredChange::of(now, &path, visible);
+                let entry = IgnoredChange::of(now, &path, visible, self.kept.files.exclusions());
                 change.get_or_insert_with(|| refusal(&entry.reason()));
                 if warn {
                     out.warning = Some(entry);
                 }
             }
         }
-        self.sort_created(created, out, now);
+        self.sort_created(created, out);
         if let Some(reason) = change {
             return Err(reason);
         }
         Ok(())
     }
 
-    /// A path that Git ignores and that changed at or after the time `since`, with the name that
-    /// `[cache] exclude` takes to leave it out. The folder stands for a file that is gone.
-    pub fn ignored_since(&self, since: (i64, i64)) -> Option<(PathBuf, String)> {
-        let path = self.ignored.changed_since(self.kept.files.root(), since)?;
-        let line = self.ignored.line(&path);
-        Some((path, line))
+    /// A path Git ignores that changed since `since`. A folder stands for a file that is gone.
+    pub fn ignored_since(&self, since: (i64, i64)) -> Option<PathBuf> {
+        self.ignored.changed_since(self.kept.files.root(), since)
     }
 
     /// Up to `limit` files of the key that changed at or after the time `since`.
@@ -368,20 +385,6 @@ fn wanted(
     (folders, links, sees): (Vec<PathBuf>, &Links, Sees),
     until: Instant,
 ) -> Result<Wanted, Unkeyable> {
-    let target = |name: &&str| request.project.target.get(*name);
-    let own = request.targets.iter().filter_map(target);
-    let own = own.flat_map(|target| &target.value.include_ignored);
-    let also = request.project.cache.include_ignored.iter().chain(own);
-    let also = also.map(|glob| {
-        let source = glob.source.location(&glob.key);
-        Ok(Pattern {
-            glob: glob.value.trim_end_matches('/').into(),
-            source: source.ok_or_else(|| refusal("an `include-ignored` value has no place"))?,
-        })
-    });
-    // A file the run writes again counts by its content at the start, wherever Git or a default
-    // exclusion would leave it out.
-    let also = also.chain(rewrites(request).into_iter().map(Ok));
     // Cargo's programs and vendored packages are nothing that a check tool opens. A target keyed
     // by what it reads sees them as a target keyed by the whole checkout does.
     let tool = request.around.opens;
@@ -400,7 +403,8 @@ fn wanted(
             Sees::Folders => Where::Within([folders, beside].concat()),
         },
         project: PathBuf::from(&listing.place.repo.prefix),
-        also: also.collect::<Result<_, Unkeyable>>()?,
+        // A file the run writes again counts at the start even where Git would leave it out.
+        also: rewrites(request),
         reads: reads(request),
         whole,
         made: request.around.made.to_vec(),

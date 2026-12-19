@@ -1,4 +1,4 @@
-//! The two ways a path list is written: a TOML list holds globs, and `.fastgate/.fastignore` and
+//! The two ways a path list is written: a TOML list holds globs, and `.fastignore` and
 //! the old settings files hold `.gitignore` lines.
 
 use crate::config::load::pattern;
@@ -30,11 +30,14 @@ pub(super) fn globs(line: &str, on_disk: &dyn Fn(&str) -> OnDisk) -> Result<Vec<
 
 /// The ignore lines that leave out what a glob does. A glob names files; a line also takes
 /// everything below a folder of that name.
-pub(super) fn lines(glob: &str) -> Result<Vec<String>, String> {
+pub(in crate::config::migrate) fn lines(glob: &str) -> Result<Vec<String>, String> {
     braces(glob)?.iter().map(|glob| line(glob)).collect()
 }
 
 fn line(glob: &str) -> Result<String, String> {
+    if glob.split('/').any(|part| part == "..") {
+        return Err(format!("`{glob}` leaves the project"));
+    }
     if glob.ends_with(' ') || glob.contains(['\n', '\r']) {
         return Err(format!("`{glob}` cannot be one line of an ignore file"));
     }

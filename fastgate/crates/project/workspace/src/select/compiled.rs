@@ -52,7 +52,8 @@ impl Compiled {
             } = &rule.origin
             {
                 match crate::boundary::Filter::from_globs(ignore, include, *docs) {
-                    Ok(filter) => {
+                    Ok(mut filter) => {
+                        filter.fastignore = model.fastignore.clone();
                         filters.insert(i, filter);
                     }
                     Err(why) => faults.push(
@@ -98,10 +99,10 @@ impl Compiled {
     }
 
     pub(super) fn ignores(&self, rule: usize, path: &str, tracking: Tracking) -> bool {
-        self.data
-            .filters
-            .get(&rule)
-            .is_some_and(|filter| filter.ignored(path, tracking))
+        self.data.filters.get(&rule).map_or_else(
+            || self.model().fastignore.skips(path.as_ref(), false),
+            |filter| filter.ignored(path, tracking),
+        )
     }
 
     pub fn rules(&self) -> &RuleMatcher {

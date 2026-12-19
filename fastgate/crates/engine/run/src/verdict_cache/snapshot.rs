@@ -305,6 +305,7 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
+        facts.extend(self.contracts.rules(loaded, self.repo)?);
         let data_note = reach.data_note();
         facts.extend(
             reach

@@ -16,16 +16,6 @@ const MOST_ENTRIES: usize = 50_000;
 /// fits a full input budget, even when every entry will be discarded.
 const MOST_BUFFERED: usize = MOST_ENTRIES.next_power_of_two();
 
-pub(super) fn check_buffer(folder: &str, needed: usize) -> Result<(), Stop> {
-    if needed > MOST_BUFFERED {
-        return Err(too_much(
-            folder,
-            "exceeded the 65,536-entry directory buffer",
-        ));
-    }
-    Ok(())
-}
-
 /// Both can hold programs. Only a platform can contain another profile.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum CargoFolder {
@@ -34,6 +24,17 @@ pub(super) enum CargoFolder {
 }
 
 impl Walk<'_> {
+    pub(super) fn check_buffer(&self, folder: &str, needed: usize) -> Result<(), Stop> {
+        if needed > MOST_BUFFERED {
+            return Err(too_much(
+                &self.look.exclude,
+                folder,
+                "exceeded the 65,536-entry directory buffer",
+            ));
+        }
+        Ok(())
+    }
+
     /// The programs that Cargo left for people to start: `target/debug/app`, and the same for each
     /// platform. The rest of its folder only speeds up the next build.
     pub(super) fn programs(&mut self, path: &str, children: &[Child]) -> Result<(), Stop> {
@@ -45,7 +46,7 @@ impl Walk<'_> {
                 } else {
                     CargoFolder::Profile
                 };
-                check_buffer(path, self.programs.len() + 1)?;
+                self.check_buffer(path, self.programs.len() + 1)?;
                 self.programs.insert(format!("{path}/{}", child.name), kind);
             }
         }
@@ -80,6 +81,14 @@ impl Walk<'_> {
             if !kind.is_dir() && !kind.is_file() && !kind.is_symlink() {
                 continue;
             }
+            if !self.look.exclude.is_empty() {
+                let at = format!("{path}/{name}");
+                if self.look.exclude.skips(at.as_ref(), kind.is_dir())
+                    && !self.globs.lifts(&at, &self.look.exclude)
+                {
+                    continue;
+                }
+            }
             let meta = entry.metadata().ok();
             let to_folder = || fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir());
             let folder_link = kind.is_symlink() && to_folder();
@@ -92,12 +101,12 @@ impl Walk<'_> {
                 self.count(path)?;
                 self.add(format!("{path}/{name}"), size);
             } else if folder && programs == Some(CargoFolder::Platform) {
-                check_buffer(path, self.programs.len() + 1)?;
+                self.check_buffer(path, self.programs.len() + 1)?;
                 self.programs
                     .insert(format!("{path}/{name}"), CargoFolder::Profile);
             }
             if let Some(children) = &mut children {
-                check_buffer(path, children.len() + 1)?;
+                self.check_buffer(path, children.len() + 1)?;
                 children.push(Child {
                     folder,
                     link: kind.is_symlink(),
@@ -115,7 +124,11 @@ impl Walk<'_> {
 
     pub(super) fn check_time(&self, path: &str) -> Result<(), Stop> {
         if Instant::now() >= self.look.until {
-            return Err(too_much(path, "could not be looked through in time"));
+            return Err(too_much(
+                &self.look.exclude,
+                path,
+                "could not be looked through in time",
+            ));
         }
         Ok(())
     }
@@ -129,6 +142,7 @@ impl Walk<'_> {
         self.entries += 1;
         if self.entries > MOST_ENTRIES {
             return Err(too_much(
+                &self.look.exclude,
                 folder,
                 "took the shared ignored input count over 50,000 entries",
             ));

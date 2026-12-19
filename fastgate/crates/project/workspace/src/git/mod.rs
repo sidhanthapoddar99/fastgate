@@ -10,6 +10,7 @@
 
 mod checkout;
 mod diff;
+pub mod ignore;
 mod inherited;
 mod listing;
 mod place;

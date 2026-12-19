@@ -43,11 +43,7 @@ fn explain_schema_key(m: &ArgMatches, key: &str) -> Result<Outcome, Failure> {
             diagnostics.extend(loaded.warnings.iter().cloned());
             if matches!(
                 e.key.as_str(),
-                "cache"
-                    | "cache.exclude"
-                    | "cache.default-excludes"
-                    | "cache.git-ignore"
-                    | "cache.include-ignored"
+                "cache" | "cache.default-excludes" | "cache.git-ignore"
             ) {
                 cache::write_exclusions(&mut text, &loaded.project.cache);
             }

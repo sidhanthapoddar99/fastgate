@@ -40,7 +40,7 @@ fn a_boundary_file_joins_without_an_include_and_a_persons_own_target_runs_only_b
     assert_eq!(l.includes, [root.join(SUITE_PATH), root.join(LANE)]);
     for path in [
         ".fastgate/boundaries/gone.toml",
-        ".fastgate/.fastignore",
+        ".fastignore",
         ".fastgate/skip.toml",
         ".fastgate/local/me.toml",
     ] {
@@ -118,7 +118,7 @@ fn no_folder_an_empty_one_and_other_files_in_it_are_silent() {
         &[][..],
         &[(".fastgate/.gitignore", "local/\n")],
         &[
-            (".fastgate/.fastignore", "# nothing\n"),
+            (".fastignore", "# nothing\n"),
             (".fastgate/scripts/broken.toml", "= ["),
             (".fastgate/readme.md", "= ["),
         ],

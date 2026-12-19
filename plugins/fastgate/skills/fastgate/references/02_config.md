@@ -45,7 +45,7 @@ Values come in layers. A later one wins:
 
 1. built-in defaults;
 2. the global config, `fastgate.toml` in fastgate's home, for one machine;
-3. the project file, the files that `[general] include` merges into it, and the files of `.fastgate/`: `boundaries/*.toml`, `.fastignore` and `skip.toml`;
+3. the project file, its `[general] include` files, `.fastgate/boundaries/*.toml`, `.fastgate/skip.toml` and the project’s `.fastignore` files,
 4. `fastgate.extra.json` beside it, for options a tool writes;
 5. `fastgate.local.toml` beside it and `.fastgate/local/*.toml`, for one person's settings in one checkout. Let Git ignore them, else FG2026 warns. Two of these files that set one key are an error (FG2019);
 6. `FASTGATE_*` variables, such as `FASTGATE_BUDGET`;
@@ -85,13 +85,13 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 | Path | Holds | Git |
 |---|---|---|
 | `.fastgate/boundaries/<name>.toml` | one boundary and the targets that test it. The file's name is the boundary's name | keeps it |
-| `.fastgate/.fastignore` | the paths that every boundary leaves out, one per line as in a `.gitignore` | keeps it |
 | `.fastgate/skip.toml` | the skip list and nothing else (FG2018) | keeps it |
 | `.fastgate/reads.toml` | inputs of single packages and test files (`04_reuse.md` § The reads table) | keeps it |
 | `.fastgate/local/*.toml` | one person's own targets and settings | ignores it, by the line `local/` in `.fastgate/.gitignore` |
 | `.fastgate/scripts/` | the project's own scripts; fastgate does nothing with them | keeps it |
 
-- Never let `.gitignore` ignore `fastgate.toml`, `.fastgate/.fastignore` or anything in `.fastgate/boundaries/`. A line such as `.*` ignores the whole `.fastgate/` folder. Git then cannot commit those files, the config never matches `HEAD`, and fastgate stores no pass, so every target runs every time. Check with `git check-ignore -v fastgate.toml .fastgate/.fastignore .fastgate/boundaries/*.toml`, which prints nothing when none is ignored. Only `.fastgate/local/` is meant to be ignored.
+- Keep `fastgate.toml`, each boundary file and each `.fastignore` in Git. Leave `.fastgate/local/` ignored. If a Git rule such as `.*` hides a shared file, run `git check-ignore -v -- path/to/file` to find the rule. Remove that rule or use `git add -f -- path/to/file` and commit the file. Once Git tracks it, it applies even if an ignore pattern still matches.
+- FG2059 warns when Git ignores a known project config path. One `git check-ignore` call checks the root config, boundary files and paths fastgate already sees. Fastgate never searches ignored trees for hidden files. An untracked `.fastignore` hidden by Git is inactive and can go unnoticed.
 - Boundaries and targets go only in `.fastgate/boundaries/`. fastgate does not start when one stands in `fastgate.toml` or in a file that it includes (FG2057).
 - A target is `default` unless it says otherwise. Give a slow suite `selection = "opt-in"`, so that a plain run leaves it out. It then runs by name, through its boundary or with `fastgate run --all`. `fastgate plan` names the opt-in targets it leaves out.
 - A local file may change a boundary or a target with `[boundary.<name>]` and `[target.<name>]`. It may also define a target of one person's own, which names its `boundary` and is opt-in.
@@ -111,20 +111,21 @@ A key in the wrong file stops the load and names the file it belongs in, because
 | `[ram]`, `[db]`, `[reserve]`, `[general] check-updates`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
 | `[cache] reuse`, `env-mode`, `pass-env`, `strip-session-env`, `[log]`, `[retention] max-pass-bytes`, `[test]`, `[lint]`, `[format]`, `[typecheck]` and the language tables such as `[rust.test]` | yes | yes | yes | no | yes, as the machine's default, which a project's own value beats |
 
-- The paths to leave out of every boundary go in `.fastgate/.fastignore`, not in a root `ignore` key (FG2057).
+- Put project exclusions in `.fastignore` files. A root `ignore` key is an error (FG2057).
 - The global config is lenient: an unknown or misspelled key there is dropped with a warning (FG2010), because every installed version reads the one file. A project file stays strict, so a typo there stops the load.
 - `.fastgate/skip.toml` holds `[[skip]]` and nothing else (FG2018).
 
 ## A project with the older layout
 
-fastgate 0.3.2 and older kept boundaries and targets in `fastgate.toml`, in `.fastgate/boundaries/<name>/settings` and in `.fastgate/targets/`. From 0.3.3, fastgate stops on such a project with FG2057 and exit 2, and reads nothing of it. Convert it once:
+FG2057 stops the load when the project uses the old rule file or removed TOML keys. Projects from 0.3.2 and earlier can also have boundaries and targets in `fastgate.toml`, in `.fastgate/boundaries/<name>/settings` or in `.fastgate/targets/`.
 
-1. `fastgate config migrate --dry-run` shows every file it would write, change or remove.
-2. `fastgate config migrate` converts the project in place. It keeps every comment and writes nothing unless the new files set exactly what the old ones set. Comments that belong to nothing that moved end up at the end of `fastgate.toml`.
-3. `fastgate check`, then commit the files.
+1. Run `fastgate config migrate --dry-run` and inspect the diff. Check bare names against tracked fixtures at every depth.
+2. Run `fastgate config migrate`. It moves `.fastgate/.fastignore` to the project root, keeping comments and order. The former `[cache] exclude` names become literal lines. Project `[cache] include-ignored` entries become `!` lines. Where needed, the conversion reopens parent folders while keeping siblings excluded.
+3. Check the targets’ `reads`. They now include each target’s effective `include-ignored` list, including boundary defaults and explicit empty overrides. Boundary `ignore` stays local. The old keys cannot be used alongside the new files.
+4. Run `fastgate check` and `fastgate config migrate --check`. Commit the TOML files, the rule files and removal of the old files together.
 
 - A target of the old `.fastgate/targets/` was opt-in without saying so. It gets `selection = "opt-in"`.
-- An existing `min-version` rises to the version that converted the project, because an older fastgate cannot read the new files.
+- Migration sets `[general] min-version` to the version that converted the project and preserves any higher version.
 - The command refuses, and names the reason, when a new file is there with other contents, when a target names no boundary, or when an include lies outside the project. Fix that and run it again.
 - Each other branch and worktree converts when it merges or rebases onto the commit. Update the fastgate of everyone who works on the project first.
 
@@ -236,31 +237,30 @@ The boundary's `paths` determine ownership. Its `test-paths` supplies the target
 
 ### Paths every boundary leaves out
 
-`.fastgate/.fastignore` names them, one per line, with the rules of a `.gitignore` at the project root:
+Put a `.fastignore` beside `fastgate.toml` or in a project subfolder. Each file uses Git ignore syntax relative to its own folder. Keep these files out of `.fastgate/` and all its subfolders.
 
 ```gitignore
-# No test reads these.
+# .fastignore at the project root
+/logs/
 *.scratch
-/docs/archive/
-services/api/recorded/**
+/services/api/recorded/*
 !/services/api/recorded/schema.json
 ```
 
-- A trailing `/` names a folder and everything below it. A name with no `/` before its end matches at any depth. Any other line, with or without a leading `/`, starts at the project root. A line that names a folder also covers everything below it. `*` stays inside one name, `**` spans folders, `?` and `[...]` match one character.
-- `!` takes back what the lines before it matched, and the last line that matches a path decides. Unlike Git, a `!` line can bring back a file inside a folder that an earlier line named.
-- A line fastgate cannot keep exactly is refused (FG2054), such as a name with a backslash in it.
-- A boundary's own `ignore`, `include` and `paths` are lists of globs in its file. They take `!` entries too, each after the plain ones. The root `include` in `fastgate.toml` takes none.
-
-Each of these files is config like `fastgate.toml`: its bytes are part of every pass's key, and a pass is stored only while the file is committed as it is read (`04_reuse.md` § What counts as a change).
+- `/logs/` skips the root folder only. A bare `logs` also hides `bench-data/logs/`. A trailing slash selects directories. A slash within a pattern anchors it at the rule file’s folder. `*` stays within one component, `**` can cross folders, and `?` and `[...]` match one character.
+- The last matching line wins. A deeper file takes precedence for its subtree. Start a comment with `#`. Escape a literal leading `#` or `!` with a backslash.
+- A winning `!` restores a path, including a built-in skip such as `!/target/fixture.json`. Git cannot reach a child of an explicitly excluded parent. The example excludes the contents of `recorded` so its parent remains open. If a prior line skips the directory itself, put `!/services/api/recorded/` before those last two lines. A rule file inside an excluded folder cannot reopen it.
+- These rules cover tracked and untracked paths in every boundary. Review them against test data and build inputs. A project exclusion also hides the path from the read audit, so that audit cannot verify the exclusion. FG2054 identifies an unreadable rule file or invalid line.
+- Commit each rule file. A change to the set of files or their contents changes the project configuration. An untracked file hidden by Git has no effect. See FG2059 above.
 
 ### What counts inside a boundary
 
-- A file Git tracks counts wherever it lies, because tracking says it is source: an edit to a tracked `vendor/lib.js` or `tools/bin/run.sh` selects the boundary's targets and starts them again.
+- Tracking normally makes a file count even in a built-in output folder. An edit to tracked `vendor/lib.js` or `tools/bin/run.sh` can select the boundary’s targets.
 - For a file Git does not track, fastgate skips dependency folders such as `node_modules`, `vendor`, `.venv` and `Pods`, build outputs such as `target`, `build`, `dist`, `.next`, `cmake-build-*` and .NET `bin` and `obj`, and tool caches, reports, logs and editor files. Rust's `src/bin` stays in scope. Installed dependencies and built programs can still count through package records and build inputs.
 - While `docs = "exclude"`, the default, Markdown, `docs/`, README, LICENSE and CHANGELOG are skipped even when Git tracks them. If a test reads one, name it in `include` or the target's `reads` so an edit can select that test; `exclude` never hides a doc that `include` names. `fastgate check --reads <target>` lists the ones it reads (§ `fastgate check`).
-- `docs = "include"` counts every doc like any other file: a tracked file then counts wherever it lies, and an untracked doc counts unless it sits in a skipped folder such as `node_modules` or `target`.
-- `.fastgate/.fastignore` and the boundary's own `ignore` apply to tracked files too.
-- A boundary adds its filters to `.fastgate/.fastignore` and the root `include`. An include from either level wins over all ignores for paths the boundary covers. It does not extend ownership. To count another folder, add it to `paths` or use a dependency. Use `reads` for a single target's extra input.
+- `docs = "include"` treats documentation like other files. The project rules and the boundary’s own filters still apply.
+- A boundary’s `ignore`, `include` and `paths` are lists of project-relative globs. Put `!` entries after plain entries. The root `include` in `fastgate.toml` takes plain entries only. An include can restore a path in the boundary’s scope. It cannot extend ownership. For one target’s extra inputs, use `reads`.
+- A `!` in `.fastignore` leaves the boundary’s own `ignore` in force. Use boundary filters when one suite skips a file and another suite uses it.
 - Check overlapping boundaries independently. A file ignored by one can still count for the other. Keep include globs narrow so fastgate can skip the rest of an ignored tree.
 - `[general] include` loads other configuration files. It has no effect on input filtering. Review and commit the project declarations before expecting reuse (`04_reuse.md` § What counts as a change).
 
@@ -315,7 +315,6 @@ Keys every test target can take:
 | `cache-inputs` | which files decide whether a pass still holds: `"auto"` (default), `"declared"` or `"never"` (`04_reuse.md`) |
 | `container-images` | the images its containers start from, as in `["postgres:17"]`. A target that starts containers can then reuse a pass (`04_reuse.md` § Containers) |
 | `path-independent` | default `true`. Set `false` when the checkout's own path can change the result, because a pass then stays in its worktree |
-| `include-ignored` | Git-ignored folders or globs that this target reads all the same, so a change to one selects the target and counts in its key. Prefer it to `[cache] include-ignored`, because the project-wide list makes every run over a change look up every target |
 | `git-ignore` | only with `cache-inputs = "declared"`: `false` counts Git-ignored entries that the declared globs match. Without declared inputs it does nothing. `[cache] git-ignore` sets it for the project, and `[cache] default-excludes = false` then also counts the built-in list of ignored folders (FG2032 warns when `git-ignore` is still on) |
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).
@@ -496,7 +495,7 @@ components = ["clippy", "rustfmt"]
 - Format the whole project once before the first `fastgate gate`, because that first change to `fastgate.toml` checks every file.
 - A `command` target with `rung = "lint"`, `"typecheck"` or `"check"` is a command unit. `fastgate gate` runs it on that rung, inside the gate's lease, and the rung's row lists it under `commands`. A rung may hold command units alone.
 - It runs when a changed path reaches a name it `follows` or matches its own `reads`, and every default unit runs when the test plan is the full run. An opt-in unit runs only by name.
-- `include-ignored` on the unit makes a change to a Git-ignored file it reads select it, even when `git status` shows nothing.
+- Declare Git-ignored inputs in the unit’s `reads`, so a change can select the unit even when `git status` shows nothing.
 - It answers from its stored pass when nothing it reads changed.
 - It fails the rung when its command fails.
 - It skips itself when a command unit named in its `covered-by` runs. A native unit never stands in for it.
@@ -787,7 +786,7 @@ reads = ["api/input"]
 | `[step.<name>]` | a preparation command that several targets `needs`, run once per run (§ Preparation steps) |
 | `[share]` | the most of the machine this project may hold at once (`06_queue-and-status.md`) |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed |
-| `[cache]` | `reuse` (`true`, `"whole"` or `false`; any other word, such as `"opened"`, stops the config from loading); `exclude`, names of output that count for nothing, matched at any depth (`04_reuse.md` § File inputs, which has its traps); `include-ignored`, `git-ignore` and `default-excludes` (§ Targets); and the variable keys `env-mode`, `pass-env` and `strip-session-env` (§ The variables a test sees) |
+| `[cache]` | `reuse` accepts `true`, `"whole"` or `false`. See § Targets for `git-ignore` and `default-excludes`, and § The variables a test sees for `env-mode`, `pass-env` and `strip-session-env` |
 | `[log]` | `enabled` (default `true`) writes `run.log` and `report.json` for every run; `false` stops that, but `--headless` writes them anyway. `dir` must lie below the `logs/` folder of fastgate's home, else the run does not start, so it cannot put logs in the project |
 | `[external.<name>]` | a folder outside Git that targets read, as `root = "~/models"` with `targets = ["inference"]`. Each listed target never reuses a pass and is selected by every run over a change. `root` must exist as a folder when the config loads, else every command stops (FG2013), so a machine without it cannot load the project |
 | `config-dir` | the folder of the machine settings instead of fastgate's home, for one checkout. It warns on every load (FG2028), the folder must hold a readable `fastgate.toml` (FG2027), and a `[reserve]` there has no effect (FG2029). Prefer `--config-dir` or `FASTGATE_CONFIG_DIR` in CI |

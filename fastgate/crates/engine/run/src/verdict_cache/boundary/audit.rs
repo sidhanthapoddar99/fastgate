@@ -304,7 +304,9 @@ impl Run<'_> {
             prefix: Path::new(&self.place.repo.prefix),
             listed: &|_| false,
             watched: &mut |_| false,
-            claims: &|path| compiled.as_ref().is_some_and(|set| set.contains(path)),
+            claims: &|path| {
+                self.excluded_read(path) || compiled.as_ref().is_some_and(|set| set.contains(path))
+            },
         };
         let mut found = audit(name, observed, &mut sorting);
         if found.unwatched.is_none() {
@@ -344,7 +346,7 @@ impl Run<'_> {
             prefix,
             listed: &|relative| files.lists(relative),
             watched: &mut watched,
-            claims: &|path| claims.holds(path),
+            claims: &|path| claims.holds(path) || self.excluded_read(path),
         };
         audit(name, observed, &mut sorting)
     }

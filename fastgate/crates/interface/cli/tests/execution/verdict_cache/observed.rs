@@ -89,17 +89,9 @@ fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
         assert!(!why(&report).contains("was stored"), "{file}: {report}");
         let warned = said(&report, "FG6038");
         assert_eq!(warned.len(), 1, "{file}: {report}");
-        let folder = if file.contains("dist") {
-            "dist"
-        } else {
-            "fixture.log"
-        };
-        for line in [
-            format!("[target.t]\nrewrites = [\"{file}\"]"),
-            format!("add `{folder}` to `[cache] exclude`"),
-        ] {
-            assert!(warned[0].contains(&line), "{line}: {}", warned[0]);
-        }
+        let rewrites = format!("[target.t]\nrewrites = [\"{file}\"]");
+        assert!(warned[0].contains(&rewrites), "{rewrites}: {}", warned[0]);
+        super::whole::assert_hint(warned[0], file);
         project.write("data/input.txt", "one");
         project.reused("the pass of before stays");
         project.write("data/input.txt", "two");
@@ -146,7 +138,7 @@ fn an_ignored_file_read_through_a_mapping_gets_a_stamp() {
     assert!(why(&report).contains("was stored"), "{report}");
     let noted = said(&report, "FG2048");
     assert_eq!(noted.len(), 1, "{report}");
-    assert!(noted[0].contains("data/dist/fixture.json"), "{}", noted[0]);
+    super::whole::assert_hint(noted[0], "data/dist/fixture.json");
     project.write("data/dist/fixture.json", "A2");
     project.fresh_once("the mapped file changed");
 }
@@ -306,7 +298,7 @@ fn protected_ignored_reads_and_writes_have_no_path_or_config_suggestion() {
         assert_eq!(messages.len(), 1, "{report}");
         assert!(!report.to_string().contains(token));
         assert!(messages[0].contains("protected"), "{messages:?}");
-        for hint in ["exclude", "include =", "rewrites ="] {
+        for hint in [".fastignore", "include =", "rewrites ="] {
             assert!(!messages[0].contains(hint), "{messages:?}");
         }
     }

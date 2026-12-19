@@ -60,9 +60,7 @@
       "default": {
         "reuse": true,
         "git-ignore": true,
-        "include-ignored": [],
         "default-excludes": true,
-        "exclude": [],
         "strip-session-env": [],
         "env-mode": "inherit",
         "pass-env": []
@@ -157,7 +155,7 @@
       "items": {
         "type": "string"
       },
-      "description": "The paths every boundary leaves out unless an `include` names them. `.fastgate/.fastignore`\nholds them, one per line, as in a `.gitignore` at the project root.",
+      "description": "The project root's `.fastignore` lines, in order, as written in the editor.",
       "default": []
     },
     "include": {
@@ -607,33 +605,10 @@
           "description": "Skip Git-ignored entries in declared input globs. Literal inputs still count. It has no\neffect on a target that declares no inputs.",
           "default": true
         },
-        "include-ignored": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Checkout-relative folders or globs to read even if Git ignores them.",
-          "default": []
-        },
         "default-excludes": {
           "type": "boolean",
           "description": "With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.",
           "default": true
-        },
-        "exclude": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[^/\\\\*?\\[\\]{}\\x00]+$",
-            "not": {
-              "enum": [
-                ".",
-                ".."
-              ]
-            }
-          },
-          "description": "File and folder names to leave out of every key, such as a report that a test writes, and\nout of the scan by which lint and typecheck see a file change while they check, such as a\ndatabase volume that no check reads. A path that Git tracks and an input that a target names\nin full still count.",
-          "default": []
         },
         "strip-session-env": {
           "type": "array",
@@ -1359,14 +1334,6 @@
         "git-ignore": {
           "type": "boolean",
           "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
-        },
-        "include-ignored": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Additional checkout-relative folders or globs to read even if Git ignores them.",
-          "default": []
         },
         "rung": {
           "$ref": "#/$defs/Rung",
@@ -2110,14 +2077,6 @@
           "type": "boolean",
           "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
         },
-        "include-ignored": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Additional checkout-relative folders or globs to read even if Git ignores them.",
-          "default": []
-        },
         "rung": {
           "$ref": "#/$defs/Rung",
           "description": "The gate rung this target belongs to.",
@@ -2512,7 +2471,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of every file the template is built from, such as the\nmigrations and the script that applies them. A change to any of them builds a new template.\nAt least one. A word of `build-template` that names a project file is hashed too. Under\n`--changed`, a changed, added or deleted file that one of them names selects every target on\nthe database. Git lists no ignored file, so a new file that Git ignores selects a target\nonly when the target names it in `include-ignored`.",
+          "description": "Globs, relative to the project root, of every file the template is built from, such as the\nmigrations and the script that applies them. A change to any of them builds a new template.\nAt least one. A word of `build-template` that names a project file is hashed too. Under\n`--changed`, a changed, added or deleted file that one of them names selects every target on\nthe database. Git lists no ignored file, so a new file that Git ignores selects a target\nwhen the project restores it with a `!` line in `.fastignore`.",
           "default": []
         },
         "build-template": {

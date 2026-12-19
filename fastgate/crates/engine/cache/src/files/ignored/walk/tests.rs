@@ -12,7 +12,7 @@ fn with_walk(until: Instant, check: impl FnOnce(&mut Walk<'_>)) {
     let root = dir.path();
     crate::files::tests::git(root, &["init", "-q"]);
     let repo = Repo::open(root).unwrap();
-    let look = crate::files::scan::look(root, &BTreeSet::new(), until);
+    let look = crate::files::scan::look(root, &Default::default(), until);
     let wanted = Wanted {
         seen: super::super::Where::All,
         ..Wanted::default()
@@ -78,7 +78,11 @@ fn a_git_folder_alias_counts_once_even_when_its_directory_also_counts() {
 
 #[test]
 fn protected_ignored_walk_limit_omits_the_name_and_exclusion_hint() {
-    let error = crate::Unkeyable::from(too_much("cache/.env.hidden", "is too large"));
+    let error = crate::Unkeyable::from(too_much(
+        &Default::default(),
+        "cache/.env.hidden",
+        "is too large",
+    ));
     assert!(error.0.contains("protected"));
     assert!(!error.0.contains("hidden") && !error.0.contains("exclude"));
 }

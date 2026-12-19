@@ -4,7 +4,7 @@ use super::{Wanted, excluded};
 use crate::Unkeyable;
 use crate::globs::{GlobScope, literal};
 use fastgate_workspace::boundary::{Scope, Tracking};
-use std::collections::BTreeSet;
+
 use std::path::{Path, PathBuf};
 
 pub(super) struct Globs {
@@ -104,11 +104,18 @@ impl Globs {
 
     /// The path counts although `exclude` takes one of its names out, because the config names it
     /// more closely.
-    pub(super) fn lifts(&self, path: &str, exclude: &BTreeSet<String>) -> bool {
+    pub(super) fn lifts(
+        &self,
+        path: &str,
+        exclude: &fastgate_workspace::config::FastIgnore,
+    ) -> bool {
         let also = |path| self.also.includes(path) || self.also.can_contain(path);
         let at = Path::new(path);
         let near = |start: &PathBuf| at.starts_with(start) || start.starts_with(at);
-        let mut starts = self.starts.iter().filter(|start| excluded(exclude, start));
+        let mut starts = self
+            .starts
+            .iter()
+            .filter(|start| excluded(exclude, start) || exclude.skips(start, true));
         self.inside(path).is_some_and(also) || starts.any(near)
     }
 }

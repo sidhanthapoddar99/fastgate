@@ -76,7 +76,7 @@ impl Output {
         if let Some(((path, _), _)) = rows.clone().find(|(_, row)| row.is_none()) {
             let within = |folder: &&Folder| Path::new(path).starts_with(&folder.path);
             return Err(match self.folders.iter().find(within) {
-                Some(folder) => too_much(&folder.path, "could not be read in time"),
+                Some(folder) => too_much(&look.exclude, &folder.path, "could not be read in time"),
                 None => Stop::Late,
             });
         }

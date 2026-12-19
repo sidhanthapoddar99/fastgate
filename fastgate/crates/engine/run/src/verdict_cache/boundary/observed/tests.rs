@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 struct Checkout {
     _dir: tempfile::TempDir,
     root: PathBuf,
-    uncovered: Vec<PathBuf>,
 }
 
 impl Checkout {
@@ -21,11 +20,7 @@ impl Checkout {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, file).unwrap();
         }
-        Self {
-            _dir: dir,
-            root,
-            uncovered: vec![PathBuf::from("dist")],
-        }
+        Self { _dir: dir, root }
     }
 
     fn at(&self, file: &str) -> PathBuf {
@@ -37,7 +32,6 @@ impl Checkout {
         let view = View {
             redactor: &Default::default(),
             root: &self.root,
-            uncovered: &self.uncovered,
             claims: &claims,
         };
         conclude(observed, &view, bound)
@@ -68,11 +62,11 @@ fn an_unchanged_opened_file_gets_a_stamp_and_one_note() {
     assert_eq!(done.stamps.len(), 2);
     let stamped = done.stamped.expect("a note");
     assert_eq!(stamped.first, Path::new("dist/a.json"));
-    assert_eq!((stamped.count, stamped.name.as_str()), (2, "dist"));
+    assert_eq!(stamped.count, 2);
 }
 
 #[test]
-fn a_read_file_that_changed_withholds_this_pass_and_names_its_folder() {
+fn a_read_file_that_changed_withholds_this_pass_and_keeps_its_exact_path() {
     let checkout = Checkout::new(&["data/report.xml", "kept"]);
     let observed = seen(&[checkout.at("kept")], &[checkout.at("data/report.xml")]);
     let done = checkout.conclude(observed, &[], BOUND);
@@ -81,10 +75,7 @@ fn a_read_file_that_changed_withholds_this_pass_and_names_its_folder() {
         why.contains("dist/data/report.xml") && why.contains("changed"),
         "{why}"
     );
-    assert_eq!(
-        done.changed,
-        Some((PathBuf::from("dist/data/report.xml"), "dist".into()))
-    );
+    assert_eq!(done.changed, Some(PathBuf::from("dist/data/report.xml")));
     assert!(done.stamps.is_empty(), "a withheld pass needs no stamp");
 }
 
