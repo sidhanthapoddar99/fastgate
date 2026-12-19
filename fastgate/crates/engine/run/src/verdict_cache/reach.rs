@@ -168,14 +168,20 @@ pub(super) fn reach(
     containers: bool,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
     uses_go: impl Fn(usize),
+    preparation: Option<&mut Option<Unkeyable>>,
 ) -> Result<Reach, Unkeyable> {
     let reader = walk(sources, files, env, containers, commands);
     reader.uses_go.iter().copied().for_each(uses_go);
-    if reader.reasons.is_empty() {
-        Ok(reader.found)
-    } else {
-        Err(reader.explain())
+    if !reader.reasons.is_empty() {
+        let why = reader.explain();
+        // Shared steps still need the file proof of an always-fresh
+        // command. Return its veto before any pass lookup is possible.
+        let Some(refusal) = preparation else {
+            return Err(why);
+        };
+        refusal.get_or_insert(why);
     }
+    Ok(reader.found)
 }
 
 fn walk<'a>(

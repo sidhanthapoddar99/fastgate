@@ -42,6 +42,7 @@ fn diagnostic_proof_depends_on_the_caller_even_with_a_warm_parse() {
                 .iter()
                 .map(|file| (dir.path().into(), vec!["sh".into(), file.to_string()])),
             |_| {},
+            None,
         )
     };
     assert!(run(&["message.sh"]).is_ok());
@@ -148,6 +149,7 @@ fn startup_files_and_inherited_functions_do_not_prove_a_builtin() {
             false,
             [(dir.path().into(), args)],
             |_| {},
+            None,
         )
         .unwrap_err();
         assert!(why.0.contains("docker"), "{binding}");

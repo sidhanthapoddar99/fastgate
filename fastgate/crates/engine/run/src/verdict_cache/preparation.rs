@@ -133,7 +133,7 @@ impl Run<'_> {
         }
     }
 
-    fn worker_revision(&self, target: &str) -> Option<&Revision> {
+    pub(super) fn worker_revision(&self, target: &str) -> Option<&Revision> {
         self.revisions.as_ref()?.get(target)?.as_ref()
     }
 

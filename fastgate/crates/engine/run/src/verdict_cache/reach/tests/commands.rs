@@ -433,7 +433,8 @@ fn common_script_has_two_independent_command_contexts() {
                 &Default::default(),
                 false,
                 commands,
-                |_| {}
+                |_| {},
+                None,
             )
             .unwrap()
             .git

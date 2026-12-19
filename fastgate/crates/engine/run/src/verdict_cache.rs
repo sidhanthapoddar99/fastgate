@@ -328,12 +328,10 @@ impl<'a> Run<'a> {
         digest: Option<String>,
         started_at: Option<(i64, i64)>,
     ) {
-        // A multiply owned part has no unique key. Its worker was already
-        // excluded from lookup and must not compare one parent's key to another.
+        // Even a part excluded from pass lookup can have a shared recipe
+        // whose post-step snapshot the worker must verify.
         let target = target.into();
-        if let Some(digest) = digest
-            && !self.looked.contains(&target)
-        {
+        if let Some(digest) = digest {
             self.starting_snapshots.insert(target, digest);
         }
         self.run_started = started_at;
@@ -525,7 +523,7 @@ impl<'a> Run<'a> {
             let moment = moments.find(|(files, _)| Arc::ptr_eq(files, &pending.before.files));
             let (_, listing) = moment.expect("each look has its moment after");
             let listing = listing.as_ref().map_err(Clone::clone)?;
-            reader.snapshot(name, &pending.environment, &pending.launched, listing)
+            reader.snapshot(name, &pending.environment, &pending.launched, listing, None)
         });
         let mut ready: BTreeMap<usize, (Pending, Result<Snapshot, Unkeyable>)> = jobs
             .into_iter()
@@ -908,6 +906,16 @@ impl Run<'_> {
         asked: Vec<(String, BTreeMap<String, String>)>,
         above: &[String],
     ) -> Decided {
+        // A worker with a multiply owned part cannot reuse or store its
+        // pass. Still verify this parent's preparation against its files.
+        if self.revisions.is_some()
+            && let [(name, _)] = asked.as_slice()
+            && self.looked.contains(name)
+        {
+            self.above.insert(name.clone(), above.to_vec());
+            self.snapshots(&asked);
+            return Decided::default();
+        }
         let mut once = Vec::new();
         for (target, environment) in asked {
             if self.looked.insert(target.clone()) {
@@ -936,6 +944,7 @@ impl Run<'_> {
         seal: &preparation::Seal,
     ) -> Result<(), Unkeyable> {
         let prior = self.starting_snapshots.get(target);
+        let now = now.or_else(|| self.worker_revision(target).map(|row| &row.snapshot));
         if prior.is_some() && prior == now && self.confirms(target, seal) {
             return Ok(());
         }

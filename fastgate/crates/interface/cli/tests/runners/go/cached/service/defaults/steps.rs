@@ -17,6 +17,17 @@ fn check_step(guard: &Service, targets: &[&str]) {
     guard.write("settings", "GOFLAGS=-p=2 -tags=integration\n");
     let (first, code) = guard.check(targets);
     assert_eq!(code, 0, "{first}");
+    if targets.len() > 1 {
+        assert_eq!(first["steps"].as_array().unwrap().len(), 1, "{first}");
+        for name in targets {
+            let row = crate::common::target(&first, name);
+            assert!(row["reused"].is_null(), "{row}");
+            assert!(
+                row["cache"]["why"].as_str().unwrap().contains("docker"),
+                "{row}"
+            );
+        }
+    }
     guard.write("image", "bad");
     let (second, code) = guard.check(targets);
     assert_eq!(code, 3, "{second}");
