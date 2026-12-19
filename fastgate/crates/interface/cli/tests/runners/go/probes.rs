@@ -109,10 +109,186 @@ fn graph_only_local_replace_asks_go_list_afresh_after_run() {
     assert!(before >= 3, "{doc}");
     assert_eq!(
         after, before,
-        "local directory replace in go.mod must ask go list afresh after the run: {}",
+        "local directory replace outside checkout must ask go list afresh after the run: {}",
         doc["stages"]
     );
     assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
+}
+
+#[test]
+fn in_checkout_local_replace_reuses_go_list_after_run() {
+    let sample = project(PASSES);
+    let dir = sample.dir.path();
+    fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
+    fs::remove_file(dir.join("fixture_test.go")).expect("remove root test");
+    fs::remove_file(dir.join("go.mod")).expect("remove root go.mod");
+    fs::create_dir_all(dir.join("app")).expect("app dir");
+    fs::create_dir_all(dir.join("lib/used")).expect("lib/used dir");
+    fs::write(
+        dir.join("lib/go.mod"),
+        "module example.test/lib\n\ngo 1.24\n",
+    )
+    .expect("lib go.mod");
+    fs::write(dir.join("lib/go.sum"), "").expect("lib go.sum");
+    fs::write(
+        dir.join("lib/used/used.go"),
+        "package used\nconst Value = \"ok\"\n",
+    )
+    .expect("used.go");
+    fs::write(
+        dir.join("app/go.mod"),
+        "module example.test/app\n\ngo 1.24\n\nrequire example.test/lib v0.0.0\n\nreplace example.test/lib => ../lib\n",
+    )
+    .expect("app go.mod");
+    fs::write(
+        dir.join("app/app_test.go"),
+        "package app\nimport (\n\t\"example.test/lib/used\"\n\t\"testing\"\n)\nfunc TestUsed(t *testing.T) {\n\tif used.Value != \"ok\" { t.Fatal(used.Value) }\n}\n",
+    )
+    .expect("app_test.go");
+    let cfg = "\
+[target.go]
+runner = 'go'
+cwd = 'app'
+packages = ['./...']
+threads = 2
+[target.go.env]
+GOENV = 'off'
+GOFLAGS = ''
+GOTOOLCHAIN = 'local'
+";
+    crate::common::write_project(dir.join("fastgate.toml"), cfg).expect("config");
+    crate::common::git(dir, &["add", "-A"]);
+    crate::common::git(dir, &["commit", "-qm", "monorepo local replace"]);
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    let (before, after) = asked(&doc);
+    assert!(before >= 3, "{doc}");
+    assert_eq!(
+        after,
+        before - 1,
+        "in-checkout local replace must still reuse go list after the run: {}",
+        doc["stages"]
+    );
+    assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
+}
+
+#[test]
+fn local_replace_reruns_on_used_edit_and_reuses_on_unused_edit() {
+    let sample = project(PASSES);
+    let dir = sample.dir.path();
+    fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
+    fs::remove_file(dir.join("fixture_test.go")).expect("remove root test");
+    fs::remove_file(dir.join("go.mod")).expect("remove root go.mod");
+    fs::create_dir_all(dir.join("app")).expect("app dir");
+    fs::create_dir_all(dir.join("lib/used")).expect("lib/used dir");
+    fs::create_dir_all(dir.join("lib/unused")).expect("lib/unused dir");
+    fs::write(
+        dir.join("lib/go.mod"),
+        "module example.test/lib\n\ngo 1.24\n",
+    )
+    .expect("lib go.mod");
+    fs::write(dir.join("lib/go.sum"), "").expect("lib go.sum");
+    fs::write(
+        dir.join("lib/used/used.go"),
+        "package used\nconst Value = \"ok\"\n",
+    )
+    .expect("used.go");
+    fs::write(
+        dir.join("lib/unused/unused.go"),
+        "package unused\nconst Other = 1\n",
+    )
+    .expect("unused.go");
+    fs::write(
+        dir.join("app/go.mod"),
+        "module example.test/app\n\ngo 1.24\n\nrequire example.test/lib v0.0.0\n\nreplace example.test/lib => ../lib\n",
+    )
+    .expect("app go.mod");
+    fs::write(
+        dir.join("app/app_test.go"),
+        "package app\nimport (\n\t\"example.test/lib/used\"\n\t\"testing\"\n)\nfunc TestUsed(t *testing.T) {\n\tif used.Value != \"ok\" { t.Fatal(used.Value) }\n}\n",
+    )
+    .expect("app_test.go");
+    let cfg = "\
+[boundary.app]
+paths = ['app/**']
+[target.go]
+boundary = 'app'
+runner = 'go'
+cwd = 'app'
+packages = ['./...']
+threads = 2
+[target.go.env]
+GOENV = 'off'
+GOFLAGS = ''
+GOTOOLCHAIN = 'local'
+";
+    crate::common::write_project(dir.join("fastgate.toml"), cfg).expect("config");
+    crate::common::git(dir, &["add", "-A"]);
+    crate::common::git(dir, &["commit", "-qm", "scoped monorepo local replace"]);
+
+    let run_kept = || {
+        let mut command = sample.kept_command();
+        for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
+            command.env_remove(name);
+        }
+        if let Some(cache) = super::seed::suite_cache() {
+            command.env("GOCACHE", cache);
+        }
+        let out = command
+            .current_dir(dir)
+            .args(["run", "go", "--json", "--why"])
+            .output()
+            .expect("run fastgate");
+        crate::common::document(&out)
+    };
+
+    // Prime verified pass.
+    let (doc, exit) = run_kept();
+    assert_eq!(exit, 0, "prime run should pass: {doc}");
+    assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
+
+    // Edit an unused file inside the local replace: target must reuse its warm pass.
+    fs::write(
+        dir.join("lib/unused/unused.go"),
+        "package unused\nconst Other = 2\n",
+    )
+    .expect("edit unused");
+    let (doc, exit) = run_kept();
+    assert_eq!(exit, 0, "unused edit should pass: {doc}");
+    assert!(
+        !target(&doc, "go")["reused"].is_null(),
+        "editing an unused file in a local replace must still reuse the warm pass: {doc}"
+    );
+
+    // Edit a used file inside the local replace: target must rerun and fail.
+    fs::write(
+        dir.join("lib/used/used.go"),
+        "package used\nconst Value = \"broken\"\n",
+    )
+    .expect("edit used");
+    let (doc, exit) = run_kept();
+    assert_ne!(
+        exit, 0,
+        "editing a used package in a local replace must rerun and fail: {doc}"
+    );
+    assert!(target(&doc, "go")["reused"].is_null(), "{doc}");
+    assert!(doc.to_string().contains("TestUsed"), "{doc}");
+
+    // Restore used.go, re-prime, then edit lib/go.sum: target must rerun.
+    fs::write(
+        dir.join("lib/used/used.go"),
+        "package used\nconst Value = \"ok\"\n",
+    )
+    .expect("restore used");
+    let (doc, exit) = run_kept();
+    assert_eq!(exit, 0, "re-prime should pass: {doc}");
+    fs::write(dir.join("lib/go.sum"), "\n").expect("edit lib go.sum");
+    let (doc, exit) = run_kept();
+    assert_eq!(exit, 0, "go.sum edit should rerun and pass: {doc}");
+    assert!(
+        target(&doc, "go")["reused"].is_null(),
+        "editing a replaced module's go.sum must invalidate the warm pass and rerun: {doc}"
+    );
 }
 
 #[test]

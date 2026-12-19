@@ -119,12 +119,20 @@ impl Module {
     }
 
     pub(crate) fn folder(&self) -> &Path {
-        &self.dir
+        self.replace
+            .as_deref()
+            .filter(|by| by.version.is_empty() && !by.dir.as_os_str().is_empty())
+            .map_or(self.dir.as_path(), |by| by.dir.as_path())
     }
 
     /// The `go.mod` that Go read for the module, which sets the language version and the runtime
     /// settings its code builds with.
     pub(crate) fn go_mod(&self) -> Option<&Path> {
-        Some(self.go_mod.as_path()).filter(|path| !path.as_os_str().is_empty())
+        let replaced = self
+            .replace
+            .as_deref()
+            .filter(|by| by.version.is_empty())
+            .and_then(|by| Some(by.go_mod.as_path()).filter(|p| !p.as_os_str().is_empty()));
+        replaced.or_else(|| Some(self.go_mod.as_path()).filter(|path| !path.as_os_str().is_empty()))
     }
 }

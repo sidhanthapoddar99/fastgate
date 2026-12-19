@@ -219,19 +219,37 @@ fn the_list_rests_on_the_files_that_name_the_modules() {
         Some(vec![gomod.clone(), vendor])
     );
 
-    // A local directory `replace` in `go.mod` can change MVS selection even without listed
-    // packages, so reuse must be disabled; a versioned `replace` stays reusable.
-    let local_dir = tempfile::tempdir().expect("local replace dir");
-    let local_mod = local_dir.path().join("go.mod");
+    // A local directory `replace` in `go.mod` names the replaced module's `go.mod` (and `go.sum`
+    // when present) so in-checkout monorepo replaces still reuse `go list`; only an unparseable
+    // `go.mod` or malformed `replace` refuses reuse. A versioned `replace` stays reusable.
+    let mono = tempfile::tempdir().expect("monorepo dir");
+    let app_dir = mono.path().join("app");
+    let tools_dir = mono.path().join("tools");
+    std::fs::create_dir_all(&app_dir).expect("app dir");
+    std::fs::create_dir_all(&tools_dir).expect("tools dir");
+    let local_mod = app_dir.join("go.mod");
+    let tools_mod = tools_dir.join("go.mod");
+    let tools_sum = tools_dir.join("go.sum");
     std::fs::write(
         &local_mod,
-        "module x\n\ngo 1.16\n\nreplace example.org/tools => ../tools\n",
+        "module x\n\ngo 1.24\n\nreplace example.org/tools => ../tools\n",
     )
     .expect("local go.mod");
+    std::fs::write(&tools_mod, "module example.org/tools\n\ngo 1.24\n").expect("tools go.mod");
+    std::fs::write(&tools_sum, "").expect("tools go.sum");
     assert_eq!(
         named(local_mod.to_str().expect("utf8"), "off"),
+        Some(vec![local_mod.clone(), tools_mod, tools_sum]),
+        "local directory replace in go.mod must name the replaced module's go.mod and go.sum"
+    );
+
+    let bad_dir = tempfile::tempdir().expect("malformed replace dir");
+    let bad_mod = bad_dir.path().join("go.mod");
+    std::fs::write(&bad_mod, "module x\n\nreplace example.org/tools\n").expect("bad go.mod");
+    assert_eq!(
+        named(bad_mod.to_str().expect("utf8"), "off"),
         None,
-        "local directory replace in go.mod must disable go list reuse"
+        "malformed replace directive without target must refuse go list reuse"
     );
 
     let ver_dir = tempfile::tempdir().expect("versioned replace dir");

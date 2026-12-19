@@ -4,6 +4,9 @@
 //! modules build, and the folder of each package, which a key that the reads table narrows counts
 //! in place of the whole module. Whatever this cannot place is an error, so the target runs fresh.
 
+#[path = "pass/gomod.rs"]
+mod gomod;
+
 use crate::goflags;
 use crate::listed::{self, Listed};
 use crate::settings::Settings;
@@ -71,6 +74,14 @@ fn beside(
         OsString::from,
     );
     let mut files = settings.work();
+    if matches!(settings.get("GOWORK"), "" | "off") {
+        let gomod_path = settings.get("GOMOD");
+        if !matches!(gomod_path, "" | "off" | "/dev/null" | "NUL")
+            && let Ok(replaces) = gomod::local_replace_manifests(Path::new(gomod_path))
+        {
+            files.extend(replaces);
+        }
+    }
     let compilers = compilers(settings, (top, cwd, &search), question, &mut found.facts);
     files.extend(compilers.files);
     match settings.profile(cwd) {
@@ -198,10 +209,9 @@ pub(crate) fn settled_by(asked: &ToolQuery) -> Vec<Settles> {
     vec![release, settings]
 }
 
-/// The files that name the main module and vendor list, as `go env -json` printed them.
-/// Workspace mode loads every member's manifest, GOPATH / outside-module runs have no single
-/// manifest, and a main `go.mod` with a local directory `replace` can change MVS selection even
-/// when no package from the replaced module is listed; all three return `None` to ask Go afresh.
+/// The files that name the main module, any local directory replacements, and the vendor list, as
+/// `go env -json` printed them. Workspace mode loads every member's manifest and GOPATH /
+/// outside-module runs have no single manifest, so both return `None` to ask Go afresh.
 fn module_files(printed: &str) -> Option<Vec<PathBuf>> {
     let settings = Settings::read(printed).ok()?;
     if !matches!(settings.get("GOWORK"), "" | "off") {
@@ -212,121 +222,16 @@ fn module_files(printed: &str) -> Option<Vec<PathBuf>> {
         return None;
     }
     let gomod_path = Path::new(gomod);
-    if has_local_replace(gomod_path) {
-        return None;
-    }
+    let replaces = gomod::local_replace_manifests(gomod_path).ok()?;
     let mut files = vec![gomod_path.to_owned()];
+    if let Some(sum) = gomod::sum_beside(gomod_path) {
+        files.push(sum);
+    }
     if let Some(vendor) = settings.vendor() {
         files.push(vendor);
     }
+    files.extend(replaces);
     Some(files)
-}
-
-/// Whether `go.mod` declares any local directory `replace` directive (or cannot be read safely).
-/// Per Go's module specification, in non-workspace mode only the main module's `go.mod` can apply
-/// `replace` directives, and a versioned replacement always carries a `v`-prefixed version token
-/// on the right-hand side of `=>`.
-fn has_local_replace(gomod: &Path) -> bool {
-    const MAX_MOD_BYTES: usize = 4 << 20;
-    if fastgate_base::forbidden(gomod) {
-        return true;
-    }
-    let Ok(Some(bytes)) = fastgate_base::fs::regular::read(gomod, MAX_MOD_BYTES) else {
-        return true;
-    };
-    let Ok(text) = std::str::from_utf8(&bytes) else {
-        return true;
-    };
-    let mut in_block = false;
-    for raw_line in text.lines() {
-        let tokens = tokenize_mod_line(raw_line);
-        if tokens.is_empty() {
-            continue;
-        }
-        if in_block {
-            if tokens[0] == ")" {
-                in_block = false;
-                continue;
-            }
-            if is_local_replace_spec(&tokens) {
-                return true;
-            }
-            continue;
-        }
-        if tokens[0] != "replace" {
-            continue;
-        }
-        let rest = &tokens[1..];
-        if rest.first().is_some_and(|tok| tok == "(") {
-            let inner = &rest[1..];
-            if let Some(close) = inner.iter().position(|tok| tok == ")") {
-                if !inner[..close].is_empty() && is_local_replace_spec(&inner[..close]) {
-                    return true;
-                }
-            } else {
-                if !inner.is_empty() && is_local_replace_spec(inner) {
-                    return true;
-                }
-                in_block = true;
-            }
-        } else if is_local_replace_spec(rest) {
-            return true;
-        }
-    }
-    in_block
-}
-
-fn is_local_replace_spec(tokens: &[String]) -> bool {
-    let Some(arrow) = tokens.iter().position(|tok| tok == "=>") else {
-        return true;
-    };
-    let rhs = &tokens[arrow + 1..];
-    !(rhs.len() == 2 && rhs[1].starts_with('v'))
-}
-
-fn flush_token(tokens: &mut Vec<String>, current: &mut String) {
-    if !current.is_empty() {
-        tokens.push(std::mem::take(current));
-    }
-}
-
-fn read_quoted(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, quote: char) -> String {
-    let mut out = String::new();
-    while let Some(c) = chars.next() {
-        if quote == '"' && c == '\\' {
-            if let Some(esc) = chars.next() {
-                out.push(esc);
-            }
-        } else if c == quote {
-            break;
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-fn tokenize_mod_line(line: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut chars = line.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '/' if chars.peek() == Some(&'/') => break,
-            '"' | '`' => {
-                flush_token(&mut tokens, &mut current);
-                tokens.push(read_quoted(&mut chars, ch));
-            }
-            '(' | ')' => {
-                flush_token(&mut tokens, &mut current);
-                tokens.push(ch.to_string());
-            }
-            c if c.is_whitespace() => flush_token(&mut tokens, &mut current),
-            c => current.push(c),
-        }
-    }
-    flush_token(&mut tokens, &mut current);
-    tokens
 }
 
 /// The checkout files and module folders that an earlier `go list` answer rests on: every own or
@@ -355,7 +260,10 @@ pub(crate) fn settled_answer(
     let mut folders = BTreeSet::new();
     for own in &listed.own {
         folders.insert(own.module.clone());
-        files.extend(own.go_mod.iter().cloned());
+        if let Some(go_mod) = &own.go_mod {
+            files.insert(go_mod.clone());
+            files.extend(gomod::sum_beside(go_mod));
+        }
         files.extend(own.files.iter().cloned());
     }
     files.extend(vendored_files(&listed, vendor.as_deref()));
@@ -456,7 +364,8 @@ fn own(
     for own in listed.own {
         folders.insert(own.module);
         packages.insert(own.dir);
-        files.extend(own.files.into_iter().chain(own.go_mod));
+        let sum = own.go_mod.as_deref().and_then(gomod::sum_beside);
+        files.extend(own.files.into_iter().chain(own.go_mod).chain(sum));
     }
     if let Some(private) = files.iter().find(|path| fastgate_base::forbidden(path)) {
         let shown = private.display();
