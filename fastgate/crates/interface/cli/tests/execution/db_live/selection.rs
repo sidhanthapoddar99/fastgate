@@ -100,7 +100,9 @@ fn read_audit_starts_the_database_pool_only_on_its_own_grant() {
     // A pytest suite with worker databases keys its pass on the database, so its worker
     // database no longer keeps an ordinary run from storing a pass.
     let normal = assert_json_exit(&invoke(&["run", "py", "--cache", "--json"]), 0);
-    let why = normal["targets"][0]["cache"]["why"].as_str().unwrap_or_default();
+    let why = normal["targets"][0]["cache"]["why"]
+        .as_str()
+        .unwrap_or_default();
     assert!(!why.contains("worker database"), "{normal}");
     super::pytest::assert_no_workers(&sample);
 }
