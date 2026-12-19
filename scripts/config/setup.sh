@@ -92,4 +92,4 @@ if [[ -f lefthook.yml && -e .git ]]; then
   require_tools lefthook || die "setup requires lefthook"
   lefthook install || die "lefthook install failed"
 fi
-say "next: ctl test"
+say "next: fastgate gate, in a slot from ctl worktree create <branch>"

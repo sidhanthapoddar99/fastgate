@@ -32,4 +32,4 @@ No workspace crate.
 
 Unit tests sit beside the code: the diagnostic's in `src/lib.rs`, the code registry's range and uniqueness check, and the check that a retired id is never defined again, in `src/codes.rs`, and the findings', report's and SARIF writer's in their own files under `src/findings/`. The integration tests are in `tests/findings_outputs.rs`; they check unit evidence and SARIF output against the schema in `tests/fixtures/sarif-schema-2.1.0.json`.
 
-Run them with `./ctl test fastgate -- <filter>` from the repo root, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-diag`.
+Run them with `fastgate run shared` from the repo root, or `fastgate run shared --filter <part of a name>` for some, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-diag`.

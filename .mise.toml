@@ -6,8 +6,8 @@ rust = { version = "1.100.1", components = "clippy,rustfmt" }   # the Rust app; 
 jq = "1.8.2"                  # ctl itself: stack start, controller locks, migrations, stop. Every repo keeps it
 go = "1.27.4"                 # native Go runner fixtures
 "github:wild-linker/wild" = { version = "0.11.0", os = ["linux"], asset_pattern = 'wild-linker-*-{{ arch(x64="x86_64", arm64="aarch64") }}-unknown-linux-gnu.tar.gz' }
-# Optional tools go here when the user adds the piece: lefthook for git hooks; gitleaks,
-# cargo-audit and govulncheck for `ctl gate audit`. Per-app tools are pinned in the app's own manifest.
+# Optional tools go here when the user adds the piece, such as lefthook for git hooks. Per-app tools
+# are pinned in the app's own manifest.
 
 [env]
 _.path = ["{{ config_root }}"]   # ctl runs bare
