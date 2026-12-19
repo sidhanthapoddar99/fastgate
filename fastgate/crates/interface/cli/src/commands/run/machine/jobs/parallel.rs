@@ -98,6 +98,8 @@ struct Batch {
     /// The threads the shared steps hold while they run. Only the leaves that need no step start
     /// until they end.
     preparing: Option<u32>,
+    /// The shared steps run with no leaf beside them.
+    steps_alone: bool,
     /// The shared steps ended and no leaf that needs them has started yet, so those that start
     /// next waited for the run's setup.
     after_steps: bool,
@@ -170,6 +172,7 @@ impl Driver<'_, '_> {
             steps: Vec::new(),
             prepared: None,
             preparing: None,
+            steps_alone: false,
             after_steps: false,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
@@ -269,15 +272,16 @@ impl Driver<'_, '_> {
             let mut charge = charge::Charge::new(self, batch, send.clone());
             let result = (|| {
                 if let Some(steps) = steps {
+                    batch.steps_alone = steps.alone;
                     let width = self.steps_width(batch);
-                    let (send, builds) = (send.clone(), batch.builds.clone());
+                    let (send, builds, abort) = (send.clone(), batch.builds.clone(), &abort);
                     thread::Builder::new()
                         .spawn_scoped(scope, move || {
                             // A panic still ends the steps with a fault, which stops the run and its
                             // workers: whether the steps' processes retired is not known.
                             let done =
                                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    self.run_steps(steps, width, &builds, dir)
+                                    self.run_steps(steps, width, &builds, (dir, abort))
                                 }))
                                 .unwrap_or_else(|_| {
                                     Err(fault("the shared steps' supervisor panicked"))
@@ -511,7 +515,7 @@ impl Driver<'_, '_> {
         let config = &self.work.loaded.config;
         batch.graph.nodes().any(|id| {
             batch.graph.state(id) == Some(State::Ready)
-                && (batch.preparing.is_none() || !prepare::needs_steps(config, id))
+                && !prepare::waits_for_steps(config, batch, id)
         })
     }
 
@@ -526,7 +530,7 @@ impl Driver<'_, '_> {
             .graph
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready))
-            .filter(|id| batch.preparing.is_none() || !prepare::needs_steps(config, id))
+            .filter(|id| !prepare::waits_for_steps(config, batch, id))
             .peekable();
         if ready.peek().is_none() {
             return BTreeMap::new();

@@ -139,6 +139,28 @@ pub fn wait(
     wait_with(child, limits, started, out, err, kill, &mut spawn)
 }
 
+/// [`wait`], asking `observe` meanwhile whether the child must stop, so a stop ends it at once.
+pub fn wait_observed(
+    child: Producer,
+    limits: &Limits,
+    started: Instant,
+    (out, err): (&mut dyn FnMut(&str), &mut dyn FnMut(&str)),
+    kill: &mut dyn FnMut() -> bool,
+    observe: &mut dyn FnMut() -> Observation,
+) -> Result<Drained, MonitorFailed> {
+    monitor(
+        child,
+        limits,
+        started,
+        out,
+        err,
+        kill,
+        &mut spawn,
+        None,
+        Some(observe),
+    )
+}
+
 /// Sees each piece of a bounded stream the moment it is read, so a caller can time what a tool
 /// printed, or act on its records, while it still runs.
 pub type Watch = Arc<dyn Fn(&[u8]) + Send + Sync>;

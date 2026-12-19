@@ -10,15 +10,25 @@ use fastgate_run::session::{Preparation, Prepared, graph::State};
 use fastgate_workspace::config::{Config, JobId};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The shared steps of a run, ready to start.
 pub(super) struct Steps<'a> {
     recipe: &'a [String],
     staging: PathBuf,
+    /// Whether the steps must run with nothing beside them, because their processes cannot be
+    /// ended or shown ended apart from the run's other processes.
+    pub(super) alone: bool,
 }
 
 /// What the shared steps left: the result the leaves that need them read, and each step's report.
 pub(super) type Done = Result<(Prepared, Vec<Value>), Failure>;
+
+/// Whether the leaf `id` may not start while the shared steps of `batch` run: it needs one of
+/// them, or the steps must run alone.
+pub(super) fn waits_for_steps(config: &Config, batch: &Batch, id: &JobId) -> bool {
+    batch.preparing.is_some() && (batch.steps_alone || needs_steps(config, id))
+}
 
 /// Whether the leaf `id` needs a step, through its target or its part.
 pub(super) fn needs_steps(config: &Config, id: &JobId) -> bool {
@@ -50,17 +60,23 @@ impl Driver<'_, '_> {
             .capture
             .begin_staging()
             .map_err(|e| fault(format!("cannot create shared staging folder: {e}")))?;
-        Ok(Some(Steps { recipe, staging }))
+        let alone = !fastgate_run::session::run_apart(worker_unit(self.lease)?.as_ref());
+        Ok(Some(Steps {
+            recipe,
+            staging,
+            alone,
+        }))
     }
 
     /// The threads the shared steps hold while they run: every thread when no ready leaf can run
     /// beside them, else half, rounded up, because every leaf that needs them waits for them.
     pub(super) fn steps_width(&self, batch: &Batch) -> u32 {
         let config = &self.work.loaded.config;
-        let beside = batch
-            .graph
-            .nodes()
-            .any(|id| batch.graph.state(id) == Some(State::Ready) && !needs_steps(config, id));
+        let beside = !batch.steps_alone
+            && batch
+                .graph
+                .nodes()
+                .any(|id| batch.graph.state(id) == Some(State::Ready) && !needs_steps(config, id));
         if beside {
             batch.width.div_ceil(2)
         } else {
@@ -68,13 +84,15 @@ impl Driver<'_, '_> {
         }
     }
 
-    /// Runs the shared steps on `width` threads, and stops at the first that fails.
+    /// Runs the shared steps on `width` threads, and stops at the first that fails. They stop, the
+    /// one that runs included, as soon as the run stops its workers: on an interrupt, an abort or
+    /// a fail-fast stop, because no leaf that needs them starts after that.
     pub(super) fn run_steps(
         &self,
         steps: Steps<'_>,
         width: u32,
         builds: &super::BuildFolder,
-        dir: &Folder,
+        (dir, abort): (&Folder, &AtomicBool),
     ) -> Done {
         let config = &self.work.loaded.config;
         let share = self.preparation_share(width, builds)?;
@@ -88,6 +106,11 @@ impl Driver<'_, '_> {
                 dir,
                 staging: steps.staging,
                 filter: self.work.filter,
+                stop: &|| {
+                    abort.load(Ordering::Acquire)
+                        || self.interrupt.requested()
+                        || fastgate_base::sync::lock(&self.stop).is_some()
+                },
             }
             .run(steps.recipe, &share)
         });

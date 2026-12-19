@@ -22,7 +22,7 @@ pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetComplet
 pub(crate) use parts::case_name;
 pub use parts::{PartReport, StopReason};
 pub use reuse::{keyed_environment, may_reuse, reused_report};
-pub use steps::{Preparation, Prepared};
+pub use steps::{Preparation, Prepared, run_apart};
 
 use crate::contract::{BuilderCompiler, CasePriority, Filter};
 use crate::driver::Event;

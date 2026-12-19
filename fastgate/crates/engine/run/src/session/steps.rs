@@ -32,6 +32,13 @@ pub struct Preparation<'a> {
     pub dir: &'a fastgate_base::fs::claimed::Claimed,
     pub staging: PathBuf,
     pub filter: Option<&'a crate::contract::Filter>,
+    /// Whether the run stopped, so no further step starts and the one that runs ends at once.
+    pub stop: &'a dyn Fn() -> bool,
+}
+
+/// The stop of a target's own steps, which end with the target's worker.
+fn never() -> bool {
+    false
 }
 
 impl Request<'_> {
@@ -57,6 +64,10 @@ impl Preparation<'_> {
             failed: None,
         };
         for name in names {
+            if (self.stop)() {
+                result.failed = Some((name.clone(), Some(STOPPED.to_owned())));
+                break;
+            }
             if !run_one(&self, name, &mut done, share.unit(), share) {
                 result.failed = Some((
                     name.clone(),
@@ -70,6 +81,20 @@ impl Preparation<'_> {
         (result, done.reports)
     }
 }
+
+/// Whether the shared steps' processes end, and are shown ended, apart from every other process of
+/// the run: each step has a slice of its own in `unit`, or the platform starts each producer in a
+/// process group or Job of its own. Where neither holds, a step's kill and the check that its tree
+/// ended reach every process of the run, so nothing may run beside the steps.
+pub fn run_apart(unit: Option<&fastgate_exec::isolation::Unit>) -> bool {
+    cfg!(not(target_os = "linux"))
+        || unit
+            .and_then(|unit| unit.target(FIRST_STEP_SLICE))
+            .is_some()
+}
+
+/// Why a step did not run or did not end: the run stopped first.
+const STOPPED: &str = "the run stopped before the step ended";
 
 /// The slices of steps are numbered from here, after any target's.
 const FIRST_STEP_SLICE: usize = 1000;
@@ -164,6 +189,7 @@ pub(super) fn run_needed(
             dir: req.dir,
             staging: req.staging(),
             filter: req.filter,
+            stop: &never,
         };
         if !run_one(&local, name, done, slice, share) {
             let why = done.reports.last().and_then(|report| report.why.clone());
@@ -247,7 +273,7 @@ fn one(
         &step.env,
         isolated,
     );
-    let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
+    let ended = launcher.run_until(&step.argv, Some(step.timeout), req.stop);
     let finished = launcher.finish();
     let id = format!("step.{name}");
     let (mut evidence, wall) = match &ended {
@@ -268,7 +294,8 @@ fn one(
     }
     let passed = verdict.status == TargetStatus::Passed;
     let why = why_failed(passed, ended.as_ref().err().map(|d| &**d), &evidence.faults)
-        .map(|why| launcher.redact(&why));
+        .map(|why| launcher.redact(&why))
+        .or_else(|| (!passed && (req.stop)()).then(|| STOPPED.to_owned()));
     StepReport {
         name: name.to_owned(),
         passed,
