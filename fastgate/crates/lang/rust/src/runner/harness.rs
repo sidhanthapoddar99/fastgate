@@ -249,7 +249,7 @@ fn list(
         .run
         .database
         .as_ref()
-        .map(|_| Copy::none(&launcher.launch_env().set));
+        .map(|_| Copy::none(&launcher.launch_env()));
     let output = launcher.native_case(NativeCase {
         cwd: &binary.cwd,
         folder: &folder,
