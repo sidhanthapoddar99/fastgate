@@ -49,6 +49,11 @@
       "description": "The rungs `fastgate gate` leaves out on purpose.",
       "default": {}
     },
+    "merge": {
+      "$ref": "#/$defs/MergeSection",
+      "description": "Where `fastgate merge` lands branches, and the project's commands around it.",
+      "default": {}
+    },
     "selection": {
       "$ref": "#/$defs/SelectionSection",
       "description": "How changed paths are found.",
@@ -332,6 +337,32 @@
         }
       ],
       "description": "A gate rung that a project's config can leave empty."
+    },
+    "MergeSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "into": {
+          "type": "string",
+          "description": "The branch that branches land on. Without it, the branch `origin/HEAD` names.",
+          "minLength": 1
+        },
+        "version": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The project's version command, as a program and its arguments. It runs in the merged\ncheckout before the gate, and what it changes is committed on the branch. `{base}` becomes\nthe old tip of the branch that receives the merge. fastgate never sets a version itself."
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A command, as a program and its arguments, that runs in the receiving branch's checkout\nonce a branch has landed, such as one that tags a version. `{commit}` becomes the landed\ncommit."
+        }
+      },
+      "description": "`[merge]`: where branches land and the project's own commands around a landing."
     },
     "SelectionSection": {
       "type": "object",

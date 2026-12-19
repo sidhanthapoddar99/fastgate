@@ -877,6 +877,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastgate-merge"
+version = "0.0.0"
+dependencies = [
+ "fastgate-base",
+ "fastgate-diag",
+ "fastgate-workspace",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "fastgate-queue"
 version = "0.0.0"
 dependencies = [

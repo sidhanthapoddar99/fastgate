@@ -25,7 +25,7 @@ use fastgate_diag::codes;
 pub use inherited::Inherited;
 pub use listing::LsFiles;
 pub use place::{Place, checkout_top, left_behind, top as checkout_root};
-pub use run::command;
+pub use run::{Ran, command, git as run_git};
 use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
