@@ -47,8 +47,8 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches, target: &str) -> Result<Outcome, Fa
     };
     let picked = crate::runview::named(&loaded, &[target.to_owned()])?;
     watchable(fastgate_reuse::observe::AVAILABLE)?;
-    let (mut outcome, audits) = crate::commands::run::audit::run(ctx, m, &loaded, &picked)?;
-    let ran = ran(&mut outcome);
+    let (outcome, audits) = crate::commands::run::audit::run(ctx, m, &loaded, &picked)?;
+    let ran = ran(outcome, &loaded, &mut diagnostics);
     report(&loaded, target, ran, audits, diagnostics)
 }
 
@@ -65,11 +65,22 @@ fn watchable(available: bool) -> Result<(), Failure> {
     }
 }
 
-/// The run's own JSON document, as its worker reported it.
-fn ran(outcome: &mut Outcome) -> Value {
-    let printed = outcome.supervised_output();
-    let text = printed.map(|printed| printed.stdout.as_str()).unwrap_or("");
-    serde_json::from_str(text).unwrap_or(Value::Null)
+/// Keep the run's exit and verdict. Cleanup failures warn the reader of a completed audit.
+fn ran(mut outcome: Outcome, loaded: &Loaded, diagnostics: &mut Vec<Diagnostic>) -> Value {
+    let Some(printed) = outcome.supervised_output() else {
+        return Value::Null;
+    };
+    let run = serde_json::from_str(&printed.stdout).unwrap_or(Value::Null);
+    let mut cleanup = outcome.all_diagnostics(true);
+    if !cleanup.is_empty() {
+        let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+        for d in &mut cleanup {
+            d.severity = fastgate_diag::Severity::Warning;
+            fastgate_run::judge::mask::mask_diagnostic(d, &|s| redactor.apply(s));
+        }
+        diagnostics.extend(cleanup);
+    }
+    run
 }
 
 fn report(

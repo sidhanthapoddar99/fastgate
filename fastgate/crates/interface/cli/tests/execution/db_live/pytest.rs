@@ -227,14 +227,7 @@ fn a_cleanup_that_fails_after_the_worker_keeps_its_verdicts() {
             .env("FG_TEST_COLD_MEMORY_MIB", "4096")
             .env("DOCKER_HOST", &host)
             .args(command);
-        let mut starter = Starter::spawn(&mut started, sample.dir.path());
-        starter.wait_for(
-            &sample.dir.path().join("ready"),
-            "the private servers to start",
-        );
-        let planted = plant_unreadable_closing(&sample);
-        std::fs::write(sample.dir.path().join("release"), "release\n").unwrap();
-        let out = starter.finish();
+        let out = fail_cleanup(&sample, &host, &mut started);
         let last = sample.run_env(&["last", "--json"], &[("DOCKER_HOST", &host)]);
         let last: serde_json::Value = serde_json::from_slice(&last.stdout).unwrap();
         let report = &last["last"]["report"];
@@ -255,12 +248,87 @@ fn a_cleanup_that_fails_after_the_worker_keeps_its_verdicts() {
                 "{report}"
             );
         }
-        for path in planted {
-            std::fs::remove_file(path).unwrap();
-        }
-        collect(&sample, &host);
-        assert_no_workers(&sample);
     }
+}
+
+/// An audit keeps the test verdict and explains why the run could not release its memory.
+#[test]
+fn a_read_audit_reports_failed_pool_cleanup_beside_the_verdict() {
+    let json = audit_with_failed_cleanup(true);
+    let report = assert_json_exit(&json, 0);
+    // This record blocks the worker's own close as well as the supervisor's retry.
+    assert_eq!(report["reads"]["run"]["status"], "not_run", "{report}");
+    assert_eq!(report["reads"]["run"]["exit_code"], 3, "{report}");
+    let warning = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["code"] == "FG7011")
+        .unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(warning["severity"], "warning");
+    assert!(
+        warning["cause"]
+            .as_str()
+            .unwrap()
+            .contains("could not retire the worker's database run")
+    );
+    assert!(
+        warning["notes"]
+            .to_string()
+            .contains("fastgate db gc --stop")
+    );
+
+    let text = audit_with_failed_cleanup(false);
+    assert!(text.status.success());
+    assert!(crate::common::stdout(&text).contains("(not_run)"));
+    let err = crate::common::stderr(&text);
+    assert!(
+        err.contains("could not retire the worker's database run"),
+        "{err}"
+    );
+    assert!(err.contains("External memory is still charged"), "{err}");
+    assert!(err.contains("fastgate db gc --stop"), "{err}");
+}
+
+fn audit_with_failed_cleanup(json: bool) -> std::process::Output {
+    let (sample, _fixture) = database_sample();
+    let host = docker_host();
+    super::selection::setup_audit(
+        &sample,
+        "mkfifo release && echo ready > ready && read -r token < release",
+    );
+    let mut command = sample.kept_command();
+    command
+        .envs([crate::common::FIXED_QUEUE])
+        .env("DOCKER_HOST", &host)
+        .args(["check", "--reads", "py"]);
+    if json {
+        command.arg("--json");
+    }
+    fail_cleanup(&sample, &host, &mut command)
+}
+
+/// Block retirement until the report is written, then recover only this fixture's pool.
+fn fail_cleanup(
+    sample: &Sample,
+    host: &str,
+    command: &mut std::process::Command,
+) -> std::process::Output {
+    let root = sample.dir.path();
+    let path = sample.home.path().join("report");
+    let stdout = std::fs::File::create(&path).unwrap();
+    let mut starter = Starter::with_stdout(command, root, stdout.into());
+    starter.wait_for(&root.join("ready"), "the private servers to start");
+    let planted = plant_unreadable_closing(sample);
+    std::fs::write(root.join("release"), "release\n").unwrap();
+    let mut out = starter.finish();
+    for path in planted {
+        std::fs::remove_file(path).unwrap();
+    }
+    collect(sample, host);
+    assert_no_workers(sample);
+    out.stdout = std::fs::read(path).unwrap();
+    out
 }
 
 /// The run's first template build waits for the test, then every build succeeds.

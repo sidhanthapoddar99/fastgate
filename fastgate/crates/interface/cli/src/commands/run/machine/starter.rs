@@ -251,7 +251,15 @@ impl Starter<'_> {
                 return Ok(interrupted_outcome(ctx, &warnings));
             }
         };
-        self.conclude(grant, history, finished, output, peaks, warnings)
+        // An audit renders its own report. Keep the cleanup diagnostics alongside the
+        // supervised output so it can distinguish them from failures inside the target.
+        let cleanup = if work.audit {
+            finished.2.clone()
+        } else {
+            Vec::new()
+        };
+        let outcome = self.conclude(grant, history, finished, output, peaks, warnings)?;
+        Ok(outcome.diagnostics(cleanup))
     }
 
     fn conclude(

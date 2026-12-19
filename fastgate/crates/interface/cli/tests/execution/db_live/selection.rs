@@ -62,12 +62,16 @@ cat > "$FASTGATE_EVENTS" <<'END'
 END
 "#;
 
+pub(super) fn setup_audit(sample: &Sample, before: &str) {
+    sample.write("README.md", "a read outside the key");
+    let config = CONFIG.replace("cache-inputs = \"never\"", "");
+    setup(sample, &config, &format!("{before}\n{PASS}"));
+}
+
 #[test]
 fn read_audit_starts_the_database_pool_only_on_its_own_grant() {
     let (sample, _fixture) = database_sample();
-    sample.write("README.md", "a read outside the key");
-    let config = CONFIG.replace("cache-inputs = \"never\"", "");
-    setup(&sample, &config, PASS);
+    setup_audit(&sample, "");
     let host = docker_host();
     let invoke = |words: &[&str]| {
         sample
