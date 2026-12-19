@@ -1,7 +1,7 @@
 //! Many at once against a real server: two runs that need one new template build it once, cases that
 //! run at the same time each get a copy of their own, and a run whose session is killed while its
-//! case runs is left to the case's wrapper and then to `gc`. Docker and the pinned image are
-//! required, and the test fails without them.
+//! case runs stops its case at once so `gc` drops its copy and forgets the run. Docker and the
+//! pinned image are required, and the test fails without them.
 //!
 //! The template build, each case, a session and a wrapper are this test binary run again, as the
 //! ignored `helper` test, which does what `FG_HELPER` says. Each scenario has its own marks folder,
@@ -75,7 +75,7 @@ fn concurrent_live() {
         control::fixture_worker_runs_both_hooks(root);
         control::a_partial_hook_cannot_block_control_close(root);
         isolation::ordinary_logins_end_with_their_copies(root);
-        a_killed_session_leaves_its_run_to_the_wrapper_and_then_to_gc(root);
+        a_killed_session_stops_its_case_and_leaves_cleanup_to_gc(root);
     });
 }
 
@@ -208,7 +208,7 @@ fn cases_at_once_each_get_a_copy_of_their_own(root: &Path) {
     assert!(session.close().failures.is_empty());
 }
 
-fn a_killed_session_leaves_its_run_to_the_wrapper_and_then_to_gc(root: &Path) {
+fn a_killed_session_stops_its_case_and_leaves_cleanup_to_gc(root: &Path) {
     let marks = home().marks();
     std::fs::write(marks.join("hold"), "").expect("hold");
     let mut command = std::process::Command::new(me());
@@ -220,16 +220,33 @@ fn a_killed_session_leaves_its_run_to_the_wrapper_and_then_to_gc(root: &Path) {
         .env("FG_DB_DIR", home().db_dir());
     let mut session = Starter::spawn(&mut command, &marks);
     session.wait_for(&marks.join("running"), "the wrapped case to start");
-    session.child.kill().expect("killed");
-    session.child.wait().expect("reaped");
     let run = std::fs::read_to_string(marks.join("run")).expect("the run");
+    let case_pid: u32 = std::fs::read_to_string(marks.join("running"))
+        .expect("case pid")
+        .trim()
+        .parse()
+        .expect("numeric case pid");
+    let case_id = fastgate_base::process::Identity::of(case_pid)
+        .expect("read case identity")
+        .expect("wrapped case is live");
+    let case_waiter = fastgate_base::process::ExitWaiter::new(&case_id).expect("pin wrapped case");
     let day = Stop::IdleFor(Duration::from_secs(86_400));
+    // While the foreground session and its wrapped case are live, GC keeps the copy and run.
     let report = common::collect(&home().db_dir(), day).expect("gc runs");
     assert!(
         report.dropped_copies.is_empty() && !report.forgotten_runs.contains(&run),
         "a run whose case still runs is kept: {report:?}"
     );
-    std::fs::write(marks.join("release"), "").expect("release");
+    // SIGKILLing the foreground session starter stops the wrapped case immediately without writing
+    // `release`, leaving cleanup of the orphaned copy to GC.
+    session.child.kill().expect("killed");
+    session.child.wait().expect("reaped");
+    assert!(
+        case_waiter
+            .wait(Instant::now() + Duration::from_secs(5))
+            .expect("wait for wrapped case"),
+        "wrapped case (pid {case_pid}) stayed alive after session starter SIGKILL"
+    );
     let mut dropped = Vec::new();
     wait_until(
         || {
@@ -239,15 +256,16 @@ fn a_killed_session_leaves_its_run_to_the_wrapper_and_then_to_gc(root: &Path) {
         },
         || format!("the orphaned database run {run} did not retire"),
     );
-    assert!(
-        dropped.is_empty(),
-        "the wrapper dropped its own copy: {dropped:?}"
+    assert_eq!(
+        dropped.len(),
+        1,
+        "gc dropped the orphaned copy left by the killed wrapper: {dropped:?}"
     );
     let cases = std::fs::read_to_string(marks.join("cases")).expect("the cases folder");
     let failures = wrap::broker_failures(Path::new(cases.trim()));
     assert!(
-        failures.is_empty(),
-        "the case ended with its result: {failures:?}"
+        failures.len() == 1 && failures[0].1.contains("killed or crashed"),
+        "the killed wrapper left an unfinished case record: {failures:?}"
     );
 }
 
