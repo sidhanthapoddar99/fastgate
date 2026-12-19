@@ -52,9 +52,9 @@ pub(super) fn tool(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
 }
 
 fn invalid(def: &TargetDef, split: bool, name: &str) -> Option<&'static str> {
-    if split || def.cache_inputs != CacheInputs::Never {
+    if split || def.cache_inputs == CacheInputs::Declared {
         return Some(
-            "use split = false and cache-inputs = \"never\" for an isolated pytest controller",
+            "use split = false and automatic or never cache inputs for an isolated pytest controller",
         );
     }
     if !fastgate_base::env::worker_urls_name(name)

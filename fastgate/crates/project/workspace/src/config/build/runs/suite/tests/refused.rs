@@ -6,9 +6,7 @@ use super::{suite, target};
 fn a_project_driver_keeps_launcher_words_before_args() {
     let root = tempfile::tempdir().unwrap();
     for runner in ["bun", "vitest"] {
-        let text = format!(
-            "runner = '{runner}'\ncache-inputs = 'never'\nlauncher = ['bun','run','check','{{args}}']"
-        );
+        let text = format!("runner = '{runner}'\nlauncher = ['bun','run','check','{{args}}']");
         let driver = suite(root.path(), &text);
         assert_eq!(driver.driver().unwrap(), ["bun", "run", "check"]);
     }
@@ -272,7 +270,10 @@ fn a_project_launcher_replaces_the_program_only_with_a_final_argument_list() {
         let body = format!("runner = 'bun'\ncache-inputs = 'never'\nlauncher = {launch}");
         assert_eq!(fault(&body).0, "FG2013");
     }
-    for extra in ["", "cache-inputs='never'\nexecutable='other'"] {
+    for extra in [
+        "cache-inputs='declared'",
+        "cache-inputs='never'\nexecutable='other'",
+    ] {
         let body = format!("runner = 'bun'\nlauncher = ['bun','run','check','{{args}}']\n{extra}");
         assert_eq!(fault(&body).0, "FG2013");
     }
