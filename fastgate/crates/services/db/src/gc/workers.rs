@@ -189,5 +189,5 @@ fn retire_published(
     if report.errors.len() != before || server::has_run_files(dir)? {
         return Err(refusal("could not retire the worker's database run"));
     }
-    remove_if_empty(db_dir, dir, &record.identity, record, report)
+    retire_ended(db_dir, dir, &record.identity, record, report)
 }

@@ -105,6 +105,7 @@ fn standalone_gc_releases_the_private_servers_of_a_killed_starter() {
         .args(["run", "py", "--json", "--no-fail-fast"]);
     let mut starter = Starter::spawn(&mut command, root);
     starter.wait_for(&root.join("ready"), "the private servers to start");
+    leave_a_worker_database(&sample, &host);
     let queue = store(&sample);
     let run = queue.scan().unwrap().leases[0].lease.run().clone();
     let lease = queue.lease_path(&run);
@@ -208,4 +209,163 @@ kill -KILL "$PPID"
     );
     sample.write("test_db.py", "def test_unreachable(): assert False");
     commit(sample.dir.path(), "a failed pool worker");
+}
+
+/// A worker that ended with its report keeps it when its private servers then fail to retire:
+/// the run and the gate show what finished, beside the cleanup error, and pass nothing.
+#[test]
+fn a_cleanup_that_fails_after_the_worker_keeps_its_verdicts() {
+    for command in [
+        &["run", "py", "--json"][..],
+        &["gate", "--all", "--json"][..],
+    ] {
+        let (sample, _fixture) = database_sample();
+        let host = docker_host();
+        configure_held(&sample);
+        let mut started = sample.kept_command();
+        started
+            .env("FG_TEST_COLD_MEMORY_MIB", "4096")
+            .env("DOCKER_HOST", &host)
+            .args(command);
+        let mut starter = Starter::spawn(&mut started, sample.dir.path());
+        starter.wait_for(
+            &sample.dir.path().join("ready"),
+            "the private servers to start",
+        );
+        let planted = plant_unreadable_closing(&sample);
+        std::fs::write(sample.dir.path().join("release"), "release\n").unwrap();
+        let out = starter.finish();
+        let last = sample.run_env(&["last", "--json"], &[("DOCKER_HOST", &host)]);
+        let last: serde_json::Value = serde_json::from_slice(&last.stdout).unwrap();
+        let report = &last["last"]["report"];
+        assert_eq!(out.status.code(), Some(3), "{last}");
+        assert_eq!(report["exit_code"], 3, "{report}");
+        let causes = report["diagnostics"].to_string();
+        assert!(
+            causes.contains("could not retire the worker's database run"),
+            "{report}"
+        );
+        if command[0] == "run" {
+            let row = crate::common::target(report, "py");
+            assert_ne!(row["status"], serde_json::Value::Null, "{report}");
+        } else {
+            let rungs = report["rungs"].as_array().unwrap();
+            assert!(
+                rungs.iter().any(|rung| rung["status"] != "not-run"),
+                "{report}"
+            );
+        }
+        for path in planted {
+            std::fs::remove_file(path).unwrap();
+        }
+        collect(&sample, &host);
+        assert_no_workers(&sample);
+    }
+}
+
+/// The run's first template build waits for the test, then every build succeeds.
+fn configure_held(sample: &Sample) {
+    let config = r#"
+[gate]
+without = ["lint", "typecheck"]
+[target.py]
+runner = "pytest"
+database = "d"
+worker-urls-env = "WORKER_URLS"
+threads = 1
+split = false
+cache-inputs = "never"
+budget = "30s"
+[database.d]
+image = "postgres:19.0-alpine"
+schemas = ["test_d"]
+inputs = ["m.sql"]
+build-template = ["sh", "hold.sh"]
+"#;
+    sample.write("fastgate.toml", &bounded(config));
+    sample.write(
+        "hold.sh",
+        // Each shard builds the template; only the first waits for the test.
+        "set -eu\nif mkfifo release 2>/dev/null; then\n    echo ready > ready\n    read -r token < release\nfi\n",
+    );
+    sample.write("test_db.py", "def test_unreachable(): assert False");
+    commit(sample.dir.path(), "a held template build");
+}
+
+/// A cleanup record that cannot be read, on each of the run's servers, so their retirement
+/// refuses rather than guess.
+fn plant_unreadable_closing(sample: &Sample) -> Vec<std::path::PathBuf> {
+    let db_dir = fastgate_store::Area::Db.path(&sample.home.path().join("fastgate"));
+    let planted: Vec<_> = std::fs::read_dir(&db_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|server| server.join("runs").is_dir())
+        .map(|server| server.join("runs/0000000000000000.closing"))
+        .collect();
+    assert!(
+        !planted.is_empty(),
+        "no server folder under {}",
+        db_dir.display()
+    );
+    for path in &planted {
+        std::fs::write(path, "not a run file").unwrap();
+    }
+    planted
+}
+
+/// A private server is its run's alone, so once the run has ended it goes whole, with whatever its
+/// tests left on it, also a database named after the run's copies as pytest-xdist names them.
+#[test]
+fn a_private_server_retires_whole_with_what_its_tests_left() {
+    let (sample, _fixture) = database_sample();
+    let host = docker_host();
+    configure_held(&sample);
+    let mut started = sample.kept_command();
+    started
+        .env("FG_TEST_COLD_MEMORY_MIB", "4096")
+        .env("DOCKER_HOST", &host)
+        .args(["run", "py", "--json"]);
+    let mut starter = Starter::spawn(&mut started, sample.dir.path());
+    starter.wait_for(&sample.dir.path().join("ready"), "the private servers");
+    leave_a_worker_database(&sample, &host);
+    std::fs::write(sample.dir.path().join("release"), "release\n").unwrap();
+    starter.finish();
+    let last = sample.run_env(&["last", "--json"], &[("DOCKER_HOST", &host)]);
+    let causes = serde_json::from_slice::<serde_json::Value>(&last.stdout).unwrap()["last"]
+        ["report"]["diagnostics"]
+        .to_string();
+    assert!(!causes.contains("FG7011"), "{causes}");
+    assert_no_workers(&sample);
+}
+
+/// A database on each of the run's servers, named as pytest-xdist names a worker's own: after a
+/// copy of the run, plus `_gw0`. No copy owns it and no lease names it.
+fn leave_a_worker_database(sample: &Sample, host: &str) {
+    let status = sample.run_env(&["db", "status", "--json"], &[("DOCKER_HOST", host)]);
+    let status = assert_json_exit(&status, 0);
+    let shards: Vec<_> = status["db"]["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|server| server["shards"].as_array().unwrap())
+        .collect();
+    assert!(!shards.is_empty(), "{status}");
+    for shard in shards {
+        let run = shard["runs"][0]["run"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{status}"));
+        let name = format!("fgc_{run}_{}_gw0", "0".repeat(32));
+        let made = std::process::Command::new("docker")
+            .env("DOCKER_HOST", host)
+            .args(["exec", shard["container"].as_str().unwrap()])
+            .args(["psql", "-U", "fastgate", "-d", "postgres", "-c"])
+            .arg(format!("CREATE DATABASE \"{name}\""))
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+    }
 }
