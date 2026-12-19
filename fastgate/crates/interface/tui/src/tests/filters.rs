@@ -255,3 +255,52 @@ fn split(
         .unwrap_or_else(|u: Vec<Found>| panic!("{} in use", u.len()));
     (used, rest)
 }
+
+/// The text of a screen's line right of the side menu.
+fn right_of_menu(screen: &str, y: u16, x: u16) -> String {
+    let line = screen.lines().nth(usize::from(y)).unwrap_or_default();
+    line.chars().skip(usize::from(x)).collect()
+}
+
+#[test]
+fn one_empty_row_stands_under_the_title_on_every_page() {
+    use crate::shell::layout::Frame;
+    let frame = Frame::of((120, 40));
+    for page in Page::ALL {
+        let Some(key) = page.key() else { continue };
+        let mut s = Stage::new(story());
+        s.press(&key.to_string());
+        let screen = s.screen(120, 40);
+        let at = |y: u16| right_of_menu(&screen, y, frame.title.x);
+        let y = frame.title.y;
+        assert!(!at(y).trim().is_empty(), "{page:?}: a title\n{screen}");
+        assert!(
+            at(y + 1).trim().is_empty(),
+            "{page:?}: one empty row\n{screen}"
+        );
+        assert!(
+            !at(y + 2).trim().is_empty(),
+            "{page:?}: then the page\n{screen}"
+        );
+    }
+}
+
+#[test]
+fn the_tabs_of_analytics_start_where_the_days_do() {
+    use crate::shell::layout::Frame;
+    let frame = Frame::of((120, 40));
+    let mut s = Stage::new(story());
+    s.press("6");
+    let screen = s.screen(120, 40);
+    let tabs = right_of_menu(&screen, frame.title.y, frame.title.x);
+    let days = right_of_menu(&screen, frame.filter.y, frame.title.x);
+    let column = |line: &str, word: &str| {
+        line.find(word)
+            .unwrap_or_else(|| panic!("{word}\n{screen}"))
+    };
+    assert_eq!(
+        column(&tabs, "Summary"),
+        column(&days, "Today"),
+        "\n{screen}"
+    );
+}
