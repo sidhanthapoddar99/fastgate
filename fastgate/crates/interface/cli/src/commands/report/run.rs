@@ -79,6 +79,9 @@ fn targets(report: &Value, text: &mut String) {
                 let _ = write!(text, ": {why}");
             }
         }
+        if let Some(message) = crate::runview::cache::preparation(&target["cache"]) {
+            let _ = write!(text, " · {}", first_line(&message));
+        }
         text.push('\n');
     }
 }

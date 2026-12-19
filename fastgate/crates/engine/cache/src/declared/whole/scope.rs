@@ -111,6 +111,7 @@ impl RunInputs {
         whole.apply(kept);
         whole.reach_all = request.around.reach_all;
         let behind = whole.linked(&|path| lane.scope.reaches(path), &lane.prefix)?;
+        whole.parent_scope = Some(Box::new(lane.scope));
         self.include(behind);
         Ok(())
     }

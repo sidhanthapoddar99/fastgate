@@ -11,6 +11,7 @@ pub mod ignored;
 mod list;
 mod opens;
 mod pool;
+pub(crate) mod preparation;
 mod scan;
 mod seen;
 mod stamp;

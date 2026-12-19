@@ -51,7 +51,7 @@ impl Output {
         index: &Path,
         opens: Option<&Opens>,
         guard_programs: bool,
-    ) -> Result<Read, Stop> {
+    ) -> Result<(Read, Cover), Stop> {
         let names = opens.map(|opens| self.names(look, opens));
         let small = self.loose.len() <= READ_LOOSE;
         let mut wishes: Vec<Wish> = self.loose.into_iter().map(|path| (path, small)).collect();
@@ -99,7 +99,7 @@ impl Output {
         let names = names.into_iter().flatten();
         read.files.extend(names.map(|path| (path, named())));
         keep(index, look, &known, found, &self.cover);
-        Ok(read)
+        Ok((read, self.cover))
     }
 }
 

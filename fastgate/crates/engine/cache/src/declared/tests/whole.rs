@@ -1,5 +1,7 @@
 //! The key of a target that declares no inputs, and what a run may not change under it.
 
+mod preparation;
+
 use super::*;
 use crate::globs::tests::globs;
 

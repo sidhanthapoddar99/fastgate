@@ -316,17 +316,24 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Only coded notes need a line on every run. Other details stay in `why`.
+/// Coded notes and shared preparation changes need a line on every run.
 pub(super) fn cache_information(doc: &Value) -> impl Iterator<Item = String> + '_ {
     rows(doc, "targets")
         .flat_map(|target| std::iter::once(target).chain(rows(target, "parts")))
-        .filter(|t| t["cache"]["code"].is_string())
-        .filter_map(|t| {
-            Some(format!(
-                "{}: {}",
-                t["name"].as_str()?,
-                single_line(t["cache"]["why"].as_str()?)
-            ))
+        .flat_map(|target| {
+            let cache = &target["cache"];
+            let why = cache["code"].as_str().and_then(|_| cache["why"].as_str());
+            let preparation = crate::runview::cache::preparation(cache);
+            why.into_iter()
+                .map(str::to_owned)
+                .chain(preparation)
+                .filter_map(|reason| {
+                    Some(format!(
+                        "{}: {}",
+                        target["name"].as_str()?,
+                        single_line(&reason)
+                    ))
+                })
         })
 }
 

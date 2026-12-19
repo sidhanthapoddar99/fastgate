@@ -757,3 +757,16 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
 
 #[cfg(all(test, unix))]
 mod legacy;
+
+#[test]
+fn preparation_cannot_accept_a_missing_worker_and_coordinator_snapshot() {
+    let checkout = Checkout::new(vec!["a".into()], |_| "shared.txt");
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let dir = checkout.claim("proof");
+    let mut run = checkout.run(&checkout.home, &dir, &languages);
+    assert!(
+        run.verify_preparation("a", None, &Default::default())
+            .is_err()
+    );
+}

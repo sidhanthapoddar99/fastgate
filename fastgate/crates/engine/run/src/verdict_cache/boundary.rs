@@ -97,6 +97,12 @@ impl Contracts {
         )))
     }
 
+    /// Only a successful Git comparison can establish that the user is
+    /// running with an uncommitted boundary. A failed lookup proves nothing.
+    pub(super) fn uncommitted(&self, loaded: &Loaded, repo: &Repo, target: &str) -> bool {
+        self.check(loaded, repo, target).is_err() && matches!(self.0.get(), Some(Ok(_)))
+    }
+
     pub(super) fn check(
         &self,
         loaded: &Loaded,

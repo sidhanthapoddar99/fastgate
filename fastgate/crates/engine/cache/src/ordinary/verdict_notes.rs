@@ -2,6 +2,9 @@
 
 pub mod ignored;
 pub mod learned;
+mod preparation;
+
+pub use preparation::{PreparationChange, PreparationOutcome};
 
 use super::{Results, VerdictKey, feed, read, write_ordinary};
 use crate::Unkeyable;
@@ -27,6 +30,8 @@ pub struct VerdictNote {
     pub changed_environment: ChangedEnvironment,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_ignored: Option<ignored::Changes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation: Option<PreparationChange>,
     /// Private bookkeeping for the next lookup. Never part of a report or receipt.
     #[serde(skip)]
     pub ignored_pass: Option<ignored::Baseline>,
@@ -265,6 +270,7 @@ mod tests {
                     why: "first".into(),
                     changed: Vec::new(),
                     changed_ignored: None,
+                    preparation: None,
                     ignored_pass: None,
                     changed_environment: ChangedEnvironment::Unchanged,
                     origin: None,
@@ -336,6 +342,7 @@ mod tests {
             why: "hit".into(),
             changed: Vec::new(),
             changed_ignored: None,
+            preparation: None,
             ignored_pass: None,
             changed_environment: ChangedEnvironment::Unchanged,
             origin: Some("r1".into()),
@@ -353,6 +360,7 @@ mod tests {
             why: "miss".into(),
             changed: vec!["environment".into()],
             changed_ignored: None,
+            preparation: None,
             ignored_pass: None,
             changed_environment: ChangedEnvironment::Unknown,
             origin: None,
@@ -373,6 +381,7 @@ mod tests {
             why: "miss".into(),
             changed: vec!["environment".into()],
             changed_ignored: None,
+            preparation: None,
             ignored_pass: None,
             changed_environment: ChangedEnvironment::Names(vec!["FOO".into()]),
             origin: None,

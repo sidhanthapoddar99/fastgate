@@ -63,7 +63,7 @@ fn guarded_stage(parts: bool) -> Sample {
         r#"set -e
 cp seed "$FASTGATE_RUN_DIR/copy"
 echo copied
-if test -p .git/barrier; then read token < .git/barrier; fi
+if test -p .git/barrier && ! test -e .git/again; then touch .git/again; read token < .git/barrier; fi
 "#,
     );
     s.write(
@@ -107,14 +107,11 @@ fn stage_edit(parts: bool) {
     std::io::Write::write_all(&mut release, b"go\n").unwrap();
     let first = child.wait_with_output().unwrap();
     std::fs::remove_file(barrier).unwrap();
-    let blocked = common::assert_json_exit(&first, 3);
-    assert!(
-        blocked
-            .to_string()
-            .contains("inputs changed during shared preparation"),
-        "{blocked}"
-    );
-    assert!(!root.join(".git/ran-a").exists() && !root.join(".git/ran-b").exists());
+    let retried = common::assert_json_exit(&first, 1);
+    assert_eq!(retried["cases"]["failed"], 2, "{retried}");
+    if !parts {
+        assert_preparation(&s, &retried, "seed", "retried");
+    }
     let (doc, out) = s.json_env(
         &["run", "--cache", "--no-fail-fast"],
         &[common::FIXED_QUEUE],
@@ -154,6 +151,11 @@ fn one_miss(parts: bool) {
     };
     let first = run();
     assert_eq!(names(&first, "steps"), ["stage"]);
+    let warm = run();
+    assert!(
+        names(&warm, "steps").is_empty(),
+        "unchanged parts={parts}: {warm}"
+    );
     s.write("a", "changed");
     let next = run();
     assert_eq!(names(&next, "steps"), ["stage"]);
@@ -199,4 +201,196 @@ needs = ["stage"]
         "{doc}"
     );
     assert_eq!(names(&doc, "steps"), ["stage"]);
+}
+
+fn assert_preparation(s: &Sample, doc: &Value, changed: &str, action: &str) {
+    let note = &common::target(doc, "a")["cache"]["preparation"];
+    assert_eq!(note["step"], "stage", "{doc}");
+    assert_eq!(note["outcome"], action, "{note}");
+    assert!(
+        note["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == changed),
+        "{note}"
+    );
+    assert!(
+        note["remedy"].as_str().unwrap().contains("untouched"),
+        "{note}"
+    );
+    let (why, out) = s.json(&["why", "a"]);
+    assert_eq!(code(&out), 0, "{why}");
+    assert_eq!(why["explanation"]["cache"]["preparation"], *note, "{why}");
+}
+
+fn changing(script: &str) -> Sample {
+    let s = guarded_stage(false);
+    s.write(".gitignore", "/seed\n/cache/\n");
+    common::git(s.dir.path(), &["rm", "--cached", "seed"]);
+    s.write("cache/nested/keep", "present");
+    let config = s.dir.path().join("fastgate.toml");
+    let body = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        config,
+        body.replace(
+            "inputs=['seed','prepare']",
+            "inputs=['seed','prepare','cache']",
+        ),
+    )
+    .unwrap();
+    s.write("prepare", &format!(
+        "set -e\ntest ! -e \"$FASTGATE_RUN_DIR/copy\"\necho attempt >> .git/attempts\n{script}\ncp seed \"$FASTGATE_RUN_DIR/copy\"\n"
+    ));
+    common::commit(s.dir.path(), "a shared setup that may change inputs");
+    s
+}
+
+fn checked(s: &Sample, expected: i32) -> Value {
+    let (doc, out) = s.json_env(
+        &["run", "--cache", "--no-fail-fast"],
+        &[common::FIXED_QUEUE],
+    );
+    assert_eq!(code(&out), expected, "{doc}");
+    let attempts = std::fs::read_to_string(s.dir.path().join(".git/attempts")).unwrap();
+    assert_eq!(attempts.lines().count(), 2, "{doc}");
+    doc
+}
+
+#[test]
+fn shared_preparation_retries_an_edit_and_undo_in_a_clean_stage() {
+    let s = changing(
+        "if ! test -e .git/changed; then printf bad > seed; cat seed; printf good > seed; touch .git/changed; fi",
+    );
+    let doc = checked(&s, 0);
+    assert_preparation(&s, &doc, "seed", "retried");
+}
+
+#[test]
+fn shared_preparation_stores_the_stable_engine_and_skips_the_next_recipe() {
+    let s = changing("if ! grep -q good seed; then printf good > seed; fi");
+    s.write("seed", "stale");
+    let doc = checked(&s, 0);
+    assert_preparation(&s, &doc, "seed", "retried");
+    let next = checked(&s, 0);
+    assert!(names(&next, "steps").is_empty(), "{next}");
+    for target in ["a", "b"] {
+        assert!(!common::target(&next, target)["reused"].is_null(), "{next}");
+    }
+}
+
+#[test]
+fn shared_preparation_names_an_identical_replacement_on_both_attempts() {
+    let s = changing("printf good > .git/next; mv .git/next seed");
+    let doc = checked(&s, 3);
+    assert_preparation(&s, &doc, "seed", "blocked");
+    assert!(!s.dir.path().join(".git/ran-a").exists());
+}
+
+#[test]
+fn shared_preparation_catches_create_read_delete_on_both_attempts() {
+    let s =
+        changing("echo temporary > cache/nested/new; cat cache/nested/new; rm cache/nested/new");
+    let doc = checked(&s, 3);
+    assert_preparation(&s, &doc, "cache/nested", "blocked");
+    assert!(!s.dir.path().join(".git/ran-a").exists());
+}
+
+#[test]
+fn shared_preparation_needs_no_input_declaration_to_retry() {
+    let s = Sample::new();
+    let mut config =
+        String::from("[boundary.suite]\npaths=['**']\n[step.stage]\ncommand=['sh','prepare']\n");
+    for name in ["a", "b"] {
+        config.push_str(&format!(
+            "[target.{name}]\nboundary='suite'\nrunner='command'\ncommand=['sh','check']\nneeds=['stage']\n"
+        ));
+    }
+    common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
+    s.write(".gitignore", "/generated/\n");
+    s.write("check", "grep -q complete generated/file\n");
+    s.write("prepare", "set -e\necho ran >> .git/attempts\nmkdir -p generated\nif ! test -f generated/file; then echo complete > generated/file; fi\n");
+    common::commit(s.dir.path(), "generate an engine only when needed");
+    let first = checked(&s, 0);
+    assert_preparation(&s, &first, "generated/file", "retried");
+    assert!(names(&checked(&s, 0), "steps").is_empty());
+}
+
+#[test]
+fn shared_preparation_cannot_publish_when_the_second_attempt_restores_the_input() {
+    let s = changing(
+        "if test -e .git/repeat; then printf bad > seed; cat seed; fi\nprintf good > seed; touch .git/repeat",
+    );
+    let doc = checked(&s, 3);
+    assert_preparation(&s, &doc, "seed", "blocked");
+    assert!(!s.dir.path().join(".git/ran-a").exists());
+}
+
+#[test]
+fn shared_preparation_cannot_use_two_failed_checkout_listings() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = guarded_stage(false);
+    let root = s.dir.path();
+    std::fs::write(
+        root.join(std::ffi::OsStr::from_bytes(b"invalid-\xff")),
+        "entry",
+    )
+    .unwrap();
+    let (doc, out) = s.json_env(
+        &["run", "--cache", "--no-fail-fast"],
+        &[common::FIXED_QUEUE],
+    );
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG6025"), "{doc}");
+    assert!(!root.join(".git/ran-a").exists() && !root.join(".git/ran-b").exists());
+}
+
+#[test]
+fn shared_preparation_unions_distinct_and_shared_removals() {
+    let s = Sample::new();
+    let mut config = String::from(
+        "[boundary.suite]\npaths=['prepare','check']\n[step.stage]\ncommand=['sh','prepare']\ninputs=['prepare']\n",
+    );
+    for name in ["a", "b"] {
+        config.push_str(&format!("[target.{name}]\nboundary='suite'\nrunner='command'\ncommand=['sh','check']\nneeds=['stage']\nreads=['{name}/*.json','both/*.json']\n"));
+        s.write(&format!("{name}/private.json"), "data");
+    }
+    s.write("both/shared.json", "data");
+    s.write(".gitignore", "/both/\n/a/\n/b/\n");
+    common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
+    s.write(
+        "prepare",
+        "echo ran >> .git/attempts\nrm -f a/private.json b/private.json both/shared.json\n",
+    );
+    s.write("check", "true\n");
+    common::commit(s.dir.path(), "three shared preparation removals");
+    let doc = checked(&s, 0);
+    let note = &common::target(&doc, "a")["cache"]["preparation"];
+    assert_eq!(note["removed"], 3, "{note}");
+    assert_eq!(note["paths"], serde_json::json!([]), "{note}");
+}
+
+#[test]
+fn shared_preparation_keeps_intentional_cache_opt_outs() {
+    let s = Sample::new();
+    let mut config =
+        String::from("[boundary.suite]\npaths=['**']\n[step.stage]\ncommand=['sh','prepare']\n");
+    for (name, mode) in [("a", "never"), ("b", "auto")] {
+        config.push_str(&format!("[target.{name}]\nboundary='suite'\nrunner='command'\ncommand=['sh','check']\nneeds=['stage']\ncache-inputs='{mode}'\n"));
+    }
+    common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
+    s.write("prepare", "touch \"$FASTGATE_RUN_DIR/ready\"\n");
+    s.write("check", "test -f \"$FASTGATE_RUN_DIR/ready\"\n");
+    common::commit(s.dir.path(), "only one consumer opts into reuse");
+    for warm in [false, true] {
+        let (doc, out) = s.json_env(&["run", "--cache"], &[common::FIXED_QUEUE]);
+        assert_eq!(code(&out), 0, "{doc}");
+        assert_eq!(names(&doc, "steps"), ["stage"]);
+        assert!(common::target(&doc, "a")["reused"].is_null());
+        assert_eq!(
+            !common::target(&doc, "b")["reused"].is_null(),
+            warm,
+            "{doc}"
+        );
+    }
 }

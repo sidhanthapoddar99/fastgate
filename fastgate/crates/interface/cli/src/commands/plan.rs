@@ -307,13 +307,15 @@ pub(super) fn changed_from(
         outside: changed.outside,
         untracked: changed.untracked,
     };
+    let candidates = selection::unseen::Candidates::new(repo);
     let (mut plan, can_narrow) = if let Some(reason) = unsure {
         (
             fastgate_workspace::select::every_automatic(compiled, &changes, rung, reason)?,
             false,
         )
     } else {
-        let inputs = selection::inputs::unverified_with_tracked(loaded, tracked, &changes);
+        let inputs =
+            selection::inputs::unverified_with_tracked(loaded, tracked, &changes, &candidates);
         let mut plan = select(compiled, &changes)?;
         if rung != Rung::Test {
             plan = fastgate_lang_rust::cargo::widen(loaded, &changes, Some(&repo.top), plan, false);
@@ -342,7 +344,7 @@ pub(super) fn changed_from(
     };
     let (plan, seen) = with_unseen(
         loaded,
-        repo,
+        &candidates,
         &changes,
         (rung, limit),
         plan,
@@ -367,13 +369,13 @@ pub(super) fn changed_from(
 /// set does not show.
 fn with_unseen(
     loaded: &Loaded,
-    repo: &fastgate_workspace::git::Repo,
+    candidates: &selection::unseen::Candidates<'_>,
     changes: &Changes,
     (rung, limit): (Rung, Option<&[String]>),
     plan: Plan,
     rust_scopes: &mut fastgate_lang_rust::cargo::Scopes,
 ) -> (Plan, bool) {
-    let mut unseen = selection::unseen::unseen(loaded, repo, changes);
+    let mut unseen = selection::unseen::unseen(loaded, candidates, changes);
     unseen.retain(|(name, _)| limit.is_none_or(|names| names.contains(name)));
     for (name, _) in &unseen {
         rust_scopes.remove(name);
