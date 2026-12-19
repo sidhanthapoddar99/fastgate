@@ -331,6 +331,7 @@ impl Driver<'_, '_> {
                             .is_none()
                     {
                         charge.update(self, batch)?;
+                        self.recall_spare(batch);
                         self.start_ready(batch, logs, |id, job| {
                             let send = send.clone();
                             let abort = &abort;
@@ -544,18 +545,33 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    /// Lends the spare threads to the Rust targets that run, once no target waits to start. A gate
-    /// lends no more slots than the cases its memory funds.
+    /// Lends the spare threads to the Rust targets that run while no ready target could start on
+    /// the run's free width, as one that needs more threads than are free cannot. A gate lends no
+    /// more slots than the cases its memory funds.
     fn lend_spare(&self, batch: &mut Batch) {
-        let waits = |id| batch.graph.state(id) == Some(State::Ready);
         let can_borrow =
             |id: &JobId| borrows_slots(&self.work.loaded.config.runs[id.run_name()].kind);
-        if batch.graph.nodes().any(waits) || !batch.active.keys().any(can_borrow) {
+        if !batch.active.keys().any(can_borrow) || self.startable(batch) {
             return;
         }
         let memory = super::super::gate_memory(self.lease, &batch.builds);
         let cases = fastgate_lang_rust::jobs::cases(batch.width, memory);
-        batch.spare.lend(cases, batch.shares.values());
+        batch.lend_unclaimed(cases);
+    }
+
+    /// Takes the lent spare threads back once a ready target could start on the run's free width.
+    /// A case still running on a slot taken back holds its thread until it ends, so the target
+    /// starts only on threads nothing runs on.
+    fn recall_spare(&self, batch: &mut Batch) {
+        if batch.spare.lends() && self.startable(batch) {
+            batch.spare.recall();
+        }
+    }
+
+    /// Whether a ready target could start on the threads the run's targets leave free, counting
+    /// what the spare lent, and the cases still on slots it took back, as free.
+    fn startable(&self, batch: &Batch) -> bool {
+        !self.widths_over(batch, &batch.claimed()).is_empty()
     }
 
     /// Whether a ready leaf that may start now waits for threads: one that needs no step, or any
@@ -573,6 +589,12 @@ impl Driver<'_, '_> {
     }
 
     fn widths(&self, batch: &Batch) -> BTreeMap<JobId, u32> {
+        self.widths_over(batch, &batch.held())
+    }
+
+    /// The ready leaves that start now, and each one's width, when `active` holds the widths that
+    /// are not free.
+    fn widths_over(&self, batch: &Batch, active: &[u32]) -> BTreeMap<JobId, u32> {
         let config = &self.work.loaded.config;
         // While the shared steps run, only the leaves that need none may start.
         let mut ready = batch
@@ -584,7 +606,6 @@ impl Driver<'_, '_> {
         if ready.peek().is_none() {
             return BTreeMap::new();
         }
-        let active = batch.held();
         let window = std::cell::OnceCell::new();
         let backfill = |id: &JobId, first: Option<&JobId>| {
             !matches!(
@@ -613,7 +634,7 @@ impl Driver<'_, '_> {
             })
         };
         let parallel = self.parallel_for(batch);
-        fastgate_run::width::split(batch.width, &active, parallel, ready, pooled, backfill)
+        fastgate_run::width::split(batch.width, active, parallel, ready, pooled, backfill)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
@@ -692,8 +713,21 @@ impl Batch {
     /// runs though the worker that held them was killed.
     fn held(&self) -> Vec<u32> {
         let orphaned = Some(self.spare.orphaned()).filter(|threads| *threads > 0);
+        let mut held = self.claimed();
+        held.extend(orphaned);
+        held
+    }
+
+    /// Lends the threads that neither a target nor the shared steps hold, so the run has at most
+    /// `cases` slots in all.
+    fn lend_unclaimed(&mut self, cases: u32) {
+        self.spare.lend(cases, self.claimed());
+    }
+
+    /// The widths the run's targets and its shared steps hold, without the spare's slots.
+    fn claimed(&self) -> Vec<u32> {
         let held = self.shares.values().filter_map(TargetShare::held);
-        held.chain(orphaned).chain(self.preparing).collect()
+        held.chain(self.preparing).collect()
     }
 
     /// Moves a finished leaf's share to exited, then returns its width when its processes are

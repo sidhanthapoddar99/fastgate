@@ -851,6 +851,29 @@ mod tests {
         assert_eq!(batch.held(), [2]);
     }
 
+    /// On eight threads, shared steps that hold four and a Rust target that holds four leave nothing
+    /// to lend, so the target borrows no slot the steps run on.
+    #[test]
+    fn threads_the_shared_steps_hold_are_never_lent() {
+        use super::super::super::share::TargetShare;
+        let dir = tempfile::tempdir().unwrap();
+        let mut batch = report_batch();
+        batch.spare =
+            super::super::super::spare::Spare::new(Folder::claim(&dir.path().join("run")).unwrap());
+        batch.width = 8;
+        batch.preparing = Some(4);
+        let share = TargetShare::Started { width: 4 };
+        batch.shares.insert(JobId::Target("t".into()), share);
+        batch.lend_unclaimed(8);
+        assert!(!batch.spare.lends(), "the steps' threads were lent");
+        batch.preparing = None;
+        batch.lend_unclaimed(8);
+        assert!(
+            batch.spare.lends(),
+            "the steps' threads are lent once they end"
+        );
+    }
+
     /// A pool member that ends first, such as one whose pass was reused, keeps funding the group
     /// build another member may still run; the pool's width goes back only with its last member.
     #[test]

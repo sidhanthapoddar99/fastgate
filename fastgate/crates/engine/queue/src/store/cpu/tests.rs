@@ -142,6 +142,138 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
     );
 }
 
+/// Measures with readings handed out in turn, counting the waits.
+fn measured_from(
+    ring: &mut Ring,
+    load1: f64,
+    running: Option<u32>,
+    readings: Vec<Reading>,
+) -> ((f64, Option<u64>), usize, std::time::Duration) {
+    let mut readings = readings.into_iter();
+    let mut waited = std::time::Duration::ZERO;
+    let mut reads = 0;
+    let measured = measure_from(
+        ring,
+        &mut [],
+        load1,
+        Some((8, 0)),
+        |_| {
+            reads += 1;
+            Ok((readings.next().expect("a reading"), running))
+        },
+        |window| waited += window,
+    )
+    .expect("measured");
+    (measured, reads, waited)
+}
+
+/// A run admitted 26 s after a busy one finds the ring stale, and the one-minute
+/// load still carries the run that ended. A short measured window shows the machine idle, so the
+/// run gets every thread, not the six the load average left.
+#[test]
+fn a_run_admitted_soon_after_a_busy_one_gets_its_full_grant() {
+    use fastgate_schedule::schedule::Verdict;
+
+    let mut ring = Ring {
+        format: fastgate_schedule::model::FORMAT,
+        readings: vec![sample_at(1_000, 0, 10_000)],
+        boot_id: "boot".into(),
+    };
+    let first = sample_at(27_000, 200_000, 220_000);
+    let later = sample_at(27_250, 200_000, 220_200);
+    let ((busy, window), reads, waited) =
+        measured_from(&mut ring, 1.5, Some(1), vec![first, later]);
+    assert_eq!(reads, 2);
+    assert!(
+        waited >= std::time::Duration::from_millis(MIN_MS),
+        "{waited:?}"
+    );
+    assert_eq!(window, Some(250));
+    let verdict = schedule_with((8, 0), &[], true, busy, window, 1.5, 27_250);
+    assert!(
+        matches!(verdict, Verdict::Granted { threads: 8, .. }),
+        "{busy} busy: {verdict:?}"
+    );
+}
+
+/// A reader such as the status view reads its ring as it is: on a stale ring and a loaded
+/// machine it takes one reading and no window, because only admission waits for one.
+#[test]
+fn a_status_read_takes_no_wait_on_a_stale_ring() {
+    let mut window = CpuWindow {
+        ring: Ring {
+            readings: vec![sample_at(1_000, 0, 10_000)],
+            ..Ring::default()
+        },
+    };
+    let mut reads = 0;
+    let started = std::time::Instant::now();
+    window
+        .look(&mut [], 1.5, |_| {
+            reads += 1;
+            Ok((sample_at(27_000, 200_000, 220_000), Some(1)))
+        })
+        .expect("measured");
+    assert_eq!(reads, 1);
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(EVERY_MS),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// A quiet machine with no fresh reading is admitted at once: the load fallback lowers nothing,
+/// so nothing is worth a wait.
+#[test]
+fn a_quiet_machine_with_a_stale_ring_is_admitted_without_a_wait() {
+    let mut ring = Ring::default();
+    let ((busy, _), reads, waited) =
+        measured_from(&mut ring, 0.2, Some(1), vec![sample_at(5_000, 0, 10_000)]);
+    assert_eq!((reads, waited), (1, std::time::Duration::ZERO));
+    assert!(busy < 0.5, "{busy}");
+}
+
+/// A cold queue whose only load is a live peer's own grant is admitted at once: that load is
+/// fastgate's, so it lowers nothing the grant does not already charge.
+#[test]
+fn a_peers_own_load_takes_no_wait() {
+    let mut live = Live {
+        lease: fixture_lease("peer", 8),
+        memory_now: None,
+        cpu_threads: None,
+        remaining_threads: None,
+        age_ms: 5_000,
+        slice: None,
+    };
+    let mut ring = Ring::default();
+    let mut reads = 0;
+    measure_from(
+        &mut ring,
+        std::slice::from_mut(&mut live),
+        8.0,
+        Some((8, 0)),
+        |_| {
+            reads += 1;
+            Ok((sample_at(5_000, 0, 10_000), Some(9)))
+        },
+        |_| panic!("waited"),
+    )
+    .expect("measured");
+    assert_eq!(reads, 1);
+}
+
+/// Work outside fastgate that the short window sees still lowers the grant.
+#[test]
+fn outside_work_the_short_window_sees_still_counts() {
+    let mut ring = Ring::default();
+    let first = sample_at(5_000, 0, 10_000);
+    // Two of eight processors busy over the window.
+    let later = sample_at(5_250, 50, 10_200);
+    let ((busy, window), reads, _) = measured_from(&mut ring, 2.0, Some(3), vec![first, later]);
+    assert_eq!((reads, window), (2, Some(250)));
+    assert!((busy - 2.0).abs() < 1e-9, "{busy}");
+}
+
 #[test]
 fn empty_ring_and_warm_reclaim_schedule_from_live_signal() {
     use fastgate_schedule::schedule::Verdict;
@@ -676,6 +808,45 @@ mod machine_counters {
         assert!(window.is_some_and(|w| w >= MIN_MS), "{window:?}");
     }
 
+    /// A reader such as `fastgate queue` reads the stored ring as it is: on a stale ring and a
+    /// load that would lower a grant, it takes one reading and no window, because it holds the
+    /// admission lock while it reads and only admission waits for one. Its reading is kept for
+    /// the next look.
+    #[test]
+    fn a_queue_read_takes_no_wait_on_a_stale_ring() {
+        let temp = tempfile::tempdir().expect("temp");
+        let store = Store::at(&temp.path().join("queue")).expect("store");
+        let admission = store.admission().expect("admission");
+        let boot = crate::store::boot_id().expect("boot");
+        let stale = Reading {
+            boot_ms: crate::clock::boot_ms().saturating_sub(KEEP_MS + 16_000),
+            ticks: machine::cpu_ticks().expect("ticks"),
+            before: BTreeMap::new(),
+            after: BTreeMap::new(),
+        };
+        let ring = Ring {
+            format: fastgate_schedule::model::FORMAT,
+            readings: vec![stale],
+            boot_id: boot.to_owned(),
+        };
+        store.write_ring(&ring, None).expect("seed");
+        let looked_at = crate::clock::boot_ms();
+        let started = std::time::Instant::now();
+        store
+            .look_cpu(&admission, &mut [], 1_000_000.0, None)
+            .expect("look");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(EVERY_MS),
+            "a reader waited {:?}",
+            started.elapsed()
+        );
+        let kept = parse_ring(store.read_stored().as_deref(), boot);
+        assert!(
+            kept.readings.iter().any(|r| r.boot_ms >= looked_at),
+            "{kept:?}"
+        );
+    }
+
     #[test]
     fn looks_closer_together_than_the_spacing_do_not_rewrite_the_file() {
         let temp = tempfile::tempdir().expect("temp");
@@ -710,25 +881,12 @@ mod machine_counters {
         let admission = store.admission().expect("admission");
         let max_allowed = std::time::Duration::from_millis(120);
 
-        // Cold queue with zero reserve (`spare = Some(0)`) and an aged live lease: must not sleep
-        // for a fixed sampling window.
-        let mut live = Live {
-            lease: super::super::super::entries::tests::lease("peer", 8, 256 << 20),
-            memory_now: None,
-            cpu_threads: None,
-            remaining_threads: None,
-            age_ms: 5_000,
-            slice: None,
-        };
-        let started = std::time::Instant::now();
+        // A first look seeds the ring. Whether it measured a short window depends on this host's
+        // load, which a test cannot hold still; the no-wait rule for a quiet host and for a
+        // peer's own load is tested with readings handed in.
         store
-            .sample_cpu(&admission, std::slice::from_mut(&mut live), 0.0, None)
-            .expect("cold admission look");
-        assert!(
-            started.elapsed() < max_allowed,
-            "cold admission with aged lease slept {:?}",
-            started.elapsed()
-        );
+            .sample_cpu(&admission, &mut [], 0.0, None)
+            .expect("first look");
 
         // Immediate follow-up while the stored reading is younger than MIN_MS:
         // must also take no fixed sleep.

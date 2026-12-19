@@ -41,12 +41,14 @@ struct Ring {
 }
 
 impl Store {
-    /// Measures the CPU over the last stored window without sleeping: sets each lease's
+    /// Measures the CPU for admission over the last stored window: sets each lease's
     /// `cpu_threads`, and returns the busy threads and the window length in ms. Readings older
     /// than `KEEP_MS` are expired and never averaged; when no recent delta is available, uses the
     /// current conservative load signal on platforms with a live runnable count, or a bounded
     /// initial grant respecting `unmeasured_cap = Some((budget_threads, reserve_threads))` when
-    /// live telemetry is unavailable, while recording `now` for the next look.
+    /// live telemetry is unavailable, while recording `now` for the next look. When that signal
+    /// would lower the grant and no recent reading exists, it measures a window of `EVERY_MS`
+    /// instead.
     pub fn sample_cpu(
         &self,
         _: &Admission,
@@ -54,12 +56,33 @@ impl Store {
         load1: f64,
         unmeasured_cap: Option<(u32, u32)>,
     ) -> fastgate_diag::Result<(f64, Option<u64>)> {
+        self.with_stored(|ring| measure(ring, leases, load1, unmeasured_cap))
+    }
+
+    /// As [`Store::sample_cpu`], for a reader such as `fastgate queue`: one reading against the
+    /// stored ring as it is, never admission's window, because the reader holds the admission
+    /// lock while it reads.
+    pub fn look_cpu(
+        &self,
+        _: &Admission,
+        leases: &mut [Live],
+        load1: f64,
+        unmeasured_cap: Option<(u32, u32)>,
+    ) -> fastgate_diag::Result<(f64, Option<u64>)> {
+        self.with_stored(|ring| look(ring, leases, load1, unmeasured_cap, reading))
+    }
+
+    /// Runs `measure` on the stored ring of this boot, and stores the ring it leaves.
+    fn with_stored(
+        &self,
+        measure: impl FnOnce(&mut Ring) -> fastgate_diag::Result<(f64, Option<u64>)>,
+    ) -> fastgate_diag::Result<(f64, Option<u64>)> {
         let boot = super::boot_id()?;
         let stored = self.read_stored();
         let mut ring = parse_ring(stored.as_deref(), boot);
         ring.format = fastgate_schedule::model::FORMAT;
         ring.boot_id = boot.to_owned();
-        let busy = measure(&mut ring, leases, load1, unmeasured_cap)?;
+        let busy = measure(&mut ring)?;
         self.write_ring(&ring, stored.as_deref())?;
         Ok(busy)
     }
@@ -222,7 +245,17 @@ impl CpuWindow {
             };
         }
         let load1 = machine::probe().map_or(0.0, |m| m.load1);
-        measure(&mut self.ring, leases, load1, None)
+        self.look(leases, load1, reading)
+    }
+
+    /// Measures one reading from `read` against this reader's ring as it is.
+    fn look(
+        &mut self,
+        leases: &mut [Live],
+        load1: f64,
+        read: impl FnOnce(&[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)>,
+    ) -> fastgate_diag::Result<(f64, Option<u64>)> {
+        look(&mut self.ring, leases, load1, None, read)
     }
 
     /// The threads the whole machine kept busy since this reader's last look.
@@ -231,17 +264,73 @@ impl CpuWindow {
     }
 }
 
-/// Measures against the ring's stored reference within `KEEP_MS` without sleeping, keeping `now`
+/// Measures one reading from `read` against `ring` as it is, for a reader. A reader never waits
+/// for a window, as admission does: it shows what its ring holds.
+fn look(
+    ring: &mut Ring,
+    leases: &mut [Live],
+    load1: f64,
+    unmeasured_cap: Option<(u32, u32)>,
+    read: impl FnOnce(&[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)>,
+) -> fastgate_diag::Result<(f64, Option<u64>)> {
+    let (now, running) = read(leases)?;
+    Ok(measure_with(
+        ring,
+        now,
+        leases,
+        load1,
+        running,
+        unmeasured_cap,
+    ))
+}
+
+/// Measures for admission against the ring's stored reference within `KEEP_MS`, keeping `now`
 /// in the ring. When no recent baseline exists, falls back to the current conservative load signal
 /// (or a bounded initial grant when live runnable-thread telemetry is unavailable) so an expired
-/// or missing reading never over-grants onto a busy machine or stalls an idle one.
+/// or missing reading never over-grants onto a busy machine or stalls an idle one. Only
+/// admission measures here; a reader looks once, without the short window [`measure_from`] takes.
 fn measure(
     ring: &mut Ring,
     leases: &mut [Live],
     load1: f64,
     unmeasured_cap: Option<(u32, u32)>,
 ) -> fastgate_diag::Result<(f64, Option<u64>)> {
-    let (now, running) = reading(leases)?;
+    measure_from(
+        ring,
+        leases,
+        load1,
+        unmeasured_cap,
+        reading,
+        std::thread::sleep,
+    )
+}
+
+/// As [`measure`], with the machine read through `read` and a window waited out with `wait`.
+fn measure_from(
+    ring: &mut Ring,
+    leases: &mut [Live],
+    load1: f64,
+    unmeasured_cap: Option<(u32, u32)>,
+    mut read: impl FnMut(&[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)>,
+    wait: impl FnOnce(std::time::Duration),
+) -> fastgate_diag::Result<(f64, Option<u64>)> {
+    let (now, running) = read(leases)?;
+    if !holds_fresh(ring, now.boot_ms) && load_would_lower(&now, load1, running, leases) {
+        // The load average trails the machine by a minute, so it still carries a run that just
+        // ended. Measure a short window instead of letting it cut the grant. A quiet machine,
+        // or a ring with a fresh reading, is admitted at once.
+        keep(ring, now);
+        wait(std::time::Duration::from_millis(EVERY_MS));
+        let (later, running) = read(leases)?;
+        return Ok(measure_with(
+            ring,
+            later,
+            leases,
+            load1,
+            running,
+            unmeasured_cap,
+        ));
+    }
     Ok(measure_with(
         ring,
         now,
@@ -288,6 +377,24 @@ fn measure_with(
     };
     keep(ring, now);
     busy
+}
+
+/// Whether the ring holds a reading from the last `KEEP_MS`. One younger than `MIN_MS` was just
+/// taken by another look, which waited for its own window if it needed one.
+fn holds_fresh(ring: &Ring, boot_ms: u64) -> bool {
+    ring.readings.iter().any(|r| {
+        boot_ms
+            .checked_sub(r.boot_ms)
+            .is_some_and(|age| age <= KEEP_MS)
+    })
+}
+
+/// Whether the load fallback would count work outside fastgate, and so lower a grant. Only the
+/// load and the runnable count say so here: the bounded grant of a platform without that count
+/// is a rule, not a reading, and no window is waited for it.
+fn load_would_lower(now: &Reading, load1: f64, running: Option<u32>, leases: &[Live]) -> bool {
+    let (outside, _) = fallback_busy(now.ticks.cpus, load1, running, leases, None);
+    outside >= 0.5
 }
 
 /// Guards an unusually long counter window (`> WINDOW_MS`, up to `KEEP_MS`) against a recent
