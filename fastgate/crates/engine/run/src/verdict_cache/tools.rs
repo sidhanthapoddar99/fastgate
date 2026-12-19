@@ -5,6 +5,7 @@
 //! the answer of the phase before still holds. Each `(query, effective_env)` gets one `OnceLock`
 //! cell so two threads asking the same question wait for a single tool invocation.
 
+mod databases;
 mod kept;
 mod shared;
 
@@ -52,6 +53,8 @@ pub(super) struct Answers {
     moment: Mutex<Moment>,
     /// What the phase before answered, for the questions whose answer it settles.
     earlier: Option<Earlier>,
+    /// The state of each test database at each look.
+    databases: databases::States,
     #[cfg(test)]
     calls: AtomicUsize,
     #[cfg(test)]
@@ -98,6 +101,7 @@ impl Answers {
             recorded: None,
             moment: Mutex::default(),
             earlier: None,
+            databases: databases::States::default(),
             #[cfg(test)]
             calls: AtomicUsize::new(0),
             #[cfg(test)]
@@ -154,6 +158,17 @@ impl Answers {
         }
         self.shared = None;
         self.recorded = None;
+    }
+
+    /// The state of the test database `name` at the look `files`, which `by` tells, asked once for
+    /// every target that names it.
+    pub(super) fn database_state(
+        &self,
+        name: &str,
+        files: &Arc<Files>,
+        by: Option<&dyn crate::database::Databases>,
+    ) -> Result<String, String> {
+        self.databases.state(name, files, by)
     }
 
     /// Notes that a snapshot of this phase took the look `files` at the checkout.

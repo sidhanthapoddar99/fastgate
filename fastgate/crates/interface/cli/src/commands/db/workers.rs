@@ -7,7 +7,7 @@ use crate::frame::worker::DatabaseWork;
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_queue::Lease;
 use fastgate_schedule::Request;
-use fastgate_workspace::config::{Loaded, RunKind, SuiteTool};
+use fastgate_workspace::config::{Loaded, SuiteTool};
 
 /// Allow the same amount per worker as the native Python runner.
 const PROCESS: u64 = 1 << 30;
@@ -33,7 +33,7 @@ pub(super) fn pools(
     let mut mixed = checkers;
     // Equal ordinary server layouts share their Docker caps, even across distinct templates.
     let mut layouts = std::collections::BTreeSet::new();
-    for (_, kind) in selected_leaves(&loaded.config, selection) {
+    for (name, kind) in selected_leaves(&loaded.config, selection) {
         if let Some(suite) = kind.suite()
             && matches!(
                 suite.tool,
@@ -47,9 +47,7 @@ pub(super) fn pools(
             widest = widest.max(suite.threads.map_or(15, |t| t.get().min(15)));
         } else {
             mixed = true;
-            if let RunKind::Rust(test) = kind
-                && let Some(name) = &test.database
-            {
+            if let Some(name) = &loaded.config.runs[name].database {
                 let db = &loaded.project.database[name].value;
                 layouts.insert((
                     &db.image.value,

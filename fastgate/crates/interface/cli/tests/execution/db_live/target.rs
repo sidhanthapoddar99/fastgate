@@ -124,14 +124,14 @@ impl Project {
         names
     }
 
-    fn status(&self) -> Value {
+    pub(super) fn status(&self) -> Value {
         let out = self.command(&["db", "status", "--json"]).output().unwrap();
         assert_json_exit(&out, 0)
     }
 
     /// No copy and no session is left on the server, which still runs.
     #[track_caller]
-    fn assert_nothing_left(&self) {
+    pub(super) fn assert_nothing_left(&self) {
         let status = self.status();
         let shard = &status["db"]["servers"][0]["shards"][0];
         assert_eq!(shard["copies"], json!([]), "{status}");
@@ -145,13 +145,13 @@ pub(super) fn dir_of(project: &Project) -> &Path {
 }
 
 /// What the case `name` saw, in the order its source writes it.
-fn saw(project: &Project, name: &str) -> Vec<String> {
+pub(super) fn saw(project: &Project, name: &str) -> Vec<String> {
     let text = std::fs::read_to_string(project.seen.join(name)).unwrap();
     text.split('\n').map(str::to_owned).collect()
 }
 
 /// A connection by `url`, as the case that was given it would open one.
-fn connect(url: &str) -> Conn {
+pub(super) fn connect(url: &str) -> Conn {
     let rest = url.strip_prefix("postgresql://").expect("a URL");
     let (sign_in, place) = rest.split_once('@').expect("a user");
     let (user, password) = sign_in.split_once(':').expect("a password");
@@ -526,7 +526,7 @@ fn a_wrapped_case_that_prints_its_copy_shows_no_password() {
 /// The run failed on the case, and neither its log nor its output shows the password the case
 /// printed.
 #[track_caller]
-fn assert_no_password(project: &Project, out: &std::process::Output) {
+pub(super) fn assert_no_password(project: &Project, out: &std::process::Output) {
     let printed =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     let password = std::fs::read_to_string(project.seen.join("password")).unwrap_or_else(|error| {

@@ -4,11 +4,11 @@
 use super::queue::Queue;
 use super::slots::Borrowed;
 use super::{Counts, Msg, Pool};
-use crate::runner::database::Database;
 use crate::runner::harness::{Case, Completed};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
+use fastgate_run::database::TargetDatabase;
 use fastgate_run::process::Beside;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -194,7 +194,7 @@ fn one(
         stopped(queue, send, *why, case);
         return false;
     }
-    let session = match pool.database.map(Database::session).transpose() {
+    let session = match pool.database.map(TargetDatabase::session).transpose() {
         Ok(session) => session,
         Err(why) => {
             stopped(queue, send, why.clone(), case);

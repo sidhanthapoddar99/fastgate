@@ -3,6 +3,7 @@
 use super::{Batch, Request, target};
 use crate::command::per_file::{Completed, Launch};
 use crate::contract::{CasePriority, Listing};
+use crate::database::TargetDatabase;
 use crate::driver::{CaseEvent, Event};
 use crate::judge::said::Folders;
 use crate::process::{FileLog, busy, redact::Redactor, target_home};
@@ -32,6 +33,8 @@ pub(super) struct Group<'a, 'r> {
     /// Where no cgroup slice holds the target, the target's home in the run's unit, which each
     /// file's case home nests in, so the target's unit counts every case's CPU and memory.
     home: Option<Home>,
+    /// The target's test database, whose fresh copy each file's launch gets.
+    database: Option<TargetDatabase<'r>>,
 }
 
 impl<'a, 'r> Group<'a, 'r> {
@@ -55,6 +58,8 @@ impl<'a, 'r> Group<'a, 'r> {
             .is_none()
             .then(|| target_home(t.slice, t.index, t.part.map(|part| part.index)))
             .flatten();
+        let by = req.languages.databases();
+        let database = TargetDatabase::named((t.name, t.run), by, deadline);
         Ok(Self {
             req,
             t,
@@ -66,6 +71,7 @@ impl<'a, 'r> Group<'a, 'r> {
             case_cap,
             slice,
             home,
+            database,
         })
     }
 
@@ -131,6 +137,9 @@ impl<'a, 'r> Group<'a, 'r> {
             .deferred
             .extend(jobs.map(|(_, file)| crate::CaseId(file.to_owned())));
         batch.retire();
+        // Every file's copy was dropped when its launch ended; what is left goes with the session.
+        let closed = self.database.as_ref().map(TargetDatabase::close);
+        batch.faults.extend(closed.unwrap_or_default());
         if let Err(error) = self.log.publish() {
             batch.faults.push(Diagnostic::error(
                 &code::CANNOT_START,
@@ -274,6 +283,7 @@ impl<'a, 'r> Group<'a, 'r> {
             launcher,
             deadline: self.deadline,
             case_cap: self.case_cap,
+            database: self.database.as_ref(),
         })
     }
 }

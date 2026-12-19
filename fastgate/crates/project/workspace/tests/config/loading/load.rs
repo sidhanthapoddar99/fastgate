@@ -663,7 +663,7 @@ fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
     let tests = [
         (
             "command",
-            "manifest packages features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap database worker-urls-env profile",
+            "manifest packages features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap worker-urls-env profile",
         ),
         (
             "rust",
@@ -772,6 +772,49 @@ fn a_database_a_target_cannot_use_is_refused_at_its_line() {
         };
         assert!(fault.cause.contains(says), "{keys}: {}", fault.cause);
         assert_eq!(fault.location.as_ref().unwrap().line, Some(6), "{keys}");
+    }
+}
+
+/// A command, whole or one launch per file, takes a fresh copy of its database for each launch,
+/// so a command that opens a session of its own would hand its tests a second database.
+#[test]
+fn a_command_target_takes_a_database_and_refuses_a_session_of_its_own() {
+    let table = "[database.d]\nimage = 'postgres:18'\nschemas = ['s']\ninputs = ['m.sql']\nbuild-template = ['true']\n";
+    let faults = |keys: &str| {
+        let target = format!(
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'command'\ndatabase = 'd'\n{keys}\n"
+        );
+        let loaded = Setup::new(&[("fastgate.toml", &format!("{target}{table}"))], &[]);
+        let loaded = loaded.load(&[], &[]);
+        if let Ok(loaded) = &loaded {
+            assert_eq!(
+                loaded.config.runs["t"].database.as_deref(),
+                Some("d"),
+                "{keys}"
+            );
+        }
+        loaded.err().unwrap_or_default()
+    };
+    for keys in [
+        "command = ['make', 'test']",
+        "command = ['run', '{junit}']\njunit = true",
+        "per-file = { files = ['t/*.sh'], command = ['sh', '{file}'] }",
+    ] {
+        assert_eq!(faults(keys).len(), 0, "{keys}");
+    }
+    for keys in [
+        "command = ['fastgate', 'db', 'session', 'd', '--', 'make']",
+        "per-file = { files = ['t/*.sh'], command = ['fastgate', 'wrap-db', 'sh', '{file}'] }",
+    ] {
+        let faults = faults(keys);
+        let [fault] = &faults[..] else {
+            panic!("{keys}: {faults:#?}")
+        };
+        assert!(
+            fault.cause.contains("opens the target's session"),
+            "{keys}: {}",
+            fault.cause
+        );
     }
 }
 

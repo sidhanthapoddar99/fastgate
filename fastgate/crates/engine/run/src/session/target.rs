@@ -475,6 +475,7 @@ fn drive(
     if let Some(r) = language {
         driver::drive(&*r, ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
+        let r = r.served(languages.databases());
         driver::drive(&r, ctx, filter, phase, progress)
     } else {
         let d = Diagnostic::error(

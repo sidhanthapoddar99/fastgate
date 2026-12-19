@@ -202,6 +202,7 @@ pub trait Builds: Sync {
 pub struct Languages<'a> {
     languages: Vec<&'a dyn Language>,
     builds: Option<&'a dyn Builds>,
+    databases: Option<&'a dyn crate::database::Databases>,
 }
 
 impl<'a> Languages<'a> {
@@ -219,6 +220,18 @@ impl<'a> Languages<'a> {
     pub fn with_builds(mut self, builds: &'a dyn Builds) -> Self {
         self.builds = Some(builds);
         self
+    }
+
+    /// Sets the broker of the project's test databases, which keys and serves every target that
+    /// names one.
+    pub fn with_databases(mut self, databases: &'a dyn crate::database::Databases) -> Self {
+        self.databases = Some(databases);
+        self
+    }
+
+    /// The broker of the project's test databases, `None` where this run serves none.
+    pub fn databases(&self) -> Option<&'a dyn crate::database::Databases> {
+        self.databases
     }
 
     /// The language that runs the target, if any.

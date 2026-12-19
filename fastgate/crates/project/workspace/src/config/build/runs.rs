@@ -62,6 +62,10 @@ pub struct Run {
     /// The entries of the project's skip list for this target. Those that leave a case out today
     /// enter the pass key.
     pub skips: Vec<super::skips::Skip>,
+    /// The `[database.<name>]` whose fresh copy each launch of the target gets: each native Rust
+    /// case, the command, or each file of a per-file command. For pytest, the controller's
+    /// database, which its worker-database path serves on its own.
+    pub database: Option<String>,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -232,8 +236,6 @@ pub struct RustTest {
     pub build: RustBuild,
     pub doc_only: bool,
     pub case_wrap: Vec<String>,
-    /// The `[database.<name>]` that gives each native case a copy.
-    pub database: Option<String>,
     pub filter: Option<String>,
     /// Sorted, disjoint module paths with their trailing `::`. Empty selects all modules.
     pub case_prefixes: Vec<String>,
@@ -357,6 +359,7 @@ pub(super) fn run_of(
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
         skips: Vec::new(),
+        database: def.database.as_ref().map(|name| name.value.clone()),
     };
     (faults.len() == before).then_some(run)
 }
@@ -535,7 +538,9 @@ fn database_error(file: &ProjectFile, def: &TargetDef, name: &str) -> Option<&'s
 /// hands out copies, because a case would then have two databases.
 pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     let targets = file.target.values().map(|target| &target.value);
-    for def in targets.filter(|def| matches!(def.runner, Runner::Rust | Runner::Pytest)) {
+    let served =
+        |def: &&TargetDef| matches!(def.runner, Runner::Rust | Runner::Pytest | Runner::Command);
+    for def in targets.filter(served) {
         let Some(name) = &def.database else {
             continue;
         };
@@ -550,6 +555,13 @@ pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) 
             "already gives each case its copy; remove `case-wrap`"
         } else if def.wrap.as_ref().is_some_and(opens) {
             "already opens the target's session; remove it from `wrap`"
+        } else if def.command.as_ref().is_some_and(opens)
+            || def
+                .per_file
+                .as_ref()
+                .is_some_and(|each| opens(&each.value.command))
+        {
+            "already opens the target's session; remove it from `command`"
         } else if def.doc.as_ref().is_some_and(|doc| doc.value) {
             "serves native test cases, and `doc` runs none"
         } else {
@@ -649,7 +661,6 @@ fn rust_kind(
         build,
         doc_only,
         case_wrap: wrap_of(def.case_wrap.as_ref(), faults),
-        database: def.database.as_ref().map(|name| name.value.clone()),
         filter: def.filter.as_ref().map(|f| f.value.clone()),
         case_prefixes,
         run_ignored: def.run_ignored.unwrap_or_default(),
@@ -772,7 +783,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("test", !def.test.is_empty(), rust),
         ("doc", def.doc.is_some(), rust),
         ("case-wrap", def.case_wrap.is_some(), rust),
-        ("database", def.database.is_some(), rust),
+        ("database", def.database.is_some(), rust || command),
         ("worker-urls-env", def.worker_urls_env.is_some(), false),
         ("profile", def.profile.is_some(), rust),
         ("split", def.split.is_some(), false),

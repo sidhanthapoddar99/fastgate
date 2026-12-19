@@ -114,7 +114,7 @@ impl Launcher {
         use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV, SLICE_ENV};
         use fastgate_exec::process::native_case;
         let args: Vec<_> = self.wrap.iter().chain(case.argv).cloned().collect();
-        let (mut env, removed) = self.copy_env(&case);
+        let (mut env, removed) = self.bound_env(case.extra_env, case.copy);
         if self.isolated_environment && self.queue_controls_tmpdir() {
             let tmpdir = std::env::var("TMPDIR")
                 .map_err(|_| Diagnostic::error(&code::CANNOT_START, super::texts::NO_TMPDIR))?;
@@ -150,24 +150,8 @@ impl Launcher {
         finished.map_err(|why| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into())
     }
 
-    /// The variables of one native case, with those of its database copy, and the names it must
-    /// not see. The copy's secrets are hidden from then on, as the run's own are, because the case
-    /// may print them.
-    fn copy_env<'c>(&'c self, case: &NativeCase<'c>) -> (Vec<(String, String)>, Vec<&'c str>) {
-        let mut extra = case.extra_env.to_vec();
-        if let Some(copy) = case.copy {
-            self.hide(&copy.set);
-            extra.extend(copy.set.iter().map(|(k, v)| (k.clone(), v.clone())));
-        }
-        let own: &[String] = case.copy.map_or(&[], |copy| &copy.removed);
-        let mut env = self.child_env(&extra);
-        env.retain(|set| !own.contains(&set.0) || extra.contains(set));
-        let own = own.iter().map(String::as_str);
-        (env, self.removed_env.iter().copied().chain(own).collect())
-    }
-
     /// Hides the secrets among `vars` in the log and the output from now on.
-    fn hide(&self, vars: &BTreeMap<String, String>) {
+    pub(super) fn hide(&self, vars: &BTreeMap<String, String>) {
         let mut redactor = lock(&self.redactor);
         let pairs = vars.iter().map(|(k, v)| (k.as_str(), v.as_str()));
         *redactor = Arc::new(Redactor::clone(&redactor).with_vars(pairs));

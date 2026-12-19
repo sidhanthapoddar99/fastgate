@@ -12,6 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 mod changed;
+mod command;
 mod pool;
 mod pytest;
 mod selection;

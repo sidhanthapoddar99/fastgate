@@ -53,7 +53,7 @@ pub(crate) fn of_project<T>(
         .with_notes(&notes);
     let pytest = || folder(CacheShare::Pytest);
     let python = Python::new(&pytest).with_databases(&databases);
-    use_languages(&run(&go, &python, &web, &cmake, &rust))
+    use_languages(&run(&go, &python, &web, &cmake, &rust).with_databases(&databases))
 }
 
 /// The languages a run dispatches to, and the crate that places their build outputs. `go` holds

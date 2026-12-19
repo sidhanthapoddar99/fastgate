@@ -39,10 +39,7 @@ pub(super) fn until() -> Instant {
 
 /// The commands of the hooks around each copy of the target's database, which run from the root.
 pub(super) fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<String>> {
-    let RunKind::Rust(rust) = &run.kind else {
-        return Vec::new();
-    };
-    let name = rust.database.as_ref();
+    let name = run.database.as_ref();
     let Some(database) = name.and_then(|name| loaded.project.database.get(name)) else {
         return Vec::new();
     };
@@ -260,6 +257,13 @@ impl Reader<'_> {
         // The look after the run starts from this moment's own look, which the extended look of
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
+        // Every launch of the target runs on a fresh copy of its database, so what builds and
+        // serves the copy is part of what its pass proves. A check names no database.
+        if let Some(name) = run.database.as_deref().filter(|_| check.is_none()) {
+            let by = self.languages.databases();
+            let state = self.answers.database_state(name, &moment, by);
+            facts.push(("database".into(), state.map_err(Unkeyable)?));
+        }
         let wide = match whole_reach {
             true => listing.reaching_all(&loaded.project, target, until())?,
             false => None,
@@ -270,7 +274,7 @@ impl Reader<'_> {
         beside_it.extend(hooks(loaded, run));
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
         let table = self.reads.filter(|_| check.is_none() && auto);
-        let kind = (&run.kind, &ignored, promised.as_slice());
+        let kind = (run, &ignored, promised.as_slice());
         // A table can add reads, never remove lane inputs. An unavailable
         // optional package graph therefore cannot weaken the boundary.
         // Required build and doctest scans already returned errors above.
@@ -455,11 +459,11 @@ fn counted(
 fn table_reads<'t>(
     table: &'t Table,
     target: &str,
-    (kind, ignored, promised): (&RunKind, &Ignored, &[String]),
+    (run, ignored, promised): (&fastgate_workspace::config::Run, &Ignored, &[String]),
 ) -> Option<Reads<'t>> {
-    let (language, database) = match kind {
-        RunKind::Rust(rust) => (Language::Rust, rust.database.is_some()),
-        RunKind::Go(_) => (Language::Go, false),
+    let language = match &run.kind {
+        RunKind::Rust(_) => Language::Rust,
+        RunKind::Go(_) => Language::Go,
         RunKind::Suite(suite) => {
             let language = super::suites::language(suite)?;
             return fastgate_reuse::whole::suite(table, language, target);
@@ -469,6 +473,6 @@ fn table_reads<'t>(
     let mut read = matches!(ignored, Ignored::OwnPackages)
         .then(|| fastgate_reuse::whole::reads(table, language, promised))
         .flatten()?;
-    read.narrows &= !database;
+    read.narrows &= run.database.is_none();
     Some(read)
 }

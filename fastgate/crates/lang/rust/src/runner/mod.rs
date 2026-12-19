@@ -2,7 +2,6 @@
 
 pub(crate) mod args;
 mod cargo;
-mod database;
 mod docs;
 mod early;
 mod group;
@@ -25,7 +24,7 @@ use fastgate_run::contract::{
     BuiltBinary, Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
     RunEnd, Runner, Schedule, ToolObservation,
 };
-use fastgate_run::database::Databases;
+use fastgate_run::database::{Databases, TargetDatabase};
 use fastgate_run::placement::Placement;
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_workspace::config::RustTest;
@@ -254,14 +253,7 @@ impl RustRunner<'_> {
             _ => ctx.invocation_folder,
         };
         let member = pool::slots::Member::join(ctx.width, folder, deadline);
-        let database = self.settings.database.as_deref();
-        let database = database.map(|name| database::Database {
-            name,
-            by: self.databases,
-            ctx,
-            deadline,
-            session: std::sync::OnceLock::new(),
-        });
+        let database = TargetDatabase::of(ctx, self.databases, deadline);
         let mut executed = self.native(
             ctx,
             filter,

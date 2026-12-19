@@ -1,6 +1,10 @@
 //! The test databases that a target's cases run on. The CLI registers who makes them, so this crate
 //! and the languages know no server.
 
+mod target;
+
+pub use target::{TargetDatabase, on_copy};
+
 use fastgate_diag::Diagnostic;
 use std::collections::BTreeMap;
 use std::sync::Arc;

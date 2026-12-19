@@ -39,7 +39,7 @@ pub struct Composed {
     pub words: Vec<String>,
     pub environment: Vec<(String, String)>,
     /// Inherited environment variables removed before applying `environment`.
-    pub removed: Vec<&'static str>,
+    pub removed: Vec<String>,
     /// The producer gets only `environment`, nothing of this process's own.
     pub isolated: bool,
 }

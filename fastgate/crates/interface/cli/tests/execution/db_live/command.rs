@@ -1,0 +1,117 @@
+//! A command target with `database`: the whole command runs on one fresh copy, and a per-file
+//! target gives each file's launch a copy of its own. Every launch sees the copy and no other
+//! database, and the pass rests on what the database gives.
+
+use super::Starter;
+use super::target::{Project, assert_no_password, connect, dir_of, saw};
+use crate::common::{assert_json_exit, assert_reused, commit};
+
+/// Writes what the launch named `$1` sees, and waits until the test lets it go on.
+const CASE: &str = r#"name=$(basename "$1")
+out="$SEEN/$name"
+for v in APP_URL DATABASE_URL PGHOST PGPORT PGSERVICE OTHER OWN; do
+    eval "printf '%s\n' \"\${$v:-}\""
+done > "$out.part"
+mv "$out.part" "$out"
+while [ -e "$SEEN/hold" ]; do sleep 0.01; done
+"#;
+
+/// The command target `whole` and the per-file target `files`, both on the database `d`.
+fn commands(project: &Project) {
+    project.write("case.sh", CASE);
+    for file in ["cases/one.txt", "cases/two.txt"] {
+        project.write(file, "");
+    }
+    let env = "env = { OWN = \"own\", OTHER = \"postgres://dev@127.0.0.1:1/dev\" }";
+    let targets = format!(
+        "[target.whole]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+         command = [\"sh\", \"case.sh\", \"whole\"]\n{env}\n\n\
+         [target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+         per-file = {{ files = [\"cases/*.txt\"], command = [\"sh\", \"case.sh\", \"{{file}}\"] }}\n{env}\n\n\
+         [cache]"
+    );
+    project.configure("[cache]", &targets);
+    commit(dir_of(project), "command targets on the database");
+}
+
+#[test]
+fn each_launch_runs_on_a_fresh_copy_of_its_own() {
+    let project = Project::new();
+    commands(&project);
+    std::fs::write(project.seen.join("hold"), "").unwrap();
+    let mut command = project.command(&["run", "whole", "files"]);
+    let command = command
+        .env("PGSERVICE", "dev")
+        .env("DATABASE_URL", "postgres://dev/dev");
+    let mut starter = Starter::spawn(command, dir_of(&project));
+    let names = ["whole", "one.txt", "two.txt"];
+    for name in names {
+        starter.wait_for(&project.seen.join(name), "every launch to run at once");
+    }
+    let seen: Vec<_> = names.iter().map(|name| saw(&project, name)).collect();
+    for (launch, name) in seen.iter().zip(names) {
+        assert_eq!(launch[0], launch[1], "{name}: both names lead to the copy");
+        assert_eq!(launch[2], "127.0.0.1", "{name}");
+        assert_eq!(
+            launch[4..],
+            ["", "", "own", ""],
+            "{name}: no other database"
+        );
+    }
+    let urls: std::collections::BTreeSet<_> = seen.iter().map(|launch| &launch[0]).collect();
+    assert_eq!(urls.len(), names.len(), "each launch has its own copy");
+    let schema = seen[0][0].rsplit("%3D").next().unwrap();
+    connect(&seen[0][0])
+        .execute(&format!("CREATE TABLE {schema}.only_in_whole ()"))
+        .unwrap();
+    let count = "SELECT count(*) FROM pg_class WHERE relname = 'only_in_whole'";
+    for (launch, found) in seen.iter().zip(["1", "0", "0"]) {
+        let rows = connect(&launch[0]).query(count).unwrap();
+        assert_eq!(rows[0][0].as_deref(), Some(found));
+    }
+    std::fs::remove_file(project.seen.join("hold")).unwrap();
+    assert!(starter.finish().status.success());
+    project.assert_nothing_left();
+}
+
+#[test]
+fn a_command_pass_rests_on_what_the_database_gives() {
+    let project = Project::new();
+    commands(&project);
+    let run = || {
+        project
+            .command(&["run", "whole", "files", "--json"])
+            .output()
+            .unwrap()
+    };
+    assert_json_exit(&run(), 0);
+    let report = assert_json_exit(&run(), 0);
+    assert_reused(&report, &["whole", "files"]);
+    project.write("m.sql", "-- another");
+    let report = assert_json_exit(&run(), 0);
+    for name in ["whole", "files"] {
+        let row = crate::common::target(&report, name);
+        assert_ne!(row["cache"]["state"], "reused", "{name}: {report}");
+    }
+    project.assert_nothing_left();
+}
+
+#[test]
+fn a_command_that_prints_its_copy_shows_no_password() {
+    let project = Project::new();
+    let prints = "printf '%s' \"$PGPASSWORD\" > \"$SEEN/password\"\n\
+        echo \"password $PGPASSWORD url $DATABASE_URL app $APP_URL\"\n\
+        printf 'split %s' \"$(printf '%s' \"$PGPASSWORD\" | cut -c1-9)\" >&2\n\
+        printf '%s end\\n' \"$(printf '%s' \"$PGPASSWORD\" | cut -c10-)\" >&2\n\
+        exit 1\n";
+    project.write("prints.sh", prints);
+    let target = "[target.prints]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+        command = [\"sh\", \"prints.sh\"]\n\n[cache]";
+    project.configure("[cache]", target);
+    commit(dir_of(&project), "a command that prints its copy");
+    let out = project
+        .command(&["run", "prints", "--json"])
+        .output()
+        .unwrap();
+    assert_no_password(&project, &out);
+}
