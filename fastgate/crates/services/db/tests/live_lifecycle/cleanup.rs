@@ -233,10 +233,12 @@ fn fail_unlink(db: &Database) -> RunFile {
 }
 
 /// A collection after a crash reads only the run file, and its before-drop hook still starts from
-/// what the run's launches started from, without the secrets the file never holds.
+/// what the run's launches started from, also what they inherited, without the secrets the file
+/// never holds. The collection runs in a process of its own whose inherited variable differs, and
+/// the hook sees the run's value, so it never acts on the collector's resources.
 pub(super) fn a_hook_after_a_crash_starts_from_the_run_it_belonged_to(root: &Path) {
     let (marks, mut db) = scenario(root);
-    let script = "printf '%s|%s' \"${FIXTURE_RUN_MARK:-}\" \"${FIXTURE_TOKEN:-}\" > \"$FG_MARKS/crash-hook\"";
+    let script = "printf '%s|%s|%s' \"${FIXTURE_RUN_MARK:-}\" \"${FIXTURE_TOKEN:-}\" \"${FG_DB_INTEGRATION_CASE:-}\" > \"$FG_MARKS/crash-hook\"";
     db.before_drop = Some(Hook {
         expand: Default::default(),
         command: vec!["sh".into(), "-c".into(), script.into()],
@@ -249,6 +251,10 @@ pub(super) fn a_hook_after_a_crash_starts_from_the_run_it_belonged_to(root: &Pat
         set: BTreeMap::from([
             ("FIXTURE_RUN_MARK".into(), "the-run".into()),
             ("FIXTURE_TOKEN".into(), "fixture-sentinel-417".into()),
+            (
+                "APP_CONNECTION".into(),
+                "host=h password=fixture-dsn-pw".into(),
+            ),
         ]),
         ..Default::default()
     };
@@ -267,17 +273,34 @@ pub(super) fn a_hook_after_a_crash_starts_from_the_run_it_belonged_to(root: &Pat
         .find(|path| path.exists())
         .expect("the run file");
     let kept = std::fs::read_to_string(&file).expect("the run file");
-    assert!(
-        kept.contains("the-run") && !kept.contains("fixture-sentinel-417"),
-        "{kept}"
-    );
-    // What a collection after a crash reads: the run file alone, with no live session.
-    // A collection does this once the queue proved the run's tree retired.
+    for secret in ["fixture-sentinel-417", "fixture-dsn-pw"] {
+        assert!(kept.contains("the-run") && !kept.contains(secret), "{kept}");
+    }
+    // What a collection after a crash reads: the run file alone, with no live session, in a
+    // process of its own. A collection does this once the queue proved the run's tree retired.
     let rf = RunFile::read(&file).expect("the run file reads");
-    let lease = Lease::read(&Lease::path(&rf.cases_dir, &copy)).expect("the copy's lease");
+    let collected = std::process::Command::new(me())
+        .args(helper_args(HELPER))
+        .env("FG_HELPER", "collect")
+        .env("FG_RUN_FILE", &file)
+        .env("FG_LEASE", Lease::path(&rf.cases_dir, &copy))
+        .env("FG_DB_INTEGRATION_CASE", "the-collector")
+        .output()
+        .expect("the collector");
+    assert!(
+        collected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&collected.stderr)
+    );
+    let seen = std::fs::read_to_string(marks.join("crash-hook")).expect("the hook ran");
+    assert_eq!(seen, "the-run||live_lifecycle::lifecycle_live");
+    assert!(target.close().is_empty());
+}
+
+/// The collection after a crash, in the process `FG_HELPER=collect` starts.
+pub(super) fn collect() {
+    let rf = RunFile::read(Path::new(&std::env::var_os("FG_RUN_FILE").unwrap())).unwrap();
+    let lease = Lease::read(Path::new(&std::env::var_os("FG_LEASE").unwrap())).unwrap();
     let cleaned = lifecycle::cleanup(&rf, &lease);
     assert!(cleaned.result.is_ok(), "{:?}", cleaned.result);
-    let seen = std::fs::read_to_string(marks.join("crash-hook")).expect("the hook ran");
-    assert_eq!(seen, "the-run|");
-    assert!(target.close().is_empty());
 }

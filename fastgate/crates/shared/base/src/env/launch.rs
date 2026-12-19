@@ -15,14 +15,26 @@ pub struct LaunchEnv {
 }
 
 impl LaunchEnv {
-    /// The same without any variable that holds a secret by the rule the logs follow, so it can
-    /// be written down for a cleanup after a crash.
-    pub fn without_secrets(&self) -> Self {
-        let mut kept = self.clone();
-        kept.set.retain(|name, value| {
+    /// What a cleanup after a crash starts from, to be written down: the variables the launches
+    /// inherit of `inherited`, fastgate's own now, under the run's own, and nothing of the
+    /// collector's, so a hook never acts on the collector's resources. A value that holds a secret
+    /// by the rule the logs follow, or that leads to a database, is left out: a hook that needs one
+    /// fails, and that failure is told, rather than reaching for another credential.
+    pub fn recorded(&self, inherited: impl IntoIterator<Item = (OsString, OsString)>) -> Self {
+        let mut set: BTreeMap<String, String> = self
+            .inherits(inherited)
+            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+            .collect();
+        set.extend(self.set.clone());
+        set.retain(|name, value| {
             crate::secret::values(std::iter::once((name.as_str(), value.as_str()))).is_empty()
+                && !super::leads_to_database(name, value)
         });
-        kept
+        Self {
+            set,
+            isolated: true,
+            removed: Vec::new(),
+        }
     }
 
     /// What a launch inherits of `inherited`, fastgate's own variables: nothing when isolated,
@@ -63,18 +75,35 @@ mod tests {
     }
 
     #[test]
-    fn what_is_written_down_holds_no_secret() {
+    fn what_is_written_down_holds_what_was_inherited_and_no_secret_or_connection() {
         let env = LaunchEnv {
             set: [
                 ("FASTGATE_RUN_DIR", "/run/1"),
                 ("FIXTURE_TOKEN", "fixture-sentinel-417"),
                 ("UPSTREAM", "postgres://app:fixture-url-pw@h/d"),
+                ("APP_CONNECTION", "host=h password=fixture-dsn-pw"),
+                ("SHADOWED", "run"),
             ]
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .into(),
-            ..LaunchEnv::default()
+            isolated: false,
+            removed: vec!["GONE".into()],
         };
-        let kept: Vec<_> = env.without_secrets().set.into_keys().collect();
-        assert_eq!(kept, ["FASTGATE_RUN_DIR"]);
+        let ambient = [
+            ("FIXTURE_NAMESPACE", "a"),
+            ("GONE", "x"),
+            ("SHADOWED", "ambient"),
+        ]
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)));
+        let kept = env.recorded(ambient);
+        assert!(kept.isolated, "a collection inherits nothing of its own");
+        let kept: Vec<_> = kept.set.into_iter().collect();
+        let pairs = [
+            ("FASTGATE_RUN_DIR", "/run/1"),
+            ("FIXTURE_NAMESPACE", "a"),
+            ("SHADOWED", "run"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+        assert_eq!(kept, pairs);
     }
 }

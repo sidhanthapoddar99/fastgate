@@ -46,7 +46,7 @@ pub(super) fn write_run_file(
         hook_socket: worker,
         worker_scope,
         within: None,
-        launch: within.map(|within| within.env.without_secrets()),
+        launch: within.map(|within| within.env.recorded(std::env::vars_os())),
         cases_dir,
     };
     let path = runs.join(format!("{}.json", row.run));

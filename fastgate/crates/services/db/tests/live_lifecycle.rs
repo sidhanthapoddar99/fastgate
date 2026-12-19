@@ -261,6 +261,7 @@ fn helper() {
             std::fs::write(marks.join("planned"), schemas).unwrap();
         }
         Ok("case") => case(),
+        Ok("collect") => cleanup::collect(),
         Ok("wrapper") => {
             let run_file = PathBuf::from(std::env::var("FG_RUN_FILE").expect("run file"));
             let ended =
