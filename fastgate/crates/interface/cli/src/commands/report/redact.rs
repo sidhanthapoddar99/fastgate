@@ -4,6 +4,7 @@
 //! redaction. A name that is also a common word is still replaced, because a confusing word costs
 //! less than a leaked one.
 
+mod credentials;
 mod paths;
 
 use fastgate_workspace::config::secret;
@@ -45,6 +46,7 @@ impl Redactor {
             }
             out
         };
+        text = note("credential", credentials::masked(&text));
         let home = Inside::Whole("~/<path>");
         text = note(
             "checkout",
@@ -52,7 +54,8 @@ impl Redactor {
         );
         text = note("home", folders(&text, &self.homes, home, "~"));
         text = note("path", paths::paths(&text));
-        text = note("project", words(&text, &self.projects, "<project>", false));
+        // A project's name is matched in any case: a folder that stores it lowercases it.
+        text = note("project", words(&text, &self.projects, "<project>", true));
         text = note("host", words(&text, &self.hosts, "<host>", true));
         text = note("user", words(&text, &self.users, "<user>", false));
         (text, done)
@@ -117,7 +120,8 @@ pub(super) fn replace_bounded(
     while let Some(found) = text[at..].find(from) {
         let start = at + found;
         let end = start + from.len();
-        let before = text[..start].chars().next_back().is_none_or(&left);
+        let before = text[..start].chars().next_back().is_none_or(&left)
+            || paths::escaped_space(&text[..start]);
         let after = text[end..].chars().next().is_none_or(&right);
         out.push_str(&text[at..start]);
         if before && after {
@@ -140,7 +144,8 @@ fn replace_folded(text: &str, from: &str, with: &str) -> (String, usize) {
     while let Some(found) = lower[at..].find(&needle) {
         let start = at + found;
         let end = start + needle.len();
-        let left = text[..start].chars().next_back().is_none_or(boundary);
+        let left = text[..start].chars().next_back().is_none_or(boundary)
+            || paths::escaped_space(&text[..start]);
         let right = text[end..].chars().next().is_none_or(boundary);
         out.push_str(&text[at..start]);
         if left && right {

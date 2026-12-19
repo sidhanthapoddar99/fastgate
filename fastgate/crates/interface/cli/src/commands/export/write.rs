@@ -1,9 +1,12 @@
 //! The zip itself: each file and each table of the store through the report's scrubber, in part
-//! order, then the manifest. It is written beside its final place under a hidden name and takes
-//! that name only once it is whole, so a failed export leaves no half zip behind.
+//! order, then the manifest. JSON is scrubbed value by value before it is written again, so the
+//! zip's JSON stays JSON and a value is scrubbed as it reads, not as it is escaped. It is written
+//! beside its final place under a hidden name and takes that name only once it is whole, so a
+//! failed export leaves no half zip behind.
 
-use super::files::Found;
+use super::files::{self, Found, Held, Projects};
 use super::{Exported, LeftOut, Part, Place, Step, Sum};
+use crate::commands::queue::capture::credentials;
 use crate::commands::report::redact::{Redaction, Redactor};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -11,20 +14,29 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+mod json;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 /// How often the person hears how far it got.
 const EVERY: Duration = Duration::from_millis(100);
-/// How much of a table is scrubbed at once.
+/// How much of a table is written at once.
 const CHUNK: usize = 1 << 20;
+/// The longest file an export reads, so one runaway log cannot fill the memory.
+const LONGEST: usize = 256 << 20;
+/// What the manifest counts, for values left out that are not files.
+const BLOBS: &str = "stored binary values";
 
 /// The zip being written, and what it has said so far.
 struct Out<'a> {
     zip: ZipWriter<BufWriter<File>>,
     options: SimpleFileOptions,
     redactor: &'a Redactor,
+    home: &'a Held,
+    projects: &'a mut Projects,
     names: HashSet<String>,
+    withheld: BTreeMap<&'static str, u64>,
     redactions: BTreeMap<&'static str, usize>,
     sums: Vec<Sum>,
     left_out: Vec<LeftOut>,
@@ -35,7 +47,7 @@ struct Out<'a> {
 }
 
 pub(super) fn zip(
-    (home, found, redactor): (&Path, Found, &Redactor),
+    (home, found, redactor, projects): (&Held, Found, &Redactor, &mut Projects),
     place: &Place,
     step: &mut dyn FnMut(Step),
 ) -> Result<Exported, String> {
@@ -56,7 +68,10 @@ pub(super) fn zip(
         zip: ZipWriter::new(BufWriter::new(file)),
         options,
         redactor,
+        home,
+        projects,
         names: HashSet::new(),
+        withheld: BTreeMap::from([(BLOBS, 0)]),
         redactions: BTreeMap::new(),
         sums: Part::ALL.map(Sum::of).into(),
         left_out: Vec::new(),
@@ -70,11 +85,11 @@ pub(super) fn zip(
     }
     for part in Part::ALL {
         if part == Part::Analytics {
-            out.analytics(home)
+            out.analytics()
                 .map_err(|e| format!("the zip could not be written: {e}"))?;
         }
         for entry in found.entries.iter().filter(|e| e.part == part) {
-            out.file(part, &entry.name, &entry.file).map_err(failed)?;
+            out.file(part, entry).map_err(failed)?;
         }
     }
     let manifest = out.manifest(&made);
@@ -106,26 +121,69 @@ pub(super) fn zip(
 }
 
 impl Out<'_> {
-    /// One file, scrubbed; a file that went away or cannot be read meanwhile is listed instead.
-    fn file(&mut self, part: Part, name: &str, file: &Path) -> std::io::Result<()> {
-        let name = format!("{}/{name}", part.folder());
-        match std::fs::read(file) {
+    /// One file, scrubbed: settings as their keys, JSON value by value, anything else as text.
+    /// A file that cannot be read safely is listed instead, with why.
+    fn file(&mut self, part: Part, entry: &files::Entry) -> std::io::Result<()> {
+        let name = format!("{}/{}", part.folder(), entry.name);
+        match files::read(self.home, &entry.from, LONGEST) {
+            Ok(bytes) if part == Part::Settings => {
+                match super::settings::rendered(&entry.name, &bytes) {
+                    Some(keys) => self.text(part, &format!("{name}.txt"), &keys)?,
+                    None => self.leave_out(
+                        &name,
+                        "settings that could not be read as TOML or JSON, so no value in them \
+                         can be told safe",
+                    ),
+                }
+            }
             Ok(bytes) => {
-                let text = self.scrubbed(&String::from_utf8_lossy(&bytes));
+                let text = String::from_utf8_lossy(&bytes);
+                let text = if name.ends_with(".json") {
+                    self.json_text(&text)
+                } else if name.ends_with(".jsonl") {
+                    text.lines()
+                        .map(|line| self.json_text(line) + "\n")
+                        .collect()
+                } else {
+                    self.scrubbed(&text)
+                };
                 self.put(&name, text.as_bytes())?;
                 self.sums[part as usize].add(text.len());
             }
-            Err(_) => self.leave_out(&name, "gone or unreadable when it was read"),
+            Err(why) => self.leave_out(&name, why),
         }
         self.advance(part);
         Ok(())
     }
 
-    /// Every table of the store, one JSON object per line, in a file per table.
-    fn analytics(&mut self, home: &Path) -> Result<(), String> {
+    fn text(&mut self, part: Part, name: &str, text: &str) -> std::io::Result<()> {
+        let text = self.scrubbed(text);
+        self.put(name, text.as_bytes())?;
+        self.sums[part as usize].add(text.len());
+        Ok(())
+    }
+
+    /// `text` with these known secrets masked, counted with the other secrets.
+    pub(super) fn masked(&mut self, text: &str, secrets: &[String]) -> String {
+        let out = fastgate_workspace::config::secret::mask_values(text, secrets);
+        let mask = fastgate_base::secret::MASK;
+        let count = out
+            .matches(mask)
+            .count()
+            .saturating_sub(text.matches(mask).count());
+        if count > 0 {
+            *self.redactions.entry("secret").or_default() += count;
+        }
+        out
+    }
+
+    /// Every table of the store, one JSON object per line, in a file per table, read from a
+    /// snapshot, so nothing is made or changed beside the store.
+    fn analytics(&mut self) -> Result<(), String> {
         let part = Part::Analytics;
-        let reader = fastgate_analytics::timings::open_reader_at(home).map_err(|d| d.cause)?;
-        if let Some(reader) = reader {
+        let snapshot =
+            fastgate_analytics::timings::snapshot_at(&self.home.root).map_err(|d| d.cause)?;
+        if let Some(snapshot) = snapshot {
             let mut table = Table::default();
             let mut each = |name: &str, row: Value| -> Result<(), String> {
                 if name != table.name {
@@ -135,6 +193,7 @@ impl Out<'_> {
                         ..Table::default()
                     };
                 }
+                let row = self.json(row);
                 table.rows.push_str(&row.to_string());
                 table.rows.push('\n');
                 if table.rows.len() >= CHUNK {
@@ -142,20 +201,21 @@ impl Out<'_> {
                 }
                 Ok(())
             };
-            reader.dump(&mut each)?;
+            let dumped = snapshot.reader().dump(&mut each)?;
             self.table(&mut table)?;
+            *self.withheld.entry(BLOBS).or_default() += dumped.blobs;
         }
         self.advance(part);
         Ok(())
     }
 
-    /// The rows of one table gathered so far, scrubbed, into that table's file: started at its
-    /// first rows, which come before any other table's.
+    /// The rows of one table gathered so far, each scrubbed already, into that table's file:
+    /// started at its first rows, which come before any other table's.
     fn table(&mut self, table: &mut Table) -> Result<(), String> {
         if table.rows.is_empty() {
             return Ok(());
         }
-        let text = self.scrubbed(&std::mem::take(&mut table.rows));
+        let text = std::mem::take(&mut table.rows);
         let written = if table.started {
             self.zip.write_all(text.as_bytes())
         } else {
@@ -184,7 +244,7 @@ impl Out<'_> {
         self.zip.write_all(bytes)
     }
 
-    fn scrubbed(&mut self, text: &str) -> String {
+    pub(super) fn scrubbed(&mut self, text: &str) -> String {
         let (text, done) = self.redactor.apply(text);
         for Redaction { rule, count } in done {
             *self.redactions.entry(rule).or_default() += count;
@@ -236,10 +296,28 @@ impl Out<'_> {
             })),
             "redactions": self.redactions,
             "left_out": self.left_out,
+            "withheld": self.withheld,
             "read_before_sending": super::READ_FIRST,
         });
         serde_json::to_string_pretty(&doc).unwrap_or_default()
     }
+}
+
+/// The secrets a list of words holds when it is a command's, by the rule `queue exec` hides them
+/// by in live output.
+fn argument_secrets(items: &[Value]) -> Vec<String> {
+    let words: Vec<&[u8]> = items
+        .iter()
+        .map_while(Value::as_str)
+        .map(str::as_bytes)
+        .collect();
+    if words.len() != items.len() || words.len() < 2 {
+        return Vec::new();
+    }
+    credentials::of_arguments(&words)
+        .into_iter()
+        .map(|secret| String::from_utf8_lossy(&secret).into_owned())
+        .collect()
 }
 
 /// One table's rows not yet written, and whether its file is started.

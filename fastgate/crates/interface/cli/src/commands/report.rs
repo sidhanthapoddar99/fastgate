@@ -1,7 +1,7 @@
 //! `fastgate report draft` writes a redacted report about fastgate for the person to read, and
 //! sends nothing; `fastgate report send` sends exactly that file after their yes.
 
-mod config;
+pub(crate) mod config;
 mod draft;
 mod gh;
 pub(crate) mod redact;

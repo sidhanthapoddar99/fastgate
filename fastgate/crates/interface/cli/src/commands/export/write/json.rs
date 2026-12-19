@@ -1,0 +1,125 @@
+//! JSON scrubbed value by value, so the zip's JSON stays JSON and a value is scrubbed as it reads,
+//! not as it is escaped. A document's strings go through the scrubber in one pass, joined by a
+//! separator no rule touches, because a pass per string costs more than the scrubbing itself.
+
+use super::{Out, argument_secrets};
+use serde_json::Value;
+
+/// What joins a document's strings for one pass: line breaks around a control character, where
+/// every rule ends a match.
+const JOIN: &str = "\n\u{1e}\n";
+
+/// How one string of a document is scrubbed.
+enum Piece {
+    /// Through the scrubber.
+    Text(String),
+    /// A project's ID or name, as the project's plain name.
+    Project(String),
+    /// JSON held in a string, as the store keeps a command's words: scrubbed inside.
+    Nested(Value),
+}
+
+impl Out<'_> {
+    /// JSON text scrubbed value by value, or as text when it is not JSON.
+    pub(super) fn json_text(&mut self, text: &str) -> String {
+        match serde_json::from_str::<Value>(text) {
+            Ok(value) => self.json(value).to_string(),
+            Err(_) => self.scrubbed(text),
+        }
+    }
+
+    /// `value` with each key and string scrubbed. A field that names a project holds its plain
+    /// name; a list of words is read as a command's, so a flag's secret goes as live output hides
+    /// it.
+    pub(super) fn json(&mut self, value: Value) -> Value {
+        let mut pieces = Vec::new();
+        self.collect(None, &value, &mut pieces);
+        let mut done = self.pieces(pieces).into_iter();
+        rebuild(value, &mut done)
+    }
+
+    /// Each key and string of `value`, in the order [`rebuild`] puts them back.
+    fn collect(&mut self, key: Option<&str>, value: &Value, pieces: &mut Vec<Piece>) {
+        match value {
+            Value::String(text) => pieces.push(piece(key, text.clone())),
+            Value::Array(items) => {
+                let secrets = argument_secrets(items);
+                for item in items {
+                    match item {
+                        Value::String(word) if !secrets.is_empty() => {
+                            let word = self.masked(word, &secrets);
+                            pieces.push(piece(key, word));
+                        }
+                        other => self.collect(key, other, pieces),
+                    }
+                }
+            }
+            Value::Object(fields) => {
+                for (name, inner) in fields {
+                    pieces.push(Piece::Text(name.clone()));
+                    self.collect(Some(name), inner, pieces);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Every piece scrubbed, the texts in one pass; one by one when a text holds the separator.
+    fn pieces(&mut self, pieces: Vec<Piece>) -> Vec<String> {
+        let texts: Vec<&str> = pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let joined = self.scrubbed(&texts.join(JOIN));
+        let mut scrubbed: Vec<String> = joined.split(JOIN).map(str::to_owned).collect();
+        if scrubbed.len() != texts.len() {
+            scrubbed = texts.iter().map(|text| self.scrubbed(text)).collect();
+        }
+        let mut scrubbed = scrubbed.into_iter();
+        pieces
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Text(_) => scrubbed.next().unwrap_or_default(),
+                Piece::Project(name) => {
+                    *self.redactions.entry("project").or_default() += 1;
+                    self.projects.plain(&name)
+                }
+                Piece::Nested(inner) => self.json(inner).to_string(),
+            })
+            .collect()
+    }
+}
+
+/// How `text` under `key` is scrubbed.
+fn piece(key: Option<&str>, text: String) -> Piece {
+    if key.is_some_and(|k| k.to_ascii_lowercase().contains("project")) && !text.is_empty() {
+        return Piece::Project(text);
+    }
+    if text.starts_with(['[', '{'])
+        && let Ok(inner) = serde_json::from_str::<Value>(&text)
+    {
+        return Piece::Nested(inner);
+    }
+    Piece::Text(text)
+}
+
+/// `value` with each key and string replaced, in [`Out::collect`]'s order, by the next of `done`.
+fn rebuild(value: Value, done: &mut impl Iterator<Item = String>) -> Value {
+    match value {
+        Value::String(_) => Value::String(done.next().unwrap_or_default()),
+        Value::Array(items) => Value::Array(items.into_iter().map(|i| rebuild(i, done)).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(_, inner)| {
+                    let name = done.next().unwrap_or_default();
+                    (name, rebuild(inner, done))
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}

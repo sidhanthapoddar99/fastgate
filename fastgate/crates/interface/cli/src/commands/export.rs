@@ -6,8 +6,11 @@
 
 mod files;
 mod place;
+mod settings;
 mod write;
 
+#[cfg(all(test, target_os = "linux"))]
+mod links;
 #[cfg(test)]
 mod tests;
 
@@ -18,7 +21,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgMatches, Command, value_parser};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// What the person reads before sending the zip, because no scrubber knows every secret.
 pub(crate) const READ_FIRST: &str = "The run logs hold whatever the tests printed. fastgate took \
@@ -207,14 +210,20 @@ impl Part {
     fn holds(self) -> &'static str {
         match self {
             Self::Settings => {
-                "the home's fastgate.toml and tui.toml, and every config file this project reads"
+                "the keys the home's fastgate.toml and tui.toml and every config file this project \
+                 reads set, with a value only where it cannot be a credential"
             }
-            Self::Analytics => "every row of the store, one JSON object per line, a file per table",
+            Self::Analytics => {
+                "every row of the store, one JSON object per line, a file per table, with stored \
+                 binary values left out"
+            }
             Self::Fastgate => {
                 "fastgate's own records: the queue's admitted runs and measured peaks, drafted \
                  reports and the update check"
             }
-            Self::RunLogs => "the kept run logs and the records of past runs, per project",
+            Self::RunLogs => {
+                "the kept run logs and the records of past runs, each project under a plain name"
+            }
         }
     }
 }
@@ -226,12 +235,14 @@ pub(crate) fn export(
     step: &mut dyn FnMut(Step),
 ) -> Result<Exported, String> {
     let project = Project::read(source);
-    let found = files::gather(&source.home, &project.config, project.root.as_deref());
+    let home = files::Held::open(&source.home)?;
+    let mut projects = files::Projects::read(&home);
+    let found = files::gather(&home, &projects, &project.config, project.root.as_deref());
     let mut names = project.names;
-    names.extend(known_projects(&source.home));
+    names.extend(projects.names.iter().cloned());
     let mut redactor = redact::of_machine(project.root.as_deref(), names);
     redactor.secrets.extend(project.secrets);
-    write::zip((&source.home, found, &redactor), place, step)
+    write::zip((&home, found, &redactor, &mut projects), place, step)
 }
 
 /// The project the export runs in: where it is, its names, the secrets its config holds and
@@ -291,29 +302,4 @@ fn config_files(options: &fastgate_workspace::config::LoadOptions) -> Vec<PathBu
 #[cfg(not(feature = "schema"))]
 fn config_files(_: &fastgate_workspace::config::LoadOptions) -> Vec<PathBuf> {
     Vec::new()
-}
-
-/// The names of every project whose runs the home keeps, from the ID each per-project folder
-/// holds, so no project's name is left in another project's logs or in the store's rows.
-fn known_projects(home: &Path) -> Vec<String> {
-    let areas = [
-        fastgate_store::Area::Logs,
-        fastgate_store::Area::Runs,
-        fastgate_store::Area::Cache,
-    ];
-    let mut names = Vec::new();
-    for area in areas {
-        let Ok(folders) = std::fs::read_dir(area.path(home)) else {
-            continue;
-        };
-        for folder in folders.flatten() {
-            let file = folder.path().join(fastgate_store::PROJECT_ID_FILE);
-            if let Ok(id) = std::fs::read_to_string(file) {
-                names.extend(redact::project_names(None, Some(id.trim())));
-            }
-        }
-    }
-    names.sort();
-    names.dedup();
-    names
 }

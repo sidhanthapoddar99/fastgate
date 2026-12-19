@@ -84,9 +84,13 @@ pub(super) fn paths(text: &str) -> (String, usize) {
     while let Some(c) = rest.chars().next() {
         let done = &text[..text.len() - rest.len()];
         let opens = |b: char| b.is_whitespace() || "\"'(=:,[<`".contains(b);
-        let starts = before.is_none_or(opens) || escaped_space(done);
+        let starts = before.is_none_or(opens) || escaped_space(done) || short_flag(done);
         // Only where a path can start is its end looked for, so a long word is read once.
-        let end = if starts { token_end(rest) } else { 0 };
+        let end = if starts && may_open(rest) {
+            token_end(rest)
+        } else {
+            0
+        };
         let token = &rest[..end];
         if end > 0 && private_path(token) {
             // `file:///x` keeps its scheme's slashes.
@@ -111,6 +115,7 @@ pub(super) fn paths(text: &str) -> (String, usize) {
 /// `Acme Corp/x`.
 fn token_end(rest: &str) -> usize {
     let stop = |c: char| c.is_whitespace() || "\"'),;]>`".contains(c);
+    let rest = &rest[..floor(rest, LONGEST)];
     let mut end = rest.find(stop).unwrap_or(rest.len());
     while rest[end..].starts_with(' ') {
         let next = &rest[end + 1..];
@@ -122,7 +127,48 @@ fn token_end(rest: &str) -> usize {
         }
         end += 1 + word.len();
     }
+    // A backslash right before a quote escapes that quote, as JSON in a log writes `\"/x\"`.
+    if rest[..end].ends_with('\\') && rest[end..].starts_with(['"', '\'']) {
+        end -= 1;
+    }
     end
+}
+
+/// The longest path a system takes, in bytes; a longer word is no path, so it is read no further.
+const LONGEST: usize = 4096;
+
+/// The largest character boundary of `text` at or below `at`.
+fn floor(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// Whether `rest` starts as a private path can: `/`, a UNC path's `\\`, or a drive such as
+/// `C:\` or `C:/`. A lone backslash starts an escape such as `\n`, never a path.
+fn may_open(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    bytes.starts_with(b"/")
+        || bytes.starts_with(b"\\\\")
+        || (bytes.len() > 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\'))
+}
+
+/// Whether `before` ends in a short flag that takes its path glued on, as in `-I/usr/include`:
+/// a dash and one letter at the start of a word.
+fn short_flag(before: &str) -> bool {
+    let mut back = before.chars().rev();
+    let (Some(letter), Some('-')) = (back.next(), back.next()) else {
+        return false;
+    };
+    letter.is_ascii_alphabetic()
+        && back
+            .next()
+            .is_none_or(|c| c.is_whitespace() || "\"'".contains(c))
 }
 
 fn private_path(token: &str) -> bool {
@@ -156,8 +202,11 @@ fn edge_before(before: &str) -> bool {
 }
 
 /// `\n`, `\t` or `\r` as JSON and many logs write a line break or a tab: a space between words.
-fn escaped_space(before: &str) -> bool {
-    ["\\n", "\\t", "\\r"].iter().any(|e| before.ends_with(e))
+pub(super) fn escaped_space(before: &str) -> bool {
+    // Bytes compare only the end; a `&&str` pattern searches the whole text back to its start.
+    ["\\n", "\\t", "\\r"]
+        .into_iter()
+        .any(|e| before.as_bytes().ends_with(e.as_bytes()))
 }
 
 /// A path ends where a character that cannot be part of one stands.

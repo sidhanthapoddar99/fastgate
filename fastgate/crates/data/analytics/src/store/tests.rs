@@ -389,7 +389,7 @@ fn a_mostly_empty_file_gives_its_room_back_and_a_busy_store_is_left_as_it_is() {
 }
 
 #[test]
-fn a_dump_hands_every_row_of_every_table_with_blobs_as_hex() {
+fn a_dump_hands_every_row_of_every_table_and_leaves_blobs_out() {
     let dir = tempfile::tempdir().expect("temp");
     let path = dir.path().join("s.sqlite");
     let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
@@ -403,17 +403,100 @@ fn a_dump_hands_every_row_of_every_table_with_blobs_as_hex() {
     drop(store);
     let reader = Reader::open(&path, MIGRATIONS).expect("reader");
     let mut seen = Vec::new();
-    let rows = reader
+    let dumped = reader
         .dump(&mut |table, row| {
             seen.push((table.to_owned(), row));
             Ok(())
         })
         .expect("dump");
-    assert_eq!(rows, seen.len() as u64);
+    assert_eq!(dumped.rows, seen.len() as u64);
+    // A blob's bytes cannot be scrubbed, so only that one was there is told.
+    assert_eq!(dumped.blobs, 1);
     assert!(seen.iter().any(|(t, _)| t == "meta"), "{seen:?}");
     let ours: Vec<_> = seen.iter().filter(|(t, _)| t == "zz_export").collect();
     assert_eq!(
         ours[0].1,
-        serde_json::json!({"n": 7, "x": 1.5, "t": "word", "b": "00ff", "e": null})
+        serde_json::json!({"n": 7, "x": 1.5, "t": "word", "b": null, "e": null})
     );
+}
+
+/// Each file in `folder` with its length, so a read that made or changed one shows.
+fn listing(folder: &Path) -> Vec<(String, u64)> {
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .expect("folder")
+        .flatten()
+        .map(|e| {
+            let len = e.metadata().map_or(0, |m| m.len());
+            (e.file_name().to_string_lossy().into_owned(), len)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn rows_in(reader: &Reader, table: &str) -> usize {
+    let mut rows = 0;
+    reader
+        .dump(&mut |name, _| {
+            rows += usize::from(name == table);
+            Ok(())
+        })
+        .expect("dump");
+    rows
+}
+
+#[test]
+fn a_snapshot_reads_the_rows_still_in_the_log_and_makes_nothing_beside_the_store() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    let mut store = Store::open_brief_at(&path, BUSY_TIMEOUT).expect("open");
+    store
+        .connection_mut()
+        .execute_batch("CREATE TABLE zz_snap (n INTEGER); INSERT INTO zz_snap VALUES (1);")
+        .expect("rows");
+    drop(store);
+    let before = listing(dir.path());
+    assert!(
+        before
+            .iter()
+            .any(|(name, len)| name.ends_with("-wal") && *len > 0),
+        "a brief writer leaves its rows in the log: {before:?}"
+    );
+    let snapshot = Reader::snapshot(&path, MIGRATIONS).expect("snapshot");
+    assert_eq!(rows_in(snapshot.reader(), "zz_snap"), 1);
+    drop(snapshot);
+    assert_eq!(listing(dir.path()), before);
+}
+
+#[test]
+fn a_snapshot_of_a_store_with_no_log_makes_no_side_file() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+    store
+        .connection_mut()
+        .execute_batch("CREATE TABLE zz_snap (n INTEGER); INSERT INTO zz_snap VALUES (1);")
+        .expect("rows");
+    drop(store);
+    let before = listing(dir.path());
+    assert_eq!(
+        before.len(),
+        1,
+        "a closed store keeps its main file alone: {before:?}"
+    );
+    let snapshot = Reader::snapshot(&path, MIGRATIONS).expect("snapshot");
+    assert_eq!(rows_in(snapshot.reader(), "zz_snap"), 1);
+    assert_eq!(listing(dir.path()), before);
+}
+
+#[test]
+fn a_plain_reader_of_a_store_with_no_log_would_make_side_files() {
+    // Why the export reads a snapshot: SQLite makes the log's side files for a reader in WAL mode.
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    drop(Store::open_at(&path, MIGRATIONS).expect("open"));
+    let before = listing(dir.path());
+    let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+    rows_in(&reader, "meta");
+    assert_ne!(listing(dir.path()), before);
 }

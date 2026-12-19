@@ -20,6 +20,7 @@ const SHOWN: &[&str] = &[
     "threads",
     "reserve",
     "ram-budget",
+    "theme",
 ];
 
 /// The set values, or the config's errors when it did not load.
@@ -46,7 +47,7 @@ pub(super) fn text(loaded: &Result<Loaded, Failure>) -> String {
 
 /// A number or a yes or no as it is; a plain word under one of [`SHOWN`]'s keys as it is; any
 /// other value as its kind only.
-fn shown(key: &str, value: &Value) -> String {
+pub(crate) fn shown(key: &str, value: &Value) -> String {
     let leaf = key.rsplit('.').next().unwrap_or(key);
     match value {
         Value::Bool(_) | Value::Number(_) | Value::Null => value.to_string(),

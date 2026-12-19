@@ -22,13 +22,15 @@ const ABOUT: &str = "One zip of fastgate's logs, records and settings, for its m
 const WORDS: &[(&str, &str)] = &[
     (
         "Taken out",
-        "Secrets become [redacted], the home becomes ~, other paths become <path>, and the \
-         projects', the host's and the account's names become <project>, <host> and <user>, as \
-         in fastgate report.",
+        "Secrets, and credentials after Bearer, a secret flag or a URL's user, become \
+         [redacted], the home becomes ~, other paths become <path>, and the projects', the \
+         host's and the account's names become <project>, <host> and <user>, as in fastgate \
+         report.",
     ),
     (
         "Never in it",
-        "An environment file, such as .env, never goes in, wherever it lies.",
+        "An environment file, such as .env, never goes in, wherever it lies, and a link is \
+         never followed.",
     ),
     (
         "Read it first",
@@ -44,11 +46,11 @@ const WORDS: &[(&str, &str)] = &[
 const PARTS: [(&str, &str); 5] = [
     (
         "settings",
-        "The home's fastgate.toml and tui.toml, and every config file this project reads",
+        "The keys each config file sets; a value only where it cannot be a credential",
     ),
     (
         "analytics",
-        "Every record of the store, one JSON line per row",
+        "Every record of the store, one JSON line per row, binary values left out",
     ),
     (
         "fastgate",
@@ -56,11 +58,11 @@ const PARTS: [(&str, &str); 5] = [
     ),
     (
         "run-logs",
-        "The kept run logs and the records of past runs, per project",
+        "The kept run logs and the records of past runs, as project-1, project-2 …",
     ),
     (
         "manifest.json",
-        "The version, the system, and what each folder holds",
+        "The version, the system, what each folder holds, and what was left out",
     ),
 ];
 

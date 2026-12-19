@@ -181,3 +181,80 @@ fn a_path_after_an_escaped_newline_is_taken_out_as_after_a_real_one() {
         assert_eq!(redactor().apply(json).0, scrubbed);
     }
 }
+
+#[test]
+fn a_credential_no_rule_knows_by_value_goes_by_its_context() {
+    let text = "Authorization: Bearer TEST_ONLY_ALPHA\n\
+                ran deploy --token TEST_ONLY_BETA --jobs 8\n\
+                got https://example.invalid/r?page=2&access_token=TEST_ONLY_GAMMA&x=1\n\
+                cloned https://TEST_ONLY_DELTA@example.invalid/o/r\n\
+                env API_PASSWORD=TEST_ONLY_EPSILON and {\"client_secret\": \"TEST_ONLY_ZETA\"}\n\
+                escaped {\\\"api_key\\\":\\\"TEST_ONLY_ETA\\\"}\n";
+    let (out, done) = Redactor::default().apply(text);
+    for planted in [
+        "ALPHA", "BETA", "GAMMA", "DELTA", "EPSILON", "ZETA", "ETA\\",
+    ] {
+        assert!(
+            !out.contains(&format!("TEST_ONLY_{planted}")),
+            "{planted}:\n{out}"
+        );
+    }
+    assert!(rules(&done).contains(&("credential", 7)), "{done:?}\n{out}");
+    // What the rule keeps: the names, an ordinary value of a wider name, and plain numbers.
+    for kept in [
+        "Authorization: ",
+        "--jobs 8",
+        "page=2",
+        "&x=1",
+        "example.invalid/o/r",
+    ] {
+        assert!(out.contains(kept), "{kept}:\n{out}");
+    }
+}
+
+#[test]
+fn an_ordinary_value_and_a_rust_path_are_not_credentials() {
+    let text = "--private myrepo sort_key=name test config::secret::tests::x ok\n\
+                primary_key: 5 sort_key=name\n";
+    let (out, done) = Redactor::default().apply(text);
+    assert_eq!(out, text);
+    assert!(done.is_empty(), "{done:?}");
+}
+
+#[test]
+fn a_project_s_name_goes_in_any_case_and_after_an_escaped_newline() {
+    let r = Redactor {
+        projects: vec!["OrchidShop".into()],
+        ..Redactor::default()
+    };
+    let (out, _) = r.apply("orchidshop-1a2b ORCHIDSHOP failed\\nOrchidShop again");
+    assert!(!out.to_lowercase().contains("orchidshop"), "{out}");
+}
+
+#[test]
+fn a_path_glued_to_a_short_flag_goes() {
+    let (out, done) =
+        Redactor::default().apply("cc -I/srv/ClientTree/include -L/srv/ClientTree/lib");
+    assert_eq!(out, "cc -I<path> -L<path>");
+    assert_eq!(rules(&done), [("path", 2)]);
+}
+
+#[test]
+fn a_long_line_of_separators_is_read_once() {
+    let text = "=:".repeat(100_000) + &"\\n".repeat(50_000);
+    let started = std::time::Instant::now();
+    Redactor::default().apply(&text);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_long_word_of_wide_characters_before_a_space_is_no_flag() {
+    let text = format!("{} --token TEST_ONLY_WIDE", "─".repeat(40));
+    let (out, _) = Redactor::default().apply(&text);
+    assert!(out.starts_with(&"─".repeat(40)), "{out}");
+    assert!(!out.contains("TEST_ONLY_WIDE"), "{out}");
+}
