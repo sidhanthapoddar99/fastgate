@@ -29,4 +29,4 @@ Runs a project's own lint, format and typecheck tools at their pinned versions o
 
 Unit tests sit beside the code, such as `src/tools/report_tests.rs`, `src/tools/table_tests.rs` and `src/inputs/recent/tests.rs`. The report readers' tests read recorded tool output from `tests/fixtures/`. The integration tests are one harness, `tests/main.rs`, Unix only: each builds a scratch project and runs a stand-in tool from `tests/fakes/`.
 
-Run them with `./ctl test fastgate -- <filter>` from the repo root, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-lint`.
+Run them with `fastgate run checks` from the repo root, or `fastgate run checks --filter <part of a name>` for some, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-lint`.

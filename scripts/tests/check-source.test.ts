@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
-const root = resolve(import.meta.dir, "../../..");
+const root = resolve(import.meta.dir, "../..");
 const skillPointer = "references/" + "01a_example-page.md";
 const issuePointer = "data/" + "todo/2026-example";
 const trackerPointer = "data/" + "tasks/2026-example";

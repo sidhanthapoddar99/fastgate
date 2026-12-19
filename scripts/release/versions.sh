@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# release/versions.sh — the version step of `ctl merge`. Versions move once, as a branch lands on the
-# default branch, so no commit on a branch raises one by hand.
+# release/versions.sh — reads and sets the versions of the parts this repo releases. In this repo a
+# version is raised only in a release commit, never at an ordinary merge, so `fastgate merge` runs no
+# version step; a release commit may run this with --base to set the new version.
 #
 # A part is something people receive with its own version: a product, a service, a package, a CLI, a
 # WASM module. Each part names where its version lives and which paths ship it.
@@ -18,15 +19,15 @@
 #   bash scripts/release/versions.sh --parts
 #
 # It prints one line per version it sets, `<part> <old> → <new>`, and `none` when it sets none. A part
-# whose version is a git tag ends its line with `(tag <name>)`, and ctl merge creates that tag on the
-# landed commit. --dry-run prints the same and writes nothing. A project whose parts move on another
+# whose version is a git tag ends its line with `(tag <name>)`, the tag to make on the commit that
+# lands it. --dry-run prints the same and writes nothing. A project whose parts move on another
 # trigger, such as an engine's input hash, extends this step and records it in AGENTS.md § Exceptions.
 #
 # --current prints the part's version as the checkout holds it, and --tag the name of its release tag:
 # v<x.y.z>, or <prefix><x.y.z> for a tag: part. This repo has one part, so the tag does not name it, and a
 # second part takes a tag: prefix of its own. --newest prints the highest version
 # any of the part's tags holds, on any commit, or nothing before its first. They write nothing. The
-# release workflows call them, so a workflow and ctl merge read a version in one way (the
+# release workflows call them, so a workflow and a release commit read a version in one way (the
 # project-release skill). --parts prints each part's name, one per line.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"

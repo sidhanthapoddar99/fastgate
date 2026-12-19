@@ -22,27 +22,6 @@ wt_setting() {
   printf '%s\n' "${value:-$2}"
 }
 
-# worktree_guard <command> [args…] — unless WORKTREE_ONLY=0, the verbs that write build outputs into a
-# checkout refuse in the main tree, so the main tree stays a checkout for git, ctl up, ctl setup and
-# ctl worktree, its size stays flat, and no build runs cold beside the warm slots. Empty means on. `build start` only serves a frozen build and `build clean`
-# frees space, so both pass, and help anywhere passes. ctl setup
-# is never guarded, because a new checkout must always be able to set itself up. Only the main tree
-# is guarded, so its own .env is the one read. Outside a git checkout there is no worktree to work
-# in, so nothing is guarded.
-worktree_guard() {
-  local cmd=$1 arg only; shift
-  for arg; do
-    # After the filter separator, even --help is a test name.
-    [[ $cmd != gate || ${1:-} != test || $arg != -- ]] || break
-    ! is_help "$arg" || return 0
-  done
-  [[ $cmd != build || ( ${1:-} != start && ${1:-} != clean ) ]] || return 0
-  only=$(wt_setting WORKTREE_ONLY 1 "$CTL_ROOT/.env")
-  case $only in 0) return 0 ;; 1) ;; *) die "WORKTREE_ONLY must be empty, 0 or 1 (got: $only)" ;; esac
-  wt_in_main_tree "$CTL_ROOT" || return 0
-  die "ctl $cmd writes build outputs into this checkout, and WORKTREE_ONLY=1 keeps the main tree for git, ctl up, ctl setup and ctl worktree. Work in a worktree: ctl worktree create <name>. A checkout with no slots, such as CI, sets WORKTREE_ONLY=0"
-}
-
 # wt_need_tools — the commands the pool runs; a missing one is named, so it gets installed
 wt_need_tools() {
   local tool

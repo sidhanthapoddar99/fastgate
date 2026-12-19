@@ -15,9 +15,11 @@ cargo build --release          # target/release/fastgate
 
 From the repository root, run `fastgate run` for the workspace's unit tests,
 integration tests and doctests. It is the installed fastgate that tests this
-one, and the gate calls it too. Run `fastgate run tui --filter theme::` for the
-tests of one crate group whose names hold a text. Use `./ctl gate lint` for rustfmt and Clippy, and `./ctl gate
-typecheck` for `cargo check`.
+one. Run `fastgate run tui --filter theme::` for the tests of one crate group
+whose names hold a text. `fastgate gate` runs the whole ladder on what a change
+reaches: rustfmt and Clippy, Clippy for the macOS and Windows targets, the tests
+and `./ctl check`. `fastgate merge <branch>` lands a branch on main after one
+gate of the merged tree.
 
 ## How it behaves
 
