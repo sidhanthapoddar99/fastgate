@@ -211,9 +211,9 @@ pub(in crate::commands) fn full(
         .into_iter()
         .map(|name| UnitPick::new(name.clone(), true))
         .collect();
-    if units.is_empty() {
+    if units.is_empty() && commands.is_empty() {
         return Err(failure(format!(
-            "the config declares no native {} unit for the gate",
+            "the config declares no {} unit for the gate",
             kind.label()
         )));
     }
@@ -393,6 +393,21 @@ fn named(
         target.to_owned(),
         full || kind.whole_unit() || tool == fastgate_workspace::check::Tool::Clippy,
     )])
+}
+
+/// Whether the rung has a unit to pick: a native one, or a command unit that a change or a full
+/// run can select, which the gate runs and a lone command refuses by name.
+pub(super) fn has_units(kind: Kind, loaded: &Loaded) -> bool {
+    let native = loaded
+        .config
+        .checks
+        .keys()
+        .any(|name| on_rung(kind, loaded, name));
+    native
+        || kind
+            .rungs()
+            .iter()
+            .any(|&rung| crate::runview::automatic(loaded, rung).next().is_some())
 }
 
 fn on_rung(kind: Kind, loaded: &Loaded, name: &str) -> bool {

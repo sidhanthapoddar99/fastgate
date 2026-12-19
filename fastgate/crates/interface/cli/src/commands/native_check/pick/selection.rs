@@ -1,6 +1,6 @@
 //! Select the changed units and widen the selection when the Cargo graph can add work.
 
-use super::{ConfigInputs, Kind, UnitPick, UnitScope, failure, on_rung};
+use super::{ConfigInputs, Kind, UnitPick, UnitScope, failure};
 use crate::frame::spec::Failure;
 use fastgate_lang_rust::cargo::Widen;
 use fastgate_workspace::config::Loaded;
@@ -32,14 +32,9 @@ pub(super) fn selected<'a>(
     configs: &ConfigInputs,
     widen: &mut Option<Widen<'a>>,
 ) -> Result<Selected, Failure> {
-    if !loaded
-        .config
-        .checks
-        .keys()
-        .any(|name| on_rung(kind, loaded, name))
-    {
+    if !super::has_units(kind, loaded) {
         return Err(failure(format!(
-            "the config declares no native {} unit",
+            "the config declares no {} unit",
             kind.label()
         )));
     }

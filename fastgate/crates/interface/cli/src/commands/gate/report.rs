@@ -197,9 +197,11 @@ impl Row {
     }
 
     /// This rung's row joined with the row of its command units, which the test runner ran: the
-    /// worse status is the rung's, and their report goes under `commands`.
+    /// worse status is the rung's, and their report goes under `commands`. They ran after the
+    /// rung's own checks and their time counts from the rung's start, so the joined row takes it.
     pub(super) fn with_commands(mut self, commands: Row) -> Self {
         self.status = self.status.worse(commands.status);
+        self.elapsed_ms = commands.elapsed_ms.or(self.elapsed_ms);
         if let Some(details) = self.details.as_mut() {
             details["commands"] = commands.details.unwrap_or(Value::Null);
         }

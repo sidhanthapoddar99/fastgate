@@ -98,21 +98,27 @@ impl Selection {
 }
 
 impl Inputs {
-    pub(super) fn check_current(
-        &self,
-        args: &ArgMatches,
-    ) -> Result<crate::frame::spec::Outcome, Failure> {
-        let current = crate::selection::load(args)?;
-        if current.root != self.loaded.root
-            || current.project != self.loaded.project
-            || current.consulted_files != self.loaded.consulted_files
+    /// The inputs as they are now: the config, which must not have changed since the ladder
+    /// began, and the tree, compared with Git again, so a later rung checks a file saved while an
+    /// earlier one ran.
+    pub(super) fn current(&self, args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
+        let current = Self::load(args, mode)?;
+        let (now, then) = (&current.loaded, &self.loaded);
+        if now.root != then.root
+            || now.project != then.project
+            || now.consulted_files != then.consulted_files
         {
             return Err(super::supervisor::fault(
                 "the gate config changed while the ladder ran",
             ));
         }
+        Ok(current)
+    }
+
+    /// The check rung's own checks of the tree.
+    pub(super) fn check(&self) -> Result<crate::frame::spec::Outcome, Failure> {
         Ok(crate::commands::check::gate(
-            &current,
+            &self.loaded,
             &self.repo.tracked()?,
         ))
     }
@@ -210,31 +216,66 @@ impl Inputs {
         }
     }
 
-    /// The check rung's command units that this gate's scope selects, or `None` when it selects
-    /// none.
-    pub(super) fn check_commands(&self, mode: &Mode<'_>) -> Result<Option<Picked>, Failure> {
+    /// The command units on `rungs` that this gate's scope selects, or `None` when it selects none.
+    /// They come from the plan, which also counts the files Git does not show, as the test rung's
+    /// targets do. A command unit gives way only to another command unit that covers it and runs,
+    /// as a test target does: a native unit's cover speaks for that unit, not for the command.
+    pub(super) fn commands(
+        &self,
+        mode: &Mode<'_>,
+        rungs: &[Rung],
+    ) -> Result<Option<Picked>, Failure> {
+        let mut all: Option<Picked> = None;
+        for &rung in rungs {
+            let Some(picked) = self.commands_on(mode, rung)? else {
+                continue;
+            };
+            all = Some(match all {
+                Some(mut all) => {
+                    all.targets.extend(picked.targets);
+                    all.reasons.extend(picked.reasons);
+                    all
+                }
+                None => picked,
+            });
+        }
+        Ok(all.filter(|picked| !picked.targets.is_empty()))
+    }
+
+    fn commands_on(&self, mode: &Mode<'_>, rung: Rung) -> Result<Option<Picked>, Failure> {
         let loaded = &self.loaded;
-        let names: Vec<_> = runview::automatic(loaded, Rung::Check).cloned().collect();
+        let names: Vec<_> = runview::automatic(loaded, rung).cloned().collect();
         if names.is_empty() {
             return Ok(None);
         }
-        let picked = if let Scope::Changed(changed, inventory) = &self.scope {
+        let mut picked = if let Scope::Changed(changed, inventory) = &self.scope {
             let made = plan::changed_from(
                 loaded,
                 mode.reference().expect("a change base"),
-                Rung::Check,
+                rung,
                 &self.repo,
                 (**changed).clone(),
                 Some(&inventory.tracked),
                 None,
             )?;
-            runview::from_changed(loaded, made)
-        } else {
-            let mut picked = runview::named(loaded, &names)?;
-            runview::covered::leave_out(loaded, &mut picked, &[]);
+            let covered: Vec<_> = made
+                .plan
+                .covered
+                .iter()
+                .map(|c| c.target.name.clone())
+                .collect();
+            let mut picked = runview::from_changed(loaded, made);
+            picked.targets.extend(covered);
+            picked.targets.retain(|name| names.contains(name));
             picked
+                .left_out
+                .retain(|(name, _)| !picked.targets.contains(name));
+            picked
+        } else {
+            runview::named(loaded, &names)?
         };
-        Ok((!picked.targets.is_empty()).then_some(picked))
+        runview::covered::leave_out(loaded, &mut picked, &[]);
+        Ok(Some(picked))
     }
 
     pub(super) fn tracked(&self) -> &[String] {

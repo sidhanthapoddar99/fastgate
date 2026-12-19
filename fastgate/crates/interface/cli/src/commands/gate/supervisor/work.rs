@@ -15,11 +15,13 @@ use crate::commands::{
     run,
 };
 use crate::frame::spec::{Ctx, Failure, Outcome};
-use crate::runview::{self, Picked};
+use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::select::Rung;
 use std::time::{Duration, Instant};
 
 pub(super) struct Work<'a, 'b> {
@@ -68,12 +70,11 @@ impl Work<'_, '_> {
                         let (name, kind) =
                             [("lint", Kind::Lint), ("typecheck", Kind::Typecheck)][index];
                         let prepared = picks.as_ref().map(|picks| &picks[index]);
-                        let (outcome, commands) = self.native(kind, prepared, clippy.as_mut());
-                        let commands = (!commands.is_empty())
-                            .then(|| runview::named(&self.inputs.loaded, &commands));
+                        let outcome = self.native(kind, prepared, clippy.as_mut());
+                        let commands = self.inputs.commands(self.mode, kind.rungs());
                         self.with_commands(
                             Row::outcome(name, outcome, start.elapsed()),
-                            commands,
+                            (&self.inputs.loaded, commands.transpose()),
                             start,
                         )
                     }
@@ -88,13 +89,19 @@ impl Work<'_, '_> {
                         Row::outcome("run", outcome, start.elapsed())
                     }
                     _ => {
-                        let outcome = self.inputs.check_current(self.args);
-                        let commands = self.inputs.check_commands(self.mode).transpose();
-                        self.with_commands(
-                            Row::outcome("check", outcome, start.elapsed()),
-                            commands,
-                            start,
-                        )
+                        // Selected from the tree as this rung finds it, not as the tests found it.
+                        match self.inputs.current(self.args, self.mode) {
+                            Ok(current) => {
+                                let outcome = current.check();
+                                let commands = current.commands(self.mode, &[Rung::Check]);
+                                self.with_commands(
+                                    Row::outcome("check", outcome, start.elapsed()),
+                                    (&current.loaded, commands.transpose()),
+                                    start,
+                                )
+                            }
+                            Err(failure) => Row::outcome("check", Err(failure), start.elapsed()),
+                        }
                     }
                 }
             };
@@ -123,7 +130,7 @@ impl Work<'_, '_> {
     fn with_commands(
         &self,
         row: Row,
-        commands: Option<Result<Picked, Failure>>,
+        (loaded, commands): (&Loaded, Option<Result<Picked, Failure>>),
         start: Instant,
     ) -> Row {
         let Some(picked) = commands else {
@@ -132,7 +139,7 @@ impl Work<'_, '_> {
         let outcome = picked.and_then(|picked| {
             let tests = run::Tests {
                 args: self.args,
-                loaded: &self.inputs.loaded,
+                loaded,
                 picked: &picked,
                 home: self.home,
                 project: self.project,
@@ -143,28 +150,25 @@ impl Work<'_, '_> {
         row.with_commands(Row::outcome("run", outcome, start.elapsed()))
     }
 
-    /// The rung's native outcome, and the command units its pick selected.
+    /// The rung's native outcome.
     fn native(
         &self,
         kind: Kind,
         prepared: Option<&Pick>,
         clippy: Option<&mut SharedClippy<'_>>,
-    ) -> (Result<Outcome, Failure>, Vec<String>) {
+    ) -> Result<Outcome, Failure> {
         if let Some(outcome) = pick::no_unit(kind, &self.inputs.loaded) {
-            return (Ok(outcome), Vec::new());
+            return Ok(outcome);
         }
         let fallback;
         let pick = match prepared {
             Some(pick) => pick,
-            None => match self.inputs.native(kind) {
-                Ok(pick) => {
-                    fallback = pick;
-                    &fallback
-                }
-                Err(failure) => return (Err(failure), Vec::new()),
-            },
+            None => {
+                fallback = self.inputs.native(kind)?;
+                &fallback
+            }
         };
-        let outcome = native_check::borrowed_rung(
+        native_check::borrowed_rung(
             self.mode.reference().unwrap_or("all"),
             &self.inputs.loaded,
             &self.inputs.repo,
@@ -176,8 +180,7 @@ impl Work<'_, '_> {
                 let pick = current.native(kind)?;
                 Ok((current.loaded, current.repo, pick))
             },
-        );
-        (outcome, pick.commands.clone())
+        )
     }
 
     fn test(

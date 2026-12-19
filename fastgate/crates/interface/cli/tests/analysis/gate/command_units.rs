@@ -8,14 +8,20 @@ use std::fs;
 
 /// A command unit on `rung`, in a boundary of its own that holds `app/<file>`, that passes while
 /// that file says `ok`.
-fn unit(name: &str, rung: &str, file: &str) -> String {
+pub(super) fn unit(name: &str, rung: &str, file: &str) -> String {
+    unit_at(name, rung, &format!("app/{file}"))
+}
+
+/// A command unit on `rung`, in a boundary of its own that holds `path`, that passes while that
+/// file says `ok`.
+pub(super) fn unit_at(name: &str, rung: &str, path: &str) -> String {
     format!(
-        "\n[boundary.lane-{name}]\npaths = [\"app/{file}\"]\n[target.{name}]\nboundary = 'lane-{name}'\nrunner = \"command\"\nrung = \"{rung}\"\ncommand = [\"/bin/sh\", \"-c\", \"test \\\"$(cat app/{file})\\\" = ok\"]\ncache-inputs = \"declared\"\nreads = [\"app/{file}\"]\n"
+        "\n[boundary.lane-{name}]\npaths = [\"{path}\"]\n[target.{name}]\nboundary = 'lane-{name}'\nrunner = \"command\"\nrung = \"{rung}\"\ncommand = [\"/bin/sh\", \"-c\", \"test \\\"$(cat {path})\\\" = ok\"]\ncache-inputs = \"declared\"\nreads = [\"{path}\"]\n"
     )
 }
 
 /// The gate fixture with a command unit on each of the lint, typecheck and check rungs.
-fn with_command_units() -> Sample {
+pub(super) fn with_command_units() -> Sample {
     let sample = fixture();
     let root = sample.dir.path();
     let config = format!(
@@ -33,7 +39,7 @@ fn with_command_units() -> Sample {
 }
 
 /// The names of the command units a rung's row ran or reused.
-fn commands(doc: &Value, rung: usize) -> Vec<String> {
+pub(super) fn commands(doc: &Value, rung: usize) -> Vec<String> {
     let targets = doc["rungs"][rung]["details"]["commands"]["targets"].as_array();
     targets
         .into_iter()
