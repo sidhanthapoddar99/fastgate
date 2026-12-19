@@ -40,19 +40,35 @@ pub(super) fn witness(
     }
 }
 
-/// The case's own time, from the summary libtest prints.
+/// The case's own time, from the summary libtest prints. A harness the case starts may print its
+/// own summary on the same inherited stdout. The case's own summary is among them and covers every
+/// harness it waited for, so the longest is a bound of the case's time, never shorter than it; the
+/// caller clamps it to the wall time. A summary that does not read as one case's outcome gives no
+/// time, and the case is held to its wall time.
 pub(super) fn case_summary(stdout: &str, reported: Reported) -> Option<pretty::Summary> {
-    let mut summary_lines = stdout
+    let one_case = |summary: &pretty::Summary| {
+        summary.ignored == 0
+            && summary.measured == 0
+            && matches!(
+                (reported, summary.passed, summary.failed),
+                (Reported::Passed, 1, 0) | (Reported::Failed, 0, 1)
+            )
+    };
+    let mut longest: Option<pretty::Summary> = None;
+    for line in stdout
         .lines()
-        .filter(|line| line.starts_with("test result: "));
-    let summary = pretty::summary(summary_lines.next()?).ok()??;
-    // Nested harnesses may print their own summaries on the same inherited stdout.
-    // When this happens the outcome file still proves the case, but stdout proves no time.
-    if summary_lines.next().is_some() || summary.ignored != 0 || summary.measured != 0 {
-        return None;
+        .filter(|line| line.starts_with("test result: "))
+    {
+        let summary = pretty::summary(line).ok()??;
+        if !one_case(&summary) {
+            return None;
+        }
+        if longest
+            .as_ref()
+            .is_none_or(|kept| summary.elapsed_upper > kept.elapsed_upper)
+        {
+            longest = Some(summary);
+        }
     }
-    match (reported, summary.passed, summary.failed) {
-        (Reported::Passed, 1, 0) | (Reported::Failed, 0, 1) => Some(summary),
-        _ => None,
-    }
+    longest
 }
