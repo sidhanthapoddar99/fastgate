@@ -188,9 +188,9 @@ def cargo_inventory(metadata, profile, targets=()):
                 raise ValueError(f"unknown feature {feature}")
         tests = target.get("tests")
         if isinstance(tests, list):
-            available = {t["name"] for n in names for t in packages[n]["targets"] if "test" in t["kind"]}
-            if set(tests) - available:
-                raise ValueError(f"unknown integration tests {sorted(set(tests) - available)}")
+            integration = {t["name"] for n in names for t in packages[n]["targets"] if "test" in t["kind"]}
+            if set(tests) - integration:
+                raise ValueError(f"unknown integration tests {sorted(set(tests) - integration)}")
 
 
 def installed(checkout, home, run):

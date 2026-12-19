@@ -62,6 +62,8 @@ class Layout(unittest.TestCase):
     def test_wrong_feature_or_integration_inventory_is_rejected(self):
         data = {"packages": [{"name": "p", "id": "p", "features": {"a": []},
                               "targets": [{"kind": ["test"], "name": "api"}]}], "workspace_members": ["p"]}
+        preflight.cargo_inventory(data, {}, [{"packages": ["p"], "tests": ["api"]},
+                                             {"packages": ["p"], "features": ["a"]}])
         with self.assertRaisesRegex(ValueError, "feature"):
             preflight.cargo_inventory(data, {}, [{"packages": ["p"], "features": ["b"]}])
         with self.assertRaisesRegex(ValueError, "integration"):
