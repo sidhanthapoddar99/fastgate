@@ -196,6 +196,32 @@ fn a_run_admitted_soon_after_a_busy_one_gets_its_full_grant() {
     );
 }
 
+/// A reader such as the status view reads its ring as it is: on a stale ring and a loaded
+/// machine it takes one reading and no window, because only admission waits for one.
+#[test]
+fn a_status_read_takes_no_wait_on_a_stale_ring() {
+    let mut window = CpuWindow {
+        ring: Ring {
+            readings: vec![sample_at(1_000, 0, 10_000)],
+            ..Ring::default()
+        },
+    };
+    let mut reads = 0;
+    let started = std::time::Instant::now();
+    window
+        .look(&mut [], 1.5, |_| {
+            reads += 1;
+            Ok((sample_at(27_000, 200_000, 220_000), Some(1)))
+        })
+        .expect("measured");
+    assert_eq!(reads, 1);
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(EVERY_MS),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
 /// A quiet machine with no fresh reading is admitted at once: the load fallback lowers nothing,
 /// so nothing is worth a wait.
 #[test]

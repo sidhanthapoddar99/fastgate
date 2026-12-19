@@ -41,12 +41,14 @@ struct Ring {
 }
 
 impl Store {
-    /// Measures the CPU over the last stored window without sleeping: sets each lease's
+    /// Measures the CPU for admission over the last stored window: sets each lease's
     /// `cpu_threads`, and returns the busy threads and the window length in ms. Readings older
     /// than `KEEP_MS` are expired and never averaged; when no recent delta is available, uses the
     /// current conservative load signal on platforms with a live runnable count, or a bounded
     /// initial grant respecting `unmeasured_cap = Some((budget_threads, reserve_threads))` when
-    /// live telemetry is unavailable, while recording `now` for the next look.
+    /// live telemetry is unavailable, while recording `now` for the next look. When that signal
+    /// would lower the grant and no recent reading exists, it measures a window of `EVERY_MS`
+    /// instead.
     pub fn sample_cpu(
         &self,
         _: &Admission,
@@ -222,7 +224,26 @@ impl CpuWindow {
             };
         }
         let load1 = machine::probe().map_or(0.0, |m| m.load1);
-        measure(&mut self.ring, leases, load1, None)
+        self.look(leases, load1, reading)
+    }
+
+    /// Measures one reading from `read` against this reader's ring as it is. A reader never
+    /// waits for a window, as admission does: it shows what its ring holds.
+    fn look(
+        &mut self,
+        leases: &mut [Live],
+        load1: f64,
+        read: impl FnOnce(&[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)>,
+    ) -> fastgate_diag::Result<(f64, Option<u64>)> {
+        let (now, running) = read(leases)?;
+        Ok(measure_with(
+            &mut self.ring,
+            now,
+            leases,
+            load1,
+            running,
+            None,
+        ))
     }
 
     /// The threads the whole machine kept busy since this reader's last look.
@@ -231,10 +252,11 @@ impl CpuWindow {
     }
 }
 
-/// Measures against the ring's stored reference within `KEEP_MS` without sleeping, keeping `now`
+/// Measures for admission against the ring's stored reference within `KEEP_MS`, keeping `now`
 /// in the ring. When no recent baseline exists, falls back to the current conservative load signal
 /// (or a bounded initial grant when live runnable-thread telemetry is unavailable) so an expired
-/// or missing reading never over-grants onto a busy machine or stalls an idle one.
+/// or missing reading never over-grants onto a busy machine or stalls an idle one. Only
+/// admission measures here; a reader looks once, without the short window [`measure_from`] takes.
 fn measure(
     ring: &mut Ring,
     leases: &mut [Live],
