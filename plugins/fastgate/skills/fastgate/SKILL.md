@@ -14,10 +14,11 @@ Find your task in the table. Open its file before your first command or edit for
 | Your task | Open first |
 |---|---|
 | Set fastgate up in a project, or extend what `fastgate init` wrote | `references/05_setup.md`, then the nearest template below |
+| Configure a complex project: several languages, steps that build what tests read, database suites, Docker services, or the project's own linters in the gate | `references/12_worked-examples.md`, then the key detail in `references/02_config.md` |
 | Give tests a PostgreSQL database: a fresh copy for each Rust case or each run of a command target, whole Rust modules, or a server for each pytest-xdist worker | `references/02_config.md` § A fresh database for each case, then `fastgate config schema --boundary` for `case-prefixes` and `worker-urls-env`, and `fastgate config schema` for the hooks `before-rename` and `expand` |
 | Install fastgate or pin its version | `references/01_install.md` |
 | Move a project set up under 0.2 to 0.3, or a run stops with FG2047 | `references/01_install.md` § After an update from 0.2 to 0.3 |
-| Add or change a target, a rule, a boundary, a lint or typecheck unit, or a command the gate runs on its lint, typecheck or check rung | `references/02_config.md` |
+| Add or change a target, a rule, a boundary, a step, a database, a lint or typecheck unit, or a command the gate runs on its lint, typecheck or check rung | `references/02_config.md` |
 | Choose a command, and which changes it checks: `run`, `gate`, `lint`, `typecheck`, `plan` | `references/03_commands.md` |
 | Land a branch once its merged tree passes the gate: `fastgate merge` and `[merge]` | `references/03_commands.md` § `fastgate merge` |
 | A target runs every time, or a pass looks wrong | `references/04_reuse.md` § A target runs every time? |
@@ -32,9 +33,9 @@ The templates are the folders `templates/<shape>/`, each with a `fastgate.toml` 
 
 When this skill and the installed program disagree, follow the program, because it describes its own version:
 
-- `fastgate <command> --help` gives the flags, defaults and exit codes.
+- `fastgate <command> --help` gives the flags, defaults and exit codes. `fastgate help --json` gives every command, flag, default and variable of the installed version, and `fastgate --skill` its short agent guide. Look a flag up there before you use one this skill does not name.
+- `fastgate config schema` gives every key a project file takes, `--boundary` a boundary's file, and `--global` the home's file. `fastgate config explain <key>` gives one key.
 - `fastgate explain <code>` gives what an FG code means and its fix.
-- `fastgate config explain <key>` gives a setting's meaning, default and source.
 - `fastgate why <target>` says why a target ran or was reused.
 
 ## Prove a change
@@ -47,10 +48,13 @@ Run fastgate on the checkout you edited. From another folder, add `--dir <folder
 fastgate run TARGET --filter CASE --agent  # one case, while you edit
 fastgate run --changed main --agent        # everything the branch reaches, before you hand over
 fastgate gate --delta main                 # the same, with lint and type checks
+fastgate drift --base main                 # did the branch weaken a test? (exit 1 if so)
 fastgate gate --all                        # the whole project, with lint and type checks
 ```
 
-- Name the change set, the changes a command checks, every time, because a bare `fastgate gate` checks only uncommitted changes and so passes on a clean tree having tested nothing. `--changed HEAD` names your uncommitted work, and `--changed <branch>` names all work since that branch.
+- Name the change set, the changes a command checks, every time, because a bare `fastgate gate` checks only uncommitted changes and so passes on a clean tree having tested nothing. On `run`, `--changed HEAD` names your uncommitted work and `--changed <branch>` all work since that branch. On `gate`, name branch work with `--delta <branch>`, because its `--changed` takes no branch.
+- Prove a change with `fastgate gate`, not `fastgate lint` and `fastgate typecheck`, because only the gate runs the project's command units, and it exits 3 (FG9016) when a changed source file has no native unit on a rung (`references/03_commands.md` § `fastgate gate`).
+- Answer each `fastgate drift` finding in your reply: say why a test changed, or undo the change.
 - Leave out `--no-cache`, because a reused pass counts and fastgate already reruns a sample of reused targets to check itself.
 - Report green only for exit 0 over a named change set. Name the command that proved it, so the user can run it again.
 
@@ -76,6 +80,7 @@ Stop and ask the user before:
 
 - installing or upgrading fastgate or its skill, because a program installed for the account is the user's to choose;
 - `FASTGATE_GUARD=off` outside CI, because it removes the memory guard;
+- `fastgate doctor --fix`, because it changes the user's systemd settings;
 - `--set reserve.cpu=...`, `reserve.memory` or `reserve.memory-floor` outside CI or a machine kept for one job, because it lets one command take the part of the machine that fastgate keeps free for everything else;
 - `fastgate queue cancel` on a run you did not start, because the queue holds every project's runs on the machine;
 - `fastgate report send`, because it posts a public issue that cannot be taken back. A user who asked you to report it has already said yes (`references/11_report.md`).

@@ -60,7 +60,8 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | the packages of a Rust target that an edit reaches | yes, for those packages alone |
 | a single test file or test case inside a target that runs | no, every test of a target that runs runs |
 | a `tsc`, `mypy` or `ty` unit | yes |
-| a lint or format unit, and a Clippy unit | no, it runs each time |
+| a native lint or format unit, and a native Clippy unit | no, it runs each time |
+| a command unit, a `runner = "command"` target with a `rung` | yes, as a test target does (`02_config.md` § Lint, format and typecheck units) |
 | a run with `--filter` or `--case` | no |
 
 | To turn reuse off for | Use |
@@ -153,7 +154,20 @@ One file does not count: the file that this command's own output goes to, as in 
 - If a test needs a folder to exist, have its setup create that folder. An ignored output directory may be missing in another worktree.
 - For a Rust or Go target, check ignored inputs outside the package folders, such as `web/dist` served by a Rust server. Name them in the target’s `reads` and check the Git-ignore policy with `fastgate why <target>`.
 
-**Output declared with `[cache] exclude`.** A committed exclusion says a Git-ignored path holds output. A test can create, reopen and remove that output. Fastgate leaves it out of both the key and the watch on ignored files. Use this only for state that cannot change the test result. Tracked inputs still count.
+**Output declared with `[cache] exclude`.** A committed exclusion says that a name holds output. A test can create, reopen and remove that output, and fastgate leaves it out of the key, out of the watch on ignored files, and out of the scan by which lint and typecheck see an edit while they check. Use it only for state that cannot change a test's result.
+
+```toml
+# fastgate.toml
+[cache]
+exclude = ["pgdata", ".hypothesis"]   # one name each, matched at any depth
+```
+
+- Each entry is one file or folder name, never a path. An entry with `/`, `\`, `*`, `?`, `[`, `]`, `{` or `}`, and `.`, `..` or an empty entry, stops the load (FG2013).
+- The name matches at any depth and in every boundary, and it matches exactly, with case. So `exclude = ["logs"]` hides `logs/run.txt`, and also `bench-data/logs/expected.json` and `crates/api/tests/logs/`. An edit to a file there then reuses a pass that the edit made wrong.
+- It hides untracked files too, not only ignored ones. A new fixture in a folder of that name counts only once Git tracks it.
+- Two things still count: a file Git tracks, and a file that a target names in full in `reads`, such as `reads = ["bench-data/logs/expected.json"]`.
+- So pick a name that only the output uses, such as `pgdata` or `test-run-logs`. When a common name such as `logs` is both the output and test data deeper down, write the output outside the checkout, name the data file in full in the reading target's `reads`, or commit it.
+- `exclude` is a project key. The global config drops it with a warning (FG2010).
 
 **Installed packages.** `node_modules`, `vendor` and a Python environment count by the package manager's own record of them. If a test also reads generated data there, name the input explicitly.
 
@@ -353,6 +367,8 @@ Set it only when each of these holds:
 
 Also name the images when the tests start containers from their own code, as Testcontainers does. fastgate does not see those containers, so without the list it keeps the pass although the image changed.
 
+When a target with `container-images` has to run, it takes nothing from a tool's own cache of results made on another image: `go test` gets `-count=1`, added to the project's own `GOFLAGS`, and CTest programs run again. A step that such a target needs runs under the same rule. A pass stored by 0.4.0 or older for such a target answers no run of 0.4.1 or newer, so each such target runs once after the update.
+
 fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when the command names that one. It starts no container and pulls nothing. The target runs, and `cache.why` says why, when the engine does not answer within 5 seconds or has no such image. It also runs when the command picks another engine, with `--context`, `-H` or `DOCKER_HOST=` in its own words.
 
 ## Typecheck units
@@ -479,7 +495,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 | Not shared | Why |
 |---|---|
 | A pass whose build read a file outside the worktree, other than one in a system folder such as `/usr` | That file can differ for another worktree |
-| Lint, format and Clippy results | These units always run, in every worktree |
+| Native lint, format and Clippy results | These units always run, in every worktree. A command unit's pass is shared as a test target's is |
 | CMake builds | Each checkout and each set of options has its own folder at `cache/<project>/cmake` in the home, so a new worktree builds once. It takes every C and C++ object that another worktree of the project already compiled from fastgate's store, at `cache/<project>/cmake/compiled` |
 | `fastgate status` and `fastgate last` | They show this worktree's runs only |
 | `fastgate.local.toml` | It holds one person's settings for one checkout, and Git ignores it |

@@ -13,7 +13,8 @@
 # The integration tests are the opt-in target `integration`, so a plain run leaves them out.
 # Set each `version` to what the tool's `--version` prints.
 
+[general]
+min-version = "0.4.1"        # 0.4.0 and older stop the gate on a command unit, such as ruff-format
+
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
-
-# `ruff format` has no unit. Run it from the project's own gate script.

@@ -30,7 +30,7 @@ git ls-files '*compose*.y*ml' '*Dockerfile*' '.devcontainer/*'
 | CI | every step that tests, lints or typechecks: its command, flags, features, variables and `services:` | the targets and units, with their `features`, `args`, `env` and `run-ignored` |
 | Task runners | `Makefile`, `justfile`, `Taskfile.yml`, the `scripts` of `package.json`, `scripts/`, `cargo xtask` | the project's own test entry: the variables it sets, the services it starts, the steps before the tests |
 | Services | Compose files, Dockerfiles, `.devcontainer`, `services:` in CI, Testcontainers in the dependencies | `database`, a `[step.<name>]`, `container-images` |
-| Databases | `migrations/`, `db/migrate/`, `alembic/`, `prisma/`, `.sqlx/`, `DATABASE_URL` in test code, database tests that carry `#[ignore]` | `[database.<name>]` for Rust and for a pytest-xdist suite, containers for the rest |
+| Databases | `migrations/`, `db/migrate/`, `alembic/`, `prisma/`, `.sqlx/`, `DATABASE_URL` in test code, database tests that carry `#[ignore]` | `[database.<name>]` for Rust cases, a pytest-xdist suite and `command` targets, containers for the rest |
 | Data and fixtures | `fixtures/`, `testdata/`, snapshots, golden files; in tests, paths that leave their own folder: `../`, `CARGO_MANIFEST_DIR`, `include_str!`, `__file__`, `__dirname` | `paths`, `uses`, `reads`, `data-readers` and the reads table |
 | Generated files | `build.rs`, `.proto` and OpenAPI generators, `*.gen.*`, `generated/`: tracked, or written by a build or a test | which boundaries need them and whether they need an explicit `include` |
 | What tests read at run time | variables, the network, the home folder, the clock, the checkout's own path | `env`, `[cache] pass-env`, `path-independent`, `cache-inputs = "never"` |
@@ -130,8 +130,8 @@ Let each test set up the data it reads, because a step's containers stay up betw
 |---|---|---|
 | the project uses Ruff, oxlint, oxfmt, Clippy, rustfmt, mypy, ty or tsc | one unit per tool and scope, with `version`, `follows`, and `root` and `executable` where the tool lives | `02_config.md` § Lint, format and typecheck units |
 | tsc over a `tsconfig.json` with `references` | a unit whose `project-file` names a config without them, because one with them is refused | `02_config.md` § Lint, format and typecheck units |
-| any other linter or formatter: ESLint, Prettier, `ruff format`, `go vet`, golangci-lint, clang-tidy, `dotnet format` | no unit runs it. Run it from the project's own gate script under `fastgate queue exec` | `09_wiring.md` |
-| no tool in the first row lints or formats the project, or none checks its types | `without = ["lint"]` or `["typecheck"]` under `[gate]`, because `fastgate gate` cannot pass while a rung has no unit | `02_config.md` § Lint, format and typecheck units |
+| any other linter, formatter or check: ESLint, Prettier, `ruff format --check`, `go vet`, golangci-lint, clang-tidy, `dotnet format --verify-no-changes`, a licence or generated-file check | a command unit: a `runner = "command"` target with `rung = "lint"`, `"format"`, `"typecheck"` or `"check"`. `fastgate gate` runs it and reuses its pass. Set `[general] min-version = "0.4.1"`, because older versions stop the gate on it. It does not replace a native unit for `.rs`, `.py`, `.ts` or `.js` files (FG9016) | `02_config.md` § Lint, format and typecheck units; `12_worked-examples.md` § Command units on the gate's rungs |
+| a rung that no unit checks on purpose, such as typecheck in a Go project | `without = ["typecheck"]` under `[gate]`, because `fastgate gate` cannot pass while a rung has no unit (FG9014). A rung that holds any unit, a command unit included, cannot be listed there (FG2013) | `02_config.md` § Lint, format and typecheck units |
 
 ## 4. Verify
 

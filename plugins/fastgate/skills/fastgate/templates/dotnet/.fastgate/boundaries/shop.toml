@@ -30,3 +30,12 @@ container-images = ["postgres:18"]
 tier = "heavy"
 budget = "2m"
 selection = "opt-in"
+
+# The solution's formatting and analyzer rules, on the gate's lint rung. `--verify-no-changes`
+# makes it fail instead of editing a file. A command unit runs when its target runs and keeps its
+# pass while nothing it reads changed.
+[target.dotnet-format]
+runner = "command"
+rung = "lint"
+command = ["dotnet", "format", "Shop.sln", "--verify-no-changes"]
+follows = ["unit"]

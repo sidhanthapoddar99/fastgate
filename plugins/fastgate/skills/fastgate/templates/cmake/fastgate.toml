@@ -14,5 +14,16 @@
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
 
-[gate]                       # fastgate has no C++ lint or typecheck unit, so the gate checks nothing there.
+[gate]                       # No unit lints C++ here, so the gate checks nothing on these rungs.
 without = ["lint", "typecheck"]  # Say so, or `fastgate gate` exits 3 (FG9014). The test build still compiles.
+
+# To lint C++ in the gate, add a command unit (fastgate 0.4.1 or newer) and take "lint" out of
+# `without`. Put it in a boundary file of its own, because the top-level `runner`, `configure` and
+# `profile` of native.toml would pass to every target there. clang-tidy needs a compile database,
+# so let the project's script configure one with CMAKE_EXPORT_COMPILE_COMMANDS=ON first:
+#   # .fastgate/boundaries/tidy.toml
+#   paths = ["src/**", "include/**", ".clang-tidy", "scripts/clang-tidy.sh"]
+#   [target.clang-tidy]
+#   runner = "command"
+#   rung = "lint"
+#   command = ["sh", "scripts/clang-tidy.sh"]

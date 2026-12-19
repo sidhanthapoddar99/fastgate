@@ -36,11 +36,13 @@ A run that ends before any test starts leaves out fields such as `failures` and 
 |---|---|
 | every command | `ok`, `exit_code`, `diagnostics` (each with `code`, `severity`, `cause`, `location`, `next`), `next` |
 | `run` | `verdict`, `next_action`, `failures`, `targets`, `log` |
-| `gate` | `rungs`, each with `name`, `status`, `exit_code`, `elapsed_ms` and `details`; `rungs_without_unit`; `lease` |
+| `gate` | `rungs`, each with `name`, `status`, `exit_code`, `elapsed_ms` and `details`; `rungs_without_unit`; `lease`. A rung that ran command units lists them in `details.commands.targets`, each with its `name` and, when it reused its pass, `reused` |
 | `lint`, `typecheck` | `units`, each with `name`, `tool`, `status`, `version` and `findings` |
-| `check --reads` | `reads`, with optional `unclassified` (opened paths without a verified input key), `files` (each with `path`, `git`, `counted_on_linux` for eligibility and `place`), `lines` (each with `file`, `section`, `line` and `paths`), `complete` and `run` |
+| `check --reads` | `reads`, with optional `unclassified` (opened paths without a verified input key), `files` (each with `path`, `git`, `counted_on_linux` for eligibility and `place`), `lines` (each with `file`, `section`, `line` and `paths`), `complete` and `run`. `folders` holds the totals the watch `listed`, found `eligible` and `watched`, and `roots` the same per top-level folder. `discovery_truncated` and `lost_events` say why an audit is incomplete: the folder walk stopped early, or an event queue overflowed. Act on `lines` only when `complete` is true |
 | `plan` | `run_exit`: 3 when nothing changed, 0 when paths changed but none selects a test, null when targets would run |
 | `why` | `explanation.selection`, and `explanation.cache` with `state` and `why` |
+| `status --machine` | the live runs and the queue; `commands.listed` says whose runs the list holds (`project`) and how many (`limit`) |
+| `export` | `path` of the zip, `bytes`, `parts`, `redactions`, `left_out`, `note` and `read_before_sending` |
 | `--version` | `program` and `version` |
 
 The fields of `run` in detail:
