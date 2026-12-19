@@ -224,6 +224,31 @@ mod machine_counters {
     }
 
     #[test]
+    fn a_live_lease_can_share_cpu_on_the_first_look_after_reclamation() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(&temp.path().join("queue")).unwrap();
+        let admission = store.admission().unwrap();
+        let mut live = Live {
+            lease: super::super::super::entries::tests::lease("idle", 8, 256 << 20),
+            memory_now: None,
+            cpu_threads: None,
+            remaining_threads: None,
+            age_ms: 0,
+            slice: None,
+        };
+        // Both observations fit the shortcut's outside-load test. Only a
+        // brand-new lease can still be charged in full without a sample.
+        for (age, measured) in [(0, false), (5_000, true)] {
+            store.forget_cpu().unwrap();
+            live.age_ms = age;
+            let (_, window) = store
+                .sample_cpu(&admission, std::slice::from_mut(&mut live), Some(u32::MAX))
+                .unwrap();
+            assert_eq!(window.is_some(), measured, "lease age {age} ms");
+        }
+    }
+
+    #[test]
     fn a_reserve_that_covers_the_running_threads_waits_for_no_window() {
         let temp = tempfile::tempdir().expect("temp");
         let store = Store::at(&temp.path().join("queue")).expect("store");

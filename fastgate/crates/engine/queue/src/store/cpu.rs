@@ -262,7 +262,11 @@ fn measure(
     let reference = match pick(&ring.readings, now.boot_ms) {
         Some(r) => r.clone(),
         None => {
-            let few = spare.and_then(|spare| few_running(spare, machine::running_threads));
+            // A count alone cannot release an idle grant. After reclamation
+            // or a stale ring, take a fresh interval on the first admission.
+            let few = spare
+                .filter(|_| !leases.iter().any(|live| live.can_share_cpu(FRESH_MS)))
+                .and_then(|spare| few_running(spare, machine::running_threads));
             if let Some(running) = few {
                 keep(ring, now);
                 return Ok((f64::from(running), None));

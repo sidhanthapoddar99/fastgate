@@ -408,10 +408,8 @@ impl Room {
     }
 }
 
-/// Allow a new run a second to start its workers and require a whole sampling interval.
-/// Its first rate can include time before it started.
 fn covered(window_ms: Option<u64>, live: &Live) -> bool {
-    window_ms.is_some_and(|window| live.age_ms >= window.max(1_000))
+    window_ms.is_some_and(|window| live.can_share_cpu(window))
 }
 
 /// Split machine CPU into fastgate's charge and outside load, which can use the reserve.
