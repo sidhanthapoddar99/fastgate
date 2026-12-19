@@ -511,6 +511,7 @@ pub(crate) fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnosti
         seen: Seen::default(),
         diagnostics: Vec::new(),
         stopped: None,
+        prepared: None,
     }
 }
 

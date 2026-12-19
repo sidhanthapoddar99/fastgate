@@ -215,6 +215,20 @@ impl Lease {
         self.capture_check(false)
     }
 
+    /// Like [`Self::work_check`], but a start that waits for resources ends as cancelled at its
+    /// next try once `stop` says the run no longer wants it.
+    pub fn work_check_until<S: Fn() -> bool>(
+        &self,
+        stop: S,
+    ) -> impl Fn(
+        WorkPhase,
+        Option<std::time::Instant>,
+        &mut dyn FnMut() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()>
+    + use<S> {
+        self.checked(false, stop)
+    }
+
     /// The producer gate can also verify the enclosing scope that direct captures inherit.
     pub fn capture_check(
         &self,
@@ -225,6 +239,19 @@ impl Lease {
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>
     + use<> {
+        self.checked(direct, never)
+    }
+
+    fn checked<S: Fn() -> bool>(
+        &self,
+        direct: bool,
+        stop: S,
+    ) -> impl Fn(
+        WorkPhase,
+        Option<std::time::Instant>,
+        &mut dyn FnMut() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()>
+    + use<S> {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
         let watch = crate::launch::Watch::for_lease(&self.record);
@@ -240,22 +267,23 @@ impl Lease {
             // A worker's producer must recheck its own output claims. A sibling's paths
             // remain charged for disk admission and cannot prevent unrelated producers.
             let includes_claim = |run: &RunId| claims.contains(&store.lease_path(run));
-            let admission = crate::launch::check_start(deadline, wait_for_memory, |deadline| {
-                let disk = store.observe_start_disks(&registration, &includes_claim)?;
-                let admission = store.admission_for_start(deadline)?;
-                let record = store.registered_launch(&registration)?;
-                store.allow_captured_start(
-                    &registration,
-                    &watch,
-                    &disk,
-                    inherited,
-                    &includes_claim,
-                )?;
-                if direct && !wait_for_memory {
-                    verify_capture_scope(record, memory)?;
-                }
-                Ok(admission)
-            })?;
+            let admission =
+                crate::launch::check_start_until(deadline, wait_for_memory, &stop, |deadline| {
+                    let disk = store.observe_start_disks(&registration, &includes_claim)?;
+                    let admission = store.admission_for_start(deadline)?;
+                    let record = store.registered_launch(&registration)?;
+                    store.allow_captured_start(
+                        &registration,
+                        &watch,
+                        &disk,
+                        inherited,
+                        &includes_claim,
+                    )?;
+                    if direct && !wait_for_memory {
+                        verify_capture_scope(record, memory)?;
+                    }
+                    Ok(admission)
+                })?;
             crate::launch::check_time(deadline, None)?;
             let result = authorize();
             admission
@@ -466,4 +494,9 @@ impl CancelProbe {
     pub fn placed(&self) -> fastgate_diag::Result<bool> {
         self.store.cancelled(&self.registration)
     }
+}
+
+/// A stop that never comes, for a check whose caller has no run to stop.
+fn never() -> bool {
+    false
 }

@@ -20,8 +20,29 @@ struct Leaf<Id> {
     command: bool,
     max: u32,
     ceiling: u32,
-    /// Whether its least width is its cap when no other leaf funds its builds.
+    /// Whether its least width is half its cap when no other leaf funds its builds.
     capped: bool,
+    /// Whether its width stays as it starts, so its least width is always half its cap.
+    fixed: bool,
+}
+
+impl<Id> Leaf<Id> {
+    /// The fewest threads the leaf starts on, within the lease: half its declared cap when its
+    /// width cannot grow once it starts, half its most when it is a Rust target nobody funds, else
+    /// one. Starting on `s` of `c` threads stretches the part that cannot grow by `c / s`, and the
+    /// wait for more threads is unknown, so half bounds the loss at twice the time either way. A
+    /// fixed leaf's half comes from its cap, not from a measured share, because its share was
+    /// measured on the threads it last got: a run on one thread would hold every later one there.
+    fn least(&self, alone: bool, width: u32) -> u32 {
+        let half = |most: u32| most.min(width).div_ceil(2).max(1);
+        if self.fixed {
+            half(self.ceiling)
+        } else if alone {
+            half(self.max)
+        } else {
+            1
+        }
+    }
 }
 
 /// Picks the ready leaves that start now and the width each one gets.
@@ -36,9 +57,10 @@ struct Leaf<Id> {
 /// back to clients, so a lone job can still use its full ceiling.
 ///
 /// The backfill predicate sees the candidate and the first job chosen in this walk.
-/// A capped Rust target builds on its own width, so it starts at one thread only when `pooled`
-/// says another leaf funds its builds: one of the other leaves chosen with it, or one that already
-/// runs. Otherwise its cap is its minimum, and the walk runs again without it at one thread.
+/// A capped leaf whose width cannot grow once it starts takes half its cap as its minimum. A capped
+/// Rust target builds on its own width, so it starts at one thread only when `pooled` says another
+/// leaf funds its builds: one of the other leaves chosen with it, or one that already runs.
+/// Otherwise half its cap is its minimum, and the walk runs again without it at one thread.
 pub fn split<'a, Id>(
     width: u32,
     active: &[u32],
@@ -82,9 +104,8 @@ where
     }
 }
 
-/// The leaves the walk chooses, by their place in `seen`, and the width they leave spare. A leaf in
-/// `alone` takes its cap, within the lease, as its minimum. Leaves come from `ready` only as the
-/// walk first reaches them, so a later walk reads none again.
+/// The leaves the walk chooses, by their place in `seen`, and the width they leave spare. Leaves
+/// come from `ready` only as the walk first reaches them, so a later walk reads none again.
 fn walk<'a, Id>(
     width: u32,
     mut spare: u32,
@@ -111,15 +132,12 @@ fn walk<'a, Id>(
                 max: share.map_or(ceiling, |cores| ceiling.min(cores.get())),
                 ceiling,
                 capped: kind.starts_at_cap(),
+                fixed: kind.fixed_by_cap(),
                 command: matches!(kind, RunKind::Command { .. } | RunKind::PerFile(_)),
             });
         }
         let leaf = &seen[at];
-        let min = if alone.contains(&at) {
-            leaf.max.min(width)
-        } else {
-            1
-        };
+        let min = leaf.least(alone.contains(&at), width);
         if min > spare {
             blocked = true;
             continue;
@@ -153,13 +171,9 @@ fn fill<Id: Ord + Clone>(
     let mut left = chosen.len() as u32;
     for &at in &chosen {
         let leaf = &seen[at];
-        let min = if alone.contains(&at) {
-            leaf.max.min(width)
-        } else {
-            1
-        };
+        let min = leaf.least(alone.contains(&at), width);
         let offered = if share { spare.div_ceil(left) } else { spare };
-        let extra = offered.min(leaf.max - min);
+        let extra = offered.min(leaf.max.saturating_sub(min));
         spare -= extra;
         left -= 1;
         widths.insert(leaf.id.clone(), min + extra);

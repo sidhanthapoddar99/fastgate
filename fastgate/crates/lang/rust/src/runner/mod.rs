@@ -12,7 +12,7 @@ pub mod ids;
 mod lock_wait;
 mod native;
 mod pool;
-pub use pool::slots::SpareSlots;
+pub use pool::slots::{Lending, SpareSlots};
 mod pretty;
 pub(crate) mod shared;
 mod test_profile;

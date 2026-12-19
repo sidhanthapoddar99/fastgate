@@ -106,6 +106,20 @@ pub(crate) struct TargetJob {
     /// changed later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<(i64, i64)>,
+    /// The shared steps this worker runs once for every leaf of the run that needs them, in place
+    /// of its leaf, which only names the selection it verifies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<SharedSteps>,
+}
+
+/// The shared steps of a run, which one worker runs in a tree of its own, as a leaf runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SharedSteps {
+    /// The steps, in the order they run.
+    pub recipe: Vec<String>,
+    /// The coordinator's folder the steps leave their files in, for the leaves that need them.
+    pub staging: std::path::PathBuf,
 }
 
 /// Where every Cargo build of a run goes, decided once for all of its targets.
@@ -269,6 +283,9 @@ pub(crate) struct JobEvidence {
     pub cases: Vec<fastgate_analytics::timings::CaseRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
+    /// What a worker that ran the shared steps left for the leaves that need them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared: Option<fastgate_run::session::Prepared>,
 }
 
 /// In a worker, before it checks a seal or writes: takes over what Cargo said to the command so
@@ -444,6 +461,7 @@ selection = "opt-in"
             before_handoff: None,
             coordinator_snapshot: None,
             started_at: None,
+            steps: None,
         };
         let current = job.selection.clone();
         for (target, expected) in [("second", true), ("foreign", false)] {

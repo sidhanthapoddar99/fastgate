@@ -130,9 +130,17 @@ impl RunKind {
         }
     }
 
-    /// Whether a declared thread cap is also the leaf's least width when no other leaf funds its
-    /// builds: a Rust target builds on its own width, so a capped one alone starts only with all
-    /// of its cap.
+    /// Whether a declared thread cap keeps a leaf's width for its whole run: every capped leaf but
+    /// a Rust target, whose tests borrow the run's spare threads once it runs. Such a leaf starts on
+    /// no less than half its cap.
+    pub fn fixed_by_cap(&self) -> bool {
+        !matches!(self, Self::Rust(_) | Self::Parts(_))
+            && (self.thread_cap().is_some() || self.command_width().is_some())
+    }
+
+    /// Whether a declared thread cap sets the leaf's least width when no other leaf funds its
+    /// builds: a Rust target builds on its own width, which its build cannot grow past, so a capped
+    /// one alone starts on no less than half its cap.
     pub fn starts_at_cap(&self) -> bool {
         matches!(
             self,

@@ -439,6 +439,15 @@ fn worker_evidence(
     stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
 ) -> Outcome {
     match job {
+        Some(job) if job.steps.is_some() => {
+            outcome.job_evidence(crate::frame::worker::JobEvidence {
+                reason: None,
+                filter_missed: false,
+                cases: Vec::new(),
+                stale_shared_build: None,
+                prepared: report.prepared.clone(),
+            })
+        }
         Some(job) => leaf_evidence(outcome, job.part.as_deref(), report, stale_shared_build),
         None => outcome,
     }
@@ -468,6 +477,7 @@ fn leaf_evidence(
             Vec::new()
         },
         stale_shared_build,
+        prepared: None,
     })
 }
 
@@ -549,6 +559,9 @@ fn run_targets(
     diags: &mut Vec<Diagnostic>,
     languages: &fastgate_run::language::Languages<'_>,
 ) -> Result<TargetResults, Failure> {
+    if let Some(steps) = run.job.and_then(|job| job.steps.as_ref()) {
+        return shared_steps(run, guard, languages, steps);
+    }
     let work = &run.work;
     let (picked, filter) = (work.picked, work.filter);
     let warn = |d: Box<Diagnostic>| Diagnostic {
@@ -720,6 +733,48 @@ fn run_targets(
     Ok((report, timing, finished))
 }
 
+/// Runs the shared steps `steps` in this worker, for every leaf of its run that needs them. Its
+/// leaf only names the selection it verified, so no target runs, and no history row is kept.
+fn shared_steps(
+    run: &Started<'_>,
+    guard: Guard,
+    languages: &fastgate_run::language::Languages<'_>,
+    steps: &crate::frame::worker::SharedSteps,
+) -> Result<TargetResults, Failure> {
+    let work = &run.work;
+    let none = Default::default();
+    let req = Request {
+        root: &work.loaded.root,
+        config: &work.loaded.config,
+        targets: &work.picked.targets,
+        part: run.job.and_then(|job| job.part.as_ref()),
+        file_cases: None,
+        scoped: &none,
+        languages,
+        dir: run.run_dir,
+        invocation_folder: run.invocation_folder,
+        run_id: work.run_id,
+        invocation: run
+            .job
+            .map_or(work.run_id, |job| job.coordinator.run.as_str()),
+        filter: work.filter,
+        priorities: &Default::default(),
+        changed: &work.picked.changed,
+        machine: run.machine,
+        case_key: &|_| None,
+        scratch: run.scratch,
+        prepared: None,
+        build_cache: &run.machine.build_cache(),
+        shares_passes: false,
+        queue_job: true,
+        guard,
+        fail_fast: false,
+        close_on_failure: None,
+    };
+    let report = session::prepare(&req, &steps.recipe, steps.staging.clone())?;
+    Ok((report, None, Default::default()))
+}
+
 /// The history row of `report`, a run with ID `id` that started at `started` on `commit`.
 fn timing_row(
     id: &str,
@@ -848,6 +903,8 @@ fn worker_log_folder(
     let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = worker.logs;
     let root = Folder::reopen_claim(&runs.join(worker.coordinator.run.as_str()), identity)?;
     let child = match (worker.logs, &worker.part) {
+        // The shared steps log beside the coordinator's own, where a leaf they block points.
+        _ if worker.steps.is_some() => return Ok((root, None)),
         (LogDirectory::GraphJob(_), _) => format!("job-{run_id}"),
         (_, Some(part)) => format!("part-{run_id}-{part}"),
         (_, None) => return Ok((root, None)),
