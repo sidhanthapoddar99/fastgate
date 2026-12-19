@@ -29,6 +29,7 @@ fn rust(threads: Option<u32>) -> RunKind {
         case_wrap: Vec::new(),
         database: None,
         filter: None,
+        case_prefixes: Vec::new(),
         run_ignored: RunIgnored::Default,
         data_readers: None,
         threads: threads.and_then(NonZeroU32::new),

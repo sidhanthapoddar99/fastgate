@@ -306,6 +306,19 @@ impl RustRunner<'_> {
         early: &early::Early<'_, '_>,
         planned: &Planned<'_>,
     ) -> (fastgate_diag::Result<Built>, Option<Vec<early::Started>>) {
+        let build = |stream| {
+            cargo::build(
+                early.ctx,
+                &self.settings.build,
+                planned,
+                (early.member, stream),
+                self.funding.as_ref(),
+            )
+        };
+        // Until every binary has been listed, a missing module could invalidate the selection.
+        if !early.choice.prefixes.is_empty() {
+            return (build(None), Some(Vec::new()));
+        }
         let (watch, pieces) = early::channel();
         let stream = cargo::Stream {
             watch,
@@ -315,13 +328,7 @@ impl RustRunner<'_> {
         std::thread::scope(|scope| {
             let follower =
                 scope.spawn(move || early.follow(pieces, done, &|cases| feed.add(cases)));
-            let built = cargo::build(
-                early.ctx,
-                &self.settings.build,
-                planned,
-                (early.member, Some(&stream)),
-                self.funding.as_ref(),
-            );
+            let built = build(Some(&stream));
             done.store(true, Ordering::Release);
             (built, follower.join().ok())
         })

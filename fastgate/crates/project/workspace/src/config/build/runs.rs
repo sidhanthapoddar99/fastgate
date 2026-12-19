@@ -3,6 +3,7 @@
 //! is an error, because a key that is read by nothing is a setting that silently does nothing.
 
 use super::duration;
+mod case_prefixes;
 pub(in crate::config) mod data_readers;
 mod go;
 mod per_file;
@@ -26,7 +27,7 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
 pub(super) use suite::not_built;
-pub use suite::{Suite, SuiteTool};
+pub use suite::{Suite, SuiteTool, WorkerDatabase};
 pub(crate) use suite::{runner_is_built, suite_owns_flag};
 
 /// What one target runs, and how.
@@ -235,6 +236,8 @@ pub struct RustTest {
     /// The `[database.<name>]` that gives each native case a copy.
     pub database: Option<String>,
     pub filter: Option<String>,
+    /// Sorted, disjoint module paths with their trailing `::`. Empty selects all modules.
+    pub case_prefixes: Vec<String>,
     pub run_ignored: target::RunIgnored,
     pub threads: Option<NonZeroU32>,
     /// Who reads the data files of the packages. `None` when the project does not say, so each such
@@ -515,8 +518,8 @@ fn names_an_image(image: &str) -> bool {
 /// Every `database` names a table of the project, and nothing else in its target opens a session or
 /// hands out copies, because a case would then have two databases.
 pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
-    let rust = file.target.values().map(|target| &target.value);
-    for def in rust.filter(|def| def.runner == Runner::Rust) {
+    let targets = file.target.values().map(|target| &target.value);
+    for def in targets.filter(|def| matches!(def.runner, Runner::Rust | Runner::Pytest)) {
         let Some(name) = &def.database else {
             continue;
         };
@@ -527,6 +530,14 @@ pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) 
         };
         let why = if !file.database.contains_key(&name.value) {
             "names no `[database.<name>]` of the project"
+        } else if def.runner == Runner::Pytest && {
+            let db = &file.database[&name.value].value;
+            db.shards.value != 1
+                || db.before_rename.is_some()
+                || db.after_copy.is_some()
+                || db.before_drop.is_some()
+        } {
+            "needs one controller shard and no per-case hooks for pytest"
         } else if def.case_wrap.is_some() {
             "already gives each case its copy; remove `case-wrap`"
         } else if def.wrap.as_ref().is_some_and(opens) {
@@ -608,6 +619,7 @@ fn rust_kind(
         },
         group: None,
     };
+    let case_prefixes = case_prefixes::read(def, &build.targets, faults);
     let doc_only = def.doc.as_ref().is_some_and(|doc| doc.value);
     if let Some(doc) = def
         .doc
@@ -631,6 +643,7 @@ fn rust_kind(
         case_wrap: wrap_of(def.case_wrap.as_ref(), faults),
         database: def.database.as_ref().map(|name| name.value.clone()),
         filter: def.filter.as_ref().map(|f| f.value.clone()),
+        case_prefixes,
         run_ignored: def.run_ignored.unwrap_or_default(),
         threads: def.threads.as_ref().map(|v| v.value),
         data_readers: def
@@ -703,7 +716,7 @@ fn budget_of(
 
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
 const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
-    run-ignored data-readers target-dir wrap case-wrap database env container-images budget needs parts threads lib bins tests test doc \
+    case-prefixes run-ignored data-readers target-dir wrap case-wrap database worker-urls-env env container-images budget needs parts threads lib bins tests test doc \
     profile split isolate source preset configure share-compiles mode";
 
 /// An error for each key set on a target whose runner does not read it.
@@ -723,6 +736,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("packages", !def.packages.is_empty(), rust || go),
         ("features", !def.features.is_empty(), rust),
         ("filter", def.filter.is_some(), rust),
+        ("case-prefixes", def.case_prefixes.is_some(), rust),
         ("run-ignored", def.run_ignored.is_some(), rust),
         ("data-readers", def.data_readers.is_some(), rust),
         ("target-dir", def.target_dir.is_some(), rust),
@@ -751,6 +765,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("doc", def.doc.is_some(), rust),
         ("case-wrap", def.case_wrap.is_some(), rust),
         ("database", def.database.is_some(), rust),
+        ("worker-urls-env", def.worker_urls_env.is_some(), false),
         ("profile", def.profile.is_some(), rust),
         ("split", def.split.is_some(), false),
         ("isolate", def.isolate.is_some(), false),

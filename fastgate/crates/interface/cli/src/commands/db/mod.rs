@@ -6,6 +6,7 @@ mod handout;
 #[cfg_attr(not(target_os = "linux"), path = "refused.rs")]
 mod served;
 mod session;
+pub(in crate::commands) mod workers;
 
 pub(crate) use served::Databases;
 

@@ -23,6 +23,7 @@ pub(crate) struct Running<'a> {
     pub(crate) only_go_source: bool,
     pub(crate) funding: Option<Funding>,
     pub(crate) lease: &'a Lease,
+    pub(crate) selection: &'a [String],
 }
 
 /// Give a lookup or worker the same languages. They borrow the lazy cache folders for the
@@ -34,7 +35,7 @@ pub(crate) fn of_project<T>(
 ) -> T {
     let fresh = running.as_ref().is_some_and(|run| run.fresh);
     let only_go_source = running.as_ref().is_some_and(|run| run.only_go_source);
-    let lease = running.as_ref().map(|run| run.lease);
+    let lease = running.as_ref().map(|run| (run.lease, run.selection));
     let funding = running.and_then(|run| run.funding);
 
     let folder = |share| home.cache_dir(share, project).map(|(path, _)| path);
@@ -51,7 +52,7 @@ pub(crate) fn of_project<T>(
         .with_databases(&databases)
         .with_notes(&notes);
     let pytest = || folder(CacheShare::Pytest);
-    let python = Python::new(&pytest);
+    let python = Python::new(&pytest).with_databases(&databases);
     use_languages(&run(&go, &python, &web, &cmake, &rust))
 }
 

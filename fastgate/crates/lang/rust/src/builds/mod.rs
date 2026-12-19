@@ -212,6 +212,7 @@ mod tests {
                     targets: Default::default(),
                     group: None,
                 },
+                case_prefixes: Vec::new(),
                 run_ignored: Default::default(),
                 threads: None,
                 data_readers: None,

@@ -23,6 +23,8 @@ const KEYS: &[(&str, &str)] = &[
     ("packages", "['a']"),
     ("features", "['a']"),
     ("filter", "'a'"),
+    ("worker-urls-env", "'TEST_WORKERS'"),
+    ("case-prefixes", "['api::']"),
     ("target-dir", "'a'"),
     ("cwd", "'.'"),
     ("root", "'.'"),
@@ -51,7 +53,17 @@ const KEYS: &[(&str, &str)] = &[
 fn a_key_another_runner_reads_is_refused_by_name() {
     let web = ["cwd", "paths", "launcher", "executable", "args"];
     let reads: [(&str, &[&str]); 9] = [
-        ("pytest", &["cwd", "paths", "executable", "args", "split"]),
+        (
+            "pytest",
+            &[
+                "cwd",
+                "paths",
+                "executable",
+                "args",
+                "split",
+                "worker-urls-env",
+            ],
+        ),
         ("vitest", &web),
         ("jest", &web),
         ("bun", &[&web[..], &["isolate"]].concat()),
@@ -76,6 +88,7 @@ fn a_key_another_runner_reads_is_refused_by_name() {
                 "packages",
                 "features",
                 "filter",
+                "case-prefixes",
                 "target-dir",
                 "cwd",
                 "lib",
@@ -88,7 +101,13 @@ fn a_key_another_runner_reads_is_refused_by_name() {
     let root = tempfile::tempdir().expect("temp");
     for (runner, reads) in reads {
         for (key, value) in KEYS {
-            let body = format!("runner = '{runner}'\n{key} = {value}");
+            let mut body = format!("runner = '{runner}'\n{key} = {value}");
+            if runner == "pytest" && *key == "worker-urls-env" {
+                body.push_str("\nsplit=false\ndatabase='d'\ncache-inputs='never'");
+            }
+            if runner == "rust" && *key == "case-prefixes" {
+                body.push_str("\nlib = true");
+            }
             if reads.contains(key) {
                 if let Err(faults) = target(root.path(), &body) {
                     panic!("{body}: {faults:#?}");
@@ -228,5 +247,21 @@ fn a_value_that_cannot_be_one_word_of_the_command_is_refused() {
     ] {
         let (code, key, _) = fault(body);
         assert_eq!((code, &*key), ("FG2013", at), "{body}");
+    }
+}
+
+#[test]
+fn a_project_launcher_replaces_the_program_only_with_a_final_argument_list() {
+    for launch in [
+        "['{args}']",
+        "['bun','{args}', 'word']",
+        "['bun','{args}','{args}']",
+    ] {
+        let body = format!("runner = 'bun'\ncache-inputs = 'never'\nlauncher = {launch}");
+        assert_eq!(fault(&body).0, "FG2013");
+    }
+    for extra in ["", "cache-inputs='never'\nexecutable='other'"] {
+        let body = format!("runner = 'bun'\nlauncher = ['bun','run','check','{{args}}']\n{extra}");
+        assert_eq!(fault(&body).0, "FG2013");
     }
 }

@@ -1307,7 +1307,7 @@
           "items": {
             "type": "string"
           },
-          "description": "For a tool runner, Vitest, Jest and Bun: wrapper words before fastgate appends the tool.",
+          "description": "For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.\nEnd a web launcher with `{args}` to invoke a project command directly with the native\npaths, reporter and flags. Use `cache-inputs = \"never\"` with this form.",
           "default": []
         },
         "executable": {
@@ -1400,6 +1400,14 @@
           "type": "string",
           "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default.",
           "minLength": 1
+        },
+        "case-prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For native Rust cases: select module paths such as `api::read::`. A command-line\nfilter can only narrow this set. Select a native harness with lib, bins, tests or test.",
+          "minItems": 1
         },
         "run-ignored": {
           "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
@@ -1519,7 +1527,11 @@
         },
         "database": {
           "type": "string",
-          "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`."
+          "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`. For pytest, the controller's database with worker-urls-env."
+        },
+        "worker-urls-env": {
+          "type": "string",
+          "description": "For pytest with a database and split = false: the variable that receives the\nspace-separated private PostgreSQL URLs, one per xdist worker in index order."
         },
         "env": {
           "type": "object",
@@ -1998,7 +2010,7 @@
           "items": {
             "type": "string"
           },
-          "description": "For a tool runner, Vitest, Jest and Bun: wrapper words before fastgate appends the tool.",
+          "description": "For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.\nEnd a web launcher with `{args}` to invoke a project command directly with the native\npaths, reporter and flags. Use `cache-inputs = \"never\"` with this form.",
           "default": []
         },
         "executable": {
@@ -2091,6 +2103,14 @@
           "type": "string",
           "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default.",
           "minLength": 1
+        },
+        "case-prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For native Rust cases: select module paths such as `api::read::`. A command-line\nfilter can only narrow this set. Select a native harness with lib, bins, tests or test.",
+          "minItems": 1
         },
         "run-ignored": {
           "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
@@ -2210,7 +2230,11 @@
         },
         "database": {
           "type": "string",
-          "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`."
+          "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`. For pytest, the controller's database with worker-urls-env."
+        },
+        "worker-urls-env": {
+          "type": "string",
+          "description": "For pytest with a database and split = false: the variable that receives the\nspace-separated private PostgreSQL URLs, one per xdist worker in index order."
         },
         "env": {
           "type": "object",
@@ -2385,6 +2409,10 @@
           "description": "Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,\nseparated by spaces), `{schema}`, `{schema:N}`, `{base-url}`, `{database}` and `{root}`.",
           "default": {}
         },
+        "before-rename": {
+          "description": "Runs once on a fresh copy before its template schemas receive their new names.\nUse the base URL to register the planned names. Requires ordinary, unpooled copies.",
+          "$ref": "#/$defs/HookDef"
+        },
         "after-copy": {
           "description": "A command run after a copy is made, before the test starts.",
           "$ref": "#/$defs/HookDef"
@@ -2409,12 +2437,16 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "expand": {
+          "description": "Expand `{schema}`, `{database}`, `{owner-pid}` and `{owner-birth}` in arguments.\nOmit for a literal command. URLs and credentials remain in the environment.",
+          "$ref": "#/$defs/HookExpansion"
+        },
         "command": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "The program and its arguments, run from the project root with the test's variables,\n`FASTGATE_DB_URL` (the first schema's URL), `FASTGATE_DB_URLS` (every schema's, separated by\nspaces), `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`,\n`FASTGATE_DB_CASE` (the case's name) and `FASTGATE_DB_WRAPPER_PID`.",
+          "description": "The program and its arguments, run from the project root with the test's variables,\n`FASTGATE_DB_URL` (the first schema's URL), `FASTGATE_DB_URLS` (every schema's, separated by\nspaces), `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`,\n`FASTGATE_DB_CASE` (the case's name) `FASTGATE_DB_WRAPPER_PID` and `FASTGATE_DB_WRAPPER_BIRTH` (Linux process start ticks).",
           "minItems": 1
         },
         "cases": {
@@ -2430,6 +2462,21 @@
         "command"
       ],
       "description": "A command run around a copy."
+    },
+    "HookExpansion": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "copy",
+          "description": "Once with the copy's first schema."
+        },
+        {
+          "type": "string",
+          "const": "schema",
+          "description": "Once for each schema with its own URL first."
+        }
+      ],
+      "description": "How often a hook expands its arguments."
     },
     "StepDef": {
       "type": "object",

@@ -185,6 +185,7 @@ fn rust(packages: &[&str]) -> Run {
             case_wrap: Vec::new(),
             database: None,
             filter: None,
+            case_prefixes: Vec::new(),
             run_ignored: RunIgnored::Default,
             threads: None,
             data_readers: None,

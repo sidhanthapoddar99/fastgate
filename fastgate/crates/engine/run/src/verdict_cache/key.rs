@@ -48,6 +48,8 @@ impl Built {
 /// Excludes `build.settings` and `threads` because those enter the verdict key via `settings`.
 #[derive(Serialize)]
 struct RustAction<'a> {
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    case_prefixes: &'a [String],
     case_wrap: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     database: Option<&'a str>,
@@ -110,6 +112,7 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         case_wrap,
         database,
         filter,
+        case_prefixes,
         run_ignored,
         // In the key's `settings` part.
         threads: _,
@@ -130,6 +133,7 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         settings: _,
     } = build;
     let payload = RustAction {
+        case_prefixes,
         case_wrap,
         database: database.as_deref(),
         doc_only: *doc_only,
@@ -312,6 +316,13 @@ mod tests {
     #[test]
     fn each_rust_setting_changes_its_own_key_part() {
         let (base_action, base_settings) = key_parts(BASE);
+        let module = |prefix| {
+            key_parts(&format!(
+                "{BASE}lib = true\ncase-prefixes = ['{prefix}::']\n"
+            ))
+        };
+        assert_ne!(module("db").0, module("api").0);
+        assert_ne!(module("db").0, key_parts(&format!("{BASE}lib = true\n")).0);
         for target_field in [
             "features = [\"extra\"]\n",
             "profile = \"release\"\n",

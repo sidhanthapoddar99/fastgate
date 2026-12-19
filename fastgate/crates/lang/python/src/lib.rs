@@ -24,12 +24,22 @@ use fastgate_run::language::Folder;
 /// The language of a Python project's tests.
 pub struct Python<'a> {
     records: Folder<'a>,
+    databases: Option<&'a dyn fastgate_run::database::Databases>,
 }
 
 impl<'a> Python<'a> {
     /// `records` holds what past runs taught about the project's test files.
     pub fn new(records: Folder<'a>) -> Self {
-        Self { records }
+        Self {
+            records,
+            databases: None,
+        }
+    }
+
+    /// The same broker that serves a native Rust target, inside this run's grant.
+    pub fn with_databases(mut self, databases: &'a dyn fastgate_run::database::Databases) -> Self {
+        self.databases = Some(databases);
+        self
     }
 }
 
@@ -37,7 +47,7 @@ impl<'a> Python<'a> {
 fn suite(run: &Run) -> Option<(&Suite, bool)> {
     let suite = run.kind.suite()?;
     match suite.tool {
-        SuiteTool::Pytest { split } => Some((suite, split)),
+        SuiteTool::Pytest { split, .. } => Some((suite, split)),
         _ => None,
     }
 }
@@ -53,6 +63,7 @@ impl Language for Python<'_> {
             suite,
             split,
             records: self.records,
+            databases: self.databases,
             schedule,
         }))
     }

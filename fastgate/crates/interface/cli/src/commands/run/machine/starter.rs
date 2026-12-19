@@ -97,6 +97,12 @@ impl Starter<'_> {
         }
         let role = launch_role(work, graph);
         let history = forecast::load(queue, work, &mut request)?;
+        crate::commands::db::workers::require_room(
+            work.loaded,
+            work.selection,
+            &mut request,
+            queue,
+        )?;
         let fitted = queue
             .fit_default_memory(&mut request)
             .map_err(queue_fault)?;

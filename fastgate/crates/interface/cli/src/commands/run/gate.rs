@@ -31,6 +31,7 @@ pub(in crate::commands) fn gate_request(
     request.target = TARGET.into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
     size_suite(queue, &work, &mut request, test_only)?;
+    crate::commands::db::workers::require_room(loaded, &picked.targets, &mut request, queue)?;
     if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }

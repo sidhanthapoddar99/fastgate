@@ -65,7 +65,10 @@ fn a_runner_alone_is_a_whole_target_with_the_tools_own_defaults() {
         mode: UnityMode::Edit,
     };
     let tools = [
-        SuiteTool::Pytest { split: true },
+        SuiteTool::Pytest {
+            split: true,
+            database: None,
+        },
         SuiteTool::Vitest,
         SuiteTool::Jest,
         SuiteTool::Bun { isolate: true },
@@ -109,7 +112,10 @@ fn each_tool_keeps_the_settings_that_are_its_own() {
     let tool = |body: &str| suite(&root, body).tool;
     assert_eq!(
         tool("runner = 'pytest'\nsplit = false"),
-        SuiteTool::Pytest { split: false }
+        SuiteTool::Pytest {
+            split: false,
+            database: None
+        }
     );
     assert_eq!(
         tool("runner = 'bun'\nisolate = false"),

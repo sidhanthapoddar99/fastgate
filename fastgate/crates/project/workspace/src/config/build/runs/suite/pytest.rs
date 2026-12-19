@@ -1,10 +1,20 @@
 //! pytest's own keys.
 
-use super::{Owned, Rules, SuiteTool};
+use super::{Owned, Rules, SuiteTool, WorkerDatabase};
+use crate::config::keys::target::CacheInputs;
 use crate::config::keys::target::TargetDef;
+use fastgate_diag::{Diagnostic, codes};
 
 pub(super) const RULES: Rules = Rules {
-    keys: &["cwd", "paths", "args", "executable", "split"],
+    keys: &[
+        "cwd",
+        "paths",
+        "args",
+        "executable",
+        "split",
+        "database",
+        "worker-urls-env",
+    ],
     owned: &[
         Owned {
             flags: &["--basetemp"],
@@ -17,8 +27,51 @@ pub(super) const RULES: Rules = Rules {
     ],
 };
 
-pub(super) fn tool(def: &TargetDef) -> SuiteTool {
-    SuiteTool::Pytest {
-        split: def.split.as_ref().is_none_or(|split| split.value),
+pub(super) fn tool(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
+    let split = def.split.as_ref().is_none_or(|split| split.value);
+    let database = match (&def.database, &def.worker_urls_env) {
+        (None, None) => None,
+        (Some(key), None) | (None, Some(key)) => {
+            faults.push(key.diagnostic(
+                &codes::config::BAD_VALUE,
+                "pytest needs both database and worker-urls-env",
+            ));
+            None
+        }
+        (Some(db), Some(urls)) => {
+            if let Some(why) = invalid(def, split, &urls.value) {
+                faults.push(urls.diagnostic(&codes::config::BAD_VALUE, why));
+            }
+            Some(WorkerDatabase {
+                name: db.value.clone(),
+                urls_env: urls.value.clone(),
+            })
+        }
+    };
+    SuiteTool::Pytest { split, database }
+}
+
+fn invalid(def: &TargetDef, split: bool, name: &str) -> Option<&'static str> {
+    if split || def.cache_inputs != CacheInputs::Never {
+        return Some(
+            "use split = false and cache-inputs = \"never\" for an isolated pytest controller",
+        );
     }
+    if !fastgate_base::env::worker_urls_name(name)
+        || def.env.keys().any(|k| k.eq_ignore_ascii_case(name))
+    {
+        return Some(
+            "worker-urls-env must name a free, portable variable outside tool, libpq and fastgate settings",
+        );
+    }
+    if def.args.iter().any(|a| {
+        let arg = a.value.as_str();
+        arg.starts_with("-n")
+            || ["--numprocesses", "--tx", "--px", "--maxprocesses"]
+                .iter()
+                .any(|flag| super::is_flag(arg, flag))
+    }) {
+        return Some("fastgate sets the xdist worker count from the database grant");
+    }
+    None
 }

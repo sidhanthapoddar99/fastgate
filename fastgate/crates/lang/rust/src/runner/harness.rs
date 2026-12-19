@@ -4,6 +4,7 @@ mod died;
 mod libtest;
 mod mimic;
 mod parallel;
+mod prefixes;
 
 use super::{
     cargo::{Binary, path_text},
@@ -45,6 +46,7 @@ pub(super) struct Inventory {
 #[derive(Clone, Copy)]
 pub(super) struct Choice<'f> {
     pub mode: RunIgnored,
+    pub prefixes: &'f [String],
     pub configured_filter: Option<&'f str>,
     pub filter: Option<&'f Filter>,
     /// The cases the project's skip list leaves out.
@@ -59,12 +61,26 @@ pub(super) fn discover(
     deadline: Instant,
 ) -> fastgate_diag::Result<Inventory> {
     let mut inventory = Inventory::default();
+    let mut modules = prefixes::Modules::new(choice.prefixes);
     let mut listed = listed(ctx, binaries, width, deadline).into_iter();
     for binary in binaries {
         let mut next = || judged(ctx, binary, listed.next().flatten());
         let all = next()?;
         let ignored = next()?;
-        choose(ctx, binary, (all, ignored), choice, &mut inventory)?;
+        choose(
+            ctx,
+            binary,
+            (all, ignored),
+            choice,
+            &mut modules,
+            &mut inventory,
+        )?;
+    }
+    if let Some(path) = modules.missing() {
+        return Err(incomplete(
+            ctx,
+            format!("no eligible native Rust case matches `case-prefixes` entry `{path}`"),
+        ));
     }
     Ok(inventory)
 }
@@ -89,7 +105,15 @@ pub(super) fn discover_one(
         ignored.map_err(|why| incomplete(ctx, why))?,
     );
     let mut inventory = Inventory::default();
-    choose(ctx, binary, (all, ignored), choice, &mut inventory)?;
+    debug_assert!(choice.prefixes.is_empty());
+    choose(
+        ctx,
+        binary,
+        (all, ignored),
+        choice,
+        &mut prefixes::Modules::new(&[]),
+        &mut inventory,
+    )?;
     Ok(inventory)
 }
 
@@ -98,6 +122,7 @@ fn choose(
     binary: &Arc<Binary>,
     (all, ignored): (BTreeSet<String>, BTreeSet<String>),
     choice: Choice<'_>,
+    modules: &mut prefixes::Modules<'_>,
     inventory: &mut Inventory,
 ) -> fastgate_diag::Result<()> {
     if !ignored.is_subset(&all) {
@@ -110,6 +135,10 @@ fn choose(
         ));
     }
     for name in all {
+        let ignored = ignored.contains(&name);
+        if !modules.select(&name, ignored, choice.mode) {
+            continue;
+        }
         if choice
             .configured_filter
             .is_some_and(|filter| !name.contains(filter))
@@ -117,7 +146,6 @@ fn choose(
             continue;
         }
         let id = CaseId(format!("{} {name}", binary.id));
-        let ignored = ignored.contains(&name);
         let skip = match (ignored, &choice.mode) {
             (false, RunIgnored::Only) => continue,
             (true, RunIgnored::Default) => true,

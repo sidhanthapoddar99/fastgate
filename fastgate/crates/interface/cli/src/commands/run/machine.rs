@@ -72,7 +72,7 @@ fn is_gate(lease: &Lease) -> bool {
 /// The memory of a native gate's grant that `builds` leaves, or `None` for a lease that is not a
 /// gate's.
 fn gate_memory(lease: &Lease, builds: &BuildFolder) -> Option<u64> {
-    is_gate(lease).then(|| builds.leaves(lease.memory()))
+    (is_gate(lease) || lease.external_memory() > 0).then(|| builds.leaves(lease.runner_memory()))
 }
 
 /// Whether a run's unit holds a kernel memory cap, from what its backend declares. Only a Job can
@@ -602,7 +602,7 @@ fn keep_timings(
     }
 }
 
-pub(super) fn selected_leaves<'a>(
+pub(in crate::commands) fn selected_leaves<'a>(
     config: &'a fastgate_workspace::config::Config,
     names: &'a [String],
 ) -> impl Iterator<Item = (&'a str, &'a fastgate_workspace::config::RunKind)> {
@@ -747,6 +747,7 @@ fn supervised(
         .map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
+    crate::commands::db::workers::reserve(work.loaded, work.selection, lease)?;
     let finished = lease.run_to_end(
         &args,
         StartWait::For(timeout),

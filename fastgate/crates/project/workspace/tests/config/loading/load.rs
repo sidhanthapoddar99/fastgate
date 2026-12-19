@@ -226,6 +226,42 @@ fn neither_a_target_nor_prepare_can_override_lease_bindings() {
 }
 
 #[test]
+fn rust_case_prefixes_select_native_modules() {
+    let config = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner='rust'\n\
+                  test=['integration']\nrun-ignored='only'\ncase-prefixes=['db::user::','archive::']\n";
+    let dir = project(&[("fastgate.toml", config)]);
+    let loaded = load(Find::Upward(dir.path().into())).expect("two ignored test modules");
+    let RunKind::Rust(settings) = &loaded.config.runs["t"].kind else {
+        panic!("expected a Rust target");
+    };
+    assert_eq!(settings.case_prefixes, ["archive::", "db::user::"]);
+}
+
+#[test]
+fn rust_case_prefixes_require_distinct_module_paths_and_a_native_harness() {
+    let base = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner='rust'\n";
+    for body in [
+        "case-prefixes=['api::']",
+        "doc=true\ncase-prefixes=['api::']",
+        "lib=true\ncase-prefixes=[]",
+        "lib=true\ncase-prefixes=['']",
+        "lib=true\ncase-prefixes=['api']",
+        "lib=true\ncase-prefixes=['api::::read::']",
+        "lib=true\ncase-prefixes=['api::*::']",
+        "lib=true\ncase-prefixes=['api::','api::']",
+        "lib=true\ncase-prefixes=['api::read::','api::']",
+    ] {
+        let faults = errors(&[("fastgate.toml", &format!("{base}{body}\n"))]);
+        assert!(
+            places(&faults)
+                .iter()
+                .any(|(_, _, _, key)| key == "target.t.case-prefixes"),
+            "{body}: {faults:?}"
+        );
+    }
+}
+
+#[test]
 fn rust_targets_take_shared_cargo_selectors_and_reject_foreign_keys() {
     let c = sample();
     let RunKind::Rust(rust) = &c.runs["cargo"].kind else {
@@ -619,15 +655,15 @@ fn an_oxlint_lint_unit_refuses_type_check_only_mode() {
 /// Every key only some runners read, set on one target of each runner.
 #[test]
 fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
-    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\nrun-ignored = 'all'\ndata-readers = { 'x' = ['x'] }\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\ndatabase = 'x'\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nthreads = 1\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
-    let tool = "command per-file junit manifest packages trimpath features filter run-ignored data-readers target-dir wrap case-wrap database env budget needs parts threads lib bins tests test doc profile";
+    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\ncase-prefixes = ['api::']\nrun-ignored = 'all'\ndata-readers = { 'x' = ['x'] }\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\ndatabase = 'x'\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nthreads = 1\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
+    let tool = "command per-file junit manifest packages trimpath features filter case-prefixes run-ignored data-readers target-dir wrap case-wrap database env budget needs parts threads lib bins tests test doc profile";
     let tools = [
         "ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt",
     ];
     let tests = [
         (
             "command",
-            "manifest packages features filter run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap database profile",
+            "manifest packages features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap database profile",
         ),
         (
             "rust",
@@ -635,11 +671,11 @@ fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
         ),
         (
             "go",
-            "command junit manifest features filter run-ignored data-readers target-dir root paths launcher executable version project-file args parts per-file lib bins tests test doc case-wrap database profile",
+            "command junit manifest features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts per-file lib bins tests test doc case-wrap database profile",
         ),
         (
             "parts",
-            "command junit manifest packages features filter run-ignored data-readers target-dir wrap cwd env budget timeout threads root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap database profile",
+            "command junit manifest packages features filter case-prefixes run-ignored data-readers target-dir wrap cwd env budget timeout threads root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap database profile",
         ),
     ];
     for (runner, refused) in tests.into_iter().chain(tools.map(|name| (name, tool))) {
@@ -748,4 +784,50 @@ fn the_config_and_compiled_rules_share_the_loaded_model() {
         loaded.config.model.as_ref(),
         loaded.compiled.model()
     ));
+}
+
+#[test]
+fn pytest_controller_gets_one_exclusive_database_server_per_worker() {
+    let template = r#"
+[boundary.lane]
+paths = ["**"]
+[target.api]
+boundary = "lane"
+runner = "pytest"
+split = false
+threads = 4
+database = "local"
+worker-urls-env = "TEST_WORKER_URLS"
+cache-inputs = "never"
+[database.local]
+image = "postgres:18"
+schemas = ["seed"]
+inputs = ["m.sql"]
+build-template = ["true"]
+"#;
+    let load = |text: &str| Setup::new(&[("fastgate.toml", text)], &[]).load(&[], &[]);
+    load(template).expect("single controller and private worker databases");
+    for (from, to) in [
+        ("split = false", "split = true"),
+        ("cache-inputs = \"never\"", ""),
+        ("database = \"local\"", ""),
+        ("worker-urls-env = \"TEST_WORKER_URLS\"", ""),
+        ("TEST_WORKER_URLS", "PATH"),
+        ("TEST_WORKER_URLS", "PYTEST_ADDOPTS"),
+        ("TEST_WORKER_URLS", "LD_PRELOAD"),
+        ("TEST_WORKER_URLS", "PGPASSWORD"),
+        ("TEST_WORKER_URLS", "DATABASE_URL"),
+        ("TEST_WORKER_URLS", "FASTGATE_DB_URL"),
+        ("TEST_WORKER_URLS", "2BAD"),
+        ("threads = 4", "args = ['-n8']"),
+        ("threads = 4", "args = ['--numprocesses=4']"),
+        ("threads = 4", "threads = 4\nenv.TEST_WORKER_URLS='bad'"),
+        ("[database.local]", "[database.wrong]"),
+        ("[database.local]", "[database.local]\nshards = 2"),
+    ] {
+        assert!(
+            load(&template.replace(from, to)).is_err(),
+            "accepted {to} in place of {from}"
+        );
+    }
 }

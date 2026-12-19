@@ -1,7 +1,7 @@
 //! The broker's servers and sessions: `db status`, `db gc` and `db session`, which start or read
 //! the shared server and its runs.
 
-mod resolve;
+pub(super) mod resolve;
 mod session;
 mod status;
 mod target;

@@ -17,13 +17,17 @@ use std::time::{Duration, Instant};
 pub(crate) struct Databases<'a> {
     loaded: &'a Loaded,
     home: &'a Home,
-    lease: Option<&'a Lease>,
+    lease: Option<(&'a Lease, &'a [String])>,
 }
 
 impl<'a> Databases<'a> {
     /// The databases of `loaded`. `lease` is the share of the run that may open them, and `None`
     /// where nothing but their state is asked.
-    pub(crate) fn new(loaded: &'a Loaded, home: &'a Home, lease: Option<&'a Lease>) -> Self {
+    pub(crate) fn new(
+        loaded: &'a Loaded,
+        home: &'a Home,
+        lease: Option<(&'a Lease, &'a [String])>,
+    ) -> Self {
         Self {
             loaded,
             home,
@@ -57,33 +61,94 @@ impl database::Databases for Databases<'_> {
         env: &BTreeMap<String, String>,
         until: Instant,
     ) -> fastgate_diag::Result<Arc<dyn Session>> {
-        let lease = self.lease.ok_or_else(|| {
+        let (opened, _) = self.start(name, env, until, None)?;
+        Ok(opened)
+    }
+
+    fn workers(
+        &self,
+        db: &fastgate_workspace::config::WorkerDatabase,
+        env: &BTreeMap<String, String>,
+        width: u32,
+        until: Instant,
+    ) -> fastgate_diag::Result<database::Workers> {
+        let (lease, selection) = self.grant()?;
+        let count = super::super::workers::verified(self.loaded, selection, lease, db, width)?;
+        let (session, binding) = self.start(&db.name, env, until, Some((count, &db.urls_env)))?;
+        let binding =
+            binding.ok_or_else(|| Diagnostic::error(&code::BAD_STATE, "missing worker URLs"))?;
+        Ok(database::Workers {
+            session,
+            binding,
+            count,
+        })
+    }
+}
+
+impl Databases<'_> {
+    fn grant(&self) -> fastgate_diag::Result<(&Lease, &[String])> {
+        self.lease.ok_or_else(|| {
             Diagnostic::error(
                 &code::BAD_STATE,
                 "only a run's worker opens a database session",
             )
-        })?;
+            .boxed()
+        })
+    }
+
+    fn start(
+        &self,
+        name: &str,
+        env: &BTreeMap<String, String>,
+        until: Instant,
+        workers: Option<(u32, &str)>,
+    ) -> fastgate_diag::Result<(Arc<Open>, Option<Copy>)> {
+        let (lease, _) = self.grant()?;
         let database = self.named(name)?;
-        // A stopped worker never comes back to its target, so the stop ends the session.
         let opened = Arc::new(Mutex::new(None::<Arc<Open>>));
         let mut opening = lock(&opened);
         let stopped = Arc::clone(&opened);
         owned::at_stop(move || end(&stopped));
-        let open = Arc::new(Open(fastgate_db::Target::open(
-            &self.home.path(Area::Db),
-            &database,
-            (lease, super::maintain_borrower),
-            env.clone(),
-            until,
-            |failed| {
-                // The stop sweep may itself have killed the cleanup helper.
-                if owned::stopping() {
-                    *opening = Some(Arc::new(Open(failed)));
-                }
-            },
-        )?));
+        let unfinished = |failed| {
+            if owned::stopping() {
+                *opening = Some(Arc::new(Open(failed)));
+            }
+        };
+        let dir = self.home.path(Area::Db);
+        let share = (
+            lease,
+            super::maintain_borrower as fastgate_db::BorrowerMaintenance,
+        );
+        let (target, binding) = match workers {
+            Some(pool) => {
+                let (target, bound) = fastgate_db::Target::open_workers(
+                    &dir,
+                    &database,
+                    share,
+                    env.clone(),
+                    until,
+                    pool,
+                    unfinished,
+                )?;
+                let copy = Copy {
+                    name: name.into(),
+                    set: bound.set,
+                    removed: bound
+                        .remove
+                        .into_iter()
+                        .map(|k| k.to_string_lossy().into_owned())
+                        .collect(),
+                };
+                (target, Some(copy))
+            }
+            None => (
+                fastgate_db::Target::open(&dir, &database, share, env.clone(), until, unfinished)?,
+                None,
+            ),
+        };
+        let open = Arc::new(Open(target));
         *opening = Some(Arc::clone(&open));
-        Ok(open)
+        Ok((open, binding))
     }
 }
 

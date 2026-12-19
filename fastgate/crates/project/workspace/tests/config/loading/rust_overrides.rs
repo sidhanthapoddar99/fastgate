@@ -80,6 +80,10 @@ fn forbidden_rust_settings_fail_with_fg2037_across_every_table_and_global() {
             "[rust.test]\nrun-ignored = \"all\"\n",
             "rust.test.run-ignored",
         ),
+        (
+            "[rust.test]\ncase-prefixes = ['api::']\n",
+            "rust.test.case-prefixes",
+        ),
         ("[rust.lint]\ndeny = [\"warnings\"]\n", "rust.lint.deny"),
         ("[rust.release]\nopt-level = 3\n", "rust.release"),
     ];

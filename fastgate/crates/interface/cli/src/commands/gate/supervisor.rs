@@ -312,6 +312,7 @@ impl Coordinator<'_, '_> {
             return Ok(());
         }
         let mut lease = admitted?;
+        crate::commands::db::workers::reserve(loaded, &picked.targets, &mut lease)?;
         report.lease = Some(id.to_string());
         if let Some(origin) = &mut report.origin {
             origin.granted(lease.memory(), lease.threads());

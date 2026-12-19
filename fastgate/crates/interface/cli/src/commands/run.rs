@@ -26,7 +26,7 @@ mod machine;
 mod reuse;
 pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
-pub(super) use machine::{cap_clear, fault, queue_fault};
+pub(super) use machine::{cap_clear, fault, queue_fault, selected_leaves};
 pub(crate) mod per_file;
 pub(super) use gate::{Tests, gate_request};
 mod checkout;
@@ -533,6 +533,7 @@ fn targets(
         only_go_source: work.picked.only_go_source,
         funding,
         lease: run.machine.lease(),
+        selection: run.job.map_or(work.selection, |job| &job.selection),
     };
     let project = (work.loaded, run.home, work.project);
     crate::languages::of_project(project, Some(running), |languages| {
