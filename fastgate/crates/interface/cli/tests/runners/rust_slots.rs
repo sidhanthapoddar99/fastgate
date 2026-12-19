@@ -332,20 +332,19 @@ fn a_run_of_commands_makes_no_slots() {
     assert_eq!(find(sample.home.path(), ".rust-case-slots"), None);
 }
 
-/// A command that runs `first`, then takes `threads` seats for `seconds`. It fails when that many
-/// are not free.
+/// A command requests up to `threads` seats. Every granted seat must be
+/// free for the command to take, even as the Rust worker tries to borrow it.
 fn seated(name: &str, threads: usize, seconds: &str, first: &str) -> String {
     format!(
         "[target.{name}]\nrunner = 'command'\nthreads = {threads}\ntimeout = '30s'\ncommand = ['sh', '-c', \"\"\"\n\
-         {first}\nset -C\nmkdir -p seats\nfor seat in 0 1 2 3; do\n  \
-         if [ $# -lt {threads} ] && (: > seats/$seat) 2>/dev/null; then set -- $* seats/$seat; fi\n\
-         done\n[ $# = {threads} ] || exit 1\nsleep {seconds}\nrm $*\n\"\"\", 'sh']\n"
+         {first}\nset -C\n[ $FASTGATE_LEASE_THREADS -ge 1 ] && [ $FASTGATE_LEASE_THREADS -le {threads} ] || exit 1\nmkdir -p seats\nfor seat in 0 1 2 3; do\n  \
+         if [ $# -lt $FASTGATE_LEASE_THREADS ] && (: > seats/$seat) 2>/dev/null; then set -- $* seats/$seat; fi\n\
+         done\n[ $# = $FASTGATE_LEASE_THREADS ] || exit 1\nsleep {seconds}\nrm $*\n\"\"\", 'sh']\n"
     )
 }
 
-/// `a`, `b` and `c` end one after another while `wide` waits for three threads, and `busy` has
-/// cases waiting all along. The run keeps each freed thread for `wide`, or `wide` would start on
-/// threads that `busy`'s cases still use, and then lends `busy` the three that `wide` leaves.
+/// The run funds `wide` as soon as a seat becomes available. Only then can
+/// `busy` borrow the remaining seats. A double grant fails the seat check.
 #[test]
 fn a_target_that_waits_for_threads_gets_them_before_the_run_lends_them() {
     let until = |seat: &str| format!("until [ -e {seat} ]; do sleep 0.02; done");
