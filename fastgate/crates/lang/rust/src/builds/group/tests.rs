@@ -454,3 +454,47 @@ packages = ["d"]
         .collect();
     assert_eq!(members, [names(&["a", "b"]), names(&["c", "d"])]);
 }
+
+/// A part selected on its own waits for no step, though the target it is declared under does.
+/// It then builds alone, not in one Cargo call with parts whose selected parent waits for a step,
+/// because its call would build them before that step ran. A selection whose members all wait
+/// for the same steps keeps the group.
+#[test]
+fn a_part_selected_on_its_own_builds_apart_from_parts_that_wait_for_a_step() {
+    let targets = r#"
+[step.generate]
+command = ["true"]
+[target.a]
+boundary = "workspace"
+packages = ["a"]
+selection = "opt-in"
+[target.b]
+boundary = "workspace"
+packages = ["b"]
+selection = "opt-in"
+[target.c]
+boundary = "workspace"
+packages = ["c"]
+selection = "opt-in"
+[target.d]
+boundary = "workspace"
+packages = ["d"]
+selection = "opt-in"
+[target.ab]
+boundary = "workspace"
+runner = "parts"
+parts = ["a", "b"]
+needs = ["generate"]
+[target.cd]
+boundary = "workspace"
+runner = "parts"
+parts = ["c", "d"]
+needs = ["generate"]
+"#;
+    let config = loaded("", targets).config;
+    assert!(together(&config, &names(&["ab", "c"])).is_empty());
+    assert_eq!(
+        together(&config, &names(&["ab", "cd"])),
+        [names(&["a", "b", "c", "d"])]
+    );
+}

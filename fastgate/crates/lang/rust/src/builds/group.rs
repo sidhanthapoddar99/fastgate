@@ -43,7 +43,7 @@ use fastgate_workspace::config::{
 };
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `loaded` with the config a run with `selection` uses: each selected Rust target that builds with
 /// its group carries that group. Unchanged when no target does. A target's reused pass is keyed by
@@ -84,6 +84,7 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
         .iter()
         .flat_map(|target| config.execution_names(target))
         .collect();
+    let waits = waits_in(config, selection);
     declared(config)
         .into_iter()
         .filter_map(|mut group| {
@@ -93,6 +94,14 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
                 .filter(|name| selected.contains(name.as_str()))
                 .cloned()
                 .collect();
+            let recipes: BTreeSet<_> = members
+                .iter()
+                .filter_map(|name| waits.get(name.as_str()))
+                .flatten()
+                .collect();
+            if recipes.len() > 1 {
+                return None;
+            }
             let together = match (members.len(), config.rust.one_target) {
                 (0, _) | (1, OneTarget::Alone) => false,
                 (1, OneTarget::Auto) => {
@@ -104,6 +113,41 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
             together.then_some((members, group))
         })
         .collect()
+}
+
+/// The steps each run of `selection` waits for before it builds, once for each of its leaves: its
+/// own, and those of the target that selects it as a part. A group's call builds every member, so
+/// its selected members must all wait for the same steps, or the call of one that waits for fewer
+/// builds the others before their steps ran, and they read that build.
+fn waits_in<'c>(
+    config: &'c Config,
+    selection: &[String],
+) -> BTreeMap<&'c str, BTreeSet<BTreeSet<&'c str>>> {
+    let mut waits: BTreeMap<&str, BTreeSet<BTreeSet<&str>>> = BTreeMap::new();
+    for (name, run) in selection
+        .iter()
+        .filter_map(|t| config.runs.get_key_value(t.as_str()))
+    {
+        let own = |run: &'c Run| run.needs.iter().map(String::as_str);
+        match &run.kind {
+            RunKind::Parts(parts) => {
+                for (part, leaf) in parts
+                    .iter()
+                    .filter_map(|p| config.runs.get_key_value(p.as_str()))
+                {
+                    let steps = own(run).chain(own(leaf)).collect();
+                    waits.entry(part.as_str()).or_default().insert(steps);
+                }
+            }
+            _ => {
+                waits
+                    .entry(name.as_str())
+                    .or_default()
+                    .insert(own(run).collect());
+            }
+        }
+    }
+    waits
 }
 
 /// The first run of a group that agrees, and the steps its parents wait for.
