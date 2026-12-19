@@ -9,6 +9,8 @@
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod polite;
 mod report;
 #[cfg(not(target_os = "linux"))]
 mod unsliced;
@@ -21,7 +23,7 @@ pub(super) use linux::launch_in;
 #[cfg(all(test, target_os = "linux"))]
 use linux::record_group;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{kill_child, kill_children, launching};
+pub(crate) use linux::{kill_child, kill_children, launching, terminate_child};
 #[cfg(target_os = "linux")]
 pub use linux::{launch, own, prepare_slice, release};
 pub use report::{StopReport, on_stop};

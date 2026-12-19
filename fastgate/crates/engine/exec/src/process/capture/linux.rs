@@ -249,7 +249,9 @@ impl Session {
             cap: Some(limit),
             grace: GRACE,
         };
-        limits.check().map_err(Failed::Start)?;
+        let stop_grace =
+            crate::process::retirement_grace() + crate::process::COORDINATOR_STOP_MARGIN;
+        limits.check_with_stop(stop_grace).map_err(Failed::Start)?;
         let (delivered, observer) = match redirect {
             Some((wall, stopped, observe)) => (Some((wall, stopped)), observe),
             None => (None, None),
@@ -287,15 +289,21 @@ impl Session {
             }
             observed
         };
+        let mut polite_stop = || owned::terminate_child(pid);
+        let polite = poll.is_some().then_some(drain::Polite {
+            grace: stop_grace,
+            ask: &mut polite_stop,
+        });
         let observed = poll
             .as_mut()
             .map(|poll| poll as &mut dyn FnMut() -> drain::Observation);
-        let captured = drain::capture(
+        let captured = drain::capture_stoppable(
             crate::producer::Producer::from_child(child),
             &limits,
             started,
             bytes,
             &mut kill,
+            polite,
             observed,
         )
         .map(|mut seen| {
@@ -394,7 +402,7 @@ impl Session {
         let mut seen = match monitored {
             Ok(seen) => seen,
             Err(failure) => {
-                self.retire(failure.child.into_child(), slice, true, proved)?;
+                self.retire(failure.child.into_child(), slice, true, false, proved)?;
                 return Err(Failed::Incomplete(failure.why));
             }
         };
@@ -411,8 +419,10 @@ impl Session {
             ));
         };
         let requested = seen.termination == drain::Termination::Stopped;
-        let stopped = seen.termination != drain::Termination::Natural || seen.unread.is_some();
-        let retire = self.retire(child, slice, stopped, proved);
+        let force_kill = seen.force_killed
+            || (seen.termination != drain::Termination::Natural && !requested)
+            || seen.unread.is_some();
+        let retire = self.retire(child, slice, force_kill, requested, proved);
         let ready = std::fs::read(marker);
         let _ = std::fs::remove_file(marker);
         let retire = retire?;
@@ -447,12 +457,13 @@ impl Session {
         &self,
         child: Child,
         slice: Option<scope::Slice>,
+        force_kill: bool,
         stopped: bool,
         proved: &std::cell::Cell<bool>,
     ) -> Result<Retire, Failed> {
         let pid = child.id() as i32;
         settle(&self.scratch, pid, proved, || {
-            self.retire_unit(child, slice, stopped)
+            self.retire_unit(child, slice, force_kill, stopped)
         })
     }
 
@@ -461,20 +472,25 @@ impl Session {
         &self,
         child: Child,
         slice: Option<scope::Slice>,
+        force_kill: bool,
         stopped: bool,
     ) -> Result<(Retire, Option<String>), Failed> {
         let pid = child.id() as i32;
-        let grace = if stopped { Duration::ZERO } else { GRACE };
+        let grace = if force_kill || stopped {
+            Duration::ZERO
+        } else {
+            GRACE
+        };
         Ok(match slice {
             Some(slice) => {
-                if stopped {
+                if force_kill {
                     slice_retire::kill_capture(pid, &slice);
                 }
                 // The kernel still counts the waitable leader in the scope until it is reaped.
                 self.reap(child)?;
                 slice_retire::slice(&slice, grace)
             }
-            None if !stopped => {
+            None if !force_kill => {
                 self.reap(child)?;
                 // A kernel ECHILD proves that the subreaper holds no adopted tree.
                 match tree::no_children() {
