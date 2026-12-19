@@ -774,7 +774,8 @@ fn serial_snapshot_asked(
                 return None;
             }
             let configured = t.environment(req);
-            let env = keyed_environment(req.config, req.languages, req.root, run, configured)?;
+            let env =
+                keyed_environment(req.config, req.languages, req.root, (name, run), configured)?;
             Some((name.clone(), env))
         })
         .collect()

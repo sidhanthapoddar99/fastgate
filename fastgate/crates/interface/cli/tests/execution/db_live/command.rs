@@ -116,6 +116,36 @@ fn a_connection_no_launch_sees_keeps_the_pass() {
     project.assert_nothing_left();
 }
 
+/// A step of a `parts` target above the command can read the connection settings around the run,
+/// so a change to them alone reruns the command and its step.
+#[test]
+fn a_connection_a_parent_step_reads_stays_in_the_key() {
+    let project = Project::new();
+    commands(&project);
+    let suite = "[target.suite]\nboundary = 'fixture'\nrunner = 'parts'\nparts = ['whole']\n\
+        needs = ['check']\n[step.check]\ncommand = ['sh', '-c', 'test \"$PGSERVICE\" = first']\n\n[cache]";
+    project.configure("[cache]", suite);
+    let whole = "[target.whole]\nboundary = 'fixture'\n";
+    project.configure(whole, &format!("{whole}selection = 'opt-in'\n"));
+    commit(
+        dir_of(&project),
+        "a parts target whose step reads the service",
+    );
+    let run = |service: &str| {
+        let mut command = project.command(&["run", "suite", "--json"]);
+        command.env("PGSERVICE", service).output().unwrap()
+    };
+    assert_json_exit(&run("first"), 0);
+    let out = run("second");
+    assert_ne!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    project.assert_nothing_left();
+}
+
 #[test]
 fn a_command_that_prints_its_copy_shows_no_password() {
     let project = Project::new();

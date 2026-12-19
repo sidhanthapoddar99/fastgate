@@ -41,7 +41,7 @@ pub(super) fn look_up<'t>(
             req.config,
             req.languages,
             req.root,
-            t.run,
+            (t.name, t.run),
             t.environment(req),
         ) {
             Ok(env) => asked.push((t.name.to_owned(), env)),
@@ -74,24 +74,24 @@ pub fn may_reuse(name: &str, run: &Run, cache: &verdict_cache::Run<'_>) -> bool 
     !matches!(run.kind, RunKind::Parts(_)) && cache.permits(name)
 }
 
-/// The environment the whole target `run` runs with, as its pass is keyed, with `configured` the
-/// lease's variables and the target's own. `None` when it cannot be keyed, so the target reuses
-/// nothing.
+/// The environment the whole target `name`, which is `run`, runs with, as its pass is keyed, with
+/// `configured` the lease's variables and the target's own. `None` when it cannot be keyed, so
+/// the target reuses nothing.
 pub fn keyed_environment(
     config: &Config,
     languages: &Languages<'_>,
     root: &Path,
-    run: &Run,
+    (name, run): (&str, &Run),
     configured: BTreeMap<String, String>,
 ) -> Option<BTreeMap<String, String>> {
-    whole_environment(config, languages, root, run, configured).ok()
+    whole_environment(config, languages, root, (name, run), configured).ok()
 }
 
 fn whole_environment(
     config: &Config,
     languages: &Languages<'_>,
     root: &Path,
-    run: &Run,
+    (name, run): (&str, &Run),
     configured: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
     let mut env = if config.strict_env {
@@ -100,20 +100,44 @@ fn whole_environment(
     } else {
         environment::kept(root, configured, &run.env, &config.pass_env)?
     };
-    if connections_unseen(run) {
+    if connections_unseen(config, name, run) {
         env.retain(|name, value| !fastgate_base::env::leads_to_database(name, value));
     }
     Ok(env)
 }
 
-/// Whether no process of `run` can see a variable that leads to a database: every launch of a
-/// command or per-file target with a database is bound to its copy, which takes such variables
-/// away, and no step runs before it. A build tool or a step may read them, so other targets keep
-/// them in their key.
-fn connections_unseen(run: &Run) -> bool {
+/// Whether no process of the target `name`, which is `run`, can see a variable that leads to a
+/// database: every launch of a command or per-file target with a database is bound to its copy,
+/// which takes such variables away, and no step runs before it, its own or one of a `parts` target
+/// above it. A build tool or a step may read them, so other targets keep them in their key.
+fn connections_unseen(config: &Config, name: &str, run: &Run) -> bool {
     run.database.is_some()
-        && run.needs.is_empty()
         && matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_))
+        && !a_step_runs_before(config, name)
+}
+
+/// Whether a step runs before the target `name`: one it needs, or one a `parts` target that runs
+/// it, at any depth, needs. The same for every way the target is run, so its key is too.
+fn a_step_runs_before(config: &Config, name: &str) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut next = vec![name];
+    while let Some(name) = next.pop() {
+        if !seen.insert(name) {
+            continue;
+        }
+        if config
+            .runs
+            .get(name)
+            .is_some_and(|run| !run.needs.is_empty())
+        {
+            return true;
+        }
+        let above = config.runs.iter().filter(|(_, run)| {
+            matches!(&run.kind, RunKind::Parts(parts) if parts.iter().any(|part| part == name))
+        });
+        next.extend(above.map(|(parent, _)| parent.as_str()));
+    }
+    false
 }
 
 /// The report of `name`, which reuses a verified pass, after its log in `dir` names the run the
