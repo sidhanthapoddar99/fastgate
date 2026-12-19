@@ -60,6 +60,12 @@ pub(super) fn made_up(dir: &Path) -> Source {
         &home.join("runs/acme-shop-1a2b3c4d5e6f-0f0f0f0f0f0f/insights/b.json"),
         r#"{"client_secret":"TEST_ONLY_JSON_LABEL","case":{"output":"{\"password\":\"TEST_ONLY_NESTED_LABEL\"}"},"tokens":["TEST_ONLY_LISTED_A","TEST_ONLY_LISTED_B"]}"#,
     );
+    // Request headers under a secret key: one the argument rule knows by its scheme, one only the
+    // enclosing key marks, and the second alone, so both ways through a list agree.
+    put(
+        &home.join("runs/acme-shop-1a2b3c4d5e6f-0f0f0f0f0f0f/insights/d.json"),
+        r#"{"credentials":{"headers":["Authorization: Bearer TEST_ONLY_ALPHA","Cookie: sid=TEST_ONLY_BETA"]},"alone":{"credentials":{"headers":["Cookie: sid=TEST_ONLY_GAMMA"]}},"name":"kept-public","count":4}"#,
+    );
     // A test's output as JUnit keeps it: pretty JSON after a line break, a space before each
     // colon. And secrets wrapped in objects under a name that marks them, beside a plain count.
     put(
@@ -248,6 +254,24 @@ fn keeps_what_is_plain_beside_masked_json(files: &[(String, String)]) {
     );
     assert_eq!(inner["name"], "kept-sibling", "{text}");
     assert_eq!(doc["token_count"], 3, "{text}");
+    let (_, text) = files
+        .iter()
+        .find(|(n, _)| n.ends_with("insights/d.json"))
+        .expect("d.json");
+    let doc: serde_json::Value = serde_json::from_str(text).expect("JSON");
+    let mask = fastgate_base::secret::MASK;
+    assert_eq!(
+        doc["credentials"]["headers"],
+        serde_json::json!([mask, mask]),
+        "{text}"
+    );
+    assert_eq!(
+        doc["alone"]["credentials"]["headers"],
+        serde_json::json!([mask]),
+        "{text}"
+    );
+    assert_eq!(doc["name"], "kept-public", "{text}");
+    assert_eq!(doc["count"], 4, "{text}");
 }
 
 fn lists_the_environment_files(manifest: &serde_json::Value) {

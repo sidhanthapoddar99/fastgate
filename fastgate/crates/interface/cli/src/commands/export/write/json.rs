@@ -49,7 +49,12 @@ impl Out<'_> {
             Value::String(text) if under && !text.is_empty() => pieces.push(Piece::Secret),
             Value::String(text) => pieces.push(piece(key, text.clone())),
             Value::Array(items) => {
-                let secrets = argument_secrets(items);
+                // Under a secret key every item is masked whole, so no word rule may take over.
+                let secrets = if under {
+                    Vec::new()
+                } else {
+                    argument_secrets(items)
+                };
                 for item in items {
                     match item {
                         Value::String(word) if !secrets.is_empty() => {

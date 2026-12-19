@@ -45,6 +45,10 @@ pub(super) fn text(loaded: &Result<Loaded, Failure>) -> String {
     text
 }
 
+/// How each kind a view leaves out ends, such as `(text, left out)`, so the scrubber knows the
+/// aside for what it is and never cuts it as a value.
+pub(crate) const LEFT_OUT: &str = ", left out)";
+
 /// A number or a yes or no as it is; a plain word under one of [`SHOWN`]'s keys as it is; any
 /// other value as its kind only.
 pub(crate) fn shown(key: &str, value: &Value) -> String {
@@ -52,9 +56,9 @@ pub(crate) fn shown(key: &str, value: &Value) -> String {
     match value {
         Value::Bool(_) | Value::Number(_) | Value::Null => value.to_string(),
         Value::String(text) if SHOWN.contains(&leaf) && plain(text) => value.to_string(),
-        Value::String(_) => "(text, left out)".into(),
-        Value::Array(items) => format!("({} values, left out)", items.len()),
-        Value::Object(_) => "(a table, left out)".into(),
+        Value::String(_) => format!("(text{LEFT_OUT}"),
+        Value::Array(items) => format!("({} values{LEFT_OUT}", items.len()),
+        Value::Object(_) => format!("(a table{LEFT_OUT}"),
     }
 }
 

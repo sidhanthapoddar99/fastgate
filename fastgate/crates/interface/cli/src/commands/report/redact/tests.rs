@@ -268,8 +268,16 @@ fn a_label_with_space_before_its_colon_still_marks_its_value() {
 }
 
 #[test]
-fn an_aside_in_brackets_after_a_label_is_no_value() {
-    let text = "env.API_TOKEN = (text, left out)\n";
-    let (out, _) = Redactor::default().apply(text);
-    assert_eq!(out, text);
+fn a_view_s_aside_after_a_label_is_no_value_but_a_bracketed_secret_is() {
+    for aside in [
+        "(text, left out)",
+        "(3 values, left out)",
+        "(a table, left out)",
+    ] {
+        let text = format!("env.API_TOKEN = {aside}\n");
+        let (out, _) = Redactor::default().apply(&text);
+        assert_eq!(out, text);
+    }
+    let (out, _) = Redactor::default().apply("password=(TEST_ONLY_OLD) and more\n");
+    assert!(!out.contains("TEST_ONLY_OLD"), "{out}");
 }
