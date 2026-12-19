@@ -128,6 +128,11 @@ impl Driver<'_, '_> {
         if !shared.is_empty() && reports.len() < asked.len() {
             batch.shared_metadata = write_shared_metadata(dir, &shared);
         }
+        if reports.len() < asked.len()
+            && let Some(handoff) = verdicts.before_handoff()
+        {
+            batch.before_handoff = write_before_handoff(dir, &handoff);
+        }
         let notes = verdicts.keep_reused();
         for report in reports {
             self.settle(batch, dir, report, &notes)?;
@@ -340,13 +345,30 @@ fn write_shared_metadata(
     dir: &Folder,
     shared: &verdict_cache::SharedMetadata,
 ) -> Option<crate::frame::worker::SharedMetadataRef> {
-    use sha2::{Digest, Sha256};
     const FILE: &str = ".shared-metadata.json";
     let bytes = serde_json::to_vec(shared).ok()?;
-    fastgate_base::fs::atomic::write_unflushed(&dir.path().join(FILE), &bytes).ok()?;
-    let sha256 = fastgate_base::hex::encode(Sha256::digest(&bytes));
+    write_sealed(dir, FILE, &bytes)
+}
+
+fn write_before_handoff(
+    dir: &Folder,
+    handoff: &verdict_cache::BeforeHandoff,
+) -> Option<crate::frame::worker::SharedMetadataRef> {
+    const FILE: &str = ".before-handoff.bin";
+    let bytes = handoff.to_bytes()?;
+    write_sealed(dir, FILE, &bytes)
+}
+
+fn write_sealed(
+    dir: &Folder,
+    file: &str,
+    bytes: &[u8],
+) -> Option<crate::frame::worker::SharedMetadataRef> {
+    use sha2::{Digest, Sha256};
+    fastgate_base::fs::atomic::write_unflushed(&dir.path().join(file), bytes).ok()?;
+    let sha256 = fastgate_base::hex::encode(Sha256::digest(bytes));
     Some(crate::frame::worker::SharedMetadataRef {
-        file: FILE.to_owned(),
+        file: file.to_owned(),
         sha256,
     })
 }

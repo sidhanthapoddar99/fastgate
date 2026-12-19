@@ -6,10 +6,11 @@
 //! or changed since, and each question that settles it answers the same now. Anything unsure asks
 //! the tool again.
 
-use super::shared::{self, SharedEntry};
+use super::shared::{self, SharedEntry, SharedMetadata};
 use super::{AnswerCell, Asked};
 use crate::language::{SettledAnswer, ToolQuery};
 use fastgate_cache::files::{Files, Kind, ignored::Entries};
+use fastgate_store::CaseKeys;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -87,6 +88,10 @@ pub(super) struct Earlier {
     /// Verified tool-probe stamps from the phase before, re-verified by file identity in the next
     /// phase without spawning the tool again while the checkout and tool state stay unchanged.
     stamps: BTreeMap<Asked, SharedEntry>,
+    /// Coordinator-shared pre-run tool stamps inherited by a worker whose before-snapshot came from
+    /// the coordinator; only consulted when `self.files` is pointer-identical to the after look and
+    /// every binary and state stamp still verifies live.
+    shared_stamps: Option<SharedMetadata>,
 }
 
 impl Earlier {
@@ -97,6 +102,7 @@ impl Earlier {
         cells: BTreeMap<Asked, AnswerCell>,
         shared: BTreeSet<Asked>,
         stamps: BTreeMap<Asked, SharedEntry>,
+        shared_stamps: Option<SharedMetadata>,
     ) -> Option<Self> {
         let Moment::One { files, ignored } = moment else {
             return None;
@@ -115,6 +121,7 @@ impl Earlier {
             answers: answers.collect(),
             shared,
             stamps,
+            shared_stamps,
         })
     }
 
@@ -135,6 +142,7 @@ impl Earlier {
     /// and the resolved binary and its state files still match their recorded identities.
     pub(super) fn verified_stamp(
         &self,
+        keys: &CaseKeys,
         asked: &Asked,
         query: &ToolQuery,
         launched: &BTreeMap<String, String>,
@@ -143,9 +151,13 @@ impl Earlier {
         if !Arc::ptr_eq(&self.files, files) {
             return None;
         }
-        let entry = self.stamps.get(asked)?;
-        let outcome = shared::verify_tool_entry(entry, query, launched)?;
-        Some((outcome, entry.clone()))
+        if let Some(entry) = self.stamps.get(asked) {
+            let outcome = shared::verify_tool_entry(entry, query, launched)?;
+            return Some((outcome, entry.clone()));
+        }
+        self.shared_stamps
+            .as_ref()?
+            .lookup_entry(keys, query, &asked.1, launched)
     }
 
     pub(super) fn ignored(&self) -> Option<&Entries> {

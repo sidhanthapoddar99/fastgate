@@ -1,0 +1,326 @@
+use super::*;
+use crate::contract::{Runner, Schedule};
+use crate::language::{Ask, Language, Languages, PassInputs};
+use crate::session::{Report, TargetReport};
+use crate::verdict::{CaseStatus, Judged, TargetStatus};
+use crate::{CaseId, CaseResult, Reported};
+use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::load::{Find, LoadOptions, load};
+use fastgate_workspace::config::{Loaded, Run as TargetConfig};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tempfile::TempDir;
+
+struct Fixture {
+    dir: TempDir,
+    home: Home,
+    project: ProjectId,
+    loaded: Loaded,
+    env: BTreeMap<String, String>,
+}
+
+impl Fixture {
+    fn new(extra_env: &[(&str, &str)]) -> Self {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("repo");
+        fs::create_dir_all(root.join("alpha/src")).unwrap();
+        fs::write(root.join("alpha/src/lib.rs"), "pub fn v() -> i32 { 1 }\n").unwrap();
+        fastgate_workspace::config::migrate::write_test_project(
+            root.join("fastgate.toml"),
+            "[boundary.suite]\npaths = ['alpha/**']\n\
+             [target.alpha]\nboundary = 'suite'\nrunner = 'rust'\npackages = ['alpha']\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .current_dir(&root)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+        let home = Home::fixture(dir.path().join("home"));
+        let loaded = load(&LoadOptions::files_only(Find::File(
+            root.join("fastgate.toml"),
+        )))
+        .unwrap();
+        let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
+        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        for &(k, v) in extra_env {
+            env.insert(k.to_owned(), v.to_owned());
+        }
+        Self {
+            dir,
+            home,
+            project,
+            loaded,
+            env,
+        }
+    }
+
+    fn claim(&self, name: &str) -> Folder {
+        Folder::claim(&self.dir.path().join(name)).unwrap()
+    }
+
+    fn run<'a>(&'a self, dir: &'a Folder, languages: &'a Languages<'a>) -> Run<'a> {
+        static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
+        let options = self.loaded.options.clone();
+        let reload = Box::new(move || Some(options.clone()));
+        let mut run = Run::new(
+            super::super::Scope {
+                loaded: &self.loaded,
+                scoped: &NONE,
+                home: &self.home,
+                project: &self.project,
+                run_id: "handoff-run",
+                dir,
+                languages,
+                shadow: false,
+                repo: fastgate_workspace::git::Repo::open(&self.loaded.root).unwrap(),
+            },
+            reload,
+        )
+        .expect("verdict cache run");
+        run.checks = super::super::check::Checks::Drawn;
+        run
+    }
+
+    fn asked(&self) -> Vec<(String, BTreeMap<String, String>)> {
+        vec![("alpha".to_owned(), self.env.clone())]
+    }
+}
+
+#[derive(Default)]
+struct CountingLang {
+    calls: AtomicUsize,
+}
+
+impl Language for CountingLang {
+    fn runs(&self, run: &TargetConfig) -> bool {
+        matches!(run.kind, fastgate_workspace::config::RunKind::Rust(_))
+    }
+
+    fn runner<'a>(
+        &'a self,
+        _run: &'a TargetConfig,
+        _schedule: Schedule<'a>,
+    ) -> Option<Box<dyn Runner + 'a>> {
+        None
+    }
+
+    fn pass_inputs(
+        &self,
+        root: &Path,
+        _run: &TargetConfig,
+        _env: &BTreeMap<String, String>,
+        _ask: &Ask<'_>,
+    ) -> Option<Result<PassInputs, String>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Some(Ok(PassInputs {
+            folders: vec![root.join("alpha")],
+            facts: vec![("stub".into(), "1".into())],
+            ..PassInputs::default()
+        }))
+    }
+}
+
+fn passing_report(name: &str) -> Report {
+    let mut result = CaseResult::new(CaseId(format!("{name}::ok")), Reported::Passed, None);
+    result.retries = Some(0);
+    let target = TargetReport {
+        cases: vec![Judged {
+            case_key: None,
+            result,
+            status: CaseStatus::Passed,
+            why: None,
+        }],
+        ..TargetReport::unmeasured(
+            name,
+            TargetStatus::Passed,
+            format!("{name}.log").into(),
+            "fixture",
+        )
+    };
+    Report {
+        no_work: None,
+        targets: vec![target],
+        filter: None,
+        steps: Vec::new(),
+        width: 1,
+        queue: "none".into(),
+        seen: Default::default(),
+        diagnostics: Vec::new(),
+        stopped: None,
+    }
+}
+
+#[test]
+fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
+    let fixture = Fixture::new(&[]);
+    let coord_lang = CountingLang::default();
+    let coord_langs = Languages::new().with(&coord_lang);
+    let coord_dir = fixture.claim("coord");
+    let mut coord = fixture.run(&coord_dir, &coord_langs);
+    let decided = coord.decide_all(&fixture.asked());
+    assert!(decided.reused.is_empty());
+    assert_eq!(coord_lang.calls.load(Ordering::SeqCst), 1);
+
+    let handoff = coord.before_handoff().expect("coordinator exports handoff");
+    let bytes = handoff.to_bytes().expect("encode");
+    let restored = BeforeHandoff::from_bytes(&bytes).expect("decode");
+
+    let worker_lang = CountingLang::default();
+    let worker_langs = Languages::new().with(&worker_lang);
+    let worker_dir = fixture.claim("worker");
+    let mut worker = fixture.run(&worker_dir, &worker_langs);
+    worker.with_before_handoff(restored);
+    let worker_decided = worker.decide_all(&fixture.asked());
+    assert!(worker_decided.reused.is_empty());
+    assert_eq!(
+        worker_decided.snapshots.get("alpha"),
+        decided.snapshots.get("alpha"),
+        "worker handoff must keep the exact coordinator snapshot digest"
+    );
+    assert_eq!(
+        worker_lang.calls.load(Ordering::SeqCst),
+        0,
+        "worker with valid handoff must skip its before snapshot"
+    );
+
+    let finished = worker.finish(&passing_report("alpha"), Ok(()));
+    assert_eq!(
+        worker_lang.calls.load(Ordering::SeqCst),
+        1,
+        "worker still takes its after snapshot before storing a pass"
+    );
+    assert!(
+        finished.notes["alpha"]
+            .why
+            .contains("a verified pass was stored"),
+        "expected stored pass: {:?}",
+        finished.notes["alpha"]
+    );
+
+    // A follow-up run must reuse the pass stored by the worker.
+    let next_lang = CountingLang::default();
+    let next_langs = Languages::new().with(&next_lang);
+    let next_dir = fixture.claim("next");
+    let mut next = fixture.run(&next_dir, &next_langs);
+    let next_decided = next.decide_all(&fixture.asked());
+    assert!(
+        next_decided.reused.contains_key("alpha"),
+        "follow-up run must reuse the pass stored via handoff"
+    );
+}
+
+#[test]
+fn edit_between_coordinator_snapshot_and_worker_start_stores_no_pass() {
+    let fixture = Fixture::new(&[]);
+    let coord_lang = CountingLang::default();
+    let coord_langs = Languages::new().with(&coord_lang);
+    let coord_dir = fixture.claim("coord");
+    let mut coord = fixture.run(&coord_dir, &coord_langs);
+    let _ = coord.decide_all(&fixture.asked());
+    let bytes = coord
+        .before_handoff()
+        .expect("coordinator exports handoff")
+        .to_bytes()
+        .expect("encode");
+
+    // Edit a tracked source file AFTER coordinator snapshot and BEFORE worker starts.
+    fs::write(
+        fixture.loaded.root.join("alpha/src/lib.rs"),
+        "pub fn v() -> i32 { 2 }\n",
+    )
+    .unwrap();
+
+    let worker_lang = CountingLang::default();
+    let worker_langs = Languages::new().with(&worker_lang);
+    let worker_dir = fixture.claim("worker");
+    let mut worker = fixture.run(&worker_dir, &worker_langs);
+    worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
+    let _ = worker.decide_all(&fixture.asked());
+    assert_eq!(
+        worker_lang.calls.load(Ordering::SeqCst),
+        0,
+        "worker accepted coordinator before snapshot"
+    );
+
+    let finished = worker.finish(&passing_report("alpha"), Ok(()));
+    assert!(
+        !finished.notes["alpha"]
+            .why
+            .contains("a verified pass was stored"),
+        "edit between coordinator snapshot and worker start must store no pass: {:?}",
+        finished.notes["alpha"]
+    );
+
+    // Follow-up run must NOT reuse a stale pass.
+    let next_lang = CountingLang::default();
+    let next_langs = Languages::new().with(&next_lang);
+    let next_dir = fixture.claim("next");
+    let mut next = fixture.run(&next_dir, &next_langs);
+    let next_decided = next.decide_all(&fixture.asked());
+    assert!(
+        !next_decided.reused.contains_key("alpha"),
+        "follow-up run must not reuse after edit between coordinator and worker"
+    );
+}
+
+#[test]
+fn handoff_rejects_wrong_env_tampered_bytes_and_omits_secret_values() {
+    const SECRET: &str = "super-secret-handoff-token-987654";
+    let fixture = Fixture::new(&[("MY_PRIVATE_TOKEN", SECRET)]);
+    let coord_lang = CountingLang::default();
+    let coord_langs = Languages::new().with(&coord_lang);
+    let coord_dir = fixture.claim("coord");
+    let mut coord = fixture.run(&coord_dir, &coord_langs);
+    let _ = coord.decide_all(&fixture.asked());
+    let bytes = coord
+        .before_handoff()
+        .expect("coordinator exports handoff")
+        .to_bytes()
+        .expect("encode");
+
+    assert!(
+        !bytes
+            .windows(SECRET.len())
+            .any(|window| window == SECRET.as_bytes()),
+        "raw environment values must never appear in serialized handoff bytes"
+    );
+
+    let mut tampered = bytes.clone();
+    if let Some(last) = tampered.last_mut() {
+        *last ^= 0xff;
+    }
+    assert!(
+        BeforeHandoff::from_bytes(&tampered).is_none(),
+        "tampered bytes must fail decoding"
+    );
+
+    // A worker with a different effective environment must fall back to its own before snapshot.
+    let worker_lang = CountingLang::default();
+    let worker_langs = Languages::new().with(&worker_lang);
+    let worker_dir = fixture.claim("worker");
+    let mut worker = fixture.run(&worker_dir, &worker_langs);
+    worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
+    let mut other_env = fixture.env.clone();
+    other_env.insert("MY_PRIVATE_TOKEN".to_owned(), "different-value".to_owned());
+    let _ = worker.decide_all(&[("alpha".to_owned(), other_env)]);
+    assert_eq!(
+        worker_lang.calls.load(Ordering::SeqCst),
+        1,
+        "mismatched env must fall back cleanly to taking a fresh before snapshot"
+    );
+}

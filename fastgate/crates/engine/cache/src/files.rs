@@ -6,6 +6,7 @@
 
 mod changes;
 mod git;
+mod handoff;
 pub mod ignored;
 mod list;
 mod opens;

@@ -1,0 +1,325 @@
+//! Compact binary handoff of a checkout [`Files`] snapshot from coordinator to worker inside one
+//! run, so workers reuse the coordinator's checkout look and compare against it after tests run.
+
+use super::Files;
+use super::git::{self, Head, Tree};
+use super::scan::Table;
+use super::stamp::Stamp;
+use super::store::{In, Out};
+use crate::declared::{Place, Scopes};
+use fastgate_base::path::canonical;
+use fastgate_workspace::config::project::ProjectFile;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+const MAGIC: &[u8] = b"fastgate files handoff 1";
+const WIDE_MAGIC: &[u8] = b"fastgate files wide 1";
+
+impl Files {
+    /// Encodes this checkout look into compact binary bytes for coordinator-to-worker handoff.
+    pub fn export_handoff(&self) -> Vec<u8> {
+        let mut out = Out(Vec::with_capacity(self.table.paths.len() * 96));
+        out.bytes(MAGIC);
+        out.bytes(self.root.as_os_str().as_encoded_bytes());
+        out.0.extend(self.index);
+        match &self.scopes {
+            Some(scopes) => {
+                out.0.push(1);
+                write_strings(&mut out, &scopes.target_names());
+            }
+            None => out.0.push(0),
+        }
+        out.number(self.heads.len() as u64);
+        for head in &self.heads {
+            for slot in head.0 {
+                write_opt_stamp(&mut out, slot);
+            }
+        }
+        write_string_iter(
+            &mut out,
+            self.nested.len(),
+            self.nested.iter().map(String::as_str),
+        );
+        out.number(self.trees.len() as u64);
+        for tree in &self.trees {
+            out.bytes(tree.prefix.as_bytes());
+            write_strings(&mut out, &tree.folders);
+            write_string_iter(
+                &mut out,
+                tree.untracked.len(),
+                tree.untracked.iter().map(String::as_str),
+            );
+        }
+        out.number(self.table.paths.len() as u64);
+        for (path, seen) in self.table.rows() {
+            out.bytes(path.as_bytes());
+            out.seen_exact(seen.as_ref());
+        }
+        out.number(self.table.refused.len() as u64);
+        for (path, why) in self.table.refused.iter() {
+            out.bytes(path.as_bytes());
+            out.bytes(why.as_bytes());
+        }
+        out.0.push(u8::from(self.table.has_omitted));
+        out.0
+    }
+
+    /// Reconstructs a checkout look encoded by [`Self::export_handoff`], returning `None` if the
+    /// bytes are malformed, the checkout root differs, or any submodule cannot be reopened.
+    pub fn import_handoff(bytes: &[u8], place: &Place<'_>, project: &ProjectFile) -> Option<Self> {
+        let root = canonical(&place.repo.top).ok()?;
+        let mut input = In(bytes);
+        if input.bytes()? != MAGIC || input.bytes()? != root.as_os_str().as_encoded_bytes() {
+            return None;
+        }
+        let index: [u8; 32] = input.take(32)?.try_into().ok()?;
+        let scopes = read_scopes(&mut input, place, project)?;
+        let heads = read_heads(&mut input)?;
+        let nested: BTreeSet<String> = read_strings(&mut input)?.into_iter().collect();
+        let trees = read_trees(&mut input, &root, place)?;
+        let table = read_table(&mut input)?;
+        if !input.0.is_empty() {
+            return None;
+        }
+        Some(Self {
+            repo: place.repo.clone(),
+            scopes,
+            root,
+            folder: place.folder.clone(),
+            exclude: place.exclude.clone(),
+            heads,
+            index,
+            trees,
+            nested,
+            table,
+            whole: OnceLock::new(),
+            widened: Mutex::default(),
+            kept: None,
+            hashed: 0,
+            unwritten: 0,
+        })
+    }
+
+    /// Encodes only the rows widened for `target` beyond this base look, when one was widened.
+    pub(crate) fn export_widened(&self, target: &str) -> Option<Vec<u8>> {
+        let wide = self.widened(target)?;
+        if wide.table.paths.len() != self.table.paths.len() {
+            return None;
+        }
+        let mut diff = Vec::new();
+        for (idx, (base, now)) in self
+            .table
+            .seen
+            .iter()
+            .zip(wide.table.seen.iter())
+            .enumerate()
+        {
+            if base.is_none()
+                && let Some(seen) = now
+            {
+                diff.push((idx as u64, seen));
+            }
+        }
+        let mut out = Out(Vec::with_capacity(diff.len() * 80 + 32));
+        out.bytes(WIDE_MAGIC);
+        out.0.push(u8::from(wide.table.has_omitted));
+        out.number(diff.len() as u64);
+        for (idx, seen) in diff {
+            out.number(idx);
+            out.seen_exact(Some(seen));
+        }
+        Some(out.0)
+    }
+
+    /// Restores a widened look for `target` onto `self` and registers it in `self.widened`.
+    pub(crate) fn import_widened(
+        &self,
+        target: &str,
+        bytes: &[u8],
+        place: &Place<'_>,
+        project: &ProjectFile,
+    ) -> Option<Arc<Files>> {
+        let mut input = In(bytes);
+        if input.bytes()? != WIDE_MAGIC {
+            return None;
+        }
+        let has_omitted = match input.take(1)?[0] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let count = usize::try_from(input.number()?).ok()?;
+        let mut seen = (*self.table.seen).clone();
+        for _ in 0..count {
+            let idx = usize::try_from(input.number()?).ok()?;
+            let entry = input.seen_exact()??;
+            *seen.get_mut(idx)? = Some(entry);
+        }
+        if !input.0.is_empty() {
+            return None;
+        }
+        let scopes = Arc::new(Scopes::of(place, project, ([target], true)).ok()?);
+        let wide = Arc::new(Files {
+            repo: self.repo.clone(),
+            scopes: Some(scopes),
+            root: self.root.clone(),
+            folder: self.folder.clone(),
+            exclude: self.exclude.clone(),
+            heads: self.heads.clone(),
+            index: self.index,
+            trees: self.trees.clone(),
+            nested: self.nested.clone(),
+            table: Table {
+                paths: Arc::clone(&self.table.paths),
+                seen: Arc::new(seen),
+                refused: Arc::clone(&self.table.refused),
+                has_omitted,
+            },
+            whole: OnceLock::new(),
+            widened: Mutex::default(),
+            kept: None,
+            hashed: 0,
+            unwritten: 0,
+        });
+        self.keep_widened(target, &wide);
+        Some(wide)
+    }
+
+    /// Index of `path` in this look's sorted path list, for compact `Opens::within` handoff.
+    pub(crate) fn path_index(&self, path: &Path) -> Option<u32> {
+        let text = fastgate_base::path::slashes(path)?;
+        let pos = self.table.position(&text)?;
+        u32::try_from(pos).ok()
+    }
+
+    /// Path at `idx` in this look's sorted path list.
+    pub(crate) fn path_at(&self, idx: u32) -> Option<PathBuf> {
+        self.table.paths.get(idx as usize).map(PathBuf::from)
+    }
+}
+
+fn write_strings(out: &mut Out, items: &[String]) {
+    write_string_iter(out, items.len(), items.iter().map(String::as_str));
+}
+
+fn write_string_iter<'a>(out: &mut Out, len: usize, items: impl Iterator<Item = &'a str>) {
+    out.number(len as u64);
+    for item in items {
+        out.bytes(item.as_bytes());
+    }
+}
+
+fn read_string(input: &mut In<'_>) -> Option<String> {
+    String::from_utf8(input.bytes()?.to_vec()).ok()
+}
+
+fn read_strings(input: &mut In<'_>) -> Option<Vec<String>> {
+    let count = usize::try_from(input.number()?).ok()?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(read_string(input)?);
+    }
+    Some(out)
+}
+
+fn read_scopes(
+    input: &mut In<'_>,
+    place: &Place<'_>,
+    project: &ProjectFile,
+) -> Option<Option<Arc<Scopes>>> {
+    match input.take(1)?[0] {
+        0 => Some(None),
+        1 => {
+            let names = read_strings(input)?;
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            Some(Some(Arc::new(
+                Scopes::of(place, project, (refs, false)).ok()?,
+            )))
+        }
+        _ => None,
+    }
+}
+
+fn read_heads(input: &mut In<'_>) -> Option<Vec<Head>> {
+    let count = usize::try_from(input.number()?).ok()?;
+    let mut heads = Vec::with_capacity(count);
+    for _ in 0..count {
+        heads.push(Head([read_opt_stamp(input)?, read_opt_stamp(input)?]));
+    }
+    Some(heads)
+}
+
+fn read_trees(input: &mut In<'_>, root: &Path, place: &Place<'_>) -> Option<Vec<Tree>> {
+    let count = usize::try_from(input.number()?).ok()?;
+    if count == 0 {
+        return None;
+    }
+    let mut trees = Vec::with_capacity(count);
+    for idx in 0..count {
+        let prefix = read_string(input)?;
+        let folders = read_strings(input)?;
+        let untracked: BTreeSet<String> = read_strings(input)?.into_iter().collect();
+        let repo = if idx == 0 {
+            if !prefix.is_empty() {
+                return None;
+            }
+            place.repo.clone()
+        } else {
+            git::submodule(root, prefix.trim_end_matches('/')).ok()??
+        };
+        trees.push(Tree {
+            prefix,
+            repo,
+            folders,
+            untracked: Arc::new(untracked),
+        });
+    }
+    Some(trees)
+}
+
+fn read_table(input: &mut In<'_>) -> Option<Table> {
+    let row_count = usize::try_from(input.number()?).ok()?;
+    let mut paths = Vec::with_capacity(row_count);
+    let mut seen = Vec::with_capacity(row_count);
+    for _ in 0..row_count {
+        paths.push(read_string(input)?);
+        seen.push(input.seen_exact()?);
+    }
+    let refused_count = usize::try_from(input.number()?).ok()?;
+    let mut refused = BTreeMap::new();
+    for _ in 0..refused_count {
+        refused.insert(read_string(input)?, read_string(input)?);
+    }
+    let has_omitted = match input.take(1)?[0] {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    Some(Table {
+        paths: Arc::new(paths),
+        seen: Arc::new(seen),
+        refused: Arc::new(refused),
+        has_omitted,
+    })
+}
+
+fn write_opt_stamp(out: &mut Out, stamp: Option<Stamp>) {
+    match stamp {
+        None => out.0.push(0),
+        Some(stamp) => {
+            out.0.push(1);
+            for number in stamp.numbers() {
+                out.number(number);
+            }
+        }
+    }
+}
+
+fn read_opt_stamp(input: &mut In<'_>) -> Option<Option<Stamp>> {
+    match input.take(1)?[0] {
+        0 => Some(None),
+        1 => Some(Some(input.stamp()?)),
+        _ => None,
+    }
+}

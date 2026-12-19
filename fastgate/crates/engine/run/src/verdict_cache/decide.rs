@@ -58,10 +58,10 @@ pub(super) struct LookupJob {
 
 /// What a first look at one target found: what its fresh run needs to store a pass, and the note
 /// that says what was decided.
-struct Looked {
-    target: String,
-    pending: Pending,
-    note: VerdictNote,
+pub(super) struct Looked {
+    pub(super) target: String,
+    pub(super) pending: Pending,
+    pub(super) note: VerdictNote,
 }
 
 /// A lookup that matched a verified pass, waiting for the second look that confirms it.
@@ -178,6 +178,9 @@ impl<'a> Run<'a> {
             for (target, _) in asked {
                 self.refuse(target, "the config changed before verdict lookup");
             }
+            return decided;
+        }
+        if self.try_apply_handoff(asked, &mut decided) {
             return decided;
         }
         let lookups = match self.moment(asked) {
@@ -580,7 +583,7 @@ impl<'a> Run<'a> {
 
     /// Keeps the note of a target that runs fresh, and what its run needs to store the pass it
     /// proves, or to compare with `sampled`, the matching pass it verifies.
-    fn wait(&mut self, looked: Looked, sampled: Option<VerdictPass>) {
+    pub(super) fn wait(&mut self, looked: Looked, sampled: Option<VerdictPass>) {
         let Looked {
             target,
             mut pending,

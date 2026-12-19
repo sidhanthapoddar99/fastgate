@@ -4,6 +4,7 @@
 mod boundary;
 mod excludes;
 mod explicit;
+mod handoff;
 mod links;
 mod listing;
 mod managers;
@@ -14,6 +15,7 @@ mod whole;
 
 pub use crate::files::Opens;
 pub use excludes::{default_excludes, ignored_hints};
+pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
 pub use managers::Which;

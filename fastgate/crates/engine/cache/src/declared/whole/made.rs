@@ -14,9 +14,11 @@ use std::path::{Path, PathBuf};
 pub(super) struct Made {
     /// What the target's steps write. They may write it again between a hit's two looks too.
     steps: Option<GlobScope>,
+    steps_globs: Vec<String>,
     /// What the target alone writes again during its run, from its starting content. Only a fresh
     /// run of the target writes it, so a hit's two looks still see no write at all.
     rewrites: Option<GlobScope>,
+    rewrites_globs: Vec<String>,
     /// The project's folder, where the globs begin.
     project: PathBuf,
 }
@@ -24,11 +26,45 @@ pub(super) struct Made {
 impl Made {
     pub(super) fn of(request: &Request<'_>, listing: &Listing<'_>) -> Result<Self, Unkeyable> {
         let steps = explicit::with_folders(listing.root(), request.around.made);
+        let rewrites = rewrites(request);
+        let steps_globs = steps.iter().map(|p| p.glob.clone()).collect();
+        let rewrites_globs = rewrites.iter().map(|p| p.glob.clone()).collect();
         let scope = |globs: Vec<_>| (!globs.is_empty()).then(|| GlobScope::new(&globs));
         Ok(Self {
             steps: scope(steps).transpose()?,
-            rewrites: scope(rewrites(request)).transpose()?,
+            steps_globs,
+            rewrites: scope(rewrites).transpose()?,
+            rewrites_globs,
             project: PathBuf::from(&listing.place.repo.prefix),
+        })
+    }
+
+    pub(in crate::declared) fn to_handoff(&self) -> (Vec<String>, Vec<String>) {
+        (self.steps_globs.clone(), self.rewrites_globs.clone())
+    }
+
+    pub(in crate::declared) fn from_handoff(
+        steps_globs: Vec<String>,
+        rewrites_globs: Vec<String>,
+        project: PathBuf,
+        root: &Path,
+    ) -> Option<Self> {
+        let make = |globs: &[String]| -> Option<Option<GlobScope>> {
+            if globs.is_empty() {
+                return Some(None);
+            }
+            let patterns: Vec<fastgate_workspace::select::Pattern> = globs
+                .iter()
+                .map(|glob| fastgate_workspace::select::Pattern::in_file(glob.clone(), root))
+                .collect();
+            GlobScope::new(&patterns).ok().map(Some)
+        };
+        Some(Self {
+            steps: make(&steps_globs)?,
+            steps_globs,
+            rewrites: make(&rewrites_globs)?,
+            rewrites_globs,
+            project,
         })
     }
 

@@ -145,6 +145,22 @@ impl SharedEntry {
     }
 }
 
+/// Whether failing to stamp `query` means a coordinator's before-snapshot cannot safely be handed
+/// to workers (for example, a script wrapper around `rustc`/`go`, or an external container daemon).
+pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
+    matches!(
+        classify_probe(query),
+        Some(ProbeKind::RustVersion | ProbeKind::GoVersion | ProbeKind::GoEnv)
+    ) || matches!(
+        Path::new(&query.program)
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("docker" | "podman")
+    )
+}
+
 /// Captures a stampable tool probe outcome (for coordinator sharing or post-run stamp
 /// verification). Returns `None` for unsupported queries, script version wrappers, or any path
 /// that is forbidden or cannot be cleanly identified.

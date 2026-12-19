@@ -21,7 +21,8 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::process::{Command, Stdio};
 #[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -61,6 +62,9 @@ pub(super) struct Answers {
     shared_keys: Mutex<BTreeSet<Asked>>,
     /// Verified tool-probe stamps from this phase, moved into `earlier` on `next_phase()`.
     stamps: Mutex<BTreeMap<Asked, SharedEntry>>,
+    /// Set when a coordinator phase ran a probe (such as a script wrapper or container engine)
+    /// whose output cannot be stamped, preventing before-snapshot handoff to workers.
+    unshareable_probe: AtomicBool,
     #[cfg(test)]
     calls: AtomicUsize,
     #[cfg(test)]
@@ -93,8 +97,25 @@ impl Probes<'_> {
             return None;
         }
         let asked = (query.clone(), self.effective.to_vec());
-        let local = self.answers.local.lock().ok()?;
-        local.get(&asked)?.get()?.as_ref().ok().cloned()
+        if let Some(found) = self
+            .answers
+            .local
+            .lock()
+            .ok()?
+            .get(&asked)
+            .and_then(|cell| cell.get())
+            .and_then(|res| res.as_ref().ok())
+            .cloned()
+        {
+            return Some(found);
+        }
+        self.answers
+            .shared
+            .as_ref()
+            .and_then(|shared| {
+                shared.lookup_entry(&self.answers.keys, query, self.effective, self.launched)
+            })
+            .and_then(|(res, _)| res.ok())
     }
 }
 
@@ -110,11 +131,20 @@ impl Answers {
             settled_keys: Mutex::default(),
             shared_keys: Mutex::default(),
             stamps: Mutex::default(),
+            unshareable_probe: AtomicBool::new(false),
             #[cfg(test)]
             calls: AtomicUsize::new(0),
             #[cfg(test)]
             run_delay: Duration::ZERO,
         }
+    }
+
+    pub(super) fn keys(&self) -> &CaseKeys {
+        &self.keys
+    }
+
+    pub(super) fn has_unshareable_probe(&self) -> bool {
+        self.unshareable_probe.load(Ordering::Relaxed)
     }
 
     #[cfg(test)]
@@ -180,7 +210,7 @@ impl Answers {
             }
         }
         if !moved.is_empty() {
-            self.earlier = Earlier::of(moment, moved, BTreeSet::new(), BTreeMap::new());
+            self.earlier = Earlier::of(moment, moved, BTreeSet::new(), BTreeMap::new(), None);
         }
     }
 
@@ -224,10 +254,10 @@ impl Answers {
                 .get_mut()
                 .unwrap_or_else(PoisonError::into_inner),
         );
+        let shared_stamps = self.shared.take();
         if !matches!(moment, Moment::Unseen) || !local.is_empty() {
-            self.earlier = Earlier::of(moment, local, shared, stamps);
+            self.earlier = Earlier::of(moment, local, shared, stamps, shared_stamps);
         }
-        self.shared = None;
         self.recorded = None;
     }
 
@@ -414,7 +444,7 @@ impl Answers {
                     .cloned();
                 if let Some(files) = current_files
                     && let Some((outcome, entry)) =
-                        earlier.verified_stamp(&asked, query, env, &files)
+                        earlier.verified_stamp(&self.keys, &asked, query, env, &files)
                 {
                     self.stamps
                         .lock()
@@ -457,6 +487,8 @@ impl Answers {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(asked, entry);
+            } else if self.recorded.is_some() && shared::blocks_before_handoff(query) {
+                self.unshareable_probe.store(true, Ordering::Relaxed);
             }
             result
         })
