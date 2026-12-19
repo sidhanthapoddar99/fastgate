@@ -273,3 +273,50 @@ fn a_strict_hook_sees_only_what_its_launch_and_its_key_see() {
     assert_eq!(hook, "b");
     project.assert_nothing_left();
 }
+
+/// A copy whose drop failed once is dropped again at once, so the next file finds room on a
+/// server with room for one copy, and the failure still keeps the target from a pass.
+#[test]
+fn a_drop_that_fails_once_strands_no_room() {
+    let project = Project::new();
+    let once = "test -e \"$SEEN/tried\" || { touch \"$SEEN/tried\"; exit 4; }\n";
+    project.write("drop.sh", once);
+    project.write("mark.sh", "touch \"$SEEN/ran-$(basename \"$1\")\"\n");
+    for file in ["cases/one.txt", "cases/two.txt"] {
+        project.write(file, "");
+    }
+    let hook = "before-drop = { command = [\"sh\", \"drop.sh\"] }\nenv = { APP_URL";
+    project.configure("env = { APP_URL", hook);
+    let target = "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+        threads = 1\ntimeout = \"30s\"\n\
+        per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"mark.sh\", \"{file}\"] }\n\n\
+        [cache]";
+    project.configure("[cache]", target);
+    let file = project.home().join("fastgate.toml");
+    let limits = crate::common::project_text(&file).unwrap() + "max-connections = 10\n";
+    std::fs::write(file, limits).unwrap();
+    commit(
+        dir_of(&project),
+        "a drop that fails once on a server with room for one copy",
+    );
+    for flags in [&["--json"][..], &["--json", "--no-fail-fast"]] {
+        let _ = std::fs::remove_file(project.seen.join("tried"));
+        let out = project
+            .command(&[&["run", "files"][..], flags].concat())
+            .output()
+            .unwrap();
+        let report = assert_json_exit(&out, 3);
+        assert!(report.to_string().contains("before-drop"), "{report}");
+        for file in ["one.txt", "two.txt"] {
+            let ran = project.seen.join(format!("ran-{file}"));
+            assert!(ran.exists(), "{flags:?}: {file} ran: {report}");
+            std::fs::remove_file(ran).unwrap();
+        }
+        project.assert_nothing_left();
+    }
+    // A copy that cannot be dropped again either leaves the later files no wait for room.
+    project.write("drop.sh", "exit 4\n");
+    let out = project.command(&["run", "files", "--json"]).output().unwrap();
+    let report = assert_json_exit(&out, 3);
+    assert!(report.to_string().contains("gives no more copies"), "{report}");
+}

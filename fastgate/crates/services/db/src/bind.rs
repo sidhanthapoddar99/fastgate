@@ -9,8 +9,8 @@
 
 use crate::copy::Copy;
 use crate::spec::Urls;
-use std::collections::BTreeMap;
 use fastgate_base::env::{database_url_name, has_postgres_url, keyword_dsn};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 
 /// What to take away from the caller's environment, and what to set.
@@ -93,7 +93,6 @@ fn allowed_value(name: &str, value: &str, allowed: &[String]) -> bool {
     }
     !keyword_dsn(value)
 }
-
 
 /// Remove ambient connections from the session command before passing the broker's own inputs.
 pub fn clear_inherited(command: &mut std::process::Command) {
