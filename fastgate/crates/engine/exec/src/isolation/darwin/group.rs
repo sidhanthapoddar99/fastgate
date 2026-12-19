@@ -37,32 +37,41 @@ impl Group {
     /// register of direct children, so no sweep for orphans reaps the leader before its group does.
     /// The leader's standard streams stay on the returned child for the caller to take.
     pub fn spawn(command: &mut Command, budget: Option<u64>) -> io::Result<Self> {
+        Self::spawn_reading(command, budget, Box::new(Native))
+    }
+
+    /// As [`Group::spawn`], with the group's processes read through `source`.
+    fn spawn_reading(
+        command: &mut Command,
+        budget: Option<u64>,
+        source: Box<dyn ProcSource + Send>,
+    ) -> io::Result<Self> {
         let session = own_session().map_err(io::Error::other)?;
         let mut child = fastgate_base::launch::spawn(command.process_group(0))?;
-        let mut watch = native_watch(Tracker::new(session, false, std::process::id()));
+        let tracker = Tracker::new(session, false, std::process::id());
+        let mut watch = watch_reading(source, tracker);
         watch.police(budget);
         let leader = match watch.source().read(child.id()) {
-            Read::Live(proc) if proc.group == child.id() => proc,
-            other => {
+            Read::Live(proc) if proc.group == child.id() => Ok(proc),
+            Read::Exited => exited_leader(&child, session),
+            other => Err(io::Error::other(format!(
+                "the group's leader could not be read at its start: {other:?}"
+            ))),
+        };
+        let identity = match leader.and_then(|leader| {
+            watch.add_group(&leader).map_err(io::Error::other)?;
+            Ok(leader.identity)
+        }) {
+            Ok(identity) => identity,
+            Err(why) => {
                 let _ = nix::sys::signal::killpg(
                     nix::unistd::Pid::from_raw(child.id() as i32),
                     nix::sys::signal::Signal::SIGKILL,
                 );
                 let _ = child.wait();
-                return Err(io::Error::other(format!(
-                    "the group's leader could not be read at its start: {other:?}"
-                )));
+                return Err(why);
             }
         };
-        let identity = leader.identity.clone();
-        if let Err(why) = watch.add_group(&leader) {
-            let _ = nix::sys::signal::killpg(
-                nix::unistd::Pid::from_raw(child.id() as i32),
-                nix::sys::signal::Signal::SIGKILL,
-            );
-            let _ = child.wait();
-            return Err(io::Error::other(why));
-        }
         Ok(Self {
             child: Some(child),
             leader: identity,
@@ -190,6 +199,25 @@ impl Drop for Group {
     }
 }
 
+/// A leader that ended before the group's first read: the command ran and ended, which is a
+/// started group, not a failed start. It is this process's unreaped child, so its ID names no
+/// other process, and its group keeps the leader's ID as its number: the spawn placed it there
+/// before it ran anything, and a `setsid` would have kept that number too. Its own birth is read
+/// while it stays unreaped. The group is still followed, because what the leader started can
+/// outlive it there.
+fn exited_leader(child: &Child, session: u32) -> io::Result<Proc> {
+    let pid = child.id();
+    let identity = Identity::of(pid)?.ok_or_else(|| {
+        io::Error::other("the group's leader ended and its record is gone before it was named")
+    })?;
+    Ok(Proc {
+        identity,
+        parent: std::process::id(),
+        group: pid,
+        session,
+    })
+}
+
 fn poll_leader_exit(
     leader_pid: u32,
     has_child: bool,
@@ -251,13 +279,18 @@ fn retire_watch(
 
 /// This platform's watch: libproc and kqueue fork events on macOS, `/proc` on Linux.
 pub fn native_watch(tracker: Tracker) -> Watch {
+    watch_reading(Box::new(Native), tracker)
+}
+
+/// This platform's watch, with processes read through `source`.
+fn watch_reading(source: Box<dyn ProcSource + Send>, tracker: Tracker) -> Watch {
     #[cfg(target_os = "macos")]
     let events = super::events::Kqueue::new()
         .ok()
         .map(|events| Box::new(events) as Box<dyn super::watch::ForkEvents>);
     #[cfg(not(target_os = "macos"))]
     let events = None;
-    Watch::new(Box::new(Native), Box::new(Kernel), events, tracker)
+    Watch::new(source, Box::new(Kernel), events, tracker)
 }
 
 /// A live process by its ID, through this platform's reader.

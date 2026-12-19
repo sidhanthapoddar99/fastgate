@@ -161,6 +161,30 @@ mod linux {
     }
 }
 
+/// A child that exited but is not yet reaped still holds its ID, and is still named by the birth it
+/// had while it ran, so its parent can name a command that ended before it was first read.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_exited_child_not_yet_reaped_keeps_its_identity() {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    use std::process::{Command, Stdio};
+    let mut child = crate::launch::spawn(
+        Command::new("sh")
+            .args(["-c", "read _; exit 0"])
+            .stdin(Stdio::piped()),
+    )
+    .expect("started");
+    let live = Identity::of(child.id()).expect("read").expect("it runs");
+    drop(child.stdin.take());
+    let id = WaitId::Pid(Pid::from_child(&child));
+    waitid(id, WaitIdOptions::EXITED | WaitIdOptions::NOWAIT)
+        .expect("waited")
+        .expect("exited");
+    let exited = Identity::of(child.id());
+    assert!(child.wait().expect("reaped").success());
+    assert_eq!(exited.expect("read").as_ref(), Some(&live));
+}
+
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn off_linux_no_boot_is_ever_called_different() {
