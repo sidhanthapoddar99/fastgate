@@ -10,9 +10,13 @@
 # Under Microsoft.Testing.Platform, each test project needs xunit v3 or the package
 # Microsoft.Testing.Extensions.TrxReport, else its target is one case judged by its exit code.
 # The integration tests are the opt-in target `integration`, so a plain run leaves them out.
+# `dotnet format` runs on the gate's lint rung as a command unit in the boundary's file.
+
+[general]
+min-version = "0.4.1"        # 0.4.0 and older stop the gate on a command unit
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
 
-[gate]                       # fastgate has no .NET lint or typecheck unit, so the gate checks nothing there.
-without = ["lint", "typecheck"]  # Say so, or `fastgate gate` exits 3 (FG9014). The test build still compiles.
+[gate]                       # The typecheck rung has no unit: the test build already compiles every project.
+without = ["typecheck"]      # Say so, or `fastgate gate` exits 3 (FG9014). A rung with a unit cannot be named here.

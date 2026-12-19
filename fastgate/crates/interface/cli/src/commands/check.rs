@@ -3,6 +3,7 @@
 
 mod declared;
 mod reads;
+mod rungs;
 mod same;
 mod unnamed;
 
@@ -159,6 +160,7 @@ pub(super) fn findings(
     diagnostics.extend(fastgate_run::verdict_cache::check_data_names(loaded));
     reads_table(loaded, git_ok, tracked, &mut diagnostics);
     diagnostics.extend(same::warnings(loaded));
+    diagnostics.extend(rungs::warnings(loaded, tracked));
     let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);

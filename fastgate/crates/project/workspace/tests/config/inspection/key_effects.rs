@@ -47,6 +47,10 @@ const EFFECTS: &[(&str, &str)] = &[
         "typescript.threads",
         "--threads, --checkers and how many workers Vitest, Jest and Bun start",
     ),
+    (
+        "typescript.typecheck.checker",
+        "which program checks a tsc target, bun check or tsc",
+    ),
     ("typescript.typecheck.threads", "tsc --checkers"),
 ];
 

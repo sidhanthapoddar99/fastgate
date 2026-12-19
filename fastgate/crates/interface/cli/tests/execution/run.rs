@@ -1198,14 +1198,15 @@ fn the_run_stops_charging_for_the_shared_steps_once_they_end() {
                 "true",
             )
         };
-        let consumer = |name: &str| {
+        // A consumer that ends returns its thread, so each one stays until the other has read.
+        let consumer = |name: &str, other: &str| {
             format!(
                 r#"
 [target.{name}]
 runner = "command"
 needs = ["prep"]
 threads = 1
-command = ["sh", "-c", 'touch {name}.started; until [ -e beside.done ]; do sleep 0.02; done; for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > {name}.charge', "sh", {leases}]
+command = ["sh", "-c", 'touch {name}.started; until [ -e beside.done ]; do sleep 0.02; done; for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > {name}.charge; touch {name}.read; until [ -e {other}.read ]; do sleep 0.02; done', "sh", {leases}]
 "#
             )
         };
@@ -1223,8 +1224,8 @@ threads = 4
 timeout = "60s"
 command = ["sh", "-c", '{beside}; touch beside.done']
 {}{}"#,
-            consumer("a"),
-            consumer("b")
+            consumer("a", "b"),
+            consumer("b", "a")
         );
         common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
         let out = s

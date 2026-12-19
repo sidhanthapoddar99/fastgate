@@ -37,7 +37,6 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
    | the target always runs, because `ssh` or `kubectl` has a state that no file shows | Leave it. fastgate cannot see that state, so it runs the target each time |
    | the target sets `cache-inputs = "never"` | Remove the key, if files alone decide the result |
    | the project driver selects its own test inputs | Leave it. A `launcher` that ends in `{args}` picks its own files, so the target runs each time |
-   | the pytest worker database is outside the pass key | Leave it. A pytest target with `worker-urls-env` runs its whole suite each time |
 
 3. Repeat the same run to check eligibility. Inspect `fastgate why <target>` if the second run still launches the target. A fresh run can be required.
 
@@ -61,7 +60,8 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | the packages of a Rust target that an edit reaches | yes, for those packages alone |
 | a single test file or test case inside a target that runs | no, every test of a target that runs runs |
 | a `tsc`, `mypy` or `ty` unit | yes |
-| a lint or format unit, and a Clippy unit | no, it runs each time |
+| a native lint or format unit, and a native Clippy unit | no, it runs each time |
+| a command unit, a `runner = "command"` target with a `rung` | yes, as a test target does (`02_config.md` § Lint, format and typecheck units) |
 | a run with `--filter` or `--case` | no |
 
 | To turn reuse off for | Use |
@@ -149,12 +149,25 @@ One file does not count: the file that this command's own output goes to, as in 
 
 **Files Git ignores inside the scope.** Boundary filters still apply. For real inputs in Git-ignored folders, declare the paths explicitly. When a command creates a new Git-ignored file or an empty folder, fastgate can store the pass under the inputs it found at the start. A checkout where that path already exists gets a different key if it counts for the target. So the next run starts the target again, unless `rewrites` declares the file (§ Files a run writes). An empty folder named like a tool's cache, such as `.benchmarks` or `.pytest_cache`, counts for nothing, because Git can neither track nor ignore an empty folder. A concurrent writer can look like the command itself. Keep unrelated writers away from test inputs.
 
-- A folder of up to 5,000 files and 256 MiB counts by content. A larger one counts by path, size and time.
+- A folder of up to 5,000 files and 256 MiB counts by content. In a larger folder, programs, loadable libraries and file links still count by content, including the bytes behind a link. A matching stable file stamp saves reading those bytes again. Other files in the folder count by path, size and time.
 - A link whose destination fastgate cannot verify can prevent reuse. Build outputs needed for tests still count through the build facts.
 - If a test needs a folder to exist, have its setup create that folder. An ignored output directory may be missing in another worktree.
 - For a Rust or Go target, check ignored inputs outside the package folders, such as `web/dist` served by a Rust server. Name them in the target’s `reads` and check the Git-ignore policy with `fastgate why <target>`.
 
-**Output declared with `[cache] exclude`.** A committed exclusion says a Git-ignored path holds output. A test can create, reopen and remove that output. Fastgate leaves it out of both the key and the watch on ignored files. Use this only for state that cannot change the test result. Tracked inputs still count.
+**Output declared with `[cache] exclude`.** A committed exclusion says that a name holds output. A test can create, reopen and remove that output, and fastgate leaves it out of the key, out of the watch on ignored files, and out of the scan by which lint and typecheck see an edit while they check. Use it only for state that cannot change a test's result.
+
+```toml
+# fastgate.toml
+[cache]
+exclude = ["pgdata", ".hypothesis"]   # one name each, matched at any depth
+```
+
+- Each entry is one file or folder name, never a path. An entry with `/`, `\`, `*`, `?`, `[`, `]`, `{` or `}`, and `.`, `..` or an empty entry, stops the load (FG2013).
+- The name matches at any depth and in every boundary, and it matches exactly, with case. So `exclude = ["logs"]` hides `logs/run.txt`, and also `bench-data/logs/expected.json` and `crates/api/tests/logs/`. An edit to a file there then reuses a pass that the edit made wrong.
+- It hides untracked files too, not only ignored ones. A new fixture in a folder of that name counts only once Git tracks it.
+- Two things still count: a file Git tracks, and a file that a target names in full in `reads`, such as `reads = ["bench-data/logs/expected.json"]`.
+- So pick a name that only the output uses, such as `pgdata` or `test-run-logs`. When a common name such as `logs` is both the output and test data deeper down, write the output outside the checkout, name the data file in full in the reading target's `reads`, or commit it.
+- `exclude` is a project key. The global config drops it with a warning (FG2010).
 
 **Installed packages.** `node_modules`, `vendor` and a Python environment count by the package manager's own record of them. If a test also reads generated data there, name the input explicitly.
 
@@ -310,8 +323,7 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 - its command, or a script it starts, names `docker`, `podman` or `nerdctl`, and the target has no `container-images` (§ Containers);
 - its command chooses its own tests, such as `--lf`, `--changed`, `jest -o` or a script with `git diff --name-only`;
 - it is a Vitest, Jest or Bun target whose `launcher` ends in `{args}`, because the project's own command picks its files;
-- its command, wrapper, step or script names `fastgate db`, `wrap-db` or the variable of a database session. A Rust target with `database` keeps its pass instead;
-- it is a pytest target with `worker-urls-env`, because the worker databases are outside the pass key;
+- its command, wrapper, step or script names `fastgate db`, `wrap-db` or the variable of a database session. A target with `database` keeps its pass instead;
 - it has a `case-wrap`, or an `[external]` tree feeds it;
 - it runs through `conda`, `mamba` or `hatch`, whose environment fastgate cannot find. Name its Python instead;
 - `PYTHONPATH` or `NODE_PATH` names a folder outside the checkout and the system's own folders;
@@ -320,7 +332,8 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 - an installed package is a link to a folder outside the checkout, or a Python environment reads code from outside, as an editable install does;
 - the checkout holds another Git repository that is no submodule. Let Git ignore it, or name it in `exclude`;
 - a file that counts cannot be read, or is a link to a folder outside the checkout;
-- the ignored folders hold more than 50,000 entries, or take too long to look through. The reason names the largest one and the line that leaves it out.
+- the walk keeps more than 50,000 ignored entries across the checkout, fills a 65,536-entry directory buffer or runs out of time. The shared limit includes ignored files Git lists beside tracked files. Discarded entries can take time and buffer space but do not spend the entry budget. The run report and `fastgate why` name the folder where the walk crossed the limit. Check every folder with that name before adding it to `[cache] exclude`.
+- On Windows, a walk that retains programs or file links still uses the earlier 50,000-entry listing limit. The available timestamps cannot reliably detect an in-place restore that preserves size and modification time.
 
 ## Containers
 
@@ -354,6 +367,8 @@ Set it only when each of these holds:
 - An image that the checkout builds has a fixed name, through `image:` in the Compose file or `docker build -t`. Compose's own name holds the folder's name, which differs between worktrees.
 
 Also name the images when the tests start containers from their own code, as Testcontainers does. fastgate does not see those containers, so without the list it keeps the pass although the image changed.
+
+When a target with `container-images` has to run, it takes nothing from a tool's own cache of results made on another image: `go test` gets `-count=1`, added to the project's own `GOFLAGS`, and CTest programs run again. A step that such a target needs runs under the same rule.
 
 fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when the command names that one. It starts no container and pulls nothing. The target runs, and `cache.why` says why, when the engine does not answer within 5 seconds or has no such image. It also runs when the command picks another engine, with `--context`, `-H` or `DOCKER_HOST=` in its own words.
 
@@ -481,7 +496,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 | Not shared | Why |
 |---|---|
 | A pass whose build read a file outside the worktree, other than one in a system folder such as `/usr` | That file can differ for another worktree |
-| Lint, format and Clippy results | These units always run, in every worktree |
+| Native lint, format and Clippy results | These units always run, in every worktree. A command unit's pass is shared as a test target's is |
 | CMake builds | Each checkout and each set of options has its own folder at `cache/<project>/cmake` in the home, so a new worktree builds once. It takes every C and C++ object that another worktree of the project already compiled from fastgate's store, at `cache/<project>/cmake/compiled` |
 | `fastgate status` and `fastgate last` | They show this worktree's runs only |
 | `fastgate.local.toml` | It holds one person's settings for one checkout, and Git ignores it |

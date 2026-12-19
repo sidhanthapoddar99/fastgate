@@ -8,7 +8,7 @@ Start the script inside the project that contains `fastgate.toml`, because queue
 
 ## An example gate script
 
-This script proves the changes since a base branch. It uses `fastgate gate` where the config has lint and typecheck units, and `fastgate run` plus the project's own linters where it has none, as for Go. It exits with the worst result: 1 when anything failed, else 3 when anything could not run, else 0.
+This script proves the changes since a base branch with `fastgate gate`. Give the project's own linters and checks to the gate as command units (`02_config.md` § Lint, format and typecheck units), so the gate runs and reuses them under the same grant, instead of calling them here. The script exits with the worst result: 1 when anything failed, else 3 when anything could not run, else 0.
 
 ```sh
 #!/usr/bin/env bash
@@ -32,10 +32,12 @@ step() {
 
 step fastgate check
 
+# Lint, format, typecheck, the tests and the check rung, with the project's own
+# linters as command units. A rung with no unit on purpose is in [gate] without.
 step fastgate gate --delta "$base"
 
-# For a project with no lint or typecheck units, replace the gate call
-# with the project's own queued linters and `fastgate run --changed "$base"`.
+# A heavy step that is no check, such as a release build, still waits its turn:
+# step fastgate queue exec -- make dist
 
 exit "$worst"
 ```

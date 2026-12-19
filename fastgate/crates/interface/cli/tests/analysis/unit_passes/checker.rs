@@ -38,10 +38,10 @@ fn bun_calls(project: &Project) -> usize {
     calls.lines().count()
 }
 
-/// The lines of the FG9017 notes the command gave.
+/// The lines of the FG9018 notes the command gave.
 fn notes(doc: &Value) -> String {
     let text = doc.to_string();
-    assert_eq!(text.contains("FG9017"), text.contains("`ts`"), "{doc:#}");
+    assert_eq!(text.contains("FG9018"), text.contains("`ts`"), "{doc:#}");
     text
 }
 
@@ -55,7 +55,7 @@ fn a_tsc_target_runs_as_bun_check_when_bun_1_5_is_found() {
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(bun_calls(&project), 1, "{doc:#}");
     assert!(
-        !notes(&doc).contains("FG9017"),
+        !notes(&doc).contains("FG9018"),
         "no note for a plain setup: {doc:#}"
     );
     assert!(doc.to_string().contains("bun-check"), "{doc:#}");
@@ -72,7 +72,7 @@ fn the_project_can_keep_tsc() {
     let (doc, exit) = project.check("ts");
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(bun_calls(&project), 0, "{doc:#}");
-    assert!(!notes(&doc).contains("FG9017"), "{doc:#}");
+    assert!(!notes(&doc).contains("FG9018"), "{doc:#}");
 }
 
 #[test]

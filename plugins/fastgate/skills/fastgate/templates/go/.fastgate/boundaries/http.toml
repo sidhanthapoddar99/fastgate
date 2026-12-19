@@ -24,3 +24,12 @@ container-images = ["postgres:18"]
 tier = "heavy"
 budget = "2m"
 selection = "opt-in"
+
+# `go vet` over the module, on the gate's lint rung. A command unit runs when its target runs, keeps
+# its pass while nothing it reads changed, and fails the rung when it exits non-zero.
+[target.api-vet]
+runner = "command"
+rung = "lint"
+cwd = "api"
+command = ["go", "vet", "./..."]
+follows = ["api"]

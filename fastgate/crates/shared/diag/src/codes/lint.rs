@@ -138,8 +138,20 @@ pub const UNCOVERED_SOURCE: Code = Code {
     next: Some("fastgate check"),
 };
 
-pub const TYPESCRIPT_CHECKER: Code = Code {
+pub const ONE_RUNG: Code = Code {
     id: "FG9017",
+    exit: ExitClass::CouldNotRun,
+    title: "a language is checked on one gate rung only",
+    explain: "`fastgate gate` needs a passing native unit of a changed file's language on each lint \
+and typecheck rung it runs. A unit checks this language on one of the two, and no unit on the \
+other rung checks the same folder, so the first edit to such a file stops the gate with FG9016. \
+Add the unit the warning shows, or name the rung in `[gate] without` when the project runs no \
+check of its kind. The warning never changes the exit code.",
+    next: Some("fastgate check"),
+};
+
+pub const TYPESCRIPT_CHECKER: Code = Code {
+    id: "FG9018",
     exit: ExitClass::CouldNotRun,
     title: "the TypeScript checker of a tsc target",
     explain: "A `tsc` target is checked by `bun check` when Bun 1.5 or later is found for the project: \
@@ -166,5 +178,6 @@ pub const ALL: &[&Code] = &[
     &NO_CHECK_CONFIG,
     &REPORT_LIMIT,
     &UNCOVERED_SOURCE,
+    &ONE_RUNG,
     &TYPESCRIPT_CHECKER,
 ];

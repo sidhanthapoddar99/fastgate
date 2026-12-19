@@ -20,9 +20,19 @@ packages = ["store"]
 run-ignored = "only"
 database = "app"
 
+# Clippy on both rungs, with the same root, version and arguments, so the typecheck rung reuses
+# the lint result. The typecheck rung holds tsc for the frontend, so a changed .rs file needs a
+# unit there too, or the rung could not run (FG9016).
 [target.backend-clippy]
 runner = "clippy"
 rung = "lint"
+root = "backend"
+version = "0.1.100"
+follows = ["backend"]
+
+[target.backend-clippy-types]
+runner = "clippy"
+rung = "typecheck"
 root = "backend"
 version = "0.1.100"
 follows = ["backend"]
