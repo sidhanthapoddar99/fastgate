@@ -677,16 +677,13 @@ fn a_targets_settings_never_reach_the_guards_own_programs() {
     // A `sed` and a `cat` that would answer the check whatever the truth, and say they ran.
     for (name, answer) in [("sed", "/"), ("cat", "0")] {
         let tool = bin.join(name);
-        std::fs::write(
+        crate::common::write_script(
             &tool,
-            format!(
+            &format!(
                 "#!/bin/sh\necho {name} >> '{}'\necho {answer}\n",
                 seen.display()
             ),
-        )
-        .expect("write");
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        );
     }
     let path = format!("{}:/usr/bin:/bin", bin.display());
     let config = s.dir.path().join("planted.toml");
