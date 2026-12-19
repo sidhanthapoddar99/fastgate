@@ -25,7 +25,7 @@ use fastgate_diag::codes;
 pub use inherited::Inherited;
 pub use listing::LsFiles;
 pub use place::{Place, checkout_top, left_behind, top as checkout_root};
-pub use run::command;
+pub use run::{Ran, command, git as run_git};
 use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -75,6 +75,10 @@ pub struct Changed {
     pub skipped_untracked: usize,
     /// Those of `paths` that Git does not track.
     pub untracked: BTreeSet<String>,
+    /// Untracked files, relative to the top level, left out because this process's own output
+    /// leads to them: a run's report is no change of the project, but a caller that commits what
+    /// it finds must count it.
+    pub own_output: Vec<String>,
 }
 
 impl Changed {
@@ -116,6 +120,7 @@ struct Compared {
 struct Listed {
     tracked: Vec<diff::Change>,
     untracked: Vec<String>,
+    own_output: Vec<String>,
     tracked_records: Vec<u8>,
     hidden: Option<Hidden>,
 }
@@ -271,6 +276,7 @@ impl Repo {
         let Listed {
             tracked,
             untracked,
+            own_output,
             tracked_records,
             hidden,
         } = self.changed_paths(&base)?;
@@ -314,6 +320,7 @@ impl Repo {
                 hidden,
                 skipped_untracked,
                 untracked: loose,
+                own_output,
             },
             tracked_records,
             untracked,
@@ -353,8 +360,9 @@ impl Repo {
         let mut tracked = diff(&["--cached"])?;
         tracked.extend(diff(&[])?);
         let untracked_records = read(&["ls-files", "-z", "--others", "--exclude-standard"])?;
-        let mut untracked = nul_paths(&untracked_records)?;
-        untracked.retain(|path| !own_output::is_at(&self.top, path));
+        let (own_output, untracked): (Vec<_>, Vec<_>) = nul_paths(&untracked_records)?
+            .into_iter()
+            .partition(|path| own_output::is_at(&self.top, path));
         // With no entry flagged, the adjustment above changes nothing, so the look lists the same.
         if hidden.is_none() {
             let listed = LsFiles {
@@ -366,6 +374,7 @@ impl Repo {
         Ok(Listed {
             tracked,
             untracked,
+            own_output,
             tracked_records,
             hidden,
         })

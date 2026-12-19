@@ -83,3 +83,41 @@ fn the_extended_look_asks_git_nothing_and_names_what_moved() {
     assert!(!next.moved().contains(&doc));
     assert_eq!(*wide.expect("an extended look").moved().as_slice(), [doc]);
 }
+
+#[test]
+fn computed_consumers_share_one_complete_look_but_confirm_again() {
+    let repo = fixture();
+    let root = repo.path();
+    let project = project(root);
+    let request = request_for_project(&project, &project.root, &[]);
+    let before = boundary_look(&request).unwrap();
+    let full = |moment: &Listing<'_>| {
+        let asked = crate::files::tests::asked();
+        let one = moment.checkout(deadline()).unwrap().unwrap();
+        let two = moment.checkout(deadline()).unwrap().unwrap();
+        assert!(Arc::ptr_eq(&one, &two), "one scan per moment");
+        assert_eq!(
+            crate::files::tests::asked(),
+            asked,
+            "no extra Git or index read"
+        );
+        assert_eq!(one.files().hashed(), two.files().hashed());
+        Arc::clone(one.files())
+    };
+    let first = full(&before);
+    assert!(first.hashed() > before.files().hashed());
+    let path = Path::new("server/api.go");
+    fs::write(root.join(path), "changed").unwrap();
+    let next = before.next(deadline()).unwrap();
+    let after = full(&next);
+    assert!(!Arc::ptr_eq(&first, &after));
+    assert_ne!(first.file(path), after.file(path));
+    assert_eq!(
+        next.checkout(deadline())
+            .unwrap()
+            .unwrap()
+            .moved()
+            .as_slice(),
+        [path]
+    );
+}

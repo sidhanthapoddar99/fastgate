@@ -62,6 +62,9 @@ pub struct ProjectFile {
     /// The rungs `fastgate gate` leaves out on purpose.
     #[serde(default)]
     pub gate: super::gate::GateSection,
+    /// Where `fastgate merge` lands branches, and the project's commands around it.
+    #[serde(default)]
+    pub merge: super::merge::MergeSection,
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
@@ -196,6 +199,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "format",
     "typecheck",
     "gate",
+    "merge",
     "selection",
     "cache",
     "retention",
@@ -243,6 +247,9 @@ impl Default for ProjectRetention {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CacheSection {
+    /// Exact filenames used as data in each project-relative script. A parsed command still counts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data_names: BTreeMap<String, Sourced<Vec<String>>>,
     /// Which earlier passes a run reuses. `false` is `--no-cache` for every run.
     #[serde(default)]
     pub reuse: Sourced<Reuse>,
@@ -310,6 +317,7 @@ impl CacheSection {
 impl Default for CacheSection {
     fn default() -> Self {
         Self {
+            data_names: BTreeMap::new(),
             reuse: Sourced::default(),
             git_ignore: default_excludes(),
             include_ignored: Vec::new(),

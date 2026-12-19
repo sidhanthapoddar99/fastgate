@@ -111,6 +111,9 @@ impl Report {
             document["checkout"] = json!(Place::of(root));
         }
         document["lease"] = json!(self.lease);
+        if let Some(exact) = &self.exact {
+            document["exact"] = json!(exact);
+        }
         document["rungs"] = json!(rungs);
         let without_unit = self.without_unit();
         if !without_unit.is_empty() {
