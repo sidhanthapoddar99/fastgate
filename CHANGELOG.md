@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.4.2
+
+**Old ignore settings must migrate.** If your project uses `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored`, update fastgate on every developer machine and CI runner first. Then run `fastgate config migrate --dry-run`, review the diff, run `fastgate config migrate` and `fastgate check`, and commit the changes together. Until you convert those settings, 0.4.2 stops with FG2057 and exit 2.
+
+One set of ignore rules
+
+- Put a `.fastignore` at the project root or in a subfolder. Git’s ignore rules apply relative to each file. For example, `/logs/` at the root skips the top-level logs folder, while `logs` matches at every depth. A `!` rule can restore a path only if its parents are open.
+- The same rules apply when fastgate selects tests, decides whether a pass still holds, watches files, audits reads and scans for lint and type checks. A boundary’s own `ignore` still applies to that boundary alone. Use a target’s `reads` for an input it needs even under an ignored folder.
+- The old cache keys are gone. Migration moves the old rule file to the root, turns project exclusions into rules and project inclusions into `!` rules, and carries target and boundary inclusions into the affected targets’ `reads`. It sets `[general] min-version` to `"0.4.2"` unless the project already requires a newer version. Run `fastgate config migrate --check` to confirm nothing remains to convert.
+- Commit each rule file. FG2059 warns when Git hides a known config file. A Git-ignored, untracked rule file cannot narrow a check. A committed rule file still applies even if a Git pattern matches its name.
+
+Which tests run and when a pass holds
+
+- The 50,000-entry budget for ignored inputs counts retained entries once, including loose files beside tracked source. Discarded logs and repeated listings of the same Cargo output no longer spend that budget. The run report and `fastgate why` name the folder where the limit was reached. Windows keeps the previous listing limit when the walk retains programs or file links.
+- A temporary input can appear, be read and disappear before a test ends. Fastgate checks folder revisions during the run for declared files, missing paths, directories, globs and links. It stores no pass if a relevant folder changes. A missing file whose parent stays unchanged can still earn a reusable pass.
+- A folder or glob in a step’s `inputs` selects its consumers when a matching file changes, appears or disappears. An unrelated edit no longer selects them all just because the input names a folder or a pattern. When Git cannot verify the inputs, fastgate still selects the consumers.
+
+Shared preparation
+
+- If a successful shared recipe changes a watched file or folder, fastgate runs the recipe once more with clean staging. If the second attempt leaves the inputs alone, the tests run and can store passes. A failed step gets no retry. A reused result waits for the final input check.
+- If the inputs move again, cannot be verified or change before a consumer starts, FG6025 explains why the test could not run. The report, its JSON and `fastgate why` show the changed paths when available. Replacing a file with identical bytes still counts. Leave correct outputs alone and put temporary files in `FASTGATE_RUN_DIR`.
+- FG6025 identifies a changed `.d` file under a Cargo build folder as probable dependency information. It suggests a `.fastignore` rule only when fastgate knows of no reader or keep rule for the folder. Check that no test or build tool needs anything there before excluding it.
+- When a step exceeds its time limit, the blocked targets now report the limit and the step’s log. Previously a worker could report an internal error with no cause.
+
+TypeScript and the gate
+
+- A `tsc` unit now uses `bun check` by default when a compatible Bun 1.5 or newer is available. Fastgate checks the project pin first. To keep the project’s TypeScript compiler, set `checker = "tsc"` under `[typescript.typecheck]`. To require Bun without fallback, set `runner = "bun-check"` on the unit.
+- FG9018 explains a fallback to tsc or warns when Bun’s checks may differ from the project’s TypeScript settings. A transform plugin requires a verified patched tsc. The typecheck report’s `checkers` field and `fastgate why <unit>` name the checker and where it came from.
+- A gate runs Bun without saved compiler state and reuses only a gate pass. A failed check clears both the gate and standalone passes and the saved state.
+- `fastgate check` warns with FG9017 when a native unit checks a language in a folder on only one of the lint and typecheck rungs. The warning names the missing coverage before an edit fails the gate.
+- The agent skill now covers every command and config key, with worked examples and templates that check each language on both gate rungs.
+
+Inside fastgate
+
+- This repository now uses `fastgate gate` to check changes and `fastgate merge` to land them. Its old `ctl gate`, `ctl test` and `ctl merge` commands are gone. Release checks run the underlying tools directly. Other projects need no change to their own gate scripts.
+- The release checks caught 49 CLI regressions during development. The fixes cover optional inputs, native checks through links, shared builds, ignore migration and the diagnostics and Git calls those changes affected. The regression tests also check that stable inputs still reuse a pass.
+
 ## 0.4.1
 
 Nothing needs converting, but three things behave differently, under their own heading below. `fastgate gate` runs a project's own commands on its lint, typecheck and check rungs, and a command target can get a fresh database copy. A run uses the machine better from a cold start, a passing case that reports no time is judged, and the read audit says when it may have missed a read. `fastgate export` gathers logs, records and settings into one scrubbed zip. Several wrong results are fixed.

@@ -2,6 +2,8 @@
 
 Open this page when a project needs more than one template shows. Each section is one project: the tree it fits, every config file in full, the traps that this project shows, and the commands that prove the config. Copy the section closest to the project, then change the names and paths to the project's own. `02_config.md` holds each key's rules, and `04_reuse.md` what keeps a pass. A test loads every section here through fastgate's config loader, so each one loads as written.
 
+The examples show the minimum version for their keys. From 0.4.2, existing `tsc` units may use `bun check`. Run `fastgate why web-tsc` to see the choice in the examples with that unit. If you add a `.fastignore` file or set `[typescript.typecheck] checker`, raise the project’s `min-version` to at least `"0.4.2"`.
+
 Contents:
 
 - § A monorepo of three languages: Rust, Python and TypeScript with a shared boundary, a rule, a group and `data-readers`
@@ -268,6 +270,7 @@ export default defineConfig({
 Traps:
 
 - Name the step in `needs` on every target that imports the generated code. A target without it starts at once and fails on a missing import.
+- From 0.4.2, a successful shared recipe that changes watched inputs gets one retry with fresh staging. Keep generated files under `FASTGATE_RUN_DIR` to avoid that retry.
 - The step passes only when every process it started has ended, on Linux too (FG6027), and each target that needs a failed step does not run (FG6025). So `gen-protos.sh` must not leave a watcher or a server behind.
 
 Prove it:

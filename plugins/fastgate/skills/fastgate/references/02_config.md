@@ -71,7 +71,7 @@ Set `min-version` under `[general]` to the newest release whose keys the config 
 
 | Version | Keys and values it adds |
 |---|---|
-| 0.4.2 | `runner = "bun-check"`; `[typescript.typecheck] checker` |
+| 0.4.2 | root and nested `.fastignore` files, `runner = "bun-check"` and `[typescript.typecheck] checker` |
 | 0.4.1 | `rung = "check"`; a `command` target with any `rung` that `fastgate gate` runs; `database` on a `command` target; Clippy `args = ["--target=<triple>"]`; `[retention] listed-runs` in the global config |
 | 0.4.0 | `[gate]`, `[merge]`, `[cache.data-names]`, Bun's `test-files` and `bunfig`, Vitest's `runtime` |
 | 0.3.4 | `before-rename` and `expand` on database hooks, `worker-urls-env`, `case-prefixes`, a `launcher` that ends in `{args}` |
@@ -118,7 +118,7 @@ A key in the wrong file stops the load and names the file it belongs in, because
 
 ## A project with the older layout
 
-FG2057 stops the load when the project uses the old rule file or removed TOML keys. Projects from 0.3.2 and earlier can also have boundaries and targets in `fastgate.toml`, in `.fastgate/boundaries/<name>/settings` or in `.fastgate/targets/`.
+In 0.4.2, projects with `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored` must migrate. FG2057 stops the load until they do. Projects from 0.3.2 and earlier can also have boundaries and targets in `fastgate.toml`, in `.fastgate/boundaries/<name>/settings` or in `.fastgate/targets/`.
 
 1. Run `fastgate config migrate --dry-run` and inspect the diff. Check bare names against tracked fixtures at every depth.
 2. Run `fastgate config migrate`. It moves `.fastgate/.fastignore` to the project root, keeping comments and order. The former `[cache] exclude` names become literal lines. Project `[cache] include-ignored` entries become `!` lines. Where needed, the conversion reopens parent folders while keeping siblings excluded.
@@ -126,7 +126,7 @@ FG2057 stops the load when the project uses the old rule file or removed TOML ke
 4. Run `fastgate check` and `fastgate config migrate --check`. Commit the TOML files, the rule files and removal of the old files together.
 
 - A target of the old `.fastgate/targets/` was opt-in without saying so. It gets `selection = "opt-in"`.
-- Migration sets `[general] min-version` to the version that converted the project and preserves any higher version.
+- Migration sets `[general] min-version` to the version that converted the project. A 0.4.2 conversion writes `min-version = "0.4.2"` and preserves any higher minimum.
 - The command refuses, and names the reason, when a new file is there with other contents, when a target names no boundary, or when an include lies outside the project. Fix that and run it again.
 - Each other branch and worktree converts when it merges or rebases onto the commit. Update the fastgate of everyone who works on the project first.
 
@@ -238,7 +238,7 @@ The boundary's `paths` determine ownership. Its `test-paths` supplies the target
 
 ### Paths every boundary leaves out
 
-Put a `.fastignore` beside `fastgate.toml` or in a project subfolder. Each file uses Git ignore syntax relative to its own folder. Keep these files out of `.fastgate/` and all its subfolders.
+From 0.4.2, put a `.fastignore` beside `fastgate.toml` or in a project subfolder. Each file uses Git ignore syntax relative to its own folder. Keep these files out of `.fastgate/` and all its subfolders.
 
 ```gitignore
 # .fastignore at the project root
@@ -404,7 +404,7 @@ env = { NODE_ENV = "production" }   # `{root}` is filled as in a target's `env`;
 
 - Every step and every process of a target gets `FASTGATE_RUN_DIR`, the path of a folder that no other run sees. Write what a step makes there, and have the tests read it from there, because files in it need no `outputs` and so keep the run parallel.
 - Two or more parallel targets that need the same ordered steps share one recipe. Each gets a private copy of its regular staged files. A hit waits for a peer's shared preparation to finish and is checked again before it can count.
-- A shared recipe runs at most twice. If a file or folder revision changes during a successful first attempt, fastgate repeats the entire recipe with fresh staging. Replacing a file with identical bytes counts, as does creating and deleting a child. A second change or missing proof blocks the consumers with `FG6025`. A failed command is never retried. Check `cache.preparation` in the run JSON or `fastgate why` for changed paths. Leave unchanged outputs untouched. Use `FASTGATE_RUN_DIR` for temporary work.
+- From 0.4.2, a shared recipe runs at most twice. If a file or folder revision changes during a successful first attempt, fastgate repeats the entire recipe with fresh staging. Replacing a file with identical bytes counts, as does creating and deleting a child. A second change or missing proof blocks the consumers with `FG6025`. A failed command is never retried. Check `cache.preparation` in the run JSON or `fastgate why` for changed paths. Leave unchanged outputs untouched. Use `FASTGATE_RUN_DIR` for temporary work.
 - For example, `FG6025` can identify `scratch/rust/debug/app.d` as probable Cargo dep-info. Other build tools can read this dependency list. When only `scratch/rust/debug` moved, the folder stamp cannot tell which child changed. Replacing a file with identical bytes can still change the stamp.
 - Keep Cargo scratch outside the watched tree and publish only changed artifacts to a separate folder such as `published/`. If no step, test or external build tool reads anything under `scratch/rust/`, follow the hint and add `/scratch/rust/` to the root `.fastignore`. Check for readers in scripts too. A declared input, a keep rule or a command that could reach the folder through `../` can suppress the suggestion. Never exclude a tree containing a binary or generated input the checks read. Ignoring only `*.d` cannot prevent a directory revision change.
 - Declare the inputs the step actually reads. For example, `inputs = ["proto", "scripts/generate.sh"]` selects its consumers for an edit, addition or deletion under `proto/`. Use `"proto/**/*.proto"` for just that file type if the step reads no other files there. A folder or glob alone does not select a consumer on a README edit. If an ignored file, link or submodule may match and Git cannot prove it unchanged, `unverified-input` keeps the consumer selected. The retry needs no new declaration.
@@ -526,7 +526,7 @@ components = ["clippy", "rustfmt"]
 
 ### TypeScript: bun check or tsc
 
-A `tsc` unit runs as `bun check` when Bun 1.5 or later is found for the project, because Bun checks the same program several times faster and keeps its state between runs. fastgate never installs Bun.
+From fastgate 0.4.2, a `tsc` unit runs as `bun check` when Bun 1.5 or later is found for the project, because Bun checks the same program several times faster and keeps its state between runs. fastgate never installs Bun.
 
 - Bun comes from the project's pin first, then `PATH`. The pin is the nearest `.bun-version`, `bun` in `.tool-versions`, `bun` under `[tools]` in `mise.toml` or `.mise.toml`, or `"packageManager": "bun@<version>"` in `package.json`, from the unit's `root` up. Bun's `--version` runs in the unit's folder, so a version manager's shim follows that pin. fastgate asks only for the units a command checks, once per folder, and a Bun that does not answer within 5 seconds leaves the unit on tsc.
 - The report names the checker and its version, such as `bun-check 1.5.0`, and so does the pass. Another Bun version checks again.
