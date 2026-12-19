@@ -45,9 +45,7 @@ fn a_file_that_the_tool_read_and_the_key_does_not_hold_leaves_no_pass() {
 fn a_file_that_the_tool_read_where_nothing_counts_leaves_no_pass() {
     let project = Project::new();
     project.write(".git/info/exclude", "target/\n.cache/\n");
-    let config = crate::common::project_text(project.root().join("fastgate.toml")).unwrap();
-    let config = format!("[cache]\nexclude = ['gen']\n{config}");
-    project.write("fastgate.toml", &crate::common::bounded(config));
+    project.exclude_generated();
     project.write("out/app.d.ts", "export {}\n");
     project.write("node_modules/.package-lock.json", "{}\n");
     project.write("target/.rustc_info.json", "{}\n");

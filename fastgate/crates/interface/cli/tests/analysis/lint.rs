@@ -916,7 +916,20 @@ fn a_stably_unreadable_scan_leaf_gives_the_lint_no_verdict() {
             doc.to_string().contains("scan refused: permission denied"),
             "{doc}"
         );
-        assert!(doc.to_string().contains("Git ignores"), "{doc}");
+        let cause = doc["diagnostics"][0]["cause"].as_str().unwrap();
+        assert!(
+            cause.contains("Give the user that runs fastgate read access"),
+            "{doc}"
+        );
+        if linked {
+            assert!(!cause.contains(".fastignore"), "{doc}");
+        } else {
+            assert!(
+                cause.contains("add `/unreadable.txt` to `.fastignore`"),
+                "{doc}"
+            );
+            assert!(cause.contains("`!/unreadable.txt`"), "{doc}");
+        }
         assert!(doc.to_string().contains(target.to_str().unwrap()), "{doc}");
     }
 }

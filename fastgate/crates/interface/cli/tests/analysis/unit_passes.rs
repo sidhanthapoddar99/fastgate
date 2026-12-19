@@ -134,6 +134,22 @@ impl Project {
         crate::common::write(self.root(), file, text);
     }
 
+    /// Commit just the ignore contract, leaving the edited check inputs dirty.
+    fn exclude_generated(&self) {
+        self.write(".fastignore", "gen\n");
+        crate::common::git(self.root(), &["add", ".fastignore"]);
+        crate::common::git(
+            self.root(),
+            &[
+                "commit",
+                "-qm",
+                "exclude generated files",
+                "--",
+                ".fastignore",
+            ],
+        );
+    }
+
     fn run(&self, args: &[&str]) -> std::process::Output {
         let mut command = self.sample.kept_command();
         for (name, value) in &self.env {

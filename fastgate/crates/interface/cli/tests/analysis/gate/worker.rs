@@ -172,8 +172,9 @@ pub(super) fn git_calls(calls: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The Git commands that select what a gate checks. Opening the repository may run before the
-/// lock; none of these may.
+/// Only config discovery may list paths before admission. Pin the exact
+/// pathspec so a scan for selection cannot hide among the config calls.
+const IGNORE_CONFIG: &str = "ls-files -t -z --cached --with-tree=HEAD -- :(glob)**/.fastignore";
 const SELECTING: [&str; 5] = ["merge-base", "diff", "ls-files", "status", "cat-file"];
 
 /// The Git command a recorded call runs, past options such as `-c <name>=<value>`.
@@ -225,7 +226,7 @@ fn a_second_gate_is_refused_before_it_runs_any_git_selection() {
         assert!(
             !calls
                 .iter()
-                .any(|call| SELECTING.contains(&subcommand(call))),
+                .any(|call| call != IGNORE_CONFIG && SELECTING.contains(&subcommand(call))),
             "{mode}: a selection ran before the lock: {calls:#?}"
         );
         let doc: Value = serde_json::from_slice(&second.stdout).unwrap();

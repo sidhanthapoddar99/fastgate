@@ -232,7 +232,9 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
     );
     // Includes the boundary warning inventory, HEAD declaration checks
     // and ignored directory listings for this multi-worker cold run.
-    assert_eq!(counts["git_processes"].as_u64(), Some(29), "{counts:?}");
+    // Config discovery adds one tracked .fastignore listing and one
+    // batched check-ignore per invocation, shared with the workers.
+    assert_eq!(counts["git_processes"].as_u64(), Some(31), "{counts:?}");
     assert!(
         counts["child_processes"].as_u64().unwrap_or(0) >= 10,
         "{counts:?}"
@@ -273,7 +275,7 @@ fn assert_reused_run(reused: &Value) {
         Some(1 + workers),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(10), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(12), "{counts:?}");
     assert_eq!(counts["list_calls"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(counts["case_temp_dirs"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(
@@ -307,7 +309,7 @@ fn assert_changed_lane(fixture: &Fixture) {
     assert_eq!(changed["targets"][0]["name"], "alpha", "{changed}");
     let counts = &changed["counts"];
     assert_eq!(counts["input_snapshots"].as_u64(), Some(3), "{counts}");
-    assert_eq!(counts["git_processes"].as_u64(), Some(29), "{counts}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(31), "{counts}");
 }
 
 #[test]
