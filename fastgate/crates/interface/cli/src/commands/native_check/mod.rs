@@ -209,6 +209,7 @@ fn load_pick(
     *base = Some(changed.base.clone());
     let target = m.get_one::<String>("target").map(String::as_str);
     let pick = pick::pick(kind, &loaded, &repo, &changed, &inventory, target)?;
+    let pick = pick.require_native(kind)?;
     if let Some(notices) = notices {
         let names: Vec<_> = pick.units.iter().map(|unit| unit.name.clone()).collect();
         notices.extend(crate::selection::boundaries::warnings(
