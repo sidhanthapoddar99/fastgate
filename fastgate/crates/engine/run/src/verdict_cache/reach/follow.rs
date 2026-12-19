@@ -158,6 +158,12 @@ impl Reader<'_> {
             return;
         };
         let shown = path.to_string_lossy().into_owned();
+        if let Some(caller) = &parent.from {
+            self.callers
+                .entry(shown.clone())
+                .or_default()
+                .insert(caller.clone());
+        }
         let mut folders = parent.folders.clone();
         let own = path.parent().unwrap_or(Path::new("")).to_owned();
         if !folders.contains(&own) {

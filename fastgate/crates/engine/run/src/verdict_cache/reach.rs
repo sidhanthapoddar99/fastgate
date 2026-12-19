@@ -5,13 +5,13 @@
 mod argv;
 mod follow;
 mod javascript;
+mod judge;
 mod shell;
 mod source;
 pub(super) use source::Sources;
 mod recipes;
 
-use super::containers;
-use super::self_selecting::{self, base};
+use super::self_selecting::base;
 use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_RUN_FILE_ENV, DB_WORKER_URLS_ENV};
 use fastgate_cache::Unkeyable;
 use fastgate_cache::files::Files;
@@ -87,6 +87,8 @@ struct Reader<'a> {
     /// What was followed: a file, with the recipes taken from it.
     seen: BTreeSet<String>,
     found: Reach,
+    reasons: BTreeSet<(Option<String>, String)>,
+    callers: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// What `commands`, each with the folder it runs in, reach in the checkout of `files`. `Err` for a
@@ -108,6 +110,8 @@ pub(super) fn reach(
         queue: Vec::new(),
         seen: BTreeSet::new(),
         found: Reach::default(),
+        reasons: BTreeSet::new(),
+        callers: BTreeMap::new(),
     };
     for (folder, argv) in commands {
         let folder = folder.strip_prefix(files.root()).unwrap_or(&folder);
@@ -122,11 +126,15 @@ pub(super) fn reach(
         });
     }
     while let Some(line) = reader.queue.pop() {
-        reader.judge(&line)?;
+        reader.judge(&line);
         reader.follow(&line);
         reader.found.words.extend(line.words);
     }
-    Ok(reader.found)
+    if reader.reasons.is_empty() {
+        Ok(reader.found)
+    } else {
+        Err(reader.explain())
+    }
 }
 
 impl Reader<'_> {
@@ -184,82 +192,6 @@ impl Reader<'_> {
             });
         }
     }
-
-    fn judge(&mut self, line: &Line) -> Result<(), Unkeyable> {
-        let words: Vec<&str> = line.words.iter().map(String::as_str).collect();
-        let place = |from: &String| format!(" in `{from}`");
-        let place = line.from.as_ref().map(place).unwrap_or_default();
-        if let Some(choice) = self_selecting::choice(&words, line.certain) {
-            return Err(Unkeyable(format!(
-                "the target always runs, because `{choice}`{place} chooses its tests by Git's \
-                 history or the last run"
-            )));
-        }
-        let programs = if line.opaque { &words[..] } else { &words[..1] };
-        let outside = |word: &&&str| ELSEWHERE.contains(&base(word));
-        if let Some(program) = programs.iter().find(outside) {
-            return Err(Unkeyable(format!(
-                "the target always runs, because `{}`{place} has a state that no file shows",
-                base(program)
-            )));
-        }
-        if programs
-            .iter()
-            .any(|word| containers::engine(word).is_some())
-        {
-            let mut all = words.clone();
-            all.extend(line.settings.iter().map(String::as_str));
-            self.containers(&all, &place)?;
-        }
-        if let Some(word) = session(&words) {
-            return Err(Unkeyable(format!(
-                "the target always runs, because `{word}`{place} reaches a database session that \
-                 no file shows"
-            )));
-        }
-        self.found.git |= programs
-            .iter()
-            .any(|word| matches!(base(word), "eval" | "git"));
-        Ok(())
-    }
-
-    /// Notes the engines that `words` start, or says why a pass cannot rest on their images.
-    fn containers(&mut self, words: &[&str], place: &str) -> Result<(), Unkeyable> {
-        let starts = |word: &&&str| containers::engine(word).is_some();
-        let Some(program) = words.iter().find(starts).map(|word| base(word)) else {
-            return Ok(());
-        };
-        if !self.containers {
-            return Err(Unkeyable(format!(
-                "the target always runs, because `{program}`{place} has a state that no file \
-                 shows. `container-images` can name what its containers start from"
-            )));
-        }
-        if let Some(word) = containers::elsewhere(words) {
-            return Err(Unkeyable(format!(
-                "the target always runs, because `{word}`{place} sends `{program}` to another \
-                 engine, whose images are not asked for"
-            )));
-        }
-        let engines = words.iter().filter_map(|word| containers::engine(word));
-        self.found.engines.extend(engines);
-        Ok(())
-    }
-}
-
-/// The word among `words` that opens a database session or takes a copy from one.
-fn session<'a>(words: &[&'a str]) -> Option<&'a str> {
-    let own = |word: &&&str| base(word) == "wrap-db" || names_session(word);
-    let pair = |pair: &&[&str]| {
-        pair[1] == "db" && base(pair[0]) == "fastgate"
-            || pair[0] == "db" && SESSION.contains(&pair[1])
-    };
-    let pair = || words.windows(2).find(pair).map(|_| "fastgate db");
-    words.iter().find(own).copied().or_else(pair)
-}
-
-fn names_session(word: &str) -> bool {
-    SESSION_NAMES.iter().any(|name| word.contains(name))
 }
 
 impl Reach {
@@ -311,6 +243,10 @@ fn script(text: &str) -> Vec<String> {
     let lines = text.lines().filter(|line| !comment(line));
     let words = lines.flat_map(|line| line.split([',', '[', ']', '{', '}']));
     words.flat_map(split).collect()
+}
+
+fn names_session(word: &str) -> bool {
+    SESSION_NAMES.iter().any(|name| word.contains(name))
 }
 
 #[cfg(test)]

@@ -46,30 +46,32 @@ const HISTORY: [&str; 10] = [
 /// Words that make a Git command print which files changed, which a script then tests.
 const NAMES: [&str; 3] = ["--name-only", "--name-status", "merge-base"];
 
-/// The words among `words` that choose tests, or `None`. `own` says that they are the config's, so
+/// The words among `words` that choose tests. `own` says that they are the config's, so
 /// the command runs them for certain. A script holds much that a test never reaches, so there only
 /// a Git command that lists changed files counts.
-pub(super) fn choice(words: &[&str], own: bool) -> Option<String> {
+pub(super) fn choices(words: &[&str], own: bool) -> Vec<String> {
     let option = |word: &&&str| {
         let name = word.split_once('=').map_or(**word, |(name, _)| name);
         OPTIONS.contains(&name)
     };
-    if let Some(word) = words.iter().find(option) {
-        return Some((*word).to_owned());
-    }
+    let mut choices: Vec<_> = words
+        .iter()
+        .filter(option)
+        .map(|word| (*word).to_owned())
+        .collect();
     let runs = |tool: &str| words.iter().any(|word| base(word) == tool);
     if runs("jest") && words.contains(&"-o") {
-        return Some("jest -o".into());
+        choices.push("jest -o".into());
     }
     if runs("nx") && words.iter().any(|word| word.starts_with("affected")) {
-        return Some("nx affected".into());
+        choices.push("nx affected".into());
     }
     let staged = runs("pre-commit") && !words.iter().any(|w| matches!(*w, "--all-files" | "-a"));
     if let Some(tool) = staged
         .then_some("pre-commit")
         .or(runs("lint-staged").then_some("lint-staged"))
     {
-        return Some(tool.into());
+        choices.push(tool.into());
     }
     // In a script a bracket is most often an index or a list.
     let filters = own
@@ -77,12 +79,13 @@ pub(super) fn choice(words: &[&str], own: bool) -> Option<String> {
             .iter()
             .any(|word| word.starts_with("--filter") || *word == "-F");
     if let Some(word) = words.iter().find(|word| filters && word.contains('[')) {
-        return Some((*word).to_owned());
+        choices.push((*word).to_owned());
     }
     if !own && !words.iter().any(|word| NAMES.contains(word)) {
-        return None;
+        return choices;
     }
-    reads_history(words).map(|command| format!("git {command}"))
+    choices.extend(reads_history(words).map(|command| format!("git {command}")));
+    choices
 }
 
 /// The Git command among `words` that reads history. Only a few words after `git` are looked at,
@@ -105,7 +108,9 @@ pub(super) fn base(word: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::choice;
+    fn choice(words: &[&str], own: bool) -> Option<String> {
+        super::choices(words, own).into_iter().next()
+    }
 
     #[test]
     fn a_command_that_chooses_its_own_tests_is_named() {
