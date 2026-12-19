@@ -320,25 +320,10 @@ impl<'a> Run<'a> {
         let taken = self.take(&jobs, lookups);
         let mut matched = Vec::new();
         for (job, outcome) in jobs.into_iter().zip(taken) {
-            let is_go = matches!(
-                self.loaded
-                    .config
-                    .runs
-                    .get(&job.target)
-                    .map(|run| &run.kind),
-                Some(fastgate_workspace::config::RunKind::Go(_))
-            );
-            let probe_env =
-                (is_go && outcome.is_err()).then(|| (job.effective.clone(), job.launched.clone()));
             match self.finish_lookup(job, outcome, lookups, snapshots) {
                 Ok(Some(found)) => matched.push(found),
                 Ok(None) => {}
-                Err((target, why)) => {
-                    if let Some(env) = probe_env {
-                        self.probe_envs.insert(target.clone(), env);
-                    }
-                    self.refuse(&target, why);
-                }
+                Err((target, why)) => self.refuse(&target, why),
             }
         }
         matched

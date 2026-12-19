@@ -15,15 +15,8 @@ pub(crate) const FILES: &[&str] = &[
 CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles",
 ];
 
-/// Both the file lists for pass keys and the import graph for saved-result checks, so one bounded
-/// `go list` serves both when the response fits.
-pub(crate) const ALL: &[&str] = &[
-    "-json=ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,CFiles,\
-CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles,\
-Imports,TestImports,XTestImports",
-];
-
-/// The runner asks for imports, including those of tests, when no matching key probe is at hand.
+/// The runner asks for imports, including those of tests. Leave them out of the size-limited
+/// pass probe, which only reads file names.
 pub(crate) const IMPORTS: &[&str] = &[
     "-json=ImportPath,Name,Dir,Standard,Module,Imports,CgoFiles,SwigFiles,\
 SwigCXXFiles,GoFiles,TestImports,XTestImports",

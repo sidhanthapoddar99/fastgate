@@ -1,53 +1,28 @@
-//! Pre-run `cargo metadata` and `go list` answers shared from a coordinator to its workers
-//! inside one run.
+//! Pre-run `cargo metadata` answers shared from a coordinator to its workers inside one run.
 //!
-//! Compiler and version probes (`rustc -vV`, `cargo -vV`, `go version`, `go env -json`) are never
-//! shared: shims or proxies can keep their file identity when the selected toolchain changes, so
-//! every worker asks those for itself.
+//! Only `cargo metadata` is shared: compiler and Cargo version probes (`rustc -vV`, `cargo -vV`)
+//! can run through shims or proxies whose file identity does not change when the selected
+//! toolchain changes, so every worker asks those for itself.
 //!
 //! Each entry is keyed by an HMAC-SHA256 digest (using the store's private `case-key`) over the
-//! query and effective environment, the executable path found on `PATH` and its canonical target
-//! with their file identities, and every input file or folder the answer depends on. A worker
-//! that cannot verify every part asks the tool itself.
+//! query and effective environment, the `cargo` executable path found on `PATH` and its canonical
+//! target with their file identities, and every manifest file the answer names. A worker that
+//! cannot verify every part asks Cargo itself.
 
-mod go;
-
-use crate::language::{Settles, ToolQuery};
+use crate::language::ToolQuery;
 use fastgate_base::fs::inspect::Identity;
 use fastgate_store::CaseKeys;
-pub(super) use go::{PreStamp as GoPreStamp, SharedGoEntry};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-/// Serializable set of pre-run tool metadata answers captured by one coordinator.
+/// Serializable set of pre-run `cargo metadata` answers captured by one coordinator.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SharedMetadata {
     entries: Vec<SharedEntry>,
-    #[serde(default)]
-    go_entries: Vec<SharedGoEntry>,
-    #[serde(skip)]
-    approx_bytes: usize,
-}
-
-/// One prepared shared entry, built outside the `recorded` mutex so settling queries never nest
-/// under it.
-pub(super) struct PreparedEntry(PreparedKind);
-
-enum PreparedKind {
-    Cargo(Box<SharedEntry>),
-    Go(Arc<SharedGoEntry>),
-}
-
-/// Result of a matching `SharedMetadata::lookup`: the answer plus the verified Go proof when the
-/// entry came from a `go list` handoff so local runner reuse can re-verify it.
-pub(super) struct SharedHit {
-    pub(super) answer: String,
-    pub(super) go_proof: Option<Arc<SharedGoEntry>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,7 +36,7 @@ struct SharedEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ToolIdentity {
+struct ToolIdentity {
     found_path: PathBuf,
     found_identity: Identity,
     resolved_path: PathBuf,
@@ -71,144 +46,29 @@ pub(super) struct ToolIdentity {
 impl SharedMetadata {
     /// Whether this bundle carries no shared metadata answers.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.go_entries.is_empty()
+        self.entries.is_empty()
     }
 
-    /// Returns a matching shared answer if the keyed query/environment digest, resolved tool
-    /// identity, settling questions and every input stamp all still hold.
+    /// Returns a matching shared `cargo metadata` answer if the keyed query/environment digest,
+    /// resolved `cargo` path and identity, and every manifest identity all still hold.
     pub(super) fn lookup(
-        &self,
-        keys: &CaseKeys,
-        query: &ToolQuery,
-        (effective, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
-        settled_by: &[Settles],
-        ask_settler: &dyn Fn(&ToolQuery) -> Option<String>,
-    ) -> Option<SharedHit> {
-        if is_cargo_metadata(query) {
-            let digest = key_digest(keys, query, effective);
-            let entry = self.entries.iter().find(|e| e.key_digest == digest)?;
-            return verify_entry(entry, query, launched).then(|| SharedHit {
-                answer: entry.answer.clone(),
-                go_proof: None,
-            });
-        }
-        if go::is_go_list(query) {
-            let digest = key_digest(keys, query, effective);
-            let entry = self.go_entries.iter().find(|e| e.key_digest() == digest)?;
-            return go::verify(keys, entry, query, launched, settled_by, ask_settler).then(|| {
-                SharedHit {
-                    answer: entry.answer().to_owned(),
-                    go_proof: Some(Arc::new(entry.clone())),
-                }
-            });
-        }
-        None
-    }
-
-    /// Captures a pre-run Go filesystem snapshot before `go list` runs.
-    pub(super) fn pre_stamp_go(
-        keys: &CaseKeys,
-        query: &ToolQuery,
-        (effective, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
-        settled_by: &[Settles],
-        ask_settler: &dyn Fn(&ToolQuery) -> Option<String>,
-    ) -> Option<GoPreStamp> {
-        go::is_go_list(query)
-            .then(|| go::pre_stamp(keys, query, (effective, launched), settled_by, ask_settler))
-            .flatten()
-    }
-
-    /// Finishes and post-verifies a Go proof after `go list` returns.
-    pub(super) fn finish_go_proof(
-        pre: GoPreStamp,
-        query: &ToolQuery,
-        launched: &BTreeMap<String, String>,
-        answer: &str,
-    ) -> Option<Arc<SharedGoEntry>> {
-        go::finish_proof(pre, query, launched, answer).map(Arc::new)
-    }
-
-    pub(super) fn is_go_list(query: &ToolQuery) -> bool {
-        go::is_go_list(query)
-    }
-
-    /// Prepares a shareable Cargo entry without holding any lock.
-    pub(super) fn prepare_cargo(
-        keys: &CaseKeys,
-        query: &ToolQuery,
-        (effective, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
-        answer: &str,
-    ) -> Option<PreparedEntry> {
-        if !is_cargo_metadata(query) {
-            return None;
-        }
-        let cargo = resolve_tool(query, launched)?;
-        let manifests = metadata_manifests(query, answer)?;
-        if manifests.is_empty() {
-            return None;
-        }
-        Some(PreparedEntry(PreparedKind::Cargo(Box::new(SharedEntry {
-            key_digest: key_digest(keys, query, effective),
-            cargo,
-            manifests,
-            answer: answer.to_owned(),
-        }))))
-    }
-
-    pub(super) fn wrap_go(proof: Arc<SharedGoEntry>) -> PreparedEntry {
-        PreparedEntry(PreparedKind::Go(proof))
-    }
-
-    pub(super) fn insert(&mut self, entry: PreparedEntry) {
-        let added = match &entry.0 {
-            PreparedKind::Cargo(entry) => entry
-                .answer
-                .len()
-                .saturating_add(entry.manifests.len().saturating_mul(160)),
-            PreparedKind::Go(entry) => entry.estimated_bytes(),
-        };
-        // Bound cumulative bundle size well below the worker's 32 MiB read cap.
-        if self.approx_bytes.saturating_add(added) > go::MAX_BUNDLE_BYTES {
-            return;
-        }
-        match entry.0 {
-            PreparedKind::Cargo(entry) => {
-                if !self
-                    .entries
-                    .iter()
-                    .any(|e| e.key_digest == entry.key_digest)
-                {
-                    self.approx_bytes = self.approx_bytes.saturating_add(added);
-                    self.entries.push(*entry);
-                }
-            }
-            PreparedKind::Go(entry) => {
-                if !self
-                    .go_entries
-                    .iter()
-                    .any(|e| e.key_digest() == entry.key_digest())
-                {
-                    self.approx_bytes = self.approx_bytes.saturating_add(added);
-                    self.go_entries.push((*entry).clone());
-                }
-            }
-        }
-    }
-
-    #[cfg(test)]
-    fn lookup_cargo(
         &self,
         keys: &CaseKeys,
         query: &ToolQuery,
         effective: &[(OsString, OsString)],
         launched: &BTreeMap<String, String>,
     ) -> Option<String> {
-        self.lookup(keys, query, (effective, launched), &[], &|_| None)
-            .map(|hit| hit.answer)
+        if !is_cargo_metadata(query) {
+            return None;
+        }
+        let digest = key_digest(keys, query, effective);
+        let entry = self.entries.iter().find(|e| e.key_digest == digest)?;
+        verify_entry(entry, query, launched).then(|| entry.answer.clone())
     }
 
-    /// Records a successful Cargo metadata answer directly (used by unit tests).
-    #[cfg(test)]
+    /// Records a successful `cargo metadata` answer when `cargo` and every manifest it names can
+    /// be identified cleanly. Non-metadata probes (such as `rustc -vV` and `cargo -vV`) are never
+    /// recorded.
     pub(super) fn record(
         &mut self,
         keys: &CaseKeys,
@@ -217,9 +77,28 @@ impl SharedMetadata {
         launched: &BTreeMap<String, String>,
         answer: &str,
     ) {
-        if let Some(entry) = Self::prepare_cargo(keys, query, (effective, launched), answer) {
-            self.insert(entry);
+        if !is_cargo_metadata(query) {
+            return;
         }
+        let Some(cargo) = resolve_tool(query, launched) else {
+            return;
+        };
+        let Some(manifests) = metadata_manifests(query, answer) else {
+            return;
+        };
+        if manifests.is_empty() {
+            return;
+        }
+        let key_digest = key_digest(keys, query, effective);
+        if self.entries.iter().any(|e| e.key_digest == key_digest) {
+            return;
+        }
+        self.entries.push(SharedEntry {
+            key_digest,
+            cargo,
+            manifests,
+            answer: answer.to_owned(),
+        });
     }
 }
 
@@ -241,11 +120,7 @@ fn verify_entry(
             .all(|(path, expected)| Identity::of_plain_file(path).as_ref() == Some(expected))
 }
 
-pub(super) fn key_digest(
-    keys: &CaseKeys,
-    query: &ToolQuery,
-    effective: &[(OsString, OsString)],
-) -> String {
+fn key_digest(keys: &CaseKeys, query: &ToolQuery, effective: &[(OsString, OsString)]) -> String {
     let mut hasher = Sha256::new();
     hash_bytes(&mut hasher, query.program.as_bytes());
     hash_bytes(&mut hasher, query.cwd.as_os_str().as_encoded_bytes());
@@ -271,10 +146,7 @@ fn hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
-pub(super) fn resolve_tool(
-    query: &ToolQuery,
-    launched: &BTreeMap<String, String>,
-) -> Option<ToolIdentity> {
+fn resolve_tool(query: &ToolQuery, launched: &BTreeMap<String, String>) -> Option<ToolIdentity> {
     let path = launched.get("PATH").map(OsStr::new).unwrap_or_default();
     let found_path = fastgate_base::executable::which(&query.cwd, path, &query.program)?;
     let found_meta = std::fs::symlink_metadata(&found_path).ok()?;
@@ -389,10 +261,7 @@ mod tests {
                 cwd: dir.path().to_owned(),
             };
             shared.record(&keys, &query, &effective(&env), &env, "version 1.100.1\n");
-            assert_eq!(
-                shared.lookup_cargo(&keys, &query, &effective(&env), &env),
-                None
-            );
+            assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
         }
         assert!(shared.is_empty());
     }
@@ -430,20 +299,20 @@ mod tests {
         let decoded: SharedMetadata = serde_json::from_str(&json).unwrap();
         assert_eq!(
             decoded
-                .lookup_cargo(&keys_a, &query, &effective(&env), &env)
+                .lookup(&keys_a, &query, &effective(&env), &env)
                 .as_deref(),
             Some(answer.as_str())
         );
         // Another home's key cannot match the keyed digest.
         assert_eq!(
-            decoded.lookup_cargo(&keys_b, &query, &effective(&env), &env),
+            decoded.lookup(&keys_b, &query, &effective(&env), &env),
             None
         );
 
         let mut different = env.clone();
         different.insert("RUSTFLAGS".into(), "-C debuginfo=0".into());
         assert_eq!(
-            decoded.lookup_cargo(&keys_a, &query, &effective(&different), &different),
+            decoded.lookup(&keys_a, &query, &effective(&different), &different),
             None
         );
 
@@ -454,7 +323,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            decoded.lookup_cargo(&keys_a, &query, &effective(&env), &env),
+            decoded.lookup(&keys_a, &query, &effective(&env), &env),
             None
         );
     }
@@ -492,31 +361,25 @@ mod tests {
         shared.record(&keys, &query, &effective(&env), &env, &answer);
         assert_eq!(
             shared
-                .lookup_cargo(&keys, &query, &effective(&env), &env)
+                .lookup(&keys, &query, &effective(&env), &env)
                 .as_deref(),
             Some(answer.as_str())
         );
 
         // Putting another binary earlier on PATH invalidates the shared answer.
         make_executable(&bin_b.join("cargo"), "#!/bin/sh\necho shadow\n");
-        assert_eq!(
-            shared.lookup_cargo(&keys, &query, &effective(&env), &env),
-            None
-        );
+        assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
         fs::remove_file(bin_b.join("cargo")).unwrap();
         assert!(
             shared
-                .lookup_cargo(&keys, &query, &effective(&env), &env)
+                .lookup(&keys, &query, &effective(&env), &env)
                 .is_some()
         );
 
         // Retargeting the symlink invalidates the shared answer.
         fs::remove_file(&link).unwrap();
         fastgate_base::fs::link::symlink(&target2, &link).unwrap();
-        assert_eq!(
-            shared.lookup_cargo(&keys, &query, &effective(&env), &env),
-            None
-        );
+        assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
     }
 
     /// Only a run that hands its answers to workers records them, and only before its commands.

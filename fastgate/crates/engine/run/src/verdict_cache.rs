@@ -31,7 +31,7 @@ pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
-pub use tools::{SharedMetadata, TOO_LARGE, run as ask_tool};
+pub use tools::{SharedMetadata, run as ask_tool};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, run_redactor};
@@ -65,9 +65,6 @@ use std::{
 /// The load options the process gives now, so a decision can confirm the config did not change
 /// under the run.
 pub type Reload<'a> = Box<dyn Fn() -> Option<LoadOptions> + 'a>;
-
-/// Effective and launched environments recorded for one target lookup in the current phase.
-type ProbeEnv = (Vec<(OsString, OsString)>, BTreeMap<String, String>);
 
 /// What one run's verdict decisions need: its config, home, project, run ID and run folder, the
 /// languages that derive a target's own inputs.
@@ -113,9 +110,6 @@ pub struct Run<'a> {
     checked: BTreeMap<String, Check>,
     clean: BTreeMap<String, Clean>,
     pending: BTreeMap<String, Pending>,
-    /// Environments of targets whose lookup ran in the current phase, including unkeyable ones
-    /// whose tool answers still succeeded in this phase.
-    probe_envs: BTreeMap<String, ProbeEnv>,
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
     /// `Some` in shadow mode, which reuses nothing.
     shadow: Option<shadow::Ledger>,
@@ -271,7 +265,6 @@ impl<'a> Run<'a> {
             checked: BTreeMap::new(),
             clean: BTreeMap::new(),
             pending: BTreeMap::new(),
-            probe_envs: BTreeMap::new(),
             decisions: BTreeMap::new(),
             shadow: run.shadow.then(shadow::Ledger::default),
             checks: Checks::One(decide::first_rate()),
@@ -873,7 +866,6 @@ impl Run<'_> {
     /// A target of a multi-target serial run ran its commands, which may have changed a tool that
     /// the next target's key names.
     pub(crate) fn commands_ran(&mut self) {
-        self.probe_envs.clear();
         self.answers.next_phase();
     }
 }

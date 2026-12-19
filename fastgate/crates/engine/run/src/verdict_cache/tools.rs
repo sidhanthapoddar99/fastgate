@@ -31,26 +31,12 @@ const LIMIT: Duration = Duration::from_secs(60);
 /// The most a tool may print. A larger answer is refused, never cut.
 const MAX_BYTES: u64 = 32 << 20;
 
-/// Suffix of the error when a tool's output exceeds [`MAX_BYTES`].
-pub const TOO_LARGE: &str = "printed more than the key reads";
-
 /// How the reason ends when a tool ran to its end and gave no answer, such as a version manager that
 /// starts nothing here. Every other reason says the question itself failed.
 pub(super) const NO_ANSWER: &str = "did not succeed";
 
 type Asked = (ToolQuery, Vec<(OsString, OsString)>);
-
-#[derive(Clone)]
-pub(super) struct Answered {
-    pub(super) value: Result<String, String>,
-    /// True when the answer came from coordinator `SharedMetadata`; never carried into the next
-    /// phase's after-run check.
-    pub(super) from_shared: bool,
-    /// Bracketed pre/post input proof for `go list`, required before local runner reuse.
-    go_proof: Option<Arc<shared::SharedGoEntry>>,
-}
-
-type AnswerCell = Arc<OnceLock<Answered>>;
+type AnswerCell = Arc<OnceLock<Result<String, String>>>;
 
 /// Each question's answer, by the question and its effective environment, safe to query from
 /// several threads at once.
@@ -82,19 +68,11 @@ pub(crate) struct Probes<'a> {
 
 impl super::Run<'_> {
     pub(crate) fn probes(&self, target: &str) -> Option<Probes<'_>> {
-        let (effective, launched) = self
-            .pending
-            .get(target)
-            .map(|pending| (pending.environment.as_slice(), &pending.launched))
-            .or_else(|| {
-                self.probe_envs
-                    .get(target)
-                    .map(|(effective, launched)| (effective.as_slice(), launched))
-            })?;
+        let pending = self.pending.get(target)?;
         Some(Probes {
             answers: &self.answers,
-            effective,
-            launched,
+            effective: &pending.environment,
+            launched: &pending.launched,
         })
     }
 }
@@ -102,70 +80,16 @@ impl super::Run<'_> {
 impl Probes<'_> {
     /// A pass can leave out volatile variables. A tool must see exactly what it saw before.
     pub(crate) fn get(&self, query: &ToolQuery, env: &BTreeMap<String, String>) -> Option<String> {
-        self.get_ignoring(query, env, &[])
-    }
-
-    /// Like [`Self::get`], ignoring variables in `ignore_added` that the runner's `prepare_env`
-    /// filled in when they were absent or empty in the lookup environment.
-    pub(crate) fn get_ignoring(
-        &self,
-        query: &ToolQuery,
-        env: &BTreeMap<String, String>,
-        ignore_added: &[&str],
-    ) -> Option<String> {
-        if !same_probe_env(self.launched, env, ignore_added) {
+        if env != self.launched {
             return None;
         }
         let asked = (query.clone(), self.effective.to_vec());
-        let entry = {
-            let local = self.answers.local.lock().ok()?;
-            local.get(&asked)?.get()?.clone()
-        };
-        if SharedMetadata::is_go_list(query) {
-            let proof = entry.go_proof.as_ref()?;
-            if !proof.verify_local(query, self.launched) {
-                return None;
-            }
-        }
-        entry.value.ok()
+        let local = self.answers.local.lock().ok()?;
+        local.get(&asked)?.get()?.as_ref().ok().cloned()
     }
-}
-
-fn same_probe_env(
-    launched: &BTreeMap<String, String>,
-    current: &BTreeMap<String, String>,
-    ignore_added: &[&str],
-) -> bool {
-    if ignore_added.is_empty() {
-        return current == launched;
-    }
-    let ignored = |name: &str| ignore_added.contains(&name);
-    let launched_ok = launched.iter().all(|(name, value)| {
-        (ignored(name) && value.is_empty()) || current.get(name) == Some(value)
-    });
-    let current_ok = current
-        .iter()
-        .all(|(name, value)| match launched.get(name) {
-            Some(was) => was == value || (ignored(name) && was.is_empty()),
-            None => ignored(name),
-        });
-    launched_ok && current_ok
 }
 
 impl Answers {
-    #[cfg(test)]
-    pub(in crate::verdict_cache::tools) fn probes<'a>(
-        &'a self,
-        effective: &'a [(OsString, OsString)],
-        launched: &'a BTreeMap<String, String>,
-    ) -> Probes<'a> {
-        Probes {
-            answers: self,
-            effective,
-            launched,
-        }
-    }
-
     pub(super) fn new(keys: CaseKeys) -> Self {
         Self {
             keys,
@@ -242,8 +166,10 @@ impl Answers {
         let Some(recorded) = &self.recorded else {
             return SharedMetadata::default();
         };
-        let mut recorded = recorded.lock().unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut *recorded)
+        recorded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub(super) fn ask(
@@ -263,7 +189,7 @@ impl Answers {
         env: &BTreeMap<String, String>,
         limit: Duration,
     ) -> Result<String, String> {
-        self.answer(query, (effective, env), limit, &[], || None)
+        self.answer(query, (effective, env), limit, || None)
     }
 
     /// Like [`Self::ask`], for a snapshot that took the look `files` at the checkout. While no
@@ -277,7 +203,7 @@ impl Answers {
         (files, settled_by): (&Arc<Files>, &[Settles]),
     ) -> Result<String, String> {
         let kept = || self.kept(query, (effective, env), (files, settled_by));
-        self.answer(query, (effective, env), LIMIT, settled_by, kept)
+        self.answer(query, (effective, env), LIMIT, kept)
     }
 
     /// The answer of the phase before to `query`, when it still holds.
@@ -315,7 +241,6 @@ impl Answers {
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         limit: Duration,
-        settled_by: &[Settles],
         kept: impl FnOnce() -> Option<String>,
     ) -> Result<String, String> {
         let asked = (query.clone(), effective.to_vec());
@@ -323,36 +248,17 @@ impl Answers {
             let mut local = self.local.lock().unwrap_or_else(PoisonError::into_inner);
             Arc::clone(local.entry(asked).or_default())
         };
-        let settle = |sub: &ToolQuery| {
-            if sub == query {
-                return None;
-            }
-            self.ask(sub, effective, env).ok()
-        };
         cell.get_or_init(|| {
             if let Some(answer) = kept() {
-                return Answered {
-                    value: Ok(answer),
-                    from_shared: false,
-                    go_proof: None,
-                };
+                return Ok(answer);
             }
-            if let Some(hit) = self.shared.as_ref().and_then(|shared| {
-                shared.lookup(&self.keys, query, (effective, env), settled_by, &settle)
-            }) {
-                return Answered {
-                    value: Ok(hit.answer),
-                    from_shared: true,
-                    go_proof: hit.go_proof,
-                };
+            if let Some(answer) = self
+                .shared
+                .as_ref()
+                .and_then(|shared| shared.lookup(&self.keys, query, effective, env))
+            {
+                return Ok(answer);
             }
-            let pre_go = SharedMetadata::pre_stamp_go(
-                &self.keys,
-                query,
-                (effective, env),
-                settled_by,
-                &settle,
-            );
             #[cfg(test)]
             {
                 self.calls.fetch_add(1, Ordering::SeqCst);
@@ -361,36 +267,14 @@ impl Answers {
                 }
             }
             let result = run(query, env, limit);
-            let mut go_proof = None;
-            if let Ok(answer) = &result {
-                if let Some(pre) = pre_go {
-                    go_proof = SharedMetadata::finish_go_proof(pre, query, env, answer);
-                }
-                if let Some(recorded) = &self.recorded {
-                    let prepared = go_proof
-                        .as_ref()
-                        .map(|proof| SharedMetadata::wrap_go(Arc::clone(proof)))
-                        .or_else(|| {
-                            SharedMetadata::prepare_cargo(
-                                &self.keys,
-                                query,
-                                (effective, env),
-                                answer,
-                            )
-                        });
-                    if let Some(entry) = prepared {
-                        let mut recorded = recorded.lock().unwrap_or_else(PoisonError::into_inner);
-                        recorded.insert(entry);
-                    }
-                }
+            if let Ok(answer) = &result
+                && let Some(recorded) = &self.recorded
+            {
+                let mut recorded = recorded.lock().unwrap_or_else(PoisonError::into_inner);
+                recorded.record(&self.keys, query, effective, env, answer);
             }
-            Answered {
-                value: result,
-                from_shared: false,
-                go_proof,
-            }
+            result
         })
-        .value
         .clone()
     }
 }
@@ -447,11 +331,11 @@ pub fn run(
         .join()
         .map_err(|_| failed("output could not be read"))?
         .map_err(|_| failed("output could not be read"))?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(failed(TOO_LARGE));
-    }
     if !status.success() {
         return Err(failed(NO_ANSWER));
+    }
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(failed("printed more than the key reads"));
     }
     String::from_utf8(bytes).map_err(|_| failed("printed text that is not UTF-8"))
 }

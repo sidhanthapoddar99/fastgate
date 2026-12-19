@@ -69,20 +69,6 @@ impl Package {
     pub(crate) fn calls_c(&self) -> bool {
         self.has("CgoFiles") || self.has("SwigFiles") || self.has("SwigCXXFiles")
     }
-
-    /// Whether Go does not key this package by every header it may include, matching `headers::UNKEYED`.
-    pub(crate) fn has_unkeyed_headers(&self) -> bool {
-        if self.standard {
-            return false;
-        }
-        if self.calls_c() {
-            return true;
-        }
-        if self.has("SFiles") {
-            return self.module.as_ref().is_none_or(Module::unkeyed_assembly);
-        }
-        false
-    }
 }
 
 #[derive(Deserialize, Default)]
@@ -139,9 +125,5 @@ impl Module {
     /// settings its code builds with.
     pub(crate) fn go_mod(&self) -> Option<&Path> {
         Some(self.go_mod.as_path()).filter(|path| !path.as_os_str().is_empty())
-    }
-
-    fn unkeyed_assembly(&self) -> bool {
-        self.replace.is_some() || self.version.is_empty() || self.dir.as_os_str().is_empty()
     }
 }

@@ -50,11 +50,8 @@ impl Earlier {
             Err(cell) => cell.get().cloned(),
         };
         let answers = cells.into_iter().filter_map(|(asked, cell)| {
-            let entry = answered(cell)?;
-            if entry.from_shared {
-                return None;
-            }
-            Some((asked, entry.value.ok()?))
+            let answer = answered(cell)?.ok()?;
+            Some((asked, answer))
         });
         Some(Self {
             files,

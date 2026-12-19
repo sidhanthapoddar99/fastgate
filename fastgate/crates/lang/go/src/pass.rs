@@ -26,18 +26,12 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
     let cwd = run.cwd.as_deref().unwrap_or(root);
     let question =
         |program: &str, args: &[&str]| ask(&ToolQuery::new(program, args.iter().copied(), cwd));
-    let list_all: Vec<_> = listed::args(&go.packages, listed::ALL).collect();
+    let list: Vec<_> = listed::args(&go.packages, listed::FILES).collect();
     // Each answer takes Go's start, so the three are asked at the same moment.
     let (version, settings, printed) = std::thread::scope(|threads| {
         let version = threads.spawn(|| question("go", &VERSION));
         let settings = threads.spawn(|| question("go", &SETTINGS));
-        let printed = match question("go", &list_all) {
-            Err(why) if why.ends_with(fastgate_run::verdict_cache::TOO_LARGE) => {
-                let files: Vec<_> = listed::args(&go.packages, listed::FILES).collect();
-                question("go", &files)
-            }
-            other => other,
-        };
+        let printed = question("go", &list);
         let failed = || "a question to Go did not end".to_owned();
         (
             version.join().unwrap_or_else(|_| Err(failed())),

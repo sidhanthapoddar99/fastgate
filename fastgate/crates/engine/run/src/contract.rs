@@ -161,17 +161,6 @@ impl RunCtx<'_> {
             .ask_with(query, self.run.timeout, self.probes.as_ref())
     }
 
-    /// Read a tool answer already recorded in the target's lookup phase without starting a child,
-    /// allowing variables in `ignore_added` that `prepare_env` filled in when absent or empty.
-    pub fn cached_initial(
-        &self,
-        query: &crate::language::ToolQuery,
-        ignore_added: &[&str],
-    ) -> Option<String> {
-        self.launcher
-            .cached_probe(query, self.probes.as_ref(), ignore_added)
-    }
-
     /// Report why this target could not start. The runner decides whether the cause
     /// includes a command that the user can run next.
     pub fn cannot_start(&self, why: &str) -> fastgate_diag::Diagnostic {

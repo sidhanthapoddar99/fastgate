@@ -9,14 +9,11 @@ mod results;
 mod saved;
 mod selection;
 
-use crate::{
-    Folder, cache::Source, cache::headers, listed, listed::package::Package, trust::Trust,
-};
+use crate::{Folder, cache::Source, cache::headers, listed, trust::Trust};
 use command::Options;
 use fastgate_run::contract::{
     Capabilities, Executed, Filter, Grain, Listing, ResultSink, RunCtx, Runner,
 };
-use fastgate_run::language::ToolQuery;
 use fastgate_run::process::Ended;
 use fastgate_run::session::Phase;
 use fastgate_workspace::config::{GoTest, RunKind};
@@ -146,32 +143,12 @@ impl GoRunner<'_> {
     /// Whether the target builds a package that Go does not key by all it is built from. A target
     /// whose packages Go cannot list may build one too.
     fn has_unkeyed(&self, ctx: &RunCtx<'_>, options: &Options) -> fastgate_diag::Result<bool> {
-        if let Some(printed) = cached_list(ctx, &self.go.packages, listed::ALL)
-            .or_else(|| cached_list(ctx, &self.go.packages, listed::FILES))
-            && let Ok(packages) = Package::read(&printed)
-        {
-            return Ok(packages.iter().any(Package::has_unkeyed_headers));
-        }
         let mut found = false;
         let ended = list(ctx, options, &self.go.packages, headers::UNKEYED, |line| {
             found |= !line.trim().is_empty();
         })?;
         Ok(found || ended.exit != Some(0))
     }
-}
-
-/// Variables `Go::prepare_env` fills in when absent or empty; they do not affect `go list`.
-const PREPARE_ENV: &[&str] = &["GOCACHE", "GOTMPDIR"];
-
-/// Reads a matching pre-run `go list` answer from the target's lookup phase without spawning Go.
-pub(super) fn cached_list(
-    ctx: &RunCtx<'_>,
-    packages: &[String],
-    format: &'static [&'static str],
-) -> Option<String> {
-    let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
-    let query = ToolQuery::new("go", listed::args(packages, format), cwd);
-    ctx.cached_initial(&query, PREPARE_ENV)
 }
 
 /// A fresh build only needs to see whether any header is unkeyed. A run taking saved results
