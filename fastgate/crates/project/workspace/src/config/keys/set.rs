@@ -77,7 +77,12 @@ pub(crate) fn apply(root: &mut Node, raw: &str) -> fastgate_diag::Result<()> {
     }
     let segments = split_key(key).map_err(|why| bad_set(key, &why))?;
     validate_key(key, &segments)?;
-    let value = parse_value(raw, key, raw_value)?;
+    let mut value = parse_value(raw, key, raw_value)?;
+    if key == "reserve.cpu"
+        && let Value::Integer(n) = value
+    {
+        value = Value::String(n.to_string());
+    }
     let source = Source::Flag {
         flag: format!("--set {raw}"),
     };
@@ -145,6 +150,12 @@ fn first_leaf_source(node: &Node) -> String {
 
 fn validate_key(dotted: &str, segments: &[String]) -> fastgate_diag::Result<()> {
     if let Some(first) = segments.first().map(String::as_str) {
+        if matches!(
+            dotted,
+            "reserve.cpu" | "reserve.memory" | "reserve.memory-floor"
+        ) {
+            return Ok(());
+        }
         if MACHINE_SECTIONS.contains(&first) {
             return Err(bad_set(
                 dotted,
