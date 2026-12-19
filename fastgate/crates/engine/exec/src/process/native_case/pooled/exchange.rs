@@ -113,7 +113,6 @@ impl Exchange {
     /// words a supervisor started for this case alone gives: its exit status, then its standard
     /// error, which is the case's own followed by the supervisor's reason.
     pub(super) fn unproved(&mut self, supervisor: &mut Supervisor) -> io::Error {
-        owned::hold_if_stopping();
         supervisor.stop();
         let end = Instant::now() + CLEANUP;
         while self.reply.is_none() || !self.closed() {

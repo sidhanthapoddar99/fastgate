@@ -107,17 +107,6 @@ pub fn run(request: Request<'_>) -> io::Result<Finished> {
     }
 }
 
-/// Unregisters a standalone supervisor PID when `run_alone` exits on any path.
-#[cfg(target_os = "linux")]
-struct SupervisorGuard(i32);
-
-#[cfg(target_os = "linux")]
-impl Drop for SupervisorGuard {
-    fn drop(&mut self) {
-        super::owned::unregister_supervisor(self.0);
-    }
-}
-
 /// Starts a case supervisor for this case alone.
 #[cfg(target_os = "linux")]
 fn run_alone(request: Request<'_>) -> io::Result<Finished> {
@@ -131,56 +120,32 @@ fn run_alone(request: Request<'_>) -> io::Result<Finished> {
         ),
         grace: Duration::ZERO,
     };
-    let stop_grace = crate::process::retirement_grace() + crate::process::COORDINATOR_STOP_MARGIN;
-    limits
-        .check_with_stop(stop_grace)
-        .map_err(io::Error::other)?;
+    limits.check().map_err(io::Error::other)?;
     let report = request.evidence.join(REPORT);
     let mut supervisor = supervisor_command(&request, &report)?;
     fastgate_base::trace::record_child_process();
-    let mut child = super::owned::launching(|| {
-        let child = reaper::spawn(&mut supervisor)?;
-        super::owned::register_supervisor(child.id() as i32);
-        Ok::<_, io::Error>(child)
-    })?;
+    let mut child = super::owned::launching(|| reaper::spawn(&mut supervisor))?;
+    // Child::wait closes its stdin. Keep the parent-lifetime pipe through retirement.
+    let _control = child
+        .stdin
+        .take()
+        .expect("the supervisor has a control pipe");
     let pid = child.id();
-    let _registered = SupervisorGuard(pid as i32);
-    // Child::wait closes its stdin. Keep the parent-lifetime pipe through polite stop; dropping it
-    // asks the supervisor for an immediate hard kill.
-    let mut control = Some(
-        child
-            .stdin
-            .take()
-            .expect("the supervisor has a control pipe"),
-    );
     let mut watch = request.stop.map(watch);
-    let mut polite_stop = || unix::cancel(pid);
-    let polite = watch.is_some().then_some(drain::Polite {
-        grace: stop_grace,
-        ask: &mut polite_stop,
-    });
-    let mut hard_kill = || {
-        control.take();
-        true
-    };
-    let mut observed = drain::capture_stoppable(
+    let mut observed = drain::capture(
         crate::producer::Producer::from_child(child),
         &limits,
         started,
         ByteBudget::new(request.max_output),
-        &mut hard_kill,
-        polite,
+        &mut || unix::cancel(pid),
         watch
             .as_mut()
             .map(|watch| watch as &mut dyn FnMut() -> drain::Observation),
     )
     .map_err(|failure| {
-        super::owned::hold_if_stopping();
-        control.take();
         let _ = super::owned::reap(failure.child.into_child());
         io::Error::other(failure.why)
     })?;
-    super::owned::hold_if_stopping();
     let Some(mut child) = observed
         .child
         .take()

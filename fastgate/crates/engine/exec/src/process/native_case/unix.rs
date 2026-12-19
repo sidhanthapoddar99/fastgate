@@ -1,5 +1,3 @@
-mod stop;
-
 use super::Outcome;
 use nix::errno::Errno;
 use nix::sys::{
@@ -15,7 +13,6 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
-use stop::{stop_adopted_politely, stop_politely};
 
 pub(super) fn verify_allocation(path: Option<&std::path::Path>) -> io::Result<()> {
     if let Some(path) = path {
@@ -50,7 +47,6 @@ impl Watch {
     pub(super) fn install() -> io::Result<Self> {
         crate::isolation::group::tree::become_subreaper().map_err(io::Error::other)?;
         let (cancelled, cancellation) = UnixStream::pair()?;
-        cancelled.set_nonblocking(true)?;
         signal_hook::low_level::pipe::register(signal_hook::consts::SIGTERM, cancellation)?;
         let (child_exited, notify_exit) = UnixStream::pair()?;
         child_exited.set_nonblocking(true)?;
@@ -110,46 +106,6 @@ pub(super) struct Limits {
     pub(super) grace: Duration,
 }
 
-enum CancelKind {
-    Polite,
-    Hard,
-}
-
-enum Ended {
-    Exited,
-    TimedOut,
-    Cancelled(CancelKind),
-}
-
-enum Retired {
-    Clean,
-    Escaped,
-    Cancelled(CancelKind),
-}
-
-fn cancelled_error() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::Interrupted,
-        "the case supervisor was cancelled",
-    )
-}
-
-pub(super) fn drain_pipe(pipe: &mut UnixStream) {
-    let mut buf = [0; 128];
-    while matches!(pipe.read(&mut buf), Ok(n) if n > 0) {}
-}
-
-fn pending_cancel(cancelled: &mut UnixStream) -> bool {
-    let mut buf = [0; 1];
-    match cancelled.read(&mut buf) {
-        Ok(n) if n > 0 => {
-            drain_pipe(cancelled);
-            true
-        }
-        _ => false,
-    }
-}
-
 /// Runs one case to its end and retires every process it left, so this process has no child when
 /// it returns `Ok`. `spawn` starts the case as the leader of its own process group. With `before`,
 /// this supervisor ran earlier cases: the CPU is what this case added, and the peak is known only
@@ -166,67 +122,44 @@ pub(super) fn run_case(
     let deadline = started
         .checked_add(cap)
         .ok_or_else(|| io::Error::other("case time limit overflow"))?;
-    if !super::parent_present_on(control)? || pending_cancel(&mut watch.cancelled) {
-        return Err(cancelled_error());
+    if !super::parent_present_on(control)? {
+        return Err(io::ErrorKind::Interrupted.into());
     }
     let child = spawn()?;
     let pid = Pid::from_raw(child.id() as i32);
-    let pidfd = pidfd_open(
-        RustPid::from_raw(pid.as_raw()).expect("child PID"),
-        PidfdFlags::empty(),
-    )
-    .inspect_err(|_| {
-        let _ = finish(pid, true);
-    })?;
     let ended = wait(
         pid,
-        pidfd.as_fd(),
         control,
-        &mut watch.cancelled,
+        &watch.cancelled,
         &mut watch.child_exited,
         deadline,
     );
     let wall = started.elapsed();
-    let timed_out = match ended {
-        Ok(Ended::Exited) => false,
-        Ok(Ended::TimedOut) => true,
-        Ok(Ended::Cancelled(kind)) => {
-            return cancel_running(
-                pid,
-                pidfd.as_fd(),
-                control,
-                &mut watch.child_exited,
-                deadline,
-                kind,
-            );
-        }
+    let (timed_out, interrupted) = match ended {
+        Ok(ended) => ended,
         Err(error) => {
             finish(pid, true)?;
             return Err(error);
         }
     };
-    let escaped = if timed_out {
+    let escaped = if timed_out || interrupted {
         false
     } else {
-        match retire(
-            pid,
-            control,
-            &mut watch.cancelled,
-            &mut watch.child_exited,
-            grace,
-        ) {
-            Ok(Retired::Clean) => false,
-            Ok(Retired::Escaped) => true,
-            Ok(Retired::Cancelled(kind)) => {
-                return cancel_adopted(pid, control, &mut watch.child_exited, deadline, kind);
-            }
+        match retire(pid, control, &mut watch.cancelled, grace) {
+            Ok(escaped) => escaped,
             Err(error) => {
                 finish(pid, true)?;
                 return Err(error);
             }
         }
     };
-    let (raw_status, remaining) = finish(pid, timed_out || escaped)?;
+    let (raw_status, remaining) = finish(pid, timed_out || interrupted || escaped)?;
+    if interrupted {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "the case supervisor was cancelled",
+        ));
+    }
     let (cpu, peak_bytes) = usage_since(before);
     Ok(Outcome {
         cpu,
@@ -258,72 +191,36 @@ fn share((cpu, peak): Usage, before: Option<Usage>) -> Usage {
     )
 }
 
-fn cancel_running(
-    pid: Pid,
-    pidfd: BorrowedFd<'_>,
-    control: BorrowedFd<'_>,
-    child_exited: &mut UnixStream,
-    deadline: Instant,
-    kind: CancelKind,
-) -> io::Result<Outcome> {
-    let clean = match kind {
-        CancelKind::Hard => false,
-        CancelKind::Polite => stop_politely(pid, pidfd, control, child_exited, deadline)
-            .inspect_err(|_| {
-                let _ = finish(pid, true);
-            })?,
-    };
-    finish(pid, !clean)?;
-    Err(cancelled_error())
-}
-
-fn cancel_adopted(
-    pid: Pid,
-    control: BorrowedFd<'_>,
-    child_exited: &mut UnixStream,
-    deadline: Instant,
-    kind: CancelKind,
-) -> io::Result<Outcome> {
-    let clean = match kind {
-        CancelKind::Hard => false,
-        CancelKind::Polite => stop_adopted_politely(pid, control, child_exited, deadline)
-            .inspect_err(|_| {
-                let _ = finish(pid, true);
-            })?,
-    };
-    finish(pid, !clean)?;
-    Err(cancelled_error())
-}
-
 fn wait(
     pid: Pid,
-    pidfd: BorrowedFd<'_>,
     control: BorrowedFd<'_>,
-    cancelled: &mut UnixStream,
+    cancelled: &UnixStream,
     child_exited: &mut UnixStream,
     deadline: Instant,
-) -> io::Result<Ended> {
+) -> io::Result<(bool, bool)> {
+    let fd = pidfd_open(
+        RustPid::from_raw(pid.as_raw()).expect("child PID"),
+        PidfdFlags::empty(),
+    )?;
     // A test may wait for one of its own daemon helpers to be reaped. Reap adopted
     // exits as they happen while leaving the direct child's status with wait_leader.
     loop {
         let mut fds = [
-            PollFd::new(&pidfd, PollFlags::IN),
-            PollFd::new(&*cancelled, PollFlags::IN),
+            PollFd::new(&fd, PollFlags::IN),
+            PollFd::new(cancelled, PollFlags::IN),
             PollFd::new(&*child_exited, PollFlags::IN),
             PollFd::new(&control, PollFlags::IN),
         ];
         let timeout = Timespec::try_from(deadline.saturating_duration_since(Instant::now()))
             .map_err(io::Error::other)?;
         match poll(&mut fds, Some(&timeout)) {
-            Ok(0) => return Ok(Ended::TimedOut),
-            Ok(_) if !fds[3].revents().is_empty() => return Ok(Ended::Cancelled(CancelKind::Hard)),
-            Ok(_) if !fds[1].revents().is_empty() => {
-                drain_pipe(cancelled);
-                return Ok(Ended::Cancelled(CancelKind::Polite));
+            Ok(0) => return Ok((true, false)),
+            Ok(_) if !fds[1].revents().is_empty() || !fds[3].revents().is_empty() => {
+                return Ok((false, true));
             }
-            Ok(_) if fds[0].revents().contains(PollFlags::IN) => return Ok(Ended::Exited),
+            Ok(_) if fds[0].revents().contains(PollFlags::IN) => return Ok((false, false)),
             Ok(_) if fds[2].revents().contains(PollFlags::IN) => {
-                drain_pipe(child_exited);
+                let _ = child_exited.read(&mut [0; 128]);
                 children(pid)?;
             }
             Ok(_) => return Err(io::Error::other("case exit could not be observed")),
@@ -337,47 +234,29 @@ fn retire(
     pid: Pid,
     control: BorrowedFd<'_>,
     cancelled: &mut UnixStream,
-    child_exited: &mut UnixStream,
     grace: Duration,
-) -> io::Result<Retired> {
+) -> io::Result<bool> {
     let deadline = Instant::now() + grace;
+    cancelled.set_nonblocking(true)?;
     loop {
-        drain_pipe(child_exited);
-        if children(pid)?.is_empty() {
-            return Ok(Retired::Clean);
+        let others = children(pid)?;
+        if others.is_empty() {
+            return Ok(false);
         }
-        if !super::parent_present_on(control)? {
-            return Ok(Retired::Cancelled(CancelKind::Hard));
+        if Instant::now() >= deadline {
+            return Ok(true);
         }
-        if pending_cancel(cancelled) {
-            return Ok(Retired::Cancelled(CancelKind::Polite));
+        if cancelled.read(&mut [0]).is_ok() || !super::parent_present_on(control)? {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "interrupted while retiring descendants",
+            ));
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Ok(Retired::Escaped);
-        }
-        let timeout = Timespec::try_from(remaining).map_err(io::Error::other)?;
-        let mut fds = [
-            PollFd::new(&*child_exited, PollFlags::IN),
-            PollFd::new(&*cancelled, PollFlags::IN),
-            PollFd::new(&control, PollFlags::IN),
-        ];
-        match poll(&mut fds, Some(&timeout)) {
-            Ok(0) => return Ok(Retired::Escaped),
-            Ok(_) if !fds[2].revents().is_empty() => {
-                return Ok(Retired::Cancelled(CancelKind::Hard));
-            }
-            Ok(_) if !fds[1].revents().is_empty() => {
-                drain_pipe(cancelled);
-                return Ok(Retired::Cancelled(CancelKind::Polite));
-            }
-            Ok(_) | Err(rustix::io::Errno::INTR) => {}
-            Err(error) => return Err(error.into()),
-        }
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
-pub(super) fn children(leader: Pid) -> io::Result<Vec<Pid>> {
+fn children(leader: Pid) -> io::Result<Vec<Pid>> {
     let children = std::fs::read_to_string("/proc/thread-self/children")?;
     children
         .split_ascii_whitespace()

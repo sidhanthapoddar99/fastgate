@@ -192,28 +192,6 @@ fn signal_candidates(
     (delivered, first_error)
 }
 
-/// Whether `pid` has any process in `roots` as an ancestor, checked through monotone start times.
-pub fn has_any_ancestor(
-    mut pid: u32,
-    roots: &std::collections::BTreeSet<u32>,
-) -> Result<bool, String> {
-    let mut birth = u64::MAX;
-    let mut seen = std::collections::BTreeSet::new();
-    while seen.insert(pid)
-        && let Some(task) = task_of(pid)?
-    {
-        if task.started > birth || task.parent < 2 {
-            break;
-        }
-        if roots.contains(&task.parent) {
-            return Ok(true);
-        }
-        birth = task.started;
-        pid = task.parent;
-    }
-    Ok(false)
-}
-
 fn has_ancestor(mut pid: u32, root: u32) -> Result<bool, String> {
     let mut birth = u64::MAX;
     let mut seen = std::collections::BTreeSet::new();

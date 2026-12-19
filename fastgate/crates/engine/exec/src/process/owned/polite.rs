@@ -111,9 +111,8 @@ fn tree_empty(events: &mut Option<File>) -> bool {
 
 fn signal_once(slice: Option<&scope::RunSlice>, unguarded: bool) {
     let direct = super::children();
-    let supervisors = super::linux::supervisors();
     let mut pids = BTreeSet::new();
-    for &pid in direct.iter().chain(&supervisors) {
+    for &pid in &direct {
         if let Ok(pid) = u32::try_from(pid) {
             pids.insert(pid);
         }
@@ -127,30 +126,61 @@ fn signal_once(slice: Option<&scope::RunSlice>, unguarded: bool) {
         let (live, _) = tree::leftovers();
         pids.extend(live.into_iter().map(|proc| proc.pid));
     }
-    if !supervisors.is_empty() {
-        let sup_u32: BTreeSet<u32> = supervisors
-            .iter()
-            .filter_map(|&pid| u32::try_from(pid).ok())
-            .collect();
-        // Each native-case supervisor owns signalling its own case group; never double-signal
-        // descendants below a registered supervisor.
-        pids.retain(|&pid| {
-            sup_u32.contains(&pid) || !members::has_any_ancestor(pid, &sup_u32).unwrap_or(false)
-        });
-    }
     let (delivered, err) = members::signal_descendants_best_effort(pids, Signal::TERM);
     if err.is_some() {
-        for pid in undelivered_groups(&direct, &delivered) {
-            super::linux::terminate_child(pid);
+        for action in fallback_actions(&direct, &delivered, |pid| {
+            i32::try_from(pid)
+                .ok()
+                .and_then(|raw| tree::group_start(raw).ok().flatten())
+                .map(|(group, _)| group)
+        }) {
+            match action {
+                Fallback::Group(pid) => {
+                    super::linux::terminate_child(pid);
+                }
+                Fallback::Leader(pid) => {
+                    super::linux::terminate_child_leader(pid);
+                }
+            }
         }
     }
 }
 
-fn undelivered_groups(direct: &BTreeSet<i32>, delivered: &BTreeSet<u32>) -> Vec<i32> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fallback {
+    /// No member of `pid`'s process group received `SIGTERM` yet; safe to signal the group.
+    Group(i32),
+    /// A same-group helper already received `SIGTERM` (or a delivered PID's group could not be
+    /// proven distinct); retry only the held leader PID to avoid repeating `SIGTERM` to helpers.
+    Leader(i32),
+}
+
+fn fallback_actions(
+    direct: &BTreeSet<i32>,
+    delivered: &BTreeSet<u32>,
+    mut group_of: impl FnMut(u32) -> Option<i32>,
+) -> Vec<Fallback> {
+    let mut delivered_groups = BTreeSet::new();
+    let mut unknown_group = false;
+    for &pid in delivered {
+        match group_of(pid) {
+            Some(group) => {
+                delivered_groups.insert(group);
+            }
+            None => unknown_group = true,
+        }
+    }
     direct
         .iter()
         .copied()
         .filter(|&pid| u32::try_from(pid).is_ok_and(|raw| !delivered.contains(&raw)))
+        .map(|pid| {
+            if unknown_group || delivered_groups.contains(&pid) {
+                Fallback::Leader(pid)
+            } else {
+                Fallback::Group(pid)
+            }
+        })
         .collect()
 }
 
@@ -176,13 +206,28 @@ fn wait_event(sigchld: &SigchldPipe, events: Option<&File>, remaining: Duration)
 
 #[cfg(test)]
 mod tests {
-    use super::undelivered_groups;
+    use super::{Fallback, fallback_actions};
     use std::collections::BTreeSet;
 
     #[test]
-    fn group_fallback_skips_direct_children_that_already_received_sigterm() {
+    fn failed_leader_with_successful_same_group_helper_retries_leader_only() {
         let direct = BTreeSet::from([100, 200, 300]);
-        let delivered = BTreeSet::from([100, 300]);
-        assert_eq!(undelivered_groups(&direct, &delivered), vec![200]);
+        // Leader 100 failed, same-group helper 101 succeeded; leader 200 succeeded;
+        // leader 300 had no deliveries in its group.
+        let delivered = BTreeSet::from([101, 200]);
+        let actions = fallback_actions(&direct, &delivered, |pid| match pid {
+            101 => Some(100),
+            200 => Some(200),
+            _ => None,
+        });
+        assert_eq!(actions, vec![Fallback::Leader(100), Fallback::Group(300)]);
+    }
+
+    #[test]
+    fn unreadable_delivered_group_falls_back_to_leader_only_never_group() {
+        let direct = BTreeSet::from([100]);
+        let delivered = BTreeSet::from([101]);
+        let actions = fallback_actions(&direct, &delivered, |_| None);
+        assert_eq!(actions, vec![Fallback::Leader(100)]);
     }
 }

@@ -76,7 +76,7 @@ fastgate queue exec --threads 1-4 --memory 8GiB -- make docs
 
 When the fastgate command that started a run dies, such as when a tool's time limit kills it, the run's tests and builds are killed at once. You need not cancel it before you start again.
 
-When one target fails and fail-fast stops its sibling targets, fastgate sends `SIGTERM` on Linux and macOS and waits up to 10 s for each sibling's process tree to clean up and exit (ending the moment the tree exits), then kills what is left. Siblings stop in parallel, so a suite that ignores `SIGTERM` adds at most one 10 s wait across the run. On Windows, Job Objects have no polite stop signal, so stopped siblings are ended at once.
+When one target fails and fail-fast stops its sibling targets, fastgate sends `SIGTERM` on Linux and macOS to suites launched as a command (scripts, pytest, Vitest, Bun, `go test` and the like) and waits up to 10 s for each sibling's process tree to clean up and exit (ending the moment the tree exits), then kills what is left. Siblings stop in parallel, so a suite that ignores `SIGTERM` adds at most one 10 s wait across the run. fastgate's own native Rust case runners keep the immediate stop on every platform, because a Rust test binary's default action on `SIGTERM` is to exit. On Windows, Job Objects have no polite stop signal, so stopped siblings are ended at once.
 
 When systemd gives no answer for a run, the run keeps its share until fastgate has proved that nothing started. You need do nothing, because the next waiting run proves it. `fastgate queue` names such a run and the command that settles it now. When that cancel fails with FG8015, try it again later.
 

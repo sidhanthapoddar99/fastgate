@@ -42,11 +42,7 @@ impl Supervisor {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         fastgate_base::trace::record_child_process();
-        let child = owned::launching(|| {
-            let child = reaper::spawn(&mut command)?;
-            owned::register_supervisor(child.id() as i32);
-            Ok::<_, io::Error>(child)
-        })?;
+        let child = owned::launching(|| reaper::spawn(&mut command))?;
         Ok(Self {
             child: Some(child),
             control,
@@ -74,32 +70,15 @@ impl Supervisor {
         let _ = self.control.shutdown(Shutdown::Write);
     }
 
-    /// Asks the supervisor to stop its running case politely via `SIGTERM` and waits for it to
-    /// finish cleanup before closing the control socket.
-    fn stop_politely(&mut self) {
-        owned::hold_if_stopping();
-        if let Some(child) = &self.child {
-            let _ = super::unix::cancel(child.id());
-            wait_exit(
-                child,
-                crate::process::retirement_grace() + crate::process::COORDINATOR_STOP_MARGIN,
-            );
-        }
-    }
-
     /// Waits the cleanup time for it to exit, then reaps it, killing it first if it is still
     /// there, and gives the status it ended with. Only reaping proves it gone.
     fn retire(&mut self) -> Result<Option<ExitStatus>, String> {
-        owned::hold_if_stopping();
         let Some(child) = self.child.take() else {
             return Ok(None);
         };
-        let pid = child.id() as i32;
         self.close();
         wait_exit(&child, CLEANUP);
-        let result = owned::reap_status(child).map(Some);
-        owned::unregister_supervisor(pid);
-        result
+        owned::reap_status(child).map(Some)
     }
 }
 
@@ -196,10 +175,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
             let [stdout, stderr] = exchange.captured;
             Ok(finished(outcome, stdout, stderr))
         }
-        Err(Trouble::Stopped) => {
-            supervisor.stop_politely();
-            Err(stopped())
-        }
+        Err(Trouble::Stopped) => Err(stopped()),
         Err(Trouble::Failed(error)) => Err(error),
         Err(Trouble::Unproved) => Err(exchange.unproved(&mut supervisor)),
     }

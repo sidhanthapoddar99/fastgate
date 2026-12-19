@@ -23,22 +23,6 @@ static OWNED: Mutex<Owned> = Mutex::new(Owned {
     unguarded: false,
 });
 
-/// Active native-case supervisors started by this process (not their own process-group leaders).
-static SUPERVISORS: Mutex<std::collections::BTreeSet<i32>> =
-    Mutex::new(std::collections::BTreeSet::new());
-
-pub(crate) fn register_supervisor(pid: i32) {
-    lock(&SUPERVISORS).insert(pid);
-}
-
-pub(crate) fn unregister_supervisor(pid: i32) {
-    lock(&SUPERVISORS).remove(&pid);
-}
-
-pub(super) fn supervisors() -> std::collections::BTreeSet<i32> {
-    lock(&SUPERVISORS).clone()
-}
-
 /// Starts a child with `start`, unless a stop has begun: then the thread waits here for the signal's
 /// thread to end the process, and starts nothing. The child is known from the moment it starts,
 /// so a stop that follows kills its group.
@@ -228,6 +212,23 @@ pub(crate) fn terminate_child(pid: i32) -> bool {
     })
 }
 
+/// Sends `SIGTERM` to one unreaped direct child process alone (not its process group), so retrying
+/// a failed leader never re-signals helpers in the same group that already received `SIGTERM`.
+pub(super) fn terminate_child_leader(pid: i32) -> bool {
+    with_children(|children| {
+        if !children.contains(&pid) {
+            return false;
+        }
+        let Some(id) = rustix::process::Pid::from_raw(pid) else {
+            return false;
+        };
+        matches!(
+            rustix::process::kill_process(id, rustix::process::Signal::TERM),
+            Ok(()) | Err(rustix::io::Errno::SRCH)
+        )
+    })
+}
+
 fn kill_unreaped(pid: i32) {
     if let Some(pid) = rustix::process::Pid::from_raw(pid) {
         let _ =
@@ -310,7 +311,6 @@ pub(super) fn stop_everything() -> Result<(), String> {
 /// A child that is no longer this process's is forgotten too, so its ID is never signalled.
 pub(super) fn reap_exited_children() {
     with_children(reap_exited);
-    reap_exited(&mut lock(&SUPERVISORS));
 }
 
 fn reap_exited(children: &mut std::collections::BTreeSet<i32>) {
