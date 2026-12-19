@@ -152,6 +152,7 @@ impl Answers {
     /// move only settled questions and their settling probes into `earlier`, preserving recorded
     /// coordinator metadata and avoiding repeated probes for non-settling languages.
     pub(super) fn begin_confirmation(&mut self) {
+        self.databases.forget();
         if self.has_shared() {
             self.reset();
             return;
@@ -184,6 +185,7 @@ impl Answers {
     /// Discards settled probes after a failed confirmation while keeping coordinator records
     /// captured for unrelated missed siblings intact.
     pub(super) fn discard_confirmation(&mut self) {
+        self.databases.forget();
         self.earlier = None;
         let keys = std::mem::take(
             self.settled_keys
@@ -201,6 +203,7 @@ impl Answers {
     /// may keep it, as [`Self::ask_settled_at`] says. A phase that asked nothing leaves the
     /// answers of the one before, which each use checks again.
     pub(super) fn next_phase(&mut self) {
+        self.databases.forget();
         let moment = self
             .moment
             .get_mut()

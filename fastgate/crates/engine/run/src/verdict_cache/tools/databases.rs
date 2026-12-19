@@ -1,6 +1,8 @@
-//! The state of each test database, asked of its broker once per database and look at the
+//! The state of each test database, asked of its broker once per database, round and look at the
 //! checkout, however many targets name it. A later look asks again, because a run's commands may
-//! have changed what builds the database.
+//! have changed what builds the database, and so does every new round of looks (a lookup, a
+//! confirmation, a publication), even at an unchanged checkout, because an image's tag can move
+//! with no file changing.
 
 use crate::database::Databases;
 use fastgate_cache::files::Files;
@@ -41,4 +43,15 @@ impl States {
         };
         cell.get_or_init(ask).clone()
     }
+
+    /// Forgets every answer, as a new round of looks begins.
+    pub(in crate::verdict_cache) fn forget(&mut self) {
+        self.asked
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
 }
+
+#[cfg(test)]
+mod tests;
