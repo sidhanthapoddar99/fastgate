@@ -5,13 +5,15 @@
 //! it is reaped only once a census shows the group empty.
 
 use super::group::Group;
+use super::watch::ForkEvents;
 use crate::isolation::stop::StopStep;
 use crate::process::Retire;
 use crate::process::owned::{self, WorkPhase};
 use crate::producer::{Ending, Gate, Retired, Spec};
-use fastgate_base::process::ExitWaiter;
+use fastgate_base::process::{ExitWaiter, Identity};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
@@ -159,12 +161,13 @@ impl Groups {
         }
     }
 
-    /// Asks every group this home started to end, without waiting.
-    #[cfg(target_os = "macos")]
-    pub(crate) fn stop_polite(&self) -> Result<(), String> {
+    /// Sends `SIGTERM` once to each held group's leader process alone, leaving descendant groups
+    /// for the leader to notify once. Returns an error if any leader could not be signalled.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn signal_leaders_polite(&self) -> Result<(), String> {
         let mut faults = Vec::new();
         for group in lock(&self.held).iter() {
-            if let Err(why) = lock(group).stop(StopStep::Polite) {
+            if let Err(why) = lock(group).signal_leader_polite() {
                 faults.push(why);
             }
         }
@@ -187,11 +190,20 @@ impl Groups {
     /// leader only once its group's census shows it empty. A group still in doubt keeps its leader
     /// unreaped and makes the whole retirement unknown.
     pub(crate) fn retire(&self, exited: Vec<crate::producer::Exited>) -> Retired {
+        self.retire_within(exited, self.grace)
+    }
+
+    /// As [`Groups::retire`], bounded by `grace` instead of the home's default retirement grace.
+    pub(crate) fn retire_within(
+        &self,
+        exited: Vec<crate::producer::Exited>,
+        grace: Duration,
+    ) -> Retired {
         let mut retire = Retire::Clean;
         let mut fault = None;
         let held = std::mem::take(&mut *lock(&self.held));
         for group in held {
-            let (one, why) = retire_group(&mut lock(&group), self.grace);
+            let (one, why) = retire_group(&mut lock(&group), grace);
             retire = worse(retire, one);
             if fault.is_none() {
                 fault = why;
@@ -259,9 +271,22 @@ fn end_groups(groups: &[Arc<Mutex<Group>>], grace: Duration) -> Result<(), Strin
 /// The groups not shown empty by `deadline`, each followed as it is counted. On macOS, waits on a
 /// kqueue (`EVFILT_PROC` `NOTE_EXIT` / `NOTE_FORK`) for every live member instead of polling.
 fn wait_empty(groups: &[Arc<Mutex<Group>>], deadline: Instant) -> Vec<Arc<Mutex<Group>>> {
-    let mut left: Vec<_> = groups.to_vec();
     #[cfg(target_os = "macos")]
-    let mut kqueue = super::events::Kqueue::new().ok();
+    let queue: Option<Box<dyn ForkEvents>> = super::events::Kqueue::new()
+        .ok()
+        .map(|queue| Box::new(queue) as Box<dyn ForkEvents>);
+    #[cfg(not(target_os = "macos"))]
+    let queue: Option<Box<dyn ForkEvents>> = None;
+    wait_empty_with(groups, deadline, queue)
+}
+
+fn wait_empty_with(
+    groups: &[Arc<Mutex<Group>>],
+    deadline: Instant,
+    mut queue: Option<Box<dyn ForkEvents>>,
+) -> Vec<Arc<Mutex<Group>>> {
+    let mut left: Vec<_> = groups.to_vec();
+    let mut watched = BTreeMap::new();
     loop {
         retain_non_empty(&mut left);
         if left.is_empty() {
@@ -271,22 +296,15 @@ fn wait_empty(groups: &[Arc<Mutex<Group>>], deadline: Instant) -> Vec<Arc<Mutex<
         if remaining.is_zero() {
             return left;
         }
-        #[cfg(target_os = "macos")]
-        if let Some(queue) = kqueue.as_mut() {
-            if watch_members(queue, &left) {
-                retain_non_empty(&mut left);
-                if left.is_empty() {
-                    return left;
-                }
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return left;
-                }
-                if queue.wait(remaining).is_ok() {
-                    continue;
-                }
+        if let Some(events) = queue.as_deref_mut() {
+            match sync_group_watches(events, &left, &mut watched) {
+                Ok(true) => continue,
+                Ok(false) => match events.wait(remaining) {
+                    Ok(_) => continue,
+                    Err(_) => queue = None,
+                },
+                Err(_) => queue = None,
             }
-            kqueue = None;
         }
         std::thread::sleep(remaining.min(FOLLOW));
     }
@@ -300,18 +318,24 @@ fn retain_non_empty(left: &mut Vec<Arc<Mutex<Group>>>) {
     });
 }
 
-#[cfg(target_os = "macos")]
-fn watch_members(queue: &mut super::events::Kqueue, groups: &[Arc<Mutex<Group>>]) -> bool {
-    use super::watch::ForkEvents;
+fn sync_group_watches(
+    events: &mut dyn ForkEvents,
+    groups: &[Arc<Mutex<Group>>],
+    watched: &mut BTreeMap<u32, Identity>,
+) -> Result<bool, String> {
+    let mut added = false;
     for group in groups {
         let group = lock(group);
         for member in group.watch().tracker().unended() {
-            if queue.watch(member.pid).is_err() {
-                return false;
+            if watched.get(&member.pid) == Some(&member) {
+                continue;
             }
+            events.watch(member.pid)?;
+            watched.insert(member.pid, member);
+            added = true;
         }
     }
-    true
+    Ok(added)
 }
 
 fn retire_group(group: &mut Group, grace: Duration) -> (Retire, Option<String>) {

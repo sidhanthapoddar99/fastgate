@@ -12,6 +12,7 @@ use super::tracker::Tracker;
 use super::{SAMPLE_EVERY, SCAN_EVERY};
 use crate::isolation::handle::Census;
 use crate::isolation::stop::StopStep;
+use fastgate_base::process::Identity;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -136,24 +137,68 @@ impl Watch {
     /// Whether the tree holds a process, with `leader` the group leader this process holds.
     pub fn census(&mut self, leader: Leader) -> Census {
         self.drain();
+        let before: BTreeMap<u32, Identity> = self
+            .tracker
+            .unended()
+            .into_iter()
+            .map(|member| (member.pid, member))
+            .collect();
         let census = census::census(&mut self.tracker, self.source.as_ref(), leader);
+        let added: Vec<u32> = self
+            .tracker
+            .unended()
+            .into_iter()
+            .filter(|member| before.get(&member.pid) != Some(member))
+            .map(|member| member.pid)
+            .collect();
+        self.follow_pids(&added);
         if let Err(why) = self.write() {
             return Census::Unreadable(why);
         }
         census
     }
 
+    /// Registers every live tracked member not yet in `watched` on the event source. Returns
+    /// `true` when at least one new identity was registered (so callers must recount before
+    /// blocking). Drops a broken event source explicitly and returns `false`.
+    pub fn sync_watches(&mut self, watched: &mut BTreeMap<u32, Identity>) -> bool {
+        let Some(events) = self.events.as_mut() else {
+            return false;
+        };
+        let mut added = false;
+        for member in self.tracker.unended() {
+            if watched.get(&member.pid) == Some(&member) {
+                continue;
+            }
+            if let Err(why) = events.watch(member.pid) {
+                self.note(why);
+                self.events = None;
+                return false;
+            }
+            watched.insert(member.pid, member);
+            added = true;
+        }
+        added
+    }
+
     /// Waits on the platform's event source up to `wait` for a member to fork or exit, returning
-    /// `true` when an event wait ran or `false` when no event source is available.
+    /// `true` when an event wait ran or `false` when no event source is available. Drops a broken
+    /// event source explicitly so later rounds know it is gone.
     pub fn wait_event(&mut self, wait: Duration) -> bool {
         let Some(events) = self.events.as_mut() else {
             return false;
         };
-        let Ok(received) = events.wait(wait) else {
-            return false;
-        };
-        self.handle_events(received);
-        true
+        match events.wait(wait) {
+            Ok(received) => {
+                self.handle_events(received);
+                true
+            }
+            Err(why) => {
+                self.note(why);
+                self.events = None;
+                false
+            }
+        }
     }
 
     /// Sends one step of a stop to the whole tree. A polite step scans first, so it reaches every
@@ -232,17 +277,23 @@ impl Watch {
 
     /// Watches the fork events of new members.
     fn follow(&mut self, found: &[Proc]) {
+        let pids: Vec<u32> = found.iter().map(|proc| proc.identity.pid).collect();
+        self.follow_pids(&pids);
+    }
+
+    fn follow_pids(&mut self, pids: &[u32]) {
         let Some(events) = self.events.as_mut() else {
             return;
         };
         let mut trouble = None;
-        for proc in found {
-            if let Err(why) = events.watch(proc.identity.pid) {
+        for &pid in pids {
+            if let Err(why) = events.watch(pid) {
                 trouble.get_or_insert(why);
             }
         }
         if let Some(why) = trouble {
             self.note(why);
+            self.events = None;
         }
     }
 

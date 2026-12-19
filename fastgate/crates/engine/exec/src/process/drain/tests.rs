@@ -128,6 +128,7 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
         exited: None,
         deadline: Some(started + Duration::from_secs(1)),
         stopping_at: None,
+        stop_deadline: None,
         killed_at: None,
         d: Drained::default(),
     };
@@ -219,6 +220,7 @@ fn a_cap_distinguishes_startup_from_the_running_workload() {
             exited: None,
             deadline: Some(cap),
             stopping_at: None,
+            stop_deadline: None,
             killed_at: None,
             d: Drained::default(),
         };
@@ -478,4 +480,42 @@ fn a_polite_stop_that_expires_or_is_unavailable_escalates_and_stays_stopped() {
         }
         crate::producer::reap(d.child.take().expect("the exited leader")).expect("reap");
     }
+}
+
+#[test]
+fn a_late_leader_exit_during_a_polite_stop_never_pushes_the_outer_stop_deadline_later() {
+    let mut child = spawn("exit 0");
+    child.wait().expect("exited");
+    let leader = Producer::from_child(child).leader;
+    let started = Instant::now();
+    let stop_grace = Duration::from_secs(12);
+    let pipe_grace = Duration::from_secs(2);
+    let stop_end = started + stop_grace;
+    // Leader exits 100 ms before the 12 s backstop while a helper still holds stdout open.
+    let late_exit = stop_end - Duration::from_millis(100);
+    let slot = Arc::new(Mutex::new(Some(Exit {
+        status: Ok(Ending::Exited(0)),
+        at: late_exit,
+        leader,
+    })));
+    let (_tx, rx) = mpsc::channel();
+    let mut wait = Loop {
+        rx,
+        slot,
+        open: 1,
+        pipes: Arc::new(Mutex::new(Pipes::open(1))),
+        started,
+        exited: None,
+        deadline: Some(stop_end),
+        stopping_at: Some(started),
+        stop_deadline: Some(stop_end),
+        killed_at: None,
+        d: Drained::default(),
+    };
+    assert!(wait.take_exit(pipe_grace, Some(stop_end)));
+    assert_eq!(
+        wait.deadline,
+        Some(stop_end),
+        "late exit must keep the outer stop backstop rather than extending it to exit + pipe_grace"
+    );
 }

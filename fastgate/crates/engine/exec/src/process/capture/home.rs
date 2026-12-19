@@ -316,7 +316,7 @@ pub(in crate::process) fn settle_drained(
             return Err(settle_monitor_failure(
                 failure.why,
                 failure.child,
-                |exited| retire(home, exited, unknown_retire),
+                |exited| retire(home, exited, None, unknown_retire),
             ));
         }
     };
@@ -332,7 +332,8 @@ pub(in crate::process) fn settle_drained(
             proved: false,
         });
     };
-    match retire(home, vec![leader], unknown_retire) {
+    let retire_grace = stopped_retire_grace(&seen);
+    match retire(home, vec![leader], retire_grace, unknown_retire) {
         Ok(retire) => Ok(Settled {
             drained: seen,
             retire,
@@ -344,6 +345,21 @@ pub(in crate::process) fn settle_drained(
             proved: false,
         }),
     }
+}
+
+/// For a stopped worker, retirement gets at most the unused stop budget (zero after a hard kill),
+/// so settling the home never pushes past the coordinator's outer backstop.
+fn stopped_retire_grace(seen: &drain::Drained) -> Option<Duration> {
+    if seen.termination != drain::Termination::Stopped {
+        return None;
+    }
+    let left = (!seen.force_killed)
+        .then_some(seen.stop_deadline)
+        .flatten()
+        .map_or(Duration::ZERO, |end| {
+            end.saturating_duration_since(Instant::now())
+        });
+    Some(left.min(GRACE))
 }
 
 fn settle_monitor_failure<T>(
@@ -369,8 +385,13 @@ fn settle_monitor_failure<T>(
 
 /// Reaps the leaders and proves the home empty; a tree that cannot be shown gone fails with
 /// `unknown_retire` (or the home's own fault), and the home has already blocked later starts.
-fn retire(home: &Home, exited: Vec<Exited>, unknown_retire: &str) -> Result<Retire, String> {
-    let retired = home.retire(exited, Sharing::Exclusive);
+fn retire(
+    home: &Home,
+    exited: Vec<Exited>,
+    grace: Option<Duration>,
+    unknown_retire: &str,
+) -> Result<Retire, String> {
+    let retired = home.retire_within(exited, Sharing::Exclusive, grace);
     match (retired.retire, retired.fault) {
         (Retire::Unknown, fault) => Err(fault.unwrap_or_else(|| unknown_retire.to_owned())),
         (_, Some(why)) => Err(why),
@@ -442,50 +463,4 @@ fn environment(command: &Command) -> Result<Vec<(String, String)>, Failed> {
 }
 
 #[cfg(test)]
-mod settle_tests {
-    use super::*;
-
-    #[test]
-    fn dual_monitor_and_retire_failure_preserves_monitor_cause_for_observed_and_retire_for_capture()
-    {
-        let failed = settle_monitor_failure("monitor broke".into(), (), |_| {
-            Err("retirement failed".into())
-        });
-        assert!(!failed.proved);
-        assert_eq!(failed.wall, None);
-        // `run_redirected_observed` reads `failed.why` and marks retirement unproved.
-        assert_eq!(failed.why, "monitor broke");
-        // `finish` and Windows `native_case` call `into_cause()` which prefers retirement error.
-        assert_eq!(failed.into_cause(), "retirement failed");
-
-        let retired = settle_monitor_failure("monitor broke".into(), (), |_| Ok(Retire::Clean));
-        assert!(retired.proved);
-        assert_eq!(retired.why, "monitor broke");
-        assert_eq!(retired.into_cause(), "monitor broke");
-    }
-}
-
-#[cfg(all(test, windows))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_job_that_could_not_be_made_fails_the_first_start_with_its_cause() {
-        let home = Home::unmade("the Job could not be made: fixture refusal");
-        let spec = Spec {
-            argv: &["never-started".to_owned()],
-            env: Vec::new(),
-            unexported: &[],
-            removed: &[],
-            isolated: true,
-            cwd: Path::new("."),
-            marker: PathBuf::new(),
-        };
-        let limit = Duration::from_secs(60);
-        let started = start(&home, &spec, Instant::now() + limit, limit, None);
-        assert!(
-            matches!(started, Err(Failed::Start(why)) if why.contains("fixture refusal")),
-            "a capture reports the cause as a failed start"
-        );
-    }
-}
+mod tests;

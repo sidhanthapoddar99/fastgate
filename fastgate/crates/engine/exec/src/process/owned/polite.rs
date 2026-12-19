@@ -110,8 +110,10 @@ fn tree_empty(events: &mut Option<File>) -> bool {
 }
 
 fn signal_once(slice: Option<&scope::RunSlice>, unguarded: bool) {
+    let direct = super::children();
+    let supervisors = super::linux::supervisors();
     let mut pids = BTreeSet::new();
-    for pid in super::children() {
+    for &pid in direct.iter().chain(&supervisors) {
         if let Ok(pid) = u32::try_from(pid) {
             pids.insert(pid);
         }
@@ -125,11 +127,31 @@ fn signal_once(slice: Option<&scope::RunSlice>, unguarded: bool) {
         let (live, _) = tree::leftovers();
         pids.extend(live.into_iter().map(|proc| proc.pid));
     }
-    if members::signal_descendants(pids, Signal::TERM).is_err() {
-        for pid in super::children() {
+    if !supervisors.is_empty() {
+        let sup_u32: BTreeSet<u32> = supervisors
+            .iter()
+            .filter_map(|&pid| u32::try_from(pid).ok())
+            .collect();
+        // Each native-case supervisor owns signalling its own case group; never double-signal
+        // descendants below a registered supervisor.
+        pids.retain(|&pid| {
+            sup_u32.contains(&pid) || !members::has_any_ancestor(pid, &sup_u32).unwrap_or(false)
+        });
+    }
+    let (delivered, err) = members::signal_descendants_best_effort(pids, Signal::TERM);
+    if err.is_some() {
+        for pid in undelivered_groups(&direct, &delivered) {
             super::linux::terminate_child(pid);
         }
     }
+}
+
+fn undelivered_groups(direct: &BTreeSet<i32>, delivered: &BTreeSet<u32>) -> Vec<i32> {
+    direct
+        .iter()
+        .copied()
+        .filter(|&pid| u32::try_from(pid).is_ok_and(|raw| !delivered.contains(&raw)))
+        .collect()
 }
 
 fn wait_event(sigchld: &SigchldPipe, events: Option<&File>, remaining: Duration) -> bool {
@@ -150,4 +172,17 @@ fn wait_event(sigchld: &SigchldPipe, events: Option<&File>, remaining: Duration)
         }
     };
     matches!(result, Ok(_) | Err(Errno::INTR))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::undelivered_groups;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn group_fallback_skips_direct_children_that_already_received_sigterm() {
+        let direct = BTreeSet::from([100, 200, 300]);
+        let delivered = BTreeSet::from([100, 300]);
+        assert_eq!(undelivered_groups(&direct, &delivered), vec![200]);
+    }
 }

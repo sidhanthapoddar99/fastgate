@@ -89,6 +89,8 @@ pub struct Drained {
     pub termination: Termination,
     /// The hard kill ran (at a cap, pipe grace, or after a polite stop grace expired).
     pub force_killed: bool,
+    /// Outer backstop deadline of a polite stop, when one began.
+    pub stop_deadline: Option<Instant>,
     /// The tree was killed but never let go of its output, so the wait stopped watching it.
     pub abandoned: bool,
     /// Why the child's exit could not be seen, when it could not.
@@ -277,11 +279,13 @@ fn monitor(
         exited: None,
         deadline: limits.cap.map(|c| later(started, c)),
         stopping_at: None,
+        stop_deadline: None,
         killed_at: None,
         d: Drained::default(),
     };
     loop_.run(limits.grace, out, err, kill, polite, Instant::now, observe);
     loop_.d.force_killed = loop_.killed_at.is_some();
+    loop_.d.stop_deadline = loop_.stop_deadline;
     // An exit that came after the wait stopped watching still hands back its child, so the
     // launcher reaps it with the rest.
     if loop_.d.child.is_none() {
@@ -420,6 +424,7 @@ struct Loop {
     exited: Option<Instant>,
     deadline: Option<Instant>,
     stopping_at: Option<Instant>,
+    stop_deadline: Option<Instant>,
     killed_at: Option<Instant>,
     d: Drained,
 }
@@ -531,7 +536,11 @@ impl Loop {
         self.exited = Some(exit.at);
         self.d.wall = Some(exit.at.saturating_duration_since(self.started));
         if self.killed_at.is_none() {
-            self.deadline = Some(later(exit.at, grace));
+            let pipe_end = later(exit.at, grace);
+            self.deadline = Some(match self.stop_deadline {
+                Some(stop_end) => stop_end.min(pipe_end),
+                None => pipe_end,
+            });
         }
         true
     }
@@ -554,8 +563,10 @@ impl Loop {
             && (polite.ask)()
         {
             let at = now();
+            let stop_end = later(at, polite.grace);
             self.stopping_at = Some(at);
-            self.deadline = Some(later(at, polite.grace));
+            self.stop_deadline = Some(stop_end);
+            self.deadline = Some(stop_end);
             return;
         }
         kill();

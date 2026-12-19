@@ -198,6 +198,21 @@ impl Home {
         each_arm!(&self.os, arm => arm.retire(exited, sharing))
     }
 
+    /// As [`Home::retire`], overriding the post-exit retirement grace where the platform has one.
+    #[cfg(not(target_os = "linux"))]
+    pub fn retire_within(
+        &self,
+        exited: Vec<Exited>,
+        sharing: Sharing,
+        grace: Option<Duration>,
+    ) -> Retired {
+        match (&self.os, grace) {
+            #[cfg(target_os = "macos")]
+            (HomeOs::Darwin(home), Some(grace)) => home.retire_within(exited, sharing, grace),
+            _ => self.retire(exited, sharing),
+        }
+    }
+
     /// Only launchers with a target log can report a retired MSVC helper.
     /// Probes and individual test cases keep ordinary retirement.
     pub fn for_launcher(self) -> Self {

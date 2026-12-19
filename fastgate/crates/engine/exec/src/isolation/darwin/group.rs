@@ -5,7 +5,7 @@
 
 use super::census::Leader;
 use super::source::{Native, Proc, ProcSource, Read, own_session};
-use super::stop::Kernel;
+use super::stop::{Kernel, Signals};
 use super::tracker::Tracker;
 use super::watch::Watch;
 use crate::capabilities::Proof;
@@ -13,6 +13,7 @@ use crate::isolation::handle::Census;
 use crate::isolation::stop::StopStep;
 use fastgate_base::process::Identity;
 use rustix::process::{Pid as WaitPid, WaitId, WaitIdOptions, waitid};
+use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus};
@@ -146,9 +147,26 @@ impl Group {
         self.watch.stop(step)
     }
 
+    /// Sends `SIGTERM` once to the held leader process alone, leaving descendant process groups
+    /// for the leader to stop. Because the leader stays unreaped while `self.child` is held, its
+    /// PID cannot name another process.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn signal_leader_polite(&mut self) -> Result<(), String> {
+        if self.child.is_none() || self.ended.is_some() {
+            return Ok(());
+        }
+        self.poll_exit()
+            .map_err(|e| format!("the leader's exit: {e}"))?;
+        if self.ended.is_some() {
+            return Ok(());
+        }
+        Kernel.process(self.leader.pid, super::stop::Sig::Term)
+    }
+
     /// Waits until the census shows the group empty, then reaps the leader. The inner error when
     /// `deadline` passed first, with the trouble that kept it in doubt.
     pub fn retire(&mut self, deadline: Instant) -> io::Result<Result<(), String>> {
+        let mut watched = BTreeMap::new();
         loop {
             self.watch.tick(Instant::now());
             match self.census() {
@@ -161,6 +179,9 @@ impl Group {
                 Census::Populated { .. } => {}
                 Census::Unreadable(why) if Instant::now() >= deadline => return Ok(Err(why)),
                 Census::Unreadable(_) => {}
+            }
+            if self.watch.sync_watches(&mut watched) {
+                continue;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {

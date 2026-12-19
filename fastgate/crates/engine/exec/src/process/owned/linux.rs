@@ -23,6 +23,22 @@ static OWNED: Mutex<Owned> = Mutex::new(Owned {
     unguarded: false,
 });
 
+/// Active native-case supervisors started by this process (not their own process-group leaders).
+static SUPERVISORS: Mutex<std::collections::BTreeSet<i32>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+pub(crate) fn register_supervisor(pid: i32) {
+    lock(&SUPERVISORS).insert(pid);
+}
+
+pub(crate) fn unregister_supervisor(pid: i32) {
+    lock(&SUPERVISORS).remove(&pid);
+}
+
+pub(super) fn supervisors() -> std::collections::BTreeSet<i32> {
+    lock(&SUPERVISORS).clone()
+}
+
 /// Starts a child with `start`, unless a stop has begun: then the thread waits here for the signal's
 /// thread to end the process, and starts nothing. The child is known from the moment it starts,
 /// so a stop that follows kills its group.
@@ -294,6 +310,7 @@ pub(super) fn stop_everything() -> Result<(), String> {
 /// A child that is no longer this process's is forgotten too, so its ID is never signalled.
 pub(super) fn reap_exited_children() {
     with_children(reap_exited);
+    reap_exited(&mut lock(&SUPERVISORS));
 }
 
 fn reap_exited(children: &mut std::collections::BTreeSet<i32>) {
