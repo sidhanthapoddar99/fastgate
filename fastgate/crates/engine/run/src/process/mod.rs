@@ -347,6 +347,13 @@ impl Launcher {
         self.run_lines(argv, (extra_env, None), cap, on_line, on_err)
     }
 
+    /// The run's variables that every launch of this launcher gets over fastgate's own: the
+    /// target's, the run's folder, the lease and what the target's language adds. A test
+    /// database's hooks get the same, so a hook sees what its case sees.
+    pub fn env(&self) -> &BTreeMap<String, String> {
+        &self.env
+    }
+
     /// The launches of this launcher that run on `copy` of the target's test database, the one
     /// launch each `copy` is made for. `None` binds nothing.
     pub fn on<'c>(&'c self, copy: Option<&'c Copy>) -> On<'c> {

@@ -33,6 +33,8 @@ pub(super) struct Group<'a, 'r> {
     /// Where no cgroup slice holds the target, the target's home in the run's unit, which each
     /// file's case home nests in, so the target's unit counts every case's CPU and memory.
     home: Option<Home>,
+    /// The run's variables of every file's launch, made once for the target.
+    env: BTreeMap<String, String>,
     /// The target's test database, whose fresh copy each file's launch gets.
     database: Option<TargetDatabase<'r>>,
 }
@@ -58,8 +60,14 @@ impl<'a, 'r> Group<'a, 'r> {
             .is_none()
             .then(|| target_home(t.slice, t.index, t.part.map(|part| part.index)))
             .flatten();
+        let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
+        let mut env = t.environment(req);
+        if req.config.strict_env {
+            env = environment::strict(req.config, req.languages, cwd, &t.run.env, env)?;
+        }
         let by = req.languages.databases();
-        let database = TargetDatabase::named((t.name, t.run), by, deadline);
+        let named = t.run.database.as_deref().map(|name| (t.name, name, &env));
+        let database = named.and_then(|named| TargetDatabase::named(named, by, deadline));
         Ok(Self {
             req,
             t,
@@ -71,6 +79,7 @@ impl<'a, 'r> Group<'a, 'r> {
             case_cap,
             slice,
             home,
+            env,
             database,
         })
     }
@@ -254,11 +263,9 @@ impl<'a, 'r> Group<'a, 'r> {
             .map_err(bad)?;
         let cwd = self.t.run.cwd.as_deref().unwrap_or(self.req.root);
         let (config, own) = (self.req.config, &self.t.run.env);
-        let mut env = self.t.environment(self.req);
-        if config.strict_env {
-            env = environment::strict(config, self.req.languages, cwd, own, env)?;
-        }
-        let launcher = self.log.launch(cwd, &self.t.run.wrap, &env, &folder, slice);
+        let launcher = self
+            .log
+            .launch(cwd, &self.t.run.wrap, &self.env, &folder, slice);
         let (share, redactor) = (self.t.share, self.redactor.clone());
         let isolated = config.strict_env;
         let launcher = environment::equipped(

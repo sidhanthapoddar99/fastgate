@@ -5,7 +5,7 @@ use super::{Copy, Databases, Session};
 use crate::contract::RunCtx;
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_exec::process::owned;
-use fastgate_workspace::config::Run;
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -13,7 +13,8 @@ pub struct TargetDatabase<'p> {
     name: &'p str,
     by: Option<&'p dyn Databases>,
     target: &'p str,
-    run: &'p Run,
+    /// The run's variables of the target's launches, which the copies' hooks get too.
+    env: BTreeMap<String, String>,
     deadline: Instant,
     session: OnceLock<fastgate_diag::Result<Arc<dyn Session>>>,
 }
@@ -22,21 +23,25 @@ impl<'p> TargetDatabase<'p> {
     /// The database of the target that `ctx` runs, when it names one, served by `by`. Its session
     /// waits for room on the server until `deadline`.
     pub fn of(ctx: &RunCtx<'p>, by: Option<&'p dyn Databases>, deadline: Instant) -> Option<Self> {
-        Self::named((ctx.target, ctx.run), by, deadline)
+        let env = ctx.launcher.env();
+        Self::named(
+            (ctx.target, ctx.run.database.as_deref()?, env),
+            by,
+            deadline,
+        )
     }
 
-    /// The database of `target`, which `run` describes, when it names one.
+    /// The database `name` of `target`, whose launches get the run's variables `env`.
     pub fn named(
-        (target, run): (&'p str, &'p Run),
+        (target, name, env): (&'p str, &'p str, &BTreeMap<String, String>),
         by: Option<&'p dyn Databases>,
         deadline: Instant,
     ) -> Option<Self> {
-        let name = run.database.as_deref()?;
         Some(Self {
             name,
             by,
             target,
-            run,
+            env: env.clone(),
             deadline,
             session: OnceLock::new(),
         })
@@ -50,7 +55,7 @@ impl<'p> TargetDatabase<'p> {
             let by = self.by.ok_or_else(|| {
                 Diagnostic::error(&codes::cli::INTERNAL, "this run serves no test database")
             })?;
-            by.open(self.name, &self.run.env, self.deadline)
+            by.open(self.name, &self.env, self.deadline)
         });
         opened.as_deref().map_err(|why| &**why)
     }

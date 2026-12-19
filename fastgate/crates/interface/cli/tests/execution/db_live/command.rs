@@ -115,3 +115,41 @@ fn a_command_that_prints_its_copy_shows_no_password() {
         .unwrap();
     assert_no_password(&project, &out);
 }
+
+/// A copy's hook runs with the variables of the run that its launch gets, such as the run's own
+/// folder, for a whole command and for each file alike.
+#[test]
+fn a_hook_sees_the_run_folder_its_launch_sees() {
+    let project = Project::new();
+    project.write(
+        "hook.sh",
+        "printf '%s' \"$FASTGATE_RUN_DIR\" > \"$SEEN/hook-$(basename \"$FASTGATE_DB_CASE\")\"\n",
+    );
+    project.write(
+        "folder.sh",
+        "printf '%s' \"$FASTGATE_RUN_DIR\" > \"$SEEN/case-$(basename \"$1\")\"\n",
+    );
+    project.write("cases/one.txt", "");
+    let env = "env = { APP_URL = \"{url}\" }";
+    let hook = "after-copy = { command = [\"sh\", \"hook.sh\"] }";
+    project.configure(env, &format!("{env}\n{hook}"));
+    let targets = "[target.whole]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+        command = [\"sh\", \"folder.sh\", \"whole\"]\n\n\
+        [target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+        per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"folder.sh\", \"{file}\"] }\n\n\
+        [cache]";
+    project.configure("[cache]", targets);
+    commit(dir_of(&project), "a hook that writes the run folder");
+    let out = project
+        .command(&["run", "whole", "files", "--json"])
+        .output()
+        .unwrap();
+    assert_json_exit(&out, 0);
+    let read = |name: &str| std::fs::read_to_string(project.seen.join(name)).unwrap();
+    for launch in ["whole", "one.txt"] {
+        let case = read(&format!("case-{launch}"));
+        assert!(!case.is_empty(), "{launch}: the case sees the run folder");
+        assert_eq!(read(&format!("hook-{launch}")), case, "{launch}");
+    }
+    project.assert_nothing_left();
+}
