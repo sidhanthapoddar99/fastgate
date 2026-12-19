@@ -355,7 +355,7 @@ fn launch_worker(
         },
         |_| |_: &std::path::Path| {},
     );
-    crate::commands::db::finish_workers(lease)?;
+    crate::commands::db::finish_workers(lease, &launched)?;
     report.await_stages();
     let capture = (capture, known.len() as u64);
     settle::settle(report, capture, launched, interrupt, lease.runner_memory())

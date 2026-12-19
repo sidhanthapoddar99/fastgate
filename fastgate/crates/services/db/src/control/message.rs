@@ -60,6 +60,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn external_service_reply_hides_copy_credentials_in_debug() {
+        let copy = Handed {
+            name: "example".into(),
+            shard: 1,
+            schemas: vec!["data".into()],
+            env: [("DB".into(), "env-secret".into())].into(),
+            urls: vec!["postgres://user:url-secret@localhost/test".into()],
+            password: "password-secret".into(),
+        };
+        let reply = Reply::Copied {
+            copy: Box::new(copy),
+        };
+        let debug = format!("{reply:?}");
+        assert!(debug.contains("example"));
+        assert!(!debug.contains("secret"));
+    }
+
+    #[test]
     fn framed_requests_require_the_whole_message() {
         let mut request = br#"{"operation":"copy","case":"suite::a"}
 "#

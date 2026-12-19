@@ -40,7 +40,7 @@ pub(super) fn shard(loaded: &fastgate_workspace::config::Loaded) -> fastgate_dia
 }
 
 /// The starter still holds the queue grant even if the worker died.
-pub(in crate::commands) fn finish_workers(lease: &fastgate_queue::Lease) -> Result<(), Failure> {
+pub(super) fn finish_workers(lease: &fastgate_queue::Lease) -> Result<(), Failure> {
     if lease.external_memory() == 0 {
         return Ok(());
     }

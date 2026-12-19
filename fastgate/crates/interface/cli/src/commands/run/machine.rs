@@ -738,7 +738,7 @@ fn supervised(
             |slice: &Path| sample_peaks(slice, work, peaks)
         },
     );
-    crate::commands::db::finish_workers(lease)?;
+    crate::commands::db::finish_workers(lease, &finished)?;
     let interrupted = interrupt.requested();
     match finished {
         Ok(None)

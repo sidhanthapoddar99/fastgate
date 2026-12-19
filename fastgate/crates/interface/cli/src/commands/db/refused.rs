@@ -49,7 +49,7 @@ pub(super) fn shard(_: &Loaded) -> fastgate_diag::Result<u64> {
     Err(fastgate_db::unavailable().into())
 }
 
-pub(in crate::commands) fn finish_workers(lease: &Lease) -> Result<(), Failure> {
+pub(super) fn finish_workers(lease: &Lease) -> Result<(), Failure> {
     if lease.external_memory() == 0 {
         Ok(())
     } else {
