@@ -148,13 +148,18 @@ fn an_output_added_to_a_persons_own_file_counts() {
     assert_eq!(project.ran() - before, 1, "{said}");
 }
 
+/// A file Git tracks is never left out as the run's own output: its text is an input like any
+/// other's. The run that writes into it may store a pass, keyed on the text it found, but its last
+/// lines reach the file only after that, so the next run finds other text and runs fresh. Whether a
+/// second run into the same file reruns depends on when fastgate's own lines land, so no test
+/// relies on it.
 #[test]
 fn an_output_that_git_tracks_counts() {
     let project = Project::command(COMMAND);
     project.write("out.txt", "committed");
     commit(project.root(), "a file that Git tracks");
     assert_eq!(project.sending(&["run"], Sent::Both, "out.txt"), 1);
-    assert_eq!(project.sending(&["run"], Sent::Both, "out.txt"), 1);
+    project.fresh_once("out.txt holds the last run's output");
     assert_eq!(project.picked(Some("out.txt")), ["t"]);
 }
 
