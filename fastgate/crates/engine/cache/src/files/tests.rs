@@ -3,6 +3,7 @@ use seen::Seen;
 use std::cell::{Cell, RefCell};
 use std::fs::{self, File, FileTimes};
 use std::process::Command;
+use std::sync::atomic::AtomicU64;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -20,6 +21,8 @@ type Hook = Box<dyn FnOnce()>;
 thread_local! {
     /// How far this thread's looks are ahead of the clock, so a fixture's new files are quiet.
     pub(super) static AHEAD: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    /// The caller and its parallel readers share a counter for this test alone.
+    pub(super) static HASHED: Arc<AtomicU64> = Arc::default();
     static IGNORED_LISTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static AFTER_LIST: RefCell<Option<Hook>> = const { RefCell::new(None) };
     static AFTER_READ: RefCell<Option<Hook>> = const { RefCell::new(None) };

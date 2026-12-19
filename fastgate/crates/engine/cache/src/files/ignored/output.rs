@@ -2,7 +2,7 @@
 
 use super::Digests;
 use super::cover::Cover;
-use super::walk::{Folder, too_much};
+use super::walk::{Folder, runs, too_much};
 use crate::files::pool::each;
 use crate::files::scan::{Scan, Table};
 use crate::files::seen::{Look, Seen};
@@ -197,8 +197,18 @@ fn one(look: &Look, path: &str, read: bool, hint: Option<&Seen>) -> Result<Seen,
         };
         return Ok(seen.opened());
     }
-    if read || forbidden(Path::new(path)) {
-        return look.at(path, hint);
+    // A program may be restored with its old size and time, and changing
+    // a link's destination need not touch the link. The content index checks
+    // both revisions before reusing a digest, even above the folder limits.
+    let program = meta.is_symlink() || runs(path, &meta);
+    if read || program || forbidden(Path::new(path)) {
+        let seen = look.at(path, hint)?;
+        if program && seen.unopened {
+            return Err(Stop::Refused(
+                "a protected program or link target cannot be verified by content".into(),
+            ));
+        }
+        return Ok(seen);
     }
     let seen = look.private(stamp, None).opened();
     Ok(Seen {

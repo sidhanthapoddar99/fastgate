@@ -4,6 +4,7 @@
 mod kind;
 mod links;
 mod list;
+pub(super) use kind::runs;
 pub(super) use links::Chain;
 
 use super::cover::Cover;
