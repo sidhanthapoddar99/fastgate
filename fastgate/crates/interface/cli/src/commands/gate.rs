@@ -1,6 +1,7 @@
 //! Run the project's native checks and test suite under one machine grant.
 
 mod capture;
+mod exact;
 mod git_target;
 pub(super) mod limits;
 mod plan;
@@ -60,6 +61,10 @@ pub(crate) const SPEC: Spec = Spec {
                 run: "fastgate gate --git main --all",
                 does: "Exit 2: a branch has no checked-out files",
             },
+            Example {
+                run: "fastgate gate --all --exact 3f0c9e1d2b7a4c58e6f1a09b8d7c6e5f4a3b2c1d",
+                does: "Exit 3: the checkout is not exactly that commit, or holds uncommitted files",
+            },
         ],
         related: &["lint", "typecheck", "run", "check"],
         exit_codes: &[
@@ -105,6 +110,12 @@ fn command() -> Command {
                 .long("git")
                 .value_name("NAME")
                 .help("Gate this repository's worktree NAME, by path or as `git worktree list` names it, as if run inside it; branches and commits need a checkout"),
+        )
+        .arg(
+            Arg::new(exact::ARG)
+                .long(exact::ARG)
+                .value_name("COMMIT")
+                .help("Gate only while the checkout is exactly this full commit ID, with no uncommitted or untracked file"),
         )
         .arg(
             Arg::new("test-target")

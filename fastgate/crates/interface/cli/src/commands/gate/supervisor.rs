@@ -37,6 +37,7 @@ pub(super) fn run(
 ) -> Result<Vec<Diagnostic>, Failure> {
     let loaded = run::session_environment::load(args)?;
     let repo = Repo::open(&loaded.root)?;
+    super::exact::check(args, &repo)?;
     if let Some(worker) = &ctx.run_worker {
         crate::frame::worker::receive_known(ctx, 0);
         // The supervisor holds the checkout lock for its worker.

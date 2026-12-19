@@ -86,6 +86,7 @@ Runs four rungs in order, under one share of the machine:
 - Read the verdict line. When the config has no unit for lint or typecheck, that rung is `could-not-run` and the gate exits 3 (FG9014), because a rung that checked nothing must not read as green. A project with no such unit on purpose writes `without = ["lint"]` or `["typecheck"]` under `[gate]`: the rung is then `no-work`, and the verdict line names it as left out. `rungs_without_unit` in `--json` lists both kinds.
 - When the config has units for a rung but none can be selected, the rung is `could-not-run` and the gate exits 3 (FG9014).
 - The gate reuses passes as `run` does. `--no-cache` runs every target and unit fresh.
+- `--exact <commit>` gates the checkout only while HEAD is that full commit ID and nothing is uncommitted or untracked, else exits 3. A script that lands what the gate passed uses it, as `fastgate merge` does.
 - `--test-target <name>` runs only that test target under the gate's lock. Repeat it for more. `--test-all` runs every default and affected test target without the other rungs.
 
 **One gate per checkout.** A gate locks its checkout. While another gate or a `fastgate run` holds it, a gate does not wait: it exits 3 at once with FG8011, "the gate could not lock the checkout". Wait for the other one to end, or gate another worktree.
