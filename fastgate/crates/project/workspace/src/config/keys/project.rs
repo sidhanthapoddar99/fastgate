@@ -118,7 +118,8 @@ pub struct ProjectFile {
     /// Warnings about the starting folder and files outside the declared boundaries.
     #[serde(default)]
     pub warnings: Warnings,
-    /// Explicit ownership rules, tried in order before boundary paths.
+    /// Ownership rules for the paths no active boundary owns, tried in order. A boundary that owns a
+    /// path always wins over a rule.
     #[serde(default)]
     pub rule: Vec<Sourced<RuleDef>>,
     /// Owners that are not targets, by name. A group reaches other names or selects targets.

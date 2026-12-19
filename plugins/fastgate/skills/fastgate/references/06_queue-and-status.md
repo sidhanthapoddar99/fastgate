@@ -39,6 +39,13 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 | the run already had about the most its limits allow | set `threads` on the target to a smaller number, or raise `[share] memory` in `fastgate.toml` |
 | the machine was short of memory | wait until `fastgate queue` shows free memory, then run again |
 
+## Check the machine: `fastgate doctor`
+
+`fastgate doctor` shows what fastgate can measure on this machine: whether disk writes are counted, the memory Rust builds may keep, and the disk space each checkout takes. Run it when a run stops for memory or for disk, or when `fastgate status` shows writes as `unknown`, and read its advice to the user.
+
+- `fastgate doctor --ram-retained-mib <n> --ram-peak-mib <n> --ram-checkouts <n>` says whether that many checkouts' kept builds fit beside one active build. Use it to choose `[ram] budget`, which only the user sets, in the home's file.
+- `fastgate doctor --fix io-accounting` changes the user's systemd settings and asks on the terminal. Only the user runs it.
+
 ## Limits for one project or target
 
 | Key | Effect |

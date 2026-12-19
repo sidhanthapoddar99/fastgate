@@ -216,7 +216,7 @@
       "items": {
         "$ref": "#/$defs/RuleDef"
       },
-      "description": "Explicit ownership rules, tried in order before boundary paths.",
+      "description": "Ownership rules for the paths no active boundary owns, tried in order. A boundary that owns a\npath always wins over a rule.",
       "default": []
     },
     "group": {

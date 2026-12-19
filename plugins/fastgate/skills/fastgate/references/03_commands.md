@@ -1,6 +1,8 @@
 # The commands that check a change
 
-Project commands read `fastgate.toml` from the current folder upward. `--config <path>` reads another file beside a required `fastgate.toml`, and `--json` prints one document on stdout. `fastgate <command> --help` lists every flag and exit code.
+Project commands read `fastgate.toml` from the current folder upward. `--config <path>` reads another file beside a required `fastgate.toml`, and `--json` prints one document on stdout. `fastgate <command> --help` lists every flag and exit code. `fastgate help <command> --json` prints the same for a script, and `fastgate help --json` prints every command, flag, default, example, exit code and variable of the installed version. Look a flag up there before you use one this skill does not name, because the program describes its own version.
+
+Variables set in the shell change every command without a flag: `FASTGATE_CONFIG` names another config file, `FASTGATE_TIER` and `FASTGATE_BUDGET` set the tier and the time budget, and `FASTGATE_CONFIG_DIR` reads machine settings from another folder. Check for them with `env | grep FASTGATE_` when a command does not behave as this skill says.
 
 ## Run in another folder or worktree
 
@@ -24,6 +26,8 @@ The commands do not share one default:
 | `fastgate lint`, `fastgate typecheck` | the uncommitted changes | `--changed main` |
 
 - `--changed <ref>` and `--delta <ref>` mean the changes since the merge base of `<ref>` and `HEAD`, committed or not.
+- On `gate`, `--changed` is a switch that takes no ref and is the default: the uncommitted changes. `fastgate gate --changed main` is a usage error (FG1001, exit 2). Name branch work on `gate` with `--delta main`. `run` takes both `--changed <ref>` and `--delta <ref>`.
+- When nothing changed, `run --changed` exits 3 (FG6026), because it checked nothing. `gate` passes and says that nothing changed, and `lint` and `typecheck` exit 0. A ref that does not exist makes `gate --delta` exit 3 and the other commands exit 2.
 - `fastgate gate --all` checks every default and affected target.
 - A new untracked file counts as changed, so you need no `git add` for it.
 - The file that this command's own output goes to is no change, as in `fastgate run --changed HEAD > out.txt`. That holds only when Git does not track it and it is empty when the run starts. Put the file of `| tee out.txt` outside the project or in `.gitignore`, because fastgate cannot tell who writes it.
@@ -69,10 +73,12 @@ Runs four rungs in order, under one share of the machine:
 
 | Rung | What it runs |
 |---|---|
-| lint | the selected lint and format units (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`) |
-| typecheck | the selected typecheck units (`mypy`, `ty`, `tsc`, `clippy`), over their full scope |
+| lint | the selected native lint and format units (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`), and the selected command units with `rung = "lint"` or `"format"` |
+| typecheck | the selected native typecheck units (`mypy`, `ty`, `tsc`, `clippy`), over their full scope, and the selected command units with `rung = "typecheck"` |
 | test | the selected test targets, as `fastgate run` would |
-| check | the full `fastgate check` |
+| check | the full `fastgate check`, then the selected command units with `rung = "check"`, on the tree as the tests left it, compared with the commit the gate began from |
+
+A command unit is a `runner = "command"` target with a `rung` (`02_config.md` § Lint, format and typecheck units, and `12_worked-examples.md` § Command units on the gate's rungs). It reuses its pass when nothing it reads changed, as a test target does, and its rung's row in `--json` lists it under `details.commands`. Native lint, format and Clippy units run every time, and a `tsc`, `mypy` or `ty` unit reuses its pass (`04_reuse.md` § Typecheck units).
 
 | A rung ends as | Meaning | The gate |
 |---|---|---|
@@ -85,6 +91,14 @@ Runs four rungs in order, under one share of the machine:
 
 - Read the verdict line. When the config has no unit for lint or typecheck, that rung is `could-not-run` and the gate exits 3 (FG9014), because a rung that checked nothing must not read as green. A project with no such unit on purpose writes `without = ["lint"]` or `["typecheck"]` under `[gate]`: the rung is then `no-work`, and the verdict line names it as left out. `rungs_without_unit` in `--json` lists both kinds.
 - When the config has units for a rung but none can be selected, the rung is `could-not-run` and the gate exits 3 (FG9014).
+- Every changed source file that a boundary owns, or that a target reads, needs a native unit that checks it and passes, on each of the lint and typecheck rungs the gate runs. These are the kinds it covers:
+  - on both rungs: `.rs`, `.py`, `.pyi`, `.pyw`, `.ts`, `.tsx`, `.mts` and `.cts`, except a declaration file such as `.d.ts` on the typecheck rung;
+  - on the lint rung: `.js`, `.jsx`, `.mjs` and `.cjs`;
+  - on the typecheck rung: those JavaScript files when a `tsc` unit's `tsconfig.json` checks JavaScript.
+
+  Other files, such as `.go`, `.c` or `.cs`, need no native unit. When a file of these kinds has none, that rung is `could-not-run` and the gate exits 3 (FG9016), because no tool looked at the file. A command unit never counts for this, so ESLint alone does not cover a `.ts` file. A project with tsc on the typecheck rung and a Rust crate needs Clippy on that rung too: give the two Clippy units the same `root`, `version` and `args`, so the second one reuses the first one's result. A Rust file that no `mod` line reaches is never covered, so delete it or wire it in.
+- `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than its share, within the queue's and the project's limits. Use them on a shared machine instead of changing the reserve, which needs the user's yes.
+- The check rung compares the tree with the commit the gate began from. A commit made while the tests ran is still checked, and a base that is no longer an ancestor of `HEAD` is a fault.
 - When the run's private database servers cannot be retired after the rungs, the rungs keep their verdicts and the cleanup error is added beside them: a gate that was green exits 3, a red one stays 1. `fastgate db gc --stop` retires the servers once nothing of the run is alive.
 - The gate reuses passes as `run` does. `--no-cache` runs every target and unit fresh.
 - `--exact <commit>` gates the checkout only while HEAD is that full commit ID and nothing is uncommitted or untracked, else exits 3. A script that lands what the gate passed uses it, as `fastgate merge` does.
@@ -118,12 +132,12 @@ Runs four rungs in order, under one share of the machine:
 
 ## `fastgate lint` and `fastgate typecheck`
 
-Each runs one rung of the gate on its own. Neither edits a file.
+Each runs one rung of the gate on its own, with the native units only. Neither edits a file.
 
 - `fastgate lint [unit]` runs the lint and format units over the changed files. A change to `fastgate.toml` or to a tool's config makes a unit check its whole scope. rustfmt then checks only the files that use the config. Clippy always checks the selected packages in full.
 - `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. For Rust this runs Clippy.
 
-Both exit 0 when no change needed a check.
+Both exit 0 when no change needed a check. When a change selects a command unit, both stop with exit 3 (FG9014) and name `fastgate gate`, which runs it, and `fastgate run <name>`, which runs it alone. So prove a change with `fastgate gate`, not with `lint` and `typecheck`.
 
 ## Reading results afterwards
 
@@ -137,7 +151,13 @@ Both exit 0 when no change needed a check.
 
 - `fastgate last` exits 0 also when the run it shows had failed, so read its verdict line.
 - It exits 3 when a newer run still runs or was killed. The first line says so, and the report below it is the older one.
-- Bare `fastgate`, or `fastgate tui`, opens the live view in a terminal. Without a terminal it prints the help and exits 2 (FG1006). The live view shows runs as they happen, a Details section for the selected run (each target with its state or time, and the threads, memory and disk writes the run used), analytics, the machine, and the Settings section (`02_config.md` § Where the config lives). It takes the mouse: a click selects a page or a row, the wheel scrolls, also Details, and resting on a bar or a target says what it shows. Hold Shift to select text in it.
+- Bare `fastgate`, or `fastgate tui`, opens the live view in a terminal. Never open it yourself, because it waits for keys; read `fastgate status --machine --json` instead. Without a terminal, bare `fastgate` prints the help and exits 2 (FG1006), and `fastgate tui` exits 3 (FG1015). Bare `fastgate` stays out of the view when `FASTGATE_NO_TUI=1` or `TERM=dumb` is set. The live view shows runs as they happen, a Details section for the selected run (each target with its state or time, and the threads, memory and disk writes the run used), analytics, the machine, and the Settings section (`02_config.md` § Where the config lives). It takes the mouse: a click selects a page or a row, the wheel scrolls, also Details, and resting on a bar or a target says what it shows. Hold Shift to select text in it.
+
+## `fastgate drift`
+
+`fastgate drift --base main` looks at the branch's diff for two signs that an agent drifted: a change that weakens a test, such as a new skip or a looser numeric bound (FG1017), and five or more fix or revert commits in a day that keep growing one folder (FG1018). It exits 1 when it finds either, 0 when it finds none and 3 when Git cannot be read. Bare `fastgate drift` compares with `HEAD`, so it sees only uncommitted edits.
+
+Run it before you hand over a branch, beside `fastgate gate --delta main`. A finding is a question to answer in your reply, not a failure to hide: say why the test changed, or undo the change.
 
 ## Updating fastgate
 

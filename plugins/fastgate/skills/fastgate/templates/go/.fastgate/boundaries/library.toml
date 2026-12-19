@@ -6,3 +6,12 @@ uses = ["workspace"]
 runner = "go"
 cwd = "shared"
 reaches = ["api", "worker"]
+
+# `go vet` over the module, on the gate's lint rung. A command unit runs when its target runs, keeps
+# its pass while nothing it reads changed, and fails the rung when it exits non-zero.
+[target.shared-vet]
+runner = "command"
+rung = "lint"
+cwd = "shared"
+command = ["go", "vet", "./..."]
+follows = ["shared"]

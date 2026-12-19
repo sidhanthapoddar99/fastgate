@@ -43,6 +43,8 @@ changed_owner() {
   case "$1" in
     plugins/fastgate/skills/fastgate/templates/*)
                              echo "fastgate|a skill template; the fastgate test loads every one"; return ;;
+    plugins/fastgate/skills/fastgate/references/*)
+                             echo "fastgate|a skill reference; a fastgate test checks it names every key and command"; return ;;
     plugins/*)               echo "check|a skill's instructions; only the check rung reads them"; return ;;
   esac
   target=$(gate_target_of "$1")

@@ -1,7 +1,7 @@
 # The repository's checks of the whole tree, the ones `ctl gate` runs as its lint and
 # typecheck rungs, so `fastgate gate` and `fastgate merge` cover them too: rustfmt and Clippy over
 # the Cargo workspace, and `cargo check` for each cross target that `fastgate/rust-toolchain.toml`
-# lists. A target in this folder runs by name alone unless it sets `selection`, so each one sets it.
+# lists. Each one sets `selection = "default"` so a reader sees how it is chosen.
 # Each one's `reads` selects it, and keys the pass of a command unit. Paths count from the
 # repository's root.
 paths = ["fastgate/clippy.toml"]

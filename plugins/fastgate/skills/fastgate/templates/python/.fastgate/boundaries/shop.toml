@@ -29,6 +29,14 @@ version = "2.4.1"
 paths = ["src", "tests"]
 follows = ["unit"]
 
+# `ruff format` has no native unit, so it runs as a command unit on the format rung, which the gate
+# shows in its lint row. Ruff's lint unit above still covers the changed .py files.
+[target.ruff-format]
+runner = "command"
+rung = "format"
+command = [".venv/bin/ruff", "format", "--check"]
+follows = ["unit"]
+
 # Tests that start PostgreSQL with Testcontainers. They are slow, so they are opt-in:
 #   fastgate run integration
 # Naming the image lets the target keep its pass until the image changes. That holds only while
