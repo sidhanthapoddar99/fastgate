@@ -30,7 +30,17 @@ pub(crate) struct WholeHandoff {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     behind: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    widened: Option<Vec<u8>>,
+    widened: Option<WidenedHandoff>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WidenedHandoff {
+    /// Whether this widened look is an unscoped full-checkout look (`""`) rather than a target's
+    /// whole-reach look.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    checkout: bool,
+    bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,8 +62,24 @@ impl Whole {
         }
         let widened = if Arc::ptr_eq(&self.kept.files, base_files) {
             None
+        } else if base_files
+            .widened(target)
+            .is_some_and(|wide| Arc::ptr_eq(&wide, &self.kept.files))
+        {
+            Some(WidenedHandoff {
+                checkout: false,
+                bytes: base_files.export_widened(target)?,
+            })
+        } else if base_files
+            .widened("")
+            .is_some_and(|wide| Arc::ptr_eq(&wide, &self.kept.files))
+        {
+            Some(WidenedHandoff {
+                checkout: true,
+                bytes: base_files.export_widened("")?,
+            })
         } else {
-            Some(base_files.export_widened(target)?)
+            return None;
         };
         let opens = match &self.opens {
             None => None,
@@ -111,7 +137,10 @@ impl Whole {
         until: Instant,
     ) -> Option<Self> {
         let files = match handoff.widened {
-            Some(bytes) => base_files.import_widened(target, &bytes, place, project)?,
+            Some(wide) => {
+                let key = if wide.checkout { "" } else { target };
+                base_files.import_widened(key, &wide.bytes, place, project)?
+            }
             None => Arc::clone(base_files),
         };
         let root = files.root().join(&place.repo.prefix);

@@ -324,3 +324,57 @@ fn handoff_rejects_wrong_env_tampered_bytes_and_omits_secret_values() {
         "mismatched env must fall back cleanly to taking a fresh before snapshot"
     );
 }
+
+#[test]
+fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_note() {
+    let fixture = Fixture::new(&[]);
+    let coord_lang = CountingLang::default();
+    let coord_langs = Languages::new().with(&coord_lang);
+    let coord_dir = fixture.claim("coord");
+    let mut coord = fixture.run(&coord_dir, &coord_langs);
+    let _ = coord.decide_all(&fixture.asked());
+
+    let pending = coord.pending.get_mut("alpha").expect("pending alpha");
+    pending
+        .before
+        .computed
+        .insert("scripts/run.sh:4".to_owned());
+    pending.before.test_files = Some(vec!["a.test.ts".to_owned(), "b.test.ts".to_owned()]);
+    pending.before.data_note = " (data note once)".to_owned();
+    if let Some((_, note)) = coord.decisions.get_mut("alpha") {
+        note.why.push_str(" (data note once)");
+    }
+
+    let bytes = coord
+        .before_handoff()
+        .expect("coordinator exports handoff")
+        .to_bytes()
+        .expect("encode");
+
+    let worker_lang = CountingLang::default();
+    let worker_langs = Languages::new().with(&worker_lang);
+    let worker_dir = fixture.claim("worker");
+    let mut worker = fixture.run(&worker_dir, &worker_langs);
+    worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
+    let _ = worker.decide_all(&fixture.asked());
+    assert_eq!(worker_lang.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        worker.test_files("alpha"),
+        Some(&["a.test.ts".to_owned(), "b.test.ts".to_owned()][..]),
+        "worker must preserve keyed test_files from coordinator handoff"
+    );
+    assert!(
+        worker.wrong.iter().any(
+            |d| d.code.id == fastgate_diag::codes::select::COMPUTED_PROGRAM.id
+                && d.cause.contains("scripts/run.sh:4")
+        ),
+        "worker must emit COMPUTED_PROGRAM warning from handoff: {:?}",
+        worker.wrong
+    );
+    let why = &worker.decisions["alpha"].1.why;
+    assert_eq!(
+        why.matches("(data note once)").count(),
+        1,
+        "data_note must not be appended twice: {why}"
+    );
+}

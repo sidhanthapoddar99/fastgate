@@ -1377,6 +1377,16 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "data-names": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "Exact filenames used as data in each project-relative script. A parsed command still counts."
+        },
         "reuse": {
           "$ref": "#/$defs/Reuse",
           "description": "Which earlier passes a run reuses. `false` is `--no-cache` for every run.",

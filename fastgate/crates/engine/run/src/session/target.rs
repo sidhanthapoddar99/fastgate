@@ -146,7 +146,7 @@ pub(super) fn run(
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
     isolated_env: Option<BTreeMap<String, String>>,
-    probes: Option<crate::verdict_cache::Probes<'_>>,
+    (probes, test_files): (Option<crate::verdict_cache::Probes<'_>>, Option<&[String]>),
 ) -> Leaf {
     let scoped_target = In {
         run: req.scoped.get(t.name).unwrap_or(t.run),
@@ -199,6 +199,7 @@ pub(super) fn run(
         placement: Some(&placement),
         builder_compiler: t.compiler,
         probes,
+        test_files,
         afterwards: &afterwards,
         programs,
         replay,

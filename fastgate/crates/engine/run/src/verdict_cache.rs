@@ -35,6 +35,7 @@ pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use handoff::BeforeHandoff;
+pub use reach::check_data_names;
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
@@ -95,6 +96,7 @@ pub struct Run<'a> {
     scoped: &'a BTreeMap<String, TargetRun>,
     languages: &'a Languages<'a>,
     answers: tools::Answers,
+    sources: reach::Sources,
     reload: Reload<'a>,
     run_id: &'a str,
     dir: &'a fastgate_base::fs::claimed::Claimed,
@@ -260,6 +262,7 @@ impl<'a> Run<'a> {
             scoped: run.scoped,
             languages: run.languages,
             answers: tools::Answers::new(keys),
+            sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
             reload,
             run_id: run.run_id,
             dir: run.dir,
@@ -507,7 +510,7 @@ impl<'a> Run<'a> {
             let (_, note) = self
                 .decisions
                 .entry(target.name.clone())
-                .or_insert_with(|| (None, fresh(unpermitted_reason_for(loaded, &target.name))));
+                .or_insert_with(|| (None, unpermitted_reason_for(loaded, &target.name)));
             if target.rested() > 0 {
                 note.why.push_str(&format!(
                     ". {} of its packages that can start programs rested, because the change holds only \
@@ -795,8 +798,14 @@ impl<'a> Run<'a> {
 }
 
 /// Why a target the run never looked up reuses nothing.
-fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> Cow<'static, str> {
-    permit::refusal(loaded, target).unwrap_or_else(|| "a run of chosen cases reuses no pass".into())
+fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> VerdictNote {
+    match permit::refusal(loaded, target) {
+        Some(reason) => VerdictNote {
+            code: reason.code.map(|code| code.id.to_owned()),
+            ..fresh(reason.why)
+        },
+        None => fresh("a run of chosen cases reuses no pass"),
+    }
 }
 
 impl Run<'_> {
@@ -958,6 +967,7 @@ fn config_unchanged(loaded: &Loaded, options: &LoadOptions) -> bool {
 fn fresh(why: impl Into<String>) -> VerdictNote {
     VerdictNote {
         state: VerdictState::Fresh,
+        code: None,
         why: why.into(),
         changed: Vec::new(),
         changed_environment: ChangedEnvironment::Unchanged,

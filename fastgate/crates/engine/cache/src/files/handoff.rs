@@ -101,9 +101,10 @@ impl Files {
         })
     }
 
-    /// Encodes only the rows widened for `target` beyond this base look, when one was widened.
-    pub(crate) fn export_widened(&self, target: &str) -> Option<Vec<u8>> {
-        let wide = self.widened(target)?;
+    /// Encodes only the rows widened under `key` (a target name for whole-reach or `""` for a full
+    /// checkout look) beyond this base look, when one was widened.
+    pub(crate) fn export_widened(&self, key: &str) -> Option<Vec<u8>> {
+        let wide = self.widened(key)?;
         if wide.table.paths.len() != self.table.paths.len() {
             return None;
         }
@@ -132,10 +133,11 @@ impl Files {
         Some(out.0)
     }
 
-    /// Restores a widened look for `target` onto `self` and registers it in `self.widened`.
+    /// Restores a widened look under `key` (a target name for whole-reach, or `""` for an unscoped
+    /// full checkout look) onto `self` and registers it in `self.widened`.
     pub(crate) fn import_widened(
         &self,
-        target: &str,
+        key: &str,
         bytes: &[u8],
         place: &Place<'_>,
         project: &ProjectFile,
@@ -159,10 +161,14 @@ impl Files {
         if !input.0.is_empty() {
             return None;
         }
-        let scopes = Arc::new(Scopes::of(place, project, ([target], true)).ok()?);
+        let scopes = if key.is_empty() {
+            None
+        } else {
+            Some(Arc::new(Scopes::of(place, project, ([key], true)).ok()?))
+        };
         let wide = Arc::new(Files {
             repo: self.repo.clone(),
-            scopes: Some(scopes),
+            scopes,
             root: self.root.clone(),
             folder: self.folder.clone(),
             exclude: self.exclude.clone(),
@@ -182,7 +188,7 @@ impl Files {
             hashed: 0,
             unwritten: 0,
         });
-        self.keep_widened(target, &wide);
+        self.keep_widened(key, &wide);
         Some(wide)
     }
 

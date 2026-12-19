@@ -181,6 +181,22 @@ changes the exit code.",
     next: Some("fastgate help selection"),
 };
 
+pub const COMPUTED_PROGRAM: Code = Code {
+    id: "FG4024",
+    exit: ExitClass::Usage,
+    title: "a script chooses a program at run time",
+    explain: "The command may read files outside its target's boundary. Its pass counts all tracked files. Use a literal program name to narrow the inputs. If the program reads external state, set `cache-inputs = \"never\"` on the target.",
+    next: Some("fastgate help selection"),
+};
+
+pub const STALE_DATA_NAME: Code = Code {
+    id: "FG4025",
+    exit: ExitClass::Usage,
+    title: "a data name no longer matches its script",
+    explain: "Check the file and names under cache.data-names. Remove an entry when the script or word is gone.",
+    next: Some("fastgate config explain cache.data-names"),
+};
+
 pub const ALL: &[&Code] = &[
     &BAD_GLOB,
     &UNKNOWN_NAME,
@@ -198,4 +214,6 @@ pub const ALL: &[&Code] = &[
     &EXCLUDED_CHECK_TRIGGER,
     &TEST_INPUTS_UNKNOWN,
     &SAME_TESTS,
+    &COMPUTED_PROGRAM,
+    &STALE_DATA_NAME,
 ];

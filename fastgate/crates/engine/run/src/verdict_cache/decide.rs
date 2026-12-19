@@ -497,6 +497,7 @@ impl<'a> Run<'a> {
             Ok(before) => before,
             Err(why) => return Err((target, why.0)),
         };
+        self.warn_computed(&before.computed);
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
@@ -581,14 +582,31 @@ impl<'a> Run<'a> {
         self.wait(looked, Some(pass));
     }
 
+    /// Emits each `COMPUTED_PROGRAM` warning in `computed` once on this run.
+    pub(super) fn warn_computed(&mut self, computed: &BTreeSet<String>) {
+        for site in computed {
+            let cause = format!(
+                "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
+            );
+            let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
+            if !self.wrong.iter().any(|d| d.cause == cause) {
+                self.wrong.push(fastgate_diag::Diagnostic::warning(
+                    &fastgate_diag::codes::select::COMPUTED_PROGRAM,
+                    cause,
+                ));
+            }
+        }
+    }
+
     /// Keeps the note of a target that runs fresh, and what its run needs to store the pass it
     /// proves, or to compare with `sampled`, the matching pass it verifies.
     pub(super) fn wait(&mut self, looked: Looked, sampled: Option<VerdictPass>) {
         let Looked {
             target,
             mut pending,
-            note,
+            mut note,
         } = looked;
+        note.why.push_str(&pending.before.data_note);
         pending.sampled = sampled;
         self.plan_watch(&target, &mut pending);
         // A read audit reports what a pass would count with no record: it reads none.
@@ -629,6 +647,7 @@ impl<'a> Run<'a> {
                 false => format!(" of {part} alone, not of the whole target"),
             });
         }
+        note.why.push_str(&pending.before.data_note);
         self.decisions.insert(target, (Some(pending.key), note));
         let reused = ReusedPass {
             origin: pass.origin,

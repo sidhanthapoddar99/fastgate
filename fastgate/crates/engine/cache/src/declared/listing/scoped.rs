@@ -176,21 +176,40 @@ impl<'a> Listing<'a> {
         if self.files().covers_whole(target) {
             return Ok(None);
         }
+        self.extended(target, until, || {
+            Scopes::of(&self.place, project, ([target], true))
+                .map(Arc::new)
+                .map(Some)
+        })
+    }
+
+    /// All computed launches share one full look per moment, even when
+    /// their individual targets would otherwise widen different scopes.
+    pub fn checkout(&self, until: Instant) -> Result<Option<Arc<Self>>, Unkeyable> {
+        if !self.files.is_scoped() {
+            return Ok(None);
+        }
+        // An empty name cannot identify a configured target.
+        self.extended("", until, || Ok(None))
+    }
+
+    fn extended(
+        &self,
+        target: &str,
+        until: Instant,
+        scope: impl FnOnce() -> Result<Option<Arc<Scopes>>, Unkeyable>,
+    ) -> Result<Option<Arc<Self>>, Unkeyable> {
         let cell = {
             let mut cells = self.wide.lock().unwrap_or_else(PoisonError::into_inner);
             Arc::clone(cells.entry(target.to_owned()).or_default())
         };
         let look = || {
-            let scopes = Scopes::of(&self.place, project, ([target], true))?;
+            let scopes = scope()?;
             let earlier = self
                 .earlier
                 .as_ref()
                 .and_then(|files| files.widened(target));
-            let files = Arc::new(self.files().widen(
-                Arc::new(scopes),
-                earlier.as_deref(),
-                until,
-            )?);
+            let files = Arc::new(self.files().widen(scopes, earlier.as_deref(), until)?);
             let moved = match &earlier {
                 Some(earlier) => files.moved_since(earlier),
                 None => self.moved().to_vec(),

@@ -147,3 +147,102 @@ fn capacity_notices_ignore_reads_and_heartbeats_but_wake_on_peer_releases() {
         assert!(wakes(kind, "leases/peer.run"), "{kind:?}");
     }
 }
+
+#[test]
+fn a_supplemental_claim_under_a_grown_parent_never_inherits_parent_accounting() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let (lease, q) = running(&store);
+    let events = lease.subscribe(q, 8, || {}).unwrap();
+    assert_eq!(events.grow(&lease, 1, 4).unwrap(), 4);
+
+    let mut claim_queue = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
+    claim_queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
+    claim_queue.cgroups.clear();
+    let mut ask = model::Ask::none();
+    ask.locks
+        .insert("claim-lock".into(), model::LockMode::Exclusive);
+    let _claim = claim_queue
+        .grant_supplemental_claim(&lease, ask)
+        .expect("grant supplemental claim under grown parent");
+
+    let scan = store.scan().expect("queue scan succeeds");
+    scan.require_complete()
+        .expect("grown parent plus supplemental claim must not trigger FG8003");
+    let claim = scan
+        .leases
+        .iter()
+        .find(|live| live.lease.ticket.supplemental_parent().is_some())
+        .expect("supplemental claim lease present");
+    assert_eq!(claim.charged_threads(), 0);
+    let record = store
+        .launch_record(claim.lease.run())
+        .expect("read claim launch record")
+        .expect("claim launch record exists");
+    assert_eq!(record.expanded_threads, None);
+    assert_eq!(record.remaining_threads, None);
+    assert_eq!(record.external_memory, None);
+    assert!(record.external_services.is_empty());
+    assert_eq!(record.reservation, None);
+    assert_eq!(record.ack, None);
+}
+
+fn populated_parent() -> LaunchRecord {
+    use crate::scope::SliceOwnership;
+    use crate::store::reservation::Reservation;
+    use fastgate_exec::isolation::handle::Handle;
+    use std::num::NonZeroU64;
+    use std::path::PathBuf;
+
+    LaunchRecord {
+        format: LaunchRecord::admitted().format,
+        stage: Stage::Running,
+        boot_id: Some("boot-1".into()),
+        registered: Some(10),
+        ack: Some("ack-10".into()),
+        slice: Some("fg-run.slice".into()),
+        slice_dir: Some(PathBuf::from("/sys/fs/cgroup/fg-run.slice")),
+        scope: Some("fg-run.scope".into()),
+        slice_ownership: SliceOwnership::Created {
+            claim: fastgate_exec::isolation::ownership::description("fixture+abc.ack"),
+        },
+        supervisor: Some((123, 456)),
+        group: Some((789, 1011)),
+        unit: Some(Handle::Group {
+            leader: fastgate_base::process::Identity {
+                pid: 123,
+                birth: fastgate_base::process::Birth::Windows { creation: 7 },
+            },
+        }),
+        reservation: Some(Reservation::Returned),
+        expanded_threads: Some(8),
+        remaining_threads: Some(4),
+        external_memory: NonZeroU64::new(GIB),
+        external_services: ["pg-1".into()].into_iter().collect(),
+    }
+}
+
+#[test]
+fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() {
+    let parent = populated_parent();
+    let expected = LaunchRecord {
+        format: LaunchRecord::admitted().format,
+        stage: parent.stage,
+        boot_id: parent.boot_id.clone(),
+        registered: Some(99),
+        ack: None,
+        slice: parent.slice.clone(),
+        slice_dir: parent.slice_dir.clone(),
+        scope: parent.scope.clone(),
+        slice_ownership: parent.slice_ownership.clone(),
+        supervisor: parent.supervisor,
+        group: parent.group,
+        unit: parent.unit.clone(),
+        reservation: None,
+        expanded_threads: None,
+        remaining_threads: None,
+        external_memory: None,
+        external_services: Default::default(),
+    };
+    assert_eq!(LaunchRecord::for_supplemental_claim(parent, 99), expected);
+}

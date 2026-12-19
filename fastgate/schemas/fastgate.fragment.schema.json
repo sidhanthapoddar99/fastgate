@@ -351,6 +351,16 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "data-names": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "Exact filenames used as data in each project-relative script. A parsed command still counts."
+        },
         "reuse": {
           "$ref": "#/$defs/Reuse",
           "description": "Which earlier passes a run reuses. `false` is `--no-cache` for every run.",
@@ -1295,6 +1305,18 @@
           "type": "boolean",
           "description": "For pytest: split the test files into groups that run side by side. Defaults to true."
         },
+        "runtime": {
+          "description": "For Vitest, the runtime that starts its installed script. Defaults to Node.",
+          "$ref": "#/$defs/WebRuntime"
+        },
+        "test-files": {
+          "description": "For Bun, choose an exact set of files in place of `paths`.",
+          "$ref": "#/$defs/TestFiles"
+        },
+        "bunfig": {
+          "type": "string",
+          "description": "For Bun, a config file relative to the working directory."
+        },
         "isolate": {
           "type": "boolean",
           "description": "For Bun: give each test file its own globals. Defaults to true."
@@ -1596,6 +1618,33 @@
         }
       ],
       "description": "Which cases marked `#[ignore]` a Rust target runs."
+    },
+    "WebRuntime": {
+      "type": "string",
+      "enum": [
+        "node",
+        "bun"
+      ],
+      "description": "Runtime for a project's installed Vitest script."
+    },
+    "TestFiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "description": "Folder relative to the project root. Defaults to the test working folder.\nA prepared copy can run the same relative paths from a different working folder."
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs relative to this folder, in order. Include a match, or exclude it with a leading `!`.\nThe last match wins. At least one file must match.",
+          "minItems": 1
+        }
+      },
+      "description": "An exact Bun file selection, evaluated over Git-visible files."
     },
     "UnityMode": {
       "oneOf": [
@@ -1988,6 +2037,18 @@
         "split": {
           "type": "boolean",
           "description": "For pytest: split the test files into groups that run side by side. Defaults to true."
+        },
+        "runtime": {
+          "description": "For Vitest, the runtime that starts its installed script. Defaults to Node.",
+          "$ref": "#/$defs/WebRuntime"
+        },
+        "test-files": {
+          "description": "For Bun, choose an exact set of files in place of `paths`.",
+          "$ref": "#/$defs/TestFiles"
+        },
+        "bunfig": {
+          "type": "string",
+          "description": "For Bun, a config file relative to the working directory."
         },
         "isolate": {
           "type": "boolean",

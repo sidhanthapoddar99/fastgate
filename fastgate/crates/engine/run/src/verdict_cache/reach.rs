@@ -2,11 +2,18 @@
 //! name. Only files that Git lists are read, each once, and nothing is started. What cannot be
 //! followed counts as a mention of Git, because then nobody knows what it asks.
 
+mod argv;
 mod follow;
+mod javascript;
+mod judge;
+mod proof;
+pub use proof::check_data_names;
+mod shell;
+mod source;
+pub(super) use source::Sources;
 mod recipes;
 
-use super::containers;
-use super::self_selecting::{self, base};
+use super::self_selecting::base;
 use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_RUN_FILE_ENV, DB_WORKER_URLS_ENV};
 use fastgate_cache::Unkeyable;
 use fastgate_cache::files::Files;
@@ -35,31 +42,114 @@ pub(super) struct Reach {
     pub(super) words: BTreeSet<String>,
     /// A command may ask Git something, so the state of the repository is an input.
     pub(super) git: bool,
+    pub(super) computed: BTreeSet<String>,
+    /// A literal script was listed, but outside the original content scope.
+    pub(super) omitted: bool,
+    pub(super) declarations: BTreeSet<(String, String)>,
+    pub(super) data_files: BTreeSet<PathBuf>,
+    declared_paths: BTreeSet<PathBuf>,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,
 }
 
-/// One command, one recipe or one script's text.
+#[derive(Default)]
+struct Commands {
+    calls: Vec<Call>,
+    possible: Vec<String>,
+    data: Vec<proof::Inert>,
+    diagnostics: Vec<proof::Inert>,
+    declared: BTreeSet<String>,
+    settings: Vec<String>,
+    computed: BTreeSet<usize>,
+    unknown: bool,
+}
+
+struct Call {
+    words: Vec<String>,
+    cwd: Option<String>,
+}
+impl From<Vec<String>> for Call {
+    fn from(words: Vec<String>) -> Self {
+        Self { words, cwd: None }
+    }
+}
+
+impl Commands {
+    fn append(&mut self, other: Self) {
+        self.calls.extend(other.calls);
+        self.possible.extend(other.possible);
+        self.data.extend(other.data);
+        // An embedded program has a caller that can consume its diagnostics.
+        for message in other.diagnostics {
+            self.possible.extend_from_slice(message.words());
+        }
+        self.declared.extend(other.declared);
+        self.settings.extend(other.settings);
+        self.computed.extend(other.computed);
+        self.unknown |= other.unknown;
+    }
+}
+
+/// Parsed program positions, all original arguments, or the words of a source file.
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Call,
+    Arguments,
+    Source,
+}
+
+#[derive(Clone)]
 struct Line {
     words: Vec<String>,
+    settings: Vec<String>,
+    origin: Origin,
+    proof: Option<proof::Inert>,
+    inline: u8,
+    terminal: bool,
     /// Where its relative paths may begin, relative to the checkout's top.
     folders: Vec<PathBuf>,
     depth: u8,
     /// The file that holds it. `None` for the config's own words.
     from: Option<String>,
+    task: Option<String>,
     /// The words run whenever the target does, as a script may hold some that never do.
+    certain: bool,
+}
+
+impl Line {
+    fn caller(&self) -> Option<String> {
+        let path = self.from.as_ref()?;
+        Some(match &self.task {
+            Some(name) => format!("{path}#{name}"),
+            None => path.clone(),
+        })
+    }
+}
+
+/// Syntax is shared by file, but a relative child can be a different
+/// program for every working directory and engine environment.
+#[derive(Ord, PartialOrd, Eq, PartialEq)]
+struct Visit {
+    source: String,
+    forwarded: Vec<String>,
+    settings: Vec<String>,
+    terminal: bool,
+    inert: bool,
     certain: bool,
 }
 
 struct Reader<'a> {
     files: &'a Files,
+    sources: &'a Sources,
     env: &'a BTreeMap<String, String>,
     /// The target names the images of its containers, so a command may start them.
     containers: bool,
     queue: Vec<Line>,
     /// What was followed: a file, with the recipes taken from it.
-    seen: BTreeSet<String>,
+    seen: BTreeMap<Visit, BTreeMap<PathBuf, u8>>,
     found: Reach,
+    reasons: judge::Refusals,
+    callers: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// What `commands`, each with the folder it runs in, reach in the checkout of `files`. `Err` for a
@@ -67,111 +157,280 @@ struct Reader<'a> {
 /// asks a program with a state of its own. One that starts containers is such a program, unless
 /// `containers` says that the target names their images.
 pub(super) fn reach(
+    sources: &Sources,
     files: &Files,
     env: &BTreeMap<String, String>,
     containers: bool,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
 ) -> Result<Reach, Unkeyable> {
+    let reader = walk(sources, files, env, containers, commands);
+    if reader.reasons.is_empty() {
+        Ok(reader.found)
+    } else {
+        Err(reader.explain())
+    }
+}
+
+fn walk<'a>(
+    sources: &'a Sources,
+    files: &'a Files,
+    env: &'a BTreeMap<String, String>,
+    containers: bool,
+    commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
+) -> Reader<'a> {
     let mut reader = Reader {
+        sources,
         files,
         env,
         containers,
         queue: Vec::new(),
-        seen: BTreeSet::new(),
+        seen: BTreeMap::new(),
         found: Reach::default(),
+        reasons: Default::default(),
+        callers: BTreeMap::new(),
     };
     for (folder, argv) in commands {
         let folder = folder.strip_prefix(files.root()).unwrap_or(&folder);
-        reader.queue.push(Line {
-            words: argv
-                .iter()
-                .flat_map(|word| split(&expand(word, env)).collect::<Vec<_>>())
-                .collect(),
+        let terminal = proof::direct(&argv, env);
+        reader.enqueue(Line {
+            words: argv,
+            settings: Vec::new(),
+            origin: Origin::Call,
+            proof: None,
+            inline: 0,
+            terminal,
             folders: vec![folder.to_owned()],
             depth: 0,
             from: None,
+            task: None,
             certain: true,
         });
     }
     while let Some(line) = reader.queue.pop() {
-        reader.judge(&line)?;
+        reader.judge(&line);
         reader.follow(&line);
         reader.found.words.extend(line.words);
     }
-    Ok(reader.found)
+    reader
 }
 
 impl Reader<'_> {
-    fn judge(&mut self, line: &Line) -> Result<(), Unkeyable> {
-        let words: Vec<&str> = line.words.iter().map(String::as_str).collect();
-        let place = |from: &String| format!(" in `{from}`");
-        let place = line.from.as_ref().map(place).unwrap_or_default();
-        if let Some(choice) = self_selecting::choice(&words, line.certain) {
-            return Err(Unkeyable(format!(
-                "the target always runs, because `{choice}`{place} chooses its tests by Git's \
-                 history or the last run"
-            )));
-        }
-        let outside = |word: &&&str| ELSEWHERE.contains(&base(word));
-        if let Some(program) = words.iter().find(outside) {
-            return Err(Unkeyable(format!(
-                "the target always runs, because `{}`{place} has a state that no file shows",
-                base(program)
-            )));
-        }
-        self.containers(&words, &place)?;
-        if let Some(word) = session(&words) {
-            return Err(Unkeyable(format!(
-                "the target always runs, because `{word}`{place} reaches a database session that \
-                 no file shows"
-            )));
-        }
-        self.found.git |= words
-            .iter()
-            .any(|word| matches!(base(word), "eval" | "git"));
-        Ok(())
+    /// A new caller only has to propagate directories not already resolved
+    /// from this source at an equal or shallower depth.
+    fn first(&mut self, source: String, line: &mut Line) -> bool {
+        self.first_with(source, line, &[])
     }
 
-    /// Notes the engines that `words` start, or says why a pass cannot rest on their images.
-    fn containers(&mut self, words: &[&str], place: &str) -> Result<(), Unkeyable> {
-        let starts = |word: &&&str| containers::engine(word).is_some();
-        let Some(program) = words.iter().find(starts).map(|word| base(word)) else {
-            return Ok(());
+    fn first_with(&mut self, source: String, line: &mut Line, forwarded: &[String]) -> bool {
+        let mut settings = line.settings.clone();
+        settings.sort_unstable();
+        settings.dedup();
+        let visit = Visit {
+            source,
+            forwarded: forwarded.to_vec(),
+            settings,
+            terminal: line.terminal,
+            inert: line.proof.is_some(),
+            certain: line.certain,
         };
-        if !self.containers {
-            return Err(Unkeyable(format!(
-                "the target always runs, because `{program}`{place} has a state that no file \
-                 shows. `container-images` can name what its containers start from"
-            )));
-        }
-        if let Some(word) = containers::elsewhere(words) {
-            return Err(Unkeyable(format!(
-                "the target always runs, because `{word}`{place} sends `{program}` to another \
-                 engine, whose images are not asked for"
-            )));
-        }
-        let engines = words.iter().filter_map(|word| containers::engine(word));
-        self.found.engines.extend(engines);
-        Ok(())
+        let reached = self.seen.entry(visit).or_default();
+        line.folders.retain(|folder| {
+            let depth = reached.entry(folder.clone()).or_insert(u8::MAX);
+            let new = line.depth < *depth;
+            *depth = (*depth).min(line.depth);
+            new
+        });
+        !line.folders.is_empty()
     }
-}
 
-/// The word among `words` that opens a database session or takes a copy from one.
-fn session<'a>(words: &[&'a str]) -> Option<&'a str> {
-    let own = |word: &&&str| base(word) == "wrap-db" || names_session(word);
-    let pair = |pair: &&[&str]| {
-        pair[1] == "db" && base(pair[0]) == "fastgate"
-            || pair[0] == "db" && SESSION.contains(&pair[1])
-    };
-    let pair = || words.windows(2).find(pair).map(|_| "fastgate db");
-    words.iter().find(own).copied().or_else(pair)
-}
+    fn uncertain(&mut self, line: &Line, at: usize) {
+        if line.proof.is_some() {
+            return;
+        }
+        self.found.git = true;
+        self.found.computed.insert(format!(
+            "{}:{at}",
+            line.from.as_deref().unwrap_or("command")
+        ));
+    }
 
-fn names_session(word: &str) -> bool {
-    SESSION_NAMES.iter().any(|name| word.contains(name))
+    fn enqueue(&mut self, mut line: Line) {
+        if line.words.is_empty() {
+            return;
+        }
+        if line.origin == Origin::Call {
+            // The wrapper can select a Python environment or a toolchain of its own.
+            let skip = line.words.len() - argv::program(&line.words).len();
+            line.settings.extend(
+                line.words[..skip]
+                    .iter()
+                    .filter(|word| word.contains('='))
+                    .cloned(),
+            );
+            if let argv::Action::Shell(body) = argv::action(&line.words[skip..]) {
+                self.inline(&line, body);
+                return;
+            }
+            self.candidates(&line, &line.words, Origin::Arguments);
+            self.found.words.extend(line.words.drain(..skip));
+            for word in &mut line.words {
+                if word.contains('$') {
+                    *word = expand(word, self.env);
+                }
+            }
+        }
+        self.queue.push(line);
+    }
+
+    fn inline(&mut self, line: &Line, body: &str) {
+        if line.inline >= 8 {
+            self.candidates(line, &line.words, Origin::Arguments);
+            self.uncertain(line, 1);
+            return;
+        }
+        let expanded;
+        let source = if body.starts_with('$') && !body.contains(char::is_whitespace) {
+            expanded = expand(body, self.env);
+            if expanded.is_empty() {
+                self.uncertain(line, 1);
+            }
+            expanded.as_str()
+        } else {
+            body
+        };
+        let commands = self.sources.shell(source);
+        // The shell can execute any trailing positional parameter. Only
+        // substitute the exact body whose diagnostic spans were proved.
+        if !line.terminal || commands.diagnostics.is_empty() || source != body {
+            self.candidates(line, &line.words, Origin::Arguments);
+        } else {
+            let mut words = line.words.clone();
+            if let Some(at) = line
+                .words
+                .iter()
+                .position(|arg| std::ptr::eq(arg.as_str(), body))
+            {
+                words[at] = commands.possible.join(" ");
+            }
+            self.candidates(line, &words, Origin::Arguments);
+        }
+        self.commands(
+            &Line {
+                inline: line.inline + 1,
+                ..line.clone()
+            },
+            &commands,
+        );
+    }
+
+    fn candidates<'w>(
+        &mut self,
+        parent: &Line,
+        words: impl IntoIterator<Item = &'w String>,
+        origin: Origin,
+    ) {
+        let words = words
+            .into_iter()
+            .flat_map(|w| split(&expand(w, self.env)).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        if !words.is_empty() {
+            self.queue.push(Line {
+                words,
+                origin,
+                ..parent.clone()
+            });
+        }
+    }
+
+    fn commands(&mut self, parent: &Line, commands: &Commands) {
+        self.with_arguments(parent, commands, &[]);
+    }
+
+    fn with_arguments(&mut self, parent: &Line, commands: &Commands, forwarded: &[String]) {
+        if commands.unknown {
+            self.uncertain(parent, 1);
+        }
+        let mut settings = parent.settings.clone();
+        settings.extend(commands.settings.iter().cloned());
+        let inherited = Line {
+            terminal: false,
+            settings,
+            ..parent.clone()
+        };
+        self.evidence(parent, &inherited, commands);
+        self.launches(&inherited, commands, forwarded);
+    }
+
+    fn evidence(&mut self, parent: &Line, inherited: &Line, commands: &Commands) {
+        let extra = commands
+            .diagnostics
+            .iter()
+            .filter(|_| !parent.terminal)
+            .flat_map(|p| p.words());
+        self.candidates(
+            inherited,
+            commands.possible.iter().chain(extra),
+            Origin::Source,
+        );
+        self.found
+            .record_data(self.files.root(), parent, &commands.declared);
+        for proof in commands
+            .data
+            .iter()
+            .chain(commands.diagnostics.iter().filter(|_| parent.terminal))
+        {
+            let data = Line {
+                proof: Some(proof.clone()),
+                ..inherited.clone()
+            };
+            self.candidates(&data, proof.words(), Origin::Source);
+        }
+        for &at in &commands.computed {
+            self.uncertain(parent, at);
+        }
+    }
+
+    fn launches(&mut self, parent: &Line, commands: &Commands, forwarded: &[String]) {
+        let mut folders = parent.folders.clone();
+        for Call { words: argv, cwd } in &commands.calls {
+            if let [cd, dir, ..] = argv.as_slice()
+                && cd == "cd"
+            {
+                for folder in &parent.folders {
+                    if let Some(next) = follow::joined(folder, dir)
+                        && !folders.contains(&next)
+                    {
+                        self.found.data_in(&next, &commands.declared);
+                        if self.files.holds_folder(&next) {
+                            folders.push(next);
+                        }
+                    }
+                }
+            }
+            let mut at = folders.clone();
+            if let Some(cwd) = cwd {
+                for next in folders.iter().filter_map(|dir| follow::joined(dir, cwd)) {
+                    self.found.data_in(&next, &commands.declared);
+                    at.push(next);
+                }
+            }
+            self.enqueue(Line {
+                words: argv.iter().chain(forwarded).cloned().collect(),
+                folders: at,
+                ..parent.clone()
+            });
+        }
+    }
 }
 
 impl Reach {
+    pub(super) fn data_note(&self) -> String {
+        self.declarations
+            .iter()
+            .map(|(source, name)| format!(". cache.data-names treats {name} in {source} as data"))
+            .collect()
+    }
+
     /// The answers may name the branch.
     pub(super) fn asks_branch(&self) -> bool {
         BRANCH.iter().any(|word| self.words.contains(*word))
@@ -220,6 +479,10 @@ fn script(text: &str) -> Vec<String> {
     let lines = text.lines().filter(|line| !comment(line));
     let words = lines.flat_map(|line| line.split([',', '[', ']', '{', '}']));
     words.flat_map(split).collect()
+}
+
+fn names_session(word: &str) -> bool {
+    SESSION_NAMES.iter().any(|name| word.contains(name))
 }
 
 #[cfg(test)]

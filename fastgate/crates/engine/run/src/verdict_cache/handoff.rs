@@ -90,6 +90,10 @@ struct TargetHandoff {
     key_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     warning: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    computed: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    test_files: Option<Vec<String>>,
     inputs: RunInputsHandoff,
     facts: Vec<(String, String)>,
     outputs: OutputsHandoff,
@@ -176,6 +180,8 @@ impl Run<'_> {
                 target: target.clone(),
                 key_digest,
                 warning: pending.before.warning.clone(),
+                computed: pending.before.computed.clone(),
+                test_files: pending.before.test_files.clone(),
                 inputs,
                 facts: pending.before.facts().to_vec(),
                 outputs: pending.before.outputs.to_handoff(),
@@ -241,6 +247,7 @@ impl Run<'_> {
         self.files = Some(Arc::clone(&base_files));
         self.answers.look_at(&base_files);
         for mut looked in built {
+            self.warn_computed(&looked.pending.before.computed);
             let digest = looked.pending.before.digest().to_owned();
             decided.snapshots.insert(looked.target.clone(), digest);
             let sampled = looked.pending.sampled.take();
@@ -302,13 +309,15 @@ impl Run<'_> {
                 &self.place.exclude,
                 &self.loaded.root,
             )?;
-            let before = Snapshot::new(
+            let mut before = Snapshot::new(
                 entry.warning.clone(),
                 Arc::clone(base_files),
                 inputs,
                 entry.facts.clone(),
                 outputs,
             );
+            before.computed = entry.computed.clone();
+            before.test_files = entry.test_files.clone();
             built.push(Looked {
                 target,
                 pending: Pending {
