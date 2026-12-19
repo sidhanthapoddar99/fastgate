@@ -500,3 +500,34 @@ fn a_plain_reader_of_a_store_with_no_log_would_make_side_files() {
     rows_in(&reader, "meta");
     assert_ne!(listing(dir.path()), before);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_snapshot_s_copy_is_private_from_its_start_whatever_the_umask() {
+    use nix::sys::stat::{Mode, umask};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    let mut store = Store::open_brief_at(&path, BUSY_TIMEOUT).expect("open");
+    store
+        .connection_mut()
+        .execute_batch("CREATE TABLE zz_snap (n INTEGER); INSERT INTO zz_snap VALUES (1);")
+        .expect("rows");
+    drop(store);
+    // An ordinary account's umask, under which a plain new file can be read by everyone.
+    let before = umask(Mode::from_bits_truncate(0o022));
+    let snapshot = Reader::snapshot(&path, MIGRATIONS);
+    umask(before);
+    let snapshot = snapshot.expect("snapshot");
+    let mode = |p: &Path| std::fs::metadata(p).expect("meta").permissions().mode() & 0o777;
+    assert_eq!(mode(snapshot.folder()), 0o700);
+    let files: Vec<_> = std::fs::read_dir(snapshot.folder())
+        .expect("copy")
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    assert!(files.len() >= 2, "the main file and its log: {files:?}");
+    for file in files {
+        assert_eq!(mode(&file), 0o600, "{}", file.display());
+    }
+}

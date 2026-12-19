@@ -1,7 +1,7 @@
 //! An export of a made-up home with two projects: one zip with each part, and none of the
 //! secrets, names and paths planted in them, in any member's name or text or in the manifest.
 
-use super::{Place, Source, Step, export};
+use super::{Place, Source, Step, export, files};
 use std::io::Read;
 use std::path::Path;
 
@@ -55,6 +55,18 @@ pub(super) fn made_up(dir: &Path) -> Source {
         &home.join("runs/acme-shop-1a2b3c4d5e6f-0f0f0f0f0f0f/insights/a.json"),
         "{\"note\":\"ran in /srv/example/out\"}\n",
     );
+    // A secret under a label no rule knows by value, in JSON, JSON lines and JSON in a string.
+    put(
+        &home.join("runs/acme-shop-1a2b3c4d5e6f-0f0f0f0f0f0f/insights/b.json"),
+        r#"{"client_secret":"TEST_ONLY_JSON_LABEL","case":{"output":"{\"password\":\"TEST_ONLY_NESTED_LABEL\"}"},"tokens":["TEST_ONLY_LISTED_A","TEST_ONLY_LISTED_B"]}"#,
+    );
+    put(
+        &home.join("queue/v5/retired/1-1.jsonl"),
+        "{\"api_token\":\"TEST_ONLY_JSONL_LABEL\"}\n{\"jobs\":8}\n",
+    );
+    // Environment folders right in the logs and the runs, where a project's folder would be.
+    put(&home.join("logs/.env.d/keys.txt"), "TEST_ONLY_TOP_ENV\n");
+    put(&home.join("runs/prod.env/x.log"), "TEST_ONLY_TOP_ENV_RUN\n");
     put(
         &home.join("queue/v5/retired/1-1.json"),
         "{\"project\":\"acme-shop-1a2b3c4d5e6f\",\"argv\":[\"fastgate\",\"--api-key\",\"TEST_ONLY_QUEUE\"]}\n",
@@ -222,6 +234,8 @@ fn lists_the_environment_files(manifest: &serde_json::Value) {
         .collect();
     let env = "\"an environment file, which can hold credentials\"".to_owned();
     for path in [
+        "run-logs/logs/.env.d",
+        "run-logs/runs/prod.env",
         "run-logs/logs/project-1/.env",
         "run-logs/logs/project-1/.env.d",
     ] {
@@ -288,6 +302,14 @@ fn one_zip_holds_each_part_and_none_of_the_planted_secrets() {
         "{manifest}"
     );
     assert_eq!(manifest["fastgate"], crate::version::shown());
+    assert_eq!(
+        manifest["read_before_sending"],
+        fastgate_base::secret::BEFORE_SHARING
+    );
+    assert_eq!(
+        exported.read_before_sending,
+        fastgate_base::secret::BEFORE_SHARING
+    );
     let last = steps.last().expect("a step");
     assert_eq!(last.done, last.of);
 }
@@ -335,4 +357,35 @@ fn a_second_export_in_the_same_second_takes_a_number_and_leaves_the_first() {
     let second = export(&source, &place, &mut |_| {}).expect("second");
     assert_ne!(first.path, second.path);
     assert!(first.path.is_file() && second.path.is_file());
+}
+
+#[test]
+fn a_project_settings_file_under_an_environment_folder_is_left_out_by_its_own_path() {
+    let home = tempfile::tempdir().expect("home");
+    let project = tempfile::tempdir().expect("project");
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    let inside = project.path().join("conf.env/extra.toml");
+    let outside = elsewhere.path().join("prod.env/shared.toml");
+    let plain = project.path().join("fastgate.toml");
+    let held = files::Held::open(home.path()).expect("held");
+    let found = files::gather(
+        &held,
+        &files::Projects::default(),
+        &[plain, inside, outside],
+        Some(project.path()),
+    );
+    let names: Vec<_> = found.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["project/fastgate.toml"]);
+    let left: Vec<_> = found
+        .left_out
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        left,
+        [
+            "settings/project/conf.env/extra.toml",
+            "settings/other/shared.toml"
+        ]
+    );
 }

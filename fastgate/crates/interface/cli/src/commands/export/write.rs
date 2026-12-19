@@ -117,6 +117,7 @@ pub(super) fn zip(
             .collect(),
         left_out,
         note: place.note.clone(),
+        read_before_sending: super::READ_FIRST,
     })
 }
 

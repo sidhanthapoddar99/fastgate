@@ -89,6 +89,9 @@ impl Projects {
         let mut keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for area in [Area::Logs, Area::Runs, Area::Cache] {
             for folder in folders(home, Path::new(area.name())) {
+                if is_env_name(&folder) {
+                    continue;
+                }
                 let marker = Path::new(area.name())
                     .join(&folder)
                     .join(fastgate_store::PROJECT_ID_FILE);
@@ -187,7 +190,10 @@ pub(super) fn gather(
             continue;
         }
         let name = settings_name(file, root);
-        if is_env_name(&name) {
+        // Judged by the file's own path, inside the project where it lies there, because the
+        // name in the zip keeps only the last part of a path outside it.
+        let own = root.and_then(|r| file.strip_prefix(r).ok()).unwrap_or(file);
+        if is_env_name(&name) || is_env_name(&own.to_string_lossy()) {
             found.leave_out(Part::Settings, &name, ENV);
         } else {
             found.entries.push(Entry {
@@ -211,6 +217,12 @@ pub(super) fn gather(
             .collect();
         children.sort();
         for child in children {
+            let name = format!("{}/{child}", area.name());
+            // Left out before it could take a project's plain name and hide what it is.
+            if is_env_name(&child) {
+                found.leave_out(Part::RunLogs, &name, ENV);
+                continue;
+            }
             let plain = projects
                 .folders
                 .get(&child)
@@ -242,7 +254,7 @@ impl Found {
     /// What is at `inside` in the home, which the export names `name`: a plain file is added,
     /// a folder walked, and anything else listed with why.
     fn one(&mut self, home: &Held, part: Part, name: String, inside: &Path) {
-        if is_env_name(&name) {
+        if is_env_name(&name) || is_env_name(&inside.to_string_lossy()) {
             return self.leave_out(part, &name, ENV);
         }
         let Ok(meta) = std::fs::symlink_metadata(home.path(inside)) else {
@@ -269,7 +281,7 @@ impl Found {
         let Ok(meta) = std::fs::symlink_metadata(home.path(inside)) else {
             return;
         };
-        if is_env_name(name) {
+        if is_env_name(name) || is_env_name(&inside.to_string_lossy()) {
             return self.leave_out(part, name, ENV);
         }
         if !meta.is_dir() {

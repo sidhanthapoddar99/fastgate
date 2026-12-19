@@ -23,6 +23,11 @@ impl Snapshot {
     pub fn reader(&self) -> &Reader {
         &self.reader
     }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn folder(&self) -> &Path {
+        self._copy.path()
+    }
 }
 
 /// What tells whether a writer changed the store while it was copied: the main file's length and
@@ -45,8 +50,13 @@ impl Reader {
                 .at(Location::file(path))
                 .boxed()
         };
-        let copy = tempfile::Builder::new()
-            .prefix("fastgate-store-")
+        // The copy holds the store's raw rows, so it is its owner's alone from the moment it
+        // exists, whatever the umask: a folder of mode 0700 holding files of mode 0600.
+        let mut private = tempfile::Builder::new();
+        private.prefix("fastgate-store-");
+        #[cfg(unix)]
+        private.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let copy = private
             .tempdir()
             .map_err(|e| failed("copied", e.to_string()))?;
         let target = copy.path().join("store.sqlite");
@@ -93,14 +103,18 @@ fn moment(path: &Path) -> Result<Moment, String> {
     })
 }
 
-/// Copies the regular file at `from`, never through a link, to the new file `to`.
+/// Copies the regular file at `from`, never through a link, to `to`, which only its owner reads.
 fn copy_file(from: &Path, to: &Path) -> Result<(), String> {
     let mut source = match regular::open(from) {
         Ok(Some(file)) => file,
         Ok(None) => return Err(format!("{} went away", from.display())),
         Err(why) => return Err(refused(why)),
     };
-    let mut target = std::fs::File::create(to).map_err(|e| e.to_string())?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut target = options.open(to).map_err(|e| e.to_string())?;
     std::io::copy(&mut source, &mut target).map_err(|e| e.to_string())?;
     Ok(())
 }

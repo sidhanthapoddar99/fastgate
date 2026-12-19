@@ -100,6 +100,10 @@
             "null"
           ],
           "description": "Why the zip is in the home folder and not in Downloads; null when it is where it was asked to be."
+        },
+        "read_before_sending": {
+          "type": "string",
+          "description": "What to tell the person before the zip is shared: what it holds, that it was scrubbed, and that test logs can still hold a secret no rule knows. The same words as in the zip's manifest.json and the live view."
         }
       }
     }

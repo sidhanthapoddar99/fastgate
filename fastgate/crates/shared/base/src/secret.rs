@@ -9,6 +9,13 @@
 /// What a secret value is replaced with, wherever fastgate shows text that could hold one.
 pub const MASK: &str = "[redacted]";
 
+/// What a person reads before sharing a file fastgate scrubbed, such as an export, in every place
+/// that hands one over: the command's text and JSON, the live view and the file itself.
+pub const BEFORE_SHARING: &str = "Review this zip before you share it. It holds fastgate's \
+     settings, records and run logs, with the secrets, paths and names fastgate knows taken out, \
+     but test logs may still hold secrets or private information it could not recognize. Remove \
+     anything you do not want to send.";
+
 /// Words in a name that mark its value as a secret, after `-` reads as `_` and letters as capitals.
 /// `PRIVATE` also covers `PRIVATE_KEY`.
 const SECRET_WORDS: [&str; 10] = [

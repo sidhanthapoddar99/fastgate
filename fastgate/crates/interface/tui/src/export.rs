@@ -29,7 +29,7 @@ pub struct Written {
 impl Written {
     /// Where the zip is, and why there when it is not in Downloads.
     pub(crate) fn said(&self) -> String {
-        let wrote = format!("Wrote {}. Read it before you send it.", self.path);
+        let wrote = format!("Wrote {}.", self.path);
         match &self.note {
             Some(note) => format!("{note} {wrote}"),
             None => wrote,

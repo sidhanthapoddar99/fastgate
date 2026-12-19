@@ -3,6 +3,7 @@
 //! separator no rule touches, because a pass per string costs more than the scrubbing itself.
 
 use super::{Out, argument_secrets};
+use fastgate_base::secret::{Always, MASK, hides};
 use serde_json::Value;
 
 /// What joins a document's strings for one pass: line breaks around a control character, where
@@ -17,6 +18,8 @@ enum Piece {
     Project(String),
     /// JSON held in a string, as the store keeps a command's words: scrubbed inside.
     Nested(Value),
+    /// A value under a name that marks a secret, such as `password`: masked whole.
+    Secret,
 }
 
 impl Out<'_> {
@@ -88,13 +91,21 @@ impl Out<'_> {
                     self.projects.plain(&name)
                 }
                 Piece::Nested(inner) => self.json(inner).to_string(),
+                Piece::Secret => {
+                    *self.redactions.entry("credential").or_default() += 1;
+                    MASK.into()
+                }
             })
             .collect()
     }
 }
 
-/// How `text` under `key` is scrubbed.
+/// How `text` under `key` is scrubbed. The key is the value's label, so a value goes as the text
+/// rule takes out `password=...`: by the names live output hides a command's words by.
 fn piece(key: Option<&str>, text: String) -> Piece {
+    if key.is_some_and(|k| hides(k, &text, Always::Commands)) && text != MASK {
+        return Piece::Secret;
+    }
     if key.is_some_and(|k| k.to_ascii_lowercase().contains("project")) && !text.is_empty() {
         return Piece::Project(text);
     }

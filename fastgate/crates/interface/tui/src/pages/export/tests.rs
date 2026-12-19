@@ -33,10 +33,13 @@ fn the_page_lists_what_the_zip_holds_before_anything_is_written() {
         "run-logs",
         "manifest.json",
         "not written",
-        ".env files",
+        "Review this zip",
+        "logs can hold secrets",
     ] {
         assert!(screen.contains(said), "{said}\n{screen}");
     }
+    // The page claims nothing no rule can promise.
+    assert!(!screen.contains("or credentials"), "{screen}");
     assert_eq!(exports(&stage), 0, "opening the page writes nothing");
 }
 
@@ -47,7 +50,7 @@ fn enter_writes_the_zip_and_the_page_names_it_and_c_copies_its_path() {
     assert_eq!(exports(&stage), 1);
     let screen = stage.screen(120, 40);
     let path = "/home/dev/Downloads/fastgate-export-20261212-143207.zip";
-    assert!(screen.contains("Read it before you send it"), "{screen}");
+    assert!(screen.contains("Review this zip"), "{screen}");
     assert!(screen.contains("1,204 files"), "{screen}");
     stage.press("c");
     let copied = stage.did.iter().rev().find_map(|e| match e {

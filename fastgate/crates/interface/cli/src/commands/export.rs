@@ -23,10 +23,9 @@ use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 use serde::Serialize;
 use std::path::PathBuf;
 
-/// What the person reads before sending the zip, because no scrubber knows every secret.
-pub(crate) const READ_FIRST: &str = "The run logs hold whatever the tests printed. fastgate took \
-                                     out the secrets, paths and names it knows; read the zip \
-                                     before you send it.";
+/// What the person reads before sending the zip, because no scrubber knows every secret: the
+/// same words in the command's text and JSON, the zip's manifest and the live view.
+pub(crate) const READ_FIRST: &str = fastgate_base::secret::BEFORE_SHARING;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "export",
@@ -100,7 +99,8 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("parts", &exported.parts)
         .field("redactions", &exported.redactions)
         .field("left_out", &exported.left_out)
-        .field("note", &exported.note))
+        .field("note", &exported.note)
+        .field("read_before_sending", exported.read_before_sending))
 }
 
 fn summary(exported: &Exported) -> String {
@@ -149,6 +149,8 @@ pub(crate) struct Exported {
     pub(crate) redactions: Vec<Redaction>,
     pub(crate) left_out: Vec<LeftOut>,
     pub(crate) note: Option<String>,
+    /// What the person reads before sharing the zip.
+    pub(crate) read_before_sending: &'static str,
 }
 
 /// One part's files and their bytes after scrubbing.

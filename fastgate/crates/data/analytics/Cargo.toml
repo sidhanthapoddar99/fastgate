@@ -26,5 +26,9 @@ fastgate-store = { workspace = true, features = ["test-home"] }
 # A test reads which statements a run sends, to ask SQLite how it answers each.
 rusqlite = { workspace = true, features = ["trace"] }
 
+# A test sets an ordinary umask to show the store's copy is private whatever the umask.
+[target."cfg(unix)".dev-dependencies]
+nix.workspace = true
+
 [lints]
 workspace = true

@@ -805,6 +805,7 @@ dependencies = [
  "fastgate-base",
  "fastgate-diag",
  "fastgate-store",
+ "nix",
  "rusqlite",
  "serde",
  "serde_json",

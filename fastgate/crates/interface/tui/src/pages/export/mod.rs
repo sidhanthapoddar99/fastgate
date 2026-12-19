@@ -13,6 +13,7 @@ use crate::pages::{
 };
 use crate::theme::Role;
 use crate::widgets::wrapped;
+use fastgate_base::secret::BEFORE_SHARING;
 use ratatui::text::Line;
 
 const ABOUT: &str = "One zip of fastgate's logs, records and settings, for its maintainers to \
@@ -112,7 +113,7 @@ impl PageModel for ExportPage {
             ("Zip", 0),
             ("Goes to", 0),
             ("Taken out", 0),
-            ("Never in it", 0),
+            ("Before you share it", 0),
         ];
         Tile::row(
             &heads,
@@ -127,8 +128,8 @@ impl PageModel for ExportPage {
                     line(Role::Dim, "paths and names".into()),
                 ),
                 (
-                    line(Role::Text, ".env files".into()),
-                    line(Role::Dim, "or credentials".into()),
+                    line(Role::Warn, "Review this zip".into()),
+                    line(Role::Dim, "logs can hold secrets".into()),
                 ),
             ],
         )
@@ -163,6 +164,8 @@ impl PageModel for ExportPage {
         let width = room.width.max(20);
         let mut lines = wrapped(cx.theme, Role::Text, holds, width);
         lines.extend(wrapped(cx.theme, Role::Dim, &said(cx.export), width));
+        lines.push(Line::default());
+        lines.extend(wrapped(cx.theme, Role::Warn, BEFORE_SHARING, width));
         Detail::new(cx, folder, "", lines)
     }
 
