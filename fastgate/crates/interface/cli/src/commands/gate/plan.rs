@@ -1,7 +1,10 @@
 //! Collect one Git inventory for the native and test selectors.
 
 use crate::commands::{
-    native_check::{Kind, pick},
+    native_check::{
+        Kind,
+        pick::{self, ChangedConfigs},
+    },
     plan,
 };
 use crate::frame::spec::Failure;
@@ -12,6 +15,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Changed, Inventory, Repo};
 use fastgate_workspace::select::Rung;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 #[cfg(test)]
 mod tests;
@@ -222,7 +226,7 @@ impl Inputs {
                 &self.repo,
                 (**changed).clone(),
                 Some(&inventory.tracked),
-                None,
+                (None, &BTreeMap::new()),
             )?;
             Ok(runview::from_changed(loaded, made))
         } else {
@@ -234,19 +238,34 @@ impl Inputs {
 
     /// The command units on `rungs` that this gate's scope selects, or `None` when it selects none.
     /// They come from the plan, which also counts the files Git does not show, as the test rung's
-    /// targets do, and from `native`, the commands the rung's native pick selected, which also
-    /// counts the native tools' own config files. A command unit gives way only to another
-    /// command unit that covers it and runs, as a test target does: a native unit's cover speaks
-    /// for that unit, not for the command.
+    /// targets do, and the native units whose own config files changed, on any rung, so a command
+    /// that follows one runs. `configs` holds those units when a native pick already found them.
+    /// A command unit gives way only to another command unit that covers it and runs, as a test
+    /// target does: a native unit's cover speaks for that unit, not for the command.
     pub(super) fn commands(
         &self,
         mode: &Mode<'_>,
         rungs: &[Rung],
-        native: &[String],
+        configs: Option<&ChangedConfigs>,
     ) -> Result<Option<Picked>, Failure> {
+        if !rungs
+            .iter()
+            .any(|&rung| runview::automatic(&self.loaded, rung).next().is_some())
+        {
+            return Ok(None);
+        }
+        let found;
+        let configs = match (configs, &self.scope) {
+            (Some(configs), _) => configs,
+            (None, Scope::Changed(changed, inventory)) => {
+                found = pick::changed_configs_of(&self.loaded, &self.repo, changed, inventory)?;
+                &found
+            }
+            (None, Scope::All { .. }) => &BTreeMap::new(),
+        };
         let mut all: Option<Picked> = None;
         for &rung in rungs {
-            let Some(picked) = self.commands_on(mode, rung)? else {
+            let Some(picked) = self.commands_on(mode, rung, configs)? else {
                 continue;
             };
             all = Some(match all {
@@ -262,7 +281,6 @@ impl Inputs {
         let Some(mut picked) = all else {
             return Ok(None);
         };
-        picked.targets.extend(native.iter().cloned());
         let mut seen = std::collections::BTreeSet::new();
         picked.targets.retain(|name| seen.insert(name.clone()));
         let mut listed = std::collections::BTreeSet::new();
@@ -273,7 +291,12 @@ impl Inputs {
         Ok(Some(picked).filter(|picked| !picked.targets.is_empty()))
     }
 
-    fn commands_on(&self, mode: &Mode<'_>, rung: Rung) -> Result<Option<Picked>, Failure> {
+    fn commands_on(
+        &self,
+        mode: &Mode<'_>,
+        rung: Rung,
+        configs: &ChangedConfigs,
+    ) -> Result<Option<Picked>, Failure> {
         let loaded = &self.loaded;
         let names: Vec<_> = runview::automatic(loaded, rung).cloned().collect();
         if names.is_empty() {
@@ -287,7 +310,7 @@ impl Inputs {
                 &self.repo,
                 (**changed).clone(),
                 Some(&inventory.tracked),
-                None,
+                (None, configs),
             )?;
             let covered: Vec<_> = made
                 .plan

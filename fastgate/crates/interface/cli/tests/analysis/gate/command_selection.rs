@@ -314,3 +314,64 @@ fn a_command_on_each_lint_rung_is_never_both_run_and_left_out() {
         );
     }
 }
+
+/// A command on `rung` in the boundary that holds only Ruff's config, that follows Ruff, holds the
+/// config to `line-length = 100` and keeps no pass.
+fn config_follower(rung: &str) -> String {
+    format!(
+        "\n[target.ruff-policy-{rung}]\nboundary = 'ruff-config'\nrunner = \"command\"\nrung = \"{rung}\"\nfollows = [\"app-lint\"]\ncommand = [\"grep\", \"-q\", \"line-length = 100\", \"app/ruff.toml\"]\ncache-inputs = \"never\"\n"
+    )
+}
+
+#[test]
+fn a_native_config_change_selects_its_followers_on_every_rung() {
+    if guard_off() {
+        return;
+    }
+    for (rung, index) in [("typecheck", 1), ("check", 3)] {
+        let sample = fixture();
+        let root = sample.dir.path();
+        let sources = r#"paths = ["verdict.txt", "app/ruff", "app/tsc", "app/*.py", "app/*.ts", "app/*.json"]"#;
+        let config = CONFIG.replacen(r#"paths = ["verdict.txt", "app/**"]"#, sources, 1);
+        let boundary = "\n[boundary.ruff-config]\npaths = [\"app/ruff.toml\"]\n";
+        let follower = config_follower(rung);
+        crate::common::write(
+            root,
+            "fastgate.toml",
+            &format!("{config}{boundary}{follower}"),
+        );
+        fs::write(root.join("app/ruff.toml"), "line-length = 100\n").unwrap();
+        commit(root, "a policy on Ruff's config");
+        let name = format!("ruff-policy-{rung}");
+
+        fs::write(root.join("app/ruff.toml"), "line-length = 200\n").unwrap();
+        let doc = gate(&sample, &["--changed"], 1);
+        assert_eq!(statuses(&doc)[index], "failed", "{rung}: {doc:#}");
+        assert_eq!(commands(&doc, index), [name.as_str()], "{rung}: {doc:#}");
+        commit(root, "a Ruff setting the policy forbids");
+        let doc = gate(&sample, &["--delta", "HEAD~1"], 1);
+        assert_eq!(statuses(&doc)[index], "failed", "{rung}: {doc:#}");
+        assert_eq!(commands(&doc, index), [name.as_str()], "{rung}: {doc:#}");
+    }
+}
+
+#[test]
+fn an_ignored_input_selects_the_followers_of_its_reader() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    // The reader holds the schema to be present; its follower holds it to keep every field.
+    let tables = "\n[boundary.schema]\npaths = [\"app/gen/schema.txt\"]\n[target.schema-valid]\nboundary = 'schema'\nrunner = \"command\"\nrung = \"lint\"\ncommand = [\"test\", \"-s\", \"app/gen/schema.txt\"]\ncache-inputs = \"declared\"\nreads = [\"app/gen/schema.txt\"]\ninclude-ignored = [\"app/gen/**\"]\n[target.schema-compatible]\nboundary = 'schema'\nrunner = \"command\"\nrung = \"lint\"\nfollows = [\"schema-valid\"]\ncommand = [\"/bin/sh\", \"-c\", \"! grep -q removed app/gen/schema.txt\"]\ncache-inputs = \"never\"\n";
+    crate::common::write(root, "fastgate.toml", &format!("{CONFIG}{tables}"));
+    crate::common::write(root, ".gitignore", "app/gen/\n");
+    commit(root, "a schema check and its follower");
+    fs::create_dir_all(root.join("app/gen")).unwrap();
+    fs::write(root.join("app/gen/schema.txt"), "field removed\n").unwrap();
+    let doc = gate(&sample, &["--changed"], 1);
+    assert_eq!(statuses(&doc)[0], "failed", "{doc:#}");
+    let mut ran = commands(&doc, 0);
+    ran.sort();
+    assert_eq!(ran, ["schema-compatible", "schema-valid"], "{doc:#}");
+}

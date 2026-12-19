@@ -70,8 +70,10 @@ impl Work<'_, '_> {
                         let (name, kind) =
                             [("lint", Kind::Lint), ("typecheck", Kind::Typecheck)][index];
                         let prepared = picks.as_ref().map(|picks| &picks[index]);
-                        let (outcome, native) = self.native(kind, prepared, clippy.as_mut());
-                        let commands = self.inputs.commands(self.mode, kind.rungs(), &native);
+                        let (outcome, configs) = self.native(kind, prepared, clippy.as_mut());
+                        let commands =
+                            self.inputs
+                                .commands(self.mode, kind.rungs(), configs.as_ref());
                         self.with_commands(
                             Row::outcome(name, outcome, start.elapsed()),
                             (&self.inputs.loaded, commands.transpose()),
@@ -93,7 +95,7 @@ impl Work<'_, '_> {
                         match self.inputs.current(self.args, self.mode) {
                             Ok(current) => {
                                 let outcome = current.check();
-                                let commands = current.commands(self.mode, &[Rung::Check], &[]);
+                                let commands = current.commands(self.mode, &[Rung::Check], None);
                                 self.with_commands(
                                     Row::outcome("check", outcome, start.elapsed()),
                                     (&current.loaded, commands.transpose()),
@@ -150,16 +152,16 @@ impl Work<'_, '_> {
         row.with_commands(Row::outcome("run", outcome, start.elapsed()))
     }
 
-    /// The rung's native outcome, and the command units its pick selected, such as one that
-    /// follows a native unit whose config changed.
+    /// The rung's native outcome, and the native units whose config files its pick found changed,
+    /// when it made one.
     fn native(
         &self,
         kind: Kind,
         prepared: Option<&Pick>,
         clippy: Option<&mut SharedClippy<'_>>,
-    ) -> (Result<Outcome, Failure>, Vec<String>) {
+    ) -> (Result<Outcome, Failure>, Option<pick::ChangedConfigs>) {
         if let Some(outcome) = pick::no_unit(kind, &self.inputs.loaded) {
-            return (Ok(outcome), Vec::new());
+            return (Ok(outcome), None);
         }
         let fallback;
         let pick = match prepared {
@@ -169,7 +171,7 @@ impl Work<'_, '_> {
                     fallback = pick;
                     &fallback
                 }
-                Err(failure) => return (Err(failure), Vec::new()),
+                Err(failure) => return (Err(failure), None),
             },
         };
         let outcome = native_check::borrowed_rung(
@@ -185,7 +187,7 @@ impl Work<'_, '_> {
                 Ok((current.loaded, current.repo, pick))
             },
         );
-        (outcome, pick.commands.clone())
+        (outcome, Some(pick.changed_configs.clone()))
     }
 
     fn test(
