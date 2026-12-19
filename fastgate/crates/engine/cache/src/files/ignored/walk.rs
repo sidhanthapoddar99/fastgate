@@ -63,8 +63,8 @@ pub(super) struct Walk<'a> {
     /// The links to folders that lie where the key looks, whatever the walk makes of them. What
     /// lies behind one counts where it lies, which a key over some folders may not hold.
     pub(super) folder_links: BTreeSet<String>,
-    /// Omitted file links whose destinations must count with the link text.
-    pub(super) file_links: BTreeMap<String, Chain>,
+    /// Links whose intermediate hops must count with the outer link text.
+    pub(super) chains: BTreeMap<String, Chain>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
     /// Pending Cargo listings. A platform can also hold profile folders.
@@ -98,7 +98,7 @@ impl<'a> Walk<'a> {
             uncovered: Vec::new(),
             counted: Vec::new(),
             folder_links: BTreeSet::new(),
-            file_links: BTreeMap::new(),
+            chains: BTreeMap::new(),
             resolved: BTreeMap::new(),
             programs: BTreeMap::new(),
             generated: BTreeSet::new(),
@@ -241,6 +241,9 @@ impl<'a> Walk<'a> {
         if self.output(path) {
             return Ok(());
         }
+        if self.folder_links.contains(path) && self.globs.declared(path, true) {
+            self.trace_folder(path)?;
+        }
         let by_name = known(name(path));
         let restore = self.look.exclude.may_keep_below(path.as_ref());
         let traverse = restore || self.globs.folder(path);
@@ -368,7 +371,7 @@ impl<'a> Walk<'a> {
 
     fn kept(&self) -> usize {
         let files = self.folders.last().map_or(0, |folder| folder.files.len());
-        files + self.folder_links.len() + self.file_links.len()
+        files + self.folder_links.len() + self.chains.len()
     }
 
     fn child(

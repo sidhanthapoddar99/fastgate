@@ -102,17 +102,24 @@ impl Globs {
                 })
     }
 
-    /// Explicit inputs override project exclusions. A matching prefix justifies
-    /// entering a folder, never retaining an unrelated file inside it.
-    pub(super) fn lifts(&self, path: &str, dir: bool) -> bool {
-        let at = Path::new(path);
+    /// An explicit read may use a folder alias. A linked tree added by
+    /// the walk itself must not recursively enlist every alias inside it.
+    pub(super) fn declared(&self, path: &str, dir: bool) -> bool {
         self.inside(path).is_some_and(|own| {
             self.also.includes(own)
                 || self.reads.includes(own)
                 || dir && (self.also.can_contain(own) || self.reads.can_contain(own))
-        }) || self
-            .whole
-            .iter()
-            .any(|folder| at.starts_with(folder) || dir && folder.starts_with(at))
+        })
+    }
+
+    /// Explicit inputs override project exclusions. A matching prefix justifies
+    /// entering a folder, never retaining an unrelated file inside it.
+    pub(super) fn lifts(&self, path: &str, dir: bool) -> bool {
+        let at = Path::new(path);
+        self.declared(path, dir)
+            || self
+                .whole
+                .iter()
+                .any(|folder| at.starts_with(folder) || dir && folder.starts_with(at))
     }
 }

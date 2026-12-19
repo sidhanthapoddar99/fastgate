@@ -406,7 +406,7 @@ fn collect(
         mut uncovered,
         counted,
         folder_links,
-        file_links,
+        chains,
         cover,
         ..
     } = walk;
@@ -415,18 +415,16 @@ fn collect(
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
     // a link that leads elsewhere changes the key though neither folder changed.
-    let aliases = folder_links
-        .into_iter()
-        .chain(file_links.keys().cloned())
-        .collect();
+    let mut aliases = folder_links;
+    aliases.extend(chains.keys().cloned());
     let output = Output {
         folders,
         loose,
-        links: aliases,
+        links: aliases.into_iter().collect(),
         cover,
     };
     let mut read = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
-    for (name, chain) in file_links {
+    for (name, chain) in chains {
         chain.bind(&name, &mut read)?;
     }
     // The slash keeps a folder apart from a file of the same name.

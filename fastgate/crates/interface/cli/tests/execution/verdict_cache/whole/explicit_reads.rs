@@ -86,3 +86,74 @@ fn a_migrated_wildcard_read_reaches_through_a_git_ignored_parent() {
     commit(p.root(), "migrate the target's input");
     check_edit(&p, "app/logs/input.json", "app/logs/other.json", false);
 }
+
+#[cfg(unix)]
+fn linked_input() -> Project {
+    let p = Project::command(&format!("{COMMAND}reads=['out/current/input.json']\n"));
+    p.write(".gitignore", "/out/\n");
+    p.write(".fastignore", "/out/\n");
+    p.write(
+        "note",
+        "echo run >> 'GIT/ran'\nread value < out/current/input.json\ntest \"$value\" = 1\n",
+    );
+    p.write("out/v1/input.json", "1\n");
+    p.write("out/v2/input.json", "1\n");
+    std::os::unix::fs::symlink("v1", p.root().join("out/current")).unwrap();
+    commit(p.root(), "read through an ignored folder link");
+    p
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_through_a_folder_link_tracks_the_destination() {
+    let p = linked_input();
+    check_edit(&p, "out/v1/input.json", "out/v1/other.json", false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_through_a_folder_link_tracks_retargeting_even_with_identical_bytes() {
+    let p = linked_input();
+    p.fresh_once("the initial link");
+    let link = p.root().join("out/current");
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("v2", &link).unwrap();
+    p.fresh_once("the link now selects a different folder");
+    p.write("out/v1/input.json", "0\n");
+    p.reused("the old destination no longer counts");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_through_a_folder_link_tracks_an_intermediate_hop() {
+    let p = linked_input();
+    let link = p.root().join("out/current");
+    let middle = p.root().join("out/middle");
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("middle", link).unwrap();
+    std::os::unix::fs::symlink("v1", &middle).unwrap();
+    p.fresh_once("both links resolve to the first folder");
+    fs::remove_file(&middle).unwrap();
+    std::os::unix::fs::symlink("v2", middle).unwrap();
+    p.fresh_once("only the intermediate link changed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_through_a_folder_link_stores_nothing_for_a_broken_chain() {
+    let p = linked_input();
+    p.write(
+        "note",
+        "echo run >> 'GIT/ran'\ntest ! -e out/current/input.json\n",
+    );
+    commit(p.root(), "allow a missing input");
+    let link = p.root().join("out/current");
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("missing", link).unwrap();
+    p.fresh("the command accepts an absent input");
+    let report = p.fresh("the link could not be resolved");
+    assert!(
+        report.to_string().contains("unresolved link destination"),
+        "{report}"
+    );
+}

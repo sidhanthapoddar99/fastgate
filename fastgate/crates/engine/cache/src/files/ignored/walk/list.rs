@@ -75,51 +75,82 @@ impl Walk<'_> {
             if cfg!(any(windows, test)) {
                 self.inspected = self.inspected.saturating_add(visits);
             }
-            let name = entry.file_name().into_string();
-            let name = name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
-            let kind = entry.file_type().map_err(failed)?;
-            if !kind.is_dir() && !kind.is_file() && !kind.is_symlink() {
+            let Some(child) = self.entry(path, entry, programs.is_some())? else {
                 continue;
-            }
-            if !self.look.exclude.is_empty() {
-                let at = format!("{path}/{name}");
-                if self.look.exclude.skips(at.as_ref(), kind.is_dir())
-                    && !self.globs.lifts(&at, kind.is_dir())
-                {
-                    continue;
-                }
-            }
-            let meta = entry.metadata().ok();
-            let to_folder = || fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir());
-            let folder_link = kind.is_symlink() && to_folder();
-            let away = folder_link && self.leads_away(&format!("{path}/{name}"), &name);
-            let folder = kind.is_dir() || away;
-            let size = meta.as_ref().map_or(0, fs::Metadata::len);
-            let program =
-                programs.is_some() && !folder && meta.is_some_and(|meta| runs(&name, &meta));
-            if program {
+            };
+            if child.program {
                 self.count(path)?;
-                self.add(format!("{path}/{name}"), size);
-            } else if folder && programs == Some(CargoFolder::Platform) {
+                self.add(format!("{path}/{}", child.name), child.size);
+            } else if child.folder && programs == Some(CargoFolder::Platform) {
                 self.check_buffer(path, self.programs.len() + 1)?;
                 self.programs
-                    .insert(format!("{path}/{name}"), CargoFolder::Profile);
+                    .insert(format!("{path}/{}", child.name), CargoFolder::Profile);
             }
             if let Some(children) = &mut children {
                 self.check_buffer(path, children.len() + 1)?;
-                children.push(Child {
-                    folder,
-                    link: kind.is_symlink(),
-                    folder_link,
-                    size,
-                    program,
-                    name,
-                });
+                children.push(child);
             }
         }
         self.check_time(path)?;
         self.cover.listed(path);
         Ok(())
+    }
+
+    fn entry(
+        &mut self,
+        path: &str,
+        entry: fs::DirEntry,
+        programs: bool,
+    ) -> Result<Option<Child>, Stop> {
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
+        let kind = entry.file_type().map_err(|why| unreadable(path, &why))?;
+        let link = kind.is_symlink();
+        if !kind.is_dir() && !kind.is_file() && !link {
+            return Ok(None);
+        }
+        let mut child = Child {
+            name,
+            folder: kind.is_dir(),
+            link,
+            folder_link: false,
+            size: 0,
+            program: false,
+        };
+        if (link || !self.look.exclude.is_empty()) && !self.keep_entry(path, &mut child)? {
+            return Ok(None);
+        }
+        if let Ok(meta) = entry.metadata() {
+            child.size = meta.len();
+            child.program = programs && !child.folder && runs(&child.name, &meta);
+        }
+        Ok(Some(child))
+    }
+
+    /// A directory entry identifies a link before we know its destination.
+    /// Keep possible read prefixes long enough to resolve that question.
+    fn keep_entry(&mut self, path: &str, child: &mut Child) -> Result<bool, Stop> {
+        let at = format!("{path}/{}", child.name);
+        let declared = child.link && self.globs.declared(&at, true);
+        if !declared
+            && self.look.exclude.skips(at.as_ref(), child.folder)
+            && !self.globs.lifts(&at, child.folder)
+        {
+            return Ok(false);
+        }
+        if child.link {
+            child.folder_link = match fs::metadata(self.look.root.join(&at)) {
+                Ok(target) => target.is_dir(),
+                Err(_) if declared => {
+                    return Err(refused(&at, "has an unresolved link destination"));
+                }
+                Err(_) => false,
+            };
+            child.folder = child.folder_link && (declared || self.leads_away(&at, &child.name));
+        }
+        Ok(true)
     }
 
     pub(super) fn check_time(&self, path: &str) -> Result<(), Stop> {

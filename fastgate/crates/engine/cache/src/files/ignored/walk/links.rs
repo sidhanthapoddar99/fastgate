@@ -23,13 +23,13 @@ impl Walk<'_> {
                 self.folder_links.insert(path.to_owned());
                 self.unwatched.push(path.into());
             } else if meta.is_file() {
-                let chain = self.chain(path, &full).ok_or_else(|| {
+                let (chain, _) = self.chain(path, &full, false).ok_or_else(|| {
                     refused(
                         path,
                         "is a link across a test boundary or its chain could not be verified",
                     )
                 })?;
-                self.file_links.insert(path.to_owned(), chain);
+                self.chains.insert(path.to_owned(), chain);
             } else {
                 return Err(refused(path, "is a link across a test boundary"));
             }
@@ -37,24 +37,34 @@ impl Walk<'_> {
         Ok(())
     }
 
+    /// Read descendants under the declared spelling, even when the real
+    /// folder is excluded. Only follow a chain we can verify in this checkout.
+    pub(super) fn trace_folder(&mut self, path: &str) -> Result<(), Stop> {
+        let full = self.look.root.join(path);
+        let (chain, real) = self
+            .chain(path, &full, true)
+            .ok_or_else(|| refused(path, "has a folder link that could not be verified"))?;
+        self.resolved.insert(path.to_owned(), Some(real));
+        self.chains.insert(path.to_owned(), chain);
+        Ok(())
+    }
+
     /// Check every hop, including directory links in the middle of the
     /// destination. Only the outer alias and final file are stamped by the
     /// ordinary file reader.
-    fn chain(&self, path: &str, full: &Path) -> Option<Chain> {
+    fn chain(&self, path: &str, full: &Path, declared: bool) -> Option<(Chain, PathBuf)> {
         let root = &self.look.root;
         let mut chain = Chain::default();
-        let tree = self
-            .folders
-            .last()
-            .filter(|folder| Path::new(path).starts_with(&folder.path));
-        let local = |target: &Path| {
-            tree.is_some_and(|folder| target.starts_with(&folder.path))
-                || fastgate_base::path::slashes(target).is_some_and(|name| self.globs.file(&name))
-        };
+        let local = |target: &Path| declared || self.local(path, target);
         let real = link::trace_within(
             root,
             full,
-            |_, _| true,
+            |at, _| {
+                !declared
+                    || at
+                        .strip_prefix(root)
+                        .is_ok_and(|own| !fastgate_base::forbidden(own) && !own.starts_with(".git"))
+            },
             |at, meta, text| {
                 if at == full {
                     return true;
@@ -72,7 +82,14 @@ impl Walk<'_> {
                 true
             },
         )?;
-        local(real.strip_prefix(root).ok()?).then_some(chain)
+        local(real.strip_prefix(root).ok()?).then_some((chain, real))
+    }
+
+    /// An omitted file may only lead into its own tree or the target's scope.
+    fn local(&self, path: &str, target: &Path) -> bool {
+        self.folders.last().is_some_and(|folder| {
+            Path::new(path).starts_with(&folder.path) && target.starts_with(&folder.path)
+        }) || fastgate_base::path::slashes(target).is_some_and(|name| self.globs.file(&name))
     }
 
     pub(super) fn leads_away(&mut self, link: &str, name: &str) -> bool {
