@@ -273,7 +273,15 @@ impl Driver<'_, '_> {
                     let (send, builds) = (send.clone(), batch.builds.clone());
                     thread::Builder::new()
                         .spawn_scoped(scope, move || {
-                            let done = self.run_steps(steps, width, &builds, dir);
+                            // A panic still ends the steps with a fault, which stops the run and its
+                            // workers: whether the steps' processes retired is not known.
+                            let done =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    self.run_steps(steps, width, &builds, dir)
+                                }))
+                                .unwrap_or_else(|_| {
+                                    Err(fault("the shared steps' supervisor panicked"))
+                                });
                             let _ = send.send(WorkerEvent::Prepared(Box::new(done)));
                         })
                         .map_err(output_fault)?;

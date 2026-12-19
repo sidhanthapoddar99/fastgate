@@ -91,6 +91,7 @@ impl Driver<'_, '_> {
             }
             .run(steps.recipe, &share)
         });
+        panic_for_test();
         if owned::launches_blocked() {
             return Err(fault("the preparation process tree did not retire"));
         }
@@ -111,5 +112,15 @@ impl Driver<'_, '_> {
             unit: worker_unit(self.lease)?,
             work_check: std::sync::Arc::new(self.lease.work_check()),
         })
+    }
+}
+
+/// Panics once the steps ran, in a test build's run that asks for it, so a test can prove that a
+/// panic in the steps' supervisor still ends the run.
+fn panic_for_test() {
+    if std::env::var_os("FG_TEST_RUNTIME").is_some()
+        && std::env::var_os("FG_TEST_PANIC_IN_STEPS").is_some()
+    {
+        panic!("the test asked the shared steps' supervisor to panic");
     }
 }

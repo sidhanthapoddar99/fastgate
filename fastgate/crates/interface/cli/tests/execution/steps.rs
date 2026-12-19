@@ -406,3 +406,42 @@ fn the_shared_steps_hold_every_thread_when_no_target_can_run_beside_them() {
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(widths(&s, "step-widths"), "2 2", "{doc}");
 }
+
+/// A panic in the shared steps' supervisor ends the run as one that could not run, with no target
+/// running and with one that would otherwise wait until it is stopped.
+#[cfg(unix)]
+#[test]
+fn a_panic_in_the_steps_supervisor_ends_the_run() {
+    for peer in [false, true] {
+        let s = Sample::new();
+        let config = needing(&s, 0);
+        let mut text = crate::common::project_text(&config).expect("config");
+        if peer {
+            let fifo = s.dir.path().join("never");
+            let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+            assert!(made.expect("mkfifo").success());
+            text += &format!(
+                "\n[target.peer]\nrunner = \"command\"\ntimeout = \"60s\"\ncommand = [\"sh\", \"-c\", 'read line < \"{}\"']\n",
+                fifo.display()
+            );
+        }
+        crate::common::write_project(&config, format!("[share]\ncpu = \"3\"\n\n{text}"))
+            .expect("share");
+        let child = s
+            .command()
+            .args(["run", "--config", &config, "--json"])
+            .envs([crate::common::FIXED_QUEUE, ("FG_TEST_PANIC_IN_STEPS", "1")])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("fastgate");
+        let out = crate::common::interrupt::output_within(
+            child,
+            std::time::Duration::from_secs(30),
+            "the run kept waiting after its steps' supervisor panicked",
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
+        assert_eq!(code(&out), 3, "peer {peer}: {doc}");
+        assert_eq!(doc["ok"], false, "peer {peer}: {doc}");
+    }
+}
