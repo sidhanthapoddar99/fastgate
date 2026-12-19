@@ -1,12 +1,16 @@
 //! Keep independent causes, including every caller of a shared script.
 use super::super::{containers, self_selecting};
-use super::{ELSEWHERE, Line, Reader, SESSION, base, names_session};
+use super::{ELSEWHERE, Line, Reader, SESSION, argv, base, names_session};
 use fastgate_cache::Unkeyable;
 use std::collections::BTreeSet;
 
 impl Reader<'_> {
     pub(super) fn judge(&mut self, line: &Line) {
         let words: Vec<&str> = line.words.iter().map(String::as_str).collect();
+        if line.inputs_only {
+            self.found.git |= words.iter().any(|w| matches!(base(w), "git" | "eval"));
+            return;
+        }
         let place = line
             .from
             .as_ref()
@@ -15,16 +19,19 @@ impl Reader<'_> {
         let mut add = |reason| {
             self.reasons.insert((line.caller(), reason));
         };
-        // Unknown argv[0] cannot erase a literal Git selection in its arguments.
-        let mut selection = words.clone();
-        if selection[0].is_empty()
-            && selection
-                .iter()
-                .any(|w| matches!(*w, "--name-only" | "--name-status" | "merge-base"))
+        let operands = if line.opaque {
+            &words[..]
+        } else {
+            &words[..argv::data_start(&line.words)]
+        };
+        let mut choices = self_selecting::choices(operands, line.certain);
+        if (line.opaque || operands[0].is_empty())
+            && let Some(choice) = self_selecting::possible_comparison(operands)
+            && !choices.contains(&choice)
         {
-            selection[0] = "git";
+            choices.push(choice);
         }
-        for choice in self_selecting::choices(&selection, line.certain) {
+        for choice in choices {
             add(format!(
                 "`{choice}`{place} chooses its tests by Git's history or the last run"
             ));
@@ -52,7 +59,7 @@ impl Reader<'_> {
                 }
             }
         }
-        if let Some(word) = session(&words) {
+        if let Some(word) = session(operands) {
             add(format!(
                 "`{word}`{place} reaches a database session that no file shows"
             ));

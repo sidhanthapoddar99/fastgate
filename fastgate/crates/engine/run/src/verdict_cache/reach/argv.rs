@@ -104,7 +104,11 @@ pub(super) fn tasks(words: &[String]) -> Vec<&str> {
             "--" => break,
             opt if opt.starts_with('-') => {}
             name => {
-                tasks.push(name.split_whitespace().next().unwrap_or_default());
+                tasks.push(if many {
+                    name.split_whitespace().next().unwrap_or_default()
+                } else {
+                    name
+                });
                 if !many {
                     break;
                 }
@@ -143,4 +147,23 @@ pub(super) fn preloads(words: &[String]) -> Vec<&str> {
         }
     }
     paths
+}
+
+/// Data operands still contribute inputs. They cannot select a second
+/// package task or invoke the program named in a printed message.
+pub(super) fn data_start(words: &[String]) -> usize {
+    match base(&words[0]) {
+        "echo" | "printf" => 1,
+        "command"
+            if words
+                .get(1)
+                .is_some_and(|s| matches!(s.as_str(), "-v" | "-V")) =>
+        {
+            2
+        }
+        "npm" | "pnpm" | "yarn" | "bun" => {
+            words.iter().position(|w| w == "--").unwrap_or(words.len())
+        }
+        _ => words.len(),
+    }
 }

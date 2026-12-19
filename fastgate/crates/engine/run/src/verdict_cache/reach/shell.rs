@@ -32,11 +32,13 @@ impl Shell<'_> {
     fn parse(&mut self, text: &str) {
         if self.nested >= 8 {
             self.commands.unknown = true;
+            self.commands.possible.extend(super::script(text));
             return;
         }
         let mut parser = Parser::new(text.as_bytes(), &ParserOptions::default());
         let Ok(program) = parser.parse_program() else {
             self.commands.unknown = true;
+            self.commands.possible.extend(super::script(text));
             return;
         };
         self.nested += 1;
@@ -132,6 +134,7 @@ impl Shell<'_> {
                 {
                     self.assigned.insert(name.into(), rhs.into());
                 }
+                self.commands.possible.extend(super::script(&value));
                 self.commands.settings.push(value);
             }
         }
@@ -256,6 +259,14 @@ impl Shell<'_> {
                 }
                 DoubleQuotedSequence(parts) | GettextDoubleQuotedSequence(parts) => {
                     self.substitutions(parts, value)
+                }
+                ParameterExpansion(_) | ArithmeticExpression(_) => {
+                    if let Some(inner) = value.get(piece.start_index..piece.end_index)
+                        && (inner.contains("$(") || inner.contains(char::from(96)))
+                    {
+                        self.commands.possible.extend(super::script(inner));
+                        self.commands.unknown = true;
+                    }
                 }
                 _ => {}
             }

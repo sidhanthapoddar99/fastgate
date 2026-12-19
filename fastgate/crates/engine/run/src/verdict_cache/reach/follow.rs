@@ -4,7 +4,7 @@ use super::recipes::reached;
 use super::{DEEPEST, Line, Reader, argv, base, expand, script, source::Source};
 
 use fastgate_cache::files::Kind;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 /// The endings of files that are run and not read.
@@ -79,9 +79,12 @@ impl Reader<'_> {
         let words: BTreeSet<&str> = line.words.iter().map(String::as_str).collect();
         let folders = self.folders(line, &words);
         let program = &line.words[0];
-        let runs = |name: &str| {
-            base(program) == name || line.opaque && words.iter().any(|w| base(w) == name)
+        let tools: BTreeSet<_> = if line.opaque {
+            words.iter().map(|w| base(w)).collect()
+        } else {
+            [base(program)].into()
         };
+        let runs = |name: &str| tools.contains(name);
         // Without a parser for the source language, retain conservative script recursion.
         let mut scripts = if line.opaque {
             words.iter().copied().collect()
@@ -187,7 +190,8 @@ impl Reader<'_> {
             return;
         };
         let shown = path.to_string_lossy().into_owned();
-        if !matches!(mode, Mode::Package)
+        if !parent.inputs_only
+            && !matches!(mode, Mode::Package)
             && let Some(caller) = parent.caller()
         {
             self.callers
@@ -200,7 +204,7 @@ impl Reader<'_> {
         if !folders.contains(&own) {
             folders.push(own);
         }
-        let line = Line {
+        let mut line = Line {
             words: Vec::new(),
             settings: parent.settings.clone(),
             folders,
@@ -209,55 +213,70 @@ impl Reader<'_> {
             from: Some(shown.clone()),
             task: None,
             opaque: false,
+            inputs_only: parent.inputs_only,
         };
         match source.as_ref() {
             Source::Package(scripts) if matches!(mode, Mode::Package) => {
-                let tasks = argv::tasks(&parent.words);
-                let dynamic = tasks
-                    .iter()
-                    .any(|s| s.is_empty() || s.contains(['*', '?', '$']));
-                if dynamic {
-                    self.uncertain(parent, 1);
-                }
-                for (name, script) in scripts {
-                    if !dynamic && !named(name, &tasks) {
-                        continue;
-                    }
-                    let task = Line {
-                        task: Some(name.clone()),
-                        ..line.clone()
-                    };
-                    let key = task.caller().expect("a script has a manifest");
-                    if let Some(caller) = parent.caller() {
-                        self.callers.entry(key.clone()).or_default().insert(caller);
-                    }
-                    if self.seen.insert(format!("{key}\n{:?}", line.settings)) {
-                        self.commands(&task, script.calls());
-                    }
-                }
+                self.package_tasks(parent, &line, scripts);
             }
-            Source::Program(calls) if self.seen.insert(format!("{shown}\n{:?}", line.settings)) => {
-                self.commands(&line, calls)
-            }
-            Source::Other(text) => self.other(&line, mode, text, &parent.words),
+            Source::Program(calls) if self.first(shown, &mut line) => self.commands(&line, calls),
+            Source::Other(text) => self.other(&mut line, mode, text, &parent.words),
             _ => {}
         }
     }
 
-    fn other(&mut self, line: &Line, mode: Mode, text: &str, words: &[String]) {
+    fn package_tasks(
+        &mut self,
+        parent: &Line,
+        line: &Line,
+        scripts: &BTreeMap<String, super::source::Recipe>,
+    ) {
+        let tasks = if parent.opaque {
+            parent.words.iter().map(String::as_str).collect()
+        } else {
+            argv::tasks(&parent.words)
+        };
+        let dynamic = !parent.opaque
+            && tasks
+                .iter()
+                .any(|s| s.is_empty() || s.contains(['*', '?', '$']));
+        if dynamic {
+            self.uncertain(parent, 1);
+        }
+        for (name, script) in scripts {
+            if !dynamic && !named(name, &tasks) {
+                continue;
+            }
+            let mut task = Line {
+                task: Some(name.clone()),
+                ..line.clone()
+            };
+            let key = task.caller().expect("a script has a manifest");
+            if !parent.inputs_only
+                && let Some(caller) = parent.caller()
+            {
+                self.callers.entry(key.clone()).or_default().insert(caller);
+            }
+            if self.first(key, &mut task) {
+                self.commands(&task, script.calls());
+            }
+        }
+    }
+
+    fn other(&mut self, line: &mut Line, mode: Mode, text: &str, words: &[String]) {
         let shown = line.from.as_deref().unwrap_or_default();
         self.found.git |= includes_a_variable(text);
         let text = expand(text, self.env);
         if matches!(mode, Mode::Make) {
             let (choices, lines) = reached(&text, words);
-            if self.seen.insert(format!("{shown}\n{choices}")) {
+            if self.first(format!("{shown}\n{choices}"), line) {
                 let lines = lines
                     .lines()
                     .map(|l| l.trim_start().trim_start_matches(['@', '-', '+']))
                     .collect::<Vec<_>>();
                 self.commands(line, &self.sources.shell(&lines.join("\n")));
             }
-        } else if self.seen.insert(shown.to_owned()) {
+        } else if self.first(shown.to_owned(), line) {
             let words = if matches!(mode, Mode::Pytest) {
                 addopts(&text)
             } else {

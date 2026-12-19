@@ -88,6 +88,20 @@ pub(super) fn choices(words: &[&str], own: bool) -> Vec<String> {
     choices
 }
 
+/// A caller can declare its argument array before the program. In that
+/// case a comparison and a name selector still count in either order.
+pub(super) fn possible_comparison(words: &[&str]) -> Option<String> {
+    if !words.first().is_some_and(|w| w.is_empty()) && !words.iter().any(|w| base(w) == "git") {
+        return None;
+    }
+    let selector = words.iter().find(|w| NAMES.contains(w))?;
+    let command = words.iter().find(|w| HISTORY.contains(w));
+    Some(command.map_or_else(
+        || (*selector).to_string(),
+        |command| format!("git {command}"),
+    ))
+}
+
 /// The Git command among `words` that reads history. Only a few words after `git` are looked at,
 /// because its own options and their values come first.
 fn reads_history<'w>(words: &[&'w str]) -> Option<&'w str> {

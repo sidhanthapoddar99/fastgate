@@ -8,7 +8,7 @@ fn command_positions_distinguish_programs_from_messages() {
         (
             "note.ts",
             r#"// Bun.spawn(["./entry"])
-            const note: string = "An entry blocked the build";
+            if (busy) throw new Error("An entry blocked the build");
             console.log("docker", "entry");"#,
         ),
         ("call.ts", r#"Bun.spawn(["bash", "entry", "check"]);"#),
@@ -67,8 +67,8 @@ fn only_program_arguments_and_real_substitutions_launch_commands() {
         ),
         (
             "text.ts",
-            r#"const message = "exec('./danger')"; /danger/.exec(message);
-            const task = {spawn(s: string){}}; task.spawn("danger");"#,
+            r#"console.warn("exec('./danger')"); /danger/.exec(message);
+            if (["danger"].includes(path)) throw new Error("danger");"#,
         ),
         ("script.sh", "source \"$(dirname \"$0\")/danger\""),
     ]);
@@ -122,7 +122,8 @@ fn shell_expansions_and_indirect_shell_commands_are_not_inert() {
     }
     let dir = checkout(&[("main.sh", "echo '$(git tag)'")]);
     let r = from(dir.path(), "", &["bash", "main.sh"]).unwrap();
-    assert!(!r.git && r.computed.is_empty());
+    // The word still counts as input evidence, but this argument starts no program.
+    assert!(r.git && r.computed.is_empty());
 }
 
 #[test]
@@ -229,4 +230,204 @@ fn a_task_in_a_shared_manifest_names_only_its_own_caller() {
     ]);
     let why = from(dir.path(), "", &["sh", "-c", "sh a.sh; sh b.sh"]).unwrap_err();
     assert!(why.contains("b.sh") && !why.contains("a.sh"), "{why}");
+}
+
+#[test]
+fn indirect_options_do_not_erase_shell_or_daemon_evidence() {
+    let dir = checkout(&[
+        (
+            "git.js",
+            "const options={shell:true}; spawnSync('git diff --cached --quiet', options)",
+        ),
+        (
+            "engine.js",
+            "const env={DOCKER_HOST:'ssh://other'}; const options={env}; spawnSync('docker',['run','image'], options)",
+        ),
+    ]);
+    assert!(from(dir.path(), "", &["node", "git.js"]).unwrap().git);
+    assert!(
+        with_images(dir.path(), "", &["node", "engine.js"], true)
+            .unwrap_err()
+            .contains("DOCKER_HOST")
+    );
+}
+
+#[test]
+fn a_selector_in_an_array_or_spread_still_vetoes() {
+    for code in [
+        "const args=['diff','--name-only','comparison'];spawnSync('git',args)",
+        "const options=['--name-only'];spawnSync('git',['diff',...options,'comparison'])",
+        "const options=['--lf'];spawnSync(program,options)",
+        "const options={shell:true};spawnSync('git diff --name-only base',options)",
+    ] {
+        let dir = checkout(&[("entry.js", code)]);
+        assert!(
+            from(dir.path(), "", &["node", "entry.js"]).is_err(),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn shadowing_cannot_remove_a_possible_git_launch() {
+    for code in [
+        "const tool='git';function another(){const tool='node'}spawnSync(tool,['diff','--cached','--quiet'])",
+        "function another(){const tool='node'}const tool='git'; spawnSync(tool,['diff','--cached','--quiet'])",
+        "const tool='node';function run(tool){ spawnSync(tool,['diff','--cached','--quiet']) } run('git')",
+    ] {
+        let dir = checkout(&[("entry.js", code)]);
+        assert!(
+            from(dir.path(), "", &["node", "entry.js"]).unwrap().git,
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn shell_defaults_and_options_cannot_hide_git() {
+    for code in [
+        "release=\"${OVERRIDE:-$(git tag --list blocked)}\"",
+        "env -u CI git diff --cached --quiet",
+    ] {
+        let dir = checkout(&[("entry.sh", code)]);
+        assert!(
+            from(dir.path(), "", &["sh", "entry.sh"]).unwrap().git,
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn opaque_launchers_reach_each_possible_package_task() {
+    let dir = checkout(&[
+        (
+            "package.json",
+            r#"{"scripts":{"verify":"git diff --cached --quiet","check all":"git tag"}}"#,
+        ),
+        (
+            "entry.py",
+            "import subprocess\nsubprocess.run(['npm','run','verify'],check=True)",
+        ),
+    ]);
+    for argv in [&["python", "entry.py"][..], &["npm", "run", "check all"]] {
+        assert!(from(dir.path(), "", argv).unwrap().git, "{argv:?}");
+    }
+}
+
+#[test]
+fn shared_helpers_are_resolved_in_each_callers_directory() {
+    for (first, second) in [("a", "b"), ("b", "a")] {
+        let code = format!(
+            "spawnSync('sh',['../common.sh'],{{cwd:'{first}'}});spawnSync('sh',['../common.sh'],{{cwd:'{second}'}})"
+        );
+        let dir = checkout(&[
+            ("entry.js", &code),
+            ("common.sh", "sh guard.sh"),
+            ("a/guard.sh", "git diff --cached --quiet"),
+            ("b/guard.sh", "true"),
+        ]);
+        assert!(
+            from(dir.path(), "", &["node", "entry.js"]).unwrap().git,
+            "{first} then {second}"
+        );
+    }
+}
+
+#[test]
+fn a_message_is_inert_only_on_its_own_route() {
+    let helper = "export async function lock(root:string, refusal:string){ if (!root) throw new Error(refusal); }";
+    let call = "lock(cwd, 'A helper is busy');";
+    let dir = checkout(&[
+        ("helper", "docker info"),
+        ("safe.ts", &format!("{helper}\n{call}")),
+        (
+            "both.ts",
+            &format!("{helper}\n{call}\nBun.spawn(['helper']);"),
+        ),
+        ("opaque.ts", "unresolved('A helper is busy')"),
+        (
+            "flows.ts",
+            "function lock(refusal:string){spawnSync(refusal)} lock('helper')",
+        ),
+        ("stored.ts", "const msg='helper'; unknown(msg);"),
+        ("method.ts", "task.spawn('helper')"),
+        (
+            "shadow.ts",
+            "function f(Error: any){throw new Error('helper')}",
+        ),
+        (
+            "import.ts",
+            "import {Error} from './custom';throw new Error('helper')",
+        ),
+        ("invalid.ts", "throw new Error('helper');const ="),
+        (
+            "ambiguous.ts",
+            "function lock(reason:string){ throw new Error(reason); } function f(lock:any){lock('helper')}",
+        ),
+        (
+            "mixed.ts",
+            "throw new Error('helper'); unresolved('helper');",
+        ),
+    ]);
+    let safe = from(dir.path(), "", &["bun", "safe.ts"]).unwrap();
+    assert!(safe.words.contains("docker"), "the input route is retained");
+    for file in [
+        "both.ts",
+        "opaque.ts",
+        "flows.ts",
+        "stored.ts",
+        "mixed.ts",
+        "ambiguous.ts",
+        "method.ts",
+        "shadow.ts",
+        "import.ts",
+        "invalid.ts",
+    ] {
+        let reason = from(dir.path(), "", &["bun", file]).unwrap_err();
+        assert!(reason.contains("docker"), "{file}: {reason}");
+    }
+}
+
+#[test]
+fn data_arguments_cannot_hide_an_evaluated_default() {
+    let dir = checkout(&[]);
+    let why = from(
+        dir.path(),
+        "",
+        &["sh", "-c", "echo \"${VAR:-$(docker info)}\""],
+    )
+    .unwrap_err();
+    assert!(why.contains("docker"), "{why}");
+    assert!(from(dir.path(), "", &["sh", "-c", "echo 'docker info --lf'"]).is_ok());
+}
+
+#[test]
+fn common_script_has_two_independent_command_contexts() {
+    let dir = checkout(&[
+        ("a/check", "git tag"),
+        ("b/check", "true"),
+        ("common", "sh check"),
+    ]);
+    let repo = fastgate_workspace::git::Repo::open(dir.path()).unwrap();
+    let files = fastgate_cache::files::Files::look(
+        &repo,
+        &dir.path().join(".git/idx"),
+        &Default::default(),
+        super::Instant::now() + super::Duration::from_secs(30),
+    )
+    .unwrap();
+    let sources = Default::default();
+    for dirs in [["a", "b"], ["b", "a"]] {
+        let commands = dirs.map(|cwd| {
+            (
+                dir.path().join(cwd),
+                vec!["sh".to_owned(), "../common".to_owned()],
+            )
+        });
+        assert!(
+            super::reach(&sources, &files, &Default::default(), false, commands)
+                .unwrap()
+                .git
+        );
+    }
 }

@@ -1,4 +1,5 @@
 //! Read program arguments of JS and TS process launches, without running the module.
+mod data;
 mod launch;
 use super::{Commands, shell};
 use oxc_allocator::Allocator;
@@ -15,24 +16,59 @@ pub(super) fn parse(path: &Path, text: &str) -> Commands {
     let parsed = Parser::new(&allocator, text, kind).parse();
     let mut js = Launches {
         text,
+        uses: Default::default(),
         aliases: BTreeMap::new(),
         constants: BTreeMap::new(),
         commands: Commands::default(),
     };
     js.commands.unknown = !parsed.diagnostics.is_empty();
     js.visit_program(&parsed.program);
+    let mut possible = text.as_bytes().to_owned();
+    if !js.commands.unknown {
+        for span in js
+            .uses
+            .spans()
+            .into_iter()
+            .chain(parsed.program.comments.iter().map(|c| c.span))
+        {
+            let range = span.start as usize..span.end as usize;
+            js.commands.data.extend(super::script(&text[range.clone()]));
+            possible[range].fill(b' ');
+        }
+    }
+    js.commands.possible.extend(super::script(
+        std::str::from_utf8(&possible).unwrap_or(text),
+    ));
     js.commands
 }
 
 struct Launches<'a> {
     text: &'a str,
+    uses: data::Uses<'a>,
     aliases: BTreeMap<String, String>,
     constants: BTreeMap<String, String>,
     commands: Commands,
 }
 
-impl<'a> Visit<'a> for Launches<'_> {
+impl<'a> Visit<'a> for Launches<'a> {
+    fn enter_node(&mut self, node: oxc_ast::AstKind<'a>) {
+        self.uses.note(node);
+    }
+
+    fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
+        if let Some(key) = property.key.static_name()
+            && let Some(name) = key.as_str()
+        {
+            let setting = format!("{name}=<possible override>");
+            if super::super::containers::engine_setting(&setting) {
+                self.commands.settings.push(setting);
+            }
+        }
+        walk::walk_object_property(self, property);
+    }
+
     fn visit_import_declaration(&mut self, import: &ImportDeclaration<'a>) {
+        walk::walk_import_declaration(self, import);
         if !import.import_kind.is_type() {
             self.import(import.source.value.as_str(), import.span.start);
         }

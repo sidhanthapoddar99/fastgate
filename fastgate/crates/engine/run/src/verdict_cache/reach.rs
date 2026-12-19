@@ -50,6 +50,8 @@ pub(super) struct Reach {
 #[derive(Default)]
 struct Commands {
     calls: Vec<Call>,
+    possible: Vec<String>,
+    data: Vec<String>,
     settings: Vec<String>,
     computed: BTreeSet<usize>,
     unknown: bool,
@@ -68,6 +70,8 @@ impl From<Vec<String>> for Call {
 impl Commands {
     fn append(&mut self, other: Self) {
         self.calls.extend(other.calls);
+        self.possible.extend(other.possible);
+        self.data.extend(other.data);
         self.settings.extend(other.settings);
         self.computed.extend(other.computed);
         self.unknown |= other.unknown;
@@ -80,6 +84,7 @@ struct Line {
     words: Vec<String>,
     settings: Vec<String>,
     opaque: bool,
+    inputs_only: bool,
     /// Where its relative paths may begin, relative to the checkout's top.
     folders: Vec<PathBuf>,
     depth: u8,
@@ -100,6 +105,16 @@ impl Line {
     }
 }
 
+/// Syntax is shared by file, but a relative child can be a different
+/// program for every working directory and engine environment.
+#[derive(Ord, PartialOrd, Eq, PartialEq)]
+struct Visit {
+    source: String,
+    settings: Vec<String>,
+    inputs_only: bool,
+    certain: bool,
+}
+
 struct Reader<'a> {
     files: &'a Files,
     sources: &'a Sources,
@@ -108,7 +123,7 @@ struct Reader<'a> {
     containers: bool,
     queue: Vec<Line>,
     /// What was followed: a file, with the recipes taken from it.
-    seen: BTreeSet<String>,
+    seen: BTreeMap<Visit, BTreeMap<PathBuf, u8>>,
     found: Reach,
     reasons: BTreeSet<(Option<String>, String)>,
     callers: BTreeMap<String, BTreeSet<String>>,
@@ -131,7 +146,7 @@ pub(super) fn reach(
         env,
         containers,
         queue: Vec::new(),
-        seen: BTreeSet::new(),
+        seen: BTreeMap::new(),
         found: Reach::default(),
         reasons: BTreeSet::new(),
         callers: BTreeMap::new(),
@@ -142,6 +157,7 @@ pub(super) fn reach(
             words: argv,
             settings: Vec::new(),
             opaque: false,
+            inputs_only: false,
             folders: vec![folder.to_owned()],
             depth: 0,
             from: None,
@@ -162,7 +178,32 @@ pub(super) fn reach(
 }
 
 impl Reader<'_> {
+    /// A new caller only has to propagate directories not already resolved
+    /// from this source at an equal or shallower depth.
+    fn first(&mut self, source: String, line: &mut Line) -> bool {
+        let mut settings = line.settings.clone();
+        settings.sort_unstable();
+        settings.dedup();
+        let visit = Visit {
+            source,
+            settings,
+            inputs_only: line.inputs_only,
+            certain: line.certain,
+        };
+        let reached = self.seen.entry(visit).or_default();
+        line.folders.retain(|folder| {
+            let depth = reached.entry(folder.clone()).or_insert(u8::MAX);
+            let new = line.depth < *depth;
+            *depth = (*depth).min(line.depth);
+            new
+        });
+        !line.folders.is_empty()
+    }
+
     fn uncertain(&mut self, line: &Line, at: usize) {
+        if line.inputs_only {
+            return;
+        }
         self.found.git = true;
         self.found.computed.insert(format!(
             "{}:{at}",
@@ -183,6 +224,12 @@ impl Reader<'_> {
                     .filter(|word| word.contains('='))
                     .cloned(),
             );
+            let program = argv::program(&line.words);
+            if !matches!(argv::action(program), argv::Action::Shell(_)) {
+                let data = skip + argv::data_start(program);
+                self.candidates(&line, &line.words[..data], false);
+                self.candidates(&line, &line.words[data..], true);
+            }
             self.found.words.extend(line.words.drain(..skip));
             if let argv::Action::Shell(body) = argv::action(&line.words) {
                 if line.depth < DEEPEST {
@@ -212,12 +259,36 @@ impl Reader<'_> {
         self.queue.push(line);
     }
 
+    fn candidates(&mut self, parent: &Line, words: &[String], data: bool) {
+        if words.is_empty() {
+            return;
+        }
+        let words = words
+            .iter()
+            .flat_map(|w| split(&expand(w, self.env)).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        if !words.is_empty() {
+            self.queue.push(Line {
+                words,
+                opaque: true,
+                inputs_only: parent.inputs_only || data,
+                ..parent.clone()
+            });
+        }
+    }
+
     fn commands(&mut self, parent: &Line, commands: &Commands) {
         if commands.unknown {
             self.uncertain(parent, 1);
         }
         let mut settings = parent.settings.clone();
         settings.extend(commands.settings.iter().cloned());
+        let inherited = Line {
+            settings: settings.clone(),
+            ..parent.clone()
+        };
+        self.candidates(&inherited, &commands.possible, false);
+        self.candidates(&inherited, &commands.data, true);
         for &at in &commands.computed {
             self.uncertain(parent, at);
         }
@@ -226,7 +297,14 @@ impl Reader<'_> {
             if let [cd, dir, ..] = argv.as_slice()
                 && cd == "cd"
             {
-                folders.extend(parent.folders.iter().filter_map(|p| follow::joined(p, dir)));
+                for folder in &parent.folders {
+                    if let Some(next) = follow::joined(folder, dir)
+                        && !folders.contains(&next)
+                        && self.files.holds_folder(&next)
+                    {
+                        folders.push(next);
+                    }
+                }
             }
             let mut at = folders.clone();
             if let Some(cwd) = cwd {
