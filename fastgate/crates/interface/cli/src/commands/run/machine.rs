@@ -738,13 +738,15 @@ fn supervised(
             |slice: &Path| sample_peaks(slice, work, peaks)
         },
     );
+    // The worker's end is read before its servers retire, so an interrupt during a slow cleanup
+    // cannot make its finished report read as interrupted.
+    let interrupted = interrupt.requested();
     let cleanup = match crate::commands::db::retire_workers(lease) {
         Ok(()) => Vec::new(),
         // A run that started keeps its report, and the failure is added beside its verdicts.
         Err(failure) if started(&finished) => failure.0,
         Err(failure) => return Err(crate::commands::db::with_launch_error(&finished, failure)),
     };
-    let interrupted = interrupt.requested();
     match finished {
         Ok(None)
         | Ok(Some(fastgate_queue::Finished {
@@ -770,7 +772,9 @@ fn supervised(
                 && finished.write_cap.is_none()
                 && matches!(finished.ended, Ended::Exited(_) | Ended::Retired(_))
             {
-                return Err(fault("the launcher did not acknowledge its write cap"));
+                let mut failure = fault("the launcher did not acknowledge its write cap");
+                failure.0.extend(cleanup);
+                return Err(failure);
             }
             Ok(Supervised::Ended(Box::new(finished), interrupted, cleanup))
         }
@@ -811,7 +815,24 @@ impl Settled {
     }
 }
 
+/// A run's outcome from its worker's report. A cleanup that failed after the worker stays in the
+/// outcome on every path, also when the report itself cannot be read.
 fn finish<'a>(
+    ctx: &Ctx<'_>,
+    file: File,
+    ended: (&fastgate_queue::Finished, bool, Vec<Diagnostic>),
+    warnings: Vec<Diagnostic>,
+    peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
+    next_ask: Option<String>,
+) -> Result<Settled, Failure> {
+    let cleanup = ended.2.clone();
+    settle_report(ctx, file, ended, warnings, peaks, next_ask).map_err(|mut failure| {
+        failure.0.extend(cleanup);
+        failure
+    })
+}
+
+fn settle_report<'a>(
     ctx: &Ctx<'_>,
     file: File,
     (finished, interrupted, cleanup): (&fastgate_queue::Finished, bool, Vec<Diagnostic>),

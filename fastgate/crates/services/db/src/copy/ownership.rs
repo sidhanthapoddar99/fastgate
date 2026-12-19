@@ -63,22 +63,6 @@ pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError
     })
 }
 
-/// The databases other than the copy that its marked role owns: the ones its case created.
-pub(crate) fn others(conn: &mut Conn, copy: &Copy) -> Result<Vec<String>, PgError> {
-    let rows = conn.query(&format!(
-        "SELECT d.datname FROM pg_database d JOIN pg_roles r ON d.datdba = r.oid
-           WHERE r.rolname = {name} AND shobj_description(r.oid, 'pg_authid') = {mark}
-             AND d.datname <> {name}
-           ORDER BY 1",
-        name = literal(&copy.name),
-        mark = literal(&marker(copy)),
-    ))?;
-    rows.into_iter()
-        .map(|row| row.into_iter().next().flatten())
-        .map(|name| name.ok_or_else(|| PgError::Protocol("a database with no name".into())))
-        .collect()
-}
-
 /// A ready copy must prove both its role and its offline database before leaving standby.
 pub(crate) fn activate(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<()> {
     let proof = inspect(mgmt, copy).map_err(|e| failed(&copy.name, "verify the pool copy", &e))?;

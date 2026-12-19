@@ -72,11 +72,24 @@ fn stop_unheld(
         return Ok(());
     }
     if expected.is_some() {
-        // A worker server is its owner's alone and no borrower record remains on it, so what it
-        // still holds is that owner's tests' and it goes whole.
-        return remove_server(db_dir, dir, identity, &record, report);
+        return retire_ended(db_dir, dir, identity, &record, report);
     }
     remove_if_empty(db_dir, dir, identity, &record, report)
+}
+
+/// Retire a server whose runs have all ended and run their hooks. A server made for one run alone
+/// goes whole, because whatever it still holds is that run's; any other only when proved empty.
+pub(super) fn retire_ended(
+    db_dir: &Path,
+    dir: &Path,
+    identity: &str,
+    record: &Record,
+    report: &mut Report,
+) -> fastgate_diag::Result<()> {
+    if record.dedicated {
+        return remove_server(db_dir, dir, identity, record, report);
+    }
+    remove_if_empty(db_dir, dir, identity, record, report)
 }
 
 fn remove_if_empty(
@@ -109,7 +122,7 @@ fn remove_if_empty(
 }
 
 /// Remove a server's containers and its record, whatever databases it still holds.
-pub(super) fn remove_server(
+fn remove_server(
     db_dir: &Path,
     dir: &Path,
     identity: &str,

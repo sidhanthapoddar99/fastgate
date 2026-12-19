@@ -172,7 +172,7 @@ pub fn all_taken() -> Box<Diagnostic> {
 
 /// Drop the objects with the server's proof for this copy.
 pub fn drop_copy(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<()> {
-    drop_timed(mgmt, copy, &mut DropTimings::default())
+    drop_timed(mgmt, copy, &|| false, &mut DropTimings::default())
 }
 
 /// Only a confirmed database gets a hook with its credentials.
@@ -182,9 +182,12 @@ pub(crate) fn published(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<b
         .map_err(|e| failed(&copy.name, "check its ownership", &e))
 }
 
+/// `disposable` answers whether the copy's server was made for its run alone; it is asked only
+/// when the copy's role owns another database.
 pub(crate) fn drop_timed(
     mgmt: &mut Conn,
     copy: &Copy,
+    disposable: &dyn Fn() -> bool,
     timings: &mut DropTimings,
 ) -> fastgate_diag::Result<()> {
     let name = &copy.name;
@@ -195,7 +198,7 @@ pub(crate) fn drop_timed(
         )
         .boxed());
     }
-    drop_owned(mgmt, copy, timings).map_err(|e| {
+    drop_owned(mgmt, copy, disposable, timings).map_err(|e| {
         Diagnostic::error(
             &code::DROP_FAILED,
             format!("could not drop the copy {name} and its role: {e}"),
@@ -207,6 +210,7 @@ pub(crate) fn drop_timed(
 fn drop_owned(
     mgmt: &mut Conn,
     copy: &Copy,
+    disposable: &dyn Fn() -> bool,
     timings: &mut DropTimings,
 ) -> Result<(), crate::wire::PgError> {
     let proof = ownership::inspect(mgmt, copy)?;
@@ -215,18 +219,14 @@ fn drop_owned(
             "the database lacks the copy ownership marker".into(),
         ));
     }
-    if proof.role_owns_other_databases {
-        // The marked role is made for this copy alone and cannot give a database away, so what it
-        // owns its case's tests created, and a suite stopped partway leaves them behind.
-        elapsed(&mut timings.drop_database_us, || {
-            for other in ownership::others(mgmt, copy)? {
-                mgmt.execute(&format!(
-                    "DROP DATABASE IF EXISTS {} WITH (FORCE)",
-                    q(&other)
-                ))?;
-            }
-            Ok::<_, crate::wire::PgError>(())
-        })?;
+    // Another database the role owns may have been handed to it rather than made by its case, so
+    // it is never dropped here. On a server made for one run alone it stays, with the role, until
+    // the whole server is removed; anywhere else the drop refuses.
+    let keep_role = proof.role_owns_other_databases;
+    if keep_role && !disposable() {
+        return Err(crate::wire::PgError::Protocol(
+            "the copy role still owns other databases".into(),
+        ));
     }
     if proof.published {
         elapsed(&mut timings.drop_database_us, || {
@@ -236,7 +236,7 @@ fn drop_owned(
             ))
         })?;
     }
-    if proof.role {
+    if proof.role && !keep_role {
         elapsed(&mut timings.drop_role_us, || {
             crate::roles::drop_copy_role(mgmt, &copy.name)
         })?;

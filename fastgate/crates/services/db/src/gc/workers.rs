@@ -189,7 +189,5 @@ fn retire_published(
     if report.errors.len() != before || server::has_run_files(dir)? {
         return Err(refusal("could not retire the worker's database run"));
     }
-    // The server was made for this registration alone, and every run on it has ended and run
-    // its hooks, so whatever it still holds is that run's: it goes whole, with no proof of empty.
-    remove_server(db_dir, dir, &record.identity, record, report)
+    retire_ended(db_dir, dir, &record.identity, record, report)
 }

@@ -1,6 +1,7 @@
 use super::*;
+use fastgate_db::wire::Conn;
 
-pub(super) fn createdb_is_exact_and_what_a_copy_created_goes_with_it(root: &Path) {
+pub(super) fn createdb_is_exact_and_unmarked_extra_databases_are_kept(root: &Path) {
     let db = database(root, &home().marks());
     let options = SessionOptions {
         capacity: Some(Capacity {
@@ -39,30 +40,33 @@ pub(super) fn createdb_is_exact_and_what_a_copy_created_goes_with_it(root: &Path
     );
     assert_isolated(&session, &db, &[&regular, &other], &privileged);
     assert!(handout::copy(run_file, Some("suite::privileged")).is_err());
+    let refused = handout::drop(run_file, &privileged.name).unwrap_err();
+    assert!(
+        refused.cause.contains("still owns other databases"),
+        "{refused}"
+    );
+    assert!(
+        raw.query("SELECT 1").is_ok(),
+        "the refused cleanup keeps the marked copy too"
+    );
     let mut mgmt = session
         .file
         .management(privileged.shard)
         .expect("management");
-    mgmt.execute("CREATE DATABASE kept_extra")
-        .expect("a database the copy's role does not own");
-    // A case stopped before its teardown leaves what it created; the copy's drop takes it along.
-    handout::drop(run_file, &privileged.name).expect("the copy and what it created are dropped");
-    handout_phases(&session.file.cases_dir, &privileged.name);
     assert!(
-        raw.query("SELECT 1").is_err(),
-        "the case's connection was ended"
+        !mgmt
+            .query("SELECT oid FROM pg_database WHERE datname = 'owned_extra'")
+            .expect("query")
+            .is_empty()
     );
-    let rows = mgmt
-        .query("SELECT datname FROM pg_database WHERE datname IN ('owned_extra', 'kept_extra')")
-        .expect("database list");
-    let names: Vec<_> = rows.iter().filter_map(|row| row[0].as_deref()).collect();
-    assert_eq!(
-        names,
-        ["kept_extra"],
-        "only what the copy's role owned was dropped"
-    );
-    mgmt.execute("DROP DATABASE kept_extra")
+    mgmt.execute("DROP DATABASE owned_extra")
         .expect("clean up the fixture database");
+    handout::drop(run_file, &privileged.name).expect("retire the case after its own cleanup");
+    handout_phases(&session.file.cases_dir, &privileged.name);
+    let rows = mgmt
+        .query("SELECT datname FROM pg_database WHERE datname = 'owned_extra'")
+        .expect("database list");
+    assert!(rows.is_empty(), "the extra database was dropped");
     assert!(
         ordinary.query("SELECT 1").is_ok(),
         "the other case remains usable"
@@ -79,7 +83,7 @@ fn assert_isolated(
     local: &[&handout::Handed],
     raw: &handout::Handed,
 ) {
-    use fastgate_db::{copy::Copy, wire::Conn};
+    use fastgate_db::copy::Copy;
     let other = common::open(&home().db_dir(), db).unwrap();
     let borrowed = handout::copy(&other.opened.run_file, Some("ordinary")).unwrap();
     assert!(local.iter().all(|copy| copy.shard != raw.shard));
@@ -281,4 +285,66 @@ pub(super) fn unsized_copies_reserve_capacity_before_opening_connections(root: &
     handout::drop(run, &copy.name).unwrap();
     assert!(handout::copy(run, Some("next")).is_ok());
     assert!(session.close().failures.is_empty());
+}
+
+/// On a server others share, a database that already belonged to the template's role is never
+/// dropped with a privileged copy, even though making the copy hands it to the copy's role: the
+/// copy's cleanup refuses, and the database keeps its identity and its data.
+pub(super) fn a_database_the_template_role_owned_survives_a_privileged_copy(root: &Path) {
+    let db = database(root, &home().marks());
+    let options = SessionOptions {
+        capacity: Some(Capacity {
+            test_threads: 2,
+            connections_per_case: 5,
+        }),
+        createdb_cases: vec!["suite::privileged".into()],
+        ..SessionOptions::default()
+    };
+    let session = common::open_with(&home().db_dir(), &db, &options).expect("session");
+    let run_file = &session.opened.run_file;
+    let shards = 0..session.file.ports.len();
+    let mut before = Vec::new();
+    for shard in shards.clone() {
+        let mut mgmt = session.file.management(shard).expect("management");
+        mgmt.execute("CREATE DATABASE kept_before OWNER fastgate_owner")
+            .expect("a database the template's role owns");
+        let mut kept = Conn::connect(&session.file.target(shard, "kept_before")).expect("kept");
+        kept.execute("CREATE TABLE note (body text); INSERT INTO note VALUES ('still here')")
+            .expect("its data");
+        before.push(oid_of(&mut mgmt));
+    }
+    let privileged = handout::copy(run_file, Some("suite::privileged")).expect("privileged copy");
+    let refused = handout::drop(run_file, &privileged.name).unwrap_err();
+    assert!(
+        refused.cause.contains("still owns other databases"),
+        "{refused}"
+    );
+    for shard in shards {
+        let mut mgmt = session.file.management(shard).expect("management");
+        assert_eq!(
+            oid_of(&mut mgmt),
+            before[shard],
+            "the same database on shard {shard}"
+        );
+        let mut kept = Conn::connect(&session.file.target(shard, "kept_before")).expect("kept");
+        let rows = kept.query("SELECT body FROM note").expect("its data");
+        assert_eq!(rows[0][0].as_deref(), Some("still here"));
+        drop(kept);
+        for sql in [
+            "ALTER DATABASE kept_before OWNER TO fastgate",
+            "DROP DATABASE kept_before",
+        ] {
+            mgmt.execute(sql).expect("clean up the fixture database");
+        }
+    }
+    handout::drop(run_file, &privileged.name).expect("the copy goes once the fixture is gone");
+    let closed = session.close();
+    assert!(closed.failures.is_empty(), "{:?}", closed.failures);
+}
+
+fn oid_of(mgmt: &mut Conn) -> Option<String> {
+    let rows = mgmt
+        .query("SELECT oid::text FROM pg_database WHERE datname = 'kept_before'")
+        .expect("the database's identity");
+    rows.first().and_then(|row| row[0].clone())
 }
