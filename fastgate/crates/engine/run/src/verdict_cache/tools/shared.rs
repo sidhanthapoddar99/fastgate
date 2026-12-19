@@ -21,8 +21,10 @@ use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Known version managers; any `<manager> which` probe is deduplicated only within a phase and
-/// blocks before-snapshot handoff so workers always verify manager selection fresh.
+/// Known version managers; `<manager> which` answers are never exported in `SharedMetadata` or
+/// reused across phases. Instead, a coordinator records a keyed [`ManagerCheck`] in
+/// `BeforeHandoff` so each worker re-runs its matching manager probes fresh before accepting the
+/// handed-off checkout look, and blocks handoff only when a manager probe errors or conflicts.
 const ALL_MANAGERS: [&str; 9] = [
     "asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv", "rustup", "volta",
 ];
@@ -230,9 +232,10 @@ pub(in crate::verdict_cache) fn manager_answer_digest(
     Some(fastgate_base::hex::encode(keys.for_result(&raw)))
 }
 
-/// Whether failing to stamp `query` means a coordinator's before-snapshot cannot safely be handed
-/// to workers (for example, a script or mise-delegated `rustc`, Go version/env probes that depend
-/// on parent `go.work`, or a container daemon).
+/// Whether failing to stamp `query` (other than a `<manager> which` probe handled via a keyed
+/// [`ManagerCheck`] on `BeforeHandoff`) means a coordinator's before-snapshot cannot safely be
+/// handed to workers (for example, a script or mise-delegated `rustc`, Go version/env probes that
+/// depend on parent `go.work`, or a container daemon).
 pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
     if matches!(classify_probe(query), Some(ProbeKind::RustVersion)) {
         return true;

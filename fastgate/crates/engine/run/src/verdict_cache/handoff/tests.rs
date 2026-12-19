@@ -804,7 +804,8 @@ mod manager_handoff {
         ];
 
         // Phase 1: coordinator snapshots t1 & t2 under node-20.1.0 (deduplicates within phase,
-        // exports neither shared metadata nor before-handoff for manager-backed targets).
+        // exports no shared metadata answer for mise, and attaches a keyed ManagerCheck to
+        // before-handoff so workers verify mise fresh before accepting the checkout look).
         let d1 = Folder::claim(&dir.path().join("run1")).unwrap();
         let opts1 = options.clone();
         let mut run1 = Run::new(
