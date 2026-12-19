@@ -8,9 +8,10 @@
 //! build lock, so a build that counted its threads as idle has ended before they run anything.
 //!
 //! A target of a group marks itself before it waits for its group's one build, and follows the
-//! group, because its slots lend and its early cases start while it waits. Only the group's build
-//! counts a follower's threads. Before its slots lend, it waits until no other build that may
-//! have counted its threads still runs.
+//! group, because its early cases may start on slots other targets lend while it waits. Only the
+//! group's build counts a follower's threads, and a follower lends none of its own slots while it
+//! follows, because that build may run compiler jobs on them. Before it waits, it waits until no
+//! other build that may have counted its threads still runs.
 
 use crate::builds::funded::Ledger;
 use crate::jobs::{Funding, Ledgered};
