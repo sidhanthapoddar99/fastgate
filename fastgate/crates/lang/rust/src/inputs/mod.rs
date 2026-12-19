@@ -3,12 +3,15 @@
 pub(crate) mod cargo;
 mod format;
 mod packages;
+pub(crate) mod runtime;
 
 pub(crate) use cargo::Sources as CargoSources;
 pub(crate) use format::{format_configs, has_edition, manifest};
 
 use fastgate_workspace::check::{Tool, Unit};
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 /// The config files the unit's tool reads for `files`, as project-root paths.
@@ -58,10 +61,8 @@ pub(crate) fn shared_configs(unit: &Unit, root: &Path) -> Result<BTreeSet<PathBu
 }
 
 /// [`cargo_configs_from`] for the environment `env`.
-pub(crate) fn cargo_configs(
-    cwd: &Path,
-    env: &BTreeMap<String, String>,
-) -> Result<BTreeSet<PathBuf>, String> {
+#[cfg(test)]
+fn cargo_configs(cwd: &Path, env: &BTreeMap<String, String>) -> Result<BTreeSet<PathBuf>, String> {
     let given = |name: &str| fastgate_base::env::lookup(env, name).map(std::ffi::OsString::from);
     cargo_configs_from(cwd, given)
 }

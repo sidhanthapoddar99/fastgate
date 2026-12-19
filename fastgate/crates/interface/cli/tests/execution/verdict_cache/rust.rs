@@ -404,3 +404,54 @@ fn editing_cargo_profile_tables_invalidates_a_stored_rust_test_profile_pass() {
     }
     reused(&project);
 }
+
+#[test]
+fn cargo_runtime_environment_reaches_lists_cases_and_the_pass_key() {
+    let target = "[target.rust]\nrunner = 'rust'\ntests = true\nbudget = '30s'\n\
+                  env.KEEP_ME = 'target'\nenv.REPLACE_ME = 'target'\n";
+    let project = project_with(target, "");
+    let root = project.dir.path();
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    project.write(
+        "Cargo.toml",
+        &format!("{manifest}\n[[test]]\nname = 'runtime'\nharness = false\n"),
+    );
+    project.write("tests/runtime.rs", r#"
+fn main() {
+    use std::env::var;
+    for (key, built) in [
+        ("KEEP_ME", env!("KEEP_ME")), ("REPLACE_ME", env!("REPLACE_ME")),
+        ("DATA", env!("DATA")), ("PLAIN", env!("PLAIN")),
+    ] {
+        assert_eq!(var(key).as_deref(), Ok(built), "{key}");
+    }
+    assert_eq!(var("KEEP_ME").unwrap(), "target");
+    assert_eq!(var("REPLACE_ME").unwrap(), "forced");
+    assert_eq!(std::path::PathBuf::from(var("DATA").unwrap()), std::env::current_dir().unwrap().join("fixtures"));
+    let args: Vec<_> = std::env::args().collect();
+    if args.iter().any(|a| a == "--list") {
+        if !args.iter().any(|a| a == "--ignored") { println!("runtime: test"); }
+        return;
+    }
+    let i = args.iter().position(|arg| arg == "--logfile").unwrap();
+    std::fs::write(&args[i+1], "\nrunning 1 test\ntest runtime ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n").unwrap();
+    std::fs::write(".git/runtime", var("PLAIN").unwrap()).unwrap();
+}
+"#);
+    let configure = |plain: &str| {
+        let config = format!(
+            "[env]\nKEEP_ME = 'default'\nREPLACE_ME = {{ value = 'forced', force = true }}\n\
+             DATA = {{ value = 'fixtures', relative = true }}\nPLAIN = '{plain}'\n"
+        );
+        project.write(".cargo/config.toml", &config);
+    };
+    configure("first");
+    commit(root, "Cargo test environment");
+    run(&project, &[]);
+    let saved = || fs::read_to_string(root.join(".git/runtime")).unwrap();
+    assert_eq!(saved(), "first");
+    assert_reused(&run(&project, &[]), &["rust"]);
+    configure("second");
+    run(&project, &[]);
+    assert_eq!(saved(), "second");
+}
