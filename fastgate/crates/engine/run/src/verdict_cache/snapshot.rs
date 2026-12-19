@@ -55,6 +55,7 @@ pub(super) fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> V
 /// The inputs of a target at one moment, and the facts its language named that no file holds.
 pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
+    pub(super) computed: BTreeSet<String>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     // Once a snapshot is built its inputs and facts must stay fixed for its cached digests.
@@ -79,6 +80,7 @@ impl Snapshot {
     ) -> Self {
         Self {
             warning,
+            computed: BTreeSet::new(),
             files,
             inputs,
             facts,
@@ -186,6 +188,7 @@ pub(super) struct Reader<'a> {
     loaded: &'a Loaded,
     languages: &'a Languages<'a>,
     answers: &'a tools::Answers,
+    sources: &'a super::reach::Sources,
     configs: &'a [PathBuf],
     above: &'a BTreeMap<String, Vec<String>>,
     checked: &'a BTreeMap<String, Check>,
@@ -201,6 +204,7 @@ impl<'a> Run<'a> {
             loaded: self.loaded,
             languages: self.languages,
             answers: &self.answers,
+            sources: &self.sources,
             configs: &self.configs,
             above: &self.above,
             checked: &self.checked,
@@ -320,6 +324,7 @@ impl Reader<'_> {
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
         let mut engines = Engines::new();
+        let mut computed = BTreeSet::new();
         // Their own runners start no script, but a step, a wrapper or a database's hook does.
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
         if !compiles || !beside_it.is_empty() || !run.wrap.is_empty() {
@@ -340,9 +345,10 @@ impl Reader<'_> {
             if check.is_none() {
                 let reached = (&place, &beside.required[..], &ask as &AskTool<'_>);
                 let reach = (beside_it, !images.is_empty());
-                let (more, started) = self.reached(run, reach, reached, listing)?;
+                let (more, started, dynamic) = self.reached(run, reach, reached, listing)?;
                 facts.extend(more);
                 engines = started;
+                computed = dynamic;
             }
         }
         facts.extend(containers::images(&images, &engines, cwd, &|query| {
@@ -353,7 +359,9 @@ impl Reader<'_> {
         if check.is_none() {
             inputs.scope_to_boundary(&request, target, &outputs)?;
         }
-        Ok(Snapshot::new(warning, moment, inputs, facts, outputs))
+        let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
+        snapshot.computed = computed;
+        Ok(snapshot)
     }
 
     /// What the words of the target's commands add to its inputs: the packages of each Python they
@@ -365,7 +373,7 @@ impl Reader<'_> {
         (beside_it, images): (Vec<Vec<String>>, bool),
         (place, required, ask): (&python::Place<'_>, &[String], &AskTool<'_>),
         listing: &Listing<'_>,
-    ) -> Result<(Facts, Engines), Unkeyable> {
+    ) -> Result<(Facts, Engines, BTreeSet<String>), Unkeyable> {
         let files = listing.files();
         outside::modules(place)?;
         let mut own = run.wrap.clone();
@@ -387,17 +395,21 @@ impl Reader<'_> {
         let root = listing.root();
         let beside_it = beside_it.into_iter().map(|words| (root.to_owned(), words));
         let commands = beside_it.chain([(cwd, own)]);
-        let reach = reach(files, place.env, images, commands)?;
+        let reach = reach(self.sources, files, place.env, images, commands)?;
         let mut facts = match run.kind {
             RunKind::Suite(_) => Vec::new(),
             _ => python::facts(place, (required, &reach), ask, until())?,
         };
         facts.extend(outside::settings(place.env, &reach));
-        if reach.git {
-            let state = listing.git_state(reach.asks_branch())?;
+        if !reach.computed.is_empty() {
+            let state = listing.tracked_digest(until())?;
+            facts.push(("tracked files".into(), fastgate_base::hex::encode(state)));
+        }
+        if reach.git || !reach.computed.is_empty() {
+            let state = listing.git_state(reach.asks_branch() || !reach.computed.is_empty())?;
             facts.push(("git".into(), fastgate_base::hex::encode(state)));
         }
-        Ok((facts, reach.engines))
+        Ok((facts, reach.engines, reach.computed))
     }
 
     /// What the target's language adds to its inputs at the look `files`, `None` for a command,

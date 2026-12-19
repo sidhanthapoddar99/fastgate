@@ -94,6 +94,8 @@ pub struct Listing<'a> {
     /// The listed files and what they reach through the model.
     reached: OnceLock<Result<Mapped, Unkeyable>>,
     ignored: OnceLock<Result<Entries, Unkeyable>>,
+    /// The working bytes of every tracked file, for computed programs.
+    tracked: OnceLock<Result<[u8; 32], Unkeyable>>,
     /// The commit of HEAD and the tags.
     refs: OnceLock<Result<(String, Vec<u8>), Unkeyable>>,
     /// The links and nested repositories in each folder that targets derived.
@@ -155,6 +157,7 @@ impl<'a> Listing<'a> {
             reached: OnceLock::new(),
             ignored: OnceLock::new(),
             refs: OnceLock::new(),
+            tracked: OnceLock::new(),
             unusual: Mutex::default(),
             wide: Mutex::default(),
             earlier: None,

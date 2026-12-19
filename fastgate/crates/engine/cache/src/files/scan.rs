@@ -175,13 +175,13 @@ pub(super) fn widen(
     look: Look,
     table: &Table,
     was: &Table,
-    scopes: &crate::declared::Scopes,
+    scopes: Option<&crate::declared::Scopes>,
     untracked: &BTreeSet<String>,
 ) -> Scan {
     let left_out = |(at, (path, seen)): (usize, (&str, Option<Seen>))| {
         let wanted = seen.is_none() && !table.refused.contains_key(path);
         let tracking = Tracking::of(untracked.contains(path));
-        (wanted && scopes.needs(Path::new(path), tracking)).then_some(at)
+        (wanted && scopes.is_none_or(|scope| scope.needs(Path::new(path), tracking))).then_some(at)
     };
     let places: Arc<Vec<usize>> = Arc::new(table.rows().enumerate().filter_map(left_out).collect());
     let (until, paths, known) = (look.until, Arc::clone(&table.paths), was.clone());

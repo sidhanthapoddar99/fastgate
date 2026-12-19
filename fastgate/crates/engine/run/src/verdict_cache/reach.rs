@@ -2,7 +2,12 @@
 //! name. Only files that Git lists are read, each once, and nothing is started. What cannot be
 //! followed counts as a mention of Git, because then nobody knows what it asks.
 
+mod argv;
 mod follow;
+mod javascript;
+mod shell;
+mod source;
+pub(super) use source::Sources;
 mod recipes;
 
 use super::containers;
@@ -35,13 +40,34 @@ pub(super) struct Reach {
     pub(super) words: BTreeSet<String>,
     /// A command may ask Git something, so the state of the repository is an input.
     pub(super) git: bool,
+    pub(super) computed: BTreeSet<String>,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,
 }
 
-/// One command, one recipe or one script's text.
+#[derive(Default)]
+struct Commands {
+    calls: Vec<Vec<String>>,
+    settings: Vec<String>,
+    computed: BTreeSet<usize>,
+    unknown: bool,
+}
+
+impl Commands {
+    fn append(&mut self, other: Self) {
+        self.calls.extend(other.calls);
+        self.settings.extend(other.settings);
+        self.computed.extend(other.computed);
+        self.unknown |= other.unknown;
+    }
+}
+
+/// A command with its arguments still separate.
+#[derive(Clone)]
 struct Line {
     words: Vec<String>,
+    settings: Vec<String>,
+    opaque: bool,
     /// Where its relative paths may begin, relative to the checkout's top.
     folders: Vec<PathBuf>,
     depth: u8,
@@ -53,6 +79,7 @@ struct Line {
 
 struct Reader<'a> {
     files: &'a Files,
+    sources: &'a Sources,
     env: &'a BTreeMap<String, String>,
     /// The target names the images of its containers, so a command may start them.
     containers: bool,
@@ -67,12 +94,14 @@ struct Reader<'a> {
 /// asks a program with a state of its own. One that starts containers is such a program, unless
 /// `containers` says that the target names their images.
 pub(super) fn reach(
+    sources: &Sources,
     files: &Files,
     env: &BTreeMap<String, String>,
     containers: bool,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
 ) -> Result<Reach, Unkeyable> {
     let mut reader = Reader {
+        sources,
         files,
         env,
         containers,
@@ -82,11 +111,10 @@ pub(super) fn reach(
     };
     for (folder, argv) in commands {
         let folder = folder.strip_prefix(files.root()).unwrap_or(&folder);
-        reader.queue.push(Line {
-            words: argv
-                .iter()
-                .flat_map(|word| split(&expand(word, env)).collect::<Vec<_>>())
-                .collect(),
+        reader.enqueue(Line {
+            words: argv,
+            settings: Vec::new(),
+            opaque: false,
             folders: vec![folder.to_owned()],
             depth: 0,
             from: None,
@@ -102,6 +130,61 @@ pub(super) fn reach(
 }
 
 impl Reader<'_> {
+    fn enqueue(&mut self, mut line: Line) {
+        if line.words.is_empty() {
+            return;
+        }
+        if !line.opaque {
+            // The wrapper can select a Python environment or a toolchain of its own.
+            let skip = line.words.len() - argv::program(&line.words).len();
+            line.settings.extend(
+                line.words[..skip]
+                    .iter()
+                    .filter(|word| word.contains('='))
+                    .cloned(),
+            );
+            self.found.words.extend(line.words.drain(..skip));
+            if let argv::Action::Shell(body) = argv::action(&line.words) {
+                if line.depth < DEEPEST {
+                    line.depth += 1;
+                    self.commands(&line, &shell::parse(body));
+                } else {
+                    self.found.git = true;
+                }
+                return;
+            }
+            for word in &mut line.words {
+                if word.contains('$') {
+                    *word = expand(word, self.env);
+                }
+            }
+        }
+        self.queue.push(line);
+    }
+
+    fn commands(&mut self, parent: &Line, commands: &Commands) {
+        self.found.git |= commands.unknown;
+        if let Some(path) = &parent.from {
+            for at in &commands.computed {
+                self.found.computed.insert(format!("{path}:{at}"));
+            }
+        }
+        let mut folders = parent.folders.clone();
+        for argv in &commands.calls {
+            if let [cd, dir, ..] = argv.as_slice()
+                && cd == "cd"
+            {
+                folders.extend(parent.folders.iter().filter_map(|p| follow::joined(p, dir)));
+            }
+            self.enqueue(Line {
+                words: argv.clone(),
+                folders: folders.clone(),
+                settings: commands.settings.clone(),
+                ..parent.clone()
+            });
+        }
+    }
+
     fn judge(&mut self, line: &Line) -> Result<(), Unkeyable> {
         let words: Vec<&str> = line.words.iter().map(String::as_str).collect();
         let place = |from: &String| format!(" in `{from}`");
@@ -112,21 +195,29 @@ impl Reader<'_> {
                  history or the last run"
             )));
         }
+        let programs = if line.opaque { &words[..] } else { &words[..1] };
         let outside = |word: &&&str| ELSEWHERE.contains(&base(word));
-        if let Some(program) = words.iter().find(outside) {
+        if let Some(program) = programs.iter().find(outside) {
             return Err(Unkeyable(format!(
                 "the target always runs, because `{}`{place} has a state that no file shows",
                 base(program)
             )));
         }
-        self.containers(&words, &place)?;
+        if programs
+            .iter()
+            .any(|word| containers::engine(word).is_some())
+        {
+            let mut all = words.clone();
+            all.extend(line.settings.iter().map(String::as_str));
+            self.containers(&all, &place)?;
+        }
         if let Some(word) = session(&words) {
             return Err(Unkeyable(format!(
                 "the target always runs, because `{word}`{place} reaches a database session that \
                  no file shows"
             )));
         }
-        self.found.git |= words
+        self.found.git |= programs
             .iter()
             .any(|word| matches!(base(word), "eval" | "git"));
         Ok(())

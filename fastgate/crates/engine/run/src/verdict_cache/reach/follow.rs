@@ -1,19 +1,16 @@
 //! Which files a line of words leads to.
 
 use super::recipes::reached;
-use super::{DEEPEST, Line, Reader, base, expand, script, split};
-use fastgate_base::fs::regular;
+use super::{DEEPEST, Line, Reader, argv, base, expand, script, shell, source::Source};
+
 use fastgate_cache::files::Kind;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-/// A script that is larger was generated, and is not followed.
-const LARGEST: usize = 256 << 10;
-
 /// The endings of files that are run and not read.
 #[rustfmt::skip]
-const SCRIPTS: [&str; 20] = [
-    "bash", "bat", "cjs", "cmd", "cts", "fish", "js", "just", "lua", "mjs", "mk", "mts", "php",
+const SCRIPTS: [&str; 22] = [
+    "bash", "bat", "cjs", "cmd", "cts", "fish", "js", "jsx", "tsx", "just", "lua", "mjs", "mk", "mts", "php",
     "pl", "ps1", "py", "rb", "sh", "ts", "zsh",
 ];
 
@@ -66,37 +63,52 @@ const WORKSPACE: [&str; 13] = [
     "nx", "turbo", "workspace", "workspaces",
 ];
 
+#[derive(Clone, Copy)]
+enum Mode {
+    Script,
+    Make,
+    Config,
+    Pytest,
+    Package,
+}
+
 impl Reader<'_> {
     pub(super) fn follow(&mut self, line: &Line) {
         let words: BTreeSet<&str> = line.words.iter().map(String::as_str).collect();
         let folders = self.folders(line, &words);
-        let runs = |program: &str| words.iter().any(|word| base(word) == program);
+        let program = &line.words[0];
+        let runs = |name: &str| base(program) == name;
+        if line.opaque {
+            return;
+        }
+        let mut scripts = vec![program.as_str()];
+        if let argv::Action::Script(path) = argv::action(&line.words) {
+            scripts.push(path);
+        }
         for folder in &folders {
-            for word in &words {
-                // What is left of `$ROOT/x.sh` begins with the slash.
-                let path = word.trim_start_matches('/');
-                if let Some(path) = joined(folder, path)
+            for word in &scripts {
+                if let Some(path) = joined(folder, word.trim_start_matches('/'))
                     && self.lists(&path)
                     && self.is_script(&path)
                 {
-                    self.read(&path, line, |text, _| (String::new(), script(text)));
+                    self.read(&path, line, Mode::Script);
                 }
             }
-            for (program, names) in RUNNERS {
-                for name in names.iter().filter(|_| runs(program)) {
-                    self.read_listed(&folder.join(name), line, |text, words| {
-                        if !matches!(program, "make" | "gmake" | "just") {
-                            return (String::new(), script(text));
-                        }
-                        let (names, lines) = reached(text, words);
-                        (names, script(&lines))
-                    });
+            for (tool, names) in RUNNERS {
+                if runs(tool) {
+                    let mode = if matches!(tool, "make" | "gmake" | "just") {
+                        Mode::Make
+                    } else {
+                        Mode::Config
+                    };
+                    for name in names {
+                        self.read(&folder.join(name), line, mode);
+                    }
                 }
             }
-            for name in PYTEST {
-                if runs("pytest") || runs("py.test") {
-                    let options = |text: &str, _: &[String]| (String::new(), addopts(text));
-                    self.read_listed(&folder.join(name), line, options);
+            if runs("pytest") || runs("py.test") {
+                for name in PYTEST {
+                    self.read(&folder.join(name), line, Mode::Pytest);
                 }
             }
         }
@@ -133,51 +145,74 @@ impl Reader<'_> {
         executable || ending.is_none_or(|ending| SCRIPTS.contains(&ending))
     }
 
-    fn read_listed(
-        &mut self,
-        path: &Path,
-        line: &Line,
-        words: impl FnOnce(&str, &[String]) -> (String, Vec<String>),
-    ) {
-        if self.lists(path) {
-            self.read(path, line, words);
+    fn read(&mut self, path: &Path, parent: &Line, mode: Mode) {
+        if !self.lists(path) {
+            return;
         }
-    }
-
-    /// Follows the file at `path` once for each choice that `words` makes in it.
-    fn read(
-        &mut self,
-        path: &Path,
-        line: &Line,
-        words: impl FnOnce(&str, &[String]) -> (String, Vec<String>),
-    ) {
-        let shown = path.to_string_lossy().into_owned();
-        let text = regular::read(&self.files.root().join(path), LARGEST)
-            .ok()
-            .flatten();
-        let text = text.and_then(|bytes| String::from_utf8(bytes).ok());
-        let Some(text) = text.filter(|_| line.depth < DEEPEST) else {
+        if parent.depth >= DEEPEST {
+            self.found.git = true;
+            return;
+        }
+        let Some(source) = self.sources.get(self.files, path) else {
             self.found.git = true;
             return;
         };
-        self.found.git |= includes_a_variable(&text);
-        let (choice, words) = words(&expand(&text, self.env), &line.words);
-        if !self.seen.insert(format!("{shown}\n{choice}")) {
-            return;
-        }
-        // A script names files from where it runs, or from where it lies.
-        let mut folders = line.folders.clone();
+        let shown = path.to_string_lossy().into_owned();
+        let mut folders = parent.folders.clone();
         let own = path.parent().unwrap_or(Path::new("")).to_owned();
         if !folders.contains(&own) {
             folders.push(own);
         }
-        self.queue.push(Line {
-            words,
+        let line = Line {
+            words: Vec::new(),
+            settings: Vec::new(),
             folders,
-            depth: line.depth + 1,
-            certain: line.certain && shown.ends_with("package.json"),
-            from: Some(shown),
-        });
+            depth: parent.depth + 1,
+            certain: parent.certain && matches!(mode, Mode::Package),
+            from: Some(shown.clone()),
+            opaque: false,
+        };
+        match source.as_ref() {
+            Source::Package(scripts) if matches!(mode, Mode::Package) => {
+                for (name, script) in scripts {
+                    if named(name, &parent.words) && self.seen.insert(format!("{shown}\n{name}")) {
+                        self.commands(&line, script.calls());
+                    }
+                }
+            }
+            Source::Program(calls) if self.seen.insert(shown.clone()) => {
+                self.commands(&line, calls)
+            }
+            Source::Other(text) => self.other(&line, mode, text, &parent.words),
+            _ => {}
+        }
+    }
+
+    fn other(&mut self, line: &Line, mode: Mode, text: &str, words: &[String]) {
+        let shown = line.from.as_deref().unwrap_or_default();
+        self.found.git |= includes_a_variable(text);
+        let text = expand(text, self.env);
+        if matches!(mode, Mode::Make) {
+            let (choices, lines) = reached(&text, words);
+            if self.seen.insert(format!("{shown}\n{choices}")) {
+                let lines = lines
+                    .lines()
+                    .map(|l| l.trim_start().trim_start_matches(['@', '-', '+']))
+                    .collect::<Vec<_>>();
+                self.commands(line, &shell::parse(&lines.join("\n")));
+            }
+        } else if self.seen.insert(shown.to_owned()) {
+            let words = if matches!(mode, Mode::Pytest) {
+                addopts(&text)
+            } else {
+                script(&text)
+            };
+            self.enqueue(Line {
+                words,
+                opaque: true,
+                ..line.clone()
+            });
+        }
     }
 
     /// The scripts that a package manager starts for `line`: those of the nearest `package.json`,
@@ -202,36 +237,21 @@ impl Reader<'_> {
         for path in files {
             let folder = path.parent().unwrap_or(Path::new("")).to_owned();
             let line = Line {
-                words: line.words.clone(),
                 folders: vec![folder],
-                depth: line.depth,
-                from: None,
-                certain: line.certain,
+                ..line.clone()
             };
-            self.read(&path, &line, scripts);
+            self.read(&path, &line, Mode::Package);
         }
     }
 }
 
-/// The names and the words of the scripts in a `package.json` that `words` name. One that cannot
-/// be read has none, and the command that names it then fails by itself.
-fn scripts(text: &str, words: &[String]) -> (String, Vec<String>) {
-    let parsed: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
-    let scripts = parsed["scripts"].as_object().into_iter().flatten();
-    let named = |name: &str| {
-        let name = name.strip_prefix("pre").unwrap_or(name);
-        let name = name.strip_prefix("post").unwrap_or(name);
-        words
-            .iter()
-            .any(|word| word == name || name == "test" && word == "t")
-    };
-    let named: Vec<_> = scripts
-        .filter(|(name, _)| named(name) || words.contains(name))
-        .filter_map(|(name, text)| Some((name.as_str(), text.as_str()?)))
-        .collect();
-    let names: Vec<_> = named.iter().map(|(name, _)| *name).collect();
-    let words = named.iter().flat_map(|(_, text)| split(text)).collect();
-    (names.join(" "), words)
+fn named(name: &str, words: &[String]) -> bool {
+    let task = name
+        .strip_prefix("pre")
+        .or_else(|| name.strip_prefix("post"))
+        .unwrap_or(name);
+    argv::task(words)
+        .is_some_and(|word| word == name || word == task || task == "test" && word == "t")
 }
 
 /// The options that a config file adds to every call of pytest.
@@ -269,7 +289,7 @@ fn includes_a_variable(text: &str) -> bool {
 }
 
 /// `word` as a path from `folder`, without `.` and `..`. `None` when it leaves the checkout.
-fn joined(folder: &Path, word: &str) -> Option<PathBuf> {
+pub(super) fn joined(folder: &Path, word: &str) -> Option<PathBuf> {
     let mut out = folder.to_owned();
     let word = Path::new(word);
     for part in word.components() {

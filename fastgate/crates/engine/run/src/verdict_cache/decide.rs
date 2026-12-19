@@ -488,6 +488,18 @@ impl<'a> Run<'a> {
             Ok(before) => before,
             Err(why) => return Err((target, why.0)),
         };
+        for site in &before.computed {
+            let cause = format!(
+                "{site} computes a program name, so every tracked file counts. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
+            );
+            let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
+            if !self.wrong.iter().any(|d| d.cause == cause) {
+                self.wrong.push(fastgate_diag::Diagnostic::warning(
+                    &fastgate_diag::codes::select::COMPUTED_PROGRAM,
+                    cause,
+                ));
+            }
+        }
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };

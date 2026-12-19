@@ -183,7 +183,7 @@ impl<'a> Listing<'a> {
                 .as_ref()
                 .and_then(|files| files.widened(target));
             let files = Arc::new(self.files().widen(
-                Arc::new(scopes),
+                Some(Arc::new(scopes)),
                 earlier.as_deref(),
                 until,
             )?);
@@ -195,5 +195,34 @@ impl<'a> Listing<'a> {
             Ok(Arc::new(Self::of(Arc::clone(&self.place), files, moved)))
         };
         cell.get_or_init(look).clone().map(Some)
+    }
+
+    /// A computed program may read beyond its target's boundaries. Extend
+    /// this listing once, without asking Git again or re-reading known rows.
+    pub fn tracked_digest(&self, until: Instant) -> Result<[u8; 32], Unkeyable> {
+        self.tracked
+            .get_or_init(|| {
+                let full;
+                let files = if self.files.is_scoped() {
+                    full = self.files.widen(None, None, until)?;
+                    &full
+                } else {
+                    self.files.as_ref()
+                };
+                let tracked =
+                    |path: &Path| path.to_str().is_none_or(|name| !files.is_untracked(name));
+                if let Some((path, why)) = files.refused().find(|(path, _)| tracked(path)) {
+                    return Err(Unkeyable(format!(
+                        "could not check {} for a computed program: {why}",
+                        path.display()
+                    )));
+                }
+                Ok(if files.untracked().is_empty() {
+                    files.whole()
+                } else {
+                    files.digest(&tracked)
+                })
+            })
+            .clone()
     }
 }

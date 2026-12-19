@@ -257,6 +257,8 @@ Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
 
 ## Stack additions
 
+The pass lookup uses brush-parser 0.5.0 for shell commands and Oxc 0.163.0 for JavaScript and TypeScript. The parser, syntax tree, visitor, allocator and source type crates let it find program arguments in scripts without running the scripts or treating log messages as commands. Their default features are off.
+
 The queue uses notify 8.2.2 for native filesystem events on live lease and ticket
 records. A coordinator can react to a release while its own workers are busy.
 A notification only wakes the coordinator. The queue lock and a new capacity
