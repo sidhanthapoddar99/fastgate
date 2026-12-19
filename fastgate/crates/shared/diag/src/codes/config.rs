@@ -500,8 +500,8 @@ pub const READS_UNWATCHED: Code = Code {
 pub const READS_PARTIAL: Code = Code {
     id: "FG2056",
     exit: ExitClass::CouldNotRun,
-    title: "the read audit did not watch every folder",
-    explain: "`fastgate check --reads` could not watch some folders of the checkout: more folders than one watch takes, a folder it could not read, or events the kernel lost. The list it printed may miss files read there.",
+    title: "the read audit is incomplete",
+    explain: "`fastgate check --reads` could not watch every folder or verify every input key. A watch gap can hide reads. Files opened without a verified key appear separately because they may already count.",
     next: Some("fastgate check"),
 };
 

@@ -204,6 +204,18 @@ pub trait Language: Sync {
         None
     }
 
+    /// Files a read audit can account for even when external state forbids reusing a pass.
+    /// Only the diagnostic run, which never takes or stores a pass, may use this answer.
+    fn audit_inputs(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &BTreeMap<String, String>,
+        ask: &Ask<'_>,
+    ) -> Option<Result<PassInputs, String>> {
+        self.pass_inputs(root, run, env, ask)
+    }
+
     /// The questions that settle the answer to `query`, one that `pass_inputs` asks, together with
     /// the checkout's files: while no file of the checkout came, went or changed, and the counted
     /// part of each answer is the same, `query` answers the same. A run then keeps that answer
@@ -313,15 +325,21 @@ impl<'a> Languages<'a> {
             .flat_map(|language| language.inherited_env().iter().copied())
     }
 
-    /// What a pass of the target depends on beyond its declared inputs, from its own language.
-    pub fn pass_inputs(
+    /// What the target's language adds to its declared inputs for this snapshot.
+    pub(crate) fn snapshot_inputs(
         &self,
         root: &Path,
         run: &Run,
         env: &BTreeMap<String, String>,
         ask: &Ask<'_>,
+        audit: bool,
     ) -> Option<Result<PassInputs, String>> {
-        self.of(run)?.pass_inputs(root, run, env, ask)
+        let language = self.of(run)?;
+        if audit {
+            language.audit_inputs(root, run, env, ask)
+        } else {
+            language.pass_inputs(root, run, env, ask)
+        }
     }
 
     /// The questions that settle the answer to `query` for the target, from its own language.

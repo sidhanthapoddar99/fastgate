@@ -715,7 +715,8 @@ fn launch(
     stage: &mut Stage<'_>,
     cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
-    let mut cache = cache.filter(|cache| reuse::eligible(req, t, cache));
+    // An audit also watches leaves that were never eligible for a pass.
+    let mut cache = cache.filter(|cache| cache.auditing() || reuse::eligible(req, t, cache));
     let replay = verdict_cache::tool_replay(
         req.config,
         t.name,

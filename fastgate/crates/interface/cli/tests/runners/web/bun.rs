@@ -117,6 +117,37 @@ fn a_project_launcher_receives_the_native_reporter_arguments_once() {
     assert_eq!(doc["cases"]["passed"], 1);
 }
 
+#[test]
+fn an_unkeyed_audit_watches_a_project_driver_without_enabling_reuse() {
+    let project = Project::new("runner = 'bun'\nlauncher = ['sh', 'drive.sh', '{args}']");
+    project
+        .sample
+        .write("drive.sh", "cat choice.txt >/dev/null\nexec bun \"$@\"\n");
+    project.sample.write("choice.txt", "suite");
+    write(project.bin.path(), "report", &junit(CASES, 1));
+    project.ends(0, "b.test.ts:\n(pass) adds\n");
+    crate::common::commit(project.sample.dir.path(), "a project driver");
+    let (doc, out) = project.sample.json(&["check", "--reads", "web"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let reads = &doc["reads"];
+    assert_eq!(reads["run"]["status"], "passed", "{doc}");
+    assert!(reads["folders"]["watched"].as_u64().unwrap() > 0, "{doc}");
+    assert_eq!(reads["complete"], false, "{doc}");
+    assert!(
+        reads["unclassified"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "choice.txt"),
+        "{doc}"
+    );
+    assert!(reads["lines"].as_array().unwrap().is_empty(), "{doc}");
+    let (normal, exit) = project.run(&["--cache"]);
+    assert_eq!(exit, 0, "{normal}");
+    assert_eq!(normal["targets"][0]["cache"]["code"], "FG6043", "{normal}");
+    assert!(normal["targets"][0]["reused"].is_null(), "{normal}");
+}
+
 /// Report each operand and fail exactly when a selected file contains "fail".
 const SELECTED: &str = r#"#!/bin/sh
 test "$*" != --version || { echo 1.4.5; exit; }

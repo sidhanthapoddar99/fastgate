@@ -252,6 +252,22 @@ impl Checkout {
     }
 }
 
+#[test]
+fn a_part_that_ran_without_a_key_cannot_look_complete() {
+    let checkout = Checkout::new(vec!["part".into()], |_| "input");
+    let languages = Languages::new();
+    let dir = checkout.claim("audit");
+    let mut run = checkout.run(&checkout.home, &dir, &languages);
+    run.audit_reads();
+    run.refuse("part", "the part had no key");
+    run.part_ended(&passing_report(&checkout.names).targets[0]);
+    let finished = run.finish(&passing_report(&["parent".into()]), Ok(()));
+    assert_eq!(finished.audits.len(), 1);
+    let audit = &finished.audits[0];
+    assert_eq!(audit.target, "part");
+    assert_eq!(audit.unwatched.as_deref(), Some("the part had no key"));
+}
+
 /// Test language returning each target's package folder (`root/<pkg>`) as its derived folder,
 /// optionally asking a tool for the compiler version, or panicking on a chosen
 /// `(pkg, call_index)` to test worker panic safety.

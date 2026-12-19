@@ -33,6 +33,11 @@ pub struct Starter {
 
 impl Starter {
     pub fn spawn(command: &mut Command, root: &Path) -> Self {
+        Self::with_stdout(command, root, Stdio::null())
+    }
+
+    /// A command whose result is available only on stdout can leave it in a fixture file.
+    pub fn with_stdout(command: &mut Command, root: &Path, stdout: Stdio) -> Self {
         let token = crate::wire::random_hex(8).expect("fixture log name");
         let stderr = root.join(format!("starter-{token}.stderr"));
         let log = OpenOptions::new()
@@ -44,7 +49,7 @@ impl Starter {
         command
             .env(STARTUP_REPORT_ENV, "1")
             .process_group(0)
-            .stdout(Stdio::null())
+            .stdout(stdout)
             .stderr(log);
         let mut child = fastgate_base::launch::spawn(command)
             .expect("could not run the database fixture starter");

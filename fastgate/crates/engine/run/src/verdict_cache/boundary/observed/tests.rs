@@ -50,7 +50,7 @@ fn seen(stable: &[PathBuf], changed: &[PathBuf]) -> Observed {
         stable: stable.iter().cloned().collect(),
         changed: changed.iter().cloned().collect(),
         before: far_future(),
-        gaps: Vec::new(),
+        ..Observed::default()
     }
 }
 

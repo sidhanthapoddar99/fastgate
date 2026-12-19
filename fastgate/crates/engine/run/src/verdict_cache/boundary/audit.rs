@@ -5,14 +5,17 @@
 //! The kernel names no reader, so a file another program opened while the target ran shows up
 //! too. Only what existed when the target started and was opened while it ran is seen.
 
-use super::watch::{Reach, Watch};
+use super::watch::{Watch, ordinary_routes};
 use super::{Claims, Pending, Run};
+use crate::process::redact::Redactor;
 use crate::session::{Report, TargetReport};
 use crate::verdict_cache::Finished;
-use fastgate_reuse::observe::{Gap, Observed};
+use fastgate_cache::{Unkeyable, declared::Listing, files::Files, outputs::Outputs};
+use fastgate_reuse::observe::{Folders, Gap, Observed};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// What a read audit found for one target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,8 +26,17 @@ pub struct Audit {
     pub unwatched: Option<String>,
     /// The files the target opened that its key does not count, sorted by path.
     pub files: Vec<Unclaimed>,
+    /// Visible opens with no complete input key to compare against.
+    #[serde(default)]
+    pub unclassified: Vec<String>,
     #[serde(default)]
     pub protected: usize,
+    #[serde(default)]
+    pub roots: BTreeMap<String, Folders>,
+    #[serde(default)]
+    pub lost_events: bool,
+    #[serde(default)]
+    pub discovery_truncated: bool,
     /// What could not be watched, so the list may miss files there.
     pub gaps: Vec<String>,
 }
@@ -38,8 +50,8 @@ pub struct Unclaimed {
     pub own: Option<String>,
     /// Whether Git lists the file, tracked or one it would add; otherwise Git ignores it.
     pub listed: bool,
-    /// For a file Git ignores: whether an ordinary run on Linux watches it, so that an open adds
-    /// its content to the pass.
+    /// Whether the file is eligible for an ordinary Linux watch. The audit
+    /// has a larger watch budget, so an ordinary run can still miss the read.
     pub watched: bool,
 }
 
@@ -49,15 +61,45 @@ impl Audit {
             target: target.to_owned(),
             unwatched: Some(why.into()),
             files: Vec::new(),
+            unclassified: Vec::new(),
             protected: 0,
+            roots: BTreeMap::new(),
+            lost_events: false,
+            discovery_truncated: false,
             gaps: Vec::new(),
         }
+    }
+
+    /// A failed reader or a later failure to classify files cannot erase watch evidence.
+    fn coverage(target: &str, observed: &Observed, root: &Path, redactor: &Redactor) -> Self {
+        let mut found = Self {
+            target: target.to_owned(),
+            unwatched: None,
+            files: Vec::new(),
+            unclassified: Vec::new(),
+            protected: 0,
+            roots: visible_roots(redactor, &observed.roots),
+            lost_events: false,
+            discovery_truncated: false,
+            gaps: Vec::new(),
+        };
+        for gap in &observed.gaps {
+            let text = super::notice::gap_text(gap, root, redactor);
+            if matches!(gap, Gap::Unavailable(_)) {
+                found.unwatched = Some(text);
+            } else {
+                found.lost_events |= matches!(gap, Gap::Lost(_));
+                found.discovery_truncated |= matches!(gap, Gap::DiscoveryLimit);
+                found.gaps.push(text);
+            }
+        }
+        found
     }
 }
 
 /// What the look before the run knew, to sort the files the watch saw.
 pub(super) struct Sorting<'a> {
-    pub(super) redactor: &'a crate::process::redact::Redactor,
+    pub(super) redactor: &'a Redactor,
     /// The checkout's top, which `observed` paths begin with.
     pub(super) root: &'a Path,
     /// The project's folder relative to the top.
@@ -65,67 +107,90 @@ pub(super) struct Sorting<'a> {
     /// Whether Git lists the file at a path relative to the top.
     pub(super) listed: &'a dyn Fn(&Path) -> bool,
     /// Whether an ordinary run watches the ignored file at a path relative to the top.
-    pub(super) watched: &'a dyn Fn(&Path) -> bool,
+    pub(super) watched: &'a mut dyn FnMut(&Path) -> bool,
     /// Whether the key counts the file at an absolute path.
     pub(super) claims: &'a dyn Fn(&Path) -> bool,
 }
 
 /// The audit of `target` from what its watch saw. A watch that could not start is no audit,
 /// because an empty list would read as a target that read nothing.
-pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> Audit {
+pub(super) fn audit(target: &str, observed: Observed, sorting: &mut Sorting<'_>) -> Audit {
+    let mut found = Audit::coverage(target, &observed, sorting.root, sorting.redactor);
+    if found.unwatched.is_some() {
+        return found;
+    }
     let Observed {
-        stable,
-        changed,
-        gaps,
-        ..
+        stable, changed, ..
     } = observed;
-    let mut said = Vec::new();
-    for gap in gaps {
-        if let Gap::Unavailable(_) = gap {
-            return Audit::unwatched(
-                target,
-                super::notice::gap_text(&gap, sorting.root, sorting.redactor),
-            );
-        }
-        said.push(super::notice::gap_text(
-            &gap,
-            sorting.root,
-            sorting.redactor,
-        ));
-    }
     let opened: BTreeSet<PathBuf> = stable.into_iter().chain(changed).collect();
-    let files = opened.iter().filter(|path| !(sorting.claims)(path));
-    let mut files: Vec<_> = files.filter_map(|path| sorting.sort(path)).collect();
-    let total = files.len();
-    let visible = |name: &str| sorting.redactor.visible_ignored(Path::new(name)).is_some();
-    files.retain(|file| visible(&file.path) && file.own.as_deref().is_none_or(visible));
-    Audit {
-        target: target.to_owned(),
-        unwatched: None,
-        protected: total - files.len(),
-        files,
-        gaps: said,
+    let claims = sorting.claims;
+    for path in opened.iter().filter(|path| !claims(path)) {
+        sorting.record(path, &mut found);
     }
+    found
+}
+
+/// Keep the largest trees visible without shipping a directory inventory to the CLI.
+/// A single component cannot collide with the labels containing a slash.
+fn visible_roots(
+    redactor: &Redactor,
+    roots: &BTreeMap<PathBuf, Folders>,
+) -> BTreeMap<String, Folders> {
+    const LIMIT: usize = 32;
+    let mut totals = BTreeMap::<String, Folders>::new();
+    let mut trees: Vec<_> = roots.iter().collect();
+    trees.sort_by_key(|(_, folders)| std::cmp::Reverse(folders.listed));
+    for (index, (path, folders)) in trees.into_iter().enumerate() {
+        let key = if path.as_os_str().is_empty() {
+            ".".to_owned()
+        } else if index >= LIMIT {
+            "./other".to_owned()
+        } else {
+            redactor
+                .visible_ignored(path)
+                .filter(|name| !name.contains(char::is_control))
+                .unwrap_or_else(|| "./protected".to_owned())
+        };
+        *totals.entry(key).or_default() += *folders;
+    }
+    totals
 }
 
 impl Sorting<'_> {
     /// The file at the absolute `path` as the audit names it. Git's own files are no input.
-    fn sort(&self, path: &Path) -> Option<Unclaimed> {
-        let relative = path.strip_prefix(self.root).ok()?;
+    fn record(&mut self, path: &Path, found: &mut Audit) {
+        let Ok(relative) = path.strip_prefix(self.root) else {
+            return;
+        };
         if relative
             .components()
             .any(|part| part == Component::Normal(".git".as_ref()))
         {
-            return None;
+            return;
         }
+        // The redactor also withholds names that cannot be represented as UTF-8.
+        let Some(path) = self.redactor.visible_ignored(relative) else {
+            found.protected += 1;
+            return;
+        };
+        let own = match relative.strip_prefix(self.prefix) {
+            Ok(own) if own == relative => Some(path.clone()),
+            Ok(own) => match self.redactor.visible_ignored(own) {
+                Some(name) => Some(name),
+                None => {
+                    found.protected += 1;
+                    return;
+                }
+            },
+            Err(_) => None,
+        };
         let listed = (self.listed)(relative);
-        let own = relative.strip_prefix(self.prefix).ok();
-        Some(Unclaimed {
-            path: fastgate_base::path::slashes(relative)?,
-            own: own.and_then(fastgate_base::path::slashes),
+        found.files.push(Unclaimed {
+            path,
+            own,
             listed,
             watched: !listed && (self.watched)(relative),
-        })
+        });
     }
 }
 
@@ -136,9 +201,52 @@ impl Run<'_> {
         self.audit = true;
     }
 
+    pub(crate) fn auditing(&self) -> bool {
+        self.audit
+    }
+
     pub(super) fn plan_audit(&self, pending: &mut Pending) {
         let before = &pending.before;
         pending.watch = Watch::plan_wide(&before.files, &before.outputs);
+    }
+
+    /// Plan after lookup so refusals before and during snapshotting share one wide watch
+    /// per leaf. A refused leaf never needs a key or a tool query for the audit.
+    pub(crate) fn plan_unkeyed(&mut self, mut leaves: Vec<&str>) {
+        leaves.retain(|name| !self.pending.contains_key(*name));
+        if leaves.is_empty() {
+            return;
+        }
+        let inputs = self.audit_inputs(&leaves);
+        for name in leaves {
+            match &inputs {
+                Ok((files, outputs)) => {
+                    self.unkeyed
+                        .insert(name.into(), Watch::plan_wide(files, outputs));
+                }
+                Err(why) => self.refuse(name, why.0.clone()),
+            }
+        }
+    }
+
+    /// A mixed group already has a checkout listing. If no leaf reached lookup,
+    /// take one listing for the group so the watch knows which folders hold source.
+    fn audit_inputs(&self, leaves: &[&str]) -> Result<(Arc<Files>, Arc<Outputs>), Unkeyable> {
+        let files = match &self.files {
+            Some(files) => Arc::clone(files),
+            None => {
+                let listing = Listing::look_scoped(
+                    Arc::clone(&self.place),
+                    crate::verdict_cache::snapshot::until(),
+                    &self.loaded.project,
+                    leaves.iter().copied(),
+                )?;
+                Arc::clone(listing.files())
+            }
+        };
+        let prefix = Path::new(&self.place.repo.prefix);
+        let outputs = Outputs::new(files.root(), prefix, &[], &self.place.exclude, &[])?;
+        Ok((files, Arc::new(outputs)))
     }
 
     /// What each target the run looked up opened that its key does not count. Nothing is stored,
@@ -159,6 +267,9 @@ impl Run<'_> {
     /// of parts, whose parts are audited each.
     fn audit(&mut self, target: &TargetReport) -> Option<Audit> {
         let name = &target.name;
+        if let Some(watch) = self.unkeyed.remove(name) {
+            return Some(self.without_key(target, watch));
+        }
         let Some(mut pending) = self.pending.remove(name) else {
             let (_, note) = self.decisions.get(name)?;
             return Some(Audit::unwatched(name, self.redactor().apply(&note.why)));
@@ -168,38 +279,74 @@ impl Run<'_> {
         };
         let claims = match self.claims(target, &pending) {
             Ok(claims) => claims,
-            Err(why) => return Some(Audit::unwatched(name, self.redactor().apply(&why))),
+            Err(why) => {
+                let redactor = self.redactor();
+                let mut found =
+                    Audit::coverage(name, &observed, pending.before.files.root(), redactor);
+                found.unwatched.get_or_insert_with(|| redactor.apply(&why));
+                return Some(found);
+            }
         };
         Some(self.sorted(name, observed, &pending, &claims))
     }
 
-    fn sorted(&self, name: &str, observed: Observed, pending: &Pending, claims: &Claims) -> Audit {
+    fn without_key(&self, target: &TargetReport, watch: Watch) -> Audit {
+        let name = &target.name;
+        let Some(observed) = watch.observed() else {
+            return Audit::unwatched(name, "the target did not start");
+        };
+        // Compiler evidence stands on its own. For everything else, retain
+        // the open without inventing a missing input or a config suggestion.
+        let compiled = super::compiled(&self.loaded.root, target).ok();
+        let mut sorting = Sorting {
+            redactor: self.redactor(),
+            root: &self.place.repo.top,
+            prefix: Path::new(&self.place.repo.prefix),
+            listed: &|_| false,
+            watched: &mut |_| false,
+            claims: &|path| compiled.as_ref().is_some_and(|set| set.contains(path)),
+        };
+        let mut found = audit(name, observed, &mut sorting);
+        if found.unwatched.is_none() {
+            found.gaps.push(format!("the input key for `{name}` could not be verified, so opened files may already count"));
+            found.unclassified = std::mem::take(&mut found.files)
+                .into_iter()
+                .map(|file| file.path)
+                .collect();
+        }
+        found
+    }
+
+    fn sorted(
+        &self,
+        name: &str,
+        mut observed: Observed,
+        pending: &Pending,
+        claims: &Claims,
+    ) -> Audit {
         let files = &pending.before.files;
         let prefix = Path::new(&self.place.repo.prefix);
-        let reach = Reach::of(&self.loaded.project, &self.place.repo.prefix, name);
+        let reach = self.watch_reach(name, pending);
         let uncovered = pending
             .before
             .inputs()
             .whole()
             .map_or(&[][..], |w| w.uncovered());
-        let watched = |relative: &Path| {
-            let mut entries = relative.ancestors();
-            entries.any(|entry| {
-                uncovered
-                    .binary_search_by(|known| known.as_path().cmp(entry))
-                    .is_ok()
-                    && reach.holds(entry)
-            })
-        };
-        let sorting = Sorting {
+        let mut watched = ordinary_routes(
+            reach,
+            uncovered,
+            &pending.before.outputs,
+            std::mem::take(&mut observed.marked),
+        );
+        let mut sorting = Sorting {
             redactor: self.redactor(),
             root: files.root(),
             prefix,
             listed: &|relative| files.lists(relative),
-            watched: &watched,
+            watched: &mut watched,
             claims: &|path| claims.holds(path),
         };
-        audit(name, observed, &sorting)
+        audit(name, observed, &mut sorting)
     }
 }
 
