@@ -105,6 +105,7 @@ fn standalone_gc_releases_the_private_servers_of_a_killed_starter() {
         .args(["run", "py", "--json", "--no-fail-fast"]);
     let mut starter = Starter::spawn(&mut command, root);
     starter.wait_for(&root.join("ready"), "the private servers to start");
+    leave_a_worker_database(&sample, &host);
     let queue = store(&sample);
     let run = queue.scan().unwrap().leases[0].lease.run().clone();
     let lease = queue.lease_path(&run);
@@ -313,7 +314,7 @@ fn plant_unreadable_closing(sample: &Sample) -> Vec<std::path::PathBuf> {
 }
 
 /// A private server is its run's alone, so once the run has ended it goes whole, with whatever its
-/// tests left on it that no copy owns.
+/// tests left on it, also a database named after the run's copies as pytest-xdist names them.
 #[test]
 fn a_private_server_retires_whole_with_what_its_tests_left() {
     let (sample, _fixture) = database_sample();
@@ -326,31 +327,7 @@ fn a_private_server_retires_whole_with_what_its_tests_left() {
         .args(["run", "py", "--json"]);
     let mut starter = Starter::spawn(&mut started, sample.dir.path());
     starter.wait_for(&sample.dir.path().join("ready"), "the private servers");
-    let status = sample.run_env(&["db", "status", "--json"], &[("DOCKER_HOST", &host)]);
-    let status = assert_json_exit(&status, 0);
-    let containers: Vec<_> = status["db"]["servers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|server| server["shards"].as_array().unwrap())
-        .map(|shard| shard["container"].as_str().unwrap().to_owned())
-        .collect();
-    assert!(!containers.is_empty(), "{status}");
-    for container in &containers {
-        let made = std::process::Command::new("docker")
-            .env("DOCKER_HOST", &host)
-            .args([
-                "exec", container, "psql", "-U", "fastgate", "-d", "postgres", "-c",
-            ])
-            .arg("CREATE DATABASE left_by_tests")
-            .output()
-            .unwrap();
-        assert!(
-            made.status.success(),
-            "{}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-    }
+    leave_a_worker_database(&sample, &host);
     std::fs::write(sample.dir.path().join("release"), "release\n").unwrap();
     starter.finish();
     let last = sample.run_env(&["last", "--json"], &[("DOCKER_HOST", &host)]);
@@ -359,4 +336,36 @@ fn a_private_server_retires_whole_with_what_its_tests_left() {
         .to_string();
     assert!(!causes.contains("FG7011"), "{causes}");
     assert_no_workers(&sample);
+}
+
+/// A database on each of the run's servers, named as pytest-xdist names a worker's own: after a
+/// copy of the run, plus `_gw0`. No copy owns it and no lease names it.
+fn leave_a_worker_database(sample: &Sample, host: &str) {
+    let status = sample.run_env(&["db", "status", "--json"], &[("DOCKER_HOST", host)]);
+    let status = assert_json_exit(&status, 0);
+    let shards: Vec<_> = status["db"]["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|server| server["shards"].as_array().unwrap())
+        .collect();
+    assert!(!shards.is_empty(), "{status}");
+    for shard in shards {
+        let run = shard["runs"][0]["run"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{status}"));
+        let name = format!("fgc_{run}_{}_gw0", "0".repeat(32));
+        let made = std::process::Command::new("docker")
+            .env("DOCKER_HOST", host)
+            .args(["exec", shard["container"].as_str().unwrap()])
+            .args(["psql", "-U", "fastgate", "-d", "postgres", "-c"])
+            .arg(format!("CREATE DATABASE \"{name}\""))
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+    }
 }

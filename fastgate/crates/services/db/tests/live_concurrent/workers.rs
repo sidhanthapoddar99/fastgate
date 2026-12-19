@@ -186,16 +186,29 @@ fn check_workers(target: &Target, bound: &fastgate_db::bind::Bound) {
     assert!(urls.iter().all(|url| !url.contains('?')));
     let mut first = connect(urls[0]);
     let mut second = connect(urls[1]);
-    for worker in [&mut first, &mut second] {
-        worker.execute("CREATE DATABASE worker_extra").unwrap();
+    // pytest-xdist names a worker's own database after the one it was given, plus `_gw<n>`.
+    let extra = |url: &str| format!("{}_gw0", url.rsplit('/').next().unwrap());
+    let first_extra = extra(urls[0]);
+    for (worker, name) in [
+        (&mut first, first_extra.clone()),
+        (&mut second, extra(urls[1])),
+    ] {
+        let create = format!("CREATE DATABASE {}", fastgate_db::wire::ident(&name));
+        worker.execute(&create).unwrap();
         assert!(
             worker
                 .execute("CREATE DATABASE forbidden_owner OWNER fastgate_owner")
                 .is_err()
         );
     }
-    first.execute("DROP DATABASE worker_extra").unwrap();
-    // The second worker's suite stops without its teardown; its database goes with its copy.
+    first
+        .execute(&format!(
+            "DROP DATABASE {}",
+            fastgate_db::wire::ident(&first_extra)
+        ))
+        .unwrap();
+    // The second worker's suite stops without its teardown. Its database bears its copy's name
+    // but is no copy, and it goes with the fleet, which the close removes whole.
     let failures = target.close();
     assert!(failures.is_empty(), "{failures:?}");
     assert!(
