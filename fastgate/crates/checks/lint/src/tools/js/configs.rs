@@ -2,12 +2,21 @@
 //! name, oxlint's and TypeScript's `extends`, and the TypeScript project that decides whether a
 //! JavaScript file is checked.
 
+mod inheritance;
+
 use crate::inputs::configs::shown;
 use crate::inputs::snapshot::Snapshot;
 use crate::tools::chains::{self, beside, strings};
 use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
+
+/// A parent step after a name would erase an unverified directory or link.
+pub(super) fn unverified_parent(path: &Path) -> bool {
+    path.components()
+        .skip_while(|part| matches!(part, Component::CurDir | Component::ParentDir))
+        .any(|part| part == Component::ParentDir)
+}
 
 /// The config files each tool looks for in a folder.
 pub(crate) fn names(tool: Tool) -> Option<&'static [&'static str]> {
@@ -87,11 +96,11 @@ pub(crate) fn extends(
     tool: Tool,
     path: &Path,
     text: &str,
-    missing: &mut Vec<PathBuf>,
+    chain: &mut chains::Chain,
 ) -> Option<Result<Vec<PathBuf>, String>> {
     match tool {
         Tool::Oxlint if is_json(path) => Some(oxlint_extends(path, text)),
-        Tool::Tsc => Some(tsc_extends(path, text, missing)),
+        Tool::Tsc => Some(inheritance::read(path, text, chain)),
         _ => None,
     }
 }
@@ -153,6 +162,7 @@ pub(crate) fn typescript_project(
     unit: &Unit,
     root: &Path,
     before: &Snapshot,
+    outside: &mut Vec<PathBuf>,
 ) -> Result<BTreeSet<String>, String> {
     let cwd = unit.cwd(root);
     let project = match &unit.project_file {
@@ -171,6 +181,10 @@ pub(crate) fn typescript_project(
     let configs: BTreeSet<_> = chain.used.iter().map(|file| shown(root, file)).collect();
     if configs.iter().any(|file| !before.has_file(file))
         || chain
+            .manifests
+            .iter()
+            .any(|file| !before.has_file(&shown(root, file)))
+        || chain
             .missing
             .iter()
             .map(|file| shown(root, file))
@@ -178,6 +192,12 @@ pub(crate) fn typescript_project(
     {
         return Err("the TypeScript project chain was not observed before launch".into());
     }
+    outside.extend(
+        chain
+            .missing
+            .into_iter()
+            .filter(|path| !path.starts_with(root)),
+    );
     Ok(configs)
 }
 
@@ -227,26 +247,6 @@ fn leading_out(value: jsonc_parser::JsonValue<'_>, names: &mut Vec<String>) {
     }
 }
 
-/// The absent preferred spellings for explicit external TypeScript extends.
-pub(crate) fn external_typescript_candidates(
-    unit: &Unit,
-    root: &Path,
-    project: &BTreeSet<String>,
-) -> Result<BTreeSet<PathBuf>, String> {
-    let mut candidates = BTreeSet::new();
-    for name in project {
-        let mut chain = chains::Chain::default();
-        chains::extended(unit.tool, &root.join(name), true, &mut chain)?;
-        candidates.extend(
-            chain
-                .missing
-                .into_iter()
-                .filter(|path| !path.starts_with(root)),
-        );
-    }
-    Ok(candidates)
-}
-
 /// oxlint's `extends`, each relative to the config's folder, and the parts that read other files.
 fn oxlint_extends(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
     let value =
@@ -260,41 +260,6 @@ fn oxlint_extends(path: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
         .flat_map(strings)
         .map(|to| beside(path, &to))
         .collect())
-}
-
-/// TypeScript's `extends`, each a relative or absolute path; a package name is refused.
-fn tsc_extends(
-    path: &Path,
-    text: &str,
-    missing: &mut Vec<PathBuf>,
-) -> Result<Vec<PathBuf>, String> {
-    use jsonc_parser::JsonValue;
-    let doc = jsonc_parser::parse_to_value(text, &Default::default())
-        .map_err(|_| "invalid TypeScript config")?;
-    let Some(JsonValue::Object(doc)) = doc else {
-        return Err("invalid TypeScript config".into());
-    };
-    let out = match doc.get("extends") {
-        Some(JsonValue::String(s)) => vec![s.to_string()],
-        Some(JsonValue::Array(values)) if strings(values).len() == values.len() => strings(values),
-        Some(_) => return Err("invalid TypeScript extends".into()),
-        None => Vec::new(),
-    };
-    let out: Vec<_> = out
-        .into_iter()
-        .map(|name| name.replace('\\', "/"))
-        .collect();
-    if out.iter().any(|name| {
-        !(name.starts_with("./")
-            || name.starts_with("../")
-            || name.starts_with('/')
-            || Path::new(name).is_absolute())
-    }) {
-        return Err("a package-form TypeScript extends could not be verified".into());
-    }
-    out.iter()
-        .map(|name| typescript_path(path, name, missing))
-        .collect()
 }
 
 /// Whether a project with this config checks this JS file, or does not govern it.
@@ -351,7 +316,10 @@ impl JsProject {
             include: patterns("include")?,
             exclude: patterns("exclude")?,
         };
-        for parent in tsc_extends(path, &text, &mut Vec::new())?.into_iter().rev() {
+        for parent in inheritance::parents(path, doc.get("extends"), &mut chains::Chain::default())?
+            .into_iter()
+            .rev()
+        {
             let inherited = Self::read(&parent, remaining)?;
             project.check_js = project.check_js.or(inherited.check_js);
             project.files = project.files.or(inherited.files);
@@ -422,38 +390,6 @@ impl JsPatterns {
             }
         }
         Ok(false)
-    }
-}
-
-fn typescript_path(
-    config: &Path,
-    name: &str,
-    missing: &mut Vec<PathBuf>,
-) -> Result<PathBuf, String> {
-    // A leading run of parent steps walks out of the known config folder. A parent step after
-    // another name would erase an unverified hop, so refuse that spelling.
-    let components = Path::new(name).components();
-    let mut within =
-        components.skip_while(|part| matches!(part, Component::CurDir | Component::ParentDir));
-    if within.any(|part| part == Component::ParentDir) {
-        return Err("TypeScript extends has a parent step after a named component".into());
-    }
-    let path = beside(config, name);
-    if !path.is_absolute() {
-        return Err("TypeScript config path is not absolute".into());
-    }
-    match fastgate_base::fs::inspect::absolute(&path) {
-        Ok(Some(meta)) if meta.is_file() => Ok(path),
-        Ok(None) if !path.as_os_str().as_encoded_bytes().ends_with(b".json") => {
-            if !missing.contains(&path) {
-                missing.push(path.clone());
-            }
-            let mut suffix = path.into_os_string();
-            suffix.push(".json");
-            Ok(PathBuf::from(suffix))
-        }
-        Ok(None) => Ok(path),
-        _ => Err("a TypeScript extends candidate is not verifiably regular or absent".into()),
     }
 }
 

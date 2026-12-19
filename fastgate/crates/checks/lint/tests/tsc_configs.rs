@@ -1,5 +1,7 @@
 //! A TypeScript diagnostic on the project config is evidence of a failed check.
 
+mod inheritance;
+
 use crate::common::{Project, codes};
 use fastgate_diag::findings::Status;
 use fastgate_workspace::check::{Tool, Unit};
