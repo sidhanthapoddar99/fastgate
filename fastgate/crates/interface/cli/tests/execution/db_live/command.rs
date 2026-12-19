@@ -377,6 +377,93 @@ fn a_drop_that_fails_once_strands_no_room() {
     );
 }
 
+/// A server with room for one copy, and `hooks` added to the database `d`.
+fn room_for_one(project: &Project, hooks: &str) {
+    project.configure("env = { APP_URL", &format!("{hooks}\nenv = {{ APP_URL"));
+    let file = project.home().join("fastgate.toml");
+    let limits = crate::common::project_text(&file).unwrap() + "max-connections = 10\n";
+    std::fs::write(file, limits).unwrap();
+}
+
+/// A per-file target on the database whose files run `threads` at a time.
+fn files_at_once(project: &Project, threads: u32) {
+    project.write("mark.sh", "touch \"$SEEN/ran-$(basename \"$1\")\"\n");
+    for file in ["cases/one.txt", "cases/two.txt"] {
+        project.write(file, "");
+    }
+    let target = format!(
+        "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+         threads = {threads}\ntimeout = \"30s\"\n\
+         per-file = {{ files = [\"cases/*.txt\"], command = [\"sh\", \"mark.sh\", \"{{file}}\"] }}\n\n\
+         [cache]"
+    );
+    project.configure("[cache]", &target);
+}
+
+/// A Rust case's copy whose drop fails once is dropped again at once, so the next case finds room
+/// on a server with room for one copy.
+#[test]
+fn a_rust_case_whose_drop_fails_once_strands_no_room() {
+    let project = Project::new();
+    let once = "test -e \"$SEEN/tried\" || { touch \"$SEEN/tried\"; exit 4; }\n";
+    project.write("drop.sh", once);
+    room_for_one(
+        &project,
+        "before-drop = { command = [\"sh\", \"drop.sh\"] }",
+    );
+    project.configure("budget = \"30s\"", "budget = \"30s\"\ntimeout = \"40s\"");
+    commit(
+        dir_of(&project),
+        "a Rust drop that fails once on a small server",
+    );
+    let out = project
+        .command(&["run", "db", "--json", "--no-fail-fast"])
+        .output()
+        .unwrap();
+    let report = assert_json_exit(&out, 3);
+    assert!(report.to_string().contains("before-drop"), "{report}");
+    for case in ["a", "b"] {
+        assert!(project.seen.join(case).exists(), "{case} ran: {report}");
+    }
+    project.assert_nothing_left();
+}
+
+/// A copy that cannot be dropped, or whose failed setup cannot be cleaned up, strands its room, so
+/// a launch already waiting for room stops at once, and a later one never waits.
+#[test]
+fn a_stranded_copy_stops_every_launch_that_waits_for_room() {
+    for (threads, hooks) in [
+        (
+            2,
+            "before-drop = { command = [\"sh\", \"-c\", \"exit 4\"] }",
+        ),
+        (
+            1,
+            "after-copy = { command = [\"sh\", \"-c\", \"exit 5\"] }\n\
+             before-drop = { command = [\"sh\", \"-c\", \"exit 4\"] }",
+        ),
+    ] {
+        let project = Project::new();
+        room_for_one(&project, hooks);
+        files_at_once(&project, threads);
+        commit(dir_of(&project), "a copy that is never dropped");
+        let started = std::time::Instant::now();
+        let out = project
+            .command(&["run", "files", "--json", "--no-fail-fast"])
+            .output()
+            .unwrap();
+        let report = assert_json_exit(&out, 3);
+        assert!(
+            report.to_string().contains("gives no more copies"),
+            "{threads}: {report}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(25),
+            "{threads}: no launch waited for the target's time"
+        );
+    }
+}
+
 /// A prepared transaction that a launch leaves in its copy, which no forced drop can end, is
 /// rolled back before the copy is dropped, and only that copy's own.
 #[test]

@@ -111,12 +111,18 @@ fn pool(server: &Server) -> fastgate_diag::Result<u32> {
 }
 
 /// Runs `take` until the server has room for what it reserves. Room returns as cases end, so a full
-/// server is an error only past `until`. A stopping run makes no further reservations.
+/// server is an error only past the time `within` waits. A stopping run makes no further
+/// reservations, and nor does a session whose copy was stranded, which no case ending frees.
 pub(crate) fn when_free<T>(
-    until: Option<Instant>,
+    within: Option<&crate::target::Within>,
     take: impl FnMut() -> fastgate_diag::Result<T>,
 ) -> fastgate_diag::Result<T> {
-    wait_for_room(until, take, fastgate_exec::process::owned::stopping)
+    let stranded = || within.is_some_and(|within| within.stranded.is_set());
+    let stopping = || fastgate_exec::process::owned::stopping() || stranded();
+    match wait_for_room(within.map(|within| within.until), take, stopping) {
+        Err(_) if stranded() => Err(crate::target::no_more_copies()),
+        waited => waited,
+    }
 }
 
 fn wait_for_room<T>(

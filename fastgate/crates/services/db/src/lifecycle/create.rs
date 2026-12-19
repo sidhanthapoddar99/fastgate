@@ -103,9 +103,8 @@ fn reserve_connections(
     timings: &mut CopyTimings,
 ) -> fastgate_diag::Result<Conn> {
     let shard = lease.shard;
-    let until = rf.within.as_ref().map(|within| within.until);
     // The connection is let go between two tries, because the server has few for its broker.
-    capacity::when_free(until, || {
+    capacity::when_free(rf.within.as_ref(), || {
         let mut mgmt = registered_management(rf, shard, timings)?;
         capacity::take(rf, &mut mgmt).map(|()| mgmt)
     })

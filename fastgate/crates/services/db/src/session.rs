@@ -262,8 +262,7 @@ impl Session {
         if within.is_none() {
             lease.retain_tree()?;
         }
-        let until = within.as_ref().map(|within| within.until);
-        crate::capacity::when_free(until, || record(server, &row, grant.reserved))?;
+        crate::capacity::when_free(within.as_ref(), || record(server, &row, grant.reserved))?;
         let (mut file, run_file) = match write_run_file(
             server,
             db,

@@ -6,7 +6,6 @@ use crate::contract::RunCtx;
 use fastgate_base::env::LaunchEnv;
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_exec::process::owned;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -18,9 +17,6 @@ pub struct TargetDatabase<'p> {
     env: LaunchEnv,
     deadline: Instant,
     session: OnceLock<fastgate_diag::Result<Arc<dyn Session>>>,
-    /// Set once a copy could not be dropped even when asked again: its reservation may hold the
-    /// server's room, so a later launch would wait for room until the deadline.
-    stranded: AtomicBool,
 }
 
 impl<'p> TargetDatabase<'p> {
@@ -48,7 +44,6 @@ impl<'p> TargetDatabase<'p> {
             env,
             deadline,
             session: OnceLock::new(),
-            stranded: AtomicBool::new(false),
         })
     }
 
@@ -65,13 +60,9 @@ impl<'p> TargetDatabase<'p> {
         opened.as_deref().map_err(|why| &**why)
     }
 
-    /// A fresh copy for the launch `label` alone.
+    /// A fresh copy for the launch `label` alone. A session whose copy could not be dropped gives
+    /// no more, because its reservation may hold the server's room.
     pub fn copy(&self, label: &str) -> fastgate_diag::Result<Copy> {
-        if self.stranded.load(Ordering::Acquire) {
-            let why = "an earlier copy of the target's database could not be dropped, so its \
-                session gives no more copies";
-            return Err(Diagnostic::error(&codes::run::CANNOT_START, why).boxed());
-        }
         self.session().map_err(|why| why.clone())?.copy(label)
     }
 
@@ -82,13 +73,7 @@ impl<'p> TargetDatabase<'p> {
         if !retired {
             return None;
         }
-        // The launch has ended, so a second try is as safe as the first; one that fails again
-        // stops the session's copies. The first failure is told either way, so no pass rests on it.
-        let failed = *session.drop(copy).err()?;
-        if session.drop(copy).is_err() {
-            self.stranded.store(true, Ordering::Release);
-        }
-        Some(failed)
+        session.drop(copy).err().map(|why| *why)
     }
 
     /// Ends the session once the last launch has ended. A launch that could not be seen to end may

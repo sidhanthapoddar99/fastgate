@@ -46,10 +46,12 @@ pub trait Databases: Sync {
 
 /// One target's open session.
 pub trait Session: Send + Sync {
-    /// A fresh copy for `case` alone, once the server has a place for it.
+    /// A fresh copy for `case` alone, once the server has a place for it. None once a copy of the
+    /// session was stranded, and a copy that waits for a place then stops waiting.
     fn copy(&self, case: &str) -> fastgate_diag::Result<Copy>;
 
-    /// Drops the copy, whose case has ended with every process of it.
+    /// Drops the copy, whose case has ended with every process of it, trying twice. A copy that
+    /// cannot be dropped either time is stranded: its reservation may hold the server's room.
     fn drop(&self, copy: &Copy) -> fastgate_diag::Result<()>;
 
     /// Ends the session with every copy that is left, and says what it could not end. A later call
