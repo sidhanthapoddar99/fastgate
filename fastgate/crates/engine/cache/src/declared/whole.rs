@@ -4,6 +4,7 @@
 
 mod created;
 mod found;
+mod handoff;
 mod kept;
 mod linked;
 mod made;
@@ -17,6 +18,7 @@ use crate::files::{HEAD_LOG, Kind};
 pub use created::Created;
 use fastgate_workspace::select::Pattern;
 pub use found::FoundFiles;
+pub(crate) use handoff::WholeHandoff;
 use kept::{Kept, kept, reads, rewrites};
 use made::Made;
 use sha2::{Digest, Sha256};

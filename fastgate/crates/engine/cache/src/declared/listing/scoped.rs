@@ -65,7 +65,7 @@ impl<'a> Listing<'a> {
 impl Scopes {
     /// The scopes of `targets` and the files their units read, each reaching every file its
     /// boundaries own when `whole`.
-    fn of<'t>(
+    pub(crate) fn of<'t>(
         place: &Place<'_>,
         project: &ProjectFile,
         (targets, whole): (impl IntoIterator<Item = &'t str>, bool),
@@ -107,6 +107,10 @@ impl Scopes {
 
     pub(crate) fn covers(&self, target: &str) -> bool {
         self.targets.contains_key(target)
+    }
+
+    pub(crate) fn target_names(&self) -> Vec<String> {
+        self.targets.keys().cloned().collect()
     }
 
     /// Whether the scope of `target` reaches every file its boundaries own.

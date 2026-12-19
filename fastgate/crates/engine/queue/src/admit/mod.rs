@@ -152,12 +152,17 @@ impl Queue {
         &self,
         a: &Admission,
         scan: &mut Scan,
-        spare: Option<u32>,
+        _spare: Option<u32>,
     ) -> fastgate_diag::Result<Machine> {
         let mut machine = self.machine()?;
         if matches!(self.probe, Probe::Live) && machine::CPU_COUNTERS {
-            (machine.busy_threads, machine.cpu_window_ms) =
-                self.store.sample_cpu(a, &mut scan.leases, spare)?;
+            let budget = plan::budget(&self.limits, &machine, &scan.leases)?;
+            (machine.busy_threads, machine.cpu_window_ms) = self.store.sample_cpu(
+                a,
+                &mut scan.leases,
+                machine.load1,
+                Some((budget.threads, budget.reserve_threads)),
+            )?;
         }
         Ok(machine)
     }

@@ -11,20 +11,85 @@ use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+/// Maximum scoped threads used to resolve version-manager shims concurrently for one snapshot.
+const MAX_RESOLVE_THREADS: usize = 8;
+
 pub(super) fn tools(request: &Request<'_>) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeyable> {
-    let mut inputs = BTreeSet::new();
     let mut names: BTreeSet<&str> = request.around.programs.iter().copied().collect();
     names.extend(request.tools.iter().map(String::as_str));
-    for name in names {
-        let Some(path) = resolve(request, name, &mut inputs)? else {
-            if request.tools.iter().any(|required| required == name) {
-                return Err(refusal("a declared command executable was not found"));
-            }
-            continue;
-        };
-        executable(&mut inputs, path)?;
+    if request.around.which.is_none() || names.len() <= 1 {
+        let mut inputs = BTreeSet::new();
+        for name in names {
+            resolve_one(request, name, &mut inputs)?;
+        }
+        return Ok(inputs);
+    }
+    let names: Vec<&str> = names.into_iter().collect();
+    let results = resolve_parallel(request, &names);
+    let mut inputs = BTreeSet::new();
+    for result in results {
+        inputs.extend(result?);
     }
     Ok(inputs)
+}
+
+fn resolve_one(
+    request: &Request<'_>,
+    name: &str,
+    inputs: &mut BTreeSet<(PathBuf, InputKind)>,
+) -> Result<(), Unkeyable> {
+    let Some(path) = resolve(request, name, inputs)? else {
+        if request.tools.iter().any(|required| required == name) {
+            return Err(refusal("a declared command executable was not found"));
+        }
+        return Ok(());
+    };
+    executable(inputs, path)
+}
+
+type ToolInputs = BTreeSet<(PathBuf, InputKind)>;
+
+fn resolve_parallel(request: &Request<'_>, names: &[&str]) -> Vec<Result<ToolInputs, Unkeyable>> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let width = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .min(MAX_RESOLVE_THREADS)
+        .min(names.len());
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<Result<ToolInputs, Unkeyable>>>> =
+        names.iter().map(|_| Mutex::new(None)).collect();
+    let drain = || {
+        while let Some((name, slot)) = {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            names.get(index).zip(slots.get(index))
+        } {
+            let mut local = BTreeSet::new();
+            let outcome = resolve_one(request, name, &mut local).map(|()| local);
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..width.saturating_sub(1) {
+            if std::thread::Builder::new()
+                .spawn_scoped(scope, drain)
+                .is_err()
+            {
+                break;
+            }
+        }
+        drain();
+    });
+    slots
+        .into_iter()
+        .map(|slot| {
+            slot.into_inner()
+                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(|| Err(refusal("a tool resolution worker did not finish")))
+        })
+        .collect()
 }
 
 /// The program `name` starts for the target: the first one its search path finds, or the one a
@@ -63,11 +128,11 @@ fn locate(
     mut seen: impl FnMut(&Path),
 ) -> Result<Option<PathBuf>, Unkeyable> {
     for path in candidates(cwd, search, name) {
-        if forbidden(&path) {
+        let Some(resolved) = fastgate_base::path::resolve_guarded(&path) else {
             continue;
-        }
+        };
         seen(&path);
-        if !is_executable(&path) {
+        if !is_executable(&resolved) {
             continue;
         }
         match managers::classify(&path, (cwd, search), which)? {
@@ -106,4 +171,40 @@ fn default_search() -> OsString {
 #[cfg(windows)]
 fn default_search() -> OsString {
     std::env::var_os("PATH").unwrap_or_default()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locate_skips_benign_path_entry_linked_into_forbidden_dir_before_seeing_or_stating_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join(".env");
+        let benign_link = dir.path().join("bin-link");
+        let real_bin = dir.path().join("real-bin");
+        std::fs::create_dir_all(&secret).unwrap();
+        std::fs::create_dir_all(&real_bin).unwrap();
+        let perm = std::fs::metadata(std::env::current_exe().unwrap())
+            .unwrap()
+            .permissions();
+        std::fs::write(secret.join("mytool"), "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(secret.join("mytool"), perm.clone()).unwrap();
+        std::fs::write(real_bin.join("mytool"), "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(real_bin.join("mytool"), perm).unwrap();
+        fastgate_base::fs::link::symlink(&secret, &benign_link).unwrap();
+
+        let search = OsString::from(format!("{}:{}", benign_link.display(), real_bin.display()));
+        let mut observed = Vec::new();
+        let found = locate(dir.path(), &search, "mytool", None, |p| {
+            observed.push(p.to_path_buf());
+        })
+        .unwrap();
+        assert_eq!(found, Some(real_bin.join("mytool")));
+        assert_eq!(
+            observed,
+            vec![real_bin.join("mytool")],
+            "benign symlink pointing into a forbidden dir must be rejected before seen/is_executable"
+        );
+    }
 }

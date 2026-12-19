@@ -9,6 +9,7 @@ mod compiled;
 mod containers;
 mod created;
 mod decide;
+mod handoff;
 mod key;
 mod left;
 mod narrowed;
@@ -33,6 +34,7 @@ pub use answered::{Answer, Answered, Asked, Moved};
 pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
+pub use handoff::BeforeHandoff;
 pub use reach::check_data_names;
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
@@ -147,6 +149,9 @@ pub struct Run<'a> {
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
     /// What the checkout's passes count that Git never lists, read when a fresh run first needs it.
     records: Option<fastgate_cache::ordinary::learned::Records>,
+    /// Pre-run `before`-snapshot bundle handed off by the coordinator for this worker's initial
+    /// lookup.
+    handoff: Option<BeforeHandoff>,
     #[cfg(test)]
     snapshot_threads: Option<usize>,
 }
@@ -289,6 +294,7 @@ impl<'a> Run<'a> {
             audit: false,
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             records: None,
+            handoff: None,
             #[cfg(test)]
             snapshot_threads: None,
         })
