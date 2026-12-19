@@ -449,12 +449,10 @@ fn a_step_or_a_wrapper_of_a_rust_target_is_looked_through() {
     for config in [step, "wrap = ['./tool']\n"] {
         let project = Project::rust(&format!("{RUST}{config}"));
         let tool = project.root().join("tool");
-        project.write(
-            "tool",
+        crate::common::write_script(
+            &tool,
             "#!/bin/sh\ngit describe --always > /dev/null\n\"$@\"\n",
         );
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        fs::set_permissions(&tool, mode).expect("a program");
         commit(project.root(), "a tool that names its version");
         project.fresh_once("the version is the commit");
         let empty = ["commit", "-q", "--allow-empty", "-m", "the same files"];

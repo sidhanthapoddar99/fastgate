@@ -2,7 +2,6 @@
 
 use super::Sample;
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -127,9 +126,9 @@ impl RefusedStop {
 
     fn with_stop(sample: Sample, stop: &str) -> Self {
         let shim = sample.dir.path().join("busctl");
-        std::fs::write(
+        super::write_script(
             &shim,
-            format!(
+            &format!(
                 r#"#!/bin/sh
 case " $* " in
   *' org.freedesktop.systemd1.Unit Stop '*) {stop} ;;
@@ -137,10 +136,7 @@ esac
 PATH="$FG_REAL_PATH" exec busctl "$@"
 "#
             ),
-        )
-        .expect("write Stop refusal shim");
-        std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o700))
-            .expect("executable shim");
+        );
         let real_path = std::env::var("PATH").expect("PATH");
         let path = format!("{}:{real_path}", sample.dir.path().display());
         Self {

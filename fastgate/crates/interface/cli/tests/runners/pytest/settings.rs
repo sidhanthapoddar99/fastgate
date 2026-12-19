@@ -1,7 +1,6 @@
 //! A project's own settings, a run of some cases, and a Python without pytest.
 
 use super::{Suite, heavy};
-use crate::common::write;
 
 const PASS: &str = "def test_ok(): pass\n";
 
@@ -138,14 +137,11 @@ fn no_environment_and_no_pytest_name_the_command_that_helps() {
     ran.says("Run `uv sync`");
     assert_eq!(ran.doc["next_action"]["command"], "uv sync");
     // A Python that has no module at all.
-    let program = "#!/bin/sh\nexit 97\n";
-    write(suite.0.dir.path(), ".venv/bin/python", program);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::Permissions::from_mode(0o755);
-        let path = suite.0.dir.path().join(".venv/bin/python");
-        std::fs::set_permissions(path, mode).expect("a program");
+        let bin = suite.0.dir.path().join(".venv/bin");
+        std::fs::create_dir_all(&bin).expect("fixture folder");
+        crate::common::write_script(&bin.join("python"), "#!/bin/sh\nexit 97\n");
         let ran = suite.run(&[]);
         assert_eq!(ran.exit, 3, "{:#}", ran.doc);
         ran.says("has no pytest. Run `uv add --dev pytest`");

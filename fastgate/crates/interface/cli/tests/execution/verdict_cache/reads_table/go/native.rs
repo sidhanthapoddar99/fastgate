@@ -64,10 +64,9 @@ const USER_TEST: &str = "package b\nimport (\"os/user\"; \"testing\")\n\
 
 #[cfg(unix)]
 fn executable(dir: &Path, path: &str, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    write(dir, path, text);
-    let mode = std::fs::Permissions::from_mode(0o755);
-    std::fs::set_permissions(dir.join(path), mode).unwrap();
+    let path = dir.join(path);
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("fixture folder");
+    crate::common::write_script(&path, text);
 }
 
 #[cfg(target_os = "linux")]

@@ -12,6 +12,7 @@ pub(crate) mod fixture;
 pub(crate) mod interrupt;
 pub(crate) mod recorder;
 pub(crate) mod sample_repo;
+mod scripts;
 mod step_logs;
 pub(crate) mod terminal;
 
@@ -39,12 +40,28 @@ pub(crate) fn write(root: &Path, name: &str, text: &str) {
     }
 }
 
-/// Writes the executable file `path`.
+/// Writes the executable file `path`. A shell of its own writes it, because a child that another
+/// test thread forks holds every file this process has open for writing until it starts its
+/// program, and the kernel refuses to run a file open for writing ("Text file busy"). Renaming the
+/// file would not help, because the child holds the same file under its new name.
 #[track_caller]
 pub(crate) fn write_script(path: &Path, text: &str) {
-    std::fs::write(path, text).expect("fixture script");
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
-    std::fs::set_permissions(path, mode).expect("executable script");
+    use std::io::Write;
+    let mut shell = std::process::Command::new("sh")
+        .args(["-c", "umask 077 && cat > \"$1\" && chmod 700 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("a shell writes the fixture script");
+    let mut input = shell.stdin.take().expect("the shell's input");
+    input.write_all(text.as_bytes()).expect("fixture script");
+    drop(input);
+    let wrote = shell.wait().expect("the shell ends");
+    assert!(
+        wrote.success(),
+        "fixture script {}: {wrote}",
+        path.display()
+    );
 }
 
 /// Checks `doc` against the schema `fastgate schema <path>` prints.
