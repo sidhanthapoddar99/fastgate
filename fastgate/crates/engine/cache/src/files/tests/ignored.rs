@@ -264,3 +264,19 @@ fn loose_ignored_files_beside_tracked_source_spend_the_same_budget() {
     assert!(why.contains("50,000") && why.contains("`src`"), "{why}");
     of(&files, &Wanted::default()).expect("unselected loose files are free");
 }
+
+#[test]
+fn a_single_wide_listing_has_a_separate_memory_bound() {
+    let fixture = ignoring("/out/\n");
+    let dir = fixture.root.join("out");
+    fs::create_dir(&dir).unwrap();
+    for n in 0..=65_536 {
+        File::create(dir.join(format!("{n}.log"))).unwrap();
+    }
+    let why = of(&fixture.look(), &all())
+        .err()
+        .expect("the buffer is bounded")
+        .0;
+    assert!(why.contains("out") && why.contains("buffer"), "{why}");
+    assert!(!why.contains("50,000"), "logs are not kept inputs: {why}");
+}

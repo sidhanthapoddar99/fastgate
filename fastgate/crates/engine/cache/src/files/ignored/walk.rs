@@ -4,7 +4,8 @@
 mod kind;
 mod links;
 mod list;
-
+#[cfg(test)]
+mod tests;
 pub(super) use kind::runs;
 pub(super) use links::Chain;
 
@@ -18,7 +19,7 @@ use crate::files::stamp::refused;
 use crate::outputs::{Outputs, Proof};
 use fastgate_workspace::git::Repo;
 use kind::{Child, Kind, known};
-use list::CargoFolder;
+use list::{CargoFolder, check_buffer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -332,6 +333,7 @@ impl<'a> Walk<'a> {
         next: &mut Vec<(String, Take)>,
     ) -> Result<(), Stop> {
         for child in children {
+            self.check_time(path)?;
             let at = format!("{path}/{}", child.name);
             // A link can supply both an alias and a file stamp. A program
             // was already charged when the profile was listed.
@@ -372,6 +374,7 @@ impl<'a> Walk<'a> {
             return Ok(());
         };
         if child.folder {
+            check_buffer(&at, next.len() + 1)?;
             next.push((at, take));
         } else if take == Take::Whole
             || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
@@ -397,11 +400,12 @@ impl<'a> Walk<'a> {
         match kind {
             Kind::Files => {}
             Kind::Cache => {}
-            Kind::Cargo if whole || self.wanted.programs => self.programs(path, children),
+            Kind::Cargo if whole || self.wanted.programs => self.programs(path, children)?,
             Kind::Cargo => {}
             Kind::Node if whole || self.wanted.node => {
                 let none = BTreeSet::new();
                 let generated = node::installed(self.look, path, &none, &mut self.packages, whole)?;
+                check_buffer(path, self.generated.len() + generated.len())?;
                 self.generated.extend(generated);
                 self.installed.push(path.to_owned());
             }

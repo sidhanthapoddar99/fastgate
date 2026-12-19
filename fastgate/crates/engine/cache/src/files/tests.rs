@@ -63,7 +63,7 @@ struct Fixture {
     exclude: BTreeSet<String>,
 }
 
-fn git(root: &Path, args: &[&str]) {
+pub(super) fn git(root: &Path, args: &[&str]) {
     let ran = Command::new("git")
         .args(["-c", "user.name=a", "-c", "user.email=a@example.com"])
         .args([

@@ -148,7 +148,7 @@ One file does not count: the file that this command's own output goes to, as in 
 
 **Files Git ignores inside the scope.** Boundary filters still apply. For real inputs in Git-ignored folders, declare the paths explicitly. When a command creates a new Git-ignored file or an empty folder, fastgate can store the pass under the inputs it found at the start. A checkout where that path already exists gets a different key if it counts for the target. So the next run starts the target again, unless `rewrites` declares the file (§ Files a run writes). An empty folder named like a tool's cache, such as `.benchmarks` or `.pytest_cache`, counts for nothing, because Git can neither track nor ignore an empty folder. A concurrent writer can look like the command itself. Keep unrelated writers away from test inputs.
 
-- A folder of up to 5,000 files and 256 MiB counts by content. A larger one counts by path, size and time.
+- A folder of up to 5,000 files and 256 MiB counts by content. In a larger folder, programs, loadable libraries and file links still count by content, including the bytes behind a link. A matching stable file stamp saves reading those bytes again. Other files in the folder count by path, size and time.
 - A link whose destination fastgate cannot verify can prevent reuse. Build outputs needed for tests still count through the build facts.
 - If a test needs a folder to exist, have its setup create that folder. An ignored output directory may be missing in another worktree.
 - For a Rust or Go target, check ignored inputs outside the package folders, such as `web/dist` served by a Rust server. Name them in the target’s `reads` and check the Git-ignore policy with `fastgate why <target>`.
@@ -318,7 +318,7 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 - an installed package is a link to a folder outside the checkout, or a Python environment reads code from outside, as an editable install does;
 - the checkout holds another Git repository that is no submodule. Let Git ignore it, or name it in `exclude`;
 - a file that counts cannot be read, or is a link to a folder outside the checkout;
-- the walk keeps more than 50,000 ignored entries across all folders, or takes too long. Discarded entries still take time but do not spend the entry budget. The run report and `fastgate why` name the folder where the walk crossed the limit. Check every folder with that name before adding it to `[cache] exclude`.
+- the walk keeps more than 50,000 ignored entries across the checkout, fills a 65,536-entry directory buffer or runs out of time. The shared limit includes ignored files Git lists beside tracked files. Discarded entries can take time and buffer space but do not spend the entry budget. The run report and `fastgate why` name the folder where the walk crossed the limit. Check every folder with that name before adding it to `[cache] exclude`.
 
 ## Containers
 
