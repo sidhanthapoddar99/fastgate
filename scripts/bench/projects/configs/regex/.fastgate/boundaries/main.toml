@@ -1,0 +1,13 @@
+paths = [
+    "src/**",
+    "tests/**",
+    "build.rs",
+]
+uses = ["automata"]
+
+[target.regex]
+runner = "command"
+command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex"]
+env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
+threads = 8
+description = "the regex crate's tests on wasm32-wasip1"

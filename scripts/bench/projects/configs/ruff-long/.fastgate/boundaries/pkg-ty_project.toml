@@ -1,0 +1,7 @@
+paths = ["crates/ty_project/**"]
+uses = ["pkg-ruff_options_metadata", "pkg-ruff_python_formatter", "ty-semantics"]
+
+[target.ty_project]
+runner = "rust"
+packages = ["ty_project"]
+lib = true

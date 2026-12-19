@@ -1,0 +1,9 @@
+paths = [
+    "tsdb/chunkenc/*",
+    "tsdb/chunkenc/testdata/**",
+]
+uses = ["pkg-model-timestamp", "pkg-tsdb-tsdbutil"]
+
+[target.go-tsdb-chunkenc]
+runner = "go"
+packages = ["./tsdb/chunkenc"]

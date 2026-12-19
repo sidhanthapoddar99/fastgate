@@ -1,0 +1,7 @@
+# Prometheus 2498042078. Each package uses the packages its tests build.
+# Packages with mutual test dependencies share the storage-and-query boundary.
+# The CLI tests read the generated docs and example configuration.
+include = ["**/testdata/**/*.md"]
+
+[test]
+budget = "2m"

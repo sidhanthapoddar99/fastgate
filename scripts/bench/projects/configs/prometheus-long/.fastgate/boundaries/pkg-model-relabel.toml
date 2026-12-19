@@ -1,0 +1,9 @@
+paths = [
+    "model/relabel/*",
+    "model/relabel/testdata/**",
+]
+uses = ["pkg-model-metadata", "pkg-schema"]
+
+[target.go-model-relabel]
+runner = "go"
+packages = ["./model/relabel"]

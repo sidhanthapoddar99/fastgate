@@ -1,0 +1,9 @@
+paths = [
+    "discovery/eureka/*",
+    "discovery/eureka/testdata/**",
+]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[target.go-discovery-eureka]
+runner = "go"
+packages = ["./discovery/eureka"]

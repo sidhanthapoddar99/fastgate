@@ -61,6 +61,7 @@ pub(super) struct Early<'r, 'c> {
     )>,
     /// The width every binary's `RUST_TEST_THREADS` names.
     pub threads: String,
+    pub runtime: Vec<(String, String)>,
     pub choice: Choice<'r>,
     pub allowed: &'r (dyn Fn(&CaseId) -> bool + Sync),
     pub member: &'r super::pool::slots::Member,
@@ -175,15 +176,21 @@ impl Early<'_, '_> {
             return None;
         }
         let text = executable.to_str()?;
-        let mut binary = messages
+        let binary = messages
             .binaries_now(self.ctx, self.metadata)
             .ok()?
             .into_iter()
             .find(|binary| binary.executable == text)?;
+        Some(self.configured(binary))
+    }
+
+    pub(super) fn configured(&self, mut binary: Binary) -> Binary {
+        // The loader, package identity and funded width have the final word.
+        binary.env.splice(..0, self.runtime.iter().cloned());
         binary
             .env
             .push(("RUST_TEST_THREADS".into(), self.threads.clone()));
-        Some(binary)
+        binary
     }
 
     fn takes(&self, artifact: &Artifact) -> bool {

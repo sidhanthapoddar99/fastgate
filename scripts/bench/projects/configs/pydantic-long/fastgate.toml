@@ -1,0 +1,3 @@
+# Pydantic 25159a9291. The root pytest suite runs examples from docs/ and uses the Rust core.
+[test]
+budget = "1m"

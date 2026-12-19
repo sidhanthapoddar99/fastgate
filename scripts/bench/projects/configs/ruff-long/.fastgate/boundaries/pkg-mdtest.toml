@@ -1,0 +1,7 @@
+paths = ["crates/mdtest/**"]
+uses = ["pkg-ruff_db", "pkg-ruff_index"]
+
+[target.mdtest]
+runner = "rust"
+packages = ["mdtest"]
+lib = true

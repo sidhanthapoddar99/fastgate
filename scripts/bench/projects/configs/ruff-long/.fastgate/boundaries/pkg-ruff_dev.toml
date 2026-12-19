@@ -1,0 +1,17 @@
+paths = [
+    "crates/ruff_dev/**",
+    "docs/**",
+    "ty/docs/**",
+    "ruff.schema.json",
+    "ty.schema.json",
+]
+uses = ["pkg-ruff", "pkg-ty"]
+include = [
+    "docs/**",
+    "ty/docs/**",
+]
+
+[target.ruff_dev]
+runner = "rust"
+packages = ["ruff_dev"]
+bins = true

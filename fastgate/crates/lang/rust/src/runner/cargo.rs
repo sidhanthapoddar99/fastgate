@@ -911,7 +911,6 @@ impl BuildMessages {
             }
         }
         let loader = self.libraries.env(ctx, &profiles, runtime_libdir)?;
-        let snapshot_root = snapshot_root(ctx, metadata)?;
         tests
             .into_iter()
             .map(|(id, (executable, package, kind))| {
@@ -922,7 +921,6 @@ impl BuildMessages {
                     ("CARGO_PKG_NAME".into(), package.name.clone()),
                     ("CARGO_PKG_VERSION".into(), package.version.clone()),
                 ]);
-                env.extend(snapshot_root.clone());
                 // Cargo builds a package's programs for these kinds only, and names them to no other.
                 let uses_tools = matches!(kind.as_str(), "test" | "bench");
                 for ((owner, name), path) in &tools {
@@ -941,41 +939,30 @@ impl BuildMessages {
     }
 }
 
-/// The variable that tells insta, the snapshot library, where the workspace is. Without it each
-/// test process that checks a snapshot runs `cargo metadata` to find out, which takes longer than
-/// most tests. `None` when no member uses insta, or when the project sets the variable itself.
-fn snapshot_root(
+/// Resolve once for both the early discovery stream and the final inventory.
+pub(super) fn runtime(
     ctx: &RunCtx<'_>,
     metadata: &Metadata,
-) -> fastgate_diag::Result<Option<(String, String)>> {
+) -> fastgate_diag::Result<Vec<(String, String)>> {
+    let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
+    let given = |key: &str| ctx.launcher.variable_os(key);
+    let mut env = crate::inputs::runtime::additions(cwd, given, |_, _| Ok(()))
+        .map_err(|why| incomplete(ctx, why))?;
+    // Avoid running cargo metadata in every snapshot test unless the project has
+    // already supplied its own workspace root.
     const NAME: &str = "INSTA_WORKSPACE_ROOT";
-    let uses_insta = metadata
-        .packages
-        .iter()
-        .filter(|package| metadata.workspace_members.contains(&package.id))
-        .flat_map(|package| &package.dependencies)
-        .any(|dependency| dependency.name == "insta");
-    let root = &metadata.workspace_root;
-    if !uses_insta
-        || std::env::var_os(NAME).is_some()
-        || ctx.launcher.configured_environment(NAME).is_some()
-        || names_in_cargo_config(root, NAME)
-    {
-        return Ok(None);
-    }
-    Ok(Some((NAME.into(), path_text(ctx, root)?)))
-}
-
-/// Whether a Cargo config that applies at `root` names the variable, or cannot be read.
-fn names_in_cargo_config(root: &Path, name: &str) -> bool {
-    crate::inputs::cargo_configs_from(root, |name| std::env::var_os(name)).map_or(true, |configs| {
-        configs
+    if !env.contains_key(NAME)
+        && given(NAME).is_none()
+        && metadata
+            .packages
             .iter()
-            .any(|path| match std::fs::read_to_string(path) {
-                Ok(text) => text.contains(name),
-                Err(why) => why.kind() != std::io::ErrorKind::NotFound,
-            })
-    })
+            .filter(|package| metadata.workspace_members.contains(&package.id))
+            .flat_map(|package| &package.dependencies)
+            .any(|dependency| dependency.name == "insta")
+    {
+        env.insert(NAME.into(), path_text(ctx, &metadata.workspace_root)?);
+    }
+    Ok(env.into_iter().collect())
 }
 
 pub(super) fn path_text(ctx: &RunCtx<'_>, path: &Path) -> fastgate_diag::Result<String> {

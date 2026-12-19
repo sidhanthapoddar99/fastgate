@@ -14,7 +14,7 @@ pub(super) const DOC: Doc = Doc {
             does: "Show how a session keeps four offline copies ready for separate cases",
         },
         Example {
-            run: "fastgate db session --config fastgate.toml --tier heavy --budget 1m --test-threads 6 --connections-per-case 12 --createdb-case suite::creates_database --handout-timings --serve-handouts --hook-socket /tmp/fixture/socket --hook-pid 1234 --help",
+            run: "fastgate db session --config fastgate.toml --set reserve.cpu=25% --tier heavy --budget 1m --test-threads 6 --connections-per-case 12 --createdb-case suite::creates_database --handout-timings --serve-handouts --hook-socket /tmp/fixture/socket --hook-pid 1234 --help",
             does: "The same help; the flags name the project file and options a run reads",
         },
         Example {

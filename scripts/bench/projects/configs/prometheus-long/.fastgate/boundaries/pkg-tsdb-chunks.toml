@@ -1,0 +1,10 @@
+paths = [
+    "tsdb/chunks/*",
+    "tsdb/chunks/testdata/**",
+]
+uses = ["pkg-tsdb-chunkenc"]
+
+[target.go-tsdb-chunks]
+runner = "command"
+command = ["go", "test", "./tsdb/chunks"]
+threads = 4

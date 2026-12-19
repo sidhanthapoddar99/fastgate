@@ -280,7 +280,22 @@ fn the_log_folder_comes_from_config_and_config_show_says_where() {
 
 #[test]
 fn a_target_says_the_memory_it_held_on_average_where_a_cgroup_measures_it() {
-    let target = "[target.t]\nrunner = \"command\"\ncommand = [\"sleep\", \"0.5\"]\n";
+    if std::env::var_os("FG_SAMPLE_PAYLOAD").is_some() {
+        wait_for_memory_read();
+        return;
+    }
+    let exe = serde_json::to_string(&std::env::current_exe().unwrap()).unwrap();
+    let name = std::thread::current();
+    let case = name.name().expect("test case");
+    let target = format!(
+        r#"[target.t]
+runner = "command"
+command = [{exe}, "--exact", "{case}"]
+timeout = "20s"
+[target.t.env]
+FG_SAMPLE_PAYLOAD = "1"
+"#
+    );
     let s = Sample::new();
     crate::common::write_project(s.dir.path().join("fastgate.toml"), target).expect("write");
     let (doc, out) = s.json(&["run", "t"]);
@@ -290,9 +305,35 @@ fn a_target_says_the_memory_it_held_on_average_where_a_cgroup_measures_it() {
         assert!(target["average_bytes"].is_null(), "{target}");
         return;
     }
+    assert!(s.dir.path().join("sampled").exists(), "{doc}");
     let average = target["average_bytes"].as_u64().expect("an average");
     let peak = target["peak_bytes"].as_u64().expect("a peak");
     assert!(average > 0 && average <= peak, "{average} of {peak}");
+}
+
+/// Sleep inside the command's scope until the sampler reads its parent target slice.
+/// A missed reading fails at the command timeout. Unguarded commands have no slice.
+fn wait_for_memory_read() {
+    use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+    use std::mem::MaybeUninit;
+
+    let Some(slice) = std::env::var_os("FASTGATE_SLICE") else {
+        return;
+    };
+    let group = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+    let path = group
+        .lines()
+        .find_map(|line| line.strip_prefix("0::/"))
+        .unwrap();
+    let scope = Path::new("/sys/fs/cgroup").join(path);
+    let target = scope.parent().unwrap();
+    assert_eq!(target.file_name().unwrap(), slice);
+    let events = inotify::init(CreateFlags::CLOEXEC).unwrap();
+    inotify::add_watch(&events, target.join("memory.current"), WatchFlags::ACCESS).unwrap();
+    let mut buffer = [MaybeUninit::uninit(); 256];
+    let mut reader = inotify::Reader::new(events, &mut buffer);
+    assert!(reader.next().unwrap().events().contains(ReadFlags::ACCESS));
+    std::fs::write("sampled", "").unwrap();
 }
 
 #[test]

@@ -1,0 +1,8 @@
+paths = ["crates/ruff_db/**"]
+uses = ["pkg-ruff_memory_usage", "pkg-ruff_notebook", "pkg-ruff_python_parser", "pkg-ty_static"]
+
+[target.ruff_db]
+runner = "rust"
+packages = ["ruff_db"]
+features = ["cache", "ignore", "junit", "os", "ruff_cache", "schemars", "serde", "testing", "tracing-subscriber"]
+lib = true

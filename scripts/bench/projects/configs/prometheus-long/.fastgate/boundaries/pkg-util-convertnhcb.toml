@@ -1,0 +1,9 @@
+paths = [
+    "util/convertnhcb/*",
+    "util/convertnhcb/testdata/**",
+]
+uses = ["pkg-model-histogram"]
+
+[target.go-util-convertnhcb]
+runner = "go"
+packages = ["./util/convertnhcb"]

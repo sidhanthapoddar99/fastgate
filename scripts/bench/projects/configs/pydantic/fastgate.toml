@@ -1,0 +1,3 @@
+# fastgate.toml for pydantic 25159a9291: the root's pytest suite, as `pytest` runs it. pydantic-core/ has a
+# suite of its own, which that command does not run.
+# tests/test_docs.py runs the examples under docs/.

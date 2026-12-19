@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import time
 
@@ -67,8 +66,8 @@ def new_worktree(repo, tool, name):
     source = tool_dir(repo, tool)
     if path.exists():  # left by an earlier, interrupted run
         cleanup_worktrees(repo, [path])
-        shutil.rmtree(path, ignore_errors=True)
-        subprocess.run(["git", "-C", str(source), "worktree", "prune"], check=False)
+        if path.exists():
+            raise RuntimeError(f"cleanup left the old worktree at {path}")
     body = (f"if declare -F worktree_create >/dev/null; then "
             f"worktree_create {shlex.quote(str(source))} {shlex.quote(str(path))}; "
             f"else git -C {shlex.quote(str(source))} worktree add --detach "
@@ -80,14 +79,22 @@ def new_worktree(repo, tool, name):
     return path
 
 
-def cleanup_worktrees(repo, paths):
+def cleanup_worktrees(repo, paths, sample=None):
     """Free a finished sample's worktrees: the adapter's worktree_cleanup when it has one
-    (ns-default stops containers, abseil-cpp stops Bazel), else `git worktree remove`. Kept
+    to retire its services, otherwise use `git worktree remove`. Kept
     worktrees once filled a 300 GB disk: each holds a whole target folder."""
+    failure = None
     for path in paths:
-        adapter_call(repo, f"if declare -F worktree_cleanup >/dev/null; then "
-                           f"worktree_cleanup {shlex.quote(str(path))}; "
-                           f"elif [[ -e {shlex.quote(str(path))} ]]; then "
-                           f"main=$(git -C {shlex.quote(str(path))} rev-parse --path-format=absolute --git-common-dir); "
-                           f"git -C \"${{main%/.git}}\" worktree remove --force {shlex.quote(str(path))}; fi",
-                     check=False)
+        where = shlex.quote(str(path))
+        try:
+            adapter_call(repo, f"if declare -F worktree_cleanup >/dev/null; then "
+                               f"worktree_cleanup {where}; elif [[ -e {where} ]]; then "
+                               f"main=$(git -C {where} rev-parse --path-format=absolute --git-common-dir); "
+                               f'git -C "${{main%/.git}}" worktree remove --force {where}; fi')
+        except subprocess.CalledProcessError as error:
+            failure = error
+    if failure:
+        if sample is not None:
+            jobs.quarantine(sample)
+            jobs.BLOCK.drop(sample.parent.name, "worktree cleanup failed")
+        raise failure

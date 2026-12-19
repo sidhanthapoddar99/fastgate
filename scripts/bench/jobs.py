@@ -116,7 +116,7 @@ def disk_kept(repo, tool, checkout):
 def after_sample(repo, tool, checkout):
     """The adapter's optional clean-up after every run, such as leftover test containers."""
     adapter_call(repo, f"if declare -F after_sample >/dev/null; then "
-                       f"after_sample {tool} {shlex.quote(str(checkout))}; fi", check=False)
+                       f"after_sample {tool} {shlex.quote(str(checkout))}; fi")
 
 
 def keep_fastgate_run(out):
@@ -136,6 +136,14 @@ def own_facts(out, tool):
                    if (out / name).exists())
     timed = (out / "phases.txt").read_text() if (out / "phases.txt").exists() else None
     return {"own_cases": counts.cases(text), "own_phases": counts.phases(text, timed)}
+
+
+def quarantine(out):
+    """Keep the evidence but remove a contaminated sample from numbered results."""
+    prefix = f"{out.name}.void-cleanup-{time.time_ns()}"
+    for item in [out, out.with_suffix(".sampler"), *out.parent.glob(f"{out.name}.lanes*")]:
+        if item.exists():
+            item.rename(out.with_name(prefix + item.name[len(out.name):]))
 
 
 def measure(repo, scenario, tool, index, checkout, bash_body, disk_checkouts=None, **facts):
@@ -164,7 +172,16 @@ def measure(repo, scenario, tool, index, checkout, bash_body, disk_checkouts=Non
         sampler.terminate()
         sampler.wait()
     seconds = round(time.monotonic() - started, 1)
-    after_sample(repo, tool, checkout)
+    cleanup_failure = None
+    for place in places:
+        try:
+            after_sample(repo, tool, place)
+        except subprocess.CalledProcessError as error:
+            cleanup_failure = error
+    if cleanup_failure:
+        quarantine(out)
+        BLOCK.drop(tool, "sample cleanup failed")
+        raise cleanup_failure
     out.mkdir(parents=True, exist_ok=True)
     if (sampled / "samples.csv").exists():
         shutil.move(str(sampled / "samples.csv"), str(out / "samples.csv"))
@@ -193,7 +210,7 @@ def add_facts(out, repo, scenario, tool, index, places, **facts):
         sizes.update(disk_kept(repo, tool, place))
     language, own = adapter_value(repo, '"${LANGUAGE:-}" "${TOOLS[0]}"')
     left = {pid: sweep.command_of(pid) for pid in sweep.find(LAB)}
-    metrics.update(facts, disk_kept_paths=sizes, disk_kept_bytes=sum(sizes.values()), left_running=left,
+    metrics.update(facts, cores=len(os.sched_getaffinity(0)), disk_kept_paths=sizes, disk_kept_bytes=sum(sizes.values()), left_running=left,
                    repo=repo, language=language or repo, own_tool=own, scenario=scenario, tool=tool, sample=index,
                    as_user=BLOCK.as_user, warm_up_exit=BLOCK.warm.get(tool),
                    instance=os.environ.get("FG_INSTANCE", "unknown"))
@@ -209,7 +226,11 @@ def warm_up(repo, tool, checkout, label):
             f"if declare -F before_warm >/dev/null; then before_warm {tool} {shlex.quote(str(checkout))}; fi; "
             + run_line(repo, tool, checkout, label, full=True))
     code = limited_adapter(repo, body, "warm-up", f"warm-{tool}-{label}", checkout, sample_env(repo, tool))
-    after_sample(repo, tool, checkout)
+    try:
+        after_sample(repo, tool, checkout)
+    except subprocess.CalledProcessError:
+        BLOCK.drop(tool, "warm-up cleanup failed")
+        raise
     log("warm-up", repo=repo, tool=tool, before=label, exit=code, seconds=round(time.monotonic() - started, 1))
     BLOCK.warm[tool] = code
     BLOCK.ended(tool, code)

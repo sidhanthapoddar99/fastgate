@@ -1,0 +1,15 @@
+paths = [
+    "crates/ty_python_semantic/**",
+    "crates/ty_test/**",
+]
+uses = ["pkg-mdtest", "pkg-ruff_python_edits", "pkg-ruff_python_importer", "pkg-ty_python_core"]
+
+[target.ty_python_semantic]
+runner = "command"
+command = ["cargo", "test", "--locked", "-p", "ty_python_semantic", "--lib", "--tests"]
+threads = 4
+
+[target.ty_test]
+runner = "rust"
+packages = ["ty_test"]
+lib = true

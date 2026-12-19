@@ -138,7 +138,7 @@ pub(super) const EXEC: Doc = Doc {
     path: "queue exec",
     examples: &[
         Example {
-            run: "fastgate queue exec --config fastgate.toml --edit --estimate smoke-check --threads 1 --memory 512MiB -- true",
+            run: "fastgate queue exec --config fastgate.toml --set reserve.cpu=25% --edit --estimate smoke-check --threads 1 --memory 512MiB -- true",
             does: "Run a short command and use its measured peak for future admission",
         },
         Example {

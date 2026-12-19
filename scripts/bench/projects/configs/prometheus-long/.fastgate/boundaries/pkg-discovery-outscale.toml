@@ -1,0 +1,9 @@
+paths = [
+    "discovery/outscale/*",
+    "discovery/outscale/testdata/**",
+]
+uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
+
+[target.go-discovery-outscale]
+runner = "go"
+packages = ["./discovery/outscale"]

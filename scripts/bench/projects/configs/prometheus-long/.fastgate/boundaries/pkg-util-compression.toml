@@ -1,0 +1,14 @@
+paths = [
+    "util/compression/*",
+    "util/compression/testdata/**",
+]
+uses = [
+  "pkg-discovery-install",
+  "pkg-documentation-examples-custom-sd-adapter-usage",
+  "pkg-promql-promqltest-cmd-migrate",
+  "workspace",
+]
+
+[target.go-util-compression]
+runner = "go"
+packages = ["./util/compression"]

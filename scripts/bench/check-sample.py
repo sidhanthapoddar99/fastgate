@@ -17,7 +17,7 @@ targets share counts once.
 
 Flags, each a reason not to roll a config out to the fleet:
   NARROW   in a cold cell, effective_width (the cores a run kept busy, on average) under half the
-           machine's cores (--cores, default 8): the one-core trap's mark. Not width, which is only the
+           measured capacity (capped at the reported width): the one-core trap's mark. Not width, which is only the
            most test processes that one target ran at once, and 1 is common in a healthy run
   WIDTH    effective_width under a quarter of width (idle cores, a lock, or the width accounting)
   PROFILE  a tool whose profile turns debug info off (*-profile, or an arm whose home config, kept in
@@ -25,6 +25,9 @@ Flags, each a reason not to roll a config out to the fleet:
            Cargo built without it
   CACHE    a target whose cache.state is missing, or, in a fresh sample (a cold cell or a *-nocache
            tool), a target that was reused; a --no-cache run reports no state at all
+  REPORT   missing or failed target evidence, or an incomplete worktree lane
+  SETUP    timeout, failed warm-up or failed cleanup
+  TIME     missing wall time
   EXIT     the sample did not exit 0
   NO-LOGS  a fastgate sample with no copied target logs, so nothing could be counted
 Exit status: 0 when no sample is flagged, 1 when any is, 2 on bad input.
@@ -84,25 +87,40 @@ def cargo_text(sample, fastgate):
     return read(sample / "stderr.log") + read(sample / "stdout.log"), None
 
 
-def debug_off(sample, tool):
-    """Whether the tool's own profile builds without debug info."""
-    home = sample.resolve().parents[3] / "configs" / tool / "home.fastgate.toml"
-    if not home.is_file():
-        return tool.endswith("-profile")
-    rust = tomllib.loads(home.read_text()).get("rust", {})
-    profile = rust.get("test", {}).get("profile") or rust.get("test-profile", {})
-    return profile.get("debug") in (0, False, "none")
+def debug_off(sample, tool, targets):
+    """Use the measured setting. A project-defined profile makes no promise about debug info."""
+    if not tool.startswith("fastgate"):
+        return None
+    debug = {t["settings"]["build"]["profile"]["debug"] for t in targets
+             if "debug" in (((t.get("settings") or {}).get("build") or {}).get("profile") or {})}
+    if not debug:
+        home = sample.resolve().parents[3] / "configs" / tool / "home.fastgate.toml"
+        rust = tomllib.loads(home.read_text()).get("rust", {}) if home.is_file() else {}
+        profile = rust.get("test", {}).get("profile") or rust.get("test-profile", {})
+        debug.add(profile.get("debug", 0))
+    if len(debug) != 1 or "project" in debug or None in debug:
+        return None
+    return debug.pop() in (0, False, "none", "0")
 
 
-def check(sample, cores):
+def passed(report):
+    """Success requires positive evidence from the report and every selected target."""
+    cases = report.get("cases") or {}
+    targets = report.get("targets") or []
+    return (report.get("ok") is True and report.get("exit_code") == 0 and targets
+            and all(t.get("status") == "passed" for t in targets)
+            and all(cases.get(k) == 0 for k in ("failed", "not_run", "unjudged")))
+
+
+def check(sample, cores=None):
     parts = sample.resolve().parts
     repo, scenario, tool, index = parts[-4:]
     fastgate = tool.startswith("fastgate")
     metrics = json.loads(read(sample / "metrics.json") or "{}")
-    text = read(sample / "stdout.log")
-    for lane in sorted(sample.parent.glob(f"{sample.name}.lanes-*.log")):
-        text += read(lane)
-    found = reports(text) if fastgate else []
+    logs = ([sample.parent / f"{sample.name}.lanes-{i}.log" for i in range(1, 5)]
+            if scenario == "four-worktrees" else [sample / "stdout.log"])
+    lanes = [reports(read(path)) for path in logs] if fastgate else []
+    found = [report for lane in lanes for report in lane]
     cargo, logs = cargo_text(sample, fastgate)
     compiled = [m.group(1) for line in cargo.splitlines() if (m := COMPILING.match(line))]
     counts = Counter(compiled)
@@ -123,14 +141,23 @@ def check(sample, cores):
         "most_repeated": ", ".join(f"{name} x{n}" for name, n in counts.most_common(3) if n > 1),
         "target_logs": logs,
     }
-    flags = []
+    flags = list(metrics.get("flags") or [])
+    if metrics.get("timed_out") or metrics.get("warm_up_exit") or metrics.get("cleanup_failed"):
+        flags.append("SETUP")
+    if metrics.get("wall_s") is None:
+        flags.append("TIME")
     if row["exit"] != 0:
         flags.append("EXIT")
     if fastgate and not found:
         flags.append("NO-REPORT")
+    elif fastgate and (any(len(lane) != 1 for lane in lanes) or not all(map(passed, found))):
+        flags.append("REPORT")
     if row["width"] and row["effective_width"] is not None and row["effective_width"] < row["width"] / 4:
         flags.append("WIDTH")
-    if scenario in FRESH and row["effective_width"] is not None and row["effective_width"] < cores / 2:
+    capacity = metrics.get("cores") or cores
+    if capacity and row["width"]:
+        capacity = min(capacity, row["width"])
+    if capacity and scenario in FRESH and row["effective_width"] is not None and row["effective_width"] < capacity / 2:
         flags.append("NARROW")
     fresh = scenario in FRESH or tool.endswith("-nocache")
     if fastgate and (set(row["cache_state"]) - {"None", "fresh"} if fresh else "None" in row["cache_state"]):
@@ -139,7 +166,7 @@ def check(sample, cores):
         flags.append("NO-LOGS")
     if profiles:
         debug = any("debuginfo" in p for p in profiles)
-        if debug_off(sample, tool) == debug:
+        if debug_off(sample, tool, targets) == debug:
             flags.append("PROFILE")
     row["flags"] = flags
     return row
@@ -158,7 +185,7 @@ def show(row):
 
 
 def samples_under(results):
-    return sorted(p.parent for p in results.glob("*/*/*/[0-9][0-9]/metrics.json"))
+    return sorted(p for p in results.glob("*/*/*/[0-9][0-9]") if p.is_dir())
 
 
 def main():
@@ -166,7 +193,7 @@ def main():
     parser.add_argument("samples", nargs="*", type=Path)
     parser.add_argument("--results", type=Path)
     parser.add_argument("--csv", type=Path)
-    parser.add_argument("--cores", type=int, default=8, help="the machine's cores (default 8)")
+    parser.add_argument("--cores", type=int, help="fallback core count for older samples")
     args = parser.parse_args()
     samples = list(args.samples)
     if args.results:

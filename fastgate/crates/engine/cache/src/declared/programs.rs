@@ -8,8 +8,8 @@ use crate::input::InputKind;
 use fastgate_base::executable::{candidates, is_executable};
 use fastgate_base::forbidden;
 use std::collections::BTreeSet;
-use std::ffi::OsString;
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 
 pub(super) fn tools(request: &Request<'_>) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeyable> {
     let mut inputs = BTreeSet::new();
@@ -34,16 +34,43 @@ pub(super) fn resolve(
     name: &str,
     inputs: &mut BTreeSet<(PathBuf, InputKind)>,
 ) -> Result<Option<PathBuf>, Unkeyable> {
-    let (cwd, search) = (request.cwd, request.search);
+    locate(
+        request.cwd,
+        request.search,
+        name,
+        request.around.which,
+        |path| {
+            inputs.insert((path.to_owned(), InputKind::Metadata));
+        },
+    )
+}
+
+/// Find the executable selected by the target's path and version manager.
+pub fn program(
+    cwd: &Path,
+    search: &OsStr,
+    name: &str,
+    which: &super::Which<'_>,
+) -> Result<Option<PathBuf>, Unkeyable> {
+    locate(cwd, search, name, Some(which), |_| {})
+}
+
+fn locate(
+    cwd: &Path,
+    search: &OsStr,
+    name: &str,
+    which: Option<&super::Which<'_>>,
+    mut seen: impl FnMut(&Path),
+) -> Result<Option<PathBuf>, Unkeyable> {
     for path in candidates(cwd, search, name) {
         if forbidden(&path) {
             continue;
         }
-        inputs.insert((path.clone(), InputKind::Metadata));
+        seen(&path);
         if !is_executable(&path) {
             continue;
         }
-        match managers::classify(&path, (cwd, search), request.around.which)? {
+        match managers::classify(&path, (cwd, search), which)? {
             Program::Itself => return Ok(Some(path)),
             Program::StandsFor(chosen) => return Ok(Some(chosen)),
             Program::Idle => {}

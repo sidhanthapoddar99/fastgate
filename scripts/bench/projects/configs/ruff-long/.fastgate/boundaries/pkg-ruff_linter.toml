@@ -1,0 +1,14 @@
+paths = ["crates/ruff_linter/**"]
+uses = [
+  "pkg-ruff_db",
+  "pkg-ruff_python_edits",
+  "pkg-ruff_python_importer",
+  "pkg-ruff_python_index",
+  "pkg-ruff_python_semantic",
+  "pkg-ruff_ranged_value",
+]
+
+[target.ruff_linter]
+runner = "rust"
+packages = ["ruff_linter"]
+lib = true

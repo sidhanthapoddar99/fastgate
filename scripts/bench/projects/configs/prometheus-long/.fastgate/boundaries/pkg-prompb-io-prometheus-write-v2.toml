@@ -1,0 +1,9 @@
+paths = [
+    "prompb/io/prometheus/write/v2/*",
+    "prompb/io/prometheus/write/v2/testdata/**",
+]
+uses = ["pkg-model-exemplar", "pkg-model-histogram", "pkg-model-metadata", "pkg-prompb"]
+
+[target.go-prompb-io-prometheus-write-v2]
+runner = "go"
+packages = ["./prompb/io/prometheus/write/v2"]

@@ -1,0 +1,2 @@
+paths = ["absl/algorithm/**"]
+ignore = ["absl/algorithm/**/*_test.cc"]
