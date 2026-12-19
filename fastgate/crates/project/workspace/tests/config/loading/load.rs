@@ -852,10 +852,12 @@ build-template = ["true"]
     load(&template.replace("cache-inputs = \"never\"", ""))
         .expect("automatic inputs for isolated workers");
     load(template).expect("single controller and private worker databases");
+    // The database's state keys the pass, so the target may name its own inputs.
+    load(&template.replace("cache-inputs = \"never\"", "cache-inputs = 'declared'"))
+        .expect("declared inputs for isolated workers");
     load(&format!("{template}env.DATABASE_URL = '{{base-url}}'\n")).expect("base URL");
     for (from, to) in [
         ("split = false", "split = true"),
-        ("cache-inputs = \"never\"", "cache-inputs = 'declared'"),
         ("database = \"local\"", ""),
         ("worker-urls-env = \"TEST_WORKER_URLS\"", ""),
         ("TEST_WORKER_URLS", "PATH"),

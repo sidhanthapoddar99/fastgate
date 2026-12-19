@@ -41,15 +41,19 @@ fn native_database_pytest_disallows_filter_hints() {
     }
 }
 
+/// Each run's worker servers are new and its controller copy fresh, and the engine keys the
+/// database's state for every target, so a worker database adds nothing to the language's inputs.
 #[test]
-fn native_database_pytest_refuses_to_key_untracked_broker_state() {
+fn native_database_pytest_keys_its_inputs_as_a_plain_suite_does() {
     let project = project();
     let python = Python::new(&|| panic!("no run records needed"));
-    let inputs = python.pass_inputs(
-        &project.root,
-        &project.config.runs["db"],
-        &BTreeMap::new(),
-        &|_| Err("unexpected tool query".into()),
-    );
-    assert!(matches!(inputs, Some(Err(why)) if why.contains("database")));
+    let inputs = |name: &str| {
+        python.pass_inputs(
+            &project.root,
+            &project.config.runs[name],
+            &BTreeMap::new(),
+            &|_| Err("unexpected tool query".into()),
+        )
+    };
+    assert_eq!(inputs("db"), inputs("plain"));
 }
