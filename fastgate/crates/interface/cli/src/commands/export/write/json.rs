@@ -36,14 +36,17 @@ impl Out<'_> {
     /// it.
     pub(super) fn json(&mut self, value: Value) -> Value {
         let mut pieces = Vec::new();
-        self.collect(None, &value, &mut pieces);
+        self.collect(None, &value, false, &mut pieces);
         let mut done = self.pieces(pieces).into_iter();
         rebuild(value, &mut done)
     }
 
-    /// Each key and string of `value`, in the order [`rebuild`] puts them back.
-    fn collect(&mut self, key: Option<&str>, value: &Value, pieces: &mut Vec<Piece>) {
+    /// Each key and string of `value`, in the order [`rebuild`] puts them back. `under` says an
+    /// enclosing key marks a secret, as `credentials` does in `{"credentials":{"value":"…"}}`, so
+    /// every string inside it is one.
+    fn collect(&mut self, key: Option<&str>, value: &Value, under: bool, pieces: &mut Vec<Piece>) {
         match value {
+            Value::String(text) if under && !text.is_empty() => pieces.push(Piece::Secret),
             Value::String(text) => pieces.push(piece(key, text.clone())),
             Value::Array(items) => {
                 let secrets = argument_secrets(items);
@@ -53,14 +56,15 @@ impl Out<'_> {
                             let word = self.masked(word, &secrets);
                             pieces.push(piece(key, word));
                         }
-                        other => self.collect(key, other, pieces),
+                        other => self.collect(key, other, under, pieces),
                     }
                 }
             }
             Value::Object(fields) => {
                 for (name, inner) in fields {
                     pieces.push(Piece::Text(name.clone()));
-                    self.collect(Some(name), inner, pieces);
+                    let under = under || (!inner.is_string() && marks(name));
+                    self.collect(Some(name), inner, under, pieces);
                 }
             }
             _ => {}
@@ -109,12 +113,20 @@ fn piece(key: Option<&str>, text: String) -> Piece {
     if key.is_some_and(|k| k.to_ascii_lowercase().contains("project")) && !text.is_empty() {
         return Piece::Project(text);
     }
-    if text.starts_with(['[', '{'])
+    // JUnit keeps a test's output as printed, so JSON in it can start after a line break.
+    if text.trim_start().starts_with(['[', '{'])
         && let Ok(inner) = serde_json::from_str::<Value>(&text)
     {
         return Piece::Nested(inner);
     }
     Piece::Text(text)
+}
+
+/// Whether `name` marks what it holds as a secret whatever that is, as live output hides a
+/// command's `--token` or `password=` whatever follows. A plain number under it stays, because
+/// only strings are scrubbed.
+fn marks(name: &str) -> bool {
+    hides(name, "", Always::Commands)
 }
 
 /// `value` with each key and string replaced, in [`Out::collect`]'s order, by the next of `done`.

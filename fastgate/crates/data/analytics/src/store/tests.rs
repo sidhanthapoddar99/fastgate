@@ -504,6 +504,24 @@ fn a_plain_reader_of_a_store_with_no_log_would_make_side_files() {
 #[cfg(unix)]
 #[test]
 fn a_snapshot_s_copy_is_private_from_its_start_whatever_the_umask() {
+    // The umask belongs to the whole process, which a test must not change under its siblings,
+    // so the copy is made in a child of this test binary.
+    let test = "store::tests::a_snapshot_s_copy_is_private_from_its_start_whatever_the_umask";
+    if std::env::var_os("FG_TEST_SNAPSHOT_UMASK").is_some() {
+        return snapshot_under_an_ordinary_umask();
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().expect("this test"));
+    child
+        .args(["--exact", test, "--test-threads=1"])
+        .env("FG_TEST_SNAPSHOT_UMASK", "1");
+    let out = fastgate_base::launch::output(&mut child).expect("the child");
+    let said = String::from_utf8_lossy(&out.stdout);
+    // A name that matches no test also ends with success, so the count proves the child ran it.
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+}
+
+#[cfg(unix)]
+fn snapshot_under_an_ordinary_umask() {
     use nix::sys::stat::{Mode, umask};
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().expect("temp");

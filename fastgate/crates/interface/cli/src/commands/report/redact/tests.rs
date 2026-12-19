@@ -258,3 +258,18 @@ fn a_long_word_of_wide_characters_before_a_space_is_no_flag() {
     assert!(out.starts_with(&"─".repeat(40)), "{out}");
     assert!(!out.contains("TEST_ONLY_WIDE"), "{out}");
 }
+
+#[test]
+fn a_label_with_space_before_its_colon_still_marks_its_value() {
+    let text = "  \"client_secret\" : \"TEST_ONLY_SPACED\",\n  api_token = TEST_ONLY_EQUALS\n";
+    let (out, _) = Redactor::default().apply(text);
+    assert!(!out.contains("TEST_ONLY_SPACED"), "{out}");
+    assert!(!out.contains("TEST_ONLY_EQUALS"), "{out}");
+}
+
+#[test]
+fn an_aside_in_brackets_after_a_label_is_no_value() {
+    let text = "env.API_TOKEN = (text, left out)\n";
+    let (out, _) = Redactor::default().apply(text);
+    assert_eq!(out, text);
+}

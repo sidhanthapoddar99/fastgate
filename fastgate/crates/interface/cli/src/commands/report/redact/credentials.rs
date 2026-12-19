@@ -64,10 +64,14 @@ fn labelled(text: &str, at: usize) -> Option<Range<usize>> {
     (shown != MASK && hides(name, shown, Always::Commands)).then_some(value)
 }
 
-/// The name that ends right before `at`, past a closing quote, escaped or not.
+/// The name that ends right before `at`, past a few spaces and a closing quote, escaped or not,
+/// so `"name" : value` and `name = value` read as `name:value` does.
 fn name_before(text: &str, at: usize) -> Option<&str> {
     let bytes = text.as_bytes();
     let mut end = at;
+    while end > 0 && at - end < 4 && matches!(bytes[end - 1], b' ' | b'\t') {
+        end -= 1;
+    }
     if end > 0 && matches!(bytes[end - 1], b'"' | b'\'') {
         end -= 1;
         if end > 0 && bytes[end - 1] == b'\\' {
@@ -106,6 +110,8 @@ fn value_after(text: &str, from: usize) -> Option<Range<usize>> {
         Some(q) => rest
             .find(|c: char| c == char::from(q) || c == '\\' || c == '\n')
             .unwrap_or(rest.len()),
+        // An aside in brackets, such as a view's `(text, left out)`, says what stood there.
+        None if rest.starts_with('(') => return None,
         None => rest.find(stops).unwrap_or(rest.len()),
     };
     (end > 0).then(|| start..start + end)

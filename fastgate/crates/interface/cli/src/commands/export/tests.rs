@@ -60,6 +60,12 @@ pub(super) fn made_up(dir: &Path) -> Source {
         &home.join("runs/acme-shop-1a2b3c4d5e6f-0f0f0f0f0f0f/insights/b.json"),
         r#"{"client_secret":"TEST_ONLY_JSON_LABEL","case":{"output":"{\"password\":\"TEST_ONLY_NESTED_LABEL\"}"},"tokens":["TEST_ONLY_LISTED_A","TEST_ONLY_LISTED_B"]}"#,
     );
+    // A test's output as JUnit keeps it: pretty JSON after a line break, a space before each
+    // colon. And secrets wrapped in objects under a name that marks them, beside a plain count.
+    put(
+        &home.join("runs/acme-shop-1a2b3c4d5e6f-0f0f0f0f0f0f/insights/c.json"),
+        r#"{"report":{"output":"\n{\n  \"client_secret\" : \"TEST_ONLY_FORMATTED\",\n  \"name\" : \"kept-sibling\"\n}\n"},"credentials":{"value":"TEST_ONLY_WRAPPED"},"api_tokens":[{"value":"TEST_ONLY_IN_A_LIST"}],"token_count":3}"#,
+    );
     put(
         &home.join("queue/v5/retired/1-1.jsonl"),
         "{\"api_token\":\"TEST_ONLY_JSONL_LABEL\"}\n{\"jobs\":8}\n",
@@ -225,6 +231,25 @@ fn every_json_member_parses(files: &[(String, String)]) {
     }
 }
 
+/// The planted JSON's plain values survive beside the masked ones, and its nested output is
+/// still JSON.
+fn keeps_what_is_plain_beside_masked_json(files: &[(String, String)]) {
+    let (_, text) = files
+        .iter()
+        .find(|(n, _)| n.ends_with("insights/c.json"))
+        .expect("c.json");
+    let doc: serde_json::Value = serde_json::from_str(text).expect("JSON");
+    let output = doc["report"]["output"].as_str().expect("output");
+    let inner: serde_json::Value = serde_json::from_str(output).expect("inner JSON");
+    assert_eq!(
+        inner["client_secret"],
+        fastgate_base::secret::MASK,
+        "{text}"
+    );
+    assert_eq!(inner["name"], "kept-sibling", "{text}");
+    assert_eq!(doc["token_count"], 3, "{text}");
+}
+
 fn lists_the_environment_files(manifest: &serde_json::Value) {
     let left: Vec<(String, String)> = manifest["left_out"]
         .as_array()
@@ -295,6 +320,7 @@ fn one_zip_holds_each_part_and_none_of_the_planted_secrets() {
         "{boundary}"
     );
     assert!(settings("settings/home/tui.toml.txt").contains("theme = \"onyx\""));
+    keeps_what_is_plain_beside_masked_json(&files);
     let manifest = manifest_of(&files);
     lists_the_environment_files(&manifest);
     assert!(
