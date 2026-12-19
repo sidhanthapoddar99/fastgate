@@ -80,11 +80,20 @@ pub fn inputs(
         )?),
         None => None,
     };
-    settings(&cwd, env, &mut found)?;
+    let runtime = settings(&cwd, env, &mut found)?;
     let table = root.join(fastgate_reuse::table::FILE).is_file();
     let asked = (table, test.runs_doctests());
     let listed = graphed(ask, (root, &cwd, &manifest), (&metadata, asked), &mut found);
     let mut facts = vec![("cargo".to_owned(), cargo?), ("rustc".to_owned(), rustc?)];
+    if !runtime.is_empty() {
+        // The config files already key the values. Record which defaults actually
+        // apply without binding relative paths to this checkout's absolute root.
+        let names = runtime.into_keys().collect::<Vec<_>>();
+        facts.push((
+            "Cargo test environment".into(),
+            serde_json::to_string(&names).expect("variable names serialize"),
+        ));
+    }
     facts.push((
         "build targets".to_owned(),
         local::build_targets(&members, &found.folders),
@@ -313,10 +322,17 @@ fn group_inputs(
 /// the target's environment `env` gives, with the programs that they or `env` put around the
 /// compiler and the tests. A config that names its own compiler, overrides package paths or patches
 /// dependencies is refused, because what it points at is not keyed.
-fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Result<(), String> {
+fn settings(
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    found: &mut Found,
+) -> Result<BTreeMap<String, String>, String> {
     let search = OsStr::new(fastgate_base::env::lookup(env, "PATH").unwrap_or_default());
     let given = |name: &str| fastgate_base::env::lookup(env, name).map(OsString::from);
     let home = crate::toolchain::home(cwd, given);
+    if home.is_none() {
+        return Err("the target's environment places no Cargo home".into());
+    }
     let home = home.as_deref();
     for (name, value) in env {
         let name = name.to_ascii_lowercase().replace('_', "-");
@@ -327,11 +343,8 @@ fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Re
             found.program(cwd, search, home, value.split_whitespace())?;
         }
     }
-    for config in crate::inputs::cargo_configs(cwd, env)? {
-        if !found.file(&config, false)? {
-            continue;
-        }
-        let doc = crate::inputs::document(&config)?.unwrap_or(toml::Value::Integer(0));
+    let runtime = crate::inputs::runtime::additions(cwd, given, |config, doc| {
+        found.file(config, true)?;
         let compiler = doc.get("build").and_then(|build| build.get("rustc"));
         if compiler.is_some() || doc.get("paths").is_some() || doc.get("patch").is_some() {
             return Err(format!(
@@ -341,11 +354,13 @@ fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Re
         }
         // Cargo reads a path in a config from the folder that holds the config's own folder.
         let base = config.parent().and_then(Path::parent).unwrap_or(cwd);
-        for words in programs(&doc) {
+        for words in programs(doc) {
             found.program(base, search, home, words)?;
         }
-    }
-    toolchain_files(cwd, found)
+        Ok(())
+    })?;
+    toolchain_files(cwd, found)?;
+    Ok(runtime)
 }
 
 /// Records the toolchain files from `cwd` up to the first folder that has one, because rustup
