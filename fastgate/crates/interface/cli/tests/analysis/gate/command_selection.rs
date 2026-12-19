@@ -3,9 +3,12 @@
 
 use super::command_units::{commands, unit, unit_at};
 use super::{CONFIG, fifo, fixture, gate, guard_off, statuses, with_test_command};
-use crate::common::{Sample, commit};
+use crate::common::{LIGHT_JOBS, Sample, commit};
+use serde_json::Value;
 use std::fs;
-use std::io::Write;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 /// The gate fixture's test target with a command unit as the only unit of the lint and the
 /// typecheck rung.
@@ -116,17 +119,18 @@ fn a_new_ignored_input_selects_its_command() {
     assert_eq!(commands(&doc, 0), ["app-schema"], "{doc:#}");
 }
 
-#[test]
-fn the_check_rung_selects_from_the_tree_it_finds() {
-    if guard_off() {
-        return;
-    }
+/// A gate with `args` whose test rung waits, after it writes `.git/ready`, until `between` has
+/// run; the check rung's command then judges `layout/rules.txt`. The test opens the pipe before
+/// it says it is ready, and the pipe is gone once released, so a second run of the test fails at
+/// once instead of waiting for a writer that never comes.
+fn check_after_tests_pause(args: &[&str], between: impl FnOnce(&Path)) -> Value {
     let sample = fixture();
     let root = sample.dir.path();
     let release = root.join(".git/release");
     fifo(&release);
-    let tests =
-        with_test_command("cat .git/release > /dev/null; test \\\"$(cat verdict.txt)\\\" = pass");
+    let tests = with_test_command(
+        "exec 3< .git/release; touch .git/ready; cat <&3 > /dev/null; test \\\"$(cat verdict.txt)\\\" = pass",
+    );
     let config = tests + &unit_at("layout", "check", "layout/rules.txt");
     fs::create_dir(root.join("layout")).unwrap();
     fs::write(root.join("layout/rules.txt"), "ok\n").unwrap();
@@ -134,17 +138,69 @@ fn the_check_rung_selects_from_the_tree_it_finds() {
     commit(root, "a check command in a boundary of its own");
     // Only the test target's boundary changed when the gate starts.
     fs::write(root.join("app/note.txt"), "a note\n").unwrap();
-    let doc = std::thread::scope(|threads| {
-        let gate = threads.spawn(|| gate(&sample, &["--changed"], 1));
-        // Opening the pipe waits until the test rung reads it.
-        let mut barrier = fs::OpenOptions::new().write(true).open(&release).unwrap();
+    // Held open for reading and writing, so neither side's open waits; the test's `cat` ends
+    // when this end closes.
+    let barrier = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&release)
+        .unwrap();
+    let mut words = vec!["gate", "--json"];
+    words.extend_from_slice(args);
+    let mut child = sample
+        .command()
+        .args(&words)
+        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ready = root.join(".git/ready");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !ready.is_file() {
+        if child.try_wait().unwrap().is_some() {
+            let out = child.wait_with_output().unwrap();
+            panic!(
+                "the gate ended before its tests: {}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+        }
+        assert!(Instant::now() < deadline, "the test rung never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    between(root);
+    fs::remove_file(&release).unwrap();
+    drop(barrier);
+    let out = child.wait_with_output().unwrap();
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn the_check_rung_selects_from_the_tree_it_finds() {
+    if guard_off() {
+        return;
+    }
+    let doc = check_after_tests_pause(&["--changed"], |root| {
         fs::write(root.join("layout/rules.txt"), "bad\n").unwrap();
-        barrier.write_all(b"go\n").unwrap();
-        drop(barrier);
-        gate.join().unwrap()
     });
+    assert_eq!(doc["exit_code"], 1, "{doc:#}");
     assert_eq!(statuses(&doc)[3], "failed", "{doc:#}");
     assert_eq!(commands(&doc, 3), ["layout"], "{doc:#}");
+}
+
+#[test]
+fn a_commit_during_the_tests_keeps_the_gate_base() {
+    if guard_off() {
+        return;
+    }
+    for args in [&["--changed"][..], &["--delta", "HEAD"]] {
+        let doc = check_after_tests_pause(args, |root| {
+            fs::write(root.join("layout/rules.txt"), "bad\n").unwrap();
+            commit(root, "the bad layout, committed while the tests ran");
+        });
+        assert_eq!(doc["exit_code"], 1, "{args:?}: {doc:#}");
+        assert_eq!(statuses(&doc)[3], "failed", "{args:?}: {doc:#}");
+        assert_eq!(commands(&doc, 3), ["layout"], "{args:?}: {doc:#}");
+    }
 }
 
 /// Two check commands that one file selects, the narrow one covered by the broad one.
@@ -187,4 +243,74 @@ fn a_rung_takes_the_time_of_its_commands() {
     assert_eq!(commands(&doc, 3), ["slow"], "{doc:#}");
     let took = doc["rungs"][3]["elapsed_ms"].as_u64().unwrap();
     assert!(took >= 1000, "the check rung took {took} ms: {doc:#}");
+}
+
+/// The gate fixture with Ruff's config, `app/ruff.toml`, in a boundary of its own, and a lint
+/// command among the sources that follows Ruff and holds the config to `line-length = 100`. Only
+/// Ruff's discovery of its config reaches the command. `extra` is added to the command's table.
+fn with_config_policy(extra: &str) -> Sample {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let sources =
+        r#"paths = ["verdict.txt", "app/ruff", "app/tsc", "app/*.py", "app/*.ts", "app/*.json"]"#;
+    let config = CONFIG.replacen(r#"paths = ["verdict.txt", "app/**"]"#, sources, 1);
+    let policy = format!(
+        "\n[boundary.ruff-config]\npaths = [\"app/ruff.toml\"]\n[target.ruff-policy]\nboundary = 'lane-app-tests'\nrunner = \"command\"\nrung = \"lint\"\nfollows = [\"app-lint\"]\ncommand = [\"grep\", \"-q\", \"line-length = 100\", \"app/ruff.toml\"]\ncache-inputs = \"declared\"\nreads = [\"app/lint.py\"]\n{extra}"
+    );
+    crate::common::write(root, "fastgate.toml", &format!("{config}{policy}"));
+    fs::write(root.join("app/ruff.toml"), "line-length = 100\n").unwrap();
+    commit(root, "a policy on Ruff's config");
+    sample
+}
+
+#[test]
+fn a_command_that_follows_a_native_unit_runs_when_only_its_config_changed() {
+    if guard_off() {
+        return;
+    }
+    for extra in ["", "covered-by = [\"app-lint\"]\n"] {
+        let sample = with_config_policy(extra);
+        let root = sample.dir.path();
+        fs::write(root.join("app/ruff.toml"), "line-length = 200\n").unwrap();
+        let doc = gate(&sample, &["--changed"], 1);
+        assert_eq!(statuses(&doc)[0], "failed", "{extra}{doc:#}");
+        assert_eq!(commands(&doc, 0), ["ruff-policy"], "{extra}{doc:#}");
+        commit(root, "a Ruff setting the policy forbids");
+        let doc = gate(&sample, &["--delta", "HEAD~1"], 1);
+        assert_eq!(statuses(&doc)[0], "failed", "{extra}{doc:#}");
+        assert_eq!(commands(&doc, 0), ["ruff-policy"], "{extra}{doc:#}");
+    }
+}
+
+#[test]
+fn a_command_on_each_lint_rung_is_never_both_run_and_left_out() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    let config = format!(
+        "{CONFIG}{}{}",
+        unit("app-style", "lint", "style.txt"),
+        unit("app-layout", "format", "layout.txt"),
+    );
+    for file in ["style.txt", "layout.txt"] {
+        fs::write(root.join("app").join(file), "ok\n").unwrap();
+    }
+    crate::common::write(root, "fastgate.toml", &config);
+    commit(root, "a lint and a format command");
+    let doc = gate(&sample, &["--all"], 0);
+    let ran = commands(&doc, 0);
+    assert_eq!(ran, ["app-style", "app-layout"], "{doc:#}");
+    let left = doc["rungs"][0]["details"]["commands"]["left_out"].to_string();
+    assert!(
+        left.contains("app-tests"),
+        "the other targets are listed: {doc:#}"
+    );
+    for name in ran {
+        assert!(
+            !left.contains(&format!("\"{name}\"")),
+            "{name} is listed as left out: {doc:#}"
+        );
+    }
 }

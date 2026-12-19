@@ -70,8 +70,8 @@ impl Work<'_, '_> {
                         let (name, kind) =
                             [("lint", Kind::Lint), ("typecheck", Kind::Typecheck)][index];
                         let prepared = picks.as_ref().map(|picks| &picks[index]);
-                        let outcome = self.native(kind, prepared, clippy.as_mut());
-                        let commands = self.inputs.commands(self.mode, kind.rungs());
+                        let (outcome, native) = self.native(kind, prepared, clippy.as_mut());
+                        let commands = self.inputs.commands(self.mode, kind.rungs(), &native);
                         self.with_commands(
                             Row::outcome(name, outcome, start.elapsed()),
                             (&self.inputs.loaded, commands.transpose()),
@@ -93,7 +93,7 @@ impl Work<'_, '_> {
                         match self.inputs.current(self.args, self.mode) {
                             Ok(current) => {
                                 let outcome = current.check();
-                                let commands = current.commands(self.mode, &[Rung::Check]);
+                                let commands = current.commands(self.mode, &[Rung::Check], &[]);
                                 self.with_commands(
                                     Row::outcome("check", outcome, start.elapsed()),
                                     (&current.loaded, commands.transpose()),
@@ -150,25 +150,29 @@ impl Work<'_, '_> {
         row.with_commands(Row::outcome("run", outcome, start.elapsed()))
     }
 
-    /// The rung's native outcome.
+    /// The rung's native outcome, and the command units its pick selected, such as one that
+    /// follows a native unit whose config changed.
     fn native(
         &self,
         kind: Kind,
         prepared: Option<&Pick>,
         clippy: Option<&mut SharedClippy<'_>>,
-    ) -> Result<Outcome, Failure> {
+    ) -> (Result<Outcome, Failure>, Vec<String>) {
         if let Some(outcome) = pick::no_unit(kind, &self.inputs.loaded) {
-            return Ok(outcome);
+            return (Ok(outcome), Vec::new());
         }
         let fallback;
         let pick = match prepared {
             Some(pick) => pick,
-            None => {
-                fallback = self.inputs.native(kind)?;
-                &fallback
-            }
+            None => match self.inputs.native(kind) {
+                Ok(pick) => {
+                    fallback = pick;
+                    &fallback
+                }
+                Err(failure) => return (Err(failure), Vec::new()),
+            },
         };
-        native_check::borrowed_rung(
+        let outcome = native_check::borrowed_rung(
             self.mode.reference().unwrap_or("all"),
             &self.inputs.loaded,
             &self.inputs.repo,
@@ -180,7 +184,8 @@ impl Work<'_, '_> {
                 let pick = current.native(kind)?;
                 Ok((current.loaded, current.repo, pick))
             },
-        )
+        );
+        (outcome, pick.commands.clone())
     }
 
     fn test(

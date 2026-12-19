@@ -101,15 +101,26 @@ impl Inputs {
     /// The inputs as they are now: the config, which must not have changed since the ladder
     /// began, and the tree, compared with Git again, so a later rung checks a file saved while an
     /// earlier one ran.
+    ///
+    /// The tree is compared with the commit this gate resolved as its base when it began, not
+    /// with the reference again: a commit made meanwhile would otherwise move the base and hide
+    /// the files it holds. A base that is no longer HEAD's ancestor is a fault.
     pub(super) fn current(&self, args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
-        let current = Self::load(args, mode)?;
-        let (now, then) = (&current.loaded, &self.loaded);
+        let loaded = crate::selection::load(args)?;
+        let (now, then) = (&loaded, &self.loaded);
         if now.root != then.root
             || now.project != then.project
             || now.consulted_files != then.consulted_files
         {
             return Err(super::supervisor::fault(
                 "the gate config changed while the ladder ran",
+            ));
+        }
+        let repo = Repo::open(&loaded.root)?;
+        let current = Self::select_at(loaded, repo, self.base().or(mode.reference()))?;
+        if current.base() != self.base() {
+            return Err(super::supervisor::fault(
+                "the gate's comparison base is no longer an ancestor of HEAD",
             ));
         }
         Ok(current)
@@ -133,7 +144,12 @@ impl Inputs {
     /// tracked file. Opening the repository asks Git only where it is, so a caller can lock the
     /// checkout between the two and select under the lock.
     pub(super) fn select(loaded: Loaded, repo: Repo, mode: &Mode<'_>) -> Result<Self, Failure> {
-        let scope = match mode.reference() {
+        Self::select_at(loaded, repo, mode.reference())
+    }
+
+    /// The scope step against `reference`, or over every tracked file when there is none.
+    fn select_at(loaded: Loaded, repo: Repo, reference: Option<&str>) -> Result<Self, Failure> {
+        let scope = match reference {
             Some(reference) => {
                 let (changed, inventory) = repo
                     .changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
@@ -218,12 +234,15 @@ impl Inputs {
 
     /// The command units on `rungs` that this gate's scope selects, or `None` when it selects none.
     /// They come from the plan, which also counts the files Git does not show, as the test rung's
-    /// targets do. A command unit gives way only to another command unit that covers it and runs,
-    /// as a test target does: a native unit's cover speaks for that unit, not for the command.
+    /// targets do, and from `native`, the commands the rung's native pick selected, which also
+    /// counts the native tools' own config files. A command unit gives way only to another
+    /// command unit that covers it and runs, as a test target does: a native unit's cover speaks
+    /// for that unit, not for the command.
     pub(super) fn commands(
         &self,
         mode: &Mode<'_>,
         rungs: &[Rung],
+        native: &[String],
     ) -> Result<Option<Picked>, Failure> {
         let mut all: Option<Picked> = None;
         for &rung in rungs {
@@ -234,12 +253,24 @@ impl Inputs {
                 Some(mut all) => {
                     all.targets.extend(picked.targets);
                     all.reasons.extend(picked.reasons);
+                    all.left_out.extend(picked.left_out);
                     all
                 }
                 None => picked,
             });
         }
-        Ok(all.filter(|picked| !picked.targets.is_empty()))
+        let Some(mut picked) = all else {
+            return Ok(None);
+        };
+        picked.targets.extend(native.iter().cloned());
+        let mut seen = std::collections::BTreeSet::new();
+        picked.targets.retain(|name| seen.insert(name.clone()));
+        let mut listed = std::collections::BTreeSet::new();
+        picked
+            .left_out
+            .retain(|(name, _)| !seen.contains(name) && listed.insert(name.clone()));
+        runview::covered::leave_out(&self.loaded, &mut picked, &[]);
+        Ok(Some(picked).filter(|picked| !picked.targets.is_empty()))
     }
 
     fn commands_on(&self, mode: &Mode<'_>, rung: Rung) -> Result<Option<Picked>, Failure> {
@@ -248,7 +279,7 @@ impl Inputs {
         if names.is_empty() {
             return Ok(None);
         }
-        let mut picked = if let Scope::Changed(changed, inventory) = &self.scope {
+        let picked = if let Scope::Changed(changed, inventory) = &self.scope {
             let made = plan::changed_from(
                 loaded,
                 mode.reference().expect("a change base"),
@@ -274,7 +305,6 @@ impl Inputs {
         } else {
             runview::named(loaded, &names)?
         };
-        runview::covered::leave_out(loaded, &mut picked, &[]);
         Ok(Some(picked))
     }
 
