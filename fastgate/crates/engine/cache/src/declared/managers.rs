@@ -103,11 +103,19 @@ fn manager(
     let Some(owner) = shims_owner(path) else {
         return Ok(None);
     };
-    candidates(cwd, search, owner.1)
+    for candidate in candidates(cwd, search, owner.1)
         .chain(["bin", "libexec"].map(|folder| owner.0.join(folder).join(owner.1)))
-        .find(|path| fastgate_base::path::resolve_guarded(path).is_some_and(|r| is_executable(&r)))
-        .map(Some)
-        .ok_or_else(|| absent(owner.1))
+    {
+        let Some(resolved) = fastgate_base::path::resolve_guarded(&candidate) else {
+            return Err(refusal(
+                "a version manager lookup crosses a private or unreadable path",
+            ));
+        };
+        if is_executable(&resolved) {
+            return Ok(Some(candidate));
+        }
+    }
+    Err(absent(owner.1))
 }
 
 fn absent(manager: &str) -> Unkeyable {
@@ -125,7 +133,8 @@ fn shims_owner(path: &Path) -> Option<(&Path, &'static str)> {
 
 fn sibling(path: &Path, name: &str) -> Option<PathBuf> {
     let program = path.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    is_executable(&program).then_some(program)
+    let resolved = fastgate_base::path::resolve_guarded(&program)?;
+    is_executable(&resolved).then_some(program)
 }
 
 /// Whether two files in rustup's folder are one program: rustup installs each stand-in as a link
