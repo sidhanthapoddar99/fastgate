@@ -2,6 +2,7 @@
 //! costs a moment: its target then runs fresh, and the reason names the folder.
 
 mod kind;
+mod links;
 
 use super::cover::Cover;
 use super::glob::Globs;
@@ -63,6 +64,8 @@ pub(super) struct Walk<'a> {
     /// The links to folders that lie where the key looks, whatever the walk makes of them. What
     /// lies behind one counts where it lies, which a key over some folders may not hold.
     pub(super) folder_links: Vec<String>,
+    /// Omitted file links whose destinations must count with the link text.
+    pub(super) file_links: Vec<String>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
     /// The folders the walk listed and what they held.
@@ -90,33 +93,11 @@ impl<'a> Walk<'a> {
             uncovered: Vec::new(),
             counted: Vec::new(),
             folder_links: Vec::new(),
+            file_links: Vec::new(),
             resolved: BTreeMap::new(),
             cover: Cover::default(),
             entries: 0,
         }
-    }
-
-    /// Watch omissions by their real names. An omitted directory link
-    /// counts by its link text and the inputs named by the tool.
-    pub(super) fn omit(&mut self, path: &str) -> Result<(), Stop> {
-        // An output, an excluded name included, counts for nothing, so nobody watches it either.
-        if self.output(path) {
-            return Ok(());
-        }
-        if self.globs.scoped() {
-            if is_link(&self.look.root.join(path)) {
-                // A directory watch cannot follow an alias. Keep its destination
-                // in the key, alongside any inputs the tool names through it.
-                if self.look.root.join(path).is_dir() {
-                    self.folder_links.push(path.to_owned());
-                    self.unwatched.push(path.into());
-                    return Ok(());
-                }
-                return Err(refused(path, "is a link across a test boundary"));
-            }
-            self.uncovered.push(path.into());
-        }
-        Ok(())
     }
 
     /// Takes what counts in a folder that Git named.
@@ -422,38 +403,6 @@ impl<'a> Walk<'a> {
         }
         self.cover.listed(path);
         Ok(children)
-    }
-
-    fn leads_away(&mut self, link: &str, name: &str) -> bool {
-        let real = self.resolve(link);
-        real.is_some_and(|real| known(name).is_some() || !real.starts_with(&self.look.root))
-    }
-
-    /// The real path that the link at `link`, relative to the checkout's top, leads to, asked once.
-    fn resolve(&mut self, link: &str) -> Option<PathBuf> {
-        let root = &self.look.root;
-        let ask = || fastgate_base::path::canonical(root.join(link)).ok();
-        self.resolved
-            .entry(link.to_owned())
-            .or_insert_with(ask)
-            .clone()
-    }
-
-    /// Each link to a folder that lies where the key looks, with the folder of the checkout that it
-    /// leads to, both relative to the checkout's top. A link that leads out of the checkout or
-    /// nowhere is not among them.
-    pub(super) fn linked_folders(&mut self) -> Vec<(PathBuf, PathBuf)> {
-        let mut linked = Vec::new();
-        for link in self.folder_links.clone() {
-            let real = self.resolve(&link);
-            let inside = real
-                .as_deref()
-                .and_then(|real| real.strip_prefix(&self.look.root).ok());
-            if let Some(folder) = inside {
-                linked.push((PathBuf::from(&link), folder.to_owned()));
-            }
-        }
-        linked
     }
 
     /// Counts one entry against the bound of the whole walk.
