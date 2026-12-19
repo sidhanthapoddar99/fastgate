@@ -4,6 +4,8 @@ paths = [
     "*.gradle.kts",
     "gradle.properties",
     "gradlew",
+    "bench.init.gradle.kts",
+    "junit-merge.py",
     "gradlew.bat",
 ]
 ignore = ["junit-vintage-engine/src/test/**"]

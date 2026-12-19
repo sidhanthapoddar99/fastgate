@@ -1,23 +1,11 @@
-# fastgate.toml for junit-team/junit-framework (JUnit 5/6, Gradle), for the benchmark.
-# One command target per Gradle project that holds tests. Each runs that project's `test` task
-# through the repo's own Gradle wrapper, then merges Gradle's per-class JUnit XML into the one
-# report fastgate reads. Every target asks for all 8 threads, so the queue runs them one at a time
-# and two Gradle builds never contend for one project folder.
-# Each target runs Gradle with --no-daemon and the Kotlin compiler in-process: fastgate kills any
-# process a target leaves behind and fails the target (FG6027), and a Gradle or Kotlin daemon is
-# exactly such a process. So fastgate pays one Gradle JVM start per target, which the own command
-# (one `./gradlew test` with the daemon) does not.
-# platform-tooling-support-tests is left out of both tools: its tests start Gradle and Maven builds,
-# whose daemons outlive the test command, so fastgate fails the target with FG6027 even when all its
-# 126 tests pass.
-# Each target deletes its project's old JUnit XML and runs its test task with --rerun, because
-# Gradle marks an unchanged test task UP-TO-DATE and would leave the last run's XML for fastgate
-# to read as a pass. junit-merge.py gives each passing case that shows no retry fastgate.retries = 0
-# (the benchmark passes no retry option), which result reuse needs. Reuse-eligible targets get no HOME, so the
-# command sets it. threads stays 8: two Gradle builds in one project folder contend for its locks.
-# Selection is coarse on purpose: every test project tests the main modules through JUnit Jupiter
-# itself, so an edit to any main module selects every test project. A test-source edit selects
-# only its own project.
+# Four Gradle test tasks. The reference arm excludes platform-tooling-support-tests
+# too, because it leaves nested builds running beyond the test command.
+# The checkout lock covers removing old reports, running one task and collecting
+# its XML. Worktrees have separate lock files. A thread count cannot provide that lock.
+# The adapter supplies a private Gradle home to both tools. Both use the tracked
+# init script and disable predictive selection. The supervised tasks run with
+# a single-use daemon and the Kotlin compiler in-process so their trees retire.
+# Main module edits select all four tasks. Test edits select their own task.
 
 [general]
 id = "junit5"
