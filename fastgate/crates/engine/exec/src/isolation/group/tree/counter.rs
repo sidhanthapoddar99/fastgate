@@ -66,8 +66,9 @@ fn read_pinned(
         return Ok(None);
     }
     let rows = match io() {
-        // Exit can make io root-owned between stat and open. Only a verified
-        // exit defers this charge to wait and the final drain. The pinned
+        // Exit makes io root-owned once it drops the memory map, which can fall
+        // between stat and open. Only a verified exit defers this charge to wait
+        // and the final drain. The pinned
         // directory disappearing is handled by sample as for any other read.
         Err((OPEN_IO, ref error))
             if error.raw_os_error() == Some(libc::EACCES) && state()? == State::Exited =>
@@ -101,7 +102,12 @@ fn observe(
         return Ok(State::Changed);
     }
     if !task.zombie {
-        return Ok(State::Live);
+        // A task on its way out defers its charge to reap, as a zombie does.
+        return Ok(if task.leaving() {
+            State::Exited
+        } else {
+            State::Live
+        });
     }
     if task.dead || !task.runs() {
         return Ok(State::Exited);
@@ -172,8 +178,37 @@ mod tests {
     }
 
     fn task(state: &str, threads: u32) -> Task {
-        let line = format!("1 (child) {state} 5 6 7 0 0 0 0 0 0 0 0 0 0 0 0 0 {threads} 0 123");
+        flagged(state, threads, 0)
+    }
+
+    /// A task whose stat field 9, the kernel's per-task flags, is `flags`.
+    fn flagged(state: &str, threads: u32, flags: u32) -> Task {
+        let line =
+            format!("1 (child) {state} 5 6 7 0 0 {flags} 0 0 0 0 0 0 0 0 0 0 {threads} 0 123");
         Task::parse(line.as_bytes()).unwrap()
+    }
+
+    /// The kernel's `PF_EXITING`, which `do_exit` sets before it drops the memory map.
+    const EXITING: u32 = 0x4;
+
+    #[test]
+    fn a_task_past_its_memory_map_on_the_way_out_defers_the_charge_to_reap() {
+        // Between exit_mm and exit_notify the task has no memory map, so its io file is
+        // root-owned, while stat still shows it running.
+        for state in ["R", "S", "D"] {
+            let result =
+                denied_during_exit("open io", libc::EACCES, || Ok(flagged(state, 1, EXITING)));
+            assert_eq!(result.unwrap(), None, "{state}");
+        }
+    }
+
+    #[test]
+    fn an_exiting_thread_with_live_siblings_cannot_defer_the_charge() {
+        let (stage, error) =
+            denied_during_exit("open io", libc::EACCES, || Ok(flagged("R", 2, EXITING)))
+                .unwrap_err();
+        assert_eq!(stage, "open io");
+        assert_eq!(error.raw_os_error(), Some(libc::EACCES));
     }
 
     #[test]

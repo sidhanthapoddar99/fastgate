@@ -85,6 +85,11 @@ impl<'a> Stat<'a> {
         self.number(6)
     }
 
+    /// Field 9: the kernel's flags for the task, such as `PF_EXITING`.
+    pub fn flags(&self) -> Option<u32> {
+        self.number(9)
+    }
+
     /// Field 20: the number of threads.
     pub fn threads<T: FromStr>(&self) -> Option<T> {
         self.number(20)
@@ -111,6 +116,7 @@ mod tests {
         assert_eq!(stat.parent::<i32>(), Some(1));
         assert_eq!(stat.group::<u32>(), Some(4242));
         assert_eq!(stat.session::<i32>(), Some(4242));
+        assert_eq!(stat.flags(), Some(4_194_560));
         assert_eq!(stat.threads::<u32>(), Some(3));
         assert_eq!(stat.start_time(), Some(98_765));
         assert_eq!(stat.field(2), None);
