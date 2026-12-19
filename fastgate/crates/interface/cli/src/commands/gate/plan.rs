@@ -153,7 +153,6 @@ impl Inputs {
             }
             Scope::All { tracked } => pick::full(kind, &self.loaded, &self.repo.files()?, tracked),
         }
-        .and_then(|pick| pick.require_native(kind))
     }
 
     pub(super) fn native_pair(&self) -> Result<[pick::Pick; 2], Failure> {
@@ -164,20 +163,15 @@ impl Inputs {
             Scope::Changed(changed, inventory) => {
                 let [lint, types] = pick::pair(&self.loaded, &self.repo, changed, inventory)?;
                 Ok([
-                    lint.require_gate_coverage(&self.loaded)?
-                        .require_native(Kind::Lint)?,
-                    types
-                        .require_gate_coverage(&self.loaded)?
-                        .require_native(Kind::Typecheck)?,
+                    lint.require_gate_coverage(&self.loaded)?,
+                    types.require_gate_coverage(&self.loaded)?,
                 ])
             }
             Scope::All { tracked } => {
                 let files = self.repo.files()?;
                 Ok([
-                    pick::full(Kind::Lint, &self.loaded, &files, tracked)?
-                        .require_native(Kind::Lint)?,
-                    pick::full(Kind::Typecheck, &self.loaded, &files, tracked)?
-                        .require_native(Kind::Typecheck)?,
+                    pick::full(Kind::Lint, &self.loaded, &files, tracked)?,
+                    pick::full(Kind::Typecheck, &self.loaded, &files, tracked)?,
                 ])
             }
         }
@@ -214,6 +208,33 @@ impl Inputs {
             runview::covered::leave_out(loaded, &mut picked, &[]);
             Ok(picked)
         }
+    }
+
+    /// The check rung's command units that this gate's scope selects, or `None` when it selects
+    /// none.
+    pub(super) fn check_commands(&self, mode: &Mode<'_>) -> Result<Option<Picked>, Failure> {
+        let loaded = &self.loaded;
+        let names: Vec<_> = runview::automatic(loaded, Rung::Check).cloned().collect();
+        if names.is_empty() {
+            return Ok(None);
+        }
+        let picked = if let Scope::Changed(changed, inventory) = &self.scope {
+            let made = plan::changed_from(
+                loaded,
+                mode.reference().expect("a change base"),
+                Rung::Check,
+                &self.repo,
+                (**changed).clone(),
+                Some(&inventory.tracked),
+                None,
+            )?;
+            runview::from_changed(loaded, made)
+        } else {
+            let mut picked = runview::named(loaded, &names)?;
+            runview::covered::leave_out(loaded, &mut picked, &[]);
+            picked
+        };
+        Ok((!picked.targets.is_empty()).then_some(picked))
     }
 
     pub(super) fn tracked(&self) -> &[String] {

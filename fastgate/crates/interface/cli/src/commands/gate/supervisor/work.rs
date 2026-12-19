@@ -15,7 +15,7 @@ use crate::commands::{
     run,
 };
 use crate::frame::spec::{Ctx, Failure, Outcome};
-use crate::runview::Picked;
+use crate::runview::{self, Picked};
 use clap::ArgMatches;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::Answered;
@@ -63,38 +63,40 @@ impl Work<'_, '_> {
                         super::super::report::RUNGS[index],
                     )
                 });
-                let (name, outcome) = match index {
-                    0 => (
-                        "lint",
-                        self.native(
-                            Kind::Lint,
-                            picks.as_ref().map(|picks| &picks[0]),
-                            clippy.as_mut(),
-                        ),
-                    ),
-                    1 => (
-                        "typecheck",
-                        self.native(
-                            Kind::Typecheck,
-                            picks.as_ref().map(|picks| &picks[1]),
-                            clippy.as_mut(),
-                        ),
-                    ),
+                match index {
+                    0 | 1 => {
+                        let (name, kind) =
+                            [("lint", Kind::Lint), ("typecheck", Kind::Typecheck)][index];
+                        let prepared = picks.as_ref().map(|picks| &picks[index]);
+                        let (outcome, commands) = self.native(kind, prepared, clippy.as_mut());
+                        let commands = (!commands.is_empty())
+                            .then(|| runview::named(&self.inputs.loaded, &commands));
+                        self.with_commands(
+                            Row::outcome(name, outcome, start.elapsed()),
+                            commands,
+                            start,
+                        )
+                    }
                     TESTS => {
                         if !self.mode.test_only() {
                             self.verify_test_selection(binding)?;
                         }
-                        (
-                            "run",
-                            self.test(
-                                tests.take().expect("one test rung"),
-                                &mut report.leaf_insight_memory,
-                            ),
+                        let outcome = self.test(
+                            tests.take().expect("one test rung"),
+                            &mut report.leaf_insight_memory,
+                        );
+                        Row::outcome("run", outcome, start.elapsed())
+                    }
+                    _ => {
+                        let outcome = self.inputs.check_current(self.args);
+                        let commands = self.inputs.check_commands(self.mode).transpose();
+                        self.with_commands(
+                            Row::outcome("check", outcome, start.elapsed()),
+                            commands,
+                            start,
                         )
                     }
-                    _ => ("check", self.inputs.check_current(self.args)),
-                };
-                Row::outcome(name, outcome, start.elapsed())
+                }
             };
             row.write_bytes = fastgate_exec::process::writes::by_ended_children()
                 .zip(written)
@@ -117,24 +119,52 @@ impl Work<'_, '_> {
         Ok(())
     }
 
+    /// The rung's command units, run by the test runner inside the gate's lease, joined to `row`.
+    fn with_commands(
+        &self,
+        row: Row,
+        commands: Option<Result<Picked, Failure>>,
+        start: Instant,
+    ) -> Row {
+        let Some(picked) = commands else {
+            return row;
+        };
+        let outcome = picked.and_then(|picked| {
+            let tests = run::Tests {
+                args: self.args,
+                loaded: &self.inputs.loaded,
+                picked: &picked,
+                home: self.home,
+                project: self.project,
+            };
+            let answered = tests.look(&self.queue);
+            tests.run(self.ctx, (&self.queue, self.lease), &answered)
+        });
+        row.with_commands(Row::outcome("run", outcome, start.elapsed()))
+    }
+
+    /// The rung's native outcome, and the command units its pick selected.
     fn native(
         &self,
         kind: Kind,
         prepared: Option<&Pick>,
         clippy: Option<&mut SharedClippy<'_>>,
-    ) -> Result<Outcome, Failure> {
+    ) -> (Result<Outcome, Failure>, Vec<String>) {
         if let Some(outcome) = pick::no_unit(kind, &self.inputs.loaded) {
-            return Ok(outcome);
+            return (Ok(outcome), Vec::new());
         }
         let fallback;
         let pick = match prepared {
             Some(pick) => pick,
-            None => {
-                fallback = self.inputs.native(kind)?;
-                &fallback
-            }
+            None => match self.inputs.native(kind) {
+                Ok(pick) => {
+                    fallback = pick;
+                    &fallback
+                }
+                Err(failure) => return (Err(failure), Vec::new()),
+            },
         };
-        native_check::borrowed_rung(
+        let outcome = native_check::borrowed_rung(
             self.mode.reference().unwrap_or("all"),
             &self.inputs.loaded,
             &self.inputs.repo,
@@ -146,7 +176,8 @@ impl Work<'_, '_> {
                 let pick = current.native(kind)?;
                 Ok((current.loaded, current.repo, pick))
             },
-        )
+        );
+        (outcome, pick.commands.clone())
     }
 
     fn test(

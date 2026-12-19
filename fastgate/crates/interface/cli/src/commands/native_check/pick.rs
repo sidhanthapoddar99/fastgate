@@ -232,11 +232,12 @@ pub(in crate::commands) fn full(
     })
 }
 
+/// Refuses a config with no unit of `kind`, native or command, that a change or a full run can
+/// select.
 pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Result<(), Failure> {
-    if loaded.config.checks.keys().any(|name| {
+    if loaded.config.model.targets.iter().any(|(name, target)| {
         on_rung(kind, loaded, name)
-            && loaded.config.model.targets[name].selection
-                != fastgate_workspace::select::SelectionKind::OptIn
+            && target.selection != fastgate_workspace::select::SelectionKind::OptIn
     }) {
         Ok(())
     } else {
@@ -273,12 +274,12 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
 }
 
 impl Pick {
-    /// Refuses a pick that selected a command unit, because only the test runner runs one, and
-    /// neither this command nor the gate starts it for this rung yet.
+    /// Refuses a pick that selected a command unit, because only the test runner runs one, which
+    /// `fastgate gate` starts and a lone `fastgate lint` or `typecheck` does not.
     pub(in crate::commands) fn require_native(self, kind: Kind) -> Result<Self, Failure> {
         match self.commands.first() {
             Some(name) => Err(failure(format!(
-                "selected target `{name}` has no native {} runner",
+                "selected target `{name}` has no native {} runner; `fastgate gate` runs it, and `fastgate run {name}` runs it alone",
                 kind.label()
             ))),
             None => Ok(self),

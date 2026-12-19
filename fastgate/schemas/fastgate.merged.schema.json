@@ -1802,7 +1802,8 @@
         "lint",
         "format",
         "typecheck",
-        "test"
+        "test",
+        "check"
       ],
       "description": "The gate rung a target belongs to."
     },

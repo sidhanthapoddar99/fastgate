@@ -32,7 +32,7 @@ The commands do not share one default:
 
 Shows the targets a run would check, and why, and runs nothing. Each target has its reasons (the changed path, its boundaries or rule and the dependency steps), its tier and its last time.
 
-- `--rung lint`, `--rung format` or `--rung typecheck` plans the units instead of the test targets.
+- `--rung lint`, `--rung format`, `--rung typecheck` or `--rung check` plans the units on that rung instead of the test targets.
 - `--explain <path>` shows what one path selects.
 - Exit 0 means only that the plan was made. The `run_exit` field of `--json` is 3 when nothing changed, 0 when paths changed but none selects a test, and null when targets would run.
 

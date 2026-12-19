@@ -97,9 +97,9 @@ fn command() -> Command {
             Arg::new("rung")
                 .long("rung")
                 .value_name("RUNG")
-                .value_parser(["test", "lint", "format", "typecheck"])
+                .value_parser(["test", "lint", "format", "typecheck", "check"])
                 .default_value("test")
-                .help("The gate rung to plan: the test targets, or the lint, format or typecheck units that follow what the changes select"),
+                .help("The gate rung to plan: the test targets, or the lint, format, typecheck or check units that follow what the changes select"),
         )
         .args(load_args())
         .arg(set_arg())
@@ -111,6 +111,7 @@ fn rung(m: &ArgMatches) -> Rung {
         Some("lint") => Rung::Lint,
         Some("format") => Rung::Format,
         Some("typecheck") => Rung::Typecheck,
+        Some("check") => Rung::Check,
         _ => Rung::Test,
     }
 }
