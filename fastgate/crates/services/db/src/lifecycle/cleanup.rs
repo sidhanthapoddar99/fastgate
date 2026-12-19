@@ -90,7 +90,7 @@ fn drop_locked(
     let hook = bound
         .zip(rf.before_drop.as_ref())
         .filter(|(_, hook)| !lease.before_drop_done && hook.matches(lease.case.as_deref()));
-    let width = if hook.is_some() && !lease.online() {
+    let mut width = if hook.is_some() && !lease.online() {
         case_width(rf)?
     } else {
         None
@@ -103,10 +103,22 @@ fn drop_locked(
     let started = Instant::now();
     let inside = crate::server::target(rf.ports[lease.shard], &rf.password, &copy.name);
     let disposable = || crate::server::dedicated(&rf.server_dir());
+    // A prepared transaction keeps its locks, which the hook would wait on, and no forced drop
+    // ends it, so it goes first, the copy taking connections again if it was fenced. Without one
+    // the hook gets its turn as before, and the drop checks the copy's ownership again.
+    let gids = copy::prepared(&mut mgmt, &copy)?;
+    if !gids.is_empty() {
+        if !lease.online() && width.is_none() {
+            drop(mgmt);
+            width = case_width(rf)?;
+            mgmt = connect(lease.shard, timings)?;
+        }
+        connect_for_cleanup(rf, lease, &mut mgmt)?;
+        copy::release_prepared(&mut mgmt, &copy, &gids, (&inside, &disposable))?;
+    }
     if let Some((bound, hook)) = hook
         && copy::published(&mut mgmt, &copy)?
     {
-        copy::release_prepared(&mut mgmt, &copy, (&inside, &disposable))?;
         connect_for_cleanup(rf, lease, &mut mgmt)?;
         drop(width);
         drop(mgmt);

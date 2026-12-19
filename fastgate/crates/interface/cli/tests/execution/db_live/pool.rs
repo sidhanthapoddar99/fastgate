@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::Output;
 
 mod follow_ups;
+mod prepared;
 
 const CONTROLS: &str = r#"
 set -eu

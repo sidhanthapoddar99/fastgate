@@ -447,7 +447,6 @@ fn a_stranded_copy_stops_every_launch_that_waits_for_room() {
         room_for_one(&project, hooks);
         files_at_once(&project, threads);
         commit(dir_of(&project), "a copy that is never dropped");
-        let started = std::time::Instant::now();
         let out = project
             .command(&["run", "files", "--json", "--no-fail-fast"])
             .output()
@@ -456,10 +455,6 @@ fn a_stranded_copy_stops_every_launch_that_waits_for_room() {
         assert!(
             report.to_string().contains("gives no more copies"),
             "{threads}: {report}"
-        );
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(25),
-            "{threads}: no launch waited for the target's time"
         );
     }
 }

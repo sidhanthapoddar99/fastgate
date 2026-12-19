@@ -208,25 +208,42 @@ pub(crate) fn drop_timed(
     })
 }
 
-/// Before a borrower's hook runs on the copy: rolls back the prepared transactions the borrower
-/// left in the copy's own database, whose locks the hook would otherwise wait on for good. Every
-/// check of the copy's drop applies first, so nothing is touched that the drop would refuse.
+/// The prepared transactions a borrower left in the copy's own database, by their names. Only
+/// those of this database: a transaction of any other is never touched.
+pub(crate) fn prepared(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<Vec<String>> {
+    prepared_in(mgmt, copy).map_err(|e| release_failed(copy, &e))
+}
+
+fn prepared_in(mgmt: &mut Conn, copy: &Copy) -> Result<Vec<String>, crate::wire::PgError> {
+    let ask = "SELECT gid FROM pg_prepared_xacts WHERE database = ";
+    let rows = mgmt.query(&format!("{ask}{}", literal(&copy.name)))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| row.into_iter().next().flatten())
+        .collect())
+}
+
+/// Rolls back the prepared transactions `gids` of the copy, whose locks a hook would otherwise wait
+/// on for good, once every check of the copy's drop passed. The copy must take connections.
 pub(crate) fn release_prepared(
     mgmt: &mut Conn,
     copy: &Copy,
+    gids: &[String],
     (inside, disposable): (&Target, &dyn Fn() -> bool),
 ) -> fastgate_diag::Result<()> {
     let released = proved(mgmt, copy, disposable).and_then(|proof| match proof.published {
-        true => roll_back_prepared(mgmt, copy, inside),
+        true => roll_back(inside, gids),
         false => Ok(()),
     });
-    released.map_err(|e| {
-        Diagnostic::error(
-            &code::DROP_FAILED,
-            format!("could not end what is left in the copy {}: {e}", copy.name),
-        )
-        .boxed()
-    })
+    released.map_err(|e| release_failed(copy, &e))
+}
+
+fn release_failed(copy: &Copy, e: &crate::wire::PgError) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &code::DROP_FAILED,
+        format!("could not end what is left in the copy {}: {e}", copy.name),
+    )
+    .boxed()
 }
 
 /// The copy's ownership proof, once its drop may go on: the database carries the broker's marker,
@@ -281,23 +298,22 @@ fn drop_owned(
 }
 
 /// Rolls back the prepared transactions in the copy's own database, which no forced drop ends.
-/// Only those of this database: a transaction of any other is never touched.
 fn roll_back_prepared(
     mgmt: &mut Conn,
     copy: &Copy,
     inside: &Target,
 ) -> Result<(), crate::wire::PgError> {
-    let ask = "SELECT gid FROM pg_prepared_xacts WHERE database = ";
-    let prepared = mgmt.query(&format!("{ask}{}", literal(&copy.name)))?;
-    if prepared.is_empty() {
+    let gids = prepared_in(mgmt, copy)?;
+    if gids.is_empty() {
         return Ok(());
     }
+    roll_back(inside, &gids)
+}
+
+fn roll_back(inside: &Target, gids: &[String]) -> Result<(), crate::wire::PgError> {
     let mut conn = Conn::connect(inside)?;
-    for gid in prepared
-        .into_iter()
-        .filter_map(|row| row.into_iter().next().flatten())
-    {
-        conn.execute(&format!("ROLLBACK PREPARED {}", literal(&gid)))?;
+    for gid in gids {
+        conn.execute(&format!("ROLLBACK PREPARED {}", literal(gid)))?;
     }
     Ok(())
 }
