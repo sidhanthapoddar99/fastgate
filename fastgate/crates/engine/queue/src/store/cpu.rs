@@ -265,8 +265,20 @@ fn measure_with(
             let (measured, window) = rates(reference, &now, leases);
             if running.is_none() && window.is_some_and(|w| w > 2 * WINDOW_MS) {
                 // Without live runnable-thread telemetry, a multi-second gap can dilute a recent
-                // burst; use the bounded initial grant until the next short delta arrives.
-                fallback_busy(now.ticks.cpus, load1, None, leases, unmeasured_cap)
+                // burst; use the bounded initial grant while keeping measured outside load as a
+                // floor so sustained saturation still blocks admission.
+                let (fallback, _) =
+                    fallback_busy(now.ticks.cpus, load1, None, leases, unmeasured_cap);
+                let measured_outside = (measured - top_level_grants(leases)).max(0.0);
+                for l in leases.iter_mut() {
+                    l.cpu_threads = None;
+                }
+                (
+                    fallback
+                        .max(measured_outside)
+                        .min(f64::from(now.ticks.cpus)),
+                    None,
+                )
             } else {
                 let guarded = guard_long_window(measured, window, now.ticks.cpus, running, leases);
                 (guarded, window)

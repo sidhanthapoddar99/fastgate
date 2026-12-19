@@ -418,6 +418,29 @@ fn older_idle_measured_lease_cannot_hide_burst_and_long_windows_without_running_
         matches!(verdict, Verdict::Granted { threads: 3, .. }),
         "9s window with running=None must use bounded initial grant (3 of 6): busy={busy}, {verdict:?}"
     );
+
+    // Saturated 9s window with running=None (8 of 8 busy for all 9s, load1=0):
+    // must keep measured outside load (8.0) as a floor and wait rather than grant 3.
+    let mut win_sat = Ring {
+        format: fastgate_schedule::model::FORMAT,
+        readings: vec![sample_at(1_000, 0, 100_000)],
+        boot_id: "boot".into(),
+    };
+    let (busy, window) = measure_with(
+        &mut win_sat,
+        sample_at(10_000, 72_000, 172_000),
+        &mut [],
+        0.0,
+        None,
+        Some((6, 2)),
+    );
+    assert!(window.is_none());
+    assert!((busy - 8.0).abs() < 1e-9, "{busy}");
+    let verdict = schedule_with((6, 2), &[], true, busy, window, 0.0, 10_000);
+    assert!(
+        matches!(verdict, Verdict::Waits { .. }),
+        "saturated 9s window with running=None must keep measured load as floor and wait: busy={busy}, {verdict:?}"
+    );
 }
 
 #[test]
