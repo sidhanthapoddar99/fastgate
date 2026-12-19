@@ -248,6 +248,13 @@ pub(super) fn starts(unit: &Unit, root: &Path) -> io::Result<(Vec<PathBuf>, BTre
     Ok((programs.collect(), paths.files))
 }
 
+/// The launcher and the program a launch of `unit` runs, found as the launch finds them.
+pub(crate) fn resolved(unit: &Unit, root: &Path) -> io::Result<(Option<PathBuf>, PathBuf)> {
+    let toolchain = language::toolchain(unit, root).map_err(|_| invalid())?;
+    let entries = Entries::resolve(unit, root, toolchain.as_deref())?;
+    Ok((entries.launcher, entries.tool))
+}
+
 #[derive(PartialEq, Eq)]
 struct Entries {
     launcher: Option<PathBuf>,
@@ -291,7 +298,7 @@ impl Entries {
     }
 }
 
-pub(super) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<PathBuf> {
+pub(crate) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<PathBuf> {
     if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
         let path = cwd.join(name);
         if path

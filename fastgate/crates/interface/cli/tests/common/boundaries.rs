@@ -71,5 +71,14 @@ pub(crate) fn bounded(text: impl AsRef<str>) -> String {
         let at = result.find("[target.").unwrap_or(result.len());
         result.insert_str(at, &format!("\n[boundary.fixture]\npaths = ['{paths}']\n"));
     }
+    // A `tsc` target would run as `bun check` wherever the machine has Bun 1.5, so a fixture
+    // that does not choose keeps tsc.
+    let typescript = document.get("typescript");
+    let typecheck = typescript.and_then(|section| section.get("typecheck"));
+    let names_tsc = text.contains("'tsc'") || text.contains("\"tsc\"");
+    if typecheck.is_none() && names_tsc {
+        let at = result.find("[target.").unwrap_or(result.len());
+        result.insert_str(at, "\n[typescript.typecheck]\nchecker = 'tsc'\n");
+    }
     result
 }

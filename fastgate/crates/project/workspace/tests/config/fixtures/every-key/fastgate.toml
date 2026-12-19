@@ -101,6 +101,7 @@ threads = 4
 
 [typescript.typecheck]
 threads = 4
+checker = "tsc"
 
 [typescript.test]
 threads = 4

@@ -31,6 +31,9 @@ pub enum Tool {
     Oxfmt,
     /// `tsc --noEmit`: TypeScript types over the whole project its `tsconfig.json` names.
     Tsc,
+    /// `bun check`: TypeScript types over the whole project its `tsconfig.json` names, with
+    /// TypeScript 7.1's rules, from Bun 1.5 on.
+    BunCheck,
     /// Cargo Clippy diagnostics and build evidence.
     Clippy,
     /// Rust formatting for selected source files.
@@ -52,13 +55,14 @@ pub enum Discovery {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 8] = [
+    pub const ALL: [Tool; 9] = [
         Self::Ruff,
         Self::Mypy,
         Self::Ty,
         Self::Oxlint,
         Self::Oxfmt,
         Self::Tsc,
+        Self::BunCheck,
         Self::Clippy,
         Self::Rustfmt,
     ];
@@ -72,6 +76,7 @@ impl Tool {
             Self::Oxlint => "oxlint",
             Self::Oxfmt => "oxfmt",
             Self::Tsc => "tsc",
+            Self::BunCheck => "bun-check",
             Self::Clippy => "clippy",
             Self::Rustfmt => "rustfmt",
         }
@@ -85,7 +90,7 @@ impl Tool {
         match self {
             Self::Clippy => Some(Language::Rust),
             Self::Ruff | Self::Mypy | Self::Ty => Some(Language::Python),
-            Self::Oxlint | Self::Tsc => Some(Language::TypeScript),
+            Self::Oxlint | Self::Tsc | Self::BunCheck => Some(Language::TypeScript),
             Self::Oxfmt | Self::Rustfmt => None,
         }
     }
@@ -106,6 +111,7 @@ impl Tool {
     pub const fn executable(self) -> &'static str {
         match self {
             Self::Clippy => "cargo",
+            Self::BunCheck => "bun",
             other => other.name(),
         }
     }
@@ -123,8 +129,19 @@ impl Tool {
             Self::Oxlint => Discovery::Lists(&["--debug=files"]),
             Self::Oxfmt | Self::Rustfmt => Discovery::GivenFiles,
             Self::Mypy | Self::Ty => Discovery::Walks,
-            Self::Tsc | Self::Clippy => Discovery::ProjectFile,
+            Self::Tsc | Self::BunCheck | Self::Clippy => Discovery::ProjectFile,
         }
+    }
+
+    /// Whether the tool can keep state between runs in fastgate's home, so a unit has two passes,
+    /// one checked with the state and one without, and a fresh failure clears both.
+    pub const fn keeps_state(self) -> bool {
+        matches!(self, Self::Mypy | Self::BunCheck)
+    }
+
+    /// Whether the tool checks TypeScript's whole program from its `tsconfig.json`.
+    pub const fn checks_typescript(self) -> bool {
+        matches!(self, Self::Tsc | Self::BunCheck)
     }
 
     /// Whether the tool formats rather than lints: its finding is "this file would change".

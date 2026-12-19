@@ -178,14 +178,17 @@ fn load_pick(
     base: &mut Option<String>,
     notices: Option<&mut Vec<Diagnostic>>,
 ) -> Result<(Loaded, Repo, pick::Pick), Failure> {
-    let loaded = super::run::session_environment::load(m)?;
+    let mut loaded = super::run::session_environment::load(m)?;
     let repo = Repo::open(&loaded.root)?;
     let (changed, inventory) =
         repo.changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
     *base = Some(changed.base.clone());
     let target = m.get_one::<String>("target").map(String::as_str);
     let pick = pick::pick(kind, &loaded, &repo, &changed, &inventory, target)?;
-    let pick = pick.require_native(kind)?;
+    let mut pick = pick.require_native(kind)?;
+    let chosen = crate::selection::checkers(&mut loaded, &pick.names())?;
+    pick.warnings.extend(chosen.notes);
+    pick.checkers = chosen.checkers;
     if let Some(notices) = notices {
         let names: Vec<_> = pick.units.iter().map(|unit| unit.name.clone()).collect();
         notices.extend(crate::selection::boundaries::warnings(
@@ -259,6 +262,11 @@ fn outcome(
         .field("skipped_units", skipped)
         .diagnostics(pick.warnings.iter().cloned())
         .diagnostics(report::problems(results));
+    let report = if pick.checkers.is_empty() {
+        report
+    } else {
+        report.field("checkers", &pick.checkers)
+    };
     let report = if summary.failed != 0 {
         report.diagnostic(Diagnostic::error(
             &code::FINDINGS,

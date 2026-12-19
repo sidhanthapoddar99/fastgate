@@ -145,12 +145,23 @@ pub(in crate::commands::native_check) fn check(
     let (mut fresh, mut skipped) = (scheduled.results, scheduled.skipped);
     for (twin, source) in &twins {
         if let Some(unit) = fresh.iter().find(|unit| unit.name() == *source) {
+            // The twin's own state never ran, and a failure on these inputs contradicts it too.
+            let own = selected.iter().find(|job| job.unit.name == **twin);
+            if let Some(job) =
+                own.filter(|_| unit.status() == fastgate_diag::findings::result::Status::Failed)
+            {
+                fastgate_lint::tools::state::forget(job.unit, &ctx);
+            }
             fresh.push(unit.clone().reported_as(twin));
         } else if skipped.iter().any(|name| name == source) {
             skipped.push((*twin).to_owned());
         }
     }
-    if loaded.config.reuse == Reuse::Nothing {
+    // A unit that keeps state has a pass checked with it and one checked without, such as a
+    // gate's. A fresh failure contradicts both on these inputs, whichever way it ran: a run may
+    // check without state because another run holds it.
+    let stateful = |job: &Job<'_>| job.unit.tool.keeps_state();
+    if loaded.config.reuse == Reuse::Nothing || jobs.iter().any(stateful) {
         Ground::failed(loaded, &selected, observed, scope, repo, &fresh);
     }
     // A pass is kept only once the files every tool read are known to have held still until the

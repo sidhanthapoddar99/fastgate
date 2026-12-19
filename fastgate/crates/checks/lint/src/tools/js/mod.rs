@@ -1,7 +1,9 @@
-//! tsc, oxlint and oxfmt: their command lines, exit codes, version records, config files, the
+//! tsc, `bun check`, oxlint and oxfmt: their command lines, exit codes, version records, config files, the
 //! installed package tree a Node or Bun launcher reads, report readers, oxlint's warning policy
 //! and TypeScript's whole-program check.
 
+pub(crate) mod bun_state;
+pub mod checker;
 pub mod configs;
 pub(crate) mod inventory;
 pub(crate) mod packages;
@@ -34,13 +36,27 @@ pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [
                 "--listFiles",
             ],
         ),
+        // Every call names its own state file, which the run fills in: without it a tsconfig with
+        // `incremental` or `composite` makes Bun keep state inside the project. `--all` keeps Bun
+        // from grouping identical errors past 50, so each one is read and counted.
+        Tool::BunCheck => (
+            &["check", "--no-script", "--pretty", "false", "--all"],
+            &[
+                "--noEmit",
+                "--listFiles",
+                "--assumeChangesOnlyAffectDirectDependencies",
+                "false",
+                "--tsBuildInfoFile",
+                bun_state::UNSET,
+            ],
+        ),
         _ => return None,
     })
 }
 
 /// The files that count for tsc. `extends` can name a config of any kind, which the config watch finds.
 pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
-    (tool == Tool::Tsc).then_some(PassReads {
+    tool.checks_typescript().then_some(PassReads {
         endings: inventory::COUNTED,
         names: &[],
         node: true,
@@ -50,7 +66,7 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
 /// The thread limit `n` as words and variables.
 pub(crate) fn thread_limit(tool: Tool, n: &str) -> Option<ThreadLimit> {
     match tool {
-        Tool::Oxlint | Tool::Oxfmt => {
+        Tool::Oxlint | Tool::Oxfmt | Tool::BunCheck => {
             Some((vec!["--threads".to_owned(), n.to_owned()], Vec::new()))
         }
         Tool::Tsc => Some((vec!["--checkers".to_owned(), n.to_owned()], Vec::new())),
@@ -64,20 +80,22 @@ pub(crate) fn thread_limit(tool: Tool, n: &str) -> Option<ThreadLimit> {
 /// - oxfmt: 1 a file would change, 2 a file it cannot parse, reported; its other exit 2, every
 ///   file excluded, the report reader tells apart.
 /// - tsc: 1 errors and no output, 2 errors and output written.
+/// - `bun check`: 1 errors, and also a bad flag or option, which its summary tells apart.
 pub(crate) fn exit(tool: Tool, code: i32) -> Option<Exit> {
     Some(match (tool, code) {
-        (Tool::Oxlint, 1) | (Tool::Tsc | Tool::Oxfmt, 1 | 2) => Exit::Findings,
-        (Tool::Oxlint | Tool::Oxfmt | Tool::Tsc, _) => Exit::Other,
+        (Tool::Oxlint | Tool::BunCheck, 1) | (Tool::Tsc | Tool::Oxfmt, 1 | 2) => Exit::Findings,
+        (Tool::Oxlint | Tool::Oxfmt | Tool::Tsc | Tool::BunCheck, _) => Exit::Other,
         _ => return None,
     })
 }
 
-/// The version in the tool's one line: `Version: 1.95.0` (oxlint and oxfmt) or `Version 7.0.2`
-/// (tsc).
+/// The version in the tool's one line: `Version: 1.95.0` (oxlint and oxfmt), `Version 7.0.2`
+/// (tsc) or `1.5.0` (Bun).
 pub(crate) fn version(tool: Tool, line: &str) -> Option<&str> {
     match tool {
         Tool::Oxlint | Tool::Oxfmt => line.strip_prefix("Version: "),
         Tool::Tsc => line.strip_prefix("Version "),
+        Tool::BunCheck => Some(line),
         _ => None,
     }
 }

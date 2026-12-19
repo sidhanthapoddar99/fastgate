@@ -543,6 +543,31 @@ pub struct CategoryThreadsSection {
     pub threads: Option<Sourced<std::num::NonZeroU32>>,
 }
 
+/// `[typescript.typecheck]`: the TypeScript type check.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct TypeScriptTypecheckSection {
+    /// Ceiling on the checker's thread parallelism.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    /// Which program checks a `tsc` target. Unset, `bun check` checks it when Bun 1.5 or later
+    /// can be found for the project, and tsc otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker: Option<Sourced<TypeScriptChecker>>,
+}
+
+/// The program that checks a `tsc` target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum TypeScriptChecker {
+    /// `bun check`, when Bun 1.5 or later can be found; tsc otherwise.
+    BunCheck,
+    /// tsc, always.
+    Tsc,
+}
+
 /// `[typescript]`: TypeScript and JavaScript language settings.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -557,9 +582,9 @@ pub struct TypeScriptSection {
     /// oxfmt settings (`threads`).
     #[serde(default)]
     pub format: CategoryThreadsSection,
-    /// tsc settings (`threads`).
+    /// The type check's settings (`threads`, `checker`).
     #[serde(default)]
-    pub typecheck: CategoryThreadsSection,
+    pub typecheck: TypeScriptTypecheckSection,
     /// Vitest, Jest and Bun test settings.
     #[serde(default)]
     pub test: LanguageTestSection,

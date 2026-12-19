@@ -36,6 +36,8 @@ pub struct Config {
     pub strict_env: bool,
     /// `[cache] reuse`: which earlier passes a run reuses.
     pub reuse: Reuse,
+    /// `typescript.typecheck.checker = "tsc"`: `tsc` targets stay on tsc, never `bun check`.
+    pub keeps_tsc: bool,
     /// `[cache] pass-env`: inherited names kept in both `inherit` and `strict` modes.
     pub pass_env: Vec<String>,
     /// `general.tier`.
@@ -281,6 +283,7 @@ pub fn resolve(
             show_insights: resolver.show_insights(),
             strip_session_env,
             reuse: file.cache.reuse.value,
+            keeps_tsc: resolver.typescript_keeps_tsc(),
             strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
             pass_env,
             tier: default_tier,

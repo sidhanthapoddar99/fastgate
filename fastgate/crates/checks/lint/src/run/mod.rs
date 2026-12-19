@@ -11,7 +11,7 @@ pub(crate) mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
 use crate::tool::Argv;
-use fastgate_diag::findings::result::{Status, UnitResult};
+use fastgate_diag::findings::result::UnitResult;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::check::{Tool, Unit};
@@ -154,10 +154,7 @@ fn checked(
     let mut result = result.clone();
     let toolchain = crate::language::toolchain(unit, ctx.root)?;
     let launch = launch::Inputs::take(unit, ctx, toolchain.as_deref())?;
-    let cache = unit
-        .incremental
-        .then(|| crate::tools::take_cache(unit, ctx, &watched, &mut argv))
-        .transpose()?;
+    let mut state = None;
     let measured = {
         let check = launch::guard(&launch, unit, ctx, &watched);
         let guarded = Ctx {
@@ -170,8 +167,13 @@ fn checked(
         match invoke::version(unit, &guarded, &launch, toolchain.as_deref()) {
             Err(d) => Err(d),
             Ok(version) => {
+                // The state is taken once the version is known, which its mark binds.
+                let taken =
+                    crate::tools::state::take(unit, &guarded, &watched, &mut argv, &version);
                 result.version = Some(version);
-                if let Some(language) = crate::language::of(unit.tool) {
+                if let Err(d) = taken.map(|taken| state = taken) {
+                    Err(d)
+                } else if let Some(language) = crate::language::of(unit.tool) {
                     let check = crate::language::Check {
                         ctx: &guarded,
                         paths: &paths,
@@ -197,10 +199,8 @@ fn checked(
         Ok(()) => checked,
         Err(d) => Some(checked.unwrap_or(result).not_run(*d)),
     };
-    if let (Some(cache), Some(result)) = (cache, &checked)
-        && result.status() != Status::NotRun
-    {
-        cache.keep(result.input_witness());
+    if let (Some(state), Some(result)) = (state, &checked) {
+        state.settle(unit, ctx, result.status(), result.input_witness());
     }
     Ok(checked)
 }

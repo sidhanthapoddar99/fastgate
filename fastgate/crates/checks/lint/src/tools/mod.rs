@@ -8,6 +8,7 @@ pub mod js;
 pub(crate) mod python;
 #[cfg(test)]
 mod report_tests;
+pub mod state;
 #[cfg(test)]
 mod table_tests;
 
@@ -33,9 +34,6 @@ pub(crate) type Read = Result<Result<Report, String>, String>;
 pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [&'static str])> {
     python::command(tool).or_else(|| js::command(tool))
 }
-
-/// Turns on the cache a tool keeps between runs, for a unit that asks for it.
-pub(crate) use python::mypy_cache::take as take_cache;
 
 /// A thread limit: the words after `tail` and the variables the process gets.
 pub(crate) type ThreadLimit = (Vec<String>, Vec<(String, String)>);
@@ -71,7 +69,10 @@ pub(crate) fn over_limit(tool: Tool, warned: usize) -> Option<String> {
 
 /// Whether the tool writes its progress, inventory or findings to stderr.
 pub(crate) fn reports_on_stderr(tool: Tool) -> bool {
-    matches!(tool, Tool::Mypy | Tool::Ruff | Tool::Ty | Tool::Oxfmt)
+    matches!(
+        tool,
+        Tool::Mypy | Tool::Ruff | Tool::Ty | Tool::Oxfmt | Tool::BunCheck
+    )
 }
 
 /// Whether the tool explicitly reports an empty input, which needs no finding to agree with.
@@ -104,7 +105,7 @@ pub(crate) fn whole(
     match unit.tool {
         Tool::Mypy => Some(python::mypy::run(unit, ctx, argv, paths, watch, result)),
         Tool::Ty => Some(python::ty::run(unit, ctx, argv, paths, watch, result)),
-        Tool::Tsc => Some(js::tsc::run(unit, ctx, argv, watch, result)),
+        Tool::Tsc | Tool::BunCheck => Some(js::tsc::run(unit, ctx, argv, watch, result)),
         _ => None,
     }
 }
@@ -165,7 +166,7 @@ pub(crate) use python::launch::environment_of;
 
 /// Whether the tool checks a whole program, so a partial scope becomes the whole unit.
 pub(crate) fn checks_whole_program(tool: Tool) -> bool {
-    matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc)
+    matches!(tool, Tool::Mypy | Tool::Ty) || tool.checks_typescript()
 }
 
 /// Whether the tool runs on one thread, so its lane gives it one.
@@ -175,7 +176,7 @@ pub(crate) fn single_threaded(tool: Tool) -> bool {
 
 /// Whether the tool's units share one walk of the checkout for their native candidates.
 pub(crate) fn shares_project_walk(tool: Tool) -> bool {
-    tool == Tool::Tsc
+    tool.checks_typescript()
 }
 
 /// Whether a file a native walk finds is a source the walking tool reads.
@@ -191,7 +192,7 @@ pub(crate) fn walk_source(discovery: Discovery, path: &Path) -> bool {
 /// holds, which never counts as project coverage. `relative` is the path within the project, or
 /// `None` outside it.
 pub(crate) fn skips_dependencies(tool: Tool, relative: Option<&Path>) -> bool {
-    tool == Tool::Tsc && relative.is_none_or(js::inventory::dependency)
+    tool.checks_typescript() && relative.is_none_or(js::inventory::dependency)
 }
 
 /// Sets the variables the tool's process gets besides the thread limit.
@@ -331,7 +332,7 @@ impl Native {
                 invoke::unreadable(unit, "a namespace directory could not be inspected")
             })?;
         }
-        if unit.tool == Tool::Tsc {
+        if unit.tool.checks_typescript() {
             self.typescript_project = js::configs::typescript_project(
                 unit,
                 ctx.root,

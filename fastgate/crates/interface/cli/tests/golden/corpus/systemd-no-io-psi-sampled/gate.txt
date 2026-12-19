@@ -145,6 +145,9 @@ exit: Some(0)
         "lease": "<gate-run>",
         "threads": 2,
         "memory_bytes": 805306368,
+        "checkers": {
+          "app-types": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+        },
         "diagnostics": [],
         "next": []
       }
@@ -482,6 +485,9 @@ exit: Some(0)
         "lease": "<gate-run>",
         "threads": 2,
         "memory_bytes": 536870912,
+        "checkers": {
+          "app-types": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+        },
         "diagnostics": [],
         "next": []
       }
@@ -790,6 +796,9 @@ exit: Some(1)
         "lease": "<gate-run>",
         "threads": 2,
         "memory_bytes": 805306368,
+        "checkers": {
+          "app-types": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+        },
         "diagnostics": [],
         "next": []
       }

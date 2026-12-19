@@ -39,7 +39,7 @@ pub(crate) fn names(tool: Tool) -> Option<&'static [&'static str]> {
             "package.json",
         ],
         // TypeScript takes one `tsconfig.json`, which `tool_configs` finds.
-        Tool::Tsc => &["package.json"],
+        Tool::Tsc | Tool::BunCheck => &["package.json"],
         _ => return None,
     })
 }
@@ -51,7 +51,7 @@ pub(crate) fn tool_configs(unit: &Unit, root: &Path) -> Vec<PathBuf> {
     let cwd = unit.cwd(root);
     match unit.tool {
         Tool::Oxlint => vec![cwd.join("oxlint-suppressions.json")],
-        Tool::Tsc if unit.project_file.is_none() => {
+        Tool::Tsc | Tool::BunCheck if unit.project_file.is_none() => {
             let mut places = Vec::new();
             for dir in cwd.ancestors() {
                 let place = dir.join("tsconfig.json");
@@ -88,7 +88,8 @@ pub(crate) fn ignore_names(
 
 /// Whether the tool follows `extends` from this config.
 pub(crate) fn follows(tool: Tool, config: &Path, explicit: bool) -> bool {
-    (matches!(tool, Tool::Oxlint | Tool::Tsc) && is_json(config)) || (tool == Tool::Tsc && explicit)
+    (matches!(tool, Tool::Oxlint | Tool::Tsc | Tool::BunCheck) && is_json(config))
+        || (tool.checks_typescript() && explicit)
 }
 
 /// The configs this one extends, for a tool that follows them.
@@ -100,7 +101,7 @@ pub(crate) fn extends(
 ) -> Option<Result<Vec<PathBuf>, String>> {
     match tool {
         Tool::Oxlint if is_json(path) => Some(oxlint_extends(path, text)),
-        Tool::Tsc => Some(inheritance::read(path, text, chain)),
+        Tool::Tsc | Tool::BunCheck => Some(inheritance::read(path, text, chain)),
         _ => None,
     }
 }

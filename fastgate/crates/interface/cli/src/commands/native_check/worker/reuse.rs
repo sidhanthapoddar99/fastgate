@@ -110,9 +110,10 @@ impl<'a> Ground<'a> {
         let failed: BTreeSet<_> = ran.iter().filter(found).map(UnitResult::name).collect();
         let mut units: Vec<_> = jobs.iter().map(|job| job.unit.clone()).collect();
         units.retain(|unit| failed.contains(unit.name.as_str()));
-        // Without reuse mypy's own cache is off, and the pass may come from a run that had it on.
+        // A unit that keeps state has a pass checked with it and one checked without, and the
+        // failure may come from either.
         for incremental in [false, true] {
-            units.retain(|unit| !incremental || unit.tool == Tool::Mypy);
+            units.retain(|unit| !incremental || unit.tool.keeps_state());
             if units.is_empty() {
                 return;
             }

@@ -44,6 +44,8 @@ pub(in crate::commands) struct Pick {
     pub(super) gate_sources: Vec<String>,
     /// What the change set warns of, such as an index flag that can hide an edit from it.
     pub(super) warnings: Vec<Diagnostic>,
+    /// Each TypeScript type-check unit's checker, as `selection::checkers` chose it.
+    pub(crate) checkers: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -222,6 +224,7 @@ fn picks<const N: usize>(
             changed_configs: configs.changed,
             gate_sources: Vec::new(),
             warnings: changed.hidden.iter().map(Hidden::warning).collect(),
+            checkers: Default::default(),
         }
         .project_inventory(loaded)
     }))
@@ -267,6 +270,7 @@ pub(in crate::commands) fn full(
         changed_configs: BTreeMap::new(),
         gate_sources: Vec::new(),
         warnings: Vec::new(),
+        checkers: Default::default(),
     }
     .project_inventory(loaded))
 }
@@ -344,6 +348,11 @@ impl Pick {
 
     pub(super) fn short_capture_batch(&self, jobs: &[Job<'_>]) -> bool {
         self.paths.len() == 1 && self.outside.is_empty() && short_capture_jobs(jobs)
+    }
+
+    /// The names of the units this pick checks.
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.units.iter().map(|unit| unit.name.clone()).collect()
     }
 
     pub(super) fn jobs<'a>(&'a self, loaded: &'a Loaded) -> Vec<Job<'a>> {

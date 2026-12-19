@@ -18,7 +18,7 @@ use crate::config::keys::project::{
     GroupDef, LanguageTestSection, PROJECT_KEYS, PythonMypySection, PythonSection,
     PythonTypecheckSection, RuleDef, RustClippySection, RustFormatSection, RustSection,
     RustTestSection, SelectionSection, ShareSection, StepDef, TargetDef, TestSection,
-    TypeScriptSection, Warnings,
+    TypeScriptSection, TypeScriptTypecheckSection, Warnings,
 };
 use crate::config::keys::skip::SkipDef;
 use crate::config::keys::test_profile::{PackageProfile, ProfileSection};
@@ -340,7 +340,7 @@ fn typescript_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     check_fields_except::<TypeScriptSection>(node, "typescript", tables, sink);
     check_table::<CategoryThreadsSection>(node, "typescript.lint", sink);
     check_table::<CategoryThreadsSection>(node, "typescript.format", sink);
-    check_table::<CategoryThreadsSection>(node, "typescript.typecheck", sink);
+    check_table::<TypeScriptTypecheckSection>(node, "typescript.typecheck", sink);
     language_test_section(node, "typescript.test", sink, faults);
 }
 

@@ -286,6 +286,7 @@
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
         "skipped_units": { "type": "array", "items": { "type": "string" } },
         "shared_units": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each unit that asked for the same check as another one, with the unit whose run answered for it." },
+        "checkers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each TypeScript type-check unit's checker: bun check with its version, the Bun's path and where it came from (the pin file, or PATH), or tsc and why." },
         "lease": { "type": "string" },
         "threads": { "type": "integer", "minimum": 1 },
         "memory_bytes": { "type": "integer", "minimum": 0 }

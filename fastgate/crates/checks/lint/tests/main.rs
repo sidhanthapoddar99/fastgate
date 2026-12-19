@@ -1,6 +1,8 @@
 //! Integration tests share a single linked harness.
 
 #[cfg(unix)]
+mod bun_check;
+#[cfg(unix)]
 mod common;
 #[cfg(unix)]
 mod evidence;

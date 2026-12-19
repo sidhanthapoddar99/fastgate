@@ -1123,8 +1123,8 @@
           "default": {}
         },
         "typecheck": {
-          "$ref": "#/$defs/CategoryThreadsSection",
-          "description": "tsc settings (`threads`).",
+          "$ref": "#/$defs/TypeScriptTypecheckSection",
+          "description": "The type check's settings (`threads`, `checker`).",
           "default": {}
         },
         "test": {
@@ -1134,6 +1134,38 @@
         }
       },
       "description": "`[typescript]`: TypeScript and JavaScript language settings."
+    },
+    "TypeScriptTypecheckSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on the checker's thread parallelism."
+        },
+        "checker": {
+          "description": "Which program checks a `tsc` target. Unset, `bun check` checks it when Bun 1.5 or later\ncan be found for the project, and tsc otherwise.",
+          "$ref": "#/$defs/TypeScriptChecker"
+        }
+      },
+      "description": "`[typescript.typecheck]`: the TypeScript type check."
+    },
+    "TypeScriptChecker": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "bun-check",
+          "description": "`bun check`, when Bun 1.5 or later can be found; tsc otherwise."
+        },
+        {
+          "type": "string",
+          "const": "tsc",
+          "description": "tsc, always."
+        }
+      ],
+      "description": "The program that checks a `tsc` target."
     },
     "LanguageTestSection": {
       "type": "object",
@@ -1681,6 +1713,7 @@
             "mypy",
             "ty",
             "tsc",
+            "bun-check",
             "clippy",
             "rustfmt"
           ]

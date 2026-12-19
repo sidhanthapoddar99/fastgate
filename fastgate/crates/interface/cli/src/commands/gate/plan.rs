@@ -66,6 +66,10 @@ impl<'a> Mode<'a> {
 
 pub(super) struct Inputs {
     pub(super) loaded: Loaded,
+    /// The config the native rungs check with: each `tsc` unit on its chosen checker, and every
+    /// unit that keeps state checking with none. The test rung's jobs load the project themselves
+    /// and must agree with `loaded`, so only these rungs see it.
+    pub(super) checked: Loaded,
     pub(super) repo: Repo,
     scope: Scope,
 }
@@ -153,6 +157,8 @@ impl Inputs {
 
     /// The scope step against `reference`, or over every tracked file when there is none.
     fn select_at(loaded: Loaded, repo: Repo, reference: Option<&str>) -> Result<Self, Failure> {
+        let mut checked = loaded.clone();
+        crate::selection::cold(&mut checked);
         let scope = match reference {
             Some(reference) => {
                 let (changed, inventory) = repo
@@ -165,39 +171,52 @@ impl Inputs {
         };
         Ok(Self {
             loaded,
+            checked,
             repo,
             scope,
         })
     }
 
+    /// The config a native rung checks `pick` with: each `tsc` unit it picked on its chosen
+    /// checker, checking with no state, and the notes that choice gives.
+    pub(super) fn chosen(
+        &self,
+        pick: &pick::Pick,
+    ) -> Result<(Loaded, crate::selection::Chosen), Failure> {
+        let mut checked = self.checked.clone();
+        let chosen = crate::selection::checkers(&mut checked, &pick.names())?;
+        crate::selection::cold(&mut checked);
+        Ok((checked, chosen))
+    }
+
     pub(super) fn native(&self, kind: Kind) -> Result<pick::Pick, Failure> {
-        pick::require_automatic(kind, &self.loaded)?;
+        pick::require_automatic(kind, &self.checked)?;
         match &self.scope {
             Scope::Changed(changed, inventory) => {
-                pick::pick(kind, &self.loaded, &self.repo, changed, inventory, None)
-                    .and_then(|pick| pick.require_gate_coverage(&self.loaded))
+                pick::pick(kind, &self.checked, &self.repo, changed, inventory, None)
+                    .and_then(|pick| pick.require_gate_coverage(&self.checked))
             }
-            Scope::All { tracked } => pick::full(kind, &self.loaded, &self.repo.files()?, tracked),
+            Scope::All { tracked } => pick::full(kind, &self.checked, &self.repo.files()?, tracked),
         }
     }
 
     pub(super) fn native_pair(&self) -> Result<[pick::Pick; 2], Failure> {
         for kind in [Kind::Lint, Kind::Typecheck] {
-            pick::require_automatic(kind, &self.loaded)?;
+            pick::require_automatic(kind, &self.checked)?;
         }
         match &self.scope {
             Scope::Changed(changed, inventory) => {
-                let [lint, types] = pick::pair(&self.loaded, &self.repo, changed, inventory)?;
+                let [lint, types] = pick::pair(&self.checked, &self.repo, changed, inventory)?;
                 Ok([
-                    lint.require_gate_coverage(&self.loaded)?,
-                    types.require_gate_coverage(&self.loaded)?,
+                    lint.require_gate_coverage(&self.checked)?,
+                    types.require_gate_coverage(&self.checked)?,
                 ])
             }
             Scope::All { tracked } => {
                 let files = self.repo.files()?;
                 Ok([
-                    pick::full(Kind::Lint, &self.loaded, &files, tracked)?,
-                    pick::full(Kind::Typecheck, &self.loaded, &files, tracked)?,
+                    pick::full(Kind::Lint, &self.checked, &files, tracked)?,
+                    pick::full(Kind::Typecheck, &self.checked, &files, tracked)?,
                 ])
             }
         }
