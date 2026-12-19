@@ -40,7 +40,7 @@ fn a_record_of_another_shape_is_a_missing_record() {
 }
 
 #[test]
-fn a_file_that_moved_or_went_is_named_and_one_that_stayed_is_not() {
+fn a_removed_file_still_selects_without_disclosing_its_name() {
     let top = tempfile::tempdir().unwrap();
     let top = top.path();
     for name in ["kept", "edited", "gone"] {
@@ -52,7 +52,7 @@ fn a_file_that_moved_or_went_is_named_and_one_that_stayed_is_not() {
     std::fs::write(top.join("edited"), "BB").unwrap();
     std::fs::remove_file(top.join("gone")).unwrap();
     let moved: Vec<_> = learned.moved(top).collect();
-    assert_eq!(moved, ["edited", "gone"]);
+    assert_eq!(moved, [Some("edited"), None]);
 }
 
 #[test]

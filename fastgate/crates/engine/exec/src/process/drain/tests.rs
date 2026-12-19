@@ -127,6 +127,8 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
         started,
         exited: None,
         deadline: Some(started + Duration::from_secs(1)),
+        stopping_at: None,
+        stop_deadline: None,
         killed_at: None,
         d: Drained::default(),
     };
@@ -140,6 +142,7 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
             killed = true;
             true
         },
+        None,
         Instant::now,
         None,
     );
@@ -216,6 +219,8 @@ fn a_cap_distinguishes_startup_from_the_running_workload() {
             started,
             exited: None,
             deadline: Some(cap),
+            stopping_at: None,
+            stop_deadline: None,
             killed_at: None,
             d: Drained::default(),
         };
@@ -225,6 +230,7 @@ fn a_cap_distinguishes_startup_from_the_running_workload() {
             &mut |_| clock.set(cap),
             &mut |_| unreachable!(),
             &mut || exec,
+            None,
             || clock.get(),
             None,
         );
@@ -392,4 +398,124 @@ fn a_watched_capture_sees_stderr_as_it_arrives_and_keeps_both_streams_whole() {
         "each piece was shown when it was read, not at the end"
     );
     crate::producer::reap(d.child.take().expect("the exited leader")).expect("reap");
+}
+
+#[test]
+fn a_polite_stop_ends_on_child_exit_without_waiting_the_full_grace() {
+    let child = spawn("exec sleep 30");
+    let pid = Pid::from_raw(child.id() as i32);
+    let started = Instant::now();
+    let limits = Limits {
+        cap: Some(Duration::from_secs(30)),
+        grace: Duration::from_secs(2),
+    };
+    let mut hard_killed = false;
+    let mut polite_calls = 0;
+    let mut d = capture_stoppable(
+        Producer::from_child(child),
+        &limits,
+        started,
+        ByteBudget::new(1024),
+        &mut || {
+            hard_killed = true;
+            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+            true
+        },
+        Some(Polite {
+            grace: Duration::from_secs(10),
+            ask: &mut || {
+                polite_calls += 1;
+                let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM);
+                true
+            },
+        }),
+        Some(&mut || Observation::Stop),
+    )
+    .expect("monitors start");
+    assert_eq!(polite_calls, 1);
+    assert!(!hard_killed);
+    assert_eq!(d.termination, Termination::Stopped);
+    assert!(!d.force_killed);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    crate::producer::reap(d.child.take().expect("the exited leader")).expect("reap");
+}
+
+#[test]
+fn a_polite_stop_that_expires_or_is_unavailable_escalates_and_stays_stopped() {
+    for available in [true, false] {
+        let child = spawn("trap '' TERM; exec sleep 30");
+        let pid = Pid::from_raw(child.id() as i32);
+        let started = Instant::now();
+        let limits = Limits {
+            cap: Some(Duration::from_secs(30)),
+            grace: Duration::from_secs(2),
+        };
+        let grace = Duration::from_millis(200);
+        let mut hard_killed = false;
+        let mut d = capture_stoppable(
+            Producer::from_child(child),
+            &limits,
+            started,
+            ByteBudget::new(1024),
+            &mut || {
+                hard_killed = true;
+                let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+                true
+            },
+            Some(Polite {
+                grace,
+                ask: &mut || available,
+            }),
+            Some(&mut || Observation::Stop),
+        )
+        .expect("monitors start");
+        let elapsed = started.elapsed();
+        assert!(hard_killed);
+        assert_eq!(d.termination, Termination::Stopped);
+        assert!(d.force_killed);
+        if available {
+            assert!(elapsed >= Duration::from_millis(180), "{elapsed:?}");
+        } else {
+            assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        }
+        crate::producer::reap(d.child.take().expect("the exited leader")).expect("reap");
+    }
+}
+
+#[test]
+fn a_late_leader_exit_during_a_polite_stop_never_pushes_the_outer_stop_deadline_later() {
+    let mut child = spawn("exit 0");
+    child.wait().expect("exited");
+    let leader = Producer::from_child(child).leader;
+    let started = Instant::now();
+    let stop_grace = Duration::from_secs(12);
+    let pipe_grace = Duration::from_secs(2);
+    let stop_end = started + stop_grace;
+    // Leader exits 100 ms before the 12 s backstop while a helper still holds stdout open.
+    let late_exit = stop_end - Duration::from_millis(100);
+    let slot = Arc::new(Mutex::new(Some(Exit {
+        status: Ok(Ending::Exited(0)),
+        at: late_exit,
+        leader,
+    })));
+    let (_tx, rx) = mpsc::channel();
+    let mut wait = Loop {
+        rx,
+        slot,
+        open: 1,
+        pipes: Arc::new(Mutex::new(Pipes::open(1))),
+        started,
+        exited: None,
+        deadline: Some(stop_end),
+        stopping_at: Some(started),
+        stop_deadline: Some(stop_end),
+        killed_at: None,
+        d: Drained::default(),
+    };
+    assert!(wait.take_exit(pipe_grace, Some(stop_end)));
+    assert_eq!(
+        wait.deadline,
+        Some(stop_end),
+        "late exit must keep the outer stop backstop rather than extending it to exit + pipe_grace"
+    );
 }

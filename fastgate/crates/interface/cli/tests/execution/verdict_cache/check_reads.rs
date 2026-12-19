@@ -34,7 +34,7 @@ command = ["sh", "-c", "cat {reads} > /dev/null"]
 [target.server]
 boundary = "back"
 runner = "command"
-command = ["cat", "api/input"]
+command = ["cat", "api/input.txt"]
 "#
         ),
     );
@@ -43,7 +43,7 @@ command = ["cat", "api/input"]
         "web/input",
         "web/README.md",
         "web/vendor/a.js",
-        "api/input",
+        "api/input.txt",
         "lib/input",
         "web/dist/out",
         "web/.cache/entry",
@@ -93,19 +93,89 @@ fn named(doc: &Value) -> BTreeMap<String, String> {
     named.collect()
 }
 
+/// Widening the inventory to inspect one possible script does not make
+/// the file a computed command. Its bytes still count.
+#[test]
+fn a_resolved_extensionless_operand_keeps_the_other_lane_out_of_the_key() {
+    let sample = project("api/input");
+    sample.write("api/input", "first");
+    commit(sample.dir.path(), "plain operand outside the lane");
+    resolved(&sample);
+    let (doc, exit) = audit(&sample, "ui");
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["reads"]["complete"], true, "{doc}");
+    assert!(named(&doc).is_empty(), "{doc}");
+    sample.write("api/input", "changed");
+    run(&sample, "fresh");
+}
+
+fn resolved(sample: &Sample) {
+    let first = run(sample, "fresh");
+    assert!(
+        !first["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "FG4024"),
+        "{first}"
+    );
+    run(sample, "reused");
+    sample.write("api/input.txt", "unrelated edit");
+    run(sample, "reused");
+}
+
+#[test]
+fn a_script_in_the_other_lane_still_keys_its_bytes_and_nested_launches() {
+    let sample = project("web/input");
+    sample.write("web/input", "sh api/input");
+    sample.write("api/input", "exit 0");
+    let config = crate::common::project_text(sample.dir.path().join("fastgate.toml"))
+        .unwrap()
+        .replace("cat web/input > /dev/null", "sh web/input");
+    sample.write("fastgate.toml", &config);
+    commit(sample.dir.path(), "literal shell outside the lane");
+    resolved(&sample);
+    sample.write("api/input", "exit 1");
+    let out = sample
+        .kept_command()
+        .args(["run", "--json", "--cache", "ui"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    sample.write("api/input", "name=true; \"$name\"");
+    let computed = run(&sample, "fresh");
+    assert!(
+        computed["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "FG4024"),
+        "{computed}"
+    );
+    sample.write("api/input.txt", "a change under a computed program");
+    run(&sample, "fresh");
+    sample.write("api/input", "if false; then docker info; fi");
+    assert!(run(&sample, "fresh").to_string().contains("docker"));
+}
+
 /// A tracked doc in the lane, a tracked file in another lane and an ignored file in the lane are
 /// each named with the line that counts them; a file the key counts, a tracked file under a
 /// built-in name such as `vendor`, and a cache's file are not.
 #[test]
 fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
-    let reads = "web/input web/README.md web/vendor/a.js api/input lib/input web/dist/out \
+    let reads = "web/input web/README.md web/vendor/a.js api/input.txt lib/input web/dist/out \
                  web/.cache/entry";
     let sample = project(reads);
     let (doc, exit) = audit(&sample, "ui");
     assert_eq!(exit, 0, "{doc}");
     conforms(&sample, &["check"], &doc);
     let expected: BTreeMap<String, String> = [
-        ("api/input", "target.ui reads"),
+        ("api/input.txt", "target.ui reads"),
         ("web/README.md", "boundary.front include"),
         ("web/dist/out", "boundary.front include"),
     ]
@@ -132,7 +202,7 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
     assert_eq!(
         kinds,
         [
-            ("api/input", "listed", false),
+            ("api/input.txt", "listed", false),
             ("web/README.md", "listed", false),
             ("web/dist/out", "ignored", true),
         ]
@@ -147,7 +217,7 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
         lines,
         [
             r#"include = ["web/README.md", "web/dist/out"]"#,
-            r#"reads = ["api/input"]"#
+            r#"reads = ["api/input.txt"]"#
         ]
     );
     let out = sample
@@ -168,13 +238,13 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
 #[test]
 fn with_docs_included_a_tracked_doc_is_counted_and_not_reported() {
     let sample = project_with(
-        "web/README.md api/input",
+        "web/README.md api/input.txt",
         "[boundaries]\ndocs = \"include\"\n",
     );
     let (doc, exit) = audit(&sample, "ui");
     assert_eq!(exit, 0, "{doc}");
     let expected: BTreeMap<String, String> =
-        [("api/input".to_owned(), "target.ui reads".to_owned())].into();
+        [("api/input.txt".to_owned(), "target.ui reads".to_owned())].into();
     assert_eq!(named(&doc), expected, "{doc}");
 }
 
@@ -216,7 +286,7 @@ fn an_include_is_printed_for_the_boundarys_own_file() {
 }
 
 /// Every file of `folder`, by its path below it, with its bytes.
-fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut pending = vec![folder.to_owned()];
     while let Some(at) = pending.pop() {
@@ -330,4 +400,30 @@ fn an_unknown_or_missing_target_is_exit_2() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn an_audit_counts_protected_ignored_reads_without_naming_them_in_config_lines() {
+    let sample = project("web/dist/*.bin");
+    let token = "private-audit-7156";
+    sample.write(&format!("web/dist/{token}.bin"), "ordinary bytes");
+    for json in [true, false] {
+        let mut command = sample.kept_command();
+        command
+            .args(["check", "--reads", "ui"])
+            .env("GITHUB_TOKEN", token);
+        if json {
+            command.arg("--json");
+        }
+        let out = command.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success());
+        assert!(!text.contains(token));
+        assert!(text.contains("protected"), "{text}");
+        if json {
+            let (report, _) = document(&out);
+            assert_eq!(report["reads"]["protected"], 1);
+            assert_eq!(report["reads"]["lines"], serde_json::json!([]));
+        }
+    }
 }

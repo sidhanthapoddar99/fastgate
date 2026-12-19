@@ -6,6 +6,7 @@
 mod edges;
 mod guards;
 mod kept_passes;
+mod no_step_parts;
 mod review_cases;
 
 use super::rust_group::{calls, logged, recording};

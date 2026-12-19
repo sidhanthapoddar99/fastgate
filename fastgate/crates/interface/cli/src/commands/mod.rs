@@ -25,6 +25,7 @@ pub(crate) mod insights;
 pub(crate) mod last;
 pub(crate) mod lint;
 pub(crate) mod load_args;
+pub(crate) mod merge;
 mod native_check;
 pub(crate) mod plan;
 pub(crate) mod queue;
@@ -46,6 +47,7 @@ pub(crate) const ALL: &[&Spec] = &[
     &plan::SPEC,
     &run::SPEC,
     &gate::SPEC,
+    &merge::SPEC,
     &times::SPEC,
     &status::SPEC,
     &last::SPEC,

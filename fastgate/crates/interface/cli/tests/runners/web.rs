@@ -36,6 +36,12 @@ struct Project {
 }
 
 impl Project {
+    fn narrow(target: &str) -> Self {
+        Self::new(&format!(
+            "boundary='app'\n{target}\n[boundary.app]\npaths=['fastgate.toml']"
+        ))
+    }
+
     fn new(target: &str) -> Self {
         let sample = Sample::new();
         let bin = tempfile::tempdir().expect("a folder for the stand-in");
@@ -43,7 +49,7 @@ impl Project {
             write_script(&bin.path().join(name), TOOL);
         }
         let path = format!("{}:/usr/bin:/bin", bin.path().display());
-        let config = format!("[target.web]\n{target}\nenv = {{ PATH = '{path}' }}\n");
+        let config = format!("[target.web]\nenv = {{ PATH = '{path}' }}\n{target}\n");
         sample.write("fastgate.toml", &crate::common::bounded(config));
         sample.write(".gitignore", "node_modules\n.git-fixture-home/\n/logs/\n");
         sample.write("a.test.ts", "");

@@ -7,11 +7,17 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-test-retirement = []
+test-retirement = ["fastgate-exec/test-retirement"]
 test-sample = []
 test-scratch = ["fastgate-exec/test-scratch", "fastgate-store/test-home"]
 
 [dependencies]
+brush-parser.workspace = true
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
+oxc_parser.workspace = true
+oxc_span.workspace = true
 fastgate-base.workspace = true
 fastgate-cache.workspace = true
 fastgate-reuse.workspace = true

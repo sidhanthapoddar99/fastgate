@@ -14,6 +14,7 @@ mod run;
 mod session_environment;
 mod stage_timers;
 mod steps;
+mod stop_grace;
 mod terminal;
 mod time_cap;
 mod verdict_cache;

@@ -25,6 +25,7 @@ struct Report<'a> {
     /// Whether every folder was watched. A list from a partial watch may miss files.
     complete: bool,
     gaps: Vec<String>,
+    protected: usize,
     files: Vec<Found>,
     lines: Vec<Line>,
 }
@@ -111,6 +112,7 @@ fn report(
             status: run["targets"][0]["status"].as_str().map(str::to_owned),
         },
         complete: gaps.is_empty(),
+        protected: watched.iter().map(|audit| audit.protected).sum(),
         lines: lines::lines(loaded, &files),
         files,
         gaps,
@@ -150,11 +152,17 @@ fn text(report: &Report<'_>) -> String {
     let target = report.target;
     let status = report.run.status.as_deref().unwrap_or("not judged");
     let mut text = format!("ran `{target}` once ({status}) under a watch of the whole checkout\n");
-    if report.files.is_empty() {
+    if report.protected > 0 {
+        text.push_str(&format!(
+            "{} protected file(s) were opened. Their names and config suggestions are withheld.\n",
+            report.protected
+        ));
+    }
+    if report.files.is_empty() && report.protected == 0 {
         text.push_str(&format!(
             "`{target}` opened no file that its pass does not count\n"
         ));
-    } else {
+    } else if !report.files.is_empty() {
         text.push_str(&format!(
             "`{target}` opened {} file(s) that its pass does not count, so an edit to them reuses the pass:\n",
             report.files.len()

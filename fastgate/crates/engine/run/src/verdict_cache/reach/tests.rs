@@ -1,3 +1,7 @@
+mod commands;
+mod evidence;
+mod routes;
+
 use super::{Reach, reach};
 use fastgate_cache::files::Files;
 use fastgate_workspace::git::Repo;
@@ -41,7 +45,14 @@ fn with_images(dir: &Path, cwd: &str, argv: &[&str], images: bool) -> Result<Rea
     let files = files.expect("a look");
     let env = [("TOOLS".to_owned(), "tools".to_owned())].into();
     let argv = argv.iter().map(|&word| word.to_owned()).collect();
-    reach(&files, &env, images, [(files.root().join(cwd), argv)]).map_err(|why| why.0)
+    reach(
+        &Default::default(),
+        &files,
+        &env,
+        images,
+        [(files.root().join(cwd), argv)],
+    )
+    .map_err(|why| why.0)
 }
 
 #[test]

@@ -56,7 +56,9 @@ pub(crate) fn recover_degraded(
         }
     }
     forget_without_files(record, password, &files, survivors)?;
-    if server::has_run_files(dir)? || !super::shards_empty(record, password, available)? {
+    // A server made for one run alone needs no proof of empty: what its runs left goes with it.
+    let empty = record.dedicated || super::shards_empty(record, password, available)?;
+    if server::has_run_files(dir)? || !empty {
         return Err(problem(
             "the surviving shards have objects of unknown ownership",
         ));

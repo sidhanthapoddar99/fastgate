@@ -245,7 +245,7 @@ impl Starter<'_> {
             &grant.interrupt,
             &mut peaks,
         )? {
-            Supervised::Ended(finished, interrupted) => (finished, interrupted),
+            Supervised::Ended(finished, interrupted, cleanup) => (finished, interrupted, cleanup),
             Supervised::Interrupted(fault) => {
                 warnings.push(*fault);
                 return Ok(interrupted_outcome(ctx, &warnings));
@@ -258,7 +258,7 @@ impl Starter<'_> {
         &self,
         grant: &Grant,
         history: Option<WorkloadHistory>,
-        finished: (Box<Finished>, bool),
+        finished: (Box<Finished>, bool, Vec<Diagnostic>),
         output: File,
         peaks: Vec<Option<u64>>,
         mut warnings: Vec<Diagnostic>,
@@ -277,7 +277,7 @@ impl Starter<'_> {
         let settled = finish(
             self.ctx,
             output,
-            (&finished.0, finished.1),
+            (&finished.0, finished.1, finished.2),
             warnings,
             self.work.picked.targets.iter().zip(peaks),
             next_ask,

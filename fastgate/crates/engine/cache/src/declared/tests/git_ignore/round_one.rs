@@ -158,7 +158,7 @@ fn round_one_unignored_private_workspace_entry_stops_the_hints_without_opening_i
     write(root, private, "test fixture");
     let hints = || {
         let watch = watch_open(&root.join(private));
-        let hints = super::super::super::ignored_hints(&fixture.project).unwrap();
+        let hints = super::super::super::ignored_hints(&fixture.project, |_| true).unwrap();
         assert_unopened(watch);
         hints
     };
@@ -229,7 +229,7 @@ fn round_one_check_reports_siblings_skipped_by_a_partial_override() {
     let inputs = fixture.run_inputs().unwrap();
     assert!(has(&inputs, "generated/keep.json"));
     assert!(!has(&inputs, "generated/other.json"));
-    let hints = super::super::super::ignored_hints(&fixture.project).unwrap();
+    let hints = super::super::super::ignored_hints(&fixture.project, |_| true).unwrap();
     assert!(
         hints.iter().any(|hint| {
             hint.contains("remaining Git-ignored entries") && hint.contains("generated/")

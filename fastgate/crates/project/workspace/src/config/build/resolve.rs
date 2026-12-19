@@ -47,6 +47,8 @@ pub struct Config {
     pub log: Log,
     /// `[gate] without`: the rungs the project leaves empty on purpose, each once, in order.
     pub gate_without: Vec<crate::config::keys::gate::GateRung>,
+    /// `[merge]`: where `fastgate merge` lands branches and the commands around it.
+    pub merge: Merge,
     /// Everything selection needs.
     pub model: std::sync::Arc<Model>,
     /// What each target runs, by target name.
@@ -110,6 +112,28 @@ impl Config {
     }
 }
 
+/// `[merge]` resolved: plain words, with their places dropped.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Merge {
+    /// The branch that branches land on, when the file names one.
+    pub into: Option<String>,
+    /// The version command's words, empty when the project has none.
+    pub version: Vec<String>,
+    /// The words of the command that runs after a landing, empty when there is none.
+    pub after: Vec<String>,
+}
+
+impl Merge {
+    fn of(section: &crate::config::keys::merge::MergeSection) -> Self {
+        let words = |list: &[Sourced<String>]| list.iter().map(|word| word.value.clone()).collect();
+        Self {
+            into: section.into.as_ref().map(|into| into.value.clone()),
+            version: words(&section.version),
+            after: words(&section.after),
+        }
+    }
+}
+
 /// Per-target winning setting places, kept on `Loaded` beside `Config` for `run --json`.
 pub type SettingSources = BTreeMap<String, BTreeMap<String, Place>>;
 
@@ -157,6 +181,7 @@ pub fn resolve(
         .iter()
         .map(|name| name.value.clone())
         .collect();
+    check_data_names(file, &mut faults);
     for pass in &file.cache.pass_env {
         if let Some(strip) = file
             .cache
@@ -253,6 +278,7 @@ pub fn resolve(
             fail_fast: resolver.fail_fast(),
             log,
             gate_without,
+            merge: Merge::of(&file.merge),
             model: model.into(),
             graph: RunGraph::compile(&runs),
             runs,
@@ -411,5 +437,33 @@ fn target_of(
         },
         description: def.description.clone(),
         source: location(target, faults),
+    }
+}
+
+fn check_data_names(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
+    for (path, names) in &file.cache.data_names {
+        if !fastgate_base::path::checkout_label(path)
+            || fastgate_base::forbidden(Path::new(path))
+            || path.contains(['*', '?', '[', ']', '{', '}'])
+        {
+            faults.push(names.diagnostic(
+                &codes::config::BAD_VALUE,
+                "use one exact project-relative script path",
+            ));
+        }
+        if names.value.is_empty()
+            || names.value.iter().any(|name| {
+                !fastgate_base::path::checkout_label(name)
+                    || name.starts_with('-')
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        {
+            faults.push(names.diagnostic(
+                &codes::config::BAD_VALUE,
+                "list exact bare filenames without globs, options or paths",
+            ));
+        }
     }
 }

@@ -12,6 +12,40 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl RunInputs {
+    /// Keep the complete content and revision proof, including the files
+    /// Git would add. Only a proven output may be omitted from those files.
+    pub fn scope_to_checkout(
+        &mut self,
+        listing: &super::Listing<'_>,
+        outputs: &Outputs,
+    ) -> Result<(), Unkeyable> {
+        let whole = self
+            .whole
+            .as_mut()
+            .ok_or_else(|| refusal("a computed program needs a checkout inventory"))?;
+        if listing.files().is_scoped() {
+            return Err(refusal("the computed program has only a partial inventory"));
+        }
+        let files = listing.files();
+        let made = files
+            .untracked()
+            .iter()
+            .map(PathBuf::from)
+            .filter(|path| outputs.untracked(path).is_some())
+            .collect::<BTreeSet<_>>();
+        if !made.is_empty() {
+            let without = files
+                .paths()
+                .filter(|p| !whole.kept.holds(p) || made.contains(*p))
+                .map(Path::to_owned)
+                .collect();
+            whole.kept = Kept::new(files, without);
+        }
+        let behind = whole.linked(&|_| true, Path::new(&listing.place.repo.prefix))?;
+        self.include(behind);
+        Ok(())
+    }
+
     /// Count the target's paths and transitive dependencies plus its reads and
     /// tool inputs. A file that Git would add and that `outputs` proves an output is not counted.
     /// The files Git lists behind a link that the target reaches count too.
@@ -20,6 +54,18 @@ impl RunInputs {
         request: &Request<'_>,
         target: &str,
         outputs: &Outputs,
+    ) -> Result<(), Unkeyable> {
+        self.scope_with_sources(request, target, outputs, &BTreeSet::new())
+    }
+
+    /// Keep literal sources alongside the boundary, even if a wider
+    /// listing was needed to inspect them. Already counted files enter once.
+    pub fn scope_with_sources(
+        &mut self,
+        request: &Request<'_>,
+        target: &str,
+        outputs: &Outputs,
+        sources: &BTreeSet<PathBuf>,
     ) -> Result<(), Unkeyable> {
         let whole = self.whole.as_mut().ok_or_else(|| {
             refusal("a boundary requires a checkout inventory to check omitted reads")
@@ -36,7 +82,17 @@ impl RunInputs {
         // about, and a tracked one never costs a look for a tag.
         let made =
             |name: &str, path: &Path| files.is_untracked(name) && outputs.untracked(path).is_some();
-        let kept = lane.partition(files, &made)?;
+        let mut kept = lane.partition(files, &made)?;
+        for path in sources {
+            let name =
+                fastgate_base::path::slashes(path).ok_or_else(|| refusal("invalid source path"))?;
+            if !made(&name, path) {
+                if files.file(path).is_none() {
+                    return Err(refusal("missing resolved source"));
+                }
+                kept.push(path.clone());
+            }
+        }
         whole.apply(kept);
         whole.reach_all = request.around.reach_all;
         let behind = whole.linked(&|path| lane.scope.reaches(path), &lane.prefix)?;
@@ -93,6 +149,9 @@ impl Lane {
         let mut refused = files.refused();
         let refused = refused.find(|(path, _)| path.to_str().is_none_or(|name| !made(name, path)));
         if let Some((path, why)) = refused {
+            if crate::files::ignored::visible_path(path, |_| false).is_none() {
+                return Err(Unkeyable("cannot scope a protected input".into()));
+            }
             return Err(Unkeyable(format!(
                 "cannot scope `{}`: {why}",
                 path.display()

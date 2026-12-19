@@ -158,7 +158,9 @@ fn inexact(run: &Run, case: &str) -> Option<&'static str> {
         RunKind::Go(_) => Some("`go` leaves a name out of every package at once"),
         RunKind::Suite(suite) => match suite.tool {
             SuiteTool::Pytest { .. } | SuiteTool::Cmake { .. } => None,
-            SuiteTool::Vitest => Some("`vitest` chooses cases by a pattern over their names"),
+            SuiteTool::Vitest { .. } => {
+                Some("`vitest` chooses cases by a pattern over their names")
+            }
             SuiteTool::Jest => Some("`jest` chooses cases by a pattern over their names"),
             SuiteTool::Bun { .. } => Some("`bun` chooses cases by a pattern over their names"),
             SuiteTool::Dotnet { .. } => {

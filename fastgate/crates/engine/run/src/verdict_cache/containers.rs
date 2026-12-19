@@ -50,11 +50,14 @@ pub(super) fn engine(word: &str) -> Option<&'static str> {
     found.map(|(_, engine)| *engine)
 }
 
+pub(super) fn engine_setting(word: &str) -> bool {
+    word.contains('=') && VARIABLES.contains(&name(word))
+}
+
 /// The word that sends a container command of `words` to another engine than a plain call reaches.
 /// The images of that one are not asked for.
 pub(super) fn elsewhere<'a>(words: &[&'a str]) -> Option<&'a str> {
-    let set = |word: &&&str| word.contains('=') && VARIABLES.contains(&name(word));
-    if let Some(word) = words.iter().find(set) {
+    if let Some(word) = words.iter().find(|word| engine_setting(word)) {
         return Some(word);
     }
     let starts = (0..words.len()).filter(|&at| engine(words[at]).is_some());
