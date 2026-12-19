@@ -232,7 +232,8 @@ impl Work<'_> {
                 let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
                 environment.extend(run.env.clone());
                 let root = &self.loaded.root;
-                let env = session::keyed_environment(config, languages, root, run, environment)?;
+                let env =
+                    session::keyed_environment(config, languages, root, (name, run), environment)?;
                 Some((name.clone(), env))
             })
             .collect()

@@ -1,8 +1,8 @@
 //! Keeping secrets out of logs and the terminal: the value of every variable whose name marks it
 //! as a secret is replaced wherever it appears, because people without that access read logs.
 
-use fastgate_base::secret::{Always, hides};
-use fastgate_workspace::config::secret::{mask_values, url_passwords};
+use fastgate_base::secret::url_passwords;
+use fastgate_workspace::config::secret::mask_values;
 
 fn regex_escape(text: &str) -> String {
     text.chars()
@@ -29,16 +29,8 @@ impl Redactor {
     /// password of any URL. A value of several lines is hidden line by line too, because logs and
     /// output are read a line at a time.
     pub fn with_vars<'a>(self, vars: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
-        let mut values: Vec<String> = Vec::new();
-        for (k, v) in vars {
-            // This switch is no secret, and hiding its `1` would hide every 1 in the output.
-            if k != fastgate_base::env::PRIVATE_QUEUE_ENV && hides(k, v, Always::Variables) {
-                values.push(v.to_owned());
-                values.extend(v.lines().map(str::to_owned));
-            }
-            values.extend(url_passwords(v).map(str::to_owned));
-        }
-        self.with_values(values)
+        let values = fastgate_base::secret::values(vars);
+        self.with_values(values.into_iter().map(str::to_owned))
     }
 
     fn with_values(mut self, values: impl IntoIterator<Item = String>) -> Self {

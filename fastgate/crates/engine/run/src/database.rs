@@ -1,8 +1,13 @@
 //! The test databases that a target's cases run on. The CLI registers who makes them, so this crate
 //! and the languages know no server.
 
+mod target;
+
+pub use target::{TargetDatabase, on_copy};
+
 use fastgate_diag::Diagnostic;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -30,22 +35,24 @@ pub trait Databases: Sync {
     }
 
     /// Opens one session of the database `name`, inside the share of the machine that the run has.
-    /// `env` are the target's own variables, which the copies' hooks see too. It waits for room on
-    /// the server until `until`.
+    /// `env` is what the target's launches start from, which the copies' hooks start from too. It
+    /// waits for room on the server until `until`.
     fn open(
         &self,
         name: &str,
-        env: &BTreeMap<String, String>,
+        env: &fastgate_base::env::LaunchEnv,
         until: Instant,
     ) -> fastgate_diag::Result<Arc<dyn Session>>;
 }
 
 /// One target's open session.
 pub trait Session: Send + Sync {
-    /// A fresh copy for `case` alone, once the server has a place for it.
+    /// A fresh copy for `case` alone, once the server has a place for it. None once a copy of the
+    /// session was stranded, and a copy that waits for a place then stops waiting.
     fn copy(&self, case: &str) -> fastgate_diag::Result<Copy>;
 
-    /// Drops the copy, whose case has ended with every process of it.
+    /// Drops the copy, whose case has ended with every process of it, trying twice. A copy that
+    /// cannot be dropped either time is stranded: its reservation may hold the server's room.
     fn drop(&self, copy: &Copy) -> fastgate_diag::Result<()>;
 
     /// Ends the session with every copy that is left, and says what it could not end. A later call
@@ -62,10 +69,83 @@ pub struct Copy {
     pub removed: Vec<String>,
 }
 
+impl Copy {
+    /// A binding to no database, for a launch of a database target that gets no copy, such as the
+    /// listing of its tests: it takes away every variable that the launch starting from `env`
+    /// sees and that leads to a database, by the rule that binds a copy.
+    pub fn none(env: &fastgate_base::env::LaunchEnv) -> Self {
+        Self::none_over(env, std::env::vars_os())
+    }
+
+    /// The same over `inherited`, fastgate's own variables. A value that is not text is judged by
+    /// its text part, and a name that is not text leads nowhere a database name could.
+    fn none_over(
+        env: &fastgate_base::env::LaunchEnv,
+        inherited: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> Self {
+        let ambient = env.inherits(inherited).filter_map(|(name, value)| {
+            let name = name.into_string().ok()?;
+            let value = value.to_string_lossy().into_owned();
+            (!env.set.contains_key(&name)).then_some((name, value))
+        });
+        let removed = env
+            .set
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .chain(ambient)
+            .filter(|(name, value)| fastgate_base::env::leads_to_database(name, value))
+            .map(|(name, _)| name)
+            .collect();
+        Self {
+            name: String::new(),
+            set: BTreeMap::new(),
+            removed,
+        }
+    }
+}
+
 /// A controller uses one binding for its entire process tree. The session
 /// remains open until those processes are retired.
 pub struct Workers {
     pub count: u32,
     pub binding: Copy,
     pub session: Arc<dyn Session>,
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A launch bound to no database loses every variable that leads to one, the target's and
+    /// fastgate's own alike, and keeps the rest. A strict launch inherits nothing to take away, and a
+    /// value that is not text is read, not a reason to stop.
+    #[test]
+    fn a_binding_to_no_database_takes_away_every_connection() {
+        use fastgate_base::env::LaunchEnv;
+        use std::os::unix::ffi::OsStringExt;
+        let set = BTreeMap::from([
+            ("DATABASE_URL".to_owned(), "postgres://dev/dev".to_owned()),
+            ("OTHER".to_owned(), "postgres://u:p@h/d".to_owned()),
+            ("OWN".to_owned(), "own".to_owned()),
+        ]);
+        let not_text = OsString::from_vec(vec![b'x', 0xff]);
+        let inherited = || {
+            [
+                (OsString::from("PGSERVICE"), OsString::from("dev")),
+                (OsString::from("ODD"), not_text.clone()),
+            ]
+        };
+        let names = |env: &LaunchEnv| Copy::none_over(env, inherited()).removed;
+        let inheriting = LaunchEnv {
+            set: set.clone(),
+            ..LaunchEnv::default()
+        };
+        assert_eq!(names(&inheriting), ["DATABASE_URL", "OTHER", "PGSERVICE"]);
+        let strict = LaunchEnv {
+            set,
+            isolated: true,
+            removed: Vec::new(),
+        };
+        assert_eq!(names(&strict), ["DATABASE_URL", "OTHER"]);
+    }
 }

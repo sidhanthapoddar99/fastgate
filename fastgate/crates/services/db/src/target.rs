@@ -15,7 +15,8 @@ use fastgate_diag::Diagnostic;
 use fastgate_queue::Lease;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 #[path = "target_workers.rs"]
@@ -24,10 +25,42 @@ mod workers;
 /// What only the process that opened the session holds. Its run file does not name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Within {
-    /// The target's own variables, which its cases and the copies' hooks see.
-    pub env: BTreeMap<String, String>,
+    /// What the target's launches start from, which the copies' hooks start from too.
+    pub env: fastgate_base::env::LaunchEnv,
     /// How long to wait for room on the server.
     pub until: Instant,
+    pub stranded: Stranded,
+}
+
+/// Set once a copy of the session could not be cleaned up even when asked again: its reservation
+/// may hold the server's room, so the session gives no more copies, and a copy that waits for room
+/// stops waiting at once. Every clone of the session's run file shares it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Stranded(Arc<AtomicBool>);
+
+impl PartialEq for Stranded {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Stranded {}
+
+impl Stranded {
+    pub(crate) fn set(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_set(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// Why a session whose copy was stranded gives no more copies.
+pub(crate) fn no_more_copies() -> Box<Diagnostic> {
+    let why = "an earlier copy of the target's database could not be dropped, so its session \
+        gives no more copies";
+    Diagnostic::error(&fastgate_diag::codes::run::CANNOT_START, why).boxed()
 }
 
 /// One target's open session.
@@ -59,7 +92,7 @@ impl Target {
         db_dir: &Path,
         db: &Database,
         share: (&Lease, BorrowerMaintenance),
-        env: BTreeMap<String, String>,
+        env: fastgate_base::env::LaunchEnv,
         until: Instant,
         unfinished: impl FnOnce(Self),
     ) -> fastgate_diag::Result<Self> {
@@ -67,7 +100,11 @@ impl Target {
             db_dir,
             db,
             share,
-            Within { env, until },
+            Within {
+                env,
+                until,
+                stranded: Stranded::default(),
+            },
             vec![],
             |_| Ok(()),
             unfinished,
@@ -118,6 +155,9 @@ impl Target {
 
     /// A fresh copy for `case`: its name, and the variables that lead to it.
     pub fn copy(&self, case: &str) -> fastgate_diag::Result<(String, Bound)> {
+        if self.stranded() {
+            return Err(no_more_copies());
+        }
         let owner = std::process::id();
         let opened = lifecycle::open(&self.file, Some(case), By::Handout, owner)?;
         let (name, mut bound) = (opened.lease.name, opened.bound);
@@ -128,9 +168,22 @@ impl Target {
         Ok((name, bound))
     }
 
-    /// Drops the copy `name`, whose case has ended with every process of it.
+    /// Drops the copy `name`, whose case has ended with every process of it. The case has ended,
+    /// so a second try is as safe as the first; one that fails again strands the copy, and the
+    /// session gives no more. The first failure is told either way, so no pass rests on it.
     pub fn drop(&self, name: &str) -> fastgate_diag::Result<()> {
-        handout::drop_in(&self.file, name, std::process::id(), None)
+        let drop = || handout::drop_in(&self.file, name, std::process::id(), None);
+        match lifecycle::once_more(&self.file, drop(), drop) {
+            Some((first, _)) => Err(first),
+            None => Ok(()),
+        }
+    }
+
+    fn stranded(&self) -> bool {
+        self.file
+            .within
+            .as_ref()
+            .is_some_and(|within| within.stranded.is_set())
     }
 
     /// Ends the session once every case has ended, with the copies that are left, and says what

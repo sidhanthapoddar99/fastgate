@@ -96,7 +96,10 @@ fn run_hook_command(
         urls,
         extra: &extra,
         log: &log,
-        base: crate::hook::Base::Bound(bound),
+        base: match rf.launch_env() {
+            Some(launch) => crate::hook::Base::Launch(bound, launch),
+            None => crate::hook::Base::Bound(bound),
+        },
         secrets: &[&rf.password, &copy.password],
     };
     crate::hook::run(&run).map_err(|notes| hook_error(which, urls, notes))

@@ -9,8 +9,9 @@
 
 use crate::copy::Copy;
 use crate::spec::Urls;
+use fastgate_base::env::{database_url_name, has_postgres_url, keyword_dsn};
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 
 /// What to take away from the caller's environment, and what to set.
 #[derive(Clone, PartialEq, Eq)]
@@ -93,10 +94,6 @@ fn allowed_value(name: &str, value: &str, allowed: &[String]) -> bool {
     !keyword_dsn(value)
 }
 
-fn database_url_name(name: &str) -> bool {
-    name == "DATABASE_URL" || name.ends_with("_DATABASE_URL")
-}
-
 /// Remove ambient connections from the session command before passing the broker's own inputs.
 pub fn clear_inherited(command: &mut std::process::Command) {
     for name in inherited_names(std::env::vars_os()) {
@@ -109,56 +106,10 @@ fn inherited_names(
 ) -> impl Iterator<Item = OsString> {
     caller
         .into_iter()
-        .filter(|(name, value)| inherited_connection(name, value))
+        .filter(|(name, value)| {
+            fastgate_base::env::leads_to_database(&name.to_string_lossy(), &value.to_string_lossy())
+        })
         .map(|(name, _)| name)
-}
-
-fn inherited_connection(name: &OsStr, value: &OsStr) -> bool {
-    let name = name.to_string_lossy();
-    let value = value.to_string_lossy();
-    name.starts_with("PG")
-        || database_url_name(&name)
-        || name.ends_with("_DATABASE_URLS")
-        || name == fastgate_base::env::DB_RUN_FILE_ENV
-        || has_postgres_url(&value)
-        || keyword_dsn(&value)
-}
-
-fn has_postgres_url(value: &str) -> bool {
-    value.contains("postgres://") || value.contains("postgresql://")
-}
-
-fn keyword_dsn(value: &str) -> bool {
-    let Some((key, _)) = value.split_once('=') else {
-        return false;
-    };
-    let key = key.trim();
-    matches!(
-        key,
-        "host"
-            | "hostaddr"
-            | "port"
-            | "dbname"
-            | "user"
-            | "password"
-            | "passfile"
-            | "service"
-            | "servicefile"
-            | "options"
-            | "application_name"
-            | "fallback_application_name"
-            | "connect_timeout"
-            | "tcp_user_timeout"
-            | "client_encoding"
-            | "replication"
-            | "target_session_attrs"
-            | "load_balance_hosts"
-            | "channel_binding"
-            | "require_auth"
-            | "requirepeer"
-    ) || key.starts_with("ssl")
-        || key.starts_with("keepalives")
-        || key.starts_with("gss")
 }
 
 #[cfg(test)]

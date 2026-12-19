@@ -10,12 +10,14 @@ mod file_launch;
 pub(crate) use file_launch::FileLog;
 pub use file_launch::{NativeCase, finish_case_group};
 mod launch;
+mod on;
 use fastgate_base::sync::lock;
 use launch::ChildArgs;
 pub mod redact;
 mod texts;
 mod work;
 use charges::Charges;
+pub use on::On;
 pub use work::Phases;
 /// A target's cgroup slice, as the platform has one; where none does, no target holds one.
 pub(crate) mod scope {
@@ -37,6 +39,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::database::Copy;
 
 /// The home of target `index`, or of its `part`, inside the run's unit, for a target whose
 /// producers each run in a case home nested in it; `None` when the run's unit gives none.
@@ -327,9 +331,45 @@ impl Launcher {
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {
+        self.run_lines(argv, (extra_env, None), cap, on_line, on_err)
+    }
+
+    /// What every launch of this launcher starts from: the run's variables (the target's, the
+    /// run's folder, the lease and what the target's language adds), over fastgate's own unless
+    /// isolated, less the names it removes. A test database's hooks start from the same, so a hook
+    /// sees what its case sees and nothing the pass key misses.
+    pub fn launch_env(&self) -> fastgate_base::env::LaunchEnv {
+        fastgate_base::env::LaunchEnv {
+            set: self.env.clone(),
+            isolated: self.isolated_environment,
+            removed: self
+                .removed_env
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect(),
+        }
+    }
+
+    /// The launches of this launcher that run on `copy` of the target's test database, the one
+    /// launch each `copy` is made for. `None` binds nothing.
+    pub fn on<'c>(&'c self, copy: Option<&'c Copy>) -> On<'c> {
+        On {
+            launcher: self,
+            copy,
+        }
+    }
+
+    fn run_lines(
+        &self,
+        argv: &[String],
+        env: (&[(String, String)], Option<&Copy>),
+        cap: Option<Duration>,
+        on_line: &mut dyn FnMut(&str) -> bool,
+        on_err: &mut dyn FnMut(&str),
+    ) -> fastgate_diag::Result<Ended> {
         self.run_producer(
             argv,
-            extra_env,
+            env,
             cap,
             RunOutput::Lines {
                 stdout: &mut |line| on_line(line_text(line)),
@@ -347,9 +387,20 @@ impl Launcher {
         out: &mut dyn FnMut(&str),
         err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {
+        self.capture_lines(argv, None, cap, out, err)
+    }
+
+    fn capture_lines(
+        &self,
+        argv: &[String],
+        copy: Option<&Copy>,
+        cap: Option<Duration>,
+        out: &mut dyn FnMut(&str),
+        err: &mut dyn FnMut(&str),
+    ) -> fastgate_diag::Result<Ended> {
         self.run_producer(
             argv,
-            &[],
+            (&[], copy),
             cap,
             RunOutput::Lines {
                 stdout: &mut |line| {
@@ -380,7 +431,7 @@ impl Launcher {
             err: Some(err),
         };
         let output = RunOutput::Bounded(output, None);
-        self.run_producer(argv, extra_env, Some(cap), output)
+        self.run_producer(argv, (extra_env, None), Some(cap), output)
     }
 
     /// [`Launcher::run_bounded`] for a child beside native cases of its target. The caller freezes
@@ -400,13 +451,13 @@ impl Launcher {
             err: Some(err),
         };
         let output = RunOutput::Bounded(output, Some(beside));
-        self.run_producer(argv, extra_env, Some(cap), output)
+        self.run_producer(argv, (extra_env, None), Some(cap), output)
     }
 
     fn run_producer(
         &self,
         argv: &[String],
-        extra_env: &[(String, String)],
+        (extra_env, copy): (&[(String, String)], Option<&Copy>),
         cap: Option<Duration>,
         output: RunOutput<'_>,
     ) -> fastgate_diag::Result<Captured> {
@@ -424,7 +475,7 @@ impl Launcher {
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         self.note(&format!("$ {program}"));
-        let (args, producer) = self.start_producer(argv, extra_env, deadline)?;
+        let (args, producer) = self.start_producer(argv, (extra_env, copy), deadline)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = producer.id();
         let beside = match &output {
@@ -509,11 +560,11 @@ impl Launcher {
     fn start_producer(
         &self,
         argv: &[String],
-        extra_env: &[(String, String)],
+        (extra_env, copy): (&[(String, String)], Option<&Copy>),
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<(ChildArgs, Producer)> {
-        let env = self.child_env(extra_env);
-        let args = self.command_line(argv, env)?;
+        let (env, removed) = self.bound_env(extra_env, copy);
+        let args = self.command_line(argv, env, &removed)?;
         match self.spawn(&args, deadline) {
             Ok(producer) => Ok((args, producer)),
             Err(error) => {

@@ -81,7 +81,7 @@ pub struct Spec<'a> {
     /// startup checks.
     pub unexported: &'a [&'static str],
     /// Inherited environment variables to unset before applying `env`.
-    pub removed: &'a [&'static str],
+    pub removed: &'a [&'a str],
     /// Only the named variables reach the workload.
     pub isolated: bool,
     pub cwd: &'a Path,

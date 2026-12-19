@@ -56,8 +56,28 @@ pub struct RunFile {
     /// Set in the process that opened the session inside its own run.
     #[serde(skip)]
     pub(crate) within: Option<crate::target::Within>,
+    /// What the copies' hooks of a session inside a run start from, without any secret, so a
+    /// collection after a crash gives a before-drop hook the run's own folder and settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) launch: Option<fastgate_base::env::LaunchEnv>,
+    /// A keyed hash of each value `launch` left out as a secret, by name. A collection gives the
+    /// hook its own value of each name only when the hash proves it the run's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) withheld: BTreeMap<String, String>,
+    /// The names of inherited variables `launch` could not hold because they are not text. A
+    /// collection runs no hook without them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unwritable: Vec<String>,
     /// Where each case writes its record and its hooks' logs.
     pub cases_dir: PathBuf,
+}
+
+impl RunFile {
+    /// What the copies' hooks start from: the live session's own, else what the run file kept.
+    pub(crate) fn launch_env(&self) -> Option<&fastgate_base::env::LaunchEnv> {
+        let live = self.within.as_ref().map(|within| &within.env);
+        live.or(self.launch.as_ref())
+    }
 }
 
 impl std::fmt::Debug for RunFile {
@@ -227,6 +247,9 @@ impl RunFile {
             hook_socket: None,
             worker_scope: None,
             within: None,
+            launch: None,
+            withheld: BTreeMap::new(),
+            unwritable: Vec::new(),
             cases_dir: dir.join("identity/runs/0123456789abcdef"),
         }
     }

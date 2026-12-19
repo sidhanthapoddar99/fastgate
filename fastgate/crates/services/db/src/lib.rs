@@ -80,6 +80,8 @@ mod unused;
 #[cfg(target_os = "linux")]
 pub mod wire;
 #[cfg(target_os = "linux")]
+mod withheld;
+#[cfg(target_os = "linux")]
 pub mod wrap;
 
 #[cfg(target_os = "linux")]

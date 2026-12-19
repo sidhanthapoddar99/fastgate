@@ -5,6 +5,7 @@
 //! the answer of the phase before still holds. Each `(query, effective_env)` gets one `OnceLock`
 //! cell so two threads asking the same question wait for a single tool invocation.
 
+mod databases;
 mod kept;
 mod shared;
 
@@ -30,7 +31,7 @@ use std::time::{Duration, Instant};
 /// How long one question may take. A tool that stalls, such as Cargo waiting on a lock another
 /// build holds, makes the target run fresh instead of holding the run. Go's list of a large project
 /// reads thousands of folders, which takes half a minute while the disk has none of them at hand.
-const LIMIT: Duration = Duration::from_secs(60);
+pub const LIMIT: Duration = Duration::from_secs(60);
 
 /// The most a tool may print. A larger answer is refused, never cut.
 const MAX_BYTES: u64 = 32 << 20;
@@ -38,6 +39,16 @@ const MAX_BYTES: u64 = 32 << 20;
 /// How the reason ends when a tool ran to its end and gave no answer, such as a version manager that
 /// starts nothing here. Every other reason says the question itself failed.
 pub(super) const NO_ANSWER: &str = "did not succeed";
+
+/// A version manager's answer to which file it starts: `None` when it ran to its end and starts
+/// none here, an error when the question itself failed.
+pub fn manager_answer(asked: Result<String, String>) -> Result<Option<String>, String> {
+    match asked {
+        Ok(path) => Ok(Some(path)),
+        Err(why) if why.ends_with(NO_ANSWER) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
 
 type Asked = (ToolQuery, Vec<(OsString, OsString)>);
 type AnswerCell = Arc<OnceLock<Result<String, String>>>;
@@ -56,6 +67,8 @@ pub(super) struct Answers {
     moment: Mutex<Moment>,
     /// What the phase before answered, for the questions whose answer it settles.
     earlier: Option<Earlier>,
+    /// The state of each test database at each look.
+    databases: databases::States,
     /// Questions answered in this phase from `shared` rather than executed locally.
     shared_keys: Mutex<BTreeSet<Asked>>,
     /// Verified tool-probe stamps from this phase, moved into `earlier` on `next_phase()`.
@@ -129,6 +142,7 @@ impl Answers {
             recorded: None,
             moment: Mutex::default(),
             earlier: None,
+            databases: databases::States::default(),
             shared_keys: Mutex::default(),
             stamps: Mutex::default(),
             unshareable_probe: AtomicBool::new(false),
@@ -194,6 +208,7 @@ impl Answers {
     /// (such as version managers and Go settings) are asked fresh on confirmation while sound
     /// stamps and settled questions can verify cleanly.
     pub(super) fn begin_confirmation(&mut self) {
+        self.databases.forget();
         if self.has_shared() {
             self.reset();
             return;
@@ -217,6 +232,7 @@ impl Answers {
     /// Discards confirmation state after a failed confirmation while keeping coordinator records
     /// captured for unrelated missed siblings intact.
     pub(super) fn discard_confirmation(&mut self) {
+        self.databases.forget();
         self.earlier = None;
         self.local
             .get_mut()
@@ -229,6 +245,7 @@ impl Answers {
     /// may keep it, as [`Self::ask_settled_at`] says. A phase that asked nothing leaves the
     /// answers of the one before, which each use checks again.
     pub(super) fn next_phase(&mut self) {
+        self.databases.forget();
         let moment = self
             .moment
             .get_mut()
@@ -250,6 +267,17 @@ impl Answers {
             self.earlier = Earlier::of(moment, local, shared, stamps, shared_stamps, false);
         }
         self.recorded = None;
+    }
+
+    /// The state of the test database `name` at the look `files`, which `by` tells, asked once for
+    /// every target that names it.
+    pub(super) fn database_state(
+        &self,
+        name: &str,
+        files: &Arc<Files>,
+        by: Option<&dyn crate::database::Databases>,
+    ) -> Result<String, String> {
+        self.databases.state(name, files, by)
     }
 
     /// Notes that a snapshot of this phase took the look `files` at the checkout.

@@ -236,13 +236,25 @@ pub fn urls(rf: &RunFile, lease: &Lease) -> Urls {
 }
 
 /// The variables of the copy's test and hooks, over this process's own. A target's own variables
-/// stand between the two, without those that lead to another database.
+/// stand between the two, without those that lead to another database. A target's own variable
+/// hides an inherited one of its name before either is judged, as in the pass key and the record.
 fn bound_for(rf: &RunFile, urls: &Urls, lease: &Lease) -> fastgate_diag::Result<Bound> {
     let copy = lease.copy(rf);
-    let own = || rf.within.iter().flat_map(|within| &within.env);
+    let own = || rf.launch_env().into_iter().flat_map(|launch| &launch.set);
     let own_os = own().map(|(name, value)| (name.into(), value.into()));
+    let ambient = std::env::vars_os();
+    let inherited: Vec<_> = match rf.launch_env() {
+        Some(launch) => launch
+            .inherits(ambient)
+            .filter(|(name, _)| {
+                name.to_str()
+                    .is_none_or(|name| !launch.set.contains_key(name))
+            })
+            .collect(),
+        None => ambient.collect(),
+    };
     let mut bound = crate::bind::bind(
-        std::env::vars_os().chain(own_os),
+        inherited.into_iter().chain(own_os),
         &rf.env,
         urls,
         &copy,
@@ -262,6 +274,30 @@ fn bound_for(rf: &RunFile, urls: &Urls, lease: &Lease) -> fastgate_diag::Result<
         }
     }
     Ok(bound)
+}
+
+/// Tries a failed cleanup once more, which is as safe as the first try once nothing of the copy
+/// runs. A second failure strands the copy: its reservation may hold the server's room, so its
+/// session gives no more copies. Returns the first failure, and whether the second failed too.
+pub(crate) fn once_more(
+    rf: &RunFile,
+    first: fastgate_diag::Result<()>,
+    again: impl FnOnce() -> fastgate_diag::Result<()>,
+) -> Option<(Box<Diagnostic>, bool)> {
+    let failed = first.err()?;
+    let stranded = again().is_err();
+    if stranded {
+        strand(rf);
+    }
+    Some((failed, stranded))
+}
+
+/// Marks the session of `rf` as holding a copy or a room it could not return, so it gives no
+/// more copies.
+pub(crate) fn strand(rf: &RunFile) {
+    if let Some(within) = &rf.within {
+        within.stranded.set();
+    }
 }
 
 fn management(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Conn> {

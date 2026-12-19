@@ -155,7 +155,8 @@ fn assert_private_copy_state(session: &Session, copy: &handout::Handed) {
     }
     let log = std::fs::read_to_string(directory.join(format!("{}.log", copy.name))).unwrap();
     assert!(log.contains("copy: ********"));
-    assert!(log.contains("url: postgresql://"));
+    // A hook's log hides `DATABASE_URL` whole, as the run's own log does.
+    assert!(log.contains("url: ********"), "{log}");
     assert!(!log.contains(&copy.password));
     assert!(connect(&copy.urls[0]).query("SELECT 1").is_ok());
 }

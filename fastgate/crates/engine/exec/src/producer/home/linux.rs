@@ -130,7 +130,7 @@ impl LinuxHome {
         Ok(Composed {
             words,
             environment: env,
-            removed: spec.removed.to_vec(),
+            removed: spec.removed.iter().map(|&name| name.to_owned()).collect(),
             isolated: spec.isolated,
         })
     }

@@ -200,6 +200,7 @@ mod tests {
     fn runner() -> Run {
         Run {
             skips: Vec::new(),
+            database: None,
             kind: RunKind::Rust(RustTest {
                 build: RustBuild {
                     manifest: "Cargo.toml".into(),
@@ -219,7 +220,6 @@ mod tests {
                 doc_only: true,
                 filter: None,
                 case_wrap: Vec::new(),
-                database: None,
             }),
             cwd: None,
             wrap: vec![],

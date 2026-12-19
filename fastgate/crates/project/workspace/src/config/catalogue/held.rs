@@ -81,7 +81,7 @@ fn shown(node: &Node, path: &[&str], kind: &Kind) -> String {
 fn masked(value: Json) -> Json {
     match value {
         Json::String(text) => {
-            let mut passwords: Vec<&str> = crate::config::secret::url_passwords(&text).collect();
+            let mut passwords: Vec<&str> = fastgate_base::secret::url_passwords(&text).collect();
             if passwords.is_empty() {
                 return Json::String(text);
             }

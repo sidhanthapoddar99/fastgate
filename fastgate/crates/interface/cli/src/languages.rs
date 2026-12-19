@@ -77,7 +77,7 @@ pub(crate) fn of_project<T>(
         .with_notes(&notes);
     let pytest = || folder(CacheShare::Pytest);
     let python = Python::new(&pytest).with_databases(&databases);
-    let mut languages = run(&go, &python, &web, &cmake, &rust);
+    let mut languages = run(&go, &python, &web, &cmake, &rust).with_databases(&databases);
     languages.go_flags = FLAGS.clone();
     use_languages(&languages)
 }

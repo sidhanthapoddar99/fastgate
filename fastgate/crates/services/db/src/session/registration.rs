@@ -7,7 +7,7 @@ pub(super) fn write_run_file(
     server: &server::Server,
     db: &Database,
     template: &str,
-    row: &RunRow,
+    (row, within): (&RunRow, Option<&crate::target::Within>),
     options: &SessionOptions,
     grant: crate::capacity::Grant,
     (worker, worker_scope): (Option<Worker>, Option<fastgate_base::RunId>),
@@ -20,6 +20,14 @@ pub(super) fn write_run_file(
         let timings = cases_dir.join(crate::timing::HANDOUT_DIR);
         let _ = fastgate_base::fs::atomic::create_dir(&timings)?;
     }
+    let (launch, withheld, unwritable) = match within {
+        Some(within) => {
+            let recorded = within.env.recorded(std::env::vars_os());
+            let proofs = crate::withheld::proofs(&server.dir, &recorded.withheld)?;
+            (Some(recorded.launch), proofs, recorded.unwritable)
+        }
+        None => Default::default(),
+    };
     let file = RunFile {
         format: FORMAT,
         run: row.run.clone(),
@@ -46,6 +54,9 @@ pub(super) fn write_run_file(
         hook_socket: worker,
         worker_scope,
         within: None,
+        launch,
+        withheld,
+        unwritable,
         cases_dir,
     };
     let path = runs.join(format!("{}.json", row.run));

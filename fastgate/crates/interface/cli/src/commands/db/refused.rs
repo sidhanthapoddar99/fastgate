@@ -7,7 +7,6 @@ use fastgate_queue::Lease;
 use fastgate_run::database;
 use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -38,7 +37,7 @@ impl database::Databases for Databases {
     fn open(
         &self,
         _: &str,
-        _: &BTreeMap<String, String>,
+        _: &fastgate_base::env::LaunchEnv,
         _: Instant,
     ) -> fastgate_diag::Result<Arc<dyn database::Session>> {
         Err(fastgate_db::unavailable().into())

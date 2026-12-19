@@ -95,7 +95,7 @@ impl Project {
         crate::common::write_test_project(&file, text.replace(from, to)).unwrap();
     }
 
-    fn home(&self) -> PathBuf {
+    pub(super) fn home(&self) -> PathBuf {
         self.sample.home.path().join("fastgate")
     }
 
@@ -124,14 +124,14 @@ impl Project {
         names
     }
 
-    fn status(&self) -> Value {
+    pub(super) fn status(&self) -> Value {
         let out = self.command(&["db", "status", "--json"]).output().unwrap();
         assert_json_exit(&out, 0)
     }
 
     /// No copy and no session is left on the server, which still runs.
     #[track_caller]
-    fn assert_nothing_left(&self) {
+    pub(super) fn assert_nothing_left(&self) {
         let status = self.status();
         let shard = &status["db"]["servers"][0]["shards"][0];
         assert_eq!(shard["copies"], json!([]), "{status}");
@@ -145,13 +145,13 @@ pub(super) fn dir_of(project: &Project) -> &Path {
 }
 
 /// What the case `name` saw, in the order its source writes it.
-fn saw(project: &Project, name: &str) -> Vec<String> {
+pub(super) fn saw(project: &Project, name: &str) -> Vec<String> {
     let text = std::fs::read_to_string(project.seen.join(name)).unwrap();
     text.split('\n').map(str::to_owned).collect()
 }
 
 /// A connection by `url`, as the case that was given it would open one.
-fn connect(url: &str) -> Conn {
+pub(super) fn connect(url: &str) -> Conn {
     let rest = url.strip_prefix("postgresql://").expect("a URL");
     let (sign_in, place) = rest.split_once('@').expect("a user");
     let (user, password) = sign_in.split_once(':').expect("a password");
@@ -211,6 +211,29 @@ fn cases_run_beside_each_other_on_copies_of_their_own() {
     std::fs::remove_file(project.seen.join("hold")).unwrap();
     let out = starter.finish();
     assert!(out.status.success());
+    project.assert_nothing_left();
+}
+
+/// A connection setting that the runner adds of its own, from Cargo's `[env]`, never reaches a
+/// case bound to its copy: the same rule takes it away as takes away an inherited one.
+#[test]
+fn a_connection_the_runner_adds_never_reaches_a_case() {
+    let project = Project::new();
+    let cargo_env =
+        "[env]\nPGSERVICE = \"inert\"\nOTHER = \"postgres://inert@127.0.0.1:1/inert\"\n";
+    project.write(".cargo/config.toml", cargo_env);
+    crate::common::commit(dir_of(&project), "Cargo adds connection settings");
+    let out = project.command(&["run", "db", "--json"]).output().unwrap();
+    crate::common::assert_json_exit(&out, 0);
+    for name in ["a", "b"] {
+        let case = saw(&project, name);
+        assert_eq!(case[0], case[1], "{name}: both names lead to the copy");
+        assert_eq!(
+            case[4..],
+            ["", "", "own", ""],
+            "{name}: no other database is named"
+        );
+    }
     project.assert_nothing_left();
 }
 
@@ -526,7 +549,7 @@ fn a_wrapped_case_that_prints_its_copy_shows_no_password() {
 /// The run failed on the case, and neither its log nor its output shows the password the case
 /// printed.
 #[track_caller]
-fn assert_no_password(project: &Project, out: &std::process::Output) {
+pub(super) fn assert_no_password(project: &Project, out: &std::process::Output) {
     let printed =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     let password = std::fs::read_to_string(project.seen.join("password")).unwrap_or_else(|error| {

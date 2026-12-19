@@ -265,6 +265,7 @@ fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
         skips: Vec::new(),
+        database: None,
     };
     let check = Check {
         inputs: PassInputs {
