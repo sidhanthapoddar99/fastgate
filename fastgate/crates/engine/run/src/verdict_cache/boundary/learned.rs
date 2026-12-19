@@ -3,7 +3,7 @@
 //! as at an input: a file that changed in between stores no pass, and one that stayed joins the new
 //! pass. A missing or stale record costs nothing but this protection.
 
-use super::observed::{BOUND, exclude_name, stamp_unchanged};
+use super::observed::{BOUND, stamp_unchanged};
 use crate::contract::ToolReplay;
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
@@ -93,7 +93,6 @@ impl Run<'_> {
         }
         let top = self.place.repo.top.clone();
         let whole = pending.before.inputs().whole();
-        let uncovered = whole.map_or(&[][..], |whole| whole.uncovered());
         for (path, was) in &pending.learned.before {
             let now = revision(&top, path);
             // A missing file has only a historical name. Keep the refusal without
@@ -107,8 +106,7 @@ impl Run<'_> {
             }
             let late = now.as_ref().and_then(Identity::changed);
             let changed = |run: &mut Self| {
-                let name = exclude_name(uncovered, Path::new(path));
-                run.warn_changed(&target.name, Path::new(path), &name);
+                run.warn_changed(&target.name, Path::new(path));
                 Some(format!(
                     "{}, which an earlier pass read, changed during the command, so no pass is stored",
                     run.redactor().ignored_description(Path::new(path))

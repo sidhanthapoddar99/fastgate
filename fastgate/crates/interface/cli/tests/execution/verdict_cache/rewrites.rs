@@ -286,7 +286,7 @@ fn protected_ignored_rewrite_has_no_config_line_in_the_saved_reason() {
     let reason = why(&doc);
     assert!(reason.contains("protected"), "{reason}");
     assert!(
-        !reason.contains("rewrites =") && !reason.contains("exclude"),
+        !reason.contains("rewrites =") && !reason.contains(".fastignore"),
         "{reason}"
     );
 }

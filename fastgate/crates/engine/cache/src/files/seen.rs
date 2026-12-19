@@ -6,7 +6,6 @@ use crate::outputs::excluded;
 use fastgate_base::forbidden;
 use fastgate_base::fs::regular;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -99,7 +98,7 @@ pub(super) struct Look {
     pub(super) hashed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(super) root: PathBuf,
     /// Names that the config takes out of the key.
-    pub(super) exclude: BTreeSet<String>,
+    pub(super) exclude: fastgate_workspace::config::FastIgnore,
     pub(super) quiet: Time,
     pub(super) until: Instant,
 }

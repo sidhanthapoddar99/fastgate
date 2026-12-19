@@ -1,4 +1,4 @@
-//! `.fastgate/.fastignore` as text, for a writer that changes its lines: every comment stays as
+//! `.fastignore` as text, for a writer that changes its lines: every comment stays as
 //! written. The loader checks the result before it is written.
 
 /// The lines that name paths, in order.

@@ -101,7 +101,7 @@ Let each test set up the data it reads, because a step's containers stay up betw
 | a target that needs a specific input, even one outside its boundary | `reads` on the target | `02_config.md` § Targets |
 | a target whose work another target does too | `covered-by` | `02_config.md` § Targets |
 | generated files that Git tracks | give them to the target of the code that uses them, and to the target of their source too when it checks them | `02_config.md` § Selection: from changed paths to targets |
-| files that a build or a test writes into the checkout | write them outside it. Else, when no test reads one, git-ignore it and name it in `[cache] exclude` | `04_reuse.md` § A target runs every time? |
+| files that a build or a test writes into the checkout | write them outside it. Else, when no test reads one, git-ignore it and name it in `.fastignore` | `04_reuse.md` § A target runs every time? |
 | untracked files that a tool leaves and that are no change | `[selection] ignore-untracked` | `02_config.md` § Other sections |
 | a Go or Rust program that reads files outside its package | target `reads` for paths that must select the target. Use `.fastgate/reads.toml` for additional program inputs | `04_reuse.md` § The reads table |
 
@@ -135,7 +135,7 @@ Let each test set up the data it reads, because a step's containers stay up betw
 
 ## 4. Verify
 
-1. Check the config, its project fragments and the lockfiles against Git's tracked files. `fastgate check` uses the index to find missing paths. Check that `.gitignore` ignores none of the config's files, or no pass is ever stored (`02_config.md` § The project's `.fastgate/` folder).
+1. Check the config, its project fragments and the lockfiles against Git's tracked files. `fastgate check` uses the index to find missing paths. Confirm Git tracks every shared config and `.fastignore` file (`02_config.md` § The project's `.fastgate/` folder).
 2. Run `fastgate check`. Fix errors before relying on selection. Inspect each warning. A tracked README may be intentional, while a tracked source file outside every boundary may reveal a missing path.
 3. Run `fastgate plan` to see the default targets. Use `fastgate plan --explain <path>` for a source file from each project, a shared input, an ignored doc and a forced include. Compare the result with the map from the survey.
 4. Compare each CI command with the target or unit that runs it. Match its features, flags and variables. Report any command that stays in CI.

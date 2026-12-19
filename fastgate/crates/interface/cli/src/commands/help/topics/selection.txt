@@ -19,6 +19,11 @@ the merge base with REF, including staged, unstaged and untracked paths.
      A boundary's include can bring a default-ignored file back into scope.
   5. A selected covering target can do the work of a target that names it in covered-by.
 
+A .fastignore file applies from its folder down, even to tracked paths. For example,
+a root /logs/ rule leaves bench-data/logs in scope. The same rule in web/.fastignore
+applies to web/logs. Keep rules that affect only one boundary in its own ignore list.
+Changing a .fastignore file changes the project config. Commit the file before reuse.
+
 If every change is ignored, the run does no work and exits 0. If nothing changed, the run
 exits 3. Ask for a plan to see the reasons before running tests.
 

@@ -2,8 +2,7 @@
 
 use super::kind::toml_text;
 use super::{Held, Kind, Origin, Places};
-use crate::config::load::folder::Part;
-use crate::config::load::{self, LayerKind, fastignore};
+use crate::config::load::{self, LayerKind};
 use crate::config::tree::Node;
 use crate::config::tree::source::Source;
 use serde_json::Value as Json;
@@ -20,24 +19,11 @@ pub(super) fn values(
         .rev()
         .filter_map(|layer| Some((layer, layer.tree.at(path)?)))
         .map(|(layer, node)| Held {
-            value: written(layer, places, path).unwrap_or_else(|| shown(node, path, kind)),
+            value: shown(node, path, kind),
             origin: origin(layer, places, &node.source),
             file: place(layer, &node.source),
         })
         .collect()
-}
-
-/// The ignore list as `.fastgate/.fastignore` writes it, one path per line. The loader turns each
-/// line into globs; a person edits the lines.
-fn written(layer: &load::Layer, places: &Places, path: &[&str]) -> Option<String> {
-    let file = layer.file.as_deref()?;
-    if path != ["ignore"] || places.part(file) != Some(Part::Ignored) {
-        return None;
-    }
-    let text = std::fs::read_to_string(file).ok()?;
-    let items = fastignore::lines_of(&text).into_iter().map(Json::String);
-    let items: Vec<Json> = items.collect();
-    Some(toml_text(&Json::Array(items)))
 }
 
 /// Where a layer's value comes from: a file a person edits here, another file, a variable or a

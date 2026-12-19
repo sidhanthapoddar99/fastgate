@@ -82,7 +82,7 @@ fn a_git_ignored_file_the_target_includes_counts_by_content() {
         ignore(dir, "/generated/");
         write(dir, "generated/schema.json", "ok\n");
         let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
-                      include-ignored = ['generated/schema.json']\n";
+                      reads = ['generated/schema.json']\n";
         crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
         let body = format!("{READS_DATA}\n    {}", reads_ok("generated/schema.json"));
         package(dir, "a", "", &body);
@@ -101,7 +101,7 @@ fn a_git_ignored_credential_file_the_target_includes_still_counts_by_its_size() 
         ignore(dir, "/fixtures/");
         write(dir, "fixtures/.env.fixture", "one\n");
         let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
-                      include-ignored = ['fixtures/.env.fixture']\n";
+                      reads = ['fixtures/.env.fixture']\n";
         crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
     });
     ran(&sample);

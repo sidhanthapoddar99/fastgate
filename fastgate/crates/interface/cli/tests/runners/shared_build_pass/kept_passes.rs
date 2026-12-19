@@ -224,7 +224,7 @@ fn witness() {
         "FG6034 must cap named files at three: {cause}"
     );
     assert!(
-        cause.contains("run again if you edited them") && cause.contains("[cache] exclude"),
+        cause.contains("run again if you edited them") && cause.contains(".fastignore"),
         "FG6034 must include edit/test advice: {cause}"
     );
 
@@ -233,7 +233,7 @@ fn witness() {
     assert_eq!(text_exit, 0, "stdout={out}\nstderr={err}");
     let combined = format!("{out}\n{err}");
     assert!(
-        combined.contains("mathlib/out1.txt") && combined.contains("[cache] exclude"),
+        combined.contains("mathlib/out1.txt") && combined.contains(".fastignore"),
         "plain text FG6034 must show changed files and advice:\nstdout={out}\nstderr={err}"
     );
 }

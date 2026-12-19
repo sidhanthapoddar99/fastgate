@@ -24,7 +24,7 @@ install_config() {      # $1 = checkout, $2 = the config's name, $3... = extra f
     mapfile -t helpers < "$source/extra-files" || return 1
     set -- "${helpers[@]}"
   fi
-  for file in "$source"/.fastgate/boundaries/*.toml "$source"/.fastgate/{.fastignore,reads.toml}; do
+  for file in "$source"/.fastgate/boundaries/*.toml "$source"/{.fastignore,.fastgate/reads.toml}; do
     [[ -f $file ]] || continue
     own+=("${file#"$source"/}")
   done
@@ -35,7 +35,7 @@ install_config() {      # $1 = checkout, $2 = the config's name, $3... = extra f
   # Older receipts only recorded the config name. Recover ownership from the
   # installer commit, leaving files supplied by the project untouched.
   if [[ -f $note && ! -f $note.files ]]; then
-    for file in "$checkout"/.fastgate/boundaries/*.toml "$checkout"/.fastgate/{.fastignore,reads.toml}; do
+    for file in "$checkout"/.fastgate/boundaries/*.toml "$checkout"/{.fastignore,.fastgate/.fastignore,.fastgate/reads.toml}; do
       [[ -f $file && ! -e $source/${file#"$checkout"/} ]] || continue
       old=${file#"$checkout"/}
       if [[ $(git -C "$checkout" log -1 --format='%an %s' -- "$old") == 'fastgate-bench fastgate config for the benchmark' ]]; then
@@ -45,7 +45,7 @@ install_config() {      # $1 = checkout, $2 = the config's name, $3... = extra f
   elif [[ -f $note.files ]]; then
     while IFS= read -r old; do
       case $old in
-        .fastgate/boundaries/*.toml|.fastgate/.fastignore|.fastgate/reads.toml)
+        .fastgate/boundaries/*.toml|.fastignore|.fastgate/.fastignore|.fastgate/reads.toml)
           [[ $old != *..* && ! -e $source/$old ]] || continue
           removed+=("$old")
           ;;

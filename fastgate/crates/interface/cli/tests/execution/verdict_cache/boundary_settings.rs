@@ -5,7 +5,7 @@ use crate::common::{Sample, commit, document};
 use serde_json::Value;
 
 const FRONT: &str = ".fastgate/boundaries/front.toml";
-const IGNORED: &str = ".fastgate/.fastignore";
+const IGNORED: &str = ".fastignore";
 
 /// One target that reads `web/input`, in a boundary whose extra lines are `front`.
 fn project(front: &str) -> Sample {
@@ -98,7 +98,7 @@ fn a_boundarys_file_must_be_committed_before_its_lines_decide_a_pass() {
 
 #[test]
 fn the_ignore_list_must_be_committed_before_its_lines_decide_a_pass() {
-    let texts = ["web/gen/\n", "web/gen/\n!/web/gen/out.txt\n"];
+    let texts = ["web/gen/*\n", "web/gen/*\n!/web/gen/out.txt\n"];
     decides_once_committed(&project(""), IGNORED, texts);
 }
 

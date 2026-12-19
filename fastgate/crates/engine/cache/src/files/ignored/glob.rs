@@ -1,10 +1,10 @@
 //! The globs and folders of a [`Wanted`], for paths relative to the checkout's top.
 
-use super::{Wanted, excluded};
+use super::Wanted;
 use crate::Unkeyable;
 use crate::globs::{GlobScope, literal};
 use fastgate_workspace::boundary::{Scope, Tracking};
-use std::collections::BTreeSet;
+
 use std::path::{Path, PathBuf};
 
 pub(super) struct Globs {
@@ -102,13 +102,24 @@ impl Globs {
                 })
     }
 
-    /// The path counts although `exclude` takes one of its names out, because the config names it
-    /// more closely.
-    pub(super) fn lifts(&self, path: &str, exclude: &BTreeSet<String>) -> bool {
-        let also = |path| self.also.includes(path) || self.also.can_contain(path);
+    /// An explicit read may use a folder alias. A linked tree added by
+    /// the walk itself must not recursively enlist every alias inside it.
+    pub(super) fn declared(&self, path: &str, dir: bool) -> bool {
+        self.inside(path).is_some_and(|own| {
+            self.also.includes(own)
+                || self.reads.includes(own)
+                || dir && (self.also.can_contain(own) || self.reads.can_contain(own))
+        })
+    }
+
+    /// Explicit inputs override project exclusions. A matching prefix justifies
+    /// entering a folder, never retaining an unrelated file inside it.
+    pub(super) fn lifts(&self, path: &str, dir: bool) -> bool {
         let at = Path::new(path);
-        let near = |start: &PathBuf| at.starts_with(start) || start.starts_with(at);
-        let mut starts = self.starts.iter().filter(|start| excluded(exclude, start));
-        self.inside(path).is_some_and(also) || starts.any(near)
+        self.declared(path, dir)
+            || self
+                .whole
+                .iter()
+                .any(|folder| at.starts_with(folder) || dir && folder.starts_with(at))
     }
 }

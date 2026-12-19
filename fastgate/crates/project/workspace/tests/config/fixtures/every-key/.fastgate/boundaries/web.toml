@@ -20,7 +20,7 @@ selection = "opt-in"
 
 [target.web-types]
 git-ignore = true
-include-ignored = ["fixtures/**"]
+reads = ["fixtures/**"]
 rung = "typecheck"
 runner = "tsc"
 root = "apps/web"

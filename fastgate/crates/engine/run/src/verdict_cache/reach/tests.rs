@@ -5,7 +5,6 @@ mod routes;
 use super::{Reach, reach};
 use fastgate_cache::files::Files;
 use fastgate_workspace::git::Repo;
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -39,7 +38,7 @@ fn with_images(dir: &Path, cwd: &str, argv: &[&str], images: bool) -> Result<Rea
     let files = Files::look(
         &repo,
         &dir.join(".git/index-of-files"),
-        &BTreeSet::new(),
+        &Default::default(),
         until,
     );
     let files = files.expect("a look");

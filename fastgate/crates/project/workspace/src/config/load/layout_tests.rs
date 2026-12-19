@@ -132,8 +132,8 @@ fn a_file_whose_name_is_no_boundarys_and_a_stray_file_are_refused() {
 #[test]
 fn the_ignore_list_reads_like_a_gitignore_and_the_last_line_decides() {
     let text = api("paths = ['**']\nignore = ['api/gen/**']\n");
-    let list = "# notes\n*.log\n!/api/keep.log\n/out/\n!/out/kept/\n/out/kept/big.bin\n/a/{b}/\n";
-    let loaded = loads(&[(API, &text), (".fastgate/.fastignore", list)]);
+    let list = "# notes\n*.log\n!/api/keep.log\n/out/\n!/out/\n/out/*\n!/out/kept/\n/out/kept/big.bin\n/a/{b}/\n";
+    let loaded = loads(&[(API, &text), (".fastignore", list)]);
     let scope = Scope::new(&loaded.project, "t").unwrap();
     let counted = |path: &str| scope.matches(path, Tracked);
     for path in [
@@ -162,16 +162,13 @@ fn the_ignore_list_reads_like_a_gitignore_and_the_last_line_decides() {
 #[test]
 fn a_line_that_cannot_be_kept_is_refused_at_its_place() {
     let text = api("paths = ['api/**']\n");
-    let files = [
-        (API, text.as_str()),
-        (".fastgate/.fastignore", "ok\n\na\\\\b\n"),
-    ];
+    let files = [(API, text.as_str()), (".fastignore", "ok\n\na\\\n")];
     let (code, file, line, why) = one(&files);
     assert_eq!(
         (code, file.as_str(), line),
-        ("FG2054", ".fastgate/.fastignore", Some(3))
+        ("FG2054", ".fastignore", Some(3))
     );
-    assert!(why.contains("backslash"), "{why}");
+    assert!(why.contains("escape") || why.contains("backslash"), "{why}");
 }
 
 #[test]
@@ -183,7 +180,7 @@ fn an_ignore_list_in_a_local_file_names_the_files_place() {
     ];
     let (code, _, _, why) = one(&files);
     assert_eq!(code, "FG2018");
-    assert!(why.contains(".fastgate/.fastignore"), "{why}");
+    assert!(why.contains(".fastignore"), "{why}");
 }
 
 /// Each part of the old layout gives one error, at its own place, with the command that converts
@@ -253,4 +250,43 @@ fn a_local_file_still_changes_a_boundary_and_adds_a_target_of_its_own() {
     assert!(loaded.project.boundary["api"].value.docs.is_some());
     let selection = loaded.tree.at(&["target", "mine", "selection"]).unwrap();
     assert_eq!(selection.to_json(), "opt-in");
+}
+
+#[test]
+fn removed_ignore_settings_point_to_the_migration_at_their_source() {
+    let api = api("paths = ['api/**']\n");
+    for (file, text, key) in [
+        (
+            ".fastgate/.fastignore",
+            "logs".into(),
+            ".fastgate/.fastignore",
+        ),
+        (
+            "fastgate.toml",
+            "[cache]\nexclude = []".into(),
+            "cache.exclude",
+        ),
+        (
+            "fastgate.local.toml",
+            "[cache]\ninclude-ignored = []".into(),
+            "cache.include-ignored",
+        ),
+        (
+            API,
+            format!("include-ignored = []\n{api}"),
+            "boundary.api.include-ignored",
+        ),
+        (
+            API,
+            format!("{api}include-ignored = []"),
+            "target.t.include-ignored",
+        ),
+    ] {
+        let (_, at, _, why) = one(&[(API, &api), (file, &text)]);
+        assert_eq!(at, file);
+        assert!(
+            why.contains(key) && why.contains("fastgate config migrate"),
+            "{why}"
+        );
+    }
 }

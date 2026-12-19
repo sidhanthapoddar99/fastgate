@@ -1,0 +1,99 @@
+//! A read names the spelling the process opens. A Git row for the
+//! destination, or its absence, says nothing about the links on that path.
+
+use super::{Take, Walk};
+use crate::files::stamp::refused;
+use crate::files::{Files, Kind, Stop};
+use fastgate_base::path::slashes;
+use std::path::Path;
+
+impl Walk<'_> {
+    pub(in crate::files::ignored) fn explicit_reads(
+        &mut self,
+        files: &Files,
+        loose: &[String],
+    ) -> Result<(), Stop> {
+        let mut expand = false;
+        for read in &self.wanted.reads {
+            if crate::globs::pattern(&read.glob) {
+                expand = true;
+                continue;
+            }
+            let own = self.wanted.project.join(&read.glob);
+            let path = slashes(&own).ok_or_else(|| refused(".", "has an invalid declared read"))?;
+            expand |= self.read_path(&path, files)?;
+        }
+        if expand {
+            self.expand_reads(files)?;
+            // A glob and a literal use the same proof. The normal walk has
+            // already enumerated the names, including through folder links.
+            let found = self
+                .folders
+                .iter()
+                .flat_map(|folder| &folder.files)
+                .chain(loose);
+            let names: Vec<_> = found
+                .filter(|path| self.globs.declared(path, false))
+                .cloned()
+                .collect();
+            for name in names {
+                self.read_path(&name, files)?;
+            }
+        }
+        Ok(())
+    }
+
+    // A pattern can cross a listed directory link. Git never lists its
+    // descendants under that name, even in a partly tracked directory.
+    fn expand_reads(&mut self, files: &Files) -> Result<(), Stop> {
+        for (path, kind) in files.listed_kinds() {
+            if matches!(
+                kind,
+                Some(Kind::File | Kind::Blob | Kind::Private | Kind::Absent)
+            ) || !self.globs.declared(path, true)
+            {
+                continue;
+            }
+            let full = self.look.root.join(path);
+            if self.globs.declared(path, false) || super::is_link(&full) && full.is_dir() {
+                self.read_path(path, files)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolve the exact path first. A regular file already in the checkout
+    /// index has a content stamp. Other files need one under the read name.
+    fn read_path(&mut self, path: &str, files: &Files) -> Result<bool, Stop> {
+        self.check_time(path)?;
+        let own = Path::new(path);
+        if fastgate_base::forbidden(own) || self.chains.contains_key(path) {
+            return Ok(self.folder_links.contains(path));
+        }
+        let full = self.look.root.join(own);
+        let lost = || {
+            refused(
+                path,
+                "has an unresolved link destination or missing declared input",
+            )
+        };
+        let (chain, real) = self.chain(path, &full, true).ok_or_else(lost)?;
+        let meta = real.symlink_metadata().map_err(|_| lost())?;
+        if meta.is_dir() {
+            if real != full && super::is_link(&full) {
+                self.folder_links.insert(path.to_owned());
+                self.resolved.insert(path.to_owned(), Some(real));
+                self.chains.insert(path.to_owned(), chain);
+                self.folder(path.to_owned(), Take::Named)?;
+            }
+            return Ok(true);
+        }
+        if !meta.is_file() {
+            return Err(lost());
+        }
+        if real != full || files.file(own).is_none_or(|file| file.kind != Kind::File) {
+            self.chains.insert(path.to_owned(), chain);
+        }
+        Ok(false)
+    }
+}

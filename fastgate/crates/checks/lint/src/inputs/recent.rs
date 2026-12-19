@@ -150,12 +150,17 @@ impl Scanner<'_> {
                 return Err(invalid());
             }
             let child = path.join(OsStr::from_bytes(name.to_bytes()));
-            if self.window.left_out.leaves_out(&child) {
+            let meta = at(&child, statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW))?;
+            let kind = FileType::from_raw_mode(meta.st_mode);
+            if self
+                .window
+                .left_out
+                .leaves_out(&child, kind == FileType::Directory)
+            {
                 continue;
             }
-            let meta = at(&child, statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW))?;
             at(&child, self.window.check(&meta))?;
-            match FileType::from_raw_mode(meta.st_mode) {
+            match kind {
                 FileType::Directory => {
                     if !self.closed_scratch_dir(&child, &fd, name, &meta)? {
                         todo.push(child);

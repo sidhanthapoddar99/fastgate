@@ -39,7 +39,6 @@ budget = "30s"
 env = { OWN = "own", OTHER = "postgres://dev@127.0.0.1:1/dev" }
 
 [cache]
-exclude = ["target"]
 
 [target.plain]
 runner = "command"
@@ -79,6 +78,7 @@ impl Project {
         project.write(".gitignore", "/target\n");
         fixture::lock(dir_of(&project), "db-fixture");
         project.write("fastgate.toml", &crate::common::bounded(CONFIG));
+        project.write(".fastignore", "/target/\n");
         commit(dir_of(&project), "a crate with database cases");
         project
     }
@@ -93,6 +93,7 @@ impl Project {
         let text = crate::common::project_text(&file).unwrap();
         assert!(text.contains(from), "{text}");
         crate::common::write_test_project(&file, text.replace(from, to)).unwrap();
+        self.write(".fastignore", "/target/\n");
     }
 
     pub(super) fn home(&self) -> PathBuf {

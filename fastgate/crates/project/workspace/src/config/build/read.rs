@@ -20,6 +20,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         }
     }
     ProjectFile {
+        fastignore: Default::default(),
         config_dir: section(top, "config-dir", sink),
         general: section(top, "general", sink),
         test: section(top, "test", sink),

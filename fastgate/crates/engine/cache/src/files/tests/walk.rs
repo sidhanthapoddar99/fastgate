@@ -95,12 +95,16 @@ fn only_a_glob_that_spells_a_known_folder_out_looks_into_it() {
 }
 
 #[test]
-fn an_excluded_name_leaves_a_folder_out_at_any_depth_until_a_read_spells_it_out() {
+fn an_explicit_read_glob_reaches_only_matching_paths_in_a_project_exclusion() {
     let mut fixture = ignoring("/out/\n");
     fixture.exclude = ["reports".into()].into();
     assert!(!sees(&fixture, &all(), "out/reports/x.json"));
     assert!(sees(&fixture, &all(), "out/x.json"));
-    for (glob, seen) in [("**/*.json", false), ("out/reports/*.json", true)] {
+    for (glob, seen) in [
+        ("**/*.json", true),
+        ("out/reports/*.json", true),
+        ("**/other/*.json", false),
+    ] {
         let wanted = Wanted {
             reads: globs(&[glob]),
             ..all()

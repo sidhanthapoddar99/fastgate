@@ -67,16 +67,16 @@ fn more_than_50000_ignored_entries_mean_a_fresh_run_that_names_the_folder() {
     let files = fixture.look();
     let why = of(&files, &all()).err().expect("no key").0;
     let folder = why.split('`').nth(1).expect("the exhausting folder");
-    let name = folder.strip_prefix("dist/").expect("its nested listing");
+    let _name = folder.strip_prefix("dist/").expect("its nested listing");
     assert!(why.contains("50,000"), "{why}");
     assert!(
-        why.contains(&format!("add `{name}` to `[cache] exclude`")),
+        why.contains(&format!("add `/{folder}` to `.fastignore`")),
         "{why}"
     );
     let small = Wanted::default();
     let found = of(&files, &small).expect("a Rust target does not look there");
     assert_eq!(found.unwatched, names(&[".other", "dist"]));
-    fixture.exclude = [name.into()].into();
+    fixture.exclude = [format!("/{folder}")].into();
     of(&fixture.look(), &all()).expect("the line that the reason names helps");
 }
 
@@ -166,8 +166,8 @@ fn an_empty_folder_a_run_made_is_left_out_by_the_name_it_is_told_by() {
     let now = of(&after, &all()).expect("read");
     let moved = was.moved(&now);
     assert_eq!(moved, names(&["web/.made/"]));
-    let line = now.line(&moved[0]);
-    assert_eq!(line, ".made");
+    let line = "/web/.made".to_owned();
+    assert!(fixture.exclude.hint(&moved[0]).unwrap().contains(&line));
     fixture.exclude = [line].into();
     let left_out = || ignored(&fixture, &all()).files();
     let with = left_out();

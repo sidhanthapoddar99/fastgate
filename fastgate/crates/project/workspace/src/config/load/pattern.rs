@@ -1,4 +1,4 @@
-//! One line of `.fastgate/.fastignore`, turned into the project globs an ignore list holds. A line
+//! Migration only. One legacy settings line converted into project globs. A line
 //! means what it means in a `.gitignore` at the project root:
 //!
 //! - a line that ends with `/` names a folder: everything below it;

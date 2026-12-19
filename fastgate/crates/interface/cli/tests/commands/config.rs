@@ -151,22 +151,23 @@ fn check_reports_warnings_and_still_passes() {
 
 #[test]
 fn check_lists_skipped_input_boundaries_and_warns_about_the_legacy_list() {
+    let target = TARGET.replace("['fastgate.toml']", "['fastgate.toml', 'app/**/*.rs']");
     let p = Project::new(&[
         (
             "fastgate.toml",
-            &format!(
-                "[cache]\ndefault-excludes = false\ninclude-ignored = ['app/fixtures']\n{TARGET}cache-inputs = 'declared'\nreads = ['app/**/*.rs']\n"
-            ),
+            &format!("[cache]\ndefault-excludes = false\n{target}cache-inputs = 'declared'\n"),
         ),
         (
             ".gitignore",
             "/app/generated/\n/app/fixtures/\n/app/node_modules/\n/unrelated/\n",
         ),
         ("app/generated/stale.rs", "ignored"),
+        (".fastignore", "!/app/fixtures/\n"),
         ("app/fixtures/download.rs", "included"),
         ("app/node_modules/native.rs", "managed"),
-        ("unrelated/stale.rs", "outside the read glob"),
+        ("unrelated/stale.rs", "outside the owner glob"),
     ]);
+    p.git(&["commit", "-qm", "declare ignored and restored folders"]);
     let (doc, out) = p.json(&["check", "--json"], &[]);
     assert_eq!(out.status.code(), Some(0), "{doc}");
     let hints: Vec<_> = doc["hints"]
@@ -176,10 +177,14 @@ fn check_lists_skipped_input_boundaries_and_warns_about_the_legacy_list() {
         .filter_map(serde_json::Value::as_str)
         .filter(|hint| hint.starts_with("declared input globs"))
         .collect();
-    assert_eq!(
-        hints,
-        ["declared input globs skip Git-ignored \"app/generated/\""]
+    assert_eq!(hints.len(), 1, "{doc}");
+    let hint = hints[0];
+    assert!(
+        hint.starts_with("declared input globs skip Git-ignored \"app/generated/\""),
+        "{hint}"
     );
+    assert!(hint.contains("`/app/generated` to `.fastignore`"), "{hint}");
+    assert!(hint.contains("`!/app/generated`"), "{hint}");
     assert!(
         doc["diagnostics"]
             .as_array()
@@ -761,6 +766,57 @@ fn migrate(project: &Project, flags: &[&str]) -> (serde_json::Value, Option<i32>
 }
 
 #[test]
+fn config_migrate_previews_one_ignore_file_and_keeps_the_source_until_apply() {
+    let project = old_project();
+    let root = project.dir.path();
+    let main = format!(
+        "{OLD_KEYS}\n[cache]\nexclude = ['logs']\ninclude-ignored = ['logs/report.json']\n"
+    );
+    std::fs::write(root.join("fastgate.toml"), &main).unwrap();
+    let (preview, code, text) = migrate(&project, &["--dry-run"]);
+    assert_eq!((code, text), (Some(0), main), "{preview}");
+    assert!(!root.join(".fastignore").exists());
+    assert!(
+        preview["files"].as_array().unwrap().iter().any(|file| {
+            file["diff"]
+                .as_str()
+                .is_some_and(|diff| diff.contains("+!/logs/report.json"))
+        }),
+        "{preview}"
+    );
+    let (applied, code, text) = migrate(&project, &[]);
+    assert_eq!(code, Some(0), "{applied}");
+    assert!(text.contains("min-version") && !text.contains("include-ignored"));
+    assert_eq!(
+        std::fs::read_to_string(root.join(".fastignore")).unwrap(),
+        "logs\n!/logs/\n/logs/*\n!/logs/report.json\n"
+    );
+    assert_eq!(migrate(&project, &["--check"]).1, Some(0));
+}
+
+#[test]
+fn config_migrate_preserves_tracked_files_under_an_old_cache_name() {
+    let project = old_project();
+    let root = project.dir.path();
+    write(root, "bench-data/logs/dev/test-build", "a tracked input");
+    project.git(&["add", "--", "bench-data"]);
+    std::fs::write(
+        root.join("fastgate.toml"),
+        format!("{OLD_KEYS}\n[cache]\nexclude = ['logs']\n"),
+    )
+    .unwrap();
+    let (report, code, _) = migrate(&project, &[]);
+    assert_eq!(code, Some(0), "{report}");
+    let lines = std::fs::read_to_string(root.join(".fastignore")).unwrap();
+    let rules =
+        fastgate_workspace::config::FastIgnore::parse([(".fastignore".into(), lines)].into())
+            .unwrap();
+    assert!(rules.keeps(Path::new("bench-data/logs/dev/test-build"), false));
+    assert!(rules.skips(Path::new("bench-data/logs/dev/debug"), false));
+    assert!(rules.skips(Path::new("logs/latest"), false));
+}
+
+#[test]
 fn config_migrate_shows_the_change_and_writes_nothing_when_asked_to() {
     let project = old_project();
     let (dry, code, text) = migrate(&project, &["--dry-run"]);
@@ -883,7 +939,10 @@ fn protected_ignored_glob_hints_do_not_repeat_secret_names() {
     let p = Project::new(&[
         (
             "fastgate.toml",
-            &format!("{TARGET}cache-inputs = 'declared'\nreads = ['app/**/*.rs']\n"),
+            &format!(
+                "{}cache-inputs = 'declared'\n",
+                TARGET.replace("['fastgate.toml']", "['fastgate.toml', 'app/**/*.rs']")
+            ),
         ),
         (".gitignore", "/app/*/\n"),
         ("app/private-hint-12/input.rs", "ignored"),

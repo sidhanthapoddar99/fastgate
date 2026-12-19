@@ -3,7 +3,7 @@
 use super::{Request, boundary::verify_repo_prefix, refusal};
 use crate::Unkeyable;
 use fastgate_base::forbidden;
-use fastgate_workspace::config::CacheSection;
+use fastgate_workspace::config::{FastIgnore, project::ProjectFile};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Pattern, matcher::PatternSet};
 use std::{
@@ -57,10 +57,11 @@ pub(super) struct Exclusions<'a> {
     root: &'a Path,
     repo: &'a Repo,
     visible: &'a [String],
-    names: BTreeSet<&'a str>,
+    names: BTreeSet<&'static str>,
+    rules: &'a FastIgnore,
     protected: BTreeSet<PathBuf>,
     ignored: BTreeMap<PathBuf, bool>,
-    git_ignored: Option<GitIgnored>,
+    git_ignored: Option<GitIgnored<'a>>,
     linked: Option<Linked>,
     until: Instant,
 }
@@ -85,10 +86,9 @@ impl<'a> Exclusions<'a> {
     ) -> Result<Self, Unkeyable> {
         let git_ignored = entries
             .filter(|_| enabled_for(request.project, unit))
-            .map(|entries| GitIgnored::new(entries, request.project, unit))
-            .transpose()?;
+            .map(|entries| GitIgnored::new(entries, &request.project.fastignore));
         let mut exclusions = Self::build(
-            &request.project.cache,
+            request.project,
             root,
             repo,
             visible,
@@ -129,14 +129,14 @@ impl<'a> Exclusions<'a> {
     }
 
     pub(super) fn for_hints(
-        cache: &'a CacheSection,
+        project: &'a ProjectFile,
         root: &'a Path,
         repo: &'a Repo,
         until: Instant,
-        ignored: GitIgnored,
+        ignored: GitIgnored<'a>,
     ) -> Self {
         Self::build(
-            cache,
+            project,
             root,
             repo,
             &[],
@@ -147,19 +147,16 @@ impl<'a> Exclusions<'a> {
     }
 
     fn build(
-        cache: &'a CacheSection,
+        project: &'a ProjectFile,
         root: &'a Path,
         repo: &'a Repo,
         visible: &'a [String],
         until: Instant,
-        git_ignored: Option<GitIgnored>,
+        git_ignored: Option<GitIgnored<'a>>,
         linked: Option<Linked>,
     ) -> Self {
-        let mut names: BTreeSet<_> = cache
-            .exclude
-            .iter()
-            .map(|name| name.value.as_str())
-            .collect();
+        let mut names: BTreeSet<&str> = BTreeSet::new();
+        let cache = &project.cache;
         if git_ignored.is_some() || cache.default_excludes.value {
             names.extend(STORES);
         }
@@ -171,6 +168,7 @@ impl<'a> Exclusions<'a> {
             repo,
             visible,
             names,
+            rules: &project.fastignore,
             protected: BTreeSet::new(),
             ignored: BTreeMap::new(),
             git_ignored,
@@ -187,10 +185,9 @@ impl<'a> Exclusions<'a> {
         let Some(git) = &self.git_ignored else {
             return Ok(false);
         };
-        if !git.skip(path, may_be_directory) {
+        let Some((boundary, directory)) = git.boundary(path) else {
             return Ok(false);
-        }
-        let (boundary, directory) = git.boundary(path).expect("an ignored entry");
+        };
         if is_store(boundary)
             && (directory
                 || self
@@ -201,8 +198,9 @@ impl<'a> Exclusions<'a> {
         {
             let path = boundary.to_path_buf();
             self.record_store(&path)?;
+            return Ok(true);
         }
-        Ok(true)
+        Ok(stays_ignored(self.rules, path, may_be_directory))
     }
 
     pub(super) fn verify_store_prefix(&mut self, start: &Path) -> Result<(), Unkeyable> {
@@ -213,7 +211,7 @@ impl<'a> Exclusions<'a> {
         let Some(store) = store else {
             return Ok(());
         };
-        if !git.skip(start, true) && !git.excludes_directory(start) {
+        if !git.skip(start, true) && !self.rules.skips(start, true) {
             return Ok(());
         }
         if git
@@ -264,7 +262,7 @@ impl<'a> Exclusions<'a> {
         path.ancestors()
             .skip(1)
             .take_while(|parent| parent.starts_with(start))
-            .all(|parent| !git.skip(parent, true) && !git.excludes_directory(parent))
+            .all(|parent| !git.skip(parent, true) && !self.rules.skips(parent, true))
     }
 
     pub(super) fn skips_private(&self, path: &Path) -> bool {
@@ -280,10 +278,21 @@ impl<'a> Exclusions<'a> {
         self.git_ignored.is_none()
     }
 
-    pub(super) fn excludes_directory(&self, path: &Path) -> bool {
-        self.git_ignored
-            .as_ref()
-            .is_some_and(|git| git.excludes_directory(path))
+    /// A negation can reopen just one file under a default exclusion. In that case
+    /// the walk enters the ignored directory but must still leave its siblings out.
+    pub(super) fn excluded(&self, path: &Path, directory: bool, named: &NamedDirs) -> bool {
+        if self.rules.is_empty() {
+            return false;
+        }
+        if self.rules.skips(path, directory) {
+            return true;
+        }
+        !self.ignored.is_empty()
+            && path.ancestors().skip(1).any(|ancestor| {
+                self.ignored.get(ancestor) == Some(&true)
+                    && ancestor.to_str().is_some_and(|text| !named.includes(text))
+            })
+            && stays_ignored(self.rules, path, directory)
     }
 
     pub(super) fn named(&self, pattern: &Pattern) -> NamedDirs {
@@ -358,7 +367,7 @@ impl<'a> Exclusions<'a> {
         if is_store(path) {
             self.record_store(path)?;
         }
-        Ok(true)
+        Ok(stays_ignored(self.rules, path, true))
     }
 
     /// Refuses the key, or finds what the store leads to for the hints.
@@ -407,6 +416,11 @@ impl<'a> Exclusions<'a> {
     pub(super) fn next_source(&mut self) -> Option<PathBuf> {
         self.linked.as_mut()?.sources.pop_first()
     }
+}
+
+/// Both Git and built-in skips must allow a negative rule to reach its match.
+fn stays_ignored(rules: &FastIgnore, path: &Path, directory: bool) -> bool {
+    !(rules.keeps(path, directory) || directory && rules.may_keep_below(path))
 }
 
 fn is_store(path: &Path) -> bool {

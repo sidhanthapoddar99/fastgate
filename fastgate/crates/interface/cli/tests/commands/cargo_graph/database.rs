@@ -153,13 +153,10 @@ fn a_file_moved_between_databases_runs_the_targets_of_both() {
 }
 
 /// Git names no ignored file, so a new seed that Git ignores selects nothing by itself. A target
-/// that counts such files says so with `include-ignored`, and the change then looks it up.
+/// that counts such files says so with `reads`, and the change then looks it up.
 #[test]
 fn an_ignored_seed_selects_the_target_that_counts_ignored_files() {
-    assert_eq!(
-        planned(&ignored_seed("include-ignored = ['db/*.sql']\n")),
-        ["api"]
-    );
+    assert_eq!(planned(&ignored_seed("reads = ['db/*.sql']\n")), ["api"]);
     assert_eq!(planned(&ignored_seed("")), Vec::<String>::new());
 }
 

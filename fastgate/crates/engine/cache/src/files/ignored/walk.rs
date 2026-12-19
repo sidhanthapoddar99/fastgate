@@ -4,6 +4,7 @@
 mod kind;
 mod links;
 mod list;
+mod reads;
 #[cfg(test)]
 mod tests;
 pub(super) use kind::runs;
@@ -12,14 +13,14 @@ pub(super) use links::Chain;
 use super::cover::Cover;
 use super::glob::Globs;
 use super::packages::Packages;
-use super::{Wanted, excluded, name, node, noise, python};
+use super::{Wanted, name, node, noise, python};
 use crate::files::Stop;
 use crate::files::seen::Look;
 use crate::files::stamp::refused;
 use crate::outputs::{Outputs, Proof};
 use fastgate_workspace::git::Repo;
 use kind::{Child, Kind, known};
-use list::{CargoFolder, check_buffer};
+use list::CargoFolder;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -63,8 +64,8 @@ pub(super) struct Walk<'a> {
     /// The links to folders that lie where the key looks, whatever the walk makes of them. What
     /// lies behind one counts where it lies, which a key over some folders may not hold.
     pub(super) folder_links: BTreeSet<String>,
-    /// Omitted file links whose destinations must count with the link text.
-    pub(super) file_links: BTreeMap<String, Chain>,
+    /// Links whose intermediate hops must count with the outer link text.
+    pub(super) chains: BTreeMap<String, Chain>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
     /// Pending Cargo listings. A platform can also hold profile folders.
@@ -98,7 +99,7 @@ impl<'a> Walk<'a> {
             uncovered: Vec::new(),
             counted: Vec::new(),
             folder_links: BTreeSet::new(),
-            file_links: BTreeMap::new(),
+            chains: BTreeMap::new(),
             resolved: BTreeMap::new(),
             programs: BTreeMap::new(),
             generated: BTreeSet::new(),
@@ -124,7 +125,7 @@ impl<'a> Walk<'a> {
         {
             return Ok(());
         }
-        match self.take(path, Take::Named) {
+        match self.take(path, Take::Named, true) {
             Some(take) => {
                 // Git lists a link as a file, so a folder entry that is a link leads to a folder.
                 if is_link(&self.look.root.join(path)) {
@@ -150,8 +151,8 @@ impl<'a> Walk<'a> {
     pub(super) fn loose(&mut self, path: &str) -> Result<bool, Stop> {
         let folder = path.rsplit_once('/').map_or(".", |(parent, _)| parent);
         self.check_time(folder)?;
-        if self.globs.file(path) {
-            let named = self.globs.named(path);
+        if self.globs.file(path) || self.look.exclude.keeps(path.as_ref(), false) {
+            let named = self.globs.named(path) || self.look.exclude.keeps(path.as_ref(), false);
             if named || !noise(path, is_link(&self.look.root.join(path))) {
                 if named || self.wanted.seen.takes(path) {
                     self.count(folder)?;
@@ -172,9 +173,9 @@ impl<'a> Walk<'a> {
     /// Takes a folder that holds no file and that Git does not ignore.
     pub(super) fn empty_folder(&mut self, path: &str) -> Result<(), Stop> {
         self.check_time(path)?;
-        let take = self.take(path, Take::Named);
+        let take = self.take(path, Take::Named, true);
         let takes = take.is_some_and(|take| take != Take::Named);
-        let out = excluded(&self.look.exclude, Path::new(path)) || self.output(path);
+        let out = self.output(path);
         if takes && !out && self.globs.folder(path) {
             self.count(path)?;
             self.counted.push(path.to_owned());
@@ -214,16 +215,20 @@ impl<'a> Walk<'a> {
     }
 
     /// How much counts at `path`, below a folder of which `above` counts. `None` for nothing.
-    fn take(&self, path: &str, above: Take) -> Option<Take> {
-        if self.output(path) {
-            return None;
-        }
-        let out = excluded(&self.look.exclude, name(path).as_ref());
+    fn take(&self, path: &str, above: Take, dir: bool) -> Option<Take> {
+        let out = self.look.exclude.skips(path.as_ref(), dir);
         Some(match above {
-            _ if self.globs.named(path) => Take::Whole,
+            _ if self.globs.named(path) || self.look.exclude.keeps(path.as_ref(), dir) => {
+                Take::Whole
+            }
             Take::Whole | Take::Seen if !out => above,
             _ if self.wanted.seen.takes(path) && !out => Take::Seen,
-            _ if self.wanted.seen.below(path) || self.globs.below(path) => Take::Named,
+            _ if self.wanted.seen.below(path)
+                || self.globs.below(path)
+                || self.look.exclude.may_keep_below(path.as_ref()) =>
+            {
+                Take::Named
+            }
             _ => return None,
         })
     }
@@ -237,14 +242,22 @@ impl<'a> Walk<'a> {
         if self.output(path) {
             return Ok(());
         }
+        if self.folder_links.contains(path)
+            && !self.chains.contains_key(path)
+            && self.globs.declared(path, true)
+        {
+            self.trace_folder(path)?;
+        }
         let by_name = known(name(path));
-        let traverse = self.globs.folder(path);
+        let restore = self.look.exclude.may_keep_below(path.as_ref());
+        let traverse = restore || self.globs.folder(path);
         if take != Take::Whole && !traverse && !self.installed_or_built(path) {
             return self.omit(path);
         }
         // A broad read still uses installation records for dependencies.
         // Only a direct mention of the store asks for individual files.
-        let spelled = self.globs.spells(path)
+        let spelled = restore
+            || self.globs.spells(path)
             || self.globs.scoped() && traverse && by_name != Some(Kind::Node);
         // Only a link reaches here with a cache's name, because a folder with one is an output.
         if by_name == Some(Kind::Cache) && !spelled {
@@ -260,7 +273,7 @@ impl<'a> Walk<'a> {
                 (children, kind)
             }
         };
-        if by_name.is_none() && kind == Kind::Cache && !self.lifted(path, Proof::Tagged) {
+        if by_name.is_none() && kind == Kind::Cache && !self.lifted(path, true, Proof::Tagged) {
             return Ok(());
         }
         if kind != Kind::Files {
@@ -274,7 +287,9 @@ impl<'a> Walk<'a> {
         // A folder of a known kind that the config spells out counts as far as it is named.
         let take = match kind {
             Kind::Files => take,
-            _ if self.globs.named(path) => Take::Whole,
+            _ if self.globs.named(path) || self.look.exclude.keeps(path.as_ref(), true) => {
+                Take::Whole
+            }
             _ => Take::Named,
         };
         let holds_a_file = children.iter().any(|child| !child.folder);
@@ -292,26 +307,32 @@ impl<'a> Walk<'a> {
     /// read that spells the folder out lifts a name or a tag, and a closer name lifts an excluded
     /// one. Nothing lifts what a step writes.
     pub(super) fn output(&self, path: &str) -> bool {
-        self.proof(path).is_some()
+        self.proof(path, true).is_some()
     }
 
-    fn proof(&self, path: &str) -> Option<Proof> {
-        let proof = self.outputs.ignored_last(Path::new(path))?;
+    pub(super) fn proof(&self, path: &str, dir: bool) -> Option<Proof> {
+        let proof = if dir && self.look.exclude.skips(path.as_ref(), true) {
+            Proof::Excluded
+        } else {
+            self.outputs.ignored_last(Path::new(path))?
+        };
         // A link leads elsewhere, so its name says nothing of the folder it leads to: that
         // folder's own files decide, as they did before names made outputs.
         let by_text = matches!(proof, Proof::Cache | Proof::Made);
-        if by_text && is_link(&self.look.root.join(path)) || self.lifted(path, proof) {
+        if by_text && is_link(&self.look.root.join(path)) || self.lifted(path, dir, proof) {
             return None;
         }
         Some(proof)
     }
 
-    fn lifted(&self, path: &str, proof: Proof) -> bool {
+    fn lifted(&self, path: &str, dir: bool, proof: Proof) -> bool {
         match proof {
             Proof::Made => false,
-            Proof::Excluded => self.globs.lifts(path, &self.look.exclude),
+            Proof::Excluded => self.globs.lifts(path, dir),
             Proof::Tool | Proof::Tagged | Proof::Cache => {
-                self.globs.spells(path) || self.globs.named(path)
+                self.globs.spells(path)
+                    || self.globs.named(path)
+                    || self.look.exclude.may_keep_below(path.as_ref())
             }
         }
     }
@@ -354,7 +375,7 @@ impl<'a> Walk<'a> {
 
     fn kept(&self) -> usize {
         let files = self.folders.last().map_or(0, |folder| folder.files.len());
-        files + self.folder_links.len() + self.file_links.len()
+        files + self.folder_links.len() + self.chains.len()
     }
 
     fn child(
@@ -366,20 +387,20 @@ impl<'a> Walk<'a> {
     ) -> Result<(), Stop> {
         // A link counts by its text where a tool's root or a cache's name leaves it out, because
         // it may lead elsewhere while neither folder changes. Nobody reads an excluded one.
-        let proof = self.proof(&at);
+        let proof = self.proof(&at, child.folder);
         let named = !matches!(proof, None | Some(Proof::Excluded | Proof::Made));
-        if child.folder_link && (named || self.take(&at, take).is_some()) {
+        if child.folder_link && (named || self.take(&at, take, child.folder).is_some()) {
             self.folder_links.insert(at.clone());
         }
         if proof.is_some() {
             return Ok(());
         }
-        let Some(take) = self.take(&at, take) else {
+        let Some(take) = self.take(&at, take, child.folder) else {
             self.omit(&at)?;
             return Ok(());
         };
         if child.folder {
-            check_buffer(&at, next.len() + 1)?;
+            self.check_buffer(&at, next.len() + 1)?;
             next.push((at, take));
         } else if take == Take::Whole
             || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
@@ -410,7 +431,7 @@ impl<'a> Walk<'a> {
             Kind::Node if whole || self.wanted.node => {
                 let none = BTreeSet::new();
                 let generated = node::installed(self.look, path, &none, &mut self.packages, whole)?;
-                check_buffer(path, self.generated.len() + generated.len())?;
+                self.check_buffer(path, self.generated.len() + generated.len())?;
                 self.generated.extend(generated);
                 self.installed.push(path.to_owned());
             }
@@ -441,17 +462,18 @@ impl<'a> Walk<'a> {
 const VENDOR: &[&str] = &["modules.txt", "composer/installed.json"];
 
 /// Why an ignored folder means a fresh run, with the line that leaves it out.
-pub(super) fn too_much(folder: &str, what: &str) -> Stop {
+pub(super) fn too_much(
+    rules: &fastgate_workspace::config::FastIgnore,
+    folder: &str,
+    what: &str,
+) -> Stop {
     if folder == "." {
         return refused(folder, what);
     }
-    let line = name(folder);
-    refused(
-        folder,
-        &format!(
-            "{what}. If no test reads any folder named `{line}`, add `{line}` to `[cache] exclude`"
-        ),
-    )
+    match rules.hint(Path::new(folder)) {
+        Some(hint) => refused(folder, &format!("{what}. {hint}")),
+        None => refused(folder, what),
+    }
 }
 
 /// Whether `path` is a link.

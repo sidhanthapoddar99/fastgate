@@ -66,14 +66,14 @@ fn a_source_with_no_native_checker_still_fails_coverage() {
 }
 
 /// The gate fixture with a lint command that reads `app/gen/schema.txt`, which Git ignores and
-/// the unit names in its own `include-ignored`.
+/// the unit names in its own `reads`.
 fn with_ignored_input() -> Sample {
     let sample = fixture();
     let root = sample.dir.path();
-    let schema = unit_at("app-schema", "lint", "app/gen/schema.txt")
-        + "include-ignored = [\"app/gen/**\"]\n";
+    let schema = unit_at("app-schema", "lint", "app/gen/schema.txt");
     crate::common::write(root, "fastgate.toml", &format!("{CONFIG}{schema}"));
     crate::common::write(root, ".gitignore", "app/gen/\n");
+    crate::common::write(root, ".fastignore", "!/app/gen/**\n");
     commit(root, "a lint command over an ignored schema");
     sample
 }
@@ -363,9 +363,10 @@ fn an_ignored_input_selects_the_followers_of_its_reader() {
     let sample = fixture();
     let root = sample.dir.path();
     // The reader holds the schema to be present; its follower holds it to keep every field.
-    let tables = "\n[boundary.schema]\npaths = [\"app/gen/schema.txt\"]\n[target.schema-valid]\nboundary = 'schema'\nrunner = \"command\"\nrung = \"lint\"\ncommand = [\"test\", \"-s\", \"app/gen/schema.txt\"]\ncache-inputs = \"declared\"\nreads = [\"app/gen/schema.txt\"]\ninclude-ignored = [\"app/gen/**\"]\n[target.schema-compatible]\nboundary = 'schema'\nrunner = \"command\"\nrung = \"lint\"\nfollows = [\"schema-valid\"]\ncommand = [\"/bin/sh\", \"-c\", \"! grep -q removed app/gen/schema.txt\"]\ncache-inputs = \"never\"\n";
+    let tables = "\n[boundary.schema]\npaths = [\"app/gen/schema.txt\"]\n[target.schema-valid]\nboundary = 'schema'\nrunner = \"command\"\nrung = \"lint\"\ncommand = [\"test\", \"-s\", \"app/gen/schema.txt\"]\ncache-inputs = \"declared\"\nreads = [\"app/gen/schema.txt\"]\n[target.schema-compatible]\nboundary = 'schema'\nrunner = \"command\"\nrung = \"lint\"\nfollows = [\"schema-valid\"]\ncommand = [\"/bin/sh\", \"-c\", \"! grep -q removed app/gen/schema.txt\"]\ncache-inputs = \"never\"\n";
     crate::common::write(root, "fastgate.toml", &format!("{CONFIG}{tables}"));
     crate::common::write(root, ".gitignore", "app/gen/\n");
+    crate::common::write(root, ".fastignore", "!/app/gen/**\n");
     commit(root, "a schema check and its follower");
     fs::create_dir_all(root.join("app/gen")).unwrap();
     fs::write(root.join("app/gen/schema.txt"), "field removed\n").unwrap();
@@ -384,13 +385,7 @@ fn an_ignored_input_of_a_test_selects_its_native_followers_whole() {
     let sample = fixture();
     let root = sample.dir.path();
     // `app-tests` counts the generated `app/b.ts`, which Git ignores; Ruff and tsc follow it.
-    let tests = "cache-inputs = \"declared\"\nboundary = 'lane-app-tests'\n";
-    let config = CONFIG.replacen(
-        tests,
-        &format!("{tests}include-ignored = [\"app/b.ts\"]\n"),
-        1,
-    );
-    crate::common::write(root, "fastgate.toml", &config);
+    crate::common::write(root, ".fastignore", "!/app/b.ts\n");
     crate::common::write(root, ".gitignore", "app/b.ts\n");
     commit(root, "the tests count a generated module");
     fs::write(root.join("app/b.ts"), "export const broken = '';").unwrap();

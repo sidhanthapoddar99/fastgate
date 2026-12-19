@@ -6,13 +6,13 @@
 //! - a root that the target's own tool names, such as Cargo's target folder or `GOCACHE`, whether
 //!   it exists yet or not;
 //! - a folder that holds a `CACHEDIR.TAG` with the signature that the tag's own definition gives;
-//! - a name that the project's committed `[cache] exclude` takes out;
+//! - a name that the project's committed `.fastignore` takes out;
 //! - a name of the one list of caches, [`fastgate_base::ignored::CACHES`], in a path Git ignores;
 //! - a glob that a step before the target says it writes, in a path Git ignores.
 //!
 //! What Git tracks, or the config names as a read, is an input wherever it lies, so nobody asks
 //! about it. A file that Git would add is asked with [`Outputs::untracked`], where only a tool's
-//! root, a tag and `[cache] exclude` prove anything: a name such as `coverage` is also a source
+//! root, a tag and `.fastignore` prove anything: a name such as `coverage` is also a source
 //! folder, and only Git's ignore is the project's word that a folder so named is not source. A
 //! path that Git ignores is asked with [`Outputs::ignored`], where every proof counts.
 //! An empty folder, which Git can neither track, ignore nor list, holds no source, so it is
@@ -22,7 +22,7 @@ use crate::Unkeyable;
 use crate::globs::GlobScope;
 use fastgate_base::ignored::CACHES;
 use fastgate_workspace::select::Pattern;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -40,7 +40,7 @@ pub enum Proof {
     Tagged,
     /// A name of the shared list of caches.
     Cache,
-    /// A name that `[cache] exclude` takes out.
+    /// A name that `.fastignore` takes out.
     Excluded,
     /// A step before the target writes it.
     Made,
@@ -56,7 +56,7 @@ pub struct Outputs {
     roots: Vec<PathBuf>,
     /// The tool's roots elsewhere, resolved, such as a folder in fastgate's home.
     elsewhere: Vec<PathBuf>,
-    exclude: BTreeSet<String>,
+    exclude: fastgate_workspace::config::FastIgnore,
     made: Option<GlobScope>,
     made_globs: Vec<String>,
     /// Whether each folder looked at holds a tag, so a folder is read once.
@@ -82,7 +82,7 @@ impl Outputs {
         top: &Path,
         project: &Path,
         roots: &[PathBuf],
-        exclude: &BTreeSet<String>,
+        exclude: &fastgate_workspace::config::FastIgnore,
         made: &[Pattern],
     ) -> Result<Self, Unkeyable> {
         let mut inside = Vec::new();
@@ -120,7 +120,7 @@ impl Outputs {
         handoff: OutputsHandoff,
         top: &Path,
         project: &Path,
-        exclude: &BTreeSet<String>,
+        exclude: &fastgate_workspace::config::FastIgnore,
         root: &Path,
     ) -> Option<Self> {
         let made = if handoff.made_globs.is_empty() {
@@ -148,6 +148,9 @@ impl Outputs {
     /// The proof that `path`, relative to the checkout's top and ignored by Git, is an output,
     /// found from its names alone. It reads nothing, so a walk asks it before it opens a folder.
     pub fn ignored(&self, path: &Path) -> Option<Proof> {
+        if self.exclude.keeps(path, false) {
+            return None;
+        }
         self.ignored_by(path, path)
     }
 
@@ -158,7 +161,7 @@ impl Outputs {
     }
 
     /// The proof that the file `path`, relative to the checkout's top, which Git would add, is an
-    /// output: a tool's root, `[cache] exclude`, or a tag in a folder above it, read once each.
+    /// output: a tool's root, `.fastignore`, or a tag in a folder above it, read once each.
     pub fn untracked(&self, path: &Path) -> Option<Proof> {
         let tagged = || {
             let above = path.ancestors().skip(1);
@@ -169,30 +172,34 @@ impl Outputs {
                 .into_iter()
                 .any(|folder| self.tagged(&self.top.join(folder)))
         };
+        if self.exclude.keeps(path, false) {
+            return None;
+        }
         self.named(path)
             .or_else(|| tagged().then_some(Proof::Tagged))
     }
 
     /// Whether a walk that goes down from the checkout's top leaves the absolute folder `folder`
-    /// out whole: a tool's root or a name that `[cache] exclude` takes out. It reads nothing, and
+    /// out whole: a tool's root or a name that `.fastignore` takes out. It reads nothing, and
     /// it holds for a folder that may hold a file Git lists. A caller that lists the folder and
     /// sees [`TAG`] in it asks [`tagged`].
     pub fn prune(&self, folder: &Path) -> bool {
-        self.prune_by(folder, |own| self.named(own))
+        self.prune_by(folder, |own| self.folder(own).or_else(|| self.named(own)))
     }
 
     /// [`Outputs::prune`] for a folder that the caller knows Git ignores, where a name on the list
     /// of caches and a step's outputs prove it too.
     pub fn prune_ignored(&self, folder: &Path) -> bool {
-        self.prune_by(folder, |own| self.ignored(own))
+        self.prune_by(folder, |own| self.folder(own).or_else(|| self.ignored(own)))
     }
 
     /// A read audit must see unexpected reads inside tool roots and tagged
     /// folders. Keep explicit exclusions, and named caches and declared step
     /// outputs where Git lists no source.
     pub fn prune_for_audit(&self, path: &Path, listed: bool) -> bool {
-        excluded(&self.exclude, path)
+        self.exclude.skips(path, true)
             || !listed
+                && !self.exclude.may_keep_below(path)
                 && (path
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -202,13 +209,20 @@ impl Outputs {
 
     fn prune_by(&self, folder: &Path, inside: impl Fn(&Path) -> Option<Proof>) -> bool {
         match folder.strip_prefix(&self.top) {
-            Ok(own) => inside(own).is_some(),
+            Ok(own) => !self.exclude.may_keep_below(own) && inside(own).is_some(),
             Err(_) => self.elsewhere.iter().any(|root| folder.starts_with(root)),
         }
     }
 
-    /// The proofs that hold for any path: a tool's root and `[cache] exclude`.
+    /// The proofs that hold for any path: a tool's root and `.fastignore`.
+    fn folder(&self, path: &Path) -> Option<Proof> {
+        self.exclude.skips(path, true).then_some(Proof::Excluded)
+    }
+
     fn named(&self, path: &Path) -> Option<Proof> {
+        if self.exclude.keeps(path, false) {
+            return None;
+        }
         if self.roots.iter().any(|root| path.starts_with(root)) {
             return Some(Proof::Tool);
         }
@@ -264,9 +278,8 @@ pub fn cache_name(name: &str) -> bool {
 }
 
 /// Whether the config takes out one of the path's names.
-pub(crate) fn excluded(exclude: &BTreeSet<String>, path: &Path) -> bool {
-    let named = |name: &str| exclude.contains(name);
-    !exclude.is_empty() && path.iter().any(|name| name.to_str().is_some_and(named))
+pub(crate) fn excluded(exclude: &fastgate_workspace::config::FastIgnore, path: &Path) -> bool {
+    exclude.skips(path, false)
 }
 
 /// `root` with its links resolved as far as it exists, and the rest as named. A root with `..`

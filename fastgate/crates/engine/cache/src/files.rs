@@ -77,7 +77,7 @@ pub struct Files {
     root: PathBuf,
     /// The folder of the indexes.
     folder: PathBuf,
-    exclude: BTreeSet<String>,
+    exclude: fastgate_workspace::config::FastIgnore,
     heads: Vec<git::Head>,
     index: [u8; 32],
     /// The checkout and its submodules.
@@ -106,12 +106,12 @@ struct Kept {
 
 impl Files {
     /// Looks at the checkout of `repo`. `folder` holds the index of each checkout. `exclude` is
-    /// the config's list of names: it takes out untracked files, and credential files that Git
-    /// does not vouch for. A look that runs out of time keeps what it finished for the next one.
+    /// the project rules. Scoped looks omit incidental bytes. A checkout-wide look keeps
+    /// ordinary files until each target restores its declared reads.
     pub fn look(
         repo: &Repo,
         folder: &Path,
-        exclude: &BTreeSet<String>,
+        exclude: &fastgate_workspace::config::FastIgnore,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
         Self::look_with(repo, folder, exclude, until, None)
@@ -120,7 +120,7 @@ impl Files {
     pub(crate) fn look_with(
         repo: &Repo,
         folder: &Path,
-        exclude: &BTreeSet<String>,
+        exclude: &fastgate_workspace::config::FastIgnore,
         until: Instant,
         scopes: Option<Arc<Scopes>>,
     ) -> Result<Self, Unkeyable> {
@@ -167,6 +167,10 @@ impl Files {
     }
 
     /// The checkout's top, resolved.
+    pub fn exclusions(&self) -> &fastgate_workspace::config::FastIgnore {
+        &self.exclude
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

@@ -31,7 +31,7 @@ fn every_kind() -> Place {
         "[[skip]]\ntarget = 'py'\ncase = 'tests/test_pay.py test_refund'\nreason = 'down'\nuntil = 2099-01-01\n",
     );
     put(".fastgate/local/mine.toml", "[test]\nthreads = 4\n");
-    put(".fastgate/.fastignore", "*.snap\n");
+    put(".fastignore", "*.snap\n");
     place
 }
 
@@ -59,7 +59,7 @@ fn every_other_file_is_listed_once_with_its_role_and_keys() {
     assert_eq!(role(".fastgate/skip.toml").role, "skip list");
     let local = role(".fastgate/local/mine.toml");
     assert_eq!((local.role, local.layer), ("local file", Layer::Local));
-    let ignored = role(".fastgate/.fastignore");
+    let ignored = role(".fastignore");
     assert_eq!(
         (ignored.role, ignored.layer),
         ("ignore list", Layer::Project)

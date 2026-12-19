@@ -47,7 +47,7 @@ impl Window {
         };
         let mut trees = roots.trees.iter().cloned().collect::<Vec<_>>();
         for entry in &roots.entries {
-            scan.visit(entry, &mut trees)?;
+            scan.visit(entry, &mut trees, false)?;
         }
         while let Some(path) = trees.pop() {
             scan.tree(&path, &mut trees)?;
@@ -79,8 +79,8 @@ impl Scan<'_> {
         for entry in path.read_dir()? {
             let entry = entry?;
             let child = entry.path();
-            if entry.file_name() != ".git" && !self.window.left_out.leaves_out(&child) {
-                self.visit(&child, trees)?;
+            if entry.file_name() != ".git" {
+                self.visit(&child, trees, true)?;
             }
         }
         if file::id_at(&path)? != id {
@@ -89,14 +89,17 @@ impl Scan<'_> {
         self.window.check(&directory.metadata()?)
     }
 
-    fn visit(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
-        let seen = self.see(path, trees);
+    fn visit(&mut self, path: &Path, trees: &mut Vec<PathBuf>, listed: bool) -> io::Result<()> {
+        let seen = self.see(path, trees, listed);
         at(path, seen)
     }
 
-    fn see(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
+    fn see(&mut self, path: &Path, trees: &mut Vec<PathBuf>, listed: bool) -> io::Result<()> {
         safe(path)?;
         let meta = path.symlink_metadata()?;
+        if listed && self.window.left_out.leaves_out(path, meta.is_dir()) {
+            return Ok(());
+        }
         self.window.check(&meta)?;
         let (path, meta) = if meta.is_symlink() {
             let original = file::id_with_metadata(path, &meta)?;

@@ -13,6 +13,17 @@ mod stamps;
 mod verdict_tools;
 mod whole;
 
+/// Does Git's collapsed inventory contain a possible input for these reads?
+pub fn may_read_ignored(reads: &[fastgate_workspace::select::Pattern], entries: &[String]) -> bool {
+    let Ok(scope) = crate::globs::GlobScope::new(reads) else {
+        return true;
+    };
+    entries.iter().any(|entry| {
+        let path = std::path::Path::new(entry.trim_end_matches('/'));
+        entry == "/" || scope.includes(path) || entry.ends_with('/') && scope.can_contain(path)
+    })
+}
+
 pub use crate::files::Opens;
 pub use excludes::{default_excludes, ignored_hints};
 pub use handoff::RunInputsHandoff;

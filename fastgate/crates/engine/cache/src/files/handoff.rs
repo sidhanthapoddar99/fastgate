@@ -430,7 +430,7 @@ mod tests {
         let place = Arc::new(Place {
             repo,
             folder: dir.path().join("idx"),
-            exclude: BTreeSet::new(),
+            exclude: Default::default(),
             hints: Default::default(),
             compiled: &loaded.compiled,
         });

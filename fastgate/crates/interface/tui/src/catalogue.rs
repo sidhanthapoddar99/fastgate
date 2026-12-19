@@ -128,7 +128,7 @@ pub struct Catalogue {
     pub files: Vec<(Layer, String)>,
     pub entries: Vec<Entry>,
     /// The project's other config files: includes, `.fastgate/boundaries/*.toml`,
-    /// `.fastgate/.fastignore`, `.fastgate/skip.toml`, `fastgate.extra.json` and `.fastgate/local/*.toml`.
+    /// `.fastignore`, `.fastgate/skip.toml`, `fastgate.extra.json` and `.fastgate/local/*.toml`.
     pub sources: Vec<Source>,
     /// Why some layer could not be read; its settings are then missing, never guessed.
     pub problems: Vec<String>,

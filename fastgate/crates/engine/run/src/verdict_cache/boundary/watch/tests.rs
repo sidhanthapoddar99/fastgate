@@ -1,13 +1,14 @@
 use super::{Reach, Watch};
 use fastgate_cache::outputs::Outputs;
-use std::collections::BTreeSet;
+use fastgate_workspace::config::FastIgnore;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The outputs in the checkout at `top`, a project at its top, whose tool named `roots` and whose
 /// config takes out `exclude`.
 fn outputs(top: &Path, roots: &[PathBuf], exclude: &[&str]) -> Arc<Outputs> {
-    let exclude: BTreeSet<String> = exclude.iter().map(|name| (*name).to_owned()).collect();
+    let files = [(".fastignore".to_owned(), exclude.join("\n"))];
+    let exclude = FastIgnore::parse(files.into()).unwrap();
     Arc::new(Outputs::new(top, Path::new(""), roots, &exclude, &[]).unwrap())
 }
 
@@ -69,7 +70,7 @@ mod plans {
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
     use std::path::{Path, PathBuf};
 
-    /// A name of the shared list of caches, a tool's root and a name `[cache] exclude` takes out are
+    /// A name of the shared list of caches, a tool's root and a path `.fastignore` takes out are
     /// outputs, so no watch plans them. Every other ignored entry is planned.
     #[test]
     fn caches_tool_roots_and_excluded_names_are_never_watched() {
@@ -238,7 +239,7 @@ mod wide {
         let repo = Repo::open(dir.path()).unwrap();
         let until = Instant::now() + Duration::from_secs(60);
         let index = dir.path().join(".git/index-of-files");
-        let files = Files::look(&repo, &index, &BTreeSet::new(), until).unwrap();
+        let files = Files::look(&repo, &index, &Default::default(), until).unwrap();
         (dir, Arc::new(files))
     }
 

@@ -171,7 +171,7 @@ mod tests {
         );
         let repo = fastgate_workspace::git::Repo::open(checkout.path()).unwrap();
         let until = Instant::now() + Duration::from_secs(60);
-        Files::look(&repo, &folder, &[].into(), until).unwrap();
+        Files::look(&repo, &folder, &Default::default(), until).unwrap();
         assert_ne!(status(&home, Some(&project)).unwrap()[0].trace_bytes, 0);
         let removed = |max_trace_bytes| {
             let policy = Policy {

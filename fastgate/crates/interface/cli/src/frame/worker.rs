@@ -1,6 +1,5 @@
 //! The selected work a supervised worker may replay.
 
-use super::spec::Ctx;
 use fastgate_base::fs::file::FileId;
 use fastgate_link::{Link, report::Report};
 use fastgate_run::verdict_cache::Answered;
@@ -293,9 +292,8 @@ pub(crate) struct JobEvidence {
 
 /// In a worker, before it checks a seal or writes: takes over what the tools told the command so
 /// far, which its stdout holds from the offset `start` on.
-pub(crate) fn receive_known(ctx: &Ctx, start: usize) {
-    if ctx.run_worker.is_some()
-        && let Some(handed) = fastgate_link::report::handed()
+pub(crate) fn receive_known(start: usize) {
+    if let Some(handed) = fastgate_link::report::handed()
         && let Some(known) = handed.get(start..)
     {
         crate::languages::receive(known);

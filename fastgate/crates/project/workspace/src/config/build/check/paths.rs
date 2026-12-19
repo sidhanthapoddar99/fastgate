@@ -1,16 +1,13 @@
 //! Check each layer's path syntax. The effective layer later resolves the filesystem links.
 
-use crate::config::CacheSection;
 use crate::config::load::path;
 use crate::config::tree::{Node, Value, join_index, join_key};
-use crate::select::{Pattern, matcher::PatternSet};
 use fastgate_diag::{Diagnostic, codes};
 use std::path::{Component, Path};
 
 pub(super) fn check(tree: &Node, faults: &mut Vec<Diagnostic>) {
     boundary_paths(tree, faults);
     locations(tree, faults);
-    ignored(tree, faults);
     rewrites(tree, faults);
 }
 
@@ -27,13 +24,9 @@ fn rewrites(tree: &Node, faults: &mut Vec<Diagnostic>) {
 }
 
 fn boundary_paths(tree: &Node, faults: &mut Vec<Diagnostic>) {
-    for key in ["include", "ignore"] {
-        if let Some(node) = tree.at(&[key]) {
-            if key == "include" {
-                no_taking_back(node, key, faults);
-            }
-            list(node, key, Kind::Glob, faults);
-        }
+    if let Some(node) = tree.at(&["include"]) {
+        no_taking_back(node, "include", faults);
+        list(node, "include", Kind::Glob, faults);
     }
     for (name, entry) in entries(tree, "boundary") {
         let section = join_key("boundary", name);
@@ -58,7 +51,7 @@ fn boundary_paths(tree: &Node, faults: &mut Vec<Diagnostic>) {
 
 /// The project's own `include` joins every boundary's list ahead of it, so a `!` entry there could
 /// stand before a plain one; such an entry goes in a boundary's list. The lines of
-/// `.fastgate/.fastignore` keep their order, so a `!` line may stand anywhere in them.
+/// `.fastignore` keep their order, so a `!` line may stand anywhere in them.
 fn no_taking_back(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
     each_glob(
         node,
@@ -146,44 +139,6 @@ fn locations(tree: &Node, faults: &mut Vec<Diagnostic>) {
     }
 }
 
-fn ignored(tree: &Node, faults: &mut Vec<Diagnostic>) {
-    if let Some(node) = tree.at(&["cache", "exclude"]) {
-        list(node, "cache.exclude", Kind::FolderName, faults);
-    }
-    if let Some(node) = tree.at(&["cache", "include-ignored"]) {
-        include_ignored(node, "cache.include-ignored", faults);
-    }
-    for group in ["target", "boundary"] {
-        for (name, entry) in entries(tree, group) {
-            if let Some(node) = entry.node.at(&["include-ignored"]) {
-                let key = join_key(&join_key(group, name), "include-ignored");
-                include_ignored(node, &key, faults);
-            }
-        }
-    }
-}
-
-fn include_ignored(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
-    let Value::Array(items) = &node.value else {
-        return;
-    };
-    let patterns: Vec<_> = items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let Value::String(glob) = &item.value else {
-                return None;
-            };
-            let key = join_index(key, item.local_index.unwrap_or(index));
-            Some(Pattern {
-                glob: glob.trim_end_matches('/').into(),
-                source: item.source.location(&key)?,
-            })
-        })
-        .collect();
-    PatternSet::new(&patterns, key, faults);
-}
-
 fn entries<'a>(
     tree: &'a Node,
     group: &str,
@@ -200,7 +155,6 @@ enum Kind {
     Literal,
     Step,
     Include,
-    FolderName,
     /// A file or a glob of files that a run writes, relative to the project root. A list of what
     /// a run writes takes nothing back, so it has no `!` entry.
     Written,
@@ -236,13 +190,6 @@ fn syntax(text: &str, kind: Kind) -> Result<(), String> {
     }
     if matches!(kind, Kind::Written) {
         return written(text);
-    }
-    if matches!(kind, Kind::FolderName) {
-        return if CacheSection::takes_exclusion(text) {
-            Ok(())
-        } else {
-            Err("a cache exclusion must be one literal directory name".into())
-        };
     }
     path::validate(text).map_err(str::to_owned)?;
     match kind {

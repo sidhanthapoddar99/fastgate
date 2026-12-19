@@ -150,11 +150,12 @@ Every error code, its exit code and its title:
   FG2051  2  some ignored files could not be watched
   FG2052  2  this platform cannot watch reads outside a boundary
   FG2053  2  a boundary's file does not fit
-  FG2054  2  a line of .fastgate/.fastignore cannot be read
+  FG2054  2  a .fastignore file cannot be read
   FG2055  3  the files a target reads could not be watched
   FG2056  3  the read audit is incomplete
   FG2057  2  the project's config has the layout of fastgate 0.3.2 and older
   FG2058  2  a local file changes what a commit's gate runs
+  FG2059  2  Git ignores a project configuration file
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD

@@ -16,16 +16,6 @@ const MOST_ENTRIES: usize = 50_000;
 /// fits a full input budget, even when every entry will be discarded.
 const MOST_BUFFERED: usize = MOST_ENTRIES.next_power_of_two();
 
-pub(super) fn check_buffer(folder: &str, needed: usize) -> Result<(), Stop> {
-    if needed > MOST_BUFFERED {
-        return Err(too_much(
-            folder,
-            "exceeded the 65,536-entry directory buffer",
-        ));
-    }
-    Ok(())
-}
-
 /// Both can hold programs. Only a platform can contain another profile.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum CargoFolder {
@@ -34,6 +24,17 @@ pub(super) enum CargoFolder {
 }
 
 impl Walk<'_> {
+    pub(super) fn check_buffer(&self, folder: &str, needed: usize) -> Result<(), Stop> {
+        if needed > MOST_BUFFERED {
+            return Err(too_much(
+                &self.look.exclude,
+                folder,
+                "exceeded the 65,536-entry directory buffer",
+            ));
+        }
+        Ok(())
+    }
+
     /// The programs that Cargo left for people to start: `target/debug/app`, and the same for each
     /// platform. The rest of its folder only speeds up the next build.
     pub(super) fn programs(&mut self, path: &str, children: &[Child]) -> Result<(), Stop> {
@@ -45,7 +46,7 @@ impl Walk<'_> {
                 } else {
                     CargoFolder::Profile
                 };
-                check_buffer(path, self.programs.len() + 1)?;
+                self.check_buffer(path, self.programs.len() + 1)?;
                 self.programs.insert(format!("{path}/{}", child.name), kind);
             }
         }
@@ -74,38 +75,20 @@ impl Walk<'_> {
             if cfg!(any(windows, test)) {
                 self.inspected = self.inspected.saturating_add(visits);
             }
-            let name = entry.file_name().into_string();
-            let name = name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
-            let kind = entry.file_type().map_err(failed)?;
-            if !kind.is_dir() && !kind.is_file() && !kind.is_symlink() {
+            let Some(child) = self.entry(path, entry, programs.is_some())? else {
                 continue;
-            }
-            let meta = entry.metadata().ok();
-            let to_folder = || fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir());
-            let folder_link = kind.is_symlink() && to_folder();
-            let away = folder_link && self.leads_away(&format!("{path}/{name}"), &name);
-            let folder = kind.is_dir() || away;
-            let size = meta.as_ref().map_or(0, fs::Metadata::len);
-            let program =
-                programs.is_some() && !folder && meta.is_some_and(|meta| runs(&name, &meta));
-            if program {
+            };
+            if child.program {
                 self.count(path)?;
-                self.add(format!("{path}/{name}"), size);
-            } else if folder && programs == Some(CargoFolder::Platform) {
-                check_buffer(path, self.programs.len() + 1)?;
+                self.add(format!("{path}/{}", child.name), child.size);
+            } else if child.folder && programs == Some(CargoFolder::Platform) {
+                self.check_buffer(path, self.programs.len() + 1)?;
                 self.programs
-                    .insert(format!("{path}/{name}"), CargoFolder::Profile);
+                    .insert(format!("{path}/{}", child.name), CargoFolder::Profile);
             }
             if let Some(children) = &mut children {
-                check_buffer(path, children.len() + 1)?;
-                children.push(Child {
-                    folder,
-                    link: kind.is_symlink(),
-                    folder_link,
-                    size,
-                    program,
-                    name,
-                });
+                self.check_buffer(path, children.len() + 1)?;
+                children.push(child);
             }
         }
         self.check_time(path)?;
@@ -113,9 +96,70 @@ impl Walk<'_> {
         Ok(())
     }
 
+    fn entry(
+        &mut self,
+        path: &str,
+        entry: fs::DirEntry,
+        programs: bool,
+    ) -> Result<Option<Child>, Stop> {
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
+        let kind = entry.file_type().map_err(|why| unreadable(path, &why))?;
+        let link = kind.is_symlink();
+        if !kind.is_dir() && !kind.is_file() && !link {
+            return Ok(None);
+        }
+        let mut child = Child {
+            name,
+            folder: kind.is_dir(),
+            link,
+            folder_link: false,
+            size: 0,
+            program: false,
+        };
+        if (link || !self.look.exclude.is_empty()) && !self.keep_entry(path, &mut child)? {
+            return Ok(None);
+        }
+        if let Ok(meta) = entry.metadata() {
+            child.size = meta.len();
+            child.program = programs && !child.folder && runs(&child.name, &meta);
+        }
+        Ok(Some(child))
+    }
+
+    /// A directory entry identifies a link before we know its destination.
+    /// Keep possible read prefixes long enough to resolve that question.
+    fn keep_entry(&mut self, path: &str, child: &mut Child) -> Result<bool, Stop> {
+        let at = format!("{path}/{}", child.name);
+        let declared = child.link && self.globs.declared(&at, true);
+        if !declared
+            && self.look.exclude.skips(at.as_ref(), child.folder)
+            && !self.globs.lifts(&at, child.folder)
+        {
+            return Ok(false);
+        }
+        if child.link {
+            child.folder_link = match fs::metadata(self.look.root.join(&at)) {
+                Ok(target) => target.is_dir(),
+                Err(_) if declared => {
+                    return Err(refused(&at, "has an unresolved link destination"));
+                }
+                Err(_) => false,
+            };
+            child.folder = child.folder_link && (declared || self.leads_away(&at, &child.name));
+        }
+        Ok(true)
+    }
+
     pub(super) fn check_time(&self, path: &str) -> Result<(), Stop> {
         if Instant::now() >= self.look.until {
-            return Err(too_much(path, "could not be looked through in time"));
+            return Err(too_much(
+                &self.look.exclude,
+                path,
+                "could not be looked through in time",
+            ));
         }
         Ok(())
     }
@@ -129,6 +173,7 @@ impl Walk<'_> {
         self.entries += 1;
         if self.entries > MOST_ENTRIES {
             return Err(too_much(
+                &self.look.exclude,
                 folder,
                 "took the shared ignored input count over 50,000 entries",
             ));

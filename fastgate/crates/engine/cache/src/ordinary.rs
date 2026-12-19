@@ -186,7 +186,7 @@ impl Results {
         Ok(folder)
     }
 
-    fn open_read_only(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
+    pub fn open_read_only(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
         let folder = Self::existing_folder(home, project)?;
         let keys = home
             .existing_case_keys()
