@@ -1001,6 +1001,7 @@
             "mypy",
             "ty",
             "tsc",
+            "bun-check",
             "clippy",
             "rustfmt"
           ]

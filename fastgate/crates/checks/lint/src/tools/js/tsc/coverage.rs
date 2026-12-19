@@ -60,6 +60,26 @@ pub(super) fn checked_sources(
     Ok(checked)
 }
 
+/// The sources a check that cannot show its effective options still checks whatever they say:
+/// TypeScript files that are not declarations and do not turn checking off. No JavaScript file is
+/// claimed, because only `checkJs` says whether one is checked.
+pub(super) fn claimed_sources(
+    ctx: &Ctx<'_>,
+    candidates: Vec<String>,
+) -> Result<Vec<String>, &'static str> {
+    let options = Options::default();
+    let mut claimed = Vec::new();
+    for file in candidates {
+        if semantic_source(&file, &options)
+            && !unchecked_directive(&ctx.root.join(&file))
+                .map_err(|()| "could not verify whether a TypeScript source disables checking")?
+        {
+            claimed.push(file);
+        }
+    }
+    Ok(claimed)
+}
+
 fn semantic_source(file: &str, options: &Options) -> bool {
     if [".d.ts", ".d.mts", ".d.cts"]
         .iter()

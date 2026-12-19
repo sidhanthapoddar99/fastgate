@@ -436,6 +436,7 @@ pub enum Runner {
     Mypy,
     Ty,
     Tsc,
+    BunCheck,
     Clippy,
     Rustfmt,
 }
@@ -461,6 +462,7 @@ impl Runner {
             Self::Mypy => "mypy",
             Self::Ty => "ty",
             Self::Tsc => "tsc",
+            Self::BunCheck => "bun-check",
             Self::Clippy => "clippy",
             Self::Rustfmt => "rustfmt",
         }
@@ -474,6 +476,7 @@ impl Runner {
             Self::Mypy => Some(Tool::Mypy),
             Self::Ty => Some(Tool::Ty),
             Self::Tsc => Some(Tool::Tsc),
+            Self::BunCheck => Some(Tool::BunCheck),
             Self::Clippy => Some(Tool::Clippy),
             Self::Rustfmt => Some(Tool::Rustfmt),
             Self::Rust | Self::Go | Self::Command | Self::Parts => None,

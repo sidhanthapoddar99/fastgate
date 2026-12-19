@@ -47,7 +47,8 @@ pub struct Unit {
     pub args: Vec<String>,
     /// Clippy scope flags (`--all-targets`, `--no-deps`); default for non-Clippy tools.
     pub clippy: ClippyOptions,
-    /// Whether mypy keeps its cache between runs, in fastgate's home.
+    /// Whether a tool that keeps state between runs (mypy, `bun check`) uses it, in fastgate's
+    /// home. A pass checked with it is keyed apart from one checked without.
     pub incremental: bool,
 }
 
@@ -120,7 +121,7 @@ impl Unit {
             record(
                 "project-file",
                 match file {
-                    Ok(file) if self.tool == Tool::Tsc && !file.is_empty() => Ok(()),
+                    Ok(file) if self.tool.checks_typescript() && !file.is_empty() => Ok(()),
                     _ => Err(
                         "project-file must name a TypeScript config file relative to the unit root"
                             .into(),
@@ -151,7 +152,7 @@ impl Unit {
                     (path.starts_with('-')
                         || Path::new(path)
                             .file_name()
-                            .is_none_or(|name| name != self.tool.name()))
+                            .is_none_or(|name| name != self.tool.executable()))
                     .then(|| "executable path must end with the tool name".into()),
                 ),
             );

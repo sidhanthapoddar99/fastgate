@@ -152,7 +152,8 @@ impl Inputs {
     }
 
     /// The scope step against `reference`, or over every tracked file when there is none.
-    fn select_at(loaded: Loaded, repo: Repo, reference: Option<&str>) -> Result<Self, Failure> {
+    fn select_at(mut loaded: Loaded, repo: Repo, reference: Option<&str>) -> Result<Self, Failure> {
+        crate::selection::cold(&mut loaded);
         let scope = match reference {
             Some(reference) => {
                 let (changed, inventory) = repo

@@ -46,6 +46,16 @@ pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
 
 /// Whether the command answers nothing from an earlier run: `--no-cache` says so for one run, and
 /// `[cache] reuse = false` for every run.
+/// A gate checks `bun check` units with no state, so each gate pass has a full check behind it,
+/// and a pass checked with state, which is keyed apart, never answers one.
+pub(crate) fn cold(loaded: &mut Loaded) {
+    for check in loaded.config.checks.values_mut() {
+        if check.unit.tool == fastgate_workspace::check::Tool::BunCheck {
+            check.unit.incremental = false;
+        }
+    }
+}
+
 pub(crate) fn reuses_nothing(m: &ArgMatches, config: &Config) -> bool {
     config.reuse == Reuse::Nothing || matches!(m.try_get_one("no-cache"), Ok(Some(true)))
 }

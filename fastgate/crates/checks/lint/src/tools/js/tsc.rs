@@ -1,8 +1,13 @@
 //! A TypeScript check needs matching source inventories or a verified configuration failure.
+//! tsc and `bun check` take the same path: Bun's built-in libraries are left out of its
+//! inventories, and its summary proves what it checked where tsc's effective options do.
 
 mod coverage;
+mod summary;
 
+use super::bun_state::{self, Throwaway};
 use super::inventory::{Listed, tsc_inventory};
+use super::parse::is_bundled;
 use crate::inputs::{self, receipt::FileReceipt};
 use crate::parse::Warnings;
 use crate::run::{Ctx, Watch, invoke, whole::verified};
@@ -10,8 +15,9 @@ use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
 use fastgate_diag::findings::finding::{Finding, Place};
 use fastgate_diag::findings::result::{Evidence, UnitResult};
-use fastgate_workspace::check::Unit;
+use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeSet;
+use summary::Summary;
 
 enum Preflight {
     Program(Inventory),
@@ -58,9 +64,12 @@ fn preflight(
     let mut args = grant.words(&unit.args, &[]);
     args.retain(|arg| arg != "--listFiles");
     args.push("--listFilesOnly".into());
+    // A listing reads and keeps no state, so it gets an empty folder of its own.
+    let throwaway = stateless(unit, &mut args)?;
     let out = invoke::call(unit, ctx, &args, &grant.env)?;
+    drop(throwaway);
     if out.code == Some(0) && out.stderr.is_empty() {
-        let files = tsc_inventory(out.stdout.lines(), place)
+        let files = tsc_inventory(listed(&out.stdout), place)
             .map_err(|why| invoke::unreadable(unit, why))?;
         return Ok(Preflight::Program(Inventory {
             files,
@@ -83,7 +92,7 @@ fn preflight(
     if report.sources.is_empty() {
         Ok(Preflight::RejectedConfig(report.findings))
     } else {
-        let files = tsc_inventory(report.sources.iter().map(String::as_str), place)
+        let files = tsc_inventory(listed_sources(&report.sources), place)
             .map_err(|why| invoke::unreadable(unit, why))?;
         Ok(Preflight::Program(Inventory {
             files,
@@ -129,7 +138,12 @@ fn checked_program(
             .observe_roots(roots)
             .map_err(|_| invoke::unreadable(unit, "could not record the TypeScript input roots"))?;
     }
-    let files = coverage::checked_sources(unit, ctx, argv, files)?;
+    let files = match unit.tool {
+        Tool::BunCheck => {
+            coverage::claimed_sources(ctx, files).map_err(|why| invoke::unreadable(unit, why))?
+        }
+        _ => coverage::checked_sources(unit, ctx, argv, files)?,
+    };
     if files.is_empty() {
         return Err(invoke::error(
             &code::NO_FILES,
@@ -139,8 +153,8 @@ fn checked_program(
             ),
         ));
     }
-    let mut report = invoke::check(unit, ctx, argv, &[])?;
-    let after = tsc_inventory(report.report.sources.iter().map(String::as_str), place)
+    let mut report = check(unit, ctx, argv, files.len())?;
+    let after = tsc_inventory(listed_sources(&report.report.sources), place)
         .map_err(|why| invoke::unreadable(unit, why))?;
     if before.files != after {
         return Err(invoke::unreadable(
@@ -161,6 +175,82 @@ fn checked_program(
     let mut evidence = verified(unit, result, files, report, &deps)?;
     evidence.witness(read);
     Ok(evidence)
+}
+
+/// The whole check. A `bun check` passes only when its summary proves that it checked at least
+/// the `claimed` sources, and fails only when the summary counts the errors read.
+fn check(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    argv: &Argv,
+    claimed: usize,
+) -> invoke::Result<invoke::Checked> {
+    if unit.tool != Tool::BunCheck {
+        return invoke::check(unit, ctx, argv, &[]);
+    }
+    let words = argv.words(&unit.args, &[]);
+    if !bun_state::named(&words) {
+        return Err(invoke::unreadable(
+            unit,
+            "would run with no state file of its own",
+        ));
+    }
+    let out = invoke::call(unit, ctx, &words, &argv.env)?;
+    let checked = invoke::decode(unit, ctx, &out, Warnings::default())?;
+    let summary = summary::read(&out.stderr).map_err(|why| invoke::unreadable(unit, &why))?;
+    proven(&summary, out.code, &checked.report.findings, claimed)
+        .map_err(|why| invoke::unreadable(unit, why))?;
+    Ok(checked)
+}
+
+/// Whether Bun's exit, its errors and its summary agree, and the summary covers `claimed` files.
+fn proven(
+    summary: &Summary,
+    code: Option<i32>,
+    findings: &[Finding],
+    claimed: usize,
+) -> Result<(), &'static str> {
+    use fastgate_diag::findings::finding::Level;
+    let errors = findings.iter().filter(|f| f.level == Level::Error).count();
+    match *summary {
+        Summary::Clean { checked } if code == Some(0) && errors == 0 => {
+            if checked == 0 {
+                Err("checked no file")
+            } else if checked < claimed {
+                Err("checked fewer files than the program's sources")
+            } else {
+                Ok(())
+            }
+        }
+        Summary::Found {
+            errors: counted, ..
+        } if code == Some(1) && counted == errors && errors > 0 => Ok(()),
+        _ => Err("gave an exit code, errors and summary that disagree"),
+    }
+}
+
+/// Makes a listing call stateless: its own empty state folder, held until the call ends.
+fn stateless(unit: &Unit, words: &mut Vec<String>) -> invoke::Result<Option<Throwaway>> {
+    if unit.tool != Tool::BunCheck {
+        return Ok(None);
+    }
+    let throwaway = Throwaway::new().map_err(|why| {
+        invoke::unreadable(unit, &format!("could not prepare Bun's state file: {why}"))
+    })?;
+    bun_state::stateless(words, &throwaway).map_err(|why| invoke::unreadable(unit, why))?;
+    Ok(Some(throwaway))
+}
+
+/// The listed files on disk: every line but Bun's built-in libraries.
+fn listed(stdout: &str) -> impl Iterator<Item = &str> {
+    stdout.lines().filter(|line| !is_bundled(line))
+}
+
+fn listed_sources(sources: &[String]) -> impl Iterator<Item = &str> {
+    sources
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !is_bundled(line))
 }
 
 fn verify_dependencies(unit: &Unit, ctx: &Ctx<'_>, receipt: FileReceipt) -> invoke::Result<()> {

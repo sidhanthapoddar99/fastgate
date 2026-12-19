@@ -150,7 +150,10 @@ pub(in crate::commands::native_check) fn check(
             skipped.push((*twin).to_owned());
         }
     }
-    if loaded.config.reuse == Reuse::Nothing {
+    // A failure checked with no state, such as a gate's, also clears the pass checked with state,
+    // which a full check has now contradicted.
+    let cold = |job: &Job<'_>| job.unit.tool.keeps_state() && !job.unit.incremental;
+    if loaded.config.reuse == Reuse::Nothing || jobs.iter().any(cold) {
         Ground::failed(loaded, &selected, observed, scope, repo, &fresh);
     }
     // A pass is kept only once the files every tool read are known to have held still until the

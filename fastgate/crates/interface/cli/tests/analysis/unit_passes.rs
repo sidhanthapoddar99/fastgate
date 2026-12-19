@@ -1,6 +1,7 @@
 //! Typechecks that their last pass answers, with tools that log each check and say what they read
 //! the way the pinned versions do.
 
+mod bun;
 mod keys;
 mod links;
 mod outside;

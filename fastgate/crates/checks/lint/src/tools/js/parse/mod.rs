@@ -22,6 +22,19 @@ pub(crate) fn report(
         Tool::Oxlint => oxlint::read(&out.stdout, place),
         Tool::Oxfmt => oxfmt::read(exit, code, out, place),
         Tool::Tsc => tsc::read(&out.stdout, place),
+        Tool::BunCheck => tsc::read(&without_bundled(&out.stdout), place),
         _ => return None,
     }))
+}
+
+/// Bun lists the `lib.*.d.ts` files built into it as `bundled:///libs/…`, which are no files on
+/// disk: Bun's own program, which a pass keys by its content, holds them.
+pub(crate) fn without_bundled(stdout: &str) -> String {
+    let lines = stdout.lines().filter(|line| !is_bundled(line));
+    lines.map(|line| format!("{line}\n")).collect()
+}
+
+/// Whether a listed line names a file built into Bun.
+pub(crate) fn is_bundled(line: &str) -> bool {
+    line.starts_with("bundled:///")
 }

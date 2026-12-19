@@ -145,7 +145,7 @@ fn reserved(tool: Tool) -> (&'static [&'static str], &'static [char]) {
         Tool::Clippy | Tool::Rustfmt => (&[], &[]),
         Tool::Oxlint => (OXLINT_LONG, OXLINT_SHORT),
         Tool::Oxfmt => (OXFMT_LONG, OXFMT_SHORT),
-        Tool::Tsc => (TSC_LONG, TSC_SHORT),
+        Tool::Tsc | Tool::BunCheck => (TSC_LONG, TSC_SHORT),
     }
 }
 
@@ -160,7 +160,7 @@ pub fn refused(tool: Tool, args: &[String]) -> Option<String> {
         // mypy uses argparse, which can accept unambiguous abbreviations of long arguments.
         let mypy_reserved = tool == Tool::Mypy && name.len() > 2
             && long.iter().chain(MYPY_REPORTS).any(|flag| flag.starts_with(name));
-        long_flag || output || mypy_reserved || a == "--" || tool == Tool::Tsc && a.starts_with('@')
+        long_flag || output || mypy_reserved || a == "--" || tool.checks_typescript() && a.starts_with('@')
             || (short_flag && a[1..].chars().next().is_some_and(|c| short.contains(&c)))
     }).then(|| format!(
         "an argument controls edits, reporting, exit or threads, which fastgate sets for {}",
@@ -192,7 +192,7 @@ pub(in crate::check) fn refused_launcher(tool: Tool, launcher: &[String]) -> Opt
         return None;
     }
     refused(tool, words).or_else(|| {
-        matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc)
+        matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc | Tool::BunCheck)
             .then(|| "launcher has arguments that are not known wrapper options".into())
     })
 }
@@ -202,7 +202,7 @@ pub fn refused_unit_args(tool: Tool, args: &[String]) -> Option<String> {
     if tool.rust() {
         return rust_args(tool, args);
     }
-    if matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc) && !args.is_empty() {
+    if matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc | Tool::BunCheck) && !args.is_empty() {
         return Some(format!(
             "{} takes no args; use its config file",
             tool.name()
@@ -292,7 +292,7 @@ fn takes_separate_value(tool: Tool, flag: &str) -> bool {
                 | "--warn"
         ),
         Tool::Oxfmt => matches!(flag, "-c" | "--config" | "--ignore-path"),
-        Tool::Mypy | Tool::Ty | Tool::Tsc | Tool::Clippy | Tool::Rustfmt => false,
+        Tool::Mypy | Tool::Ty | Tool::Tsc | Tool::BunCheck | Tool::Clippy | Tool::Rustfmt => false,
     }
 }
 

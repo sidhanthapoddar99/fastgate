@@ -4,7 +4,6 @@ use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_diag::{Diagnostic, codes::lint};
 use fastgate_lint::tools::js;
 use fastgate_workspace::boundary::Tracking;
-use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::{Fate, Rung, trace};
 use std::collections::BTreeSet;
@@ -54,7 +53,7 @@ fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure>
                         != fastgate_workspace::select::SelectionKind::OptIn
                 })
                 .map(|(_, check)| &check.unit)
-                .filter(|unit| unit.tool == Tool::Tsc && unit.from_root(path).is_some());
+                .filter(|unit| unit.tool.checks_typescript() && unit.from_root(path).is_some());
             js::configs::javascript_typecheck(&loaded.root, path, units).map_err(|why| {
                 Diagnostic::error(&lint::UNCOVERED_SOURCE, format!("{path}: {why}")).into()
             })
