@@ -625,6 +625,7 @@ mod tests {
             steps: Vec::new(),
             prepared: None,
             preparing: None,
+            lending: None,
             after_steps: false,
             results: Default::default(),
             report_bytes: 0,

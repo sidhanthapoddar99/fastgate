@@ -40,6 +40,8 @@ const FOLDER: &str = ".rust-case-slots";
 const TICK: Duration = Duration::from_millis(5);
 /// How often a lingering member checks whether another member still has a case waiting.
 const LINGER_TICK: Duration = Duration::from_millis(20);
+/// The run's lending lock. A member name starts with its process ID, so none takes this name.
+const LENDING: &str = ".lending";
 
 /// One own slot: held by its member, or lent to whoever takes it.
 enum Own {
@@ -47,6 +49,66 @@ enum Own {
     Lent(File),
     /// A member with no shared folder runs alone; its slots are only counted.
     Alone,
+}
+
+/// The run's lock that says whether a finished target may stay to lend its slots: its coordinator
+/// holds it while no target that could start waits for threads, and lets it go while one does, so
+/// a lingering target leaves and its width goes to the waiting target.
+pub struct Lending {
+    path: PathBuf,
+    held: Option<FileLock>,
+}
+
+impl Lending {
+    /// The lending lock of the Rust targets of the run in folder `run`, held, or `None` when the
+    /// pool cannot be made, which only keeps lingering targets as they were.
+    pub fn make(run: &Folder) -> Option<Self> {
+        Self::at(child(run, FOLDER).ok()?.path().to_owned())
+    }
+
+    pub(crate) fn at(dir: PathBuf) -> Option<Self> {
+        let path = dir.join(LENDING);
+        let held = FileLock::past_looks(open_lock_file(&path).ok()?).ok()?;
+        Some(Self {
+            path,
+            held: Some(held),
+        })
+    }
+
+    /// Says whether a target that could start waits for threads. A lock a waking look still holds
+    /// for its moment is taken on the next call.
+    pub fn set(&mut self, waiting: bool) {
+        match (waiting, self.held.is_some()) {
+            (true, true) => self.held = None,
+            (false, false) => {
+                let file = open_lock_file(&self.path).ok();
+                self.held = file.and_then(|file| FileLock::past_looks(file).ok());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A wake for the moment the run has a target waiting: a thread blocks on a shared lock of the
+/// run's lending file, which it gets only once the coordinator lets the file go. `None` when the
+/// run keeps no lending file, as a run with one target does.
+fn waiter(dir: &Path) -> Option<std::sync::mpsc::Receiver<()>> {
+    let path = dir.join(LENDING);
+    if !path.exists() {
+        return None;
+    }
+    let file = open_lock_file(&path).ok()?;
+    let (send, woken) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("fastgate lending wake".into())
+        .spawn(move || {
+            if file.lock_shared().is_ok() {
+                let _ = file.unlock();
+                let _ = send.send(());
+            }
+        })
+        .ok()?;
+    Some(woken)
 }
 
 /// Threads of the run that no target holds, which the run's coordinator lends as test slots until
@@ -333,7 +395,8 @@ impl Member {
     }
 
     /// Stays in the pool while another member wants a slot or runs on one of this member's, so its
-    /// cases can still run on them, until the target's deadline or a stop. A member with a case
+    /// cases can still run on them, until the target's deadline, a stop, or the moment the run has
+    /// a target that waits for threads, which its lending lock wakes it for. A member with a case
     /// waiting that it cannot start, at its thread cap or behind its closed gate, is not waited for
     /// unless it runs on a slot of this member. Gives the time it stayed, or zero when it did not
     /// wait.
@@ -345,6 +408,7 @@ impl Member {
             return Duration::ZERO;
         }
         self.give_all();
+        let woken = waiter(dir);
         let mut started = None;
         // The wants come first: a borrower takes a slot before it stops wanting one, so a slot
         // taken between the two looks is seen by the second.
@@ -354,7 +418,13 @@ impl Member {
         {
             started.get_or_insert_with(Instant::now);
             fastgate_base::trace::record_poll_wakeup();
-            std::thread::sleep(LINGER_TICK);
+            match woken.as_ref().map(|woken| woken.recv_timeout(LINGER_TICK)) {
+                Some(Ok(())) => break,
+                Some(Err(std::sync::mpsc::RecvTimeoutError::Timeout)) => {}
+                Some(Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) | None => {
+                    std::thread::sleep(LINGER_TICK);
+                }
+            }
         }
         started.map_or(Duration::ZERO, |started| started.elapsed())
     }

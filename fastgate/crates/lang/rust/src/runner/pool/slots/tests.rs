@@ -304,3 +304,45 @@ fn a_member_holds_its_mark_until_it_leaves() {
     assert!(a.leave());
     assert!(!held(), "the mark goes with the member");
 }
+
+/// A finished member stops lending the moment the run has a target that waits for threads, so its
+/// width goes back to the run for that target rather than to one that only borrows.
+#[test]
+fn a_member_stops_lingering_once_the_run_has_a_target_waiting() {
+    let dir = pool();
+    let mut lending = Lending::at(dir.path().to_owned()).expect("the run lends");
+    let a = member_until(dir.path(), 1, Instant::now() + Duration::from_secs(5));
+    let b = member(dir.path(), 1);
+    b.wants(true);
+    std::thread::scope(|scope| {
+        let lingering = scope.spawn(|| a.linger(|| false));
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!lingering.is_finished(), "a lends while no target waits");
+        let asked = Instant::now();
+        lending.set(true);
+        lingering.join().expect("linger");
+        assert!(
+            asked.elapsed() < Duration::from_secs(2),
+            "a left when a target waited, not at its deadline"
+        );
+    });
+}
+
+/// The wake is the coordinator's release of its lock, which a blocked look sees at once: no look on
+/// a timer.
+#[test]
+fn the_run_wakes_a_waiting_look_when_a_target_starts_to_wait() {
+    let dir = pool();
+    let mut lending = Lending::at(dir.path().to_owned()).expect("the run lends");
+    let woken = waiter(dir.path()).expect("the run's lending file");
+    assert!(woken.try_recv().is_err(), "no target waits yet");
+    lending.set(true);
+    assert!(woken.recv().is_ok(), "the release wakes the look");
+    lending.set(false);
+    let woken = waiter(dir.path()).expect("the run's lending file");
+    assert!(woken.try_recv().is_err(), "the run lends again");
+    assert!(
+        waiter(&dir.path().join("none")).is_none(),
+        "no run, no wake"
+    );
+}

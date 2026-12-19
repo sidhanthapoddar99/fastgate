@@ -113,6 +113,9 @@ struct Batch {
     folders: super::folders::Folders,
     /// The threads no target holds, for its Rust targets.
     spare: super::spare::Spare,
+    /// The lock that lets finished Rust targets stay to lend their slots, held while no leaf that
+    /// could start waits for threads.
+    lending: Option<fastgate_lang_rust::runner::Lending>,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
@@ -174,6 +177,7 @@ impl Driver<'_, '_> {
             pools: Default::default(),
             folders: super::folders::Folders::new(dir.clone()),
             spare: super::spare::Spare::new(dir.clone()),
+            lending: None,
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
@@ -195,6 +199,14 @@ impl Driver<'_, '_> {
             batch
                 .graph
                 .longest_first(|id| batch.times.get(id.names().0).map(|hint| hint.wall));
+        }
+        let config = &self.work.loaded.config;
+        if batch
+            .graph
+            .nodes()
+            .any(|id| borrows_slots(&config.runs[id.run_name()].kind))
+        {
+            batch.lending = fastgate_lang_rust::runner::Lending::make(&dir);
         }
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
@@ -309,6 +321,12 @@ impl Driver<'_, '_> {
                         })?;
                     }
                     self.lend_spare(batch);
+                    // A leaf that could start but did not fit takes the width of the finished
+                    // targets that stay only to lend their slots.
+                    let waiting = self.waiting(batch);
+                    if let Some(lending) = &mut batch.lending {
+                        lending.set(waiting);
+                    }
                     if Instant::now() >= next_sample {
                         let probes = batch.active.keys().filter_map(|id| {
                             Some((id.names().0, batch.spans.get(id)?.probe.as_ref()?))
@@ -477,6 +495,16 @@ impl Driver<'_, '_> {
         let memory = super::super::gate_memory(self.lease, &batch.builds);
         let cases = fastgate_lang_rust::jobs::cases(batch.width, memory);
         batch.spare.lend(cases, batch.shares.values());
+    }
+
+    /// Whether a ready leaf that may start now waits for threads: one that needs no step, or any
+    /// once the shared steps ended.
+    fn waiting(&self, batch: &Batch) -> bool {
+        let config = &self.work.loaded.config;
+        batch.graph.nodes().any(|id| {
+            batch.graph.state(id) == Some(State::Ready)
+                && (batch.preparing.is_none() || !prepare::needs_steps(config, id))
+        })
     }
 
     fn parallel_for(&self, batch: &Batch) -> bool {
