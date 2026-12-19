@@ -22,7 +22,7 @@ pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetComplet
 pub(crate) use parts::case_name;
 pub use parts::{PartReport, StopReason};
 pub use reuse::{keyed_environment, may_reuse, reused_report};
-pub use steps::{Preparation, Prepared, run_apart};
+pub use steps::Prepared;
 
 use crate::contract::{BuilderCompiler, CasePriority, Filter};
 use crate::driver::Event;
@@ -318,6 +318,8 @@ pub struct Report {
     /// Faults of the run itself, such as a unit that could not be stopped.
     pub diagnostics: Vec<Diagnostic>,
     pub stopped: Option<Stopped>,
+    /// What the run's shared steps left for the leaves that need them, when it ran them.
+    pub prepared: Option<Prepared>,
 }
 
 impl Report {
@@ -363,6 +365,40 @@ pub fn run(
     } else {
         None
     };
+    supervised(req, |share, homes, watch, done| {
+        let (mut targets, stopped) = each_target(req, share, homes, watch, done, progress, cache);
+        owned::hold_if_stopping();
+        if req.filter.is_some() {
+            spare_filter_misses(&mut targets);
+        }
+        (targets, stopped, None)
+    })
+}
+
+/// Runs the shared steps `names` once for every leaf of the run that needs them, and leaves their
+/// files in `staging`. They run in this run's own unit, as a target does, so their time limit and
+/// the proof that their tree ended reach only them.
+pub fn prepare(
+    req: &Request<'_>,
+    names: &[String],
+    staging: std::path::PathBuf,
+) -> fastgate_diag::Result<Report> {
+    verify_assignment(req)?;
+    supervised(req, |share, homes, _, done| {
+        let prepared = steps::shared(req, (names, staging), (homes, share), done);
+        (Vec::new(), None, Some(prepared))
+    })
+}
+
+/// What a supervised run did: its targets, why it stopped, and the shared steps it ran.
+type Ran = (Vec<TargetReport>, Option<Stopped>, Option<Prepared>);
+
+/// Runs `work` on the run's share, in its own unit when it gets one, with its watchers on, and
+/// reports it once every tree it started has retired.
+fn supervised(
+    req: &Request<'_>,
+    work: impl FnOnce(&dyn Share, Option<&RunUnit>, &LoadWatch, &mut steps::Done) -> Ran,
+) -> fastgate_diag::Result<Report> {
     // Targets and their prepare steps are serialized in this supervisor.
     let _adopting =
         owned::adopt_orphans().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
@@ -379,19 +415,7 @@ pub fn run(
     let mut done = steps::Done::default();
     // Where the run makes no unit of its own, the lease's unit holds its targets.
     let homes = slice.as_ref().or_else(|| share.unit());
-    let (mut targets, stopped) = each_target(
-        req,
-        share.as_ref(),
-        homes,
-        &watch,
-        &mut done,
-        progress,
-        cache,
-    );
-    owned::hold_if_stopping();
-    if req.filter.is_some() {
-        spare_filter_misses(&mut targets);
-    }
+    let (targets, stopped, prepared) = work(share.as_ref(), homes, &watch, &mut done);
     let seen = watch.stop();
     // The slice stops, and the share is let go, only after every tree has retired.
     if let Some(slice) = slice
@@ -415,6 +439,7 @@ pub fn run(
         seen,
         diagnostics,
         stopped,
+        prepared,
     })
 }
 

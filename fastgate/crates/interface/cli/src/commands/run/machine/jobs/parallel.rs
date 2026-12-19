@@ -1,6 +1,7 @@
 //! Dispatch the ready graph using the enclosing lease's CPU width.
 
 mod charge;
+mod launch;
 mod order;
 mod prepare;
 mod report;
@@ -98,8 +99,6 @@ struct Batch {
     /// The threads the shared steps hold while they run. Only the leaves that need no step start
     /// until they end.
     preparing: Option<u32>,
-    /// The shared steps run with no leaf beside them.
-    steps_alone: bool,
     /// The shared steps ended and no leaf that needs them has started yet, so those that start
     /// next waited for the run's setup.
     after_steps: bool,
@@ -172,7 +171,6 @@ impl Driver<'_, '_> {
             steps: Vec::new(),
             prepared: None,
             preparing: None,
-            steps_alone: false,
             after_steps: false,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
@@ -213,7 +211,7 @@ impl Driver<'_, '_> {
         }
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
-        let driven = self.drive(&mut batch, logs, steps, &dir);
+        let driven = self.drive(&mut batch, logs, steps);
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
         // no keyed environment hashes remain in the run's log folder.
         if let Some(meta_ref) = batch.shared_metadata.take() {
@@ -263,7 +261,6 @@ impl Driver<'_, '_> {
         batch: &mut Batch,
         logs: LogDirectory,
         steps: Option<prepare::Steps<'_>>,
-        dir: &fastgate_base::fs::claimed::Claimed,
     ) -> Result<(), Failure> {
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
@@ -272,20 +269,33 @@ impl Driver<'_, '_> {
             let mut charge = charge::Charge::new(self, batch, send.clone());
             let result = (|| {
                 if let Some(steps) = steps {
-                    batch.steps_alone = steps.alone;
                     let width = self.steps_width(batch);
-                    let (send, builds, abort) = (send.clone(), batch.builds.clone(), &abort);
+                    let job = self.steps_job(&steps, width, (logs, &batch.builds))?;
+                    let (send, abort) = (send.clone(), &abort);
                     thread::Builder::new()
                         .spawn_scoped(scope, move || {
+                            let unretired = std::cell::Cell::new(None);
+                            let watch = launch::Watch {
+                                send: &send,
+                                abort,
+                                unretired: &unretired,
+                            };
                             // A panic still ends the steps with a fault, which stops the run and its
                             // workers: whether the steps' processes retired is not known.
                             let done =
                                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    self.run_steps(steps, width, &builds, (dir, abort))
+                                    self.run_steps(&job, &watch)
                                 }))
                                 .unwrap_or_else(|_| {
                                     Err(fault("the shared steps' supervisor panicked"))
                                 });
+                            // Leaves that need them read their files, so their tree must be gone.
+                            let done = match unretired.take() {
+                                Some(why) => Err(fault(format!(
+                                    "the shared steps' process tree did not retire: {why}"
+                                ))),
+                                None => done,
+                            };
                             let _ = send.send(WorkerEvent::Prepared(Box::new(done)));
                         })
                         .map_err(output_fault)?;
@@ -311,9 +321,14 @@ impl Driver<'_, '_> {
                             thread::Builder::new()
                                 .spawn_scoped(scope, move || {
                                     let unretired = std::cell::Cell::new(None);
+                                    let watch = launch::Watch {
+                                        send: &send,
+                                        abort,
+                                        unretired: &unretired,
+                                    };
                                     let result = std::panic::catch_unwind(
                                         std::panic::AssertUnwindSafe(|| {
-                                            self.run_leaf(&id, &job, &send, abort, &unretired)
+                                            self.run_leaf(&id, &job, &watch)
                                         }),
                                     )
                                     .unwrap_or_else(|_| {
@@ -454,6 +469,7 @@ impl Driver<'_, '_> {
                     .flatten(),
                     coordinator_snapshot,
                     started_at,
+                    steps: None,
                 };
                 let run = job.run.clone();
                 let funded = share(TargetShare::Ready, ShareMove::Fund(threads))?;
@@ -625,127 +641,6 @@ impl Driver<'_, '_> {
             }
         }
         Ok(())
-    }
-
-    fn run_leaf(
-        &self,
-        id: &JobId,
-        job: &TargetJob,
-        send: &mpsc::Sender<WorkerEvent>,
-        abort: &AtomicBool,
-        unretired: &std::cell::Cell<Option<String>>,
-    ) -> Result<Settled, Failure> {
-        let recipe = *self.recipe.get_or_init(|| {
-            Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
-        });
-        let report = recipe
-            .bind(job)
-            .and_then(|recipe| recipe.report(c"fastgate-job-report"))
-            .map_err(output_fault)?
-            .into_file();
-        let publish = |seen| self.publish(&job.run, seen);
-        let fail = || {
-            if self.work.fail_fast && self.trigger(&job.run) {
-                let _ = send.send(WorkerEvent::CaseFailed(id.clone(), job.run.clone()));
-            }
-        };
-        let mut channel = Channel::local(
-            fastgate_link::Link::host(),
-            job.run.as_str(),
-            vec![job.target.clone()],
-            job.part.clone(),
-            publish,
-            fail,
-        )
-        .map_err(output_fault)?;
-        let words = self
-            .work
-            .worker_args(
-                &WorkerPlan::Target(Box::new(job.clone())),
-                Some(channel.address()),
-            )
-            .map_err(output_fault)?;
-        let mut command = Command::new(&words[0]);
-        command.args(&words[1..]);
-        let check = self.lease.work_check();
-        let check = |phase, deadline, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
-            check(phase, deadline, &mut || {
-                let stop = self
-                    .stop
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if self.interrupt.requested()
-                    || abort.load(Ordering::Acquire)
-                    || stop.as_ref().is_some_and(|trigger| trigger != &job.run)
-                {
-                    return Err(Diagnostic::error(
-                        &code::CANCELLED,
-                        "the worker was stopped before starting",
-                    )
-                    .into());
-                }
-                authorize()
-            })
-        };
-        let mut birth = None;
-        let mut verified_exec = false;
-        fastgate_base::trace::record_worker_process();
-        let mut observe = |pid| {
-            if let Some(pid) = pid {
-                verified_exec = true;
-                if birth.is_none() {
-                    birth = fastgate_link::birth_of(pid);
-                    if let Some(tick) = birth
-                        && matches!(
-                            self.work.loaded.config.runs[id.run_name()].kind,
-                            RunKind::Command { .. }
-                        )
-                        && let Some(probe) = locks::Probe::new(&self.capture, pid, tick)
-                    {
-                        let _ = send.send(WorkerEvent::Command(id.clone(), probe));
-                    }
-                }
-                if let Some(tick) = birth {
-                    channel.read(pid, tick);
-                }
-            }
-            // An interrupt stops the running workers too, so the run settles them as stopped.
-            abort.load(Ordering::Acquire) || self.stop_for(&job.run) || self.interrupt.requested()
-        };
-        let out = report.try_clone().map_err(output_fault)?;
-        let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
-        let run =
-            self.capture
-                .run_redirected_observed(&command, limit, Some(out), &check, &mut observe);
-        unretired.set(strand_reason(&run));
-        match run.exit {
-            Ok(ObservedExit::Exited(Some(exit))) => self
-                .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
-                .map(|packet| Settled::Judged(Box::new(packet))),
-            Ok(ObservedExit::Exited(None)) if self.stop_for(&job.run) => {
-                Ok(Settled::Stopped(self.stopped_by()))
-            }
-            Ok(ObservedExit::Stopped) if verified_exec => Ok(Settled::Stopped(self.stopped_by())),
-            Ok(ObservedExit::Stopped) => Ok(Settled::NotRun(self.stopped_by())),
-            Err(Failed::Refused(diag)) if diag.code.id == code::CANCELLED.id => {
-                Ok(Settled::NotRun(diag.cause))
-            }
-            Err(Failed::Timeout(_)) => {
-                Ok(Settled::Expired("the worker start deadline expired".into()))
-            }
-            Err(error) => Err(capture_fault(error)),
-            Ok(ObservedExit::Exited(None)) => Err(fault("the worker supplied no observed exit")),
-        }
-    }
-}
-
-/// Why a leaf's capture left its tree not shown retired, when it did: only an incomplete capture
-/// that returned before its retirement proof. One that failed after the proof, on an unread
-/// stream or bytes that are not text, returns its width as usual.
-fn strand_reason(run: &ObservedRun) -> Option<String> {
-    match (&run.exit, run.retired) {
-        (Err(Failed::Incomplete(why)), Retired::Unproved) => Some(why.clone()),
-        _ => None,
     }
 }
 

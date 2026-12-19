@@ -1175,3 +1175,80 @@ threads = 2
     assert_eq!(record["remaining_threads"], 1, "{record}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
 }
+
+/// Once the shared step and the target beside it have both ended, in either order, the run
+/// charges only for the two one-thread targets that need the step. On eight threads the step holds
+/// four and the target beside it the other four. Each order waits on the other's marks: the step
+/// ends once the run settled the target, or the target once both consumers started. Each consumer then waits,
+/// for at most a minute, until the record says two threads, and copies it.
+#[test]
+fn the_run_stops_charging_for_the_shared_steps_once_they_end() {
+    for step_first in [false, true] {
+        let s = crate::queue::sample();
+        std::fs::create_dir_all(s.runtime().join("fastgate")).unwrap();
+        let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
+        let leases = toml_string(store.root().join("leases").to_str().unwrap());
+        // The step that ends last waits until the run's charge, as the step first saw it, narrowed
+        // once the target beside it settled.
+        let (step, beside) = if step_first {
+            (
+                "true",
+                "until [ -e a.started ] && [ -e b.started ]; do sleep 0.02; done",
+            )
+        } else {
+            (
+                r#"r() { grep -o "\"remaining_threads\":[0-9]*" "$1/$FASTGATE_LEASE.run"; }; first=$(r "$1"); until [ -e beside.done ] && [ "$(r "$1")" != "$first" ]; do sleep 0.02; done"#,
+                "true",
+            )
+        };
+        let consumer = |name: &str| {
+            format!(
+                r#"
+[target.{name}]
+runner = "command"
+needs = ["prep"]
+threads = 1
+command = ["sh", "-c", 'touch {name}.started; until [ -e beside.done ]; do sleep 0.02; done; for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > {name}.charge', "sh", {leases}]
+"#
+            )
+        };
+        let config = format!(
+            r#"[share]
+cpu = "8"
+
+[step.prep]
+timeout = "60s"
+command = ["sh", "-c", '{step}', "sh", {leases}]
+
+[target.beside]
+runner = "command"
+threads = 4
+timeout = "60s"
+command = ["sh", "-c", '{beside}; touch beside.done']
+{}{}"#,
+            consumer("a"),
+            consumer("b")
+        );
+        common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+        let out = s
+            .kept_command()
+            .envs([common::FIXED_QUEUE])
+            .args(["run", "--no-cache", "--json"])
+            .output()
+            .unwrap();
+        let (doc, exit) = common::document(&out);
+        assert_eq!(exit, 0, "{} {}", doc["diagnostics"], doc["failures"]);
+        for name in ["a", "b"] {
+            let record: Value = serde_json::from_slice(
+                &std::fs::read(s.dir.path().join(format!("{name}.charge"))).unwrap(),
+            )
+            .unwrap();
+            let order = if step_first {
+                "step first"
+            } else {
+                "step last"
+            };
+            assert_eq!(record["remaining_threads"], 2, "{order}, {name}: {record}");
+        }
+    }
+}

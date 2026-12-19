@@ -330,6 +330,7 @@ fn render(
                 filter_missed,
                 cases: Vec::new(),
                 stale_shared_build: None,
+                prepared: None,
             }),
             ..JobPacket::default()
         },
@@ -596,6 +597,7 @@ mod tests {
                     filter_missed: missed,
                     cases: Vec::new(),
                     stale_shared_build: None,
+                    prepared: None,
                 }),
                 ..JobPacket::default()
             },
@@ -632,7 +634,6 @@ mod tests {
             steps: Vec::new(),
             prepared: None,
             preparing: None,
-            steps_alone: false,
             lending: None,
             after_steps: false,
             results: Default::default(),
@@ -841,7 +842,7 @@ mod tests {
         };
         let incomplete = || Err(Failed::Incomplete("the census could not be read".into()));
         assert_eq!(
-            super::super::strand_reason(&run(incomplete(), Retired::Unproved)).as_deref(),
+            super::super::launch::strand_reason(&run(incomplete(), Retired::Unproved)).as_deref(),
             Some("the census could not be read")
         );
         for ended in [
@@ -854,7 +855,11 @@ mod tests {
                 Retired::Unproved,
             ),
         ] {
-            assert_eq!(super::super::strand_reason(&ended), None, "{ended:?}");
+            assert_eq!(
+                super::super::launch::strand_reason(&ended),
+                None,
+                "{ended:?}"
+            );
         }
     }
 

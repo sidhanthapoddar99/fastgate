@@ -91,6 +91,7 @@ fn passing_report(names: &[String]) -> Report {
         seen: Default::default(),
         diagnostics: Vec::new(),
         stopped: None,
+        prepared: None,
     }
 }
 

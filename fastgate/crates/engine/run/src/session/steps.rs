@@ -24,21 +24,14 @@ pub struct Prepared {
     pub failed: Option<(String, Option<String>)>,
 }
 
-/// Inputs used to supervise a step in either a local session or its coordinator.
-pub struct Preparation<'a> {
-    pub root: &'a Path,
-    pub config: &'a fastgate_workspace::config::Config,
-    pub languages: &'a crate::language::Languages<'a>,
-    pub dir: &'a fastgate_base::fs::claimed::Claimed,
-    pub staging: PathBuf,
-    pub filter: Option<&'a crate::contract::Filter>,
-    /// Whether the run stopped, so no further step starts and the one that runs ends at once.
-    pub stop: &'a dyn Fn() -> bool,
-}
-
-/// The stop of a target's own steps, which end with the target's worker.
-fn never() -> bool {
-    false
+/// Inputs used to supervise a step, for a target of this run or for every leaf that shares it.
+struct Preparation<'a> {
+    root: &'a Path,
+    config: &'a fastgate_workspace::config::Config,
+    languages: &'a crate::language::Languages<'a>,
+    dir: &'a fastgate_base::fs::claimed::Claimed,
+    staging: PathBuf,
+    filter: Option<&'a crate::contract::Filter>,
 }
 
 impl Request<'_> {
@@ -49,44 +42,39 @@ impl Request<'_> {
     }
 }
 
-impl Preparation<'_> {
-    /// Stop at the first failed prerequisite. Each consumer reports its own blocked state.
-    pub fn run(
-        self,
-        names: &[String],
-        share: &dyn crate::machine::Share,
-    ) -> (Prepared, Vec<StepReport>) {
-        let mut done = Done::default();
-        let mut result = Prepared {
-            staging: self.staging.clone(),
-            serial: false,
-            passed: Vec::new(),
-            failed: None,
-        };
-        for name in names {
-            if (self.stop)() {
-                result.failed = Some((name.clone(), Some(STOPPED.to_owned())));
-                break;
-            }
-            if !run_one(&self, name, &mut done, share.unit(), share) {
-                result.failed = Some((
-                    name.clone(),
-                    done.reports.last().and_then(|r| r.why.clone()),
-                ));
-                break;
-            }
-            result.passed.push(name.clone());
+/// Runs the shared steps `names` for every leaf of the run that needs them, in `slice` or else the
+/// share's unit, and leaves their files in `staging`. Stops at the first that fails; each leaf that
+/// needs it reports its own blocked state.
+pub(super) fn shared(
+    req: &Request<'_>,
+    (names, staging): (&[String], PathBuf),
+    (slice, share): (Option<&RunUnit>, &dyn crate::machine::Share),
+    done: &mut Done,
+) -> Prepared {
+    let preparation = Preparation {
+        root: req.root,
+        config: req.config,
+        languages: req.languages,
+        dir: req.dir,
+        staging,
+        filter: req.filter,
+    };
+    let mut result = Prepared {
+        staging: preparation.staging.clone(),
+        serial: false,
+        passed: Vec::new(),
+        failed: None,
+    };
+    for name in names {
+        if !run_one(&preparation, name, done, slice, share) {
+            let why = done.reports.last().and_then(|r| r.why.clone());
+            result.failed = Some((name.clone(), why));
+            break;
         }
-        result.serial = !staging::can_copy(&result.staging);
-        (result, done.reports)
+        result.passed.push(name.clone());
     }
-}
-
-/// Whether the shared steps' processes end, and are shown ended, apart from every other process of
-/// the run in `unit`. Where they do not, a step's kill and the check that its tree ended reach every
-/// process of the run, so nothing may run beside the steps.
-pub fn run_apart(unit: Option<&fastgate_exec::isolation::Unit>) -> bool {
-    fastgate_exec::isolation::Unit::ends_apart(unit, FIRST_STEP_SLICE)
+    result.serial = !staging::can_copy(&result.staging);
+    result
 }
 
 /// Why a step did not run or did not end: the run stopped first.
@@ -116,6 +104,22 @@ enum Handoff {
 impl Prepared {
     pub fn serial(&self) -> bool {
         self.serial
+    }
+
+    /// The folder the steps left their files in.
+    pub fn staging(&self) -> &Path {
+        &self.staging
+    }
+
+    /// The result of shared steps that the run stopped before they ended, with `staging` their
+    /// folder and `step` the first of them, so every leaf that needs them is blocked.
+    pub fn stopped(staging: PathBuf, step: &str) -> Self {
+        Self {
+            staging,
+            serial: false,
+            passed: Vec::new(),
+            failed: Some((step.to_owned(), Some(STOPPED.to_owned()))),
+        }
     }
 }
 
@@ -185,7 +189,6 @@ pub(super) fn run_needed(
             dir: req.dir,
             staging: req.staging(),
             filter: req.filter,
-            stop: &never,
         };
         if !run_one(&local, name, done, slice, share) {
             let why = done.reports.last().and_then(|report| report.why.clone());
@@ -269,7 +272,7 @@ fn one(
         &step.env,
         isolated,
     );
-    let ended = launcher.run_until(&step.argv, Some(step.timeout), req.stop);
+    let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
     let id = format!("step.{name}");
     let (mut evidence, wall) = match &ended {
@@ -290,8 +293,7 @@ fn one(
     }
     let passed = verdict.status == TargetStatus::Passed;
     let why = why_failed(passed, ended.as_ref().err().map(|d| &**d), &evidence.faults)
-        .map(|why| launcher.redact(&why))
-        .or_else(|| (!passed && (req.stop)()).then(|| STOPPED.to_owned()));
+        .map(|why| launcher.redact(&why));
     StepReport {
         name: name.to_owned(),
         passed,

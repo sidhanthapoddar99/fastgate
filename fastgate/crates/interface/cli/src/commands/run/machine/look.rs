@@ -208,5 +208,6 @@ pub(super) fn reused_run(targets: Vec<TargetReport>) -> Report {
         seen: Default::default(),
         diagnostics: Vec::new(),
         stopped: None,
+        prepared: None,
     }
 }

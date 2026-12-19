@@ -1,0 +1,200 @@
+//! Start one worker process, for a leaf or for the shared steps, and wait for it under the run's
+//! stop: its start is refused once the run stopped, and it is stopped when the run stops. Every
+//! worker runs in a tree of its own, so its kill and the proof that it retired reach only it.
+
+use super::{
+    Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired, Settled,
+    TargetJob, WorkerEvent, WorkerPlan, capture_fault, code, fault, locks, output_fault,
+};
+use fastgate_diag::Diagnostic;
+use fastgate_workspace::config::{JobId, RunKind};
+use std::fs::File;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+
+/// How a started worker ended, with the report file it wrote.
+pub(super) struct Launched {
+    pub(super) exit: Result<ObservedExit, Failed>,
+    pub(super) report: File,
+    /// Whether the worker's own program was seen running.
+    pub(super) verified_exec: bool,
+}
+
+/// What a worker run reports to: the run's events, and whether the run stopped it.
+pub(super) struct Watch<'a> {
+    pub(super) send: &'a mpsc::Sender<WorkerEvent>,
+    pub(super) abort: &'a AtomicBool,
+    pub(super) unretired: &'a std::cell::Cell<Option<String>>,
+}
+
+impl Driver<'_, '_> {
+    pub(super) fn run_leaf(
+        &self,
+        id: &JobId,
+        job: &TargetJob,
+        watch: &Watch<'_>,
+    ) -> Result<Settled, Failure> {
+        let Launched {
+            exit,
+            report,
+            verified_exec,
+        } = self.launch(job, Some(id), watch)?;
+        match exit {
+            Ok(ObservedExit::Exited(Some(exit))) => self
+                .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
+                .map(|packet| Settled::Judged(Box::new(packet))),
+            Ok(ObservedExit::Exited(None)) if self.stop_for(&job.run) => {
+                Ok(Settled::Stopped(self.stopped_by()))
+            }
+            Ok(ObservedExit::Stopped) if verified_exec => Ok(Settled::Stopped(self.stopped_by())),
+            Ok(ObservedExit::Stopped) => Ok(Settled::NotRun(self.stopped_by())),
+            Err(Failed::Refused(diag)) if diag.code.id == code::CANCELLED.id => {
+                Ok(Settled::NotRun(diag.cause))
+            }
+            Err(Failed::Timeout(_)) => {
+                Ok(Settled::Expired("the worker start deadline expired".into()))
+            }
+            Err(error) => Err(capture_fault(error)),
+            Ok(ObservedExit::Exited(None)) => Err(fault("the worker supplied no observed exit")),
+        }
+    }
+
+    /// Starts `job`'s worker and waits for it. `leaf` names the leaf it runs, which a failed case
+    /// may make the run's fail-fast trigger; the shared steps run for no leaf.
+    pub(super) fn launch(
+        &self,
+        job: &TargetJob,
+        leaf: Option<&JobId>,
+        watch: &Watch<'_>,
+    ) -> Result<Launched, Failure> {
+        let recipe = *self.recipe.get_or_init(|| {
+            Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
+        });
+        let report = recipe
+            .bind(job)
+            .and_then(|recipe| recipe.report(c"fastgate-job-report"))
+            .map_err(output_fault)?
+            .into_file();
+        let mut channel = self.channel(job, leaf, watch.send)?;
+        let words = self
+            .work
+            .worker_args(
+                &WorkerPlan::Target(Box::new(job.clone())),
+                Some(channel.address()),
+            )
+            .map_err(output_fault)?;
+        let mut command = Command::new(&words[0]);
+        command.args(&words[1..]);
+        let check = self.lease.work_check();
+        let check = |phase, deadline, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
+            check(phase, deadline, &mut || {
+                if self.refuses_start(job, watch.abort) {
+                    return Err(Diagnostic::error(
+                        &code::CANCELLED,
+                        "the worker was stopped before starting",
+                    )
+                    .into());
+                }
+                authorize()
+            })
+        };
+        let mut birth = None;
+        let mut verified_exec = false;
+        fastgate_base::trace::record_worker_process();
+        let mut observe = |pid| {
+            if let Some(pid) = pid {
+                verified_exec = true;
+                if birth.is_none() {
+                    birth = fastgate_link::birth_of(pid);
+                    self.probe(leaf, birth, pid, watch.send);
+                }
+                if let Some(tick) = birth {
+                    channel.read(pid, tick);
+                }
+            }
+            // An interrupt stops the running workers too, so the run settles them as stopped.
+            watch.abort.load(Ordering::Acquire)
+                || self.stop_for(&job.run)
+                || self.interrupt.requested()
+        };
+        let out = report.try_clone().map_err(output_fault)?;
+        let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
+        let run =
+            self.capture
+                .run_redirected_observed(&command, limit, Some(out), &check, &mut observe);
+        watch.unretired.set(strand_reason(&run));
+        Ok(Launched {
+            exit: run.exit,
+            report,
+            verified_exec,
+        })
+    }
+
+    /// The live channel of `job`'s worker. A failed case of `leaf` may stop the run.
+    fn channel<'s>(
+        &'s self,
+        job: &'s TargetJob,
+        leaf: Option<&'s JobId>,
+        send: &'s mpsc::Sender<WorkerEvent>,
+    ) -> Result<Channel<'s>, Failure> {
+        let publish = |seen| self.publish(&job.run, seen);
+        let fail = move || {
+            if let Some(id) = leaf
+                && self.work.fail_fast
+                && self.trigger(&job.run)
+            {
+                let _ = send.send(WorkerEvent::CaseFailed(id.clone(), job.run.clone()));
+            }
+        };
+        Channel::local(
+            fastgate_link::Link::host(),
+            job.run.as_str(),
+            vec![job.target.clone()],
+            job.part.clone(),
+            publish,
+            fail,
+        )
+        .map_err(output_fault)
+    }
+
+    /// Whether `job`'s worker may not start: the run was interrupted or aborted, or another job
+    /// stopped it.
+    fn refuses_start(&self, job: &TargetJob, abort: &AtomicBool) -> bool {
+        let stop = fastgate_base::sync::lock(&self.stop);
+        self.interrupt.requested()
+            || abort.load(Ordering::Acquire)
+            || stop.as_ref().is_some_and(|trigger| trigger != &job.run)
+    }
+
+    /// Sends the lock probe of a command leaf's worker, born at `birth` as `pid`.
+    fn probe(
+        &self,
+        leaf: Option<&JobId>,
+        birth: Option<u64>,
+        pid: u32,
+        send: &mpsc::Sender<WorkerEvent>,
+    ) {
+        let Some((id, tick)) = leaf.zip(birth) else {
+            return;
+        };
+        let command = matches!(
+            self.work.loaded.config.runs[id.run_name()].kind,
+            RunKind::Command { .. }
+        );
+        if command && let Some(probe) = locks::Probe::new(&self.capture, pid, tick) {
+            let _ = send.send(WorkerEvent::Command(id.clone(), probe));
+        }
+    }
+}
+
+/// Why a leaf's capture left its tree not shown retired, when it did: only an incomplete capture
+/// that returned before its retirement proof. One that failed after the proof, on an unread
+/// stream or bytes that are not text, returns its width as usual.
+pub(super) fn strand_reason(run: &ObservedRun) -> Option<String> {
+    match (&run.exit, run.retired) {
+        (Err(Failed::Incomplete(why)), Retired::Unproved) => Some(why.clone()),
+        _ => None,
+    }
+}

@@ -1,33 +1,36 @@
 //! A shared recipe runs once, after reuse, beside the leaves that need no step: only the leaves
-//! that need it wait for it. Its private staging folder lives as long as the coordinator's capture
-//! session.
+//! that need it wait for it. One worker runs it, started and stopped the way a leaf's worker is,
+//! so its time limit, its stop and the proof that its tree ended reach only its own processes. Its
+//! private staging folder lives as long as the coordinator's capture session.
 
-use super::super::super::{ShareOf, gate_memory, width_env, worker_unit};
-use super::{Batch, Driver, Failure, fault};
-use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_exec::process::owned;
-use fastgate_run::session::{Preparation, Prepared, graph::State};
+use super::launch::{Launched, Watch};
+use super::{
+    Batch, Driver, Failed, Failure, ObservedExit, TargetJob, capture_fault, code, fault,
+    output_fault,
+};
+use crate::frame::LogDirectory;
+use crate::frame::emit;
+use crate::frame::worker::SharedSteps;
+use fastgate_base::RunId;
+use fastgate_run::session::{Prepared, graph::State};
 use fastgate_workspace::config::{Config, JobId};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The shared steps of a run, ready to start.
 pub(super) struct Steps<'a> {
     recipe: &'a [String],
     staging: PathBuf,
-    /// Whether the steps must run with nothing beside them, because their processes cannot be
-    /// ended or shown ended apart from the run's other processes.
-    pub(super) alone: bool,
+    /// A leaf that needs them, whose selection their worker verifies.
+    leaf: JobId,
 }
 
 /// What the shared steps left: the result the leaves that need them read, and each step's report.
 pub(super) type Done = Result<(Prepared, Vec<Value>), Failure>;
 
-/// Whether the leaf `id` may not start while the shared steps of `batch` run: it needs one of
-/// them, or the steps must run alone.
+/// Whether the leaf `id` may not start while the shared steps of `batch` run: it needs one of them.
 pub(super) fn waits_for_steps(config: &Config, batch: &Batch, id: &JobId) -> bool {
-    batch.preparing.is_some() && (batch.steps_alone || needs_steps(config, id))
+    batch.preparing.is_some() && needs_steps(config, id)
 }
 
 /// Whether the leaf `id` needs a step, through its target or its part.
@@ -56,15 +59,21 @@ impl Driver<'_, '_> {
         {
             return Ok(None);
         }
+        let Some(leaf) = batch
+            .graph
+            .nodes()
+            .find(|id| batch.graph.state(id) == Some(State::Ready) && needs_steps(config, id))
+        else {
+            return Ok(None);
+        };
         let staging = self
             .capture
             .begin_staging()
             .map_err(|e| fault(format!("cannot create shared staging folder: {e}")))?;
-        let alone = !fastgate_run::session::run_apart(worker_unit(self.lease)?.as_ref());
         Ok(Some(Steps {
             recipe,
             staging,
-            alone,
+            leaf: leaf.clone(),
         }))
     }
 
@@ -72,11 +81,10 @@ impl Driver<'_, '_> {
     /// beside them, else half, rounded up, because every leaf that needs them waits for them.
     pub(super) fn steps_width(&self, batch: &Batch) -> u32 {
         let config = &self.work.loaded.config;
-        let beside = !batch.steps_alone
-            && batch
-                .graph
-                .nodes()
-                .any(|id| batch.graph.state(id) == Some(State::Ready) && !needs_steps(config, id));
+        let beside = batch
+            .graph
+            .nodes()
+            .any(|id| batch.graph.state(id) == Some(State::Ready) && !needs_steps(config, id));
         if beside {
             batch.width.div_ceil(2)
         } else {
@@ -84,57 +92,84 @@ impl Driver<'_, '_> {
         }
     }
 
-    /// Runs the shared steps on `width` threads, and stops at the first that fails. They stop, the
-    /// one that runs included, as soon as the run stops its workers: on an interrupt, an abort or
-    /// a fail-fast stop, because no leaf that needs them starts after that.
-    pub(super) fn run_steps(
+    /// The sealed job of the worker that runs `steps` on `width` threads, whose logs go to the
+    /// coordinator's folder in `logs`.
+    pub(super) fn steps_job(
         &self,
-        steps: Steps<'_>,
+        steps: &Steps<'_>,
         width: u32,
-        builds: &super::BuildFolder,
-        (dir, abort): (&Folder, &AtomicBool),
-    ) -> Done {
-        let config = &self.work.loaded.config;
-        let share = self.preparation_share(width, builds)?;
-        let _adopt = owned::adopt_orphans().map_err(fault)?;
-        let project = (self.work.loaded, self.home, self.work.project);
-        let (prepared, reports) = crate::languages::of_project(project, None, |languages| {
-            Preparation {
-                root: &self.work.loaded.root,
-                config,
-                languages,
-                dir,
-                staging: steps.staging,
-                filter: self.work.filter,
-                stop: &|| {
-                    abort.load(Ordering::Acquire)
-                        || self.interrupt.requested()
-                        || fastgate_base::sync::lock(&self.stop).is_some()
-                },
-            }
-            .run(steps.recipe, &share)
-        });
-        panic_for_test();
-        if owned::launches_blocked() {
-            return Err(fault("the preparation process tree did not retire"));
-        }
-        let reports = reports.iter().map(crate::runview::output::step).collect();
-        Ok((prepared, reports))
+        (logs, builds): (LogDirectory, &super::BuildFolder),
+    ) -> Result<TargetJob, Failure> {
+        let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = logs;
+        let (target, part) = steps.leaf.names();
+        Ok(TargetJob {
+            prepared: None,
+            selection: self.work.selection.to_vec(),
+            databases: None,
+            target: target.into(),
+            part: part.map(str::to_owned),
+            registration: self.lease.registration(),
+            coordinator: crate::frame::worker::Coordinator::current(RunId::new(self.work.run_id)?)?,
+            run: RunId::generate(),
+            threads: width,
+            build_threads: None,
+            builds: builds.clone(),
+            logs: LogDirectory::Invocation(identity),
+            sample: false,
+            shared_metadata: None,
+            coordinator_snapshot: None,
+            started_at: None,
+            steps: Some(SharedSteps {
+                recipe: steps.recipe.to_vec(),
+                staging: steps.staging.clone(),
+            }),
+        })
     }
 
-    fn preparation_share(
-        &self,
-        width: u32,
-        builds: &super::BuildFolder,
-    ) -> Result<ShareOf, Failure> {
-        Ok(ShareOf {
-            granted_at_ms: Some(self.lease.record().grant.at_ms),
-            width,
-            gate_memory: gate_memory(self.lease, builds),
-            lease_env: width_env(self.lease, width),
-            unit: worker_unit(self.lease)?,
-            work_check: std::sync::Arc::new(self.lease.work_check()),
-        })
+    /// Runs the shared steps in their worker, `job`, and stops at the first that fails. They stop,
+    /// the one that runs included, as soon as the run stops its workers: on an interrupt, an abort
+    /// or a fail-fast stop, because no leaf that needs them starts after that.
+    pub(super) fn run_steps(&self, job: &TargetJob, watch: &Watch<'_>) -> Done {
+        let Launched { exit, report, .. } = self.launch(job, None, watch)?;
+        panic_for_test();
+        let stopped = || {
+            let steps = job.steps.as_ref().ok_or_else(|| fault("no shared steps"))?;
+            let first = steps.recipe.first().map_or("", String::as_str);
+            Ok((Prepared::stopped(steps.staging.clone(), first), Vec::new()))
+        };
+        match exit {
+            Ok(ObservedExit::Exited(Some(exit))) => steps_report(job, report, exit),
+            Ok(ObservedExit::Stopped) => stopped(),
+            Ok(ObservedExit::Exited(None)) if self.stop_for(&job.run) => stopped(),
+            Err(Failed::Refused(diag)) if diag.code.id == code::CANCELLED.id => stopped(),
+            Err(error) => Err(capture_fault(error)),
+            Ok(ObservedExit::Exited(None)) => Err(fault("the worker supplied no observed exit")),
+        }
+    }
+}
+
+/// What the shared steps' worker `job` reported in `report` when it exited with `exit`: the result
+/// it left for the leaves, and each step's report.
+fn steps_report(job: &TargetJob, report: std::fs::File, exit: i32) -> Done {
+    let (packet, _) = emit::read_job_packet(report).map_err(output_fault)?;
+    let doc = &packet.document;
+    let prepared = packet.evidence.and_then(|evidence| evidence.prepared);
+    // The result names the staging folder the coordinator made, because every leaf that needs the
+    // steps takes its files from there.
+    let staging = job.steps.as_ref().map(|steps| steps.staging.as_path());
+    match prepared {
+        Some(prepared)
+            if doc["run_id"] == job.run.as_str()
+                && doc["exit_code"] == exit
+                && Some(prepared.staging()) == staging =>
+        {
+            let steps = doc["steps"].as_array().cloned().unwrap_or_default();
+            Ok((prepared, steps))
+        }
+        _ => Err(fault(format!(
+            "the shared steps' worker exited {exit} without their result: {}",
+            packet.diagnostics.trim()
+        ))),
     }
 }
 

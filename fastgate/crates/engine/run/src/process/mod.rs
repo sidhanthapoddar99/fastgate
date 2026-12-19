@@ -145,8 +145,6 @@ enum RunOutput<'a> {
     Lines {
         stdout: &'a mut dyn FnMut(&str) -> bool,
         stderr: &'a mut dyn FnMut(&str),
-        /// Whether the child must end now, asked while it runs.
-        stop: Option<&'a dyn Fn() -> bool>,
     },
     Bounded(drain::Bounded, Option<Beside<'a>>),
 }
@@ -349,26 +347,9 @@ impl Launcher {
             RunOutput::Lines {
                 stdout: &mut |line| on_line(line_text(line)),
                 stderr: &mut |line| on_err(line_text(line)),
-                stop: None,
             },
         )
         .map(|run| run.end)
-    }
-
-    /// [`Launcher::run`] with every stdout line logged, for a child that `stop` may end while it
-    /// runs: once `stop` says so, its whole tree is killed.
-    pub fn run_until(
-        &self,
-        argv: &[String],
-        cap: Option<Duration>,
-        stop: &dyn Fn() -> bool,
-    ) -> fastgate_diag::Result<Ended> {
-        let output = RunOutput::Lines {
-            stdout: &mut |_| true,
-            stderr: &mut |_| {},
-            stop: Some(stop),
-        };
-        self.run_producer(argv, &[], cap, output).map(|run| run.end)
     }
 
     /// Gives both streams to the caller with their original line endings.
@@ -389,7 +370,6 @@ impl Launcher {
                     true
                 },
                 stderr: err,
-                stop: None,
             },
         )
         .map(|run| run.end)
@@ -475,38 +455,21 @@ impl Launcher {
         };
         let bounded = matches!(&output, RunOutput::Bounded(..));
         let drained = match output {
-            RunOutput::Lines {
-                stdout,
-                stderr,
-                stop,
-            } => {
-                let out = &mut |line: &str| {
+            RunOutput::Lines { stdout, stderr } => drain::wait(
+                producer,
+                &limits,
+                started,
+                &mut |line| {
                     if stdout(line) {
                         self.note(line_text(line));
                     }
-                };
-                let err = &mut |line: &str| {
+                },
+                &mut |line| {
                     self.note(line_text(line));
                     stderr(line);
-                };
-                match stop {
-                    None => drain::wait(producer, &limits, started, out, err, &mut kill),
-                    Some(stop) => {
-                        let observe = &mut || match stop() {
-                            true => drain::Observation::Stop,
-                            false => drain::Observation::Waiting,
-                        };
-                        drain::wait_observed(
-                            producer,
-                            &limits,
-                            started,
-                            (out, err),
-                            &mut kill,
-                            observe,
-                        )
-                    }
-                }
-            }
+                },
+                &mut kill,
+            ),
             RunOutput::Bounded(output, beside) => {
                 let mut observe = beside.map(|beside| {
                     move || match (beside.stop)() {
