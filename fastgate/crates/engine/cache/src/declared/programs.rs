@@ -127,9 +127,17 @@ fn locate(
     which: Option<&super::Which<'_>>,
     mut seen: impl FnMut(&Path),
 ) -> Result<Option<PathBuf>, Unkeyable> {
+    use fastgate_base::path::{GuardedPath, inspect_guarded};
+
     for path in candidates(cwd, search, name) {
-        let Some(resolved) = fastgate_base::path::resolve_guarded(&path) else {
-            continue;
+        let resolved = match inspect_guarded(&path) {
+            GuardedPath::Safe(resolved) => resolved,
+            GuardedPath::Unsearchable => continue,
+            GuardedPath::Blocked => {
+                return Err(refusal(
+                    "an executable lookup crosses a private or unreadable path",
+                ));
+            }
         };
         seen(&path);
         if !is_executable(&resolved) {
@@ -178,12 +186,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn locate_skips_benign_path_entry_linked_into_forbidden_dir_before_seeing_or_stating_it() {
+    fn locate_refuses_ambiguous_forbidden_path_entry_without_stating_it_and_continues_on_miss() {
         let dir = tempfile::tempdir().unwrap();
         let secret = dir.path().join(".env");
         let benign_link = dir.path().join("bin-link");
+        let empty_dir = dir.path().join("empty-bin");
         let real_bin = dir.path().join("real-bin");
         std::fs::create_dir_all(&secret).unwrap();
+        std::fs::create_dir_all(&empty_dir).unwrap();
         std::fs::create_dir_all(&real_bin).unwrap();
         let perm = std::fs::metadata(std::env::current_exe().unwrap())
             .unwrap()
@@ -194,17 +204,77 @@ mod tests {
         std::fs::set_permissions(real_bin.join("mytool"), perm).unwrap();
         fastgate_base::fs::link::symlink(&secret, &benign_link).unwrap();
 
+        // Ambiguous earlier candidate crossing into a forbidden dir: must refuse keying
+        // (never silently key the later copy) and never call `seen` or stat the forbidden target.
         let search = OsString::from(format!("{}:{}", benign_link.display(), real_bin.display()));
         let mut observed = Vec::new();
-        let found = locate(dir.path(), &search, "mytool", None, |p| {
+        let err = locate(dir.path(), &search, "mytool", None, |p| {
             observed.push(p.to_path_buf());
+        });
+        assert!(
+            err.is_err(),
+            "ambiguous forbidden earlier PATH entry must return Unkeyable instead of keying later copy: {err:?}"
+        );
+        assert!(
+            observed.is_empty(),
+            "forbidden linked parent must be rejected before seen/is_executable: {observed:?}"
+        );
+
+        // Proven miss (empty earlier dir) still proceeds cleanly to the real executable.
+        let clean_search =
+            OsString::from(format!("{}:{}", empty_dir.display(), real_bin.display()));
+        let mut clean_observed = Vec::new();
+        let found = locate(dir.path(), &clean_search, "mytool", None, |p| {
+            clean_observed.push(p.to_path_buf());
         })
         .unwrap();
         assert_eq!(found, Some(real_bin.join("mytool")));
         assert_eq!(
-            observed,
-            vec![real_bin.join("mytool")],
-            "benign symlink pointing into a forbidden dir must be rejected before seen/is_executable"
+            clean_observed,
+            vec![empty_dir.join("mytool"), real_bin.join("mytool")]
         );
+    }
+
+    #[test]
+    fn locate_treats_unsearchable_early_path_folder_as_proven_miss() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked-bin");
+        let real_bin = dir.path().join("real-bin");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::create_dir_all(&real_bin).unwrap();
+        let perm = std::fs::metadata(std::env::current_exe().unwrap())
+            .unwrap()
+            .permissions();
+        std::fs::write(locked.join("mytool"), "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(locked.join("mytool"), perm.clone()).unwrap();
+        std::fs::write(real_bin.join("mytool"), "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(real_bin.join("mytool"), perm).unwrap();
+
+        struct Restore(PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _restore = Restore(locked.clone());
+        if std::fs::symlink_metadata(locked.join("mytool")).is_ok() {
+            // Running as root ignores 000 permissions.
+            return;
+        }
+
+        let search = OsString::from(format!("{}:{}", locked.display(), real_bin.display()));
+        let mut observed = Vec::new();
+        let found = locate(dir.path(), &search, "mytool", None, |p| {
+            observed.push(p.to_path_buf());
+        });
+        assert_eq!(
+            found.ok().flatten(),
+            Some(real_bin.join("mytool")),
+            "unsearchable (EACCES) early PATH folder must be treated as a proven miss"
+        );
+        assert_eq!(observed, vec![real_bin.join("mytool")]);
     }
 }

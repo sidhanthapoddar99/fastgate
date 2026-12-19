@@ -399,7 +399,7 @@ fn s1_go_env_fact_is_never_exported_in_before_handoff() {
             pending
                 .before
                 .inputs()
-                .to_handoff(&pending.before.files, "alpha")
+                .to_handoff(&pending.before.files, "alpha", BeforeHandoff::MAX_BYTES)
                 .unwrap(),
             &pending.before.files,
             None,
@@ -804,7 +804,8 @@ mod manager_handoff {
         ];
 
         // Phase 1: coordinator snapshots t1 & t2 under node-20.1.0 (deduplicates within phase,
-        // exports neither shared metadata nor before-handoff for manager-backed targets).
+        // exports no shared metadata answer for mise, and attaches a keyed ManagerCheck to
+        // before-handoff so workers verify mise fresh before accepting the checkout look).
         let d1 = Folder::claim(&dir.path().join("run1")).unwrap();
         let opts1 = options.clone();
         let mut run1 = Run::new(
@@ -936,6 +937,180 @@ mod manager_handoff {
             decided.reused.is_empty(),
             "returning to A after a B pass must never reuse: {:?}",
             decided.reused.keys().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn u2_worker_verifies_only_its_own_directory_manager_checks() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("repo");
+        let pkg_a = root.join("pkg-a");
+        let pkg_b = root.join("pkg-b");
+        let bin = dir.path().join("bin");
+        let shims = dir.path().join("shims");
+        let installs = dir.path().join("installs");
+        for p in [&pkg_a, &pkg_b, &bin, &shims, &installs] {
+            fs::create_dir_all(p).unwrap();
+        }
+        fs::write(pkg_a.join("a.txt"), "a\n").unwrap();
+        fs::write(pkg_b.join("b.txt"), "b\n").unwrap();
+
+        let perm = fs::metadata(std::env::current_exe().unwrap())
+            .unwrap()
+            .permissions();
+        let write_exe = |path: &Path, body: &str| {
+            fs::write(path, body).unwrap();
+            fs::set_permissions(path, perm.clone()).unwrap();
+        };
+        let node_a = installs.join("node-a");
+        let node_b = installs.join("node-b");
+        write_exe(&node_a, "#!/bin/sh\nexit 0\n");
+        write_exe(&node_b, "#!/bin/sh\nexit 0\n");
+
+        // Fake mise records its cwd on every invocation and reads `<cwd>/../winner-<dir>`.
+        let calls_log = dir.path().join("cwd-calls.log");
+        let winner_a = dir.path().join("winner-pkg-a");
+        let winner_b = dir.path().join("winner-pkg-b");
+        fs::write(&winner_a, format!("{}\n", node_a.display())).unwrap();
+        fs::write(&winner_b, format!("{}\n", node_a.display())).unwrap();
+        let mise_src = dir.path().join("fake_mise_cwd.rs");
+        fs::write(
+            &mise_src,
+            format!(
+                "use std::io::Write;\n\
+                 fn main() {{\n\
+                     let cwd = std::env::current_dir().unwrap();\n\
+                     let name = cwd.file_name().unwrap().to_string_lossy().into_owned();\n\
+                     let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\
+                     writeln!(f, \"{{name}}\").unwrap();\n\
+                     let w = std::path::Path::new({:?}).join(format!(\"winner-{{name}}\"));\n\
+                     print!(\"{{}}\", std::fs::read_to_string(w).unwrap());\n\
+                 }}\n",
+                calls_log,
+                dir.path()
+            ),
+        )
+        .unwrap();
+        let mise_bin = bin.join("mise");
+        assert!(
+            Command::new("rustc")
+                .args(["-C", "opt-level=0", "-o"])
+                .arg(&mise_bin)
+                .arg(&mise_src)
+                .status()
+                .expect("compile fake mise")
+                .success()
+        );
+        fastgate_base::fs::link::symlink(&mise_bin, &shims.join("node")).unwrap();
+
+        fastgate_workspace::config::migrate::write_test_project(
+            root.join("fastgate.toml"),
+            "[boundary.ba]\npaths = ['pkg-a/**']\n\
+             [boundary.bb]\npaths = ['pkg-b/**']\n\
+             [target.ta]\nboundary = 'ba'\nrunner = 'command'\ncwd = 'pkg-a'\ncommand = ['node']\n\
+             [target.tb]\nboundary = 'bb'\nrunner = 'command'\ncwd = 'pkg-b'\ncommand = ['node']\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .env("GIT_AUTHOR_NAME", "test")
+                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                    .env("GIT_COMMITTER_NAME", "test")
+                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        let home = Home::fixture(dir.path().join("home"));
+        let loaded = load(&LoadOptions::files_only(Find::File(
+            root.join("fastgate.toml"),
+        )))
+        .unwrap();
+        let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
+        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let base_path = env.get("PATH").cloned().unwrap_or_default();
+        env.insert(
+            "PATH".into(),
+            format!("{}:{}:{base_path}", shims.display(), bin.display()),
+        );
+        let langs = Languages::new();
+        let options = loaded.options.clone();
+
+        let d1 = Folder::claim(&dir.path().join("coord")).unwrap();
+        let opts1 = options.clone();
+        let mut coord = Run::new(
+            Scope {
+                loaded: &loaded,
+                scoped: &NONE_EMPTY,
+                home: &home,
+                project: &project,
+                run_id: "u2-coord",
+                dir: &d1,
+                languages: &langs,
+                shadow: false,
+                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
+            },
+            Box::new(move || Some(opts1.clone())),
+        )
+        .unwrap();
+        coord.checks = Checks::Drawn;
+        coord.record_shared_metadata();
+        let _ = coord.decide_all(&[
+            ("ta".to_owned(), env.clone()),
+            ("tb".to_owned(), env.clone()),
+        ]);
+        let bytes = coord
+            .before_handoff()
+            .expect("exports handoff")
+            .to_bytes()
+            .expect("encode");
+
+        // Switch only pkg-b's selection and clear the log: a worker for `ta` must verify only
+        // `pkg-a` (1 call, not 2) and must still accept its own handoff.
+        fs::write(&winner_b, format!("{}\n", node_b.display())).unwrap();
+        fs::write(&calls_log, "").unwrap();
+
+        let dw = Folder::claim(&dir.path().join("worker-ta")).unwrap();
+        let optsw = options.clone();
+        let mut worker = Run::new(
+            Scope {
+                loaded: &loaded,
+                scoped: &NONE_EMPTY,
+                home: &home,
+                project: &project,
+                run_id: "u2-worker",
+                dir: &dw,
+                languages: &langs,
+                shadow: false,
+                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
+            },
+            Box::new(move || Some(optsw.clone())),
+        )
+        .unwrap();
+        worker.checks = Checks::Drawn;
+        worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
+        let mut decided = Decided::default();
+        assert!(
+            worker.try_apply_handoff(&[("ta".to_owned(), env)], &mut decided),
+            "unrelated switch in pkg-b must not discard ta's valid handoff"
+        );
+        let calls: Vec<String> = fs::read_to_string(&calls_log)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            calls,
+            vec!["pkg-a".to_owned()],
+            "worker for ta must verify only pkg-a's manager check, not pkg-b's"
         );
     }
 }

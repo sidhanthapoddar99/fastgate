@@ -349,7 +349,7 @@ fn write_shared_metadata(
 ) -> Option<crate::frame::worker::SharedMetadataRef> {
     const FILE: &str = ".shared-metadata.json";
     let mut writer =
-        fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::BeforeHandoff::MAX_BYTES, 0);
+        fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::SharedMetadata::MAX_BYTES, 0);
     serde_json::to_writer(&mut writer, shared).ok()?;
     write_sealed(dir, FILE, &writer.buf)
 }

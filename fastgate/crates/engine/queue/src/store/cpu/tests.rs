@@ -363,6 +363,87 @@ fn long_window_just_inside_cutoff_respects_live_runnable_count() {
 }
 
 #[test]
+fn older_idle_measured_lease_cannot_hide_burst_and_long_windows_without_running_cap_grant() {
+    use fastgate_schedule::schedule::Verdict;
+
+    // 9s window with a 4-thread lease old enough to share whose measured cgroup CPU is 0.0,
+    // plus an 8-thread outside burst (running=9). The asleep lease must not hide 4 threads of
+    // outside saturation.
+    let asleep_lease = fixture_lease("asleep", 4);
+    let key = format!("{}+{}", asleep_lease.run(), asleep_lease.ticket.seq);
+    let mut held = vec![Live {
+        lease: asleep_lease,
+        memory_now: None,
+        cpu_threads: None,
+        remaining_threads: None,
+        age_ms: 9_500,
+        slice: None,
+    }];
+    let mut prev = sample_at(1_000, 0, 100_000);
+    prev.after.insert(key.clone(), 500_000);
+    let mut now = sample_at(10_000, 8_000, 172_000);
+    now.before.insert(key, 500_000);
+    let mut ring = Ring {
+        format: fastgate_schedule::model::FORMAT,
+        readings: vec![prev],
+        boot_id: "boot".into(),
+    };
+    let (busy, window) = measure_with(&mut ring, now, &mut held, 1.0, Some(9), Some((6, 2)));
+    assert_eq!(window, Some(9_000));
+    assert_eq!(held[0].cpu_threads, Some(0.0));
+    let verdict = schedule_with((6, 2), &held, true, busy, window, 1.0, 10_000);
+    assert!(
+        matches!(verdict, Verdict::Waits { .. }),
+        "asleep measured lease must not hide 8-thread saturation on a 9s window: busy={busy}, {verdict:?}"
+    );
+
+    // Without live runnable-thread telemetry (running=None, e.g. Windows), a 9s window falls back
+    // to the bounded initial grant (3 of 6) rather than granting all 6 on a diluted average.
+    let mut win_ring = Ring {
+        format: fastgate_schedule::model::FORMAT,
+        readings: vec![sample_at(1_000, 0, 100_000)],
+        boot_id: "boot".into(),
+    };
+    let (busy, window) = measure_with(
+        &mut win_ring,
+        sample_at(10_000, 8_000, 172_000),
+        &mut [],
+        0.0,
+        None,
+        Some((6, 2)),
+    );
+    assert!(window.is_none());
+    let verdict = schedule_with((6, 2), &[], true, busy, window, 0.0, 10_000);
+    assert!(
+        matches!(verdict, Verdict::Granted { threads: 3, .. }),
+        "9s window with running=None must use bounded initial grant (3 of 6): busy={busy}, {verdict:?}"
+    );
+
+    // Saturated 9s window with running=None (8 of 8 busy for all 9s, load1=0):
+    // must keep measured outside load (8.0) as a floor and wait rather than grant 3.
+    let mut win_sat = Ring {
+        format: fastgate_schedule::model::FORMAT,
+        readings: vec![sample_at(1_000, 0, 100_000)],
+        boot_id: "boot".into(),
+    };
+    let (busy, window) = measure_with(
+        &mut win_sat,
+        sample_at(10_000, 72_000, 172_000),
+        &mut [],
+        0.0,
+        None,
+        Some((6, 2)),
+    );
+    assert!(window.is_none());
+    assert!((busy - 8.0).abs() < 1e-9, "{busy}");
+    let verdict = schedule_with((6, 2), &[], true, busy, window, 0.0, 10_000);
+    assert!(
+        matches!(verdict, Verdict::Waits { .. }),
+        "saturated 9s window with running=None must keep measured load as floor and wait: busy={busy}, {verdict:?}"
+    );
+}
+
+#[test]
 fn busy_threads_are_the_busy_share_of_every_cpu() {
     let (busy, window) = rates(&at(0, 1_000, 10_000), &at(1_000, 1_800, 13_200), &mut []);
     assert_eq!(window, Some(1_000));

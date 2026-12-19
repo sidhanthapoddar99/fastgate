@@ -218,8 +218,8 @@ impl Run<'_> {
             return None;
         }
         let base_files = self.files.as_ref()?;
-        let files_bin = base_files.export_handoff();
         let mut budget = max_bytes.checked_sub(WIRE_MAGIC.len().checked_add(16)?)?;
+        let files_bin = base_files.export_handoff_bounded(budget)?;
         budget = budget.checked_sub(files_bin.len())?;
 
         let mut checkout_wide_bin: Option<Vec<u8>> = None;
@@ -240,11 +240,15 @@ impl Run<'_> {
             let Some(key_digest) = self.handoff_digest(target, &pending.environment) else {
                 continue;
             };
-            let Some(inputs) = pending.before.inputs().to_handoff(base_files, target) else {
+            let Some(inputs) = pending
+                .before
+                .inputs()
+                .to_handoff(base_files, target, budget)
+            else {
                 continue;
             };
             if inputs.uses_checkout_wide() && checkout_wide_bin.is_none() {
-                let wide = base_files.export_widened("")?;
+                let wide = base_files.export_widened_bounded("", budget)?;
                 budget = budget.checked_sub(wide.len())?;
                 checkout_wide_bin = Some(wide);
             }
@@ -369,8 +373,9 @@ impl Run<'_> {
             && bundle.exclude == self.place.exclude
     }
 
-    /// Re-runs every recorded version-manager `which` probe fresh for the matched targets and
-    /// rejects the handoff unless every manager still selects the coordinator's exact answer.
+    /// Re-runs every recorded version-manager `which` probe for each matched target's effective
+    /// environment and working directory, rejecting the handoff unless every manager still selects
+    /// the coordinator's exact answer.
     fn verify_manager_checks(
         &self,
         matched: &[MatchedHandoff<'_>],
@@ -380,9 +385,16 @@ impl Run<'_> {
             return true;
         }
         let keys = self.answers.keys();
-        for (_, effective, launched, _) in matched {
+        for (target, effective, launched, _) in matched {
+            let Some(run) = self.loaded.config.runs.get(target) else {
+                return false;
+            };
+            let target_cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
             let env_dig = env_digest(keys, effective);
-            for check in checks.iter().filter(|c| c.env_digest == env_dig) {
+            for check in checks
+                .iter()
+                .filter(|c| c.env_digest == env_dig && c.cwd == target_cwd)
+            {
                 let query = check.query();
                 if !is_manager_which(&query)
                     || fastgate_base::path::resolve_guarded(Path::new(&query.program)).is_none()

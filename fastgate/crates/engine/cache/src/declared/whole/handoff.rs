@@ -61,7 +61,12 @@ struct OpensHandoff {
 impl Whole {
     /// Exports this checkout view relative to `base_files`, returning `None` if it uses a check
     /// tool's static file-kind filter or carries non-empty prior moves.
-    pub(crate) fn to_handoff(&self, base_files: &Arc<Files>, target: &str) -> Option<WholeHandoff> {
+    pub(crate) fn to_handoff(
+        &self,
+        base_files: &Arc<Files>,
+        target: &str,
+        max_bytes: usize,
+    ) -> Option<WholeHandoff> {
         if !self.moved.is_empty() {
             return None;
         }
@@ -71,7 +76,9 @@ impl Whole {
             .widened(target)
             .is_some_and(|wide| Arc::ptr_eq(&wide, &self.kept.files))
         {
-            Some(WidenedRef::Target(base_files.export_widened(target)?))
+            Some(WidenedRef::Target(
+                base_files.export_widened_bounded(target, max_bytes)?,
+            ))
         } else if base_files
             .widened("")
             .is_some_and(|wide| Arc::ptr_eq(&wide, &self.kept.files))
