@@ -345,6 +345,11 @@
           "items": { "type": "string" },
           "description": "Environment variable names whose keyed hashes differed when `changed` includes \"environment\"; null when the previous record predates per-name hashes."
         },
+        "protected_unwatched": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of protected entries omitted from the bounded unwatched list."
+        },
         "unwatched": {
           "type": "array",
           "items": { "type": "string" },

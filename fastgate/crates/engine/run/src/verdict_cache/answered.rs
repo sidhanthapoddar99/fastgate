@@ -254,6 +254,7 @@ mod tests {
                 changed_environment: Default::default(),
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),
+                protected_unwatched: 0,
             },
         };
         Answered {

@@ -379,6 +379,10 @@ impl<'a> Run<'a> {
         self.keep_notes(reused)
     }
 
+    fn visible_ignored(&self, path: &Path) -> Option<String> {
+        fastgate_cache::ordinary::ignored::visible_path(path, |name| self.redactor().protects(name))
+    }
+
     fn redactor(&self) -> &crate::process::redact::Redactor {
         self.redactor
             .get_or_init(|| run_redactor(&self.loaded.config, None))
@@ -1020,6 +1024,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         changed_environment: ChangedEnvironment::Unchanged,
         origin: None,
         unwatched: Vec::new(),
+        protected_unwatched: 0,
     }
 }
 

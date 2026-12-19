@@ -164,6 +164,9 @@ fn protected_components_never_enter_the_trace_or_any_kind_of_difference() {
         ("data/.env.local/a".into(), [1; 32]),
         ("data/.env.local/b".into(), [2; 32]),
     ]);
+    for path in one.keys() {
+        assert!(visible_path(Path::new(path), |_| false).is_none());
+    }
     trace::write(&path, &old.part, &one, |_| false).unwrap();
     // The seal and header alone. No name, identifier or per-file digest.
     assert_eq!(fs::metadata(&path).unwrap().len(), 134);

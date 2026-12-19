@@ -36,7 +36,7 @@ pub struct Changes {
     pub protected: usize,
 }
 
-fn zero(n: &usize) -> bool {
+pub(super) fn zero(n: &usize) -> bool {
     *n == 0
 }
 
@@ -128,6 +128,12 @@ impl Results {
         });
         changed
     }
+}
+
+/// Use checkout spelling for the same protection rules on every platform.
+pub fn visible_path(path: &Path, sensitive: impl Fn(&str) -> bool) -> Option<String> {
+    let name = fastgate_base::path::slashes(path)?;
+    (!protected(&name) && !sensitive(&name)).then_some(name)
 }
 
 fn protected(name: &str) -> bool {
