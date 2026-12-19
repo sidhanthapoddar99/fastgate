@@ -152,3 +152,30 @@ fn an_ask_for_the_whole_budget_starts_while_the_system_holds_a_little() {
     whole.ask.grow = None;
     assert_eq!(granted(&start(26 * GIB, &whole)), None);
 }
+
+#[test]
+fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
+    let m = machine();
+    let mut own = live(growing("small", (1, 32), 1), 1);
+    let limit = |own: &Live, peers: &[Live]| {
+        let mut leases = peers.to_vec();
+        leases.push(own.clone());
+        live_width(
+            &m,
+            &leases,
+            own,
+            own.lease.width_limit(own.lease.grant.memory),
+        )
+    };
+    assert_eq!(limit(&own, &[]), 2);
+    own.lease.grant.memory = 32 * GIB;
+    assert_eq!(limit(&own, &[]), 24);
+    let peer = live(ticket("peer", "q", Class::Suite, (20, 20), 4, 2), 20);
+    assert_eq!(limit(&own, &[peer]), 4);
+    own.lease.ticket.cap.threads = Some(3);
+    assert_eq!(limit(&own, &[]), 3);
+    own.lease.ticket.checkout_cap.threads = Some(2);
+    assert_eq!(limit(&own, &[]), 2);
+    own.remaining_threads = Some(1);
+    assert_eq!(limit(&own, &[]), 1);
+}

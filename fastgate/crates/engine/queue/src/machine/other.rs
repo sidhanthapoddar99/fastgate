@@ -190,6 +190,20 @@ pub(crate) fn boot_ms() -> u64 {
     sysinfo::System::uptime().unwrap_or(0).saturating_mul(1000)
 }
 
+/// Directory watchers on these hosts have no close event. Touch the exact
+/// unlocked file so subscribers wake after the lock has gone.
+pub(crate) fn close_lease(
+    file: fastgate_base::fs::record_lock::RecordLock,
+    _explicit: bool,
+) -> std::io::Result<()> {
+    let file = file.unlock()?;
+    let _ = file.set_modified(std::time::SystemTime::now());
+    Ok(())
+}
+
+// Kqueue needs a watch on the entries themselves as well as the folder.
+pub(crate) const ENTRY_WATCH: notify::RecursiveMode = notify::RecursiveMode::Recursive;
+
 #[cfg(test)]
 mod tests {
     /// The launcher's floor reads this host's own available memory, which is never zero on a

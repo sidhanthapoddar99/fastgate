@@ -99,3 +99,25 @@ impl Budget {
 
 #[cfg(test)]
 mod tests;
+
+impl super::Lease {
+    /// An existing hard limit cannot be raised by lending CPU. Once the full
+    /// memory request is funded it covers every width, as at admission.
+    pub fn width_limit(&self, runner_memory: u64) -> u32 {
+        let ticket = &self.ticket;
+        let ask = &ticket.ask;
+        let current = self.grant.threads;
+        if ticket.parent.is_some() || ticket.explicit_share() || !ask.slots.is_empty() || ask.alone
+        {
+            return current;
+        }
+        let mut limit = ask.threads_max;
+        if let Some(growth) = ask.grow
+            && runner_memory < growth.most
+            && let Some(funded) = runner_memory.checked_div(growth.per_thread)
+        {
+            limit = limit.min(u32::try_from(funded).unwrap_or(u32::MAX));
+        }
+        current.max(limit)
+    }
+}

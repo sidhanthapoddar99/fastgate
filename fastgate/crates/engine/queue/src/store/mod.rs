@@ -379,7 +379,7 @@ pub(crate) fn identity(dir: &Path) -> fastgate_diag::Result<FileId> {
 }
 
 /// Whether `run` is still in the queue cannot be told.
-fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
+pub(crate) fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &code::UNREADABLE_ENTRY,
         format!("whether run {run} still runs cannot be told: {why}"),
