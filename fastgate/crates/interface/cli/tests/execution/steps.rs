@@ -331,9 +331,23 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
 /// The reader cannot succeed until the writer runs, and neither may run before prep.
 mod preparation;
 
+/// The width variables a child of the run left in `file`: its threads, then Cargo's jobs.
+fn widths(s: &Sample, file: &str) -> String {
+    std::fs::read_to_string(s.dir.path().join(file)).unwrap_or_default()
+}
+
+/// The shell words that write the child's width variables to `file` in the sample.
+fn writes_widths(s: &Sample, file: &str) -> String {
+    format!(
+        "printf \"%s %s\" \"$FASTGATE_LEASE_THREADS\" \"$CARGO_BUILD_JOBS\" > \"{}\";",
+        s.dir.path().join(file).display()
+    )
+}
+
 /// A target that needs no step starts while the shared step still runs, and the targets that need
 /// it start only after it. The step waits on a FIFO that only the independent target writes, so it
-/// ends only if that target started beside it; otherwise both run out of time.
+/// ends only if that target started beside it; otherwise both run out of time. On three threads
+/// the step holds two and the target the one left, and each child's width variables say so.
 #[cfg(unix)]
 #[test]
 fn a_target_with_no_needs_runs_beside_the_shared_step() {
@@ -350,14 +364,20 @@ fn a_target_with_no_needs_runs_beside_the_shared_step() {
         .replace("[step.prep]\n", "[step.prep]\ntimeout = \"30s\"\n")
         .replace(
             "echo prepared;",
-            &format!("read line < \"{}\"; echo prepared;", fifo.display()),
+            &format!(
+                "{} read line < \"{}\"; echo prepared;",
+                writes_widths(&s, "step-widths"),
+                fifo.display()
+            ),
         );
     let independent = format!(
-        "\n[target.independent]\nrunner = \"command\"\ntimeout = \"30s\"\ncommand = [\"sh\", \"-c\", 'echo go > \"{}\"']\n",
+        "\n[target.independent]\nrunner = \"command\"\ntimeout = \"30s\"\ncommand = [\"sh\", \"-c\", '{} echo go > \"{}\"']\n",
+        writes_widths(&s, "independent-widths"),
         fifo.display()
     );
-    crate::common::write_project(&config, text + &independent).expect("append");
-    let (doc, out) = s.json(&["run", "--config", &config]);
+    let share = "[share]\ncpu = \"3\"\n\n";
+    crate::common::write_project(&config, format!("{share}{text}{independent}")).expect("append");
+    let (doc, out) = s.json_env(&["run", "--config", &config], &[crate::common::FIXED_QUEUE]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
     assert!(
@@ -365,4 +385,24 @@ fn a_target_with_no_needs_runs_beside_the_shared_step() {
         "both ran after the step: {doc}"
     );
     assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+    assert_eq!(widths(&s, "step-widths"), "2 2", "{doc}");
+    assert_eq!(widths(&s, "independent-widths"), "1 1", "{doc}");
+}
+
+/// With no target that can run beside them, the shared steps hold the whole lease, and their
+/// width variables say so. The run's two targets ask for two threads of the three.
+#[test]
+fn the_shared_steps_hold_every_thread_when_no_target_can_run_beside_them() {
+    let s = Sample::new();
+    let config = needing(&s, 0);
+    let text = crate::common::project_text(&config).expect("config");
+    let text = text.replace(
+        "echo prepared;",
+        &format!("{} echo prepared;", writes_widths(&s, "step-widths")),
+    );
+    crate::common::write_project(&config, format!("[share]\ncpu = \"3\"\n\n{text}"))
+        .expect("share");
+    let (doc, out) = s.json_env(&["run", "--config", &config], &[crate::common::FIXED_QUEUE]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(widths(&s, "step-widths"), "2 2", "{doc}");
 }

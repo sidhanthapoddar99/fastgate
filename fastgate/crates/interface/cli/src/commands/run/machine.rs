@@ -282,22 +282,27 @@ struct ShareOf {
     work_check: fastgate_run::machine::WorkCheck,
 }
 
+/// The lease's variables for a share of `width` threads: the variables that say the lease's width,
+/// and those that set a tool's own width, say `width` instead.
+fn width_env(lease: &Lease, width: u32) -> Vec<(String, String)> {
+    lease
+        .env()
+        .into_iter()
+        .map(|(name, mut value)| {
+            if name == fastgate_base::env::THREADS_ENV
+                || fastgate_base::env::TOOL_WIDTH_ENV_NAMES.contains(&name.as_str())
+            {
+                value = width.to_string();
+            }
+            (name, value)
+        })
+        .collect()
+}
+
 impl Machine for Reserved {
     fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share>> {
         let width = self.width;
-        let env = self
-            .lease
-            .env()
-            .into_iter()
-            .map(|(name, mut value)| {
-                if name == fastgate_base::env::THREADS_ENV
-                    || fastgate_base::env::TOOL_WIDTH_ENV_NAMES.contains(&name.as_str())
-                {
-                    value = width.to_string();
-                }
-                (name, value)
-            })
-            .collect();
+        let env = width_env(&self.lease, width);
         Ok(Box::new(ShareOf {
             // A containing command may have held its lease long before this run began.
             granted_at_ms: (!self.lease.is_explicit_share() && !is_gate(&self.lease))

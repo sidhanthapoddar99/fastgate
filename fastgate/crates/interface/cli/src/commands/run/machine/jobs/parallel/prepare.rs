@@ -2,7 +2,7 @@
 //! that need it wait for it. Its private staging folder lives as long as the coordinator's capture
 //! session.
 
-use super::super::super::{ShareOf, gate_memory, worker_unit};
+use super::super::super::{ShareOf, gate_memory, width_env, worker_unit};
 use super::{Batch, Driver, Failure, fault};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_exec::process::owned;
@@ -107,7 +107,7 @@ impl Driver<'_, '_> {
             granted_at_ms: Some(self.lease.record().grant.at_ms),
             width,
             gate_memory: gate_memory(self.lease, builds),
-            lease_env: self.lease.env(),
+            lease_env: width_env(self.lease, width),
             unit: worker_unit(self.lease)?,
             work_check: std::sync::Arc::new(self.lease.work_check()),
         })
