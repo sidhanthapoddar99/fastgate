@@ -17,8 +17,9 @@ pub use excludes::{default_excludes, ignored_hints};
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
 pub use managers::Which;
-pub use programs::search;
+pub use programs::{program, search};
 pub use stamps::Stamps;
+pub use verdict_tools::interpreter;
 pub use whole::{Created, FoundFiles, Outputs, Whole};
 
 use crate::Unkeyable;

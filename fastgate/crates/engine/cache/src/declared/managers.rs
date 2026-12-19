@@ -78,7 +78,9 @@ fn manager(
     }
     if name != "rustup"
         && let Some(rustup) = sibling(&real, "rustup")
-        && (stem == "rustup" || same_size(&rustup, &real))
+        && (stem == "rustup"
+            || same_program(&rustup, &real)
+                .map_err(|_| refusal("the rustup proxy could not be verified"))?)
     {
         return Ok(Some(rustup));
     }
@@ -113,7 +115,48 @@ fn sibling(path: &Path, name: &str) -> Option<PathBuf> {
 
 /// Whether two files in rustup's folder are one program: rustup installs each stand-in as a link
 /// to itself, or as a copy where the system makes no link.
-fn same_size(left: &Path, right: &Path) -> bool {
-    let size = |path: &Path| fs::metadata(path).map(|found| found.len()).ok();
-    size(left).is_some() && size(left) == size(right)
+fn same_program(left: &Path, right: &Path) -> std::io::Result<bool> {
+    use fastgate_base::fs::file::id_following;
+    use std::io::Read;
+
+    let bytes = fs::metadata(left)?.len();
+    if bytes != fs::metadata(right)?.len() {
+        return Ok(false);
+    }
+    if id_following(left)? == id_following(right)? {
+        return Ok(true);
+    }
+    // A copied proxy has a different file ID. Compare in bounded chunks.
+    let mut a = fs::File::open(left)?;
+    let mut b = fs::File::open(right)?;
+    let (mut one, mut two) = ([0; 8192], [0; 8192]);
+    loop {
+        let n = a.read(&mut one)?;
+        if n == 0 {
+            return b.read(&mut two).map(|n| n == 0);
+        }
+        b.read_exact(&mut two[..n])?;
+        if one[..n] != two[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn program_resolution_checks_equal_sized_rustup_neighbors() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let rustup = dir.path().join("rustup");
+    let cargo = dir.path().join("cargo");
+    fs::write(&rustup, b"one").unwrap();
+    fs::set_permissions(&rustup, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&cargo, b"two").unwrap();
+    let chosen = || manager(&cargo, "cargo", (dir.path(), OsStr::new(""))).unwrap();
+    assert!(chosen().is_none());
+    fs::copy(&rustup, &cargo).unwrap();
+    assert_eq!(chosen().as_ref(), Some(&rustup));
+    fs::remove_file(&cargo).unwrap();
+    fs::hard_link(&rustup, &cargo).unwrap();
+    assert_eq!(chosen().as_ref(), Some(&rustup));
 }

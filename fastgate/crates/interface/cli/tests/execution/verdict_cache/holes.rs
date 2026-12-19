@@ -517,3 +517,56 @@ fn the_settings_of_a_program_that_a_command_reaches_count() {
     fs::remove_file(home.join(".gitconfig")).expect("removed");
     project.reused("nothing reaches Git");
 }
+
+/// A module installed outside Git changes without a package version bump.
+fn external_package_edit(project: &Project, home: &Path) {
+    let module = home.join("lib/python3.12/site-packages/standalone.py");
+    fs::write(&module, "answer = 1").unwrap();
+    project.fresh_once("the initial installation");
+    fs::write(module, "answer = 2").unwrap();
+    project.fresh_once("the installed module changed");
+}
+
+#[test]
+fn program_resolution_tracks_an_absolute_uv_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("venv");
+    environment(&home, "1");
+    let uv = dir.path().join("uv");
+    crate::common::write_script(&uv, "#!/bin/sh\nexec sh note\n");
+    let command = words(&format!("'{}', 'run', 'note'", uv.display()));
+    let project = Project::command(&format!(
+        "{command}env.UV_PROJECT_ENVIRONMENT = '{}'\n",
+        home.display()
+    ));
+    external_package_edit(&project, &home);
+}
+
+#[test]
+fn program_resolution_tracks_a_script_shim_and_a_manager_link() {
+    for link in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("venv");
+        environment(&home, "1");
+        let tool = home.join("bin/pytest");
+        crate::common::write_script(&tool, "#!/bin/sh\nexec sh note\n");
+        let owner = dir.path().join(if link { ".mise" } else { ".pyenv" });
+        let shim = owner.join("shims/pytest");
+        let manager = owner.join(if link { "bin/mise" } else { "bin/pyenv" });
+        fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        fs::create_dir_all(manager.parent().unwrap()).unwrap();
+        let run = format!("exec '{}' \"$@\"\n", tool.display());
+        let body = format!(
+            "#!/bin/sh\nif [ \"$1 $2\" = 'which pytest' ]; then echo '{}'; exit; fi\n{run}",
+            tool.display()
+        );
+        crate::common::write_script(&manager, &body);
+        if link {
+            symlink(&manager, &shim).unwrap();
+        } else {
+            crate::common::write_script(&shim, &format!("#!/bin/sh\n{run}"));
+        }
+        let project = Project::command(&words(&format!("'{}', 'note'", shim.display())));
+        external_package_edit(&project, &home);
+    }
+}
