@@ -70,9 +70,11 @@ pub(super) fn home<'s, 'e: 's>(
                     held = false;
                 }
             }
-            // The target's cases are done. Its slot is lent only while no target of the run waits
-            // for threads; else it stays, to go back to the run when the target leaves.
-            if !pool.member.run_waits() {
+            // No case is left to claim. While another case of the target still runs, the target
+            // cannot leave, so its slot is lent. The last case's slot is lent only while no target
+            // of the run waits for threads; else it stays, to go back to the run as the target
+            // leaves, not to a borrower whose case it would then wait for.
+            if counts.working.load(Ordering::Acquire) > 1 || !pool.member.run_waits() {
                 pool.member.give(slot);
             }
         })

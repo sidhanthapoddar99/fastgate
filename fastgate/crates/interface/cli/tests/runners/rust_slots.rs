@@ -398,10 +398,11 @@ fn a_finished_target_gives_its_thread_to_a_waiting_target_not_to_a_borrower() {
     assert_eq!(doc["cases"]["passed"], 4, "{doc}");
 }
 
-/// `tail`'s queue drains while its slow case still runs, and a target waits for width all along.
-/// `tail`'s other slot is still lent: `borrower` runs its two cases at once only on it, and the
-/// slow case ends only once both of them ran. A slot kept for the waiting target would sit idle
-/// until the slow case ended, which here is never.
+/// `atail` has every case claimed while its slow case still runs, and `third` waits for threads all
+/// along: on three threads `atail` starts on two, `borrower` on one, and `third` waits. `atail`'s quick case ends
+/// first, and its slot is lent while the slow case runs: `borrower` runs its two cases at once only
+/// on it, and the slow case ends only once both of them ran. A slot kept for the waiting target
+/// would sit idle until the slow case ended, which here is never.
 #[test]
 fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
     let rust = |name: &str, more: &str| {
@@ -411,7 +412,7 @@ fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
     };
     let config = format!(
         "[share]\ncpu = '3'\n{}{}{}",
-        rust("tail", "threads = 2\n"),
+        rust("atail", "threads = 4\n"),
         rust("borrower", ""),
         rust("third", "threads = 1\n"),
     );
@@ -421,9 +422,13 @@ fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
     let third = "#[test] fn third() {}\n";
     let sample = workspace(
         &config,
-        &[("tail", tail), ("borrower", borrower), ("third", third)],
+        &[("atail", tail), ("borrower", borrower), ("third", third)],
     );
-    let (doc, exit) = run(&sample, &["tail", "borrower", "third"]);
+    let (doc, exit) = run(&sample, &["atail", "borrower", "third"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 5, "{doc}");
+    let started = |name: &str| target(&doc, name)["in_run_queue_reason"].clone();
+    assert_eq!(started("atail"), "setup", "{doc}");
+    assert_eq!(started("borrower"), "setup", "{doc}");
+    assert_eq!(started("third"), "threads", "{doc}");
 }
