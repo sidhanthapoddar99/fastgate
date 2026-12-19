@@ -54,6 +54,7 @@ const GROUPS: [(Option<&str>, &[Entry]); 5] = [
             Entry::Page(Page::Global),
             Entry::Page(Page::Project),
             Entry::Page(Page::Local),
+            Entry::Page(Page::Export),
         ],
     ),
     (None, &[Entry::Help, Entry::Page(Page::Integrations)]),

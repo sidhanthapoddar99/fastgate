@@ -54,6 +54,7 @@ impl App {
             Enter::Copy => self.copy(),
             Enter::CheckUpdates => self.check_updates(),
             Enter::InstallUpdate => self.install_update(),
+            Enter::Export => self.start_export(),
             Enter::NextTheme => {
                 self.theme = self.theme.with(self.theme.scheme.next());
                 vec![Effect::SaveTheme(self.theme.scheme)]

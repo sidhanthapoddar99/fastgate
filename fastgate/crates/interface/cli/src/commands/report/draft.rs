@@ -154,20 +154,8 @@ impl Checkout {
     }
 }
 
-/// Every spelling of the project's name: its folder, and its ID with and without the hex part
-/// fastgate adds.
 fn names(root: &Path, id: Option<ProjectId>) -> Vec<String> {
-    let mut names: Vec<String> = root
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .into_iter()
-        .collect();
-    if let Some(id) = id {
-        let id = id.as_str().to_owned();
-        names.extend(id.rsplit_once('-').map(|(name, _)| name.to_owned()));
-        names.push(id);
-    }
-    names
+    redact::project_names(Some(root), id.as_ref().map(ProjectId::as_str))
 }
 
 /// The working folder's repository, or the folder itself outside one.

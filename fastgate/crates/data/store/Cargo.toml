@@ -24,7 +24,8 @@ libc.workspace = true
 nix = { workspace = true, optional = true }
 rustix.workspace = true
 
-[target."cfg(windows)".dependencies]
+# The account's folders: the XDG download folder on Linux and the BSDs, the known folders on Windows.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 dirs-sys.workspace = true
 
 [target."cfg(unix)".dev-dependencies]

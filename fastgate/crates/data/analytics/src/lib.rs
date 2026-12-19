@@ -9,4 +9,4 @@ pub mod outcome;
 pub mod store;
 pub mod timings;
 
-pub use store::{Reader, STORE_GENERATION, Schema, Store};
+pub use store::{Dumped, Reader, STORE_GENERATION, Schema, Snapshot, Store};

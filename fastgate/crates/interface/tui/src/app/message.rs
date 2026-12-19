@@ -43,6 +43,8 @@ pub(crate) enum Msg {
     Catalogue(Result<crate::catalogue::Catalogue, String>),
     /// What the program answered about a newer fastgate.
     Updates(UpgradeMove),
+    /// How far the export got, or the zip it wrote.
+    Export(crate::export::ExportMove),
     /// The text of one config file.
     ConfigFile {
         path: String,
@@ -87,6 +89,8 @@ pub(crate) enum Effect {
     Updates(Errand),
     /// The text of one config file.
     ReadConfigFile(String),
+    /// One zip of the logs, records and settings, in Downloads.
+    Export,
     /// One setting in one layer's file.
     SaveSetting {
         layer: crate::catalogue::Layer,
@@ -97,6 +101,8 @@ pub(crate) enum Effect {
     /// The case lists are read only while a page shows them.
     ReadCases(bool),
     ReadActivity(bool),
+    /// The newest runs of the project the view shows, or of every project.
+    ReadRunsOf(Option<String>),
     Quit,
     /// The shell gets the terminal until it lets the view go on.
     Stop,

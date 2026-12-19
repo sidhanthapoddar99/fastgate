@@ -16,6 +16,7 @@ pub(crate) mod db;
 pub(crate) mod doctor;
 pub(crate) mod drift;
 pub(crate) mod explain;
+pub(crate) mod export;
 pub(crate) mod gate;
 pub(crate) mod help;
 pub(crate) mod home;
@@ -71,4 +72,5 @@ pub(crate) const ALL: &[&Spec] = &[
     &wrap_db::SPEC,
     &queue::SPEC,
     &report::SPEC,
+    &export::SPEC,
 ];

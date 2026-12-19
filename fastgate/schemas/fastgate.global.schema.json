@@ -116,7 +116,8 @@
         "max-pass-bytes": 536870912,
         "max-trace-bytes": 67108864,
         "old-builds-after-days": 2,
-        "old-builds-keep": 8
+        "old-builds-keep": 8,
+        "listed-runs": 1000
       }
     },
     "db": {
@@ -814,6 +815,14 @@
           "description": "How many versions of each crate the cleanup always keeps, whatever their age.",
           "maximum": 32,
           "default": 8
+        },
+        "listed-runs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 100,
+          "description": "How many of the newest commands the live view's Runs page lists, of the project it shows.\n`fastgate status --machine` lists 100 unless `--runs` says. The store keeps every command\nof its newest 92 days that have commands, however many this is.",
+          "maximum": 10000,
+          "default": 1000
         }
       },
       "description": "`[retention]`: retention in the fastgate home. Sizes are in bytes."

@@ -206,6 +206,7 @@ pub(crate) fn view(json: bool) -> Result<Vec<Diagnostic>, Failure> {
         disk: Disk::Background,
         // Read while the Speed page shows them; the view asks.
         cases: false,
+        runs: fastgate_status::Runs::Setting,
     }));
     let scheme = scheme.unwrap_or(Scheme::Violet);
     let failed =
@@ -269,6 +270,9 @@ impl fastgate_tui::Source for Live {
     }
     fn want_activity(&mut self, wanted: bool) {
         self.0.want_activity(wanted);
+    }
+    fn want_runs_of(&mut self, project: Option<String>) {
+        self.0.want_runs_of(project);
     }
 }
 

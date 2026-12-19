@@ -4,6 +4,7 @@
 //! redaction. A name that is also a common word is still replaced, because a confusing word costs
 //! less than a leaked one.
 
+mod credentials;
 mod paths;
 
 use fastgate_workspace::config::secret;
@@ -13,7 +14,7 @@ use std::path::Path;
 
 /// One rule and how many times it replaced something.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct Redaction {
+pub(crate) struct Redaction {
     pub rule: &'static str,
     pub count: usize,
 }
@@ -22,7 +23,7 @@ pub(super) struct Redaction {
 /// longer and more specific match goes first: the checkout before the home that may hold it, a
 /// host name before the account name inside it.
 #[derive(Debug, Default)]
-pub(super) struct Redactor {
+pub(crate) struct Redactor {
     /// Values of variables whose names say they hold a secret.
     pub secrets: Vec<String>,
     /// The checkout's absolute path in each spelling, such as as given and with links resolved.
@@ -36,7 +37,7 @@ pub(super) struct Redactor {
 
 impl Redactor {
     /// `text` with every rule applied, and the rules that replaced something.
-    pub(super) fn apply(&self, text: &str) -> (String, Vec<Redaction>) {
+    pub(crate) fn apply(&self, text: &str) -> (String, Vec<Redaction>) {
         let mut done = Vec::new();
         let mut text = self.masked(text, &mut done);
         let mut note = |rule, (out, count): (String, usize)| {
@@ -45,6 +46,7 @@ impl Redactor {
             }
             out
         };
+        text = note("credential", credentials::masked(&text));
         let home = Inside::Whole("~/<path>");
         text = note(
             "checkout",
@@ -52,7 +54,8 @@ impl Redactor {
         );
         text = note("home", folders(&text, &self.homes, home, "~"));
         text = note("path", paths::paths(&text));
-        text = note("project", words(&text, &self.projects, "<project>", false));
+        // A project's name is matched in any case: a folder that stores it lowercases it.
+        text = note("project", words(&text, &self.projects, "<project>", true));
         text = note("host", words(&text, &self.hosts, "<host>", true));
         text = note("user", words(&text, &self.users, "<user>", false));
         (text, done)
@@ -117,7 +120,8 @@ pub(super) fn replace_bounded(
     while let Some(found) = text[at..].find(from) {
         let start = at + found;
         let end = start + from.len();
-        let before = text[..start].chars().next_back().is_none_or(&left);
+        let before = text[..start].chars().next_back().is_none_or(&left)
+            || paths::escaped_space(&text[..start]);
         let after = text[end..].chars().next().is_none_or(&right);
         out.push_str(&text[at..start]);
         if before && after {
@@ -140,7 +144,8 @@ fn replace_folded(text: &str, from: &str, with: &str) -> (String, usize) {
     while let Some(found) = lower[at..].find(&needle) {
         let start = at + found;
         let end = start + needle.len();
-        let left = text[..start].chars().next_back().is_none_or(boundary);
+        let left = text[..start].chars().next_back().is_none_or(boundary)
+            || paths::escaped_space(&text[..start]);
         let right = text[end..].chars().next().is_none_or(boundary);
         out.push_str(&text[at..start]);
         if left && right {
@@ -156,7 +161,7 @@ fn replace_folded(text: &str, from: &str, with: &str) -> (String, usize) {
 }
 
 /// The names and values on this machine that a report must not hold.
-pub(super) fn of_machine(checkout: Option<&Path>, projects: Vec<String>) -> Redactor {
+pub(crate) fn of_machine(checkout: Option<&Path>, projects: Vec<String>) -> Redactor {
     let homes = homes();
     let mut checkouts = Vec::new();
     if let Some(path) = checkout {
@@ -171,6 +176,22 @@ pub(super) fn of_machine(checkout: Option<&Path>, projects: Vec<String>) -> Reda
         projects,
         hosts: hosts(),
     }
+}
+
+/// Every spelling of a project's name: its folder's, and its ID with and without the hex part
+/// fastgate adds. fastgate's own name is left out, because it is public and every log holds it.
+pub(crate) fn project_names(folder: Option<&Path>, id: Option<&str>) -> Vec<String> {
+    let mut names: Vec<String> = folder
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
+    if let Some(id) = id {
+        names.extend(id.rsplit_once('-').map(|(name, _)| name.to_owned()));
+        names.push(id.to_owned());
+    }
+    names.retain(|name| !name.eq_ignore_ascii_case("fastgate"));
+    names
 }
 
 fn var(name: &str) -> Option<String> {

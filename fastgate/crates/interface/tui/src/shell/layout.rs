@@ -9,6 +9,9 @@ use crate::pages::{Column, Page, Room, Size};
 use crate::widgets::panel::{EDGES, SIDES};
 use ratatui::layout::Rect;
 
+/// The row of the page's title, under the head. The row under it is empty, or says that the
+/// document is late, so the title reads apart from the filter line on every page.
+const TITLE: u16 = 1;
 /// Below this the view only asks for more room.
 pub(crate) const LEAST: (u16, u16) = (80, 20);
 /// The texts of a row start here, because the mark of the selected row stands before them.
@@ -34,10 +37,11 @@ pub(crate) fn fits((width, height): (u16, u16)) -> bool {
 /// The parts that every page has at the same place.
 pub(crate) struct Frame {
     pub(crate) head: Rect,
-    /// The warning of a late document, in the row under the head that is empty otherwise.
+    /// The warning of a late document, in the empty row between the title and the filter line.
     pub(crate) late: Rect,
     pub(crate) menu: Rect,
-    /// The page's name and its question, or Analytics' tabs.
+    /// The page's name and its question, or Analytics' tabs. One empty row stands under it on
+    /// every page, so the title reads apart from what follows.
     pub(crate) title: Rect,
     /// The days and the project the page follows, as chips.
     pub(crate) filter: Rect,
@@ -55,11 +59,11 @@ impl Frame {
         let page_w = width.saturating_sub(x + 1);
         Self {
             head: Rect::new(0, 0, width, 1),
-            late: Rect::new(0, 1, width, 1),
-            menu: Rect::new(1, 2, menu_w, notice.saturating_sub(2)),
-            title: Rect::new(x, 2, page_w, 1),
-            filter: Rect::new(x, 3, page_w, 1),
-            page: Rect::new(x, 4, page_w, notice.saturating_sub(4)),
+            late: Rect::new(x, TITLE + 1, page_w, 1),
+            menu: Rect::new(1, TITLE, menu_w, notice.saturating_sub(TITLE)),
+            title: Rect::new(x, TITLE, page_w, 1),
+            filter: Rect::new(x, TITLE + 2, page_w, 1),
+            page: Rect::new(x, TITLE + 3, page_w, notice.saturating_sub(TITLE + 3)),
             notice: Rect::new(0, notice, width, 1),
             keys: Rect::new(0, height.saturating_sub(1), width, 1),
         }
@@ -71,6 +75,15 @@ impl Frame {
             y: self.filter.y,
             height: self.page.height + 1,
             ..self.page
+        }
+    }
+
+    /// Where `page` draws: under its filter line, or from that line's row when it has none, so
+    /// every page starts one empty row under its title.
+    pub(crate) fn page_of(&self, page: Page) -> Rect {
+        match crate::shell::bars::filter::has_line(page) {
+            true => self.page,
+            false => self.unfiltered(),
         }
     }
 
@@ -160,7 +173,7 @@ impl Body {
     pub(crate) fn of(app: &App) -> Option<Self> {
         let (cx, shown) = (app.cx()?, app.shown.as_ref()?);
         let frame = Frame::of(app.size);
-        let page = frame.page;
+        let page = frame.page_of(app.page);
         let tiled = !shown.model.tiles(&cx).is_empty();
         if app.page.is_setup() && !shown.rows.is_empty() {
             return Some(sheet::body(app, shown, tiled, page));
@@ -469,7 +482,7 @@ pub(crate) fn detail_rows(page: Page, height: u16) -> u16 {
         Page::Analytics => (3, 12),
         Page::Improve => (4, 15),
         Page::Global | Page::Project | Page::Local | Page::InForce => (2, 4),
-        Page::RemoteCi | Page::SlopGuard | Page::Integrations => (2, 4),
+        Page::RemoteCi | Page::SlopGuard | Page::Integrations | Page::Export => (2, 4),
     };
     small + (large - small) * height.clamp(30, 40).saturating_sub(30) / 10
 }

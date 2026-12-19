@@ -3,10 +3,10 @@
 use crate::app::Effect;
 use crate::testing::{Stage, story};
 
-/// Integrations, opened from the menu: two past Project.
+/// Integrations, opened from the menu: three past Project.
 fn opened() -> Stage {
     let mut stage = Stage::new(story());
-    stage.press("9 esc down down down enter");
+    stage.press("9 esc down down down down enter");
     stage
 }
 

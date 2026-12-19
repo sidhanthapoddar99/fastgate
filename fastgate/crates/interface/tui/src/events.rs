@@ -43,6 +43,7 @@ enum Ask {
     Refresh,
     Cases(bool),
     Activity(bool),
+    RunsOf(Option<String>),
 }
 
 enum Work {
@@ -116,6 +117,7 @@ impl Links {
             Effect::Refresh => drop(self.asks.send(Ask::Refresh)),
             Effect::ReadCases(wanted) => drop(self.asks.send(Ask::Cases(wanted))),
             Effect::ReadActivity(wanted) => drop(self.asks.send(Ask::Activity(wanted))),
+            Effect::ReadRunsOf(project) => drop(self.asks.send(Ask::RunsOf(project))),
             Effect::About(key) => drop(self.work.send(Work::About(key))),
             Effect::ReadSetup => drop(self.work.send(Work::ReadSetup)),
             Effect::SaveSetup { key, picked } => {
@@ -134,6 +136,7 @@ impl Links {
                 drop(self.work.send(Work::Save(scheme)));
             }
             Effect::Updates(errand) => self.run_errand(errand)?,
+            Effect::Export => self.run_export()?,
             Effect::ReadLog { ticket, path } => {
                 let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
                 thread("fastgate-tui-log", move || {

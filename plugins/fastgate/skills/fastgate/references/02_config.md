@@ -62,7 +62,7 @@ When several tables set the same option, such as `threads` or `budget`:
 | which file won a setting for one target, and what lost | `fastgate config explain <target> <key>` |
 | the JSON Schema of `fastgate.toml`, of a boundary's file | `fastgate config schema`, `fastgate config schema --boundary` |
 
-The live view's Settings section shows the same layers on screen, and a person can change a setting there: In force (every value with its source), Global (General, Test, Resources, Storage, Remote, Experimental and one page per language), Project, Project local and Integrations. The Project pages list the boundaries, targets and rules, and open each config file read-only. Use the commands above when you work as an agent, because their output can be read and checked; the live view is for the user.
+The live view's Settings section shows the same layers on screen, and a person can change a setting there: In force (every value with its source), Global (General, Test, Resources, Storage, Remote, Experimental and one page per language), Project, Project local, Export (one scrubbed zip of the logs, records and settings, as `fastgate export` writes; `references/11_report.md`) and Integrations. The Project pages list the boundaries, targets and rules, and open each config file read-only. Use the commands above when you work as an agent, because their output can be read and checked; the live view is for the user.
 
 Set `min-version` under `[general]` to the minimum tested fastgate release. An older program then stops with FG2035 and exit 2, instead of failing on a key it does not know.
 
@@ -633,7 +633,7 @@ reads = ["api/input"]
 | `[cache]` | `reuse` (`true`, `"whole"` or `false`; the removed `"opened"` stops the config from loading), `exclude`, `include-ignored` (`04_reuse.md`), and the variable keys below |
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
-| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days` and `old-builds-keep`. The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
+| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs the live view's Runs page lists (default 1,000, 100 to 10,000; `06_queue-and-status.md`). The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`. Each command is a list of words, not a shell line (`03_commands.md`) |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes. A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |

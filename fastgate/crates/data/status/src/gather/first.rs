@@ -48,6 +48,7 @@ mod tests {
             version: "0.0.0".into(),
             disk: Disk::Background,
             cases: false,
+            runs: crate::gather::Runs::Setting,
         });
         // The abilities start a helper, whose time is not this test's subject.
         g.capabilities = Some(Vec::new());

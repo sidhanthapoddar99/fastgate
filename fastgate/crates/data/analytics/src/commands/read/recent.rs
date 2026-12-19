@@ -1,16 +1,18 @@
 //! The newest commands, whole.
 
+use super::Listing;
 use super::{duration, lines, measured, parts, unsigned};
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost};
 use crate::store::{ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, STARTER_SCHEMA};
 use fastgate_base::starter::Starter;
 use rusqlite::{Connection, Row, params};
 
-/// The newest `limit` commands that started before `before_ms`, in a store at schema `written`.
+/// The commands `listing` names that started before `before_ms`, in a store at schema `written`.
+/// The project is asked of the store, so other projects' newer commands never take its room.
 pub(super) fn recent(
     conn: &Connection,
     written: u32,
-    limit: usize,
+    listing: Listing<'_>,
     before_ms: i64,
 ) -> rusqlite::Result<Vec<Command>> {
     // A store that no command of this build has written yet lacks the newest columns.
@@ -22,7 +24,8 @@ pub(super) fn recent(
         "SELECT id, project, started_ms, command, worktree, commit_id, filter, fastgate, exit,
            whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
            wait_reason, {}, {}, {}, {}
-         FROM command_run WHERE started_ms < ?2 ORDER BY started_ms DESC, id DESC LIMIT ?1",
+         FROM command_run WHERE started_ms < ?2 AND (?3 IS NULL OR project = ?3)
+         ORDER BY started_ms DESC, id DESC LIMIT ?1",
         newest(
             ASKED_SCHEMA,
             "args, wait_kind, edited, grant_bytes",
@@ -36,9 +39,9 @@ pub(super) fn recent(
         ),
         newest(MEANS_SCHEMA, "grant_threads", "NULL"),
     ))?;
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let limit = i64::try_from(listing.limit).unwrap_or(i64::MAX);
     let mut out = statement
-        .query_map(params![limit, before_ms], command)?
+        .query_map(params![limit, before_ms, listing.project], command)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut targets = conn.prepare(&format!(
         "SELECT kind, target, status, start_ns, end_ns, wall_ns, write_bytes, write_source,

@@ -79,11 +79,14 @@ pub(crate) struct App {
     tickets: u64,
     /// The settings whose words were asked for.
     asked: BTreeSet<String>,
+    /// The project whose runs the document was last asked to list.
+    pub(crate) runs_of: Option<String>,
     /// What setup offers, read when Setup is first shown and again after each save.
     pub(crate) offered: crate::cx::Offered,
     pub(crate) catalogue: crate::cx::Catalogued,
     pub(crate) agents: crate::cx::Agents,
     pub(crate) upgrade: crate::updates::Upgrade,
+    pub(crate) export: crate::export::Export,
     /// Where the mouse is, until a key is pressed, and what stood under it when it came there.
     mouse_at: Option<Position>,
     tip: Option<Tip>,
@@ -113,10 +116,12 @@ impl App {
             home: start.home,
             tickets: 0,
             asked: BTreeSet::new(),
+            runs_of: None,
             offered: crate::cx::Offered::NotAsked,
             catalogue: crate::cx::Catalogued::NotAsked,
             agents: crate::cx::Agents::NotAsked,
             upgrade: crate::updates::Upgrade::NotAsked,
+            export: crate::export::Export::NotStarted,
             mouse_at: None,
             tip: None,
             need: Need::Nothing,
@@ -151,6 +156,7 @@ impl App {
             Msg::Catalogue(read) => self.catalogue_read(read),
             Msg::ConfigFile { path, read } => self.config_file_read(&path, read),
             Msg::Updates(step) => self.updates_came(step),
+            Msg::Export(step) => self.export_came(step),
             Msg::Integrations(read) => {
                 self.agents = crate::cx::Agents::Read(read);
                 self.need = Need::Document;
@@ -272,6 +278,7 @@ impl App {
             offered: &self.offered,
             catalogue: &self.catalogue,
             agents: &self.agents,
+            export: &self.export,
             upgrade: &self.upgrade,
             width,
             list,

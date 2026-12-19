@@ -132,6 +132,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) catalogue: &'a Catalogued,
     /// The agents the skill can be added to, for Integrations.
     pub(crate) agents: &'a Agents,
+    /// Where the export stands, for Export.
+    pub(crate) export: &'a crate::export::Export,
     /// How far the view is with a newer fastgate.
     pub(crate) upgrade: &'a crate::updates::Upgrade,
     /// The class of the list's boxes.
@@ -249,6 +251,13 @@ impl<'a> Cx<'a> {
         let count = causes::failing(&causes::cause_rows(mine));
         counts.insert(self.scope.project.clone(), count);
         Ok(count)
+    }
+
+    /// Whether the listed runs are those of the project the view shows. Just after another
+    /// project is picked they are still the last one's, until the reader lists the new one's.
+    pub(crate) fn runs_listed_here(&self) -> bool {
+        self.commands()
+            .is_ok_and(|c| c.listed.project == self.scope.project)
     }
 
     /// The listed runs, newest first. None while they are not read.

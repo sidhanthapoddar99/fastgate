@@ -47,6 +47,20 @@ pub fn open_reader_within(
     Ok((reader.schema().written >= TIMINGS_SCHEMA).then_some(reader))
 }
 
+/// The home's store as it is now, read from a private copy that makes and changes nothing in the
+/// home, or `None` when there is no store or its first setup never finished.
+pub fn snapshot_at(home_root: &Path) -> fastgate_diag::Result<Option<crate::Snapshot>> {
+    let path = Area::Store.path(home_root);
+    if !path.exists() {
+        return Ok(None);
+    }
+    match Reader::snapshot(&path, MIGRATIONS) {
+        Ok(snapshot) => Ok(Some(snapshot)),
+        Err(d) if d.code.id == fastgate_diag::codes::home::STORE_NOT_SET_UP.id => Ok(None),
+        Err(d) => Err(d),
+    }
+}
+
 /// The wall time of the target's full runs that ended `passed` or `failed`, summarised.
 pub fn target_stats(
     reader: &Reader,

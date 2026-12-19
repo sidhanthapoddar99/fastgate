@@ -37,6 +37,26 @@ pub struct Read {
     pub disk_last: Vec<Last>,
 }
 
+/// Which commands the list holds: the newest `limit` of one project, or of every project.
+///
+/// Only the project is a filter, because every range a reader shows ends today: the newest
+/// commands of a project, cut at `limit`, already hold the newest of any such range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Listing<'a> {
+    pub project: Option<&'a str>,
+    pub limit: usize,
+}
+
+impl Listing<'_> {
+    /// The newest `limit` commands of every project.
+    pub fn all(limit: usize) -> Self {
+        Self {
+            project: None,
+            limit,
+        }
+    }
+}
+
 /// Today on this computer's calendar.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Today {
@@ -150,12 +170,13 @@ pub struct DiskDay {
     pub partial: bool,
 }
 
-/// Reads the newest `commands` and `causes`, and every day's numbers, as they stand at `now_ms`. `None` for a store an older
-/// fastgate made and this one has not written yet, which holds none of it.
+/// Reads the commands `listing` names, the newest `causes`, and every day's numbers, as they
+/// stand at `now_ms`. `None` for a store an older fastgate made and this one has not written yet,
+/// which holds none of it.
 pub fn read(
     reader: &Reader,
     now_ms: i64,
-    (commands, causes): (usize, usize),
+    (commands, causes): (Listing<'_>, usize),
 ) -> fastgate_diag::Result<Option<Read>> {
     let written = reader.schema().written;
     if written < COMMANDS_SCHEMA {
@@ -175,7 +196,7 @@ fn read_rows(
     conn: &Connection,
     written: u32,
     now_ms: i64,
-    (commands, causes): (usize, usize),
+    (commands, causes): (Listing<'_>, usize),
 ) -> rusqlite::Result<Read> {
     let today = conn.query_row(
         "SELECT date(?1, 'unixepoch', 'localtime'),

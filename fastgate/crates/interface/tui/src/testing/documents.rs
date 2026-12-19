@@ -65,6 +65,10 @@ pub(crate) fn fresh() -> Status {
     }
     doc.commands = Some(Part::Read(Commands {
         runs: Vec::new(),
+        listed: fastgate_status::Listed {
+            project: None,
+            limit: 1_000,
+        },
         ahead: 0,
         kept: 0,
         oldest_ms: None,

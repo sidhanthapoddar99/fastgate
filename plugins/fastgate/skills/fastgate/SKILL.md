@@ -26,7 +26,7 @@ Find your task in the table. Open its file before your first command or edit for
 | A run waits, or stops for memory | `references/06_queue-and-status.md` |
 | Parse `--json` or the event stream, or branch on the exit code | `references/08_json-and-exit-codes.md` |
 | Call fastgate from a gate script or CI | `references/09_wiring.md` |
-| fastgate itself crashed, kept a wrong pass or gave an unclear error | `references/11_report.md` |
+| fastgate itself crashed, kept a wrong pass or gave an unclear error, or its maintainers ask for its logs | `references/11_report.md` |
 
 The templates are the folders `templates/<shape>/`, each with a `fastgate.toml` and its `.fastgate/` folder, for the shapes `rust-workspace`, `python`, `js-workspaces`, `go`, `cmake`, `dotnet`, `fullstack` (Rust, PostgreSQL, Redis and a frontend) and `monorepo` (several languages). The top comment of each `fastgate.toml` names the tree it fits.
 

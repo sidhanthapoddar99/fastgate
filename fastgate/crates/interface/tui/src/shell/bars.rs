@@ -89,23 +89,24 @@ fn clock(app: &App, cx: &Cx<'_>, host: bool) -> Line<'static> {
     Line::from(spans)
 }
 
-/// Says that the numbers are old, in the row that is empty otherwise.
+/// Says that the numbers are old, in the row under the title that is empty otherwise: whole
+/// where it fits, else without the time it came.
 pub(super) fn late(app: &App, buf: &mut Buffer, row: Rect) {
     let (Some(old), Some(cx)) = (app.late_for(), app.cx()) else {
         return;
     };
     let t = &app.theme;
-    let mut text = format!(
-        "! These numbers are {} old. fastgate has not answered",
-        fmt::took(old / 1000 * 1000)
-    );
+    let old = format!("! These numbers are {} old", fmt::took(old / 1000 * 1000));
     let came = i64::try_from(cx.doc.at_ms).ok();
-    if let Some(clock) = came.and_then(|ms| cx.facts.time.seconds(ms)) {
-        text.push_str(&format!(" since {clock}"));
-    }
-    text.push('.');
+    let since = came.and_then(|ms| cx.facts.time.seconds(ms));
+    let whole = match since {
+        Some(clock) => format!("{old}. fastgate has not answered since {clock}."),
+        None => format!("{old}. fastgate has not answered."),
+    };
+    let room = usize::from(row.width.saturating_sub(2));
+    let text = crate::say::fitting(&[whole, format!("{old}.")], room);
     let style = t.style(Role::Warn).add_modifier(Modifier::BOLD);
-    lines_at(buf, row, 2, [Line::from(Span::styled(text, style))]);
+    lines_at(buf, row, 1, [Line::from(Span::styled(text, style))]);
 }
 
 /// The page's name, its question dim beside it, and the range and project at the right.

@@ -172,6 +172,9 @@ impl Runs {
             format!(" of {}", cx.facts.names.project(id))
         });
         let when = say::during(cx.scope.range);
+        if !cx.runs_listed_here() {
+            return format!("Reading the runs{of}…");
+        }
         match self.counted.counted {
             0 if c.kept == 0 && of.is_empty() => {
                 "No run is kept yet. `fastgate run` in a project starts one.".to_owned()

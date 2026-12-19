@@ -8,6 +8,7 @@ fn setup() -> Setup {
         version: "0.0.0".into(),
         disk: Disk::Background,
         cases: false,
+        runs: Runs::Setting,
     }
 }
 
@@ -154,4 +155,71 @@ fn a_run_that_leaves_the_queue_is_noticed_and_one_that_comes_is_not() {
     assert!(!one_left(&view(&["a"]), &view(&["a", "b"])));
     let unread = Part::Unknown { why: "w".into() };
     assert!(!one_left(&view(&["a"]), &unread), "it may still run");
+}
+
+/// Commands of `ids`, each of its project, the newest last.
+fn store_with(home: &std::path::Path, ids: &[(&str, &str)]) {
+    let path = fastgate_store::Area::Store.path(home);
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("the store's folder");
+    let mut store =
+        fastgate_analytics::Store::open_at(&path, fastgate_analytics::store::MIGRATIONS)
+            .expect("a store");
+    let started = i64::try_from(now_ms()).expect("now") - 600_000;
+    store
+        .batch(|tx| {
+            for (n, (id, project)) in ids.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO command_run (id, project, started_ms, command, worktree, fastgate,
+                       exit, whole_ns)
+                     VALUES (?1, ?2, ?3, 'run', '/w', '0', 0, 4000000000)",
+                    (id, project, started + i64::try_from(n).expect("n")),
+                )?;
+            }
+            Ok(())
+        })
+        .expect("commands");
+}
+
+#[test]
+fn the_runs_listed_are_the_projects_a_view_asks_for_read_at_once() {
+    let home = tempfile::tempdir().expect("temp");
+    store_with(home.path(), &[("q1", "q"), ("p1", "p"), ("p2", "p")]);
+    let mut g = Gatherer::new(Setup {
+        home: Ok(home.path().to_owned()),
+        ..setup()
+    });
+    g.capabilities = Some(Vec::new());
+    let listed = |status: &Status| {
+        let c = status.commands.as_ref().and_then(Part::read).expect("read");
+        let ids: Vec<String> = c.runs.iter().map(|r| r.id.clone()).collect();
+        (c.listed.clone(), ids)
+    };
+    let (all, ids) = listed(&g.first());
+    assert_eq!((all.project, all.limit), (None, 1_000));
+    assert_eq!(ids, ["p2", "p1", "q1"]);
+    g.want_runs_of(Some("q".into()));
+    let (of_q, ids) = listed(&g.first());
+    assert_eq!(of_q.project.as_deref(), Some("q"), "read again at once");
+    assert_eq!(ids, ["q1"]);
+}
+
+#[test]
+fn the_view_lists_as_many_runs_as_the_setting_says_and_a_one_shot_document_its_own() {
+    let home = tempfile::tempdir().expect("temp");
+    store_with(home.path(), &[("p1", "p")]);
+    let global = home.path().join("fastgate.toml");
+    std::fs::write(&global, "[retention]\nlisted-runs = 200\n").expect("the global config");
+    let limit = |runs: Runs| {
+        let mut g = Gatherer::new(Setup {
+            home: Ok(home.path().to_owned()),
+            runs,
+            ..setup()
+        });
+        g.capabilities = Some(Vec::new());
+        let status = g.first();
+        let c = status.commands.as_ref().and_then(Part::read).expect("read");
+        c.listed.limit
+    };
+    assert_eq!(limit(Runs::Setting), 200);
+    assert_eq!(limit(Runs::Exactly(100)), 100);
 }

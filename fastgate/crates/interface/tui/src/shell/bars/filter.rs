@@ -110,16 +110,20 @@ fn words(t: &Theme, role: Role, text: &str) -> Piece {
     }
 }
 
+/// Whether the page has a filter line. A page without one starts in its row.
+pub(crate) fn has_line(page: Page) -> bool {
+    !page.is_setup() && !matches!(page, Page::RemoteCi | Page::SlopGuard)
+}
+
 /// The pieces of the filter line, left to right.
 fn pieces(app: &App) -> Vec<Piece> {
     let t = &app.theme;
     let mut line = Vec::new();
     let days = days_of(app.page);
     match app.page {
+        page if !has_line(page) => return line,
         Page::Now => line.push(words(t, Role::Dim, "Right now")),
         Page::Improve => line.push(words(t, Role::Dim, "The last 7 days, always")),
-        page if page.is_setup() => return line,
-        Page::RemoteCi | Page::SlopGuard => return line,
         _ => {
             line.extend(key(t, "t"));
             let now = days_now(app);
@@ -144,15 +148,17 @@ fn pieces(app: &App) -> Vec<Piece> {
     line
 }
 
-/// The tabs of Analytics as chips, for the title line.
+/// The tabs of Analytics as chips, for the title line. They stand as far in as the key letter
+/// sets the days in, so the first tab starts over the first day.
 pub(crate) fn tab_pieces(app: &App) -> Vec<(String, Style, Option<Chip>)> {
     let t = &app.theme;
     let open = app.scope.look.tab;
     let tabs = Tab::ALL
         .iter()
         .map(|tab| chip(t, tab.name(), *tab == open, (Chip::Tab(*tab), Look::Tab)));
-    apart(tabs)
-        .into_iter()
+    let indent: usize = key(t, "t").iter().map(|p| fmt_cells(&p.text)).sum();
+    std::iter::once(gap(indent))
+        .chain(apart(tabs))
         .map(|p| (p.text, p.style, p.chip))
         .collect()
 }

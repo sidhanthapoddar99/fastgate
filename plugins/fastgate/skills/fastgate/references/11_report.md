@@ -46,6 +46,22 @@ What `send` does, either way:
 - Without that, nothing is sent: the command prints a new-issue link with the title and the report's "What happened" section, both cut short. Give the user the link and the file's path, and tell them to paste the whole file into the issue's body.
 - On a terminal, `send` asks the person itself. With no terminal, or with `--json`, it sends only with `--yes`.
 
+## Export everything, when a report is not enough
+
+When the maintainers ask for more than a report holds, such as the logs of a whole day, write one zip:
+
+```sh
+fastgate export            # into the Downloads folder, else the home folder with a note
+fastgate export --to <folder>
+```
+
+- It holds the kept run logs and records of past runs, each project under a plain name such as `project-1` (`run-logs/`), every row of fastgate's store as JSON lines (`analytics/`), the keys that the home's `fastgate.toml` and `tui.toml` and every config file this project reads set (`settings/`), fastgate's own records of the queue, the drafted reports and the update check (`fastgate/`), and `manifest.json`. The manifest names the version, the system, what each folder holds, every file left out with why, and how many stored binary values were left out.
+- Settings show a value only where a draft's config part would: a number, a yes or no, or one of fastgate's own setting words. Every other value shows only its kind. A file that is not valid TOML or JSON is left out.
+- Every file goes through the same scrubber as `draft`, and so does each file's name inside the zip. JSON is scrubbed value by value, so it stays JSON, and a value under a key that marks a secret, such as `password` or `api_token`, is masked whole, with every string inside an object or a list under such a key. JSON held in a string, such as a test's output, is read as JSON even after a line break. A credential is taken out by where it stands, even when no rule knows its value: after `Bearer`, after a flag or a name that marks a secret, in a URL's query or user part, and in a stored command's words, by the rule `queue exec` hides them by. An environment file or folder such as `.env` never goes in, judged by its own name before any renaming, and a link is never followed.
+- No scrubber knows every secret, and the run logs hold whatever the tests printed. The command's text, its `--json` field `read_before_sending`, the manifest and the live view all say so in the same words. Pass those words to the user before they share the zip, and never send it yourself: it is the user's file to send.
+- It only reads, and it reads the store from a private copy that only its owner can read, so nothing in fastgate's home is made or changed. A failed export leaves no half zip, and exits 3 with FG1032.
+- The live view's Settings › Export page writes the same zip with Enter and shows how far it got.
+
 ## Hard limits
 
 - Never write a secret, a token, a client's name or a file's contents into `--what`. Describe what happened instead.
@@ -61,3 +77,4 @@ What `send` does, either way:
 | FG1021 | 2 | the file is longer than GitHub's 65,536 characters | Shorten its longest section, such as the run's output, show the user again, then send |
 | FG1022 | 2 | no terminal to ask on, and no `--yes` | Ask the user, then pass `--yes` |
 | FG1023 | 3 | `gh issue create` failed or timed out | Read gh's words in the cause. After a timeout, ask the user to look at fastgate's open issues before you send again, because the issue may exist |
+| FG1032 | 3 | the export could not be written | Read the cause: no folder to write in, no room, or a store that could not be read. Give a writable folder with `--to` |

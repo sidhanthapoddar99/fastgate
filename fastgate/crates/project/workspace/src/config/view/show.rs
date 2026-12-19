@@ -91,6 +91,20 @@ fn mask(rows: &mut [Row]) {
     }
 }
 
+/// The values a view hides as secrets: each `env` or `build-env` entry whose name marks one, in every layer,
+/// overridden or not. A text that holds the config files whole, such as an export, masks them.
+pub fn secret_values(loaded: &Loaded) -> Vec<String> {
+    let mut values = Vec::new();
+    for layer in &loaded.layers {
+        leaves(&layer.tree, &mut Vec::new(), &mut |path, node| {
+            if let (true, Json::String(text)) = (secret_path(path), node.to_json()) {
+                values.push(text);
+            }
+        });
+    }
+    values
+}
+
 /// Every key in force, set or not: a key no layer set shows its built-in default, and a
 /// target's tier shows the `general.tier` it takes.
 pub fn effective(loaded: &Loaded) -> Vec<Row> {
@@ -256,9 +270,12 @@ enum Step {
 }
 
 /// Whether `path` is an `env` entry whose name marks a secret.
+/// A variable whose name marks a secret, in any table of variables: a test's `env` or a
+/// database's `build-env`.
 fn secret_path(path: &[Step]) -> bool {
     matches!(path, [.., Step::Key(env), Step::Key(name)]
-        if env == "env" && fastgate_base::secret::is_secret_name(name))
+        if matches!(env.as_str(), "env" | "build-env" | "build_env")
+            && fastgate_base::secret::is_secret_name(name))
 }
 
 /// The node at a path in a tree.

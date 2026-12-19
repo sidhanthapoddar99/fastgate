@@ -229,6 +229,10 @@ exit: Some(0)
           "failures": []
         }
       ],
+      "listed": {
+        "project": null,
+        "limit": 100
+      },
       "ahead": 0,
       "kept": 1,
       "oldest_ms": <ms>,
@@ -584,6 +588,12 @@ exit: Some(0)
         {
           "key": "reserve.starve-after",
           "value": "10m",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "retention.listed-runs",
+          "value": "1000",
           "source": "built-in default",
           "overrides": 0
         },

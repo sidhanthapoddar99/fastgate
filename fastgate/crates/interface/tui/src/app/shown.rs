@@ -97,6 +97,10 @@ impl App {
         if activity != (before == Page::Analytics) {
             effects.push(Effect::ReadActivity(activity));
         }
+        if self.runs_of != self.scope.project {
+            self.runs_of.clone_from(&self.scope.project);
+            effects.push(Effect::ReadRunsOf(self.runs_of.clone()));
+        }
         let row = self.position();
         let row = row.and_then(|row| self.shown.as_ref()?.item(row));
         if let Some(key) = row
