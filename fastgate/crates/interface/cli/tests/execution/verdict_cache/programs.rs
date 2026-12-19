@@ -352,3 +352,51 @@ fn data_name_warnings_use_the_parser_candidates() {
         );
     }
 }
+
+#[test]
+fn declared_data_after_cd_still_counts_outside_the_boundary() {
+    let project = Project::command(&format!(
+        "[cache.data-names]\n'note'=['schema.json']\n[boundary.app]\npaths=['note']\n{COMMAND}boundary='app'\n"
+    ));
+    project.write(
+        "note",
+        &format!("{NOTE}cd fixtures && grep -qx pass schema.json\n"),
+    );
+    project.write("fixtures/schema.json", "pass\n");
+    commit(project.root(), "read data from a literal subdirectory");
+    project.fresh_once("the file read after cd is unchanged");
+    project.write("fixtures/schema.json", "fail\n");
+    let out = project
+        .sample
+        .kept_command()
+        .args(["run", "t", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(project.ran(), 2);
+}
+
+#[test]
+fn declared_data_in_a_literal_child_cwd_is_stamped() {
+    let project = Project::command(&format!(
+        "[cache.data-names]\n'child.js'=['schema.json']\n[boundary.app]\npaths=['note','child.js']\n{COMMAND}boundary='app'\n"
+    ));
+    project.write("note", &format!("{NOTE}if false; then node child.js; fi\n"));
+    project.write(
+        "child.js",
+        "spawnSync('cat',['schema.json'],{cwd:'fixtures'})",
+    );
+    project.write("fixtures/schema.json", "1");
+    project.write("fixtures/unrelated.json", "1");
+    commit(project.root(), "child reads data in a literal cwd");
+    project.fresh_once("the child has its own cwd");
+    project.write("fixtures/unrelated.json", "2");
+    project.reused("the declaration names only schema.json");
+    project.write("fixtures/schema.json", "2");
+    project.fresh_once("the declared file in the child's folder changed");
+}

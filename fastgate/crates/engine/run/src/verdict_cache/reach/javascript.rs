@@ -236,7 +236,7 @@ fn child_process(call: &CallExpression<'_>) -> bool {
         )
 }
 
-fn literal<'a>(expr: &Expression<'a>) -> Option<&'a str> {
+pub(super) fn literal<'a>(expr: &Expression<'a>) -> Option<&'a str> {
     match expr.get_inner_expression() {
         Expression::StringLiteral(s) => s.value.as_str(),
         Expression::TemplateLiteral(t) => t.single_quasi()?.as_str(),
