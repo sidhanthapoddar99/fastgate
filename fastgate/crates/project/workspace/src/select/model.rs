@@ -48,6 +48,15 @@ pub struct Pattern {
     pub source: Location,
 }
 
+impl Pattern {
+    pub fn in_file(glob: String, file: &std::path::Path) -> Self {
+        Self {
+            glob,
+            source: Location::file(file),
+        }
+    }
+}
+
 /// A name in `reaches`, `selects`, `covered_by` or `follows`, and where it was written. Layers merge, so
 /// the place of the list's owner may be in another file than the name.
 #[derive(Debug, Clone, PartialEq, Eq)]

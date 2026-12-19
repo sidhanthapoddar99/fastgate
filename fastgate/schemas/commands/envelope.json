@@ -315,10 +315,40 @@
         "why": { "type": "string" },
         "origin": { "type": "string" },
         "changed": { "type": "array", "items": { "type": "string" } },
+        "changed_ignored": {
+          "type": "object",
+          "description": "Ignored entries differing from the verified pass at lookup. An entry can reflect a stamp change. Partial results omit some or all paths.",
+          "required": ["origin", "paths", "partial"],
+          "additionalProperties": false,
+          "properties": {
+            "origin": { "type": "string" },
+            "partial": { "type": "boolean" },
+            "removed": { "type": "integer", "minimum": 1, "description": "Count of removals. Removed names are never included. A lower bound for partial comparisons." },
+            "protected": { "type": "integer", "minimum": 1, "description": "Count of differing entries whose names are withheld. A lower bound for partial comparisons." },
+            "paths": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "required": ["path", "change"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": { "type": "string" },
+                  "change": { "enum": ["added", "changed"] }
+                }
+              }
+            }
+          }
+        },
         "changed_environment": {
           "type": ["array", "null"],
           "items": { "type": "string" },
           "description": "Environment variable names whose keyed hashes differed when `changed` includes \"environment\"; null when the previous record predates per-name hashes."
+        },
+        "protected_unwatched": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of protected entries omitted from the bounded unwatched list."
         },
         "unwatched": {
           "type": "array",

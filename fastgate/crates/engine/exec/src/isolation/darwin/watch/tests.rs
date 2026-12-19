@@ -111,3 +111,80 @@ fn a_stop_after_the_lease_ends_still_reaches_every_member() {
         assert!(sent.contains(&(to.to_owned(), Sig::Term)), "{to}: {sent:?}");
     }
 }
+
+/// A parent exits after being watched and leaves a newly forked child that only the census full
+/// scan discovers: `census` and `sync_watches` must register that child before `wait_event` blocks.
+#[test]
+fn census_registers_a_child_left_by_an_exiting_parent_and_drops_broken_events() {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct SpyEvents {
+        watched: Arc<Mutex<Vec<u32>>>,
+        fail_wait: bool,
+    }
+    impl ForkEvents for SpyEvents {
+        fn watch(&mut self, pid: u32) -> Result<(), String> {
+            self.watched.lock().unwrap().push(pid);
+            Ok(())
+        }
+        fn drain(&mut self) -> Result<Vec<Event>, String> {
+            Ok(Vec::new())
+        }
+        fn wait(&mut self, _wait: Duration) -> Result<Vec<Event>, String> {
+            if self.fail_wait {
+                Err("kqueue closed".into())
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    let table = Shared::default();
+    let spy = SpyEvents {
+        watched: Arc::default(),
+        fail_wait: true,
+    };
+    let tracker = Tracker::new(SESSION, false, WATCHER);
+    let mut watch = Watch::new(
+        Box::new(table.clone()),
+        Box::new(table.clone()),
+        Some(Box::new(spy.clone())),
+        tracker,
+    );
+    let parent = live(100, 10, WATCHER, 100, SESSION);
+    table.0.put(parent.clone(), 10);
+    watch.add_group(&parent).expect("added");
+    let mut synced = BTreeMap::new();
+    assert!(watch.sync_watches(&mut synced));
+    assert!(!watch.sync_watches(&mut synced));
+
+    // Parent forks helper 101 and exits before the next enumeration.
+    table.0.exit(100);
+    table.0.put(live(101, 20, 100, 100, SESSION), 10);
+
+    let census = watch.census(Leader {
+        pid: 100,
+        exited_unreaped: true,
+    });
+    assert!(matches!(census, Census::Populated { .. }), "{census:?}");
+    assert!(
+        spy.watched.lock().unwrap().contains(&101),
+        "census must register newly discovered child 101"
+    );
+    assert!(
+        watch.sync_watches(&mut synced),
+        "sync_watches must report newly discovered child 101 so callers recount before blocking"
+    );
+    assert!(
+        !watch.wait_event(Duration::from_millis(10)),
+        "broken event source must return false and record trouble"
+    );
+    assert!(
+        watch
+            .trouble()
+            .is_some_and(|why| why.contains("kqueue closed")),
+        "{:?}",
+        watch.trouble()
+    );
+}

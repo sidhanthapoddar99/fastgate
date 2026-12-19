@@ -117,7 +117,8 @@ fn drop_copy(
 ) -> fastgate_diag::Result<()> {
     let timings = &mut cleaned.drop_timings;
     let dropping = Instant::now();
-    let dropped = copy::drop_timed(&mut mgmt, copy, timings);
+    let disposable = || crate::server::dedicated(&rf.server_dir());
+    let dropped = copy::drop_timed(&mut mgmt, copy, &disposable, timings);
     cleaned.drop_ms =
         (dropping.elapsed().as_micros() as u64 + timings.management_connect_us) / 1000;
     dropped?;

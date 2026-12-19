@@ -188,3 +188,39 @@ fn file_behind_symlink_warns_stores_no_pass_and_next_run_fails() {
 fn parses(path: &str) -> String {
     format!("pub fn value() -> i32 {{ include_str!(\"{path}\").trim().parse().unwrap() }}\n")
 }
+
+#[test]
+fn protected_ignored_shared_build_change_never_names_the_input() {
+    let config = format!(
+        "{}include-ignored = ['generated/**']\nreads = ['generated/**']\n",
+        two_targets(DECLARED)
+    );
+    let edit = super::leaf_test_running_once(
+        r#"std::fs::write(root.join("generated/private-value-432.in"), "4\n").unwrap();"#,
+    );
+    let checkout = Checkout::new(
+        &config,
+        &[
+            (
+                "mathlib",
+                "",
+                &parses("../../generated/private-value-432.in"),
+            ),
+            ("leaf", USES_MATHLIB, &edit),
+            ("leaf2", USES_MATHLIB, super::LEAF2_ASSERT_3),
+        ],
+        |root| {
+            write(root, ".gitignore", "/target\n/generated/\n");
+            write(root, "generated/private-value-432.in", "3\n");
+        },
+    );
+    let (report, exit) =
+        checkout.run_env(&["leaf", "leaf2"], &[("GITHUB_TOKEN", "private-value-432")]);
+    assert_eq!(exit, 0);
+    super::assert_one_stale_warning(&report, &["leaf2"]);
+    let warning = super::stale_cause(&report);
+    assert!(
+        !warning.contains("private-value-432") && !warning.contains(".in"),
+        "{warning}"
+    );
+}

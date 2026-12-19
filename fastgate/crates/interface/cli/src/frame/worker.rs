@@ -93,6 +93,10 @@ pub(crate) struct TargetJob {
     /// sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_metadata: Option<SharedMetadataRef>,
+    /// Pre-run `before`-snapshots and checkout look captured by the coordinator in the invocation
+    /// folder for wave-0 workers, sealed by SHA-256 digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_handoff: Option<SharedMetadataRef>,
     /// Digest of the coordinator's starting snapshot of this target, when it took one, so a worker
     /// that uses another target's build stores a pass only if its inputs did not move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -437,6 +441,7 @@ selection = "opt-in"
             logs: LogDirectory::Invocation((5, 8)),
             sample: false,
             shared_metadata: None,
+            before_handoff: None,
             coordinator_snapshot: None,
             started_at: None,
         };

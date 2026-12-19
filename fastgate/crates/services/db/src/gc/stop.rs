@@ -71,10 +71,28 @@ fn stop_unheld(
         }
         return Ok(());
     }
+    if expected.is_some() {
+        return retire_ended(db_dir, dir, identity, &record, report);
+    }
     remove_if_empty(db_dir, dir, identity, &record, report)
 }
 
-pub(super) fn remove_if_empty(
+/// Retire a server whose runs have all ended and run their hooks. A server made for one run alone
+/// goes whole, because whatever it still holds is that run's; any other only when proved empty.
+pub(super) fn retire_ended(
+    db_dir: &Path,
+    dir: &Path,
+    identity: &str,
+    record: &Record,
+    report: &mut Report,
+) -> fastgate_diag::Result<()> {
+    if record.dedicated {
+        return remove_server(db_dir, dir, identity, record, report);
+    }
+    remove_if_empty(db_dir, dir, identity, record, report)
+}
+
+fn remove_if_empty(
     db_dir: &Path,
     dir: &Path,
     identity: &str,
@@ -100,6 +118,17 @@ pub(super) fn remove_if_empty(
         ));
         return Ok(());
     }
+    remove_server(db_dir, dir, identity, record, report)
+}
+
+/// Remove a server's containers and its record, whatever databases it still holds.
+fn remove_server(
+    db_dir: &Path,
+    dir: &Path,
+    identity: &str,
+    record: &Record,
+    report: &mut Report,
+) -> fastgate_diag::Result<()> {
     let tag = server::home_tag(db_dir);
     for shard in &record.shards {
         docker::remove(&shard.container_id, &tag, identity)?;

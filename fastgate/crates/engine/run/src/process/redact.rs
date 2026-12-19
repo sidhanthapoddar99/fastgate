@@ -116,6 +116,24 @@ impl Redactor {
         masked.with_values([filter.text().to_owned(), private_name.to_owned()])
     }
 
+    /// Use the same check before displaying a path or deriving any hint from it.
+    pub fn visible_ignored(&self, path: &std::path::Path) -> Option<String> {
+        fastgate_cache::files::ignored::visible_path(path, |name| self.protects(name))
+    }
+
+    pub(crate) fn ignored_description(&self, path: &std::path::Path) -> String {
+        self.visible_ignored(path).map_or_else(
+            || "1 protected ignored file".into(),
+            |path| format!("the ignored `{path}`"),
+        )
+    }
+
+    /// Whether masking could cover any part of this name, without allocating
+    /// the masked text for each candidate in a file inventory.
+    pub(crate) fn protects(&self, text: &str) -> bool {
+        self.values.iter().any(|value| text.contains(value)) || url_passwords(text).next().is_some()
+    }
+
     /// Masks the original text once, including overlapping values.
     pub fn apply(&self, text: &str) -> String {
         mask_values(text, &self.values)

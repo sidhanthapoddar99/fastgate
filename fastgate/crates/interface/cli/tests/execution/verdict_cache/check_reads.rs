@@ -286,7 +286,7 @@ fn an_include_is_printed_for_the_boundarys_own_file() {
 }
 
 /// Every file of `folder`, by its path below it, with its bytes.
-fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut pending = vec![folder.to_owned()];
     while let Some(at) = pending.pop() {
@@ -400,4 +400,30 @@ fn an_unknown_or_missing_target_is_exit_2() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn an_audit_counts_protected_ignored_reads_without_naming_them_in_config_lines() {
+    let sample = project("web/dist/*.bin");
+    let token = "private-audit-7156";
+    sample.write(&format!("web/dist/{token}.bin"), "ordinary bytes");
+    for json in [true, false] {
+        let mut command = sample.kept_command();
+        command
+            .args(["check", "--reads", "ui"])
+            .env("GITHUB_TOKEN", token);
+        if json {
+            command.arg("--json");
+        }
+        let out = command.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success());
+        assert!(!text.contains(token));
+        assert!(text.contains("protected"), "{text}");
+        if json {
+            let (report, _) = document(&out);
+            assert_eq!(report["reads"]["protected"], 1);
+            assert_eq!(report["reads"]["lines"], serde_json::json!([]));
+        }
+    }
 }

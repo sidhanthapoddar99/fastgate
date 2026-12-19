@@ -34,6 +34,10 @@ impl Kept {
         !self.without.contains(path)
     }
 
+    pub(in crate::declared) fn without(&self) -> &BTreeSet<PathBuf> {
+        &self.without
+    }
+
     pub(super) fn digest(&self) -> [u8; 32] {
         let keep = |path: &Path| self.holds(path);
         *self.digest.get_or_init(|| self.files.digest(&keep))

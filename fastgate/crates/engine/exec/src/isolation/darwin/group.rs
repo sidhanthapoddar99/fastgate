@@ -6,6 +6,8 @@
 use super::census::Leader;
 use super::source::{Native, Proc, ProcSource, Read, own_session};
 use super::stop::Kernel;
+#[cfg(any(target_os = "macos", test))]
+use super::stop::Signals;
 use super::tracker::Tracker;
 use super::watch::Watch;
 use crate::capabilities::Proof;
@@ -13,6 +15,7 @@ use crate::isolation::handle::Census;
 use crate::isolation::stop::StopStep;
 use fastgate_base::process::Identity;
 use rustix::process::{Pid as WaitPid, WaitId, WaitIdOptions, waitid};
+use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus};
@@ -94,26 +97,7 @@ impl Group {
     }
 
     fn poll_exit(&mut self) -> io::Result<()> {
-        if self.ended.is_some() || self.child.is_none() {
-            return Ok(());
-        }
-        let pid = WaitPid::from_raw(self.leader.pid as i32)
-            .ok_or_else(|| io::Error::other("the leader has no process ID"))?;
-        let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
-        self.ended = match waitid(WaitId::Pid(pid), flags) {
-            Ok(Some(status)) => status
-                .exit_status()
-                .map(|code| ExitStatus::from_raw(code << 8))
-                .or_else(|| {
-                    let signal = status.terminating_signal()?;
-                    Some(ExitStatus::from_raw(
-                        signal | (i32::from(status.dumped()) << 7),
-                    ))
-                }),
-            Ok(None) | Err(rustix::io::Errno::INTR) => None,
-            Err(error) => return Err(error.into()),
-        };
-        Ok(())
+        poll_leader_exit(self.leader.pid, self.child.is_some(), &mut self.ended).map(drop)
     }
 
     /// The leader as the census sees it. An exited leader is still held unreaped, so its ID names
@@ -146,28 +130,46 @@ impl Group {
         self.watch.stop(step)
     }
 
+    /// Sends `SIGTERM` once to the held leader process alone, leaving descendant process groups
+    /// for the leader to stop. Because the leader stays unreaped while `self.child` is held, its
+    /// PID cannot name another process.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn signal_leader_polite(&mut self) -> Result<(), String> {
+        if self.child.is_none() || self.ended.is_some() {
+            return Ok(());
+        }
+        self.poll_exit()
+            .map_err(|e| format!("the leader's exit: {e}"))?;
+        if self.ended.is_some() {
+            return Ok(());
+        }
+        Kernel.process(self.leader.pid, super::stop::Sig::Term)
+    }
+
     /// Waits until the census shows the group empty, then reaps the leader. The inner error when
     /// `deadline` passed first, with the trouble that kept it in doubt.
     pub fn retire(&mut self, deadline: Instant) -> io::Result<Result<(), String>> {
-        loop {
-            self.watch.tick(Instant::now());
-            match self.census() {
-                Census::Empty(_) => {
-                    if let Some(mut child) = self.child.take() {
-                        self.ended = Some(child.wait()?);
-                    }
-                    return Ok(Ok(()));
-                }
-                Census::Populated { .. } => {}
-                Census::Unreadable(why) if Instant::now() >= deadline => return Ok(Err(why)),
-                Census::Unreadable(_) => {}
+        let leader_pid = self.leader.pid;
+        let has_child = self.child.is_some();
+        let ended = &mut self.ended;
+        let result = retire_watch(&mut self.watch, deadline, |watch| {
+            if !has_child {
+                return Census::Empty(Proof::Observed);
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Ok(Err("the group still held a process".into()));
+            match poll_leader_exit(leader_pid, has_child, ended) {
+                Ok(exited_unreaped) => watch.census(Leader {
+                    pid: leader_pid,
+                    exited_unreaped,
+                }),
+                Err(e) => Census::Unreadable(format!("the leader's exit: {e}")),
             }
-            std::thread::sleep(remaining.min(LOOK));
+        });
+        if result.is_ok()
+            && let Some(mut child) = self.child.take()
+        {
+            self.ended = Some(child.wait()?);
         }
+        Ok(result)
     }
 
     /// Whether `who` is a live member of the group by its group number and birth.
@@ -184,6 +186,65 @@ impl Drop for Group {
             let _ = std::thread::Builder::new()
                 .name("fastgate-process-reap".into())
                 .spawn(move || child.wait());
+        }
+    }
+}
+
+fn poll_leader_exit(
+    leader_pid: u32,
+    has_child: bool,
+    ended: &mut Option<ExitStatus>,
+) -> io::Result<bool> {
+    if !has_child {
+        return Ok(false);
+    }
+    if ended.is_some() {
+        return Ok(true);
+    }
+    let pid = WaitPid::from_raw(leader_pid as i32)
+        .ok_or_else(|| io::Error::other("the leader has no process ID"))?;
+    let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    *ended = match waitid(WaitId::Pid(pid), flags) {
+        Ok(Some(status)) => status
+            .exit_status()
+            .map(|code| ExitStatus::from_raw(code << 8))
+            .or_else(|| {
+                let signal = status.terminating_signal()?;
+                Some(ExitStatus::from_raw(
+                    signal | (i32::from(status.dumped()) << 7),
+                ))
+            }),
+        Ok(None) | Err(rustix::io::Errno::INTR) => None,
+        Err(error) => return Err(error.into()),
+    };
+    Ok(ended.is_some())
+}
+
+/// Runs the group retirement census/watch loop up to `deadline`. Always checks `deadline` before
+/// looping for newly registered watches so continuous process churn can never bypass the deadline.
+fn retire_watch(
+    watch: &mut Watch,
+    deadline: Instant,
+    mut census: impl FnMut(&mut Watch) -> Census,
+) -> Result<(), String> {
+    let mut watched = BTreeMap::new();
+    loop {
+        watch.tick(Instant::now());
+        match census(watch) {
+            Census::Empty(_) => return Ok(()),
+            Census::Populated { .. } => {}
+            Census::Unreadable(why) if Instant::now() >= deadline => return Err(why),
+            Census::Unreadable(_) => {}
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("the group still held a process".into());
+        }
+        if watch.sync_watches(&mut watched) {
+            continue;
+        }
+        if !watch.wait_event(remaining) {
+            std::thread::sleep(remaining.min(LOOK));
         }
     }
 }

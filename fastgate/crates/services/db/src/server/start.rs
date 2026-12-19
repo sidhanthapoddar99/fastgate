@@ -50,6 +50,7 @@ fn start_with_setup(
         image_id: image_id.to_owned(),
         settings: spec.all_settings(),
         shards: Vec::new(),
+        dedicated: funding.is_some(),
     };
     let outcome = (|| {
         start_shards(db_dir, &tag, spec, &password, &mut record, funding)?;

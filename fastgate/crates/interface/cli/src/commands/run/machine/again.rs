@@ -178,6 +178,7 @@ pub(in crate::commands::run) fn check(
 pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
     let what = match &moved.path {
         Some(path) => format!("`{path}`, which its result depends on, changed"),
+        None if moved.protected => "1 protected input changed".to_owned(),
         None => "a file that its result depends on changed".to_owned(),
     };
     let next = match moved.forgotten {
@@ -185,14 +186,15 @@ pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
         false => "Run again with `--no-cache`, because the pass could not be deleted".to_owned(),
     };
     let exclude = match &moved.exclude {
-        Some(name) => format!("add `{name}` to `[cache] exclude`"),
-        None => "name it in `[cache] exclude`, unless Git tracks it".to_owned(),
+        Some(name) => format!(". If a run writes this file each time, add `{name}` to `[cache] exclude`"),
+        None if moved.protected => String::new(),
+        None => ". If a run writes this file each time, name it in `[cache] exclude`, unless Git tracks it".to_owned(),
     };
     Diagnostic::error(
         &code::REUSED_PASS_MOVED,
         format!(
             "`{target}` was answered from its last pass, and then {what} while the rest of the run \
-             went on. {next}. If a run writes this file each time, {exclude}"
+             went on. {next}{exclude}"
         ),
     )
 }

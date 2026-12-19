@@ -20,7 +20,10 @@ use std::{
 const LINK_DISCOVERY_BUDGET: Duration = Duration::from_secs(2);
 
 /// List matching ignored files and directory boundaries without enumerating their contents.
-pub fn ignored_hints(loaded: &Loaded) -> Result<Vec<String>, Unkeyable> {
+pub fn ignored_hints(
+    loaded: &Loaded,
+    visible: impl Fn(&Path) -> bool,
+) -> Result<Vec<String>, Unkeyable> {
     let declared = loaded
         .project
         .target
@@ -53,11 +56,12 @@ pub fn ignored_hints(loaded: &Loaded) -> Result<Vec<String>, Unkeyable> {
     }
     Ok(shown
         .iter()
+        .filter(|(path, _)| visible(Path::new(path)))
         .map(|(path, &partial)| hint("declared input globs", path, partial))
         .chain(
             workspace
                 .iter()
-                .filter(|(path, _)| !shown.contains_key(*path))
+                .filter(|(path, _)| !shown.contains_key(*path) && visible(Path::new(path)))
                 .map(|(path, &partial)| hint("linked workspace inputs", path, partial)),
         )
         .chain(incomplete.then(|| "some linked workspace inputs could not be listed".into()))

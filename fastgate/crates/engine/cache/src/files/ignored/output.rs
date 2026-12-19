@@ -24,8 +24,8 @@ const READ_LOOSE: usize = 2_000;
 pub(super) struct Output {
     pub(super) folders: Vec<Folder>,
     pub(super) loose: Vec<String>,
-    /// Links to folders, which count by their text. They stay apart from the loose files, so that
-    /// they never push those past the bound below which they count by content.
+    /// Count directory links by text and file links by text and destination.
+    /// Neither kind should push loose files past their content limit.
     pub(super) links: Vec<String>,
     /// What the walk listed, which says which kept rows of the index are gone.
     pub(super) cover: Cover,

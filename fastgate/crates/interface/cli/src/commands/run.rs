@@ -645,6 +645,13 @@ fn run_targets(
         {
             verdicts.with_shared_metadata(metadata);
         }
+        if let Some(handoff) = job
+            .before_handoff
+            .as_ref()
+            .and_then(|handoff_ref| load_before_handoff(run.invocation_folder, handoff_ref))
+        {
+            verdicts.with_before_handoff(handoff);
+        }
     }
     let mut report = session::run(
         &req,
@@ -865,9 +872,29 @@ fn load_shared_metadata(
     invocation_folder: &Folder,
     meta_ref: &crate::frame::worker::SharedMetadataRef,
 ) -> Option<fastgate_run::verdict_cache::SharedMetadata> {
+    let bytes = load_sealed_bytes(invocation_folder, meta_ref, 32 << 20)?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn load_before_handoff(
+    invocation_folder: &Folder,
+    handoff_ref: &crate::frame::worker::SharedMetadataRef,
+) -> Option<fastgate_run::verdict_cache::BeforeHandoff> {
+    let bytes = load_sealed_bytes(
+        invocation_folder,
+        handoff_ref,
+        fastgate_run::verdict_cache::BeforeHandoff::MAX_BYTES,
+    )?;
+    fastgate_run::verdict_cache::BeforeHandoff::from_bytes(&bytes)
+}
+
+fn load_sealed_bytes(
+    invocation_folder: &Folder,
+    meta_ref: &crate::frame::worker::SharedMetadataRef,
+    max_bytes: usize,
+) -> Option<Vec<u8>> {
     use fastgate_base::fs::regular;
     use sha2::{Digest, Sha256};
-    const MAX_BYTES: usize = 32 << 20;
     let valid_name = !meta_ref.file.is_empty()
         && !meta_ref.file.contains(['/', '\\'])
         && meta_ref.file != "."
@@ -877,15 +904,12 @@ fn load_shared_metadata(
     }
     let path = invocation_folder.path().join(&meta_ref.file);
     let file = regular::open(&path).ok()??;
-    if file.metadata().ok()?.len() > MAX_BYTES as u64 {
+    if file.metadata().ok()?.len() > max_bytes as u64 {
         return None;
     }
-    let bytes = regular::read_from(file, MAX_BYTES).ok()?;
+    let bytes = regular::read_from(file, max_bytes).ok()?;
     let actual = fastgate_base::hex::encode(Sha256::digest(&bytes));
-    if actual != meta_ref.sha256 {
-        return None;
-    }
-    serde_json::from_slice(&bytes).ok()
+    (actual == meta_ref.sha256).then_some(bytes)
 }
 
 #[cfg(test)]

@@ -449,3 +449,34 @@ fn a_plan_names_every_boundary_that_owns_a_path() {
         "{doc}"
     );
 }
+
+#[test]
+fn protected_ignored_examples_are_counted_even_when_force_included() {
+    let sample = sample("");
+    let token = "private-doc-71";
+    sample.write("apps/web/private-doc-71.md", "fixture");
+    let config = CONFIG.replace(
+        "paths = [\"svc/**\"]",
+        "paths = [\"svc/**\",\"apps/web/**\"]\ninclude = [\"apps/web/*.md\"]",
+    );
+    sample.write("fastgate.toml", &config);
+    commit(sample.dir.path(), "tracked document");
+    let out = sample
+        .kept_command()
+        .env("GITHUB_TOKEN", token)
+        .args(["run", "api", "--json"])
+        .output()
+        .unwrap();
+    let (doc, exit) = crate::common::document(&out);
+    assert_eq!(exit, 0);
+    for code in ["FG2049", "FG2050"] {
+        let d = doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["code"] == code)
+            .expect("warning");
+        assert!(!d.to_string().contains(token));
+        assert!(d["cause"].as_str().unwrap().contains("protected"));
+    }
+}

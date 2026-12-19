@@ -99,6 +99,18 @@ pub struct Record {
     pub image_id: String,
     pub settings: Vec<String>,
     pub shards: Vec<Shard>,
+    /// Made for one funded run alone, which no other run joins, so it is removed whole once that
+    /// run has ended. A record that does not say so is a server others may share.
+    #[serde(default)]
+    pub dedicated: bool,
+}
+
+/// Whether the server in `dir` was made for one run alone. A record that cannot be read says no.
+pub(crate) fn dedicated(dir: &Path) -> bool {
+    read_record(dir)
+        .ok()
+        .flatten()
+        .is_some_and(|record| record.dedicated)
 }
 
 /// A server in use: its record and password, and the shared lock that keeps it running.

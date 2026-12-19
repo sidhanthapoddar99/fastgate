@@ -42,7 +42,7 @@ pub(super) struct Stamp {
 }
 
 impl Stamp {
-    fn new(meta: &Metadata, id: file::FileId) -> Self {
+    pub(super) fn new(meta: &Metadata, id: file::FileId) -> Self {
         let (written, changed) = times(meta);
         Self {
             device: id.device,
@@ -162,9 +162,12 @@ pub(super) fn sealed(parts: &[&[u8]]) -> [u8; 32] {
 }
 
 pub(super) fn refused(path: &str, what: &str) -> Stop {
+    if !super::ignored::visible_ignored(path, |_| false) {
+        return Stop::Refused("a protected input could not be inspected".into());
+    }
     Stop::Refused(format!("`{path}` {what}"))
 }
 
 pub(super) fn unreadable(path: &str, why: &io::Error) -> Stop {
-    Stop::Refused(format!("`{path}` could not be read: {why}"))
+    refused(path, &format!("could not be read: {why}"))
 }

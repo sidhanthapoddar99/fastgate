@@ -32,8 +32,8 @@ pub use lookup::{BoundLookup, Lookup};
 pub use verdict::{
     KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
-pub use verdict_notes::learned;
 pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
+pub use verdict_notes::{ignored, learned};
 
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -49,7 +49,31 @@ pub struct Attempt {
     marker: PathBuf,
 }
 
+/// Serializable [`Attempt`] for coordinator-to-worker handoff inside one run.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttemptHandoff {
+    target: String,
+    marker: PathBuf,
+}
+
 impl Attempt {
+    pub fn to_handoff(&self) -> AttemptHandoff {
+        AttemptHandoff {
+            target: self.target.clone(),
+            marker: self.marker.clone(),
+        }
+    }
+
+    pub fn from_handoff(handoff: AttemptHandoff, results: &Results) -> Option<Self> {
+        let attempt = Self {
+            target: handoff.target,
+            marker: handoff.marker,
+        };
+        attempt.check_store(results).ok()?;
+        Some(attempt)
+    }
+
     fn check_store(&self, results: &Results) -> Result<(), Unkeyable> {
         if self.marker.parent() == Some(results.folder.as_path()) {
             Ok(())
@@ -233,6 +257,11 @@ impl Results {
 
     /// Where a note that one checkout keeps for itself lives. A note cannot supply a pass.
     fn memo_path(&self, root: &Path, selector: &str) -> PathBuf {
+        self.folder
+            .join(format!("stat-{}.json", Self::memo_id(root, selector)))
+    }
+
+    fn memo_id(root: &Path, selector: &str) -> String {
         let mut hash = Sha256::new();
         feed(&mut hash, b"selector", selector.as_bytes());
         feed(
@@ -240,8 +269,7 @@ impl Results {
             b"physical checkout",
             root.as_os_str().as_encoded_bytes(),
         );
-        self.folder
-            .join(format!("stat-{}.json", hex::encode(hash.finalize())))
+        hex::encode(hash.finalize())
     }
 }
 
