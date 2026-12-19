@@ -91,6 +91,14 @@ fn a_partial_watch_keeps_its_gaps() {
     );
 }
 
+#[test]
+fn a_truncated_walk_reports_a_lower_bound_even_at_the_watch_limit() {
+    let gaps = vec![Gap::DiscoveryLimit, Gap::TooMany { bound: 2, more: 3 }];
+    let found = sorted(observed(&[], &[], gaps));
+    assert!(found.discovery_truncated);
+    assert!(found.gaps[1].contains("at least 3 more"));
+}
+
 /// A watch that never started is no audit: it lists nothing, and says why.
 #[test]
 fn a_watch_that_could_not_start_is_no_audit() {
@@ -117,6 +125,19 @@ fn an_unavailable_reader_cannot_erase_event_loss_or_folder_counts() {
     assert!(found.lost_events);
     assert_eq!(found.roots["src"].eligible, 3);
     assert_eq!(found.gaps.len(), 1);
+}
+
+#[test]
+fn a_non_utf8_unclaimed_read_is_counted_anonymously() {
+    use fastgate_base::os_str::{NEVER_UNICODE, from_units};
+    let mut seen = observed(&["other/public"], &[], Vec::new());
+    let bad = from_units(&[NEVER_UNICODE]);
+    seen.stable
+        .insert(Path::new(TOP).join("unknown").join(&bad));
+    seen.stable.insert(Path::new(TOP).join(".git").join(bad));
+    let found = sorted(seen);
+    assert_eq!(found.protected, 1);
+    assert_eq!(found.files, [file("other/public", None, true, false)]);
 }
 
 #[test]

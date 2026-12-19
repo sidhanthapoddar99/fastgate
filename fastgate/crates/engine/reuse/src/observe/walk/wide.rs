@@ -55,43 +55,22 @@ impl Listing {
 }
 
 pub(in crate::observe) struct Directory {
-    path: PathBuf,
+    pub(in crate::observe) path: PathBuf,
     listing: Listing,
-    unwatched_parent: bool,
 }
 
 impl Directory {
-    /// A change after this folder's last setup check may still predate launch. Only leave
-    /// room for scratch names when the directory is the same and the change is later.
-    fn covered(&self, now: &Listing, launched: Option<(i64, i64)>) -> bool {
-        self.listing == *now
-            || (!self.unwatched_parent
-                && self.listing.device == now.device
-                && self.listing.inode == now.inode
-                && launched.is_some_and(|start| now.changed > start))
-    }
-
-    /// Check all listings before launch. A watched directory reports its own moves, but a
-    /// move of an unwatched ancestor can silently leave that watch on the old subtree.
-    /// Metadata can disprove coverage. It can never restore a missed read.
-    pub(in crate::observe) fn check(
-        dirs: &[Self],
-        launched: Option<(i64, i64)>,
-        observed: &mut Observed,
-    ) {
+    /// A directory's change time dates only its last edit. A scratch write can mask an
+    /// input added after this directory's setup check and before the target started.
+    pub(in crate::observe) fn check(dirs: &[Self], when: &str, observed: &mut Observed) {
         if !observed.gaps.is_empty() {
             return;
         }
         for dir in dirs {
             // A second directory edit in the same clock tick can leave the same change time.
             if dir.listing.changed >= observed.before
-                || !Listing::at(&dir.path).is_ok_and(|now| dir.covered(&now, launched))
+                || !Listing::at(&dir.path).is_ok_and(|now| now == dir.listing)
             {
-                let when = if launched.is_some() {
-                    "during the audit"
-                } else {
-                    "while setting up the audit"
-                };
                 observed.gaps.push(Gap::Folder {
                     folder: dir.path.clone(),
                     why: format!(
@@ -163,7 +142,6 @@ impl Discovery {
             directories.push(Directory {
                 path: folder.path.clone(),
                 listing,
-                unwatched_parent: !eligible && !children.is_empty(),
             });
             queue.extend(children);
             if eligible {
@@ -176,11 +154,7 @@ impl Discovery {
             }
         }
         if self.truncated {
-            observed.gaps.push(Gap::Folder {
-                folder: root.to_owned(),
-                why: "reached the directory discovery limit, so folder counts are lower bounds"
-                    .into(),
-            });
+            observed.gaps.push(Gap::DiscoveryLimit);
         }
         if more > 0 {
             observed.gaps.push(Gap::TooMany { bound, more });
@@ -219,25 +193,9 @@ mod tests {
         let directory = Directory {
             path: dir.path().to_owned(),
             listing,
-            unwatched_parent: false,
         };
-        Directory::check(&[directory], None, &mut observed);
+        Directory::check(&[directory], "while setting up the audit", &mut observed);
         assert!(matches!(&observed.gaps[..], [Gap::Folder { .. }]));
-    }
-
-    #[test]
-    fn a_change_after_verification_but_by_launch_is_not_target_scratch() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut listing = Listing::at(dir.path()).unwrap();
-        let now = Listing::at(dir.path()).unwrap();
-        listing.changed.0 -= 1;
-        let directory = Directory {
-            path: dir.path().to_owned(),
-            listing,
-            unwatched_parent: false,
-        };
-        assert!(!directory.covered(&now, Some(now.changed)));
-        assert!(directory.covered(&now, Some((now.changed.0 - 1, 0))));
     }
 
     #[test]
@@ -262,8 +220,6 @@ mod tests {
         assert_eq!(dirs.len(), 4);
         assert!(pending.is_empty());
         assert_eq!(observed.roots.len(), 4);
-        assert!(
-            matches!(&observed.gaps[..], [Gap::Folder { why, .. }] if why.contains("lower bound"))
-        );
+        assert_eq!(observed.gaps, [Gap::DiscoveryLimit]);
     }
 }

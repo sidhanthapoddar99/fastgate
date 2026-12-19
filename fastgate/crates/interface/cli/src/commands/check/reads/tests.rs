@@ -37,6 +37,7 @@ fn mixed_parts(failure: Option<(&str, bool)>) {
     );
     let mut audits = vec![Audit {
         target: "one".into(),
+        discovery_truncated: false,
         unwatched: None,
         files: vec![fastgate_run::verdict_cache::Unclaimed {
             path: "input".into(),
@@ -52,6 +53,7 @@ fn mixed_parts(failure: Option<(&str, bool)>) {
     if let Some((reason, lost_events)) = failure {
         audits.push(Audit {
             target: "two".into(),
+            discovery_truncated: false,
             unwatched: Some(reason.into()),
             files: vec![],
             protected: 0,
@@ -95,6 +97,7 @@ fn a_target_that_was_not_watched_is_exit_3() {
     let audit = Audit {
         target: "t".into(),
         unwatched: Some("the target did not start".into()),
+        discovery_truncated: false,
         protected: 0,
         roots: Default::default(),
         lost_events: false,
@@ -114,12 +117,38 @@ fn a_target_that_was_not_watched_is_exit_3() {
 }
 
 #[test]
+fn truncated_totals_stay_lower_bounds_when_another_gap_sorts_first() {
+    let (_dir, loaded) = project();
+    let audit = serde_json::from_value(json!({
+        "target": "t", "unwatched": null, "files": [],
+        "roots": {".": {"listed": 23, "eligible": 17, "watched": 11}},
+        "discovery_truncated": true,
+        "gaps": ["reached the directory discovery limit", "cannot list a folder"]
+    }))
+    .unwrap();
+    let out = report(&loaded, "t", json!({}), vec![audit], Vec::new()).unwrap();
+    let (text, doc, _) = out.parts();
+    assert!(
+        out.all_diagnostics(true)[0]
+            .cause
+            .contains("cannot list a folder")
+    );
+    assert!(
+        text.contains("at least 23 folders, at least 17 eligible, 11 watched"),
+        "{text}"
+    );
+    assert_eq!(doc["reads"]["discovery_truncated"], true);
+    assert_eq!(doc["reads"]["complete"], false);
+}
+
+#[test]
 fn both_registration_and_event_loss_give_fg2056_but_only_one_lost_events() {
     let (_dir, loaded) = project();
     for (reason, lost_events) in [("watch denied", false), ("queue overflow", true)] {
         let audit = Audit {
             target: "t".into(),
             unwatched: None,
+            discovery_truncated: false,
             protected: 0,
             roots: Default::default(),
             lost_events,

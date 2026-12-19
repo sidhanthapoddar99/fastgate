@@ -3,6 +3,62 @@ use std::{fs, path::Path};
 use super::super::{Folders, Gap, Observer, Watched, linux::Armed};
 use super::support::{put, quiet, read, root, set, settle};
 
+/// A new input lands after the first folder's last setup check. Its first read is
+/// invisible to the old table. A later scratch write must not clear that uncertainty.
+fn scratch_after_setup(initial_file: bool) {
+    use super::super::{Observed, linux::before_now, table::Table, walk::wide};
+    use rustix::fs::inotify::{self, CreateFlags};
+    let (_dir, root) = root();
+    for name in ["a", "b"] {
+        fs::create_dir(root.join(name)).unwrap();
+        if initial_file {
+            put(&root.join(name).join("old"), "old");
+        }
+    }
+    settle(&[&root, &root.join("a"), &root.join("b")]);
+    let mut seen = Observed {
+        before: before_now(),
+        ..Observed::default()
+    };
+    let fd = inotify::init(CreateFlags::CLOEXEC).unwrap();
+    let mut table = Table::default();
+    table.wide = true;
+    let watched = Watched {
+        roots: std::slice::from_ref(&root),
+        files: &[],
+        prune: &|_| false,
+        cache: None,
+    };
+    let dirs = wide::arm(&fd, &watched, 10, &mut table, &mut seen);
+    wide::Directory::check(&dirs[..2], "during setup", &mut seen);
+    let input = dirs[1].path.join("input");
+    put(&input, "generated");
+    wide::Directory::check(&dirs[2..], "during setup", &mut seen);
+    quiet(&seen);
+    let launched = before_now();
+    read(&input);
+    let clock = tempfile::tempdir().unwrap();
+    settle(&[clock.path()]);
+    let scratch = dirs[1].path.join("scratch");
+    put(&scratch, "temporary");
+    assert!(before_now() > launched);
+    wide::Directory::check(&dirs, "during the audit", &mut seen);
+    assert!(
+        matches!(&seen.gaps[..], [Gap::Folder { folder, .. }] if folder == &dirs[1].path),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn scratch_cannot_hide_a_prelaunch_input_in_an_empty_folder() {
+    scratch_after_setup(false);
+}
+
+#[test]
+fn scratch_cannot_hide_a_prelaunch_input_in_a_watched_folder() {
+    scratch_after_setup(true);
+}
+
 /// The descendant callback runs after its ancestor's listing, before any registration.
 fn change_during_walk(replace: bool) {
     let (_dir, root) = root();

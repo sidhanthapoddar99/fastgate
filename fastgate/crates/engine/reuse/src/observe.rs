@@ -70,9 +70,10 @@ pub enum Gap {
     Unavailable(String),
     /// One folder could not be listed or watched; the others still were.
     Folder { folder: PathBuf, why: String },
-    /// The bound was reached. A wide audit counts every remaining eligible folder. An ordinary
-    /// watch counts the folders already found and stops descending.
+    /// The watch bound was reached. Only folders discovered so far can be counted.
     TooMany { bound: usize, more: usize },
+    /// The wide walk stopped discovering folders before it could count them all.
+    DiscoveryLimit,
     /// Some events never arrived, so an open or a read may have been missed.
     Lost(String),
 }
@@ -84,7 +85,10 @@ impl fmt::Display for Gap {
             Self::Folder { folder, why } => write!(f, "cannot watch {}: {why}", folder.display()),
             Self::TooMany { bound, more } => write!(
                 f,
-                "the watch limit is {bound} folders and {more} more were not watched"
+                "the watch limit is {bound} folders and at least {more} more were not watched"
+            ),
+            Self::DiscoveryLimit => f.write_str(
+                "reached the directory discovery limit, so folder counts are lower bounds",
             ),
             Self::Lost(why) => write!(f, "some file opens and reads were not seen: {why}"),
         }

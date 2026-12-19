@@ -30,6 +30,8 @@ pub struct Audit {
     pub roots: BTreeMap<String, Folders>,
     #[serde(default)]
     pub lost_events: bool,
+    #[serde(default)]
+    pub discovery_truncated: bool,
     /// What could not be watched, so the list may miss files there.
     pub gaps: Vec<String>,
 }
@@ -57,6 +59,7 @@ impl Audit {
             protected: 0,
             roots: BTreeMap::new(),
             lost_events: false,
+            discovery_truncated: false,
             gaps: Vec::new(),
         }
     }
@@ -70,6 +73,7 @@ impl Audit {
             protected: 0,
             roots: visible_roots(redactor, &observed.roots),
             lost_events: false,
+            discovery_truncated: false,
             gaps: Vec::new(),
         };
         for gap in &observed.gaps {
@@ -78,6 +82,7 @@ impl Audit {
                 found.unwatched = Some(text);
             } else {
                 found.lost_events |= matches!(gap, Gap::Lost(_));
+                found.discovery_truncated |= matches!(gap, Gap::DiscoveryLimit);
                 found.gaps.push(text);
             }
         }
@@ -103,7 +108,7 @@ pub(super) struct Sorting<'a> {
 /// The audit of `target` from what its watch saw. A watch that could not start is no audit,
 /// because an empty list would read as a target that read nothing.
 pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> Audit {
-    let found = Audit::coverage(target, &observed, sorting.root, sorting.redactor);
+    let mut found = Audit::coverage(target, &observed, sorting.root, sorting.redactor);
     if found.unwatched.is_some() {
         return found;
     }
@@ -111,16 +116,10 @@ pub(super) fn audit(target: &str, observed: Observed, sorting: &Sorting<'_>) -> 
         stable, changed, ..
     } = observed;
     let opened: BTreeSet<PathBuf> = stable.into_iter().chain(changed).collect();
-    let files = opened.iter().filter(|path| !(sorting.claims)(path));
-    let mut files: Vec<_> = files.filter_map(|path| sorting.sort(path)).collect();
-    let total = files.len();
-    let visible = |name: &str| sorting.redactor.visible_ignored(Path::new(name)).is_some();
-    files.retain(|file| visible(&file.path) && file.own.as_deref().is_none_or(visible));
-    Audit {
-        protected: total - files.len(),
-        files,
-        ..found
+    for path in opened.iter().filter(|path| !(sorting.claims)(path)) {
+        sorting.record(path, &mut found);
     }
+    found
 }
 
 /// Keep the largest trees visible without shipping a directory inventory to the CLI.
@@ -151,22 +150,39 @@ fn visible_roots(
 
 impl Sorting<'_> {
     /// The file at the absolute `path` as the audit names it. Git's own files are no input.
-    fn sort(&self, path: &Path) -> Option<Unclaimed> {
-        let relative = path.strip_prefix(self.root).ok()?;
+    fn record(&self, path: &Path, found: &mut Audit) {
+        let Ok(relative) = path.strip_prefix(self.root) else {
+            return;
+        };
         if relative
             .components()
             .any(|part| part == Component::Normal(".git".as_ref()))
         {
-            return None;
+            return;
         }
+        // The redactor also withholds names that cannot be represented as UTF-8.
+        let Some(path) = self.redactor.visible_ignored(relative) else {
+            found.protected += 1;
+            return;
+        };
+        let own = match relative.strip_prefix(self.prefix) {
+            Ok(own) if own == relative => Some(path.clone()),
+            Ok(own) => match self.redactor.visible_ignored(own) {
+                Some(name) => Some(name),
+                None => {
+                    found.protected += 1;
+                    return;
+                }
+            },
+            Err(_) => None,
+        };
         let listed = (self.listed)(relative);
-        let own = relative.strip_prefix(self.prefix).ok();
-        Some(Unclaimed {
-            path: fastgate_base::path::slashes(relative)?,
-            own: own.and_then(fastgate_base::path::slashes),
+        found.files.push(Unclaimed {
+            path,
+            own,
             listed,
             watched: !listed && (self.watched)(relative),
-        })
+        });
     }
 }
 

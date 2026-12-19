@@ -18,7 +18,6 @@ use walk::wide::Directory;
 pub(super) struct Armed {
     observed: Observed,
     directories: Vec<Directory>,
-    launched: Option<(i64, i64)>,
     /// None when there is nothing to watch, or watching could not start.
     running: Option<Running>,
 }
@@ -35,12 +34,11 @@ impl Armed {
                 observed.gaps.push(Gap::Unavailable(why));
                 None
             });
-        Directory::check(&directories, None, &mut observed);
+        Directory::check(&directories, "while setting up the audit", &mut observed);
         Self {
             observed,
             running,
             directories,
-            launched: wide.then(before_now),
         }
     }
 
@@ -49,7 +47,6 @@ impl Armed {
             mut observed,
             running,
             directories,
-            launched,
         } = self;
         if let Some(mut running) = running {
             match running.halt() {
@@ -59,7 +56,7 @@ impl Armed {
                     .push(Gap::Lost("the event reader failed".to_owned())),
             }
         }
-        Directory::check(&directories, launched, &mut observed);
+        Directory::check(&directories, "during the audit", &mut observed);
         observed
     }
 }

@@ -28,6 +28,7 @@ struct Report<'a> {
     complete: bool,
     folders: Folders,
     roots: BTreeMap<String, Folders>,
+    discovery_truncated: bool,
     lost_events: bool,
     gaps: Vec<String>,
     protected: usize,
@@ -126,6 +127,7 @@ fn report(
         complete: gaps.is_empty(),
         folders,
         roots,
+        discovery_truncated: audits.iter().any(|audit| audit.discovery_truncated),
         lost_events: audits.iter().any(|audit| audit.lost_events),
         protected: audits.iter().map(|audit| audit.protected).sum(),
         lines: lines::lines(loaded, &files),
@@ -182,8 +184,13 @@ fn text(report: &Report<'_>) -> String {
     let status = report.run.status.as_deref().unwrap_or("not judged");
     let mut text = format!("ran `{target}` once ({status}) under a watch of the whole checkout\n");
     let folders = report.folders;
+    let qualifier = if report.discovery_truncated {
+        "at least "
+    } else {
+        ""
+    };
     text.push_str(&format!(
-        "listed {} folders, {} eligible, {} watched, events lost {}\n",
+        "listed {qualifier}{} folders, {qualifier}{} eligible, {} watched, events lost {}\n",
         folders.listed,
         folders.eligible,
         folders.watched,
