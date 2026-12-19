@@ -160,37 +160,4 @@ fn a_failed_run_cannot_replace_the_ignored_baseline() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn losing_the_indexes_costs_detail_only_and_a_repeat_hit_writes_no_trace() {
-    let project = Project::command(COMMAND);
-    project.write(".gitignore", "/target\n/gen/\n");
-    project.write("gen/a.txt", "old");
-    commit(project.root(), "ignored data");
-    let first = project.fresh("baseline");
-    let cache = project.sample.home.path().join("fastgate/cache");
-    let indexes = || {
-        super::check_reads::files(&cache)
-            .into_keys()
-            .filter(|name| name.ends_with(".idx"))
-            .collect::<Vec<_>>()
-    };
-    let saved = indexes();
-    assert!(!saved.is_empty());
-    for name in &saved {
-        std::fs::remove_file(cache.join(name)).unwrap();
-    }
-    project.reused("trace eviction cannot invalidate the pass");
-    assert!(
-        indexes().len() < saved.len(),
-        "a hit wrote the comparison trace"
-    );
-    project.write("gen/a.txt", "changed");
-    let report = project.fresh_once("eviction cannot hide an edit");
-    let detail = &target(&report, "t")["cache"]["changed_ignored"];
-    assert_eq!(
-        detail,
-        &serde_json::json!({
-            "origin": first["run_id"], "partial": true, "paths": []
-        })
-    );
-}
+mod evidence;

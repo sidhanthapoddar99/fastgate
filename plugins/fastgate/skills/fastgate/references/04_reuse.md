@@ -43,7 +43,7 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
 
 When ignored inputs differ from a verified pass, `fastgate why <target>` shows up to eight added, removed or changed paths and the run that supplied the pass. Use `fastgate why <target> --run <id>` for the comparison saved at that lookup. In JSON, `cache.changed_ignored.origin` identifies the pass. The separate `changed` list compares with the previous decision, which could have failed. A change can be a file stamp. The comparison cannot say who wrote a file.
 
-The evidence has a 1 MiB limit per checkout and target. Large maps keep both ends in path order. A partial result can omit paths because of that limit, the display limit, protected names or missing evidence. Older runs may have no path detail. On Linux, `fastgate cache status` counts this evidence as traces and `fastgate cache prune --apply` applies the trace budget. Removing evidence leaves the pass valid.
+Protected paths and names containing known secrets appear as `[redacted]`, even when a secret has rotated since the pass. The evidence has a 1 MiB limit per checkout and target. Large maps keep both ends in path order. A partial result can omit paths because of that limit, the display limit, protected names or missing evidence. Older runs may have no path detail. On Linux, `fastgate cache status` counts this evidence as traces and `fastgate cache prune --apply` applies the trace budget. Removing evidence leaves the pass valid. A cache hit does not rebuild the evidence.
 
 Never exclude a file that a test reads, because fastgate would then reuse a pass after that file changed.
 

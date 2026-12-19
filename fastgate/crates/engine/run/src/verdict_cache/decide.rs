@@ -529,15 +529,6 @@ impl<'a> Run<'a> {
         let diff = self.store.verdict_changes(&self.loaded.root, &target, &key);
         note.changed = diff.parts;
         note.ignored_pass = diff.ignored_pass;
-        if !self.audit && matches!(decision, Lookup::Miss(_)) {
-            note.changed_ignored = self.store.ignored_changes(
-                &self.loaded.root,
-                &target,
-                &key,
-                before.inputs().whole(),
-                note.ignored_pass.as_ref(),
-            );
-        }
         let unwatched = before.inputs().whole().map_or(&[][..], Whole::unwatched);
         let unwatched = unwatched.iter().take(UNWATCHED);
         note.unwatched = unwatched.map(|path| path.display().to_string()).collect();
@@ -551,6 +542,7 @@ impl<'a> Run<'a> {
             target,
             pending: Pending {
                 watch: boundary::Watch::Idle,
+                missed: matches!(decision, Lookup::Miss(_)),
                 observed: Vec::new(),
                 learned: boundary::Recorded::default(),
                 attempt,
@@ -650,14 +642,7 @@ impl<'a> Run<'a> {
             });
         }
         note.why.push_str(&pending.before.data_note);
-        self.store.keep_ignored(
-            &self.loaded.root,
-            &target,
-            &pending.key,
-            pending.before.inputs().whole(),
-            &pass.origin,
-            &mut note,
-        );
+        note.bind_ignored(&pending.key, pending.before.inputs().whole(), &pass.origin);
         self.decisions.insert(target, (Some(pending.key), note));
         let reused = ReusedPass {
             origin: pass.origin,
