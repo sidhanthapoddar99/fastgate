@@ -2,7 +2,7 @@
 //! exits promptly on the event, while suites that ignore SIGTERM are killed after one grace in
 //! parallel rather than once per sibling.
 
-use crate::common::{LIGHT_JOBS, Sample, alive, code};
+use crate::common::{LIGHT_JOBS, Sample, alive, code, commit};
 use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -31,12 +31,19 @@ fn elapsed_since_marker(path: &Path) -> Duration {
         })
 }
 
-fn target_field<'a>(doc: &'a Value, name: &str, field: &str) -> Option<&'a str> {
+fn target_row<'a>(doc: &'a Value, name: &str) -> Option<&'a Value> {
     doc["targets"]
         .as_array()?
         .iter()
-        .find(|target| target["name"] == name)?[field]
-        .as_str()
+        .find(|target| target["name"] == name)
+}
+
+fn target_field<'a>(doc: &'a Value, name: &str, field: &str) -> Option<&'a str> {
+    target_row(doc, name)?[field].as_str()
+}
+
+fn cache_state<'a>(doc: &'a Value, name: &str) -> Option<&'a str> {
+    target_row(doc, name)?["cache"]["state"].as_str()
 }
 
 #[test]
@@ -74,6 +81,7 @@ command = [
         ),
     )
     .unwrap();
+    commit(root, "stop-grace fixture");
 
     let (doc, out) = sample.json_env(&["run", "sibling", "breaker"], &[LIGHT_JOBS]);
     assert_eq!(code(&out), 1, "{doc:#}");
@@ -105,26 +113,45 @@ command = [
     );
 
     // Repo inputs did not change: a stopped sibling that exited 0 during cleanup must leave no
-    // cached pass behind, so the next run executes it fresh.
-    std::fs::write(state.path().join("allow-pass"), b"ok").expect("allow pass");
+    // cached pass behind, while a third unchanged run must reuse the stored pass.
+    assert_fresh_then_reused(&sample, state.path());
+}
+
+fn assert_fresh_then_reused(sample: &Sample, state: &Path) {
+    std::fs::write(state.join("allow-pass"), b"ok").expect("allow pass");
     let (fresh, fresh_out) = sample.json_env(&["run", "sibling"], &[LIGHT_JOBS]);
     assert_eq!(code(&fresh_out), 0, "{fresh:#}");
-    assert_eq!(
-        target_field(&fresh, "sibling", "status"),
-        Some("passed"),
-        "{fresh:#}"
-    );
-    assert_ne!(
-        target_field(&fresh, "sibling", "state"),
-        Some("reused"),
-        "stopped sibling must run fresh on the next run: {fresh:#}"
+    assert_eq!(target_field(&fresh, "sibling", "status"), Some("passed"));
+    assert_ne!(cache_state(&fresh, "sibling"), Some("reused"), "{fresh:#}");
+    assert!(
+        target_row(&fresh, "sibling").is_some_and(|row| row["reused"].is_null()),
+        "stopped sibling must not reuse a pass: {fresh:#}"
     );
     assert_eq!(
-        std::fs::read_to_string(state.path().join("ran-fresh.marker"))
+        std::fs::read_to_string(state.join("ran-fresh.marker"))
             .ok()
             .as_deref(),
         Some("fresh"),
         "follow-up run must execute the stopped sibling fresh: {fresh:#}"
+    );
+
+    // Positive control: repeating the unchanged passing command reuses its stored pass.
+    std::fs::remove_file(state.join("ran-fresh.marker")).expect("remove fresh marker");
+    let (reused, reused_out) = sample.json_env(&["run", "sibling"], &[LIGHT_JOBS]);
+    assert_eq!(code(&reused_out), 0, "{reused:#}");
+    assert_eq!(target_field(&reused, "sibling", "status"), Some("passed"));
+    assert_eq!(
+        cache_state(&reused, "sibling"),
+        Some("reused"),
+        "third unchanged run must reuse the stored pass: {reused:#}"
+    );
+    assert!(
+        target_row(&reused, "sibling").is_some_and(|row| row["reused"].is_object()),
+        "third unchanged run must record a reused pass: {reused:#}"
+    );
+    assert!(
+        !state.join("ran-fresh.marker").exists(),
+        "reused third run must not re-execute the sibling command"
     );
 }
 
