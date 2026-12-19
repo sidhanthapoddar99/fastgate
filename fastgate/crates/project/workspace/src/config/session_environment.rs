@@ -102,17 +102,9 @@ const BUILTIN: &[&str] = &[
     "SECURITYSESSIONID",
     "__CFBundleIdentifier",
     // systemd.exec(5), "Environment Variables in Spawned Processes". Match
-    // only unit and invocation metadata. Applications can own other names
-    // such as LISTEN_PORT or DATA_DIRECTORY.
+    // only invocation IDs, service protocol state and pressure monitors.
+    // Hook and directory settings can also be application inputs.
     "INVOCATION_ID",
-    "RUNTIME_DIRECTORY",
-    "STATE_DIRECTORY",
-    "CACHE_DIRECTORY",
-    "LOGS_DIRECTORY",
-    "CONFIGURATION_DIRECTORY",
-    "CREDENTIALS_DIRECTORY",
-    "MAINPID",
-    "MAINPIDFDID",
     "MANAGERPID",
     "MANAGERPIDFDID",
     "LISTEN_FDS",
@@ -123,32 +115,13 @@ const BUILTIN: &[&str] = &[
     "WATCHDOG_PID",
     "WATCHDOG_USEC",
     "SYSTEMD_EXEC_PID",
-    "LOG_NAMESPACE",
     "JOURNAL_STREAM",
-    "SERVICE_RESULT",
-    "EXIT_CODE",
-    "EXIT_STATUS",
-    "MONITOR_SERVICE_RESULT",
-    "MONITOR_EXIT_CODE",
-    "MONITOR_EXIT_STATUS",
-    "MONITOR_INVOCATION_ID",
-    "MONITOR_UNIT",
-    "PIDFILE",
-    "REMOTE_ADDR",
-    "REMOTE_PORT",
-    "SO_COOKIE",
-    "TRIGGER_UNIT",
-    "TRIGGER_PATH",
-    "TRIGGER_TIMER_REALTIME_USEC",
-    "TRIGGER_TIMER_MONOTONIC_USEC",
     "MEMORY_PRESSURE_WATCH",
     "MEMORY_PRESSURE_WRITE",
     "CPU_PRESSURE_WATCH",
     "CPU_PRESSURE_WRITE",
     "IO_PRESSURE_WATCH",
     "IO_PRESSURE_WRITE",
-    "FDSTORE",
-    "DEBUG_INVOCATION",
     // Wrappers
     "GATE_LID",
 ];
@@ -280,7 +253,6 @@ mod tests {
             "MEMORY_PRESSURE_WATCH",
             "MEMORY_PRESSURE_WRITE",
             "LISTEN_FDNAMES",
-            "RUNTIME_DIRECTORY",
             "GATE_LID",
         ] {
             assert!(
@@ -302,6 +274,14 @@ mod tests {
             "WATCHDOG_ENABLED",
             "TRIGGER_BUILD",
             "DATA_DIRECTORY",
+            "REMOTE_ADDR",
+            "EXIT_STATUS",
+            "CACHE_DIRECTORY",
+            "RUNTIME_DIRECTORY",
+            "TRIGGER_PATH",
+            "MAINPID",
+            "PIDFILE",
+            "SERVICE_RESULT",
         ] {
             assert!(
                 !strips(OsStr::new(keep), OsStr::new("1"), &[], &[]),
