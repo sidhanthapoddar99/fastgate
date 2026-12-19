@@ -414,3 +414,36 @@ fn a_legacy_election_without_a_supervisor_releases_only_the_election() {
         "populated 1\n"
     );
 }
+
+#[test]
+fn a_private_floor_blocks_its_own_start_but_cannot_retire_a_peer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (queue, ordinary) = queue(dir.path());
+    let private = Watch {
+        floor: 16 * GIB,
+        meminfo: ordinary.meminfo.clone(),
+    };
+    let (_a, older, _) = running(&queue, dir.path(), "older");
+    let (_b, newer, _) = running(&queue, dir.path(), "newer");
+    let store = &queue.store;
+    memory(&ordinary, 12 << 20);
+    let scan = store.scan().unwrap();
+    assert!(store.start_floors(&private, &scan).is_err());
+    store.start_floors(&ordinary, &scan).unwrap();
+    assert_eq!(store.memory_stop(&older, &private).unwrap(), None);
+    assert_eq!(store.memory_stop(&newer, &ordinary).unwrap(), None);
+    assert!(matches!(
+        store.memory_state().unwrap(),
+        Retirement::Watching
+    ));
+
+    memory(&ordinary, 512 << 10);
+    assert_eq!(store.memory_stop(&older, &private).unwrap(), None);
+    assert!(
+        store
+            .memory_stop(&newer, &ordinary)
+            .unwrap()
+            .unwrap()
+            .contains("machine memory low")
+    );
+}
