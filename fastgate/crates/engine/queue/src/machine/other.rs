@@ -123,9 +123,9 @@ pub fn cpu_ticks() -> Result<fastgate_base::kernel_files::CpuTicks> {
     )
 }
 
-/// This platform does not say how many threads run at this moment.
-pub fn running_threads() -> Option<u32> {
-    None
+/// Machine CPU counters with no live runnable-thread count on this platform.
+pub fn cpu_ticks_and_running() -> Result<(fastgate_base::kernel_files::CpuTicks, Option<u32>)> {
+    Ok((cpu_ticks()?, None))
 }
 
 /// The machine's CPU time so far. This platform keeps no counters in the form a lease's share is

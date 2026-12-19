@@ -2,13 +2,15 @@
 //! on the database, and a plain target in the same change keeps the scope its own files give it.
 
 use super::json_with;
-use super::scope::scoped_workspace;
+use super::scope::{scoped_workspace, scoped_workspace_in};
 use crate::common::{LIGHT_JOBS, Sample, commit, fixture, write};
+use fastgate_db::test_fixture::Fixture;
 
 /// The plain `workspace` target, and a `store` target on the database `d`, each in its own
 /// boundary. `plain` adds paths to the plain target's boundary.
-fn project(plain: &str) -> (Sample, String, std::path::PathBuf) {
-    let sample = scoped_workspace();
+fn project(guard: &Fixture, plain: &str) -> (Sample, String, std::path::PathBuf) {
+    let home = tempfile::tempdir_in(guard.path()).expect("fixture home");
+    let sample = scoped_workspace_in(Sample::with_home(home));
     let root = sample.dir.path();
     write(root, "db/seed.sql", "-- one\n");
     let config = format!(
@@ -55,20 +57,28 @@ fn plain_builds(sample: &Sample, path: &str, calls: &std::path::Path) -> Vec<Vec
     builds
 }
 
-#[test]
-fn a_database_file_widens_only_the_targets_on_the_database() {
-    let (sample, path, calls) = project("");
+/// Both runs can start a real shared server. Drop the sample before its database guard,
+/// including when a build assertion unwinds.
+fn check_builds(plain: &str, expected: &[&str]) {
+    let guard = Fixture::new().expect("database fixture");
+    let (sample, path, calls) = project(&guard, plain);
+    assert!(
+        sample.home.path().starts_with(guard.path()),
+        "database outside the fixture"
+    );
     for build in plain_builds(&sample, &path, &calls) {
-        assert_eq!(build, ["consumer"]);
+        assert_eq!(build, expected);
     }
 }
 
 #[test]
+fn a_database_file_widens_only_the_targets_on_the_database() {
+    check_builds("", &["consumer"]);
+}
+
+#[test]
 fn a_database_file_the_plain_target_owns_still_widens_it() {
-    let (sample, path, calls) = project(", 'db/**'");
-    for build in plain_builds(&sample, &path, &calls) {
-        assert_eq!(build, Vec::<String>::new());
-    }
+    check_builds(", 'db/**'", &[]);
 }
 
 /// Two targets on database `a`, one on `b`, a plain target, and a command target that owns the

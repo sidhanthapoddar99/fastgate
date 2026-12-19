@@ -46,7 +46,7 @@ pub struct VerdictKey {
     pub environment: BTreeMap<String, String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictPass {
     pub origin: String,
     pub counts: PassCounts,

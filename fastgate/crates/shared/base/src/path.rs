@@ -15,6 +15,75 @@ pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     std::fs::canonicalize(path).map(plain)
 }
 
+/// Maximum symlink hops followed while resolving a path component by component.
+const MAX_LINK_HOPS: usize = 40;
+
+/// Resolves `path` component by component, rejecting any component or symlink target that matches
+/// [`crate::forbidden`] before stating or opening it. Also declines ambiguous `..` traversal after
+/// a missing component, symlink loops, or unreadable links.
+pub fn resolve_guarded(path: &Path) -> Option<PathBuf> {
+    if crate::forbidden(path) {
+        return None;
+    }
+    let mut pending: Vec<std::ffi::OsString> = Vec::new();
+    let mut base = PathBuf::new();
+    push_components(path, &mut base, &mut pending);
+    let mut hops = 0usize;
+    let mut absent_tail = false;
+    while let Some(part) = pending.pop() {
+        if part == ".." {
+            if absent_tail {
+                return None;
+            }
+            base.pop();
+            continue;
+        }
+        base.push(&part);
+        if crate::forbidden(&base) {
+            return None;
+        }
+        if absent_tail {
+            continue;
+        }
+        match std::fs::symlink_metadata(&base) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => absent_tail = true,
+            Err(_) => return None,
+            Ok(meta) if meta.file_type().is_symlink() => {
+                hops += 1;
+                if hops > MAX_LINK_HOPS {
+                    return None;
+                }
+                let target = std::fs::read_link(&base).ok()?;
+                if crate::forbidden(&target) {
+                    return None;
+                }
+                base.pop();
+                if target.is_absolute() {
+                    base.clear();
+                }
+                push_components(&target, &mut base, &mut pending);
+            }
+            Ok(_) => {}
+        }
+    }
+    (!crate::forbidden(&base)).then_some(base)
+}
+
+fn push_components(path: &Path, base: &mut PathBuf, pending: &mut Vec<std::ffi::OsString>) {
+    let mut rest = Vec::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => base.push(p.as_os_str()),
+            Component::RootDir => base.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => rest.push(std::ffi::OsString::from("..")),
+            Component::Normal(p) => rest.push(p.to_os_string()),
+        }
+    }
+    rest.reverse();
+    pending.extend(rest);
+}
+
 /// `path` without the Windows verbatim prefix where the plain form names the same file. A path
 /// with no such form keeps its prefix.
 pub fn plain(path: PathBuf) -> PathBuf {
@@ -165,5 +234,24 @@ mod tests {
             dir.path().canonicalize().expect("resolves")
         );
         assert_eq!(slashes(Path::new("/a/b\\c")).as_deref(), Some("/a/b\\c"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_guarded_rejects_linked_forbidden_parents_and_missing_parent_dotdot() {
+        let dir = tempfile::tempdir().expect("temp");
+        let secret = dir.path().join(".env.local");
+        std::fs::create_dir(&secret).unwrap();
+        let benign = dir.path().join("bin");
+        crate::fs::link::symlink(&secret, &benign).unwrap();
+        assert!(resolve_guarded(&benign.join("tool")).is_none());
+
+        // Missing parent followed by `..` must decline rather than skip link checks on the tail.
+        let missing_dotdot = dir.path().join("no-such-dir/../bin/tool");
+        assert!(resolve_guarded(&missing_dotdot).is_none());
+
+        // A clean non-existent child beneath an existing safe parent still resolves cleanly.
+        let clean = dir.path().join("safe/missing-file");
+        assert!(resolve_guarded(&clean).is_some());
     }
 }

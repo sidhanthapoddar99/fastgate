@@ -89,28 +89,46 @@ pub(super) fn read(path: &Path, root: &Path) -> Option<Kept> {
     })
 }
 
-struct Out(Vec<u8>);
+pub(super) struct Out(pub(super) Vec<u8>);
 
 /// Every number takes eight bytes.
 impl Out {
-    fn number(&mut self, number: u64) {
+    pub(super) fn number(&mut self, number: u64) {
         self.0.extend(number.to_le_bytes());
     }
 
-    fn bytes(&mut self, bytes: &[u8]) {
+    pub(super) fn bytes(&mut self, bytes: &[u8]) {
         self.number(bytes.len() as u64);
         self.0.extend(bytes);
     }
 
     /// One byte says whether the row and each of its stamps is there.
-    fn seen(&mut self, seen: Option<&Seen>) {
+    pub(super) fn seen(&mut self, seen: Option<&Seen>) {
+        self.seen_with_quiet(seen, false);
+    }
+
+    /// Like [`Self::seen`], also keeping the exact `quiet` bit for intra-run handoff.
+    pub(super) fn seen_exact(&mut self, seen: Option<&Seen>) {
+        self.seen_with_quiet(seen, true);
+    }
+
+    fn seen_with_quiet(&mut self, seen: Option<&Seen>, keep_quiet: bool) {
         let Some(seen) = seen else {
             return self.0.push(0);
         };
-        let flags = [true, seen.executable, seen.unopened]
+        let quiet = !keep_quiet || seen.quiet;
+        let flags = [
+            true,
+            seen.executable,
+            seen.unopened,
+            seen.stamp.is_some(),
+            seen.behind.is_some(),
+            quiet,
+        ];
+        let flags = flags
             .into_iter()
-            .chain([seen.stamp.is_some(), seen.behind.is_some()]);
-        let flags = flags.enumerate().map(|(bit, set)| u8::from(set) << bit);
+            .enumerate()
+            .map(|(bit, set)| u8::from(set) << bit);
         self.0.extend([flags.sum(), seen.kind as u8]);
         self.0.extend(seen.digest);
         for stamp in [seen.stamp, seen.behind].into_iter().flatten() {
@@ -122,25 +140,25 @@ impl Out {
     }
 }
 
-struct In<'a>(&'a [u8]);
+pub(super) struct In<'a>(pub(super) &'a [u8]);
 
 impl<'a> In<'a> {
-    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+    pub(super) fn take(&mut self, count: usize) -> Option<&'a [u8]> {
         let (taken, rest) = self.0.split_at_checked(count)?;
         self.0 = rest;
         Some(taken)
     }
 
-    fn number(&mut self) -> Option<u64> {
+    pub(super) fn number(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
 
-    fn bytes(&mut self) -> Option<&'a [u8]> {
+    pub(super) fn bytes(&mut self) -> Option<&'a [u8]> {
         let count = self.number()?.try_into().ok()?;
         self.take(count)
     }
 
-    fn stamp(&mut self) -> Option<Stamp> {
+    pub(super) fn stamp(&mut self) -> Option<Stamp> {
         let mut numbers = [0; 8];
         for number in &mut numbers {
             *number = self.number()?;
@@ -148,7 +166,15 @@ impl<'a> In<'a> {
         Stamp::from_numbers(numbers)
     }
 
-    fn seen(&mut self) -> Option<Option<Seen>> {
+    pub(super) fn seen(&mut self) -> Option<Option<Seen>> {
+        self.read_seen(false)
+    }
+
+    pub(super) fn seen_exact(&mut self) -> Option<Option<Seen>> {
+        self.read_seen(true)
+    }
+
+    fn read_seen(&mut self, keep_quiet: bool) -> Option<Option<Seen>> {
         let flags = self.take(1)?[0];
         if flags == 0 {
             return Some(None);
@@ -162,7 +188,7 @@ impl<'a> In<'a> {
             digest: self.take(32)?.try_into().ok()?,
             stamp: if set(3) { Some(self.stamp()?) } else { None },
             behind: if set(4) { Some(self.stamp()?) } else { None },
-            quiet: true,
+            quiet: if keep_quiet { set(5) } else { true },
         }))
     }
 }

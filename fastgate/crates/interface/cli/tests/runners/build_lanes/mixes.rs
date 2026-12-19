@@ -3,13 +3,14 @@
 use super::{Lab, RUN, Report, write};
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 pub(super) fn script(root: &Path, name: &str, body: &str) {
-    let path = write(root, name, &format!("#!/bin/sh\n{body}\n"));
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("executable");
+    let path = root.join(name);
+    fs::create_dir_all(path.parent().expect("a folder")).expect("fixture folder");
+    crate::common::write_script(&path, &format!("#!/bin/sh\n{body}\n"));
 }
 
 /// Runs the crate's tests in `root` with the checkout's `bin` first on `PATH`.

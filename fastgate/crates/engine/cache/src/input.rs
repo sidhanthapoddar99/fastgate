@@ -75,7 +75,30 @@ pub struct InputStamp {
     observed: Vec<Revision>,
 }
 
+/// An [`InputStamp`] with its intra-run filesystem observations preserved for coordinator-to-worker
+/// handoff. Never written to the verdict store.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputStampHandoff {
+    stamp: InputStamp,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    observed: Vec<Revision>,
+}
+
 impl InputStamp {
+    pub fn to_handoff(&self) -> InputStampHandoff {
+        InputStampHandoff {
+            stamp: self.clone(),
+            observed: self.observed.clone(),
+        }
+    }
+
+    pub fn from_handoff(handoff: InputStampHandoff) -> Self {
+        Self {
+            observed: handoff.observed,
+            ..handoff.stamp
+        }
+    }
     pub fn key(&self) -> (&Path, InputKind) {
         (&self.path, self.kind)
     }
