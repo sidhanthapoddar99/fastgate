@@ -82,7 +82,7 @@ impl Supervisor<'_> {
         loop {
             let owner_gone = self.wait_for_exit(pidfd.as_ref(), ending.is_none(), &mut exited);
             if owner_gone && ending.is_none() {
-                self.note("owner gone");
+                self.note("retired owner gone");
                 self.end_now(&mut ending, StopReason::OwnerGone);
             }
             if ending.is_none() {
@@ -119,6 +119,13 @@ impl Supervisor<'_> {
                 false
             }
             WaitEvent::OwnerGone => true,
+            WaitEvent::OwnerWatchError(why) => {
+                // Report the watch error without stopping a live run: an OS failure in the
+                // exit watcher does not prove the starter died.
+                self.trouble(&why);
+                self.owner = None;
+                false
+            }
             WaitEvent::Timeout => false,
         }
     }

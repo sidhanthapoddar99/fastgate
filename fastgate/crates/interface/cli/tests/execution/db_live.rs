@@ -167,6 +167,12 @@ fn a_killed_starter_stops_template_setup_and_retires_the_tree() {
     let queue = store(&sample);
     let scan = queue.scan().unwrap();
     let run = scan.leases[0].lease.run().clone();
+    // While template setup is live, GC must keep the server running.
+    assert_eq!(queue.tree(&run).unwrap(), TreeState::Running);
+    assert_eq!(
+        collect(&sample, &host)["stopped_servers"],
+        serde_json::json!([])
+    );
     // Under the foreground death-watch contract, SIGKILLing the starter stops template setup at
     // once without waiting for setup.release.
     starter.child.kill().unwrap();

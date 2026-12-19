@@ -107,24 +107,30 @@ pub(crate) struct OwnerLife {
 }
 
 /// What woke the supervisor while waiting on the payload.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WaitEvent {
     ChildExited,
     OwnerGone,
+    #[allow(dead_code)]
+    OwnerWatchError(String),
     Timeout,
 }
 
 impl OwnerLife {
     /// Attaches the test harness's owner process when running under a private test runtime.
-    pub(crate) fn with_test_owner(owner: Option<Self>) -> Option<Self> {
+    pub(crate) fn with_test_owner(owner: Option<Self>) -> Result<Option<Self>, String> {
         let Some((pid, birth)) = test_owner_from_env() else {
-            return owner;
+            return Ok(owner);
         };
         let (test_owner, already_gone) = match fastgate_base::process::linux::pin(pid) {
             Ok(fd) if fastgate_base::process::linux::start_ticks(pid) == Some(birth) => {
                 (Some(fd), false)
             }
-            _ => (None, true),
+            Ok(_) => (None, true),
+            Err(_) if fastgate_base::process::linux::start_ticks(pid) != Some(birth) => {
+                (None, true)
+            }
+            Err(why) => return Err(format!("could not watch test owner {pid}: {why}")),
         };
         let mut life = owner.unwrap_or(Self {
             stream: None,
@@ -133,7 +139,7 @@ impl OwnerLife {
         });
         life.test_owner = test_owner;
         life.already_gone |= already_gone;
-        Some(life)
+        Ok(Some(life))
     }
 }
 
@@ -155,26 +161,26 @@ pub(crate) fn wait_child_or_owner(
     if owner.is_some_and(|life| life.already_gone) {
         return Ok(WaitEvent::OwnerGone);
     }
-    let mut fds = Vec::with_capacity(3);
-    fds.push(PollFd::new(pidfd, PollFlags::IN));
+    let dummy = PollFd::new(pidfd, PollFlags::IN);
+    let mut fds = [dummy.clone(), dummy.clone(), dummy];
+    let mut len = 1;
     if let Some(life) = owner {
         if let Some(stream) = &life.stream {
-            fds.push(PollFd::new(
-                stream,
-                PollFlags::IN | PollFlags::HUP | PollFlags::ERR,
-            ));
+            fds[len] = PollFd::new(stream, PollFlags::IN | PollFlags::HUP | PollFlags::ERR);
+            len += 1;
         }
         if let Some(test_owner) = &life.test_owner {
-            fds.push(PollFd::new(test_owner, PollFlags::IN));
+            fds[len] = PollFd::new(test_owner, PollFlags::IN);
+            len += 1;
         }
     }
     let timeout = Timespec::try_from(wait).map_err(|e| e.to_string())?;
-    match poll(&mut fds, Some(&timeout)) {
+    match poll(&mut fds[..len], Some(&timeout)) {
         Ok(0) => Ok(WaitEvent::Timeout),
         Ok(_) => {
             if !fds[0].revents().is_empty() {
                 Ok(WaitEvent::ChildExited)
-            } else if fds[1..].iter().any(|fd| !fd.revents().is_empty()) {
+            } else if fds[1..len].iter().any(|fd| !fd.revents().is_empty()) {
                 Ok(WaitEvent::OwnerGone)
             } else {
                 Ok(WaitEvent::Timeout)

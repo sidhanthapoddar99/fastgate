@@ -238,17 +238,18 @@ impl RunSlice {
     }
 }
 
-/// The sibling launcher scope directly under `parent` that holds this coordinator, when any.
-/// Binding the transient runner slice to that scope lets systemd stop all target scopes if the
-/// launcher scope empties unexpectedly (such as after a direct SIGKILL).
+/// The sibling launcher scope directly under `parent` that holds this coordinator, when `parent`
+/// is a fastgate lease slice and this process sits in that lease's own launcher scope. Binding the
+/// transient runner slice to that scope lets systemd stop all target scopes if the launcher scope
+/// empties unexpectedly (such as after a direct SIGKILL).
 fn launcher_scope(parent: Option<&Path>) -> Option<String> {
-    let parent = parent?;
-    let own = cgroup::own().ok()?;
-    (own.parent() == Some(parent))
-        .then(|| own.file_name().and_then(|n| n.to_str()))
-        .flatten()
-        .filter(|name| name.ends_with(".scope"))
-        .map(str::to_owned)
+    launcher_scope_in(parent?, cgroup::own().ok()?.as_path())
+}
+
+fn launcher_scope_in(parent: &Path, own: &Path) -> Option<String> {
+    let lease = super::lease::Slice::from_dir(parent)?;
+    (own.parent() == Some(parent) && own.file_name() == Some(std::ffi::OsStr::new(&lease.scope)))
+        .then_some(lease.scope)
 }
 
 use crate::isolation::systemd::cgroup::ROOT as CGROUP_ROOT;

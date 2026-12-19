@@ -130,3 +130,23 @@ fn bound_run_slice_includes_binds_to_and_after_properties() {
         "{words:?}"
     );
 }
+
+#[test]
+fn launcher_scope_binds_only_matching_fastgate_lease_scope() {
+    let lease = crate::isolation::systemd::lease::Slice::for_run(
+        &fastgate_base::RunId::new("bind-scope-check").expect("run id"),
+    );
+    let matching = lease.dir().join(&lease.scope);
+    assert_eq!(
+        super::launcher_scope_in(&lease.dir(), &matching),
+        Some(lease.scope.clone())
+    );
+    let foreign_parent = Path::new("/sys/fs/cgroup/user.slice/app.slice");
+    let foreign_scope = foreign_parent.join("vte-spawn-1234.scope");
+    assert_eq!(
+        super::launcher_scope_in(foreign_parent, &foreign_scope),
+        None
+    );
+    let wrong_sibling = lease.dir().join("other.scope");
+    assert_eq!(super::launcher_scope_in(&lease.dir(), &wrong_sibling), None);
+}

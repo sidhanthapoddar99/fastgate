@@ -592,7 +592,7 @@ impl Call {
             },
             None => None,
         };
-        let owner = super::handoff::OwnerLife::with_test_owner(owner);
+        let owner = super::handoff::OwnerLife::with_test_owner(owner)?;
         super::check_time(deadline, None).map_err(|d| d.cause)?;
         if asked.load(Ordering::Relaxed) {
             return Ok(None);

@@ -127,69 +127,113 @@ pub(crate) enum ForegroundReply {
 #[derive(Debug)]
 pub(crate) struct OwnerHold;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OwnerState {
+    Live,
+    Gone,
+    Error(String),
+}
+
 /// Launcher-side event watch over the foreground starter (and optional private-queue test owner)
 /// backed by `kqueue NOTE_EXIT` on macOS and `WaitForSingleObject` on Windows.
 pub(crate) struct OwnerLife {
-    gone: Arc<AtomicBool>,
+    state: Arc<Mutex<OwnerState>>,
 }
 
 /// What woke the supervisor while waiting on the payload.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WaitEvent {
     ChildExited,
     OwnerGone,
+    OwnerWatchError(String),
     Timeout,
 }
 
+/// Decides what one `ExitWaiter::wait` outcome means for the owner's state. An OS wait error must
+/// never mark a live starter as gone; only a confirmed exit (`Ok(true)` or `Alive::No`) does.
+fn classify_wait_outcome(
+    result: io::Result<bool>,
+    alive: impl FnOnce() -> fastgate_base::process::Alive,
+) -> Option<OwnerState> {
+    use fastgate_base::process::Alive;
+    match result {
+        Ok(true) => Some(OwnerState::Gone),
+        Ok(false) => None,
+        Err(e) => Some(match alive() {
+            Alive::No => OwnerState::Gone,
+            Alive::Yes => OwnerState::Error(format!("owner exit watch failed: {e}")),
+            Alive::Unknown(why) => {
+                OwnerState::Error(format!("owner exit watch failed: {e}; {why}"))
+            }
+        }),
+    }
+}
+
+fn record_owner_state(slot: &Mutex<OwnerState>, next: OwnerState) {
+    let mut state = lock(slot);
+    if !matches!(*state, OwnerState::Gone) {
+        *state = next;
+    }
+}
+
 impl OwnerLife {
-    fn from_identity(pid: u32, birth: u64) -> Self {
-        let gone = Arc::new(AtomicBool::new(false));
-        Self::watch_identity(&gone, pid, birth);
-        Self { gone }
+    /// Pins `(pid, birth)` and starts an event-driven exit watch. Returns `Ok(None)` only when
+    /// the process is genuinely gone or its birth no longer matches; OS and thread-spawn errors
+    /// are returned as `Err` so they are never mistaken for owner death.
+    fn from_identity(pid: u32, birth: u64) -> io::Result<Option<Self>> {
+        let Some(who) =
+            fastgate_base::process::Identity::of(pid)?.filter(|who| who.birth.number() == birth)
+        else {
+            return Ok(None);
+        };
+        let state = Arc::new(Mutex::new(OwnerState::Live));
+        Self::watch_identity(&state, who)?;
+        Ok(Some(Self { state }))
     }
 
-    fn watch_identity(gone: &Arc<AtomicBool>, pid: u32, birth: u64) {
-        let waiter = fastgate_base::process::Identity::of(pid)
-            .ok()
-            .flatten()
-            .filter(|who| who.birth.number() == birth)
-            .and_then(|who| fastgate_base::process::ExitWaiter::new(&who).ok());
-        let Some(waiter) = waiter else {
-            gone.store(true, std::sync::atomic::Ordering::Release);
-            return;
-        };
-        let flag = Arc::clone(gone);
-        let spawned = std::thread::Builder::new()
+    fn watch_identity(
+        state: &Arc<Mutex<OwnerState>>,
+        who: fastgate_base::process::Identity,
+    ) -> io::Result<()> {
+        let waiter = fastgate_base::process::ExitWaiter::new(&who)?;
+        let slot = Arc::clone(state);
+        std::thread::Builder::new()
             .name("fastgate-owner-watch".into())
             .spawn(move || {
                 // Block on kernel exit event with no polling; exits when the process ends or
                 // when this launcher exits.
-                while waiter
-                    .wait(Instant::now() + Duration::from_secs(24 * 3600))
-                    .ok()
-                    == Some(false)
-                {}
-                flag.store(true, std::sync::atomic::Ordering::Release);
-            });
-        if spawned.is_err() {
-            gone.store(true, std::sync::atomic::Ordering::Release);
-        }
+                loop {
+                    let waited = waiter.wait(Instant::now() + Duration::from_secs(24 * 3600));
+                    if let Some(next) = classify_wait_outcome(waited, || who.alive()) {
+                        record_owner_state(&slot, next);
+                        return;
+                    }
+                }
+            })?;
+        Ok(())
     }
 
     /// Attaches the test harness's owner process when running under a private test runtime.
-    pub(crate) fn with_test_owner(owner: Option<Self>) -> Option<Self> {
+    pub(crate) fn with_test_owner(owner: Option<Self>) -> Result<Option<Self>, String> {
         let Some((pid, birth)) = test_owner_from_env() else {
-            return owner;
+            return Ok(owner);
         };
+        let who = fastgate_base::process::Identity::of(pid)
+            .map_err(|e| format!("could not inspect test owner {pid}: {e}"))?
+            .filter(|who| who.birth.number() == birth);
         let life = owner.unwrap_or_else(|| Self {
-            gone: Arc::new(AtomicBool::new(false)),
+            state: Arc::new(Mutex::new(OwnerState::Live)),
         });
-        Self::watch_identity(&life.gone, pid, birth);
-        Some(life)
+        match who {
+            Some(who) => Self::watch_identity(&life.state, who)
+                .map_err(|e| format!("could not watch test owner {pid}: {e}"))?,
+            None => record_owner_state(&life.state, OwnerState::Gone),
+        }
+        Ok(Some(life))
     }
 
-    fn is_gone(&self) -> bool {
-        self.gone.load(std::sync::atomic::Ordering::Acquire)
+    fn state(&self) -> OwnerState {
+        lock(&self.state).clone()
     }
 }
 
@@ -205,16 +249,20 @@ pub(crate) fn wait_child_or_owner(
     owner: Option<&OwnerLife>,
     wait: Duration,
 ) -> Result<WaitEvent, String> {
-    if owner.is_some_and(OwnerLife::is_gone) {
-        return Ok(WaitEvent::OwnerGone);
+    if let Some(event) = owner_event(owner) {
+        return Ok(event);
     }
     if crate::machine::procs::exited_within(pinned, wait)? {
         return Ok(WaitEvent::ChildExited);
     }
-    if owner.is_some_and(OwnerLife::is_gone) {
-        Ok(WaitEvent::OwnerGone)
-    } else {
-        Ok(WaitEvent::Timeout)
+    Ok(owner_event(owner).unwrap_or(WaitEvent::Timeout))
+}
+
+fn owner_event(owner: Option<&OwnerLife>) -> Option<WaitEvent> {
+    match owner?.state() {
+        OwnerState::Live => None,
+        OwnerState::Gone => Some(WaitEvent::OwnerGone),
+        OwnerState::Error(why) => Some(WaitEvent::OwnerWatchError(why)),
     }
 }
 
@@ -267,11 +315,7 @@ pub(crate) fn foreground_permits(
         .and_then(|(id, _)| id.split_once(':'))
         .and_then(|(pid, birth)| Some((pid.parse().ok()?, birth.parse().ok()?)))
         .ok_or_else(|| io::Error::other("the foreground starter identity is invalid"))?;
-    let life = OwnerLife::from_identity(identity.0, identity.1);
-    if life.is_gone() {
-        return Ok(None);
-    }
-    Ok(Some(life))
+    OwnerLife::from_identity(identity.0, identity.1)
 }
 
 /// The launcher's side of the payload gate: the run's unit, ready to take the payload. A launch
@@ -572,5 +616,33 @@ mod os {
         let pid = held.identity().pid;
         held.release()?;
         Ok(Started { group, pid })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_base::process::Alive;
+
+    #[test]
+    fn wait_error_never_marks_a_live_owner_as_gone() {
+        let err = || Err(io::Error::from_raw_os_error(1));
+        assert!(matches!(
+            classify_wait_outcome(err(), || Alive::Yes),
+            Some(OwnerState::Error(_))
+        ));
+        assert!(matches!(
+            classify_wait_outcome(err(), || Alive::Unknown("unread".into())),
+            Some(OwnerState::Error(_))
+        ));
+        assert_eq!(
+            classify_wait_outcome(err(), || Alive::No),
+            Some(OwnerState::Gone)
+        );
+        assert_eq!(
+            classify_wait_outcome(Ok(true), || Alive::Yes),
+            Some(OwnerState::Gone)
+        );
+        assert_eq!(classify_wait_outcome(Ok(false), || Alive::Yes), None);
     }
 }

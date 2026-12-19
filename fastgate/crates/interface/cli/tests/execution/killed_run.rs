@@ -124,6 +124,27 @@ fn sigkilling_starter_stops_sleeping_test_child_within_a_second() {
         Duration::from_secs(1),
         "sleeping test child after starter SIGKILL",
     );
+    // Verify the launcher's .ack receipt records a valid `retired owner gone` line (not bare `owner gone`).
+    let launch_dir = sample.runtime().join("fastgate/queue/v5/launch");
+    let ack = fs::read_dir(&launch_dir)
+        .expect("read launch dir")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "ack"))
+        .expect("launcher wrote an .ack receipt");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut text = String::new();
+    while Instant::now() < deadline {
+        text = fs::read_to_string(&ack).unwrap_or_default();
+        if text.lines().any(|line| line.starts_with("end ")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        text.lines().any(|line| line == "retired owner gone"),
+        "launcher .ack receipt must record `retired owner gone`, got:\n{text}"
+    );
     guard.sleeper_pid = None;
 }
 
@@ -224,13 +245,15 @@ fn sigkilling_private_queue_test_owner_stops_fastgate_and_its_child_within_a_sec
     cmd.env("FG_TEST_OWNER", &encoded_owner)
         .args(["run", "sleeper", "--json"])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .process_group(0);
     let mut starter = cmd.spawn().expect("spawn fastgate run");
+    let starter_id = Identity::of(starter.id())
+        .expect("read starter identity")
+        .expect("starter is live");
     let sleeper = wait_for_pid(&sample.dir.path().join("child.pid"), &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
-    guard.child = Some(starter);
 
     test_owner.kill().expect("SIGKILL stand-in test owner");
     let _ = test_owner.wait();
@@ -239,6 +262,68 @@ fn sigkilling_private_queue_test_owner_stops_fastgate_and_its_child_within_a_sec
         &sleeper,
         Duration::from_secs(1),
         "sleeping test child after private-queue test owner SIGKILL",
+    );
+    assert_exits_within(
+        &starter_id,
+        Duration::from_secs(2),
+        "fastgate starter after private-queue test owner SIGKILL",
+    );
+    let out = starter.wait_with_output().expect("collect starter output");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stdout.contains("FG8011") && !stderr.contains("FG8011"),
+        "starter must parse the launcher receipt cleanly without FG8011:\nstdout={stdout}\nstderr={stderr}"
+    );
+    guard.sleeper_pid = None;
+}
+
+#[test]
+fn sigkilling_starter_without_systemd_stops_sleeping_test_child_within_a_second() {
+    let sample = sleeper_sample();
+    let mut guard = Cleanup::new(sample.runtime().join("fastgate/queue"));
+    // Provide a minimal PATH without `systemd-run`/`busctl` so fastgate selects the Linux
+    // process-group fallback (Tree::Group) instead of user systemd scopes.
+    let bin = tempfile::tempdir().expect("minimal PATH without systemd");
+    for tool in ["sh", "bash", "git", "mv", "sleep"] {
+        let src = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(tool))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("host tool `{tool}` on PATH"));
+        std::os::unix::fs::symlink(src, bin.path().join(tool)).expect("link tool");
+    }
+    let no_bus = tempfile::tempdir().expect("no-bus runtime dir");
+    let mut cmd = sample.command();
+    cmd.env("FASTGATE_GUARD", "off")
+        .env("PATH", bin.path())
+        .env("XDG_RUNTIME_DIR", no_bus.path())
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/no-bus")
+        .args(["run", "sleeper", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut starter = cmd.spawn().expect("spawn fastgate run without systemd");
+    let sleeper = wait_for_pid(&sample.dir.path().join("child.pid"), &mut starter);
+    guard.sleeper_pid = Some(sleeper.pid);
+
+    let store = Store::at(&sample.runtime().join("fastgate/queue")).expect("private queue store");
+    let scan = store.scan().expect("scan private queue");
+    let record = store
+        .launch_record(scan.leases[0].lease.run())
+        .expect("read launch record")
+        .expect("active launch record");
+    assert!(
+        record.slice_dir.is_none(),
+        "fallback test must run without a systemd slice"
+    );
+
+    starter.kill().expect("SIGKILL starter");
+    let _ = starter.wait();
+
+    assert_exits_within(
+        &sleeper,
+        Duration::from_secs(1),
+        "sleeping test child after fallback starter SIGKILL",
     );
     guard.sleeper_pid = None;
 }
@@ -293,8 +378,9 @@ timeout = "60s"
         })
         .expect("launcher scope exists under lease slice");
 
-    // Kill every process in the launcher scope (launcher + coordinator) AND the starter, so only
-    // systemd's `BindsTo=<l*.scope>` on `app-q*-r*.slice` can stop the child target scope.
+    // Freeze starter first with SIGSTOP so it neither closes OwnerHold (which would trigger
+    // OwnerGone) nor runs Started::settle, then SIGKILL every process in l*.scope and confirm
+    // the scope empties. Only systemd's `BindsTo=<l*.scope>` on `app-q*-r*.slice` can stop sleeper.
     let scope_pids: Vec<u32> = fs::read_to_string(scope_dir.join("cgroup.procs"))
         .expect("read launcher scope cgroup.procs")
         .lines()
@@ -304,13 +390,28 @@ timeout = "60s"
         !scope_pids.is_empty(),
         "launcher scope holds live processes"
     );
-    starter.kill().expect("SIGKILL starter");
-    let _ = starter.wait();
+    kill_process(Pid::from_child(&starter), Signal::STOP).expect("SIGSTOP starter");
+    guard.child = Some(starter);
     for pid in scope_pids {
         if let Some(raw) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
             let _ = kill_process(raw, Signal::KILL);
         }
     }
+    let scope_deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < scope_deadline {
+        let empty = fs::read_to_string(scope_dir.join("cgroup.procs"))
+            .is_ok_and(|text| text.trim().is_empty())
+            || !scope_dir.exists();
+        if empty {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        fs::read_to_string(scope_dir.join("cgroup.procs")).is_ok_and(|text| text.trim().is_empty())
+            || !scope_dir.exists(),
+        "launcher scope did not empty after SIGKILL"
+    );
 
     assert_exits_within(
         &sleeper,
