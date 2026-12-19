@@ -1,4 +1,4 @@
-//! A cached sibling must not reduce the grant available to the controller.
+//! The controller needs a grant for its database pool, including during a read audit.
 use super::*;
 use crate::common::{assert_json_exit, bounded, commit};
 const CONFIG: &str = r#"
@@ -49,6 +49,47 @@ exit 1
         sample.dir.path(),
         "a cached sibling and an uncached controller",
     );
+}
+
+#[test]
+fn read_audit_starts_the_database_pool_only_on_its_own_grant() {
+    let (sample, _fixture) = database_sample();
+    setup(&sample, CONFIG);
+    let host = docker_host();
+    let audit = |prefix: &[&str]| {
+        sample
+            .kept_command()
+            .env("DOCKER_HOST", &host)
+            .envs([crate::common::FIXED_QUEUE])
+            .args(prefix)
+            .args(["check", "--reads", "py", "--json"])
+            .output()
+            .unwrap()
+    };
+    let nested = audit(&[
+        "queue",
+        "exec",
+        "--memory",
+        "4GiB",
+        "--",
+        env!("CARGO_BIN_EXE_fastgate"),
+    ]);
+    let refused = crate::common::stdout(&nested);
+    assert_eq!(nested.status.code(), Some(3), "{refused}");
+    assert!(
+        refused.contains("error[FG8011]: external memory requires an owned root run slice"),
+        "{refused}"
+    );
+    assert!(!sample.home.path().join("started").exists());
+
+    // The probe deliberately stops after seeing both URLs.
+    let started = audit(&[]);
+    assert!(
+        sample.home.path().join("started").exists(),
+        "{}",
+        crate::common::stdout(&started)
+    );
+    super::pytest::assert_no_workers(&sample);
 }
 
 #[test]

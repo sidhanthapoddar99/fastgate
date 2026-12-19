@@ -141,7 +141,7 @@ fn kill_starter_then_worker(starter: &mut Starter, root: &Path) {
     writeln!(release, "release").unwrap();
 }
 
-fn assert_no_workers(sample: &Sample) {
+pub(super) fn assert_no_workers(sample: &Sample) {
     let home = sample.home.path().join("fastgate");
     let db_dir = fastgate_store::Area::Db.path(&home);
     assert!(db_dir.is_dir());
