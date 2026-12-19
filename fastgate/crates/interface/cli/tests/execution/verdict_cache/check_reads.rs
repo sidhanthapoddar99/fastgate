@@ -6,6 +6,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+mod budget;
+mod parts;
+
 /// `ui` in `front`, which uses `shared`, reads with `cat` the files `reads` names. `back` is another
 /// lane. Git ignores `web/dist/` and `web/.cache/`, a cache by its name, and tracks `web/vendor/a.js`
 /// under a name the built-in list skips for an untracked file.
@@ -62,6 +65,61 @@ fn audit(sample: &Sample, target: &str) -> (Value, i32) {
         .output()
         .unwrap();
     document(&out)
+}
+
+fn deep_tree(command: &str) -> Sample {
+    let sample = Sample::new();
+    sample.write(
+        "fastgate.toml",
+        &format!(
+            "[boundary.b]\npaths = ['src/**']\n[target.t]\nboundary = 'b'\nrunner = 'command'\ncommand = ['sh', '-c', '{command}']\n"
+        ),
+    );
+    sample.write("src/input", "declared");
+    sample.write(".gitignore", "/deep/\n");
+    commit(sample.dir.path(), "target above an ignored tree");
+    std::fs::create_dir_all(sample.dir.path().join("deep").join("d/".repeat(96))).unwrap();
+    sample
+}
+
+#[test]
+fn a_no_op_under_deep_empty_parents_needs_few_watches() {
+    let sample = deep_tree("true");
+    let (doc, exit) = audit(&sample, "t");
+    let reads = &doc["reads"];
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(reads["run"]["status"], "passed", "{doc}");
+    assert_eq!(reads["complete"], true, "{doc}");
+    assert_eq!(
+        reads["roots"]["deep"],
+        serde_json::json!({
+            "listed": 97, "eligible": 0, "watched": 0
+        }),
+        "{doc}"
+    );
+    assert!(reads["folders"]["watched"].as_u64().unwrap() < 10, "{doc}");
+    assert_eq!(reads["lost_events"], false, "{doc}");
+    assert!(named(&doc).is_empty(), "{doc}");
+}
+
+#[test]
+fn an_undeclared_read_under_deep_empty_parents_is_seen() {
+    let parent = format!("deep/{}", "d/".repeat(96));
+    let sample = deep_tree(&format!("cat {parent}* > /dev/null"));
+    let leaf = format!("{parent}input");
+    sample.write(&leaf, "data");
+    let (doc, exit) = audit(&sample, "t");
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["reads"]["run"]["status"], "passed", "{doc}");
+    assert_eq!(doc["reads"]["complete"], true, "{doc}");
+    assert!(named(&doc).contains_key(&leaf), "{doc}");
+    assert_eq!(
+        doc["reads"]["roots"]["deep"],
+        serde_json::json!({
+            "listed": 97, "eligible": 1, "watched": 1
+        }),
+        "{doc}"
+    );
 }
 
 fn run(sample: &Sample, expected: &str) -> Value {
@@ -426,66 +484,4 @@ fn an_audit_counts_protected_ignored_reads_without_naming_them_in_config_lines()
             assert_eq!(report["reads"]["lines"], serde_json::json!([]));
         }
     }
-}
-
-/// The key budget counts entries. The audit watch counts folders. A large
-/// directory can exceed the first and still fit easily in the second.
-#[test]
-fn an_audit_keeps_opens_when_the_ignored_inventory_exceeds_its_budget() {
-    let sample = project("web/huge/input api/input.txt web/huge/*.bin");
-    sample.write(".gitignore", "/web/huge/\n");
-    sample.write("web/huge/input", "input");
-    let token = "private-audit-budget-1841";
-    sample.write(&format!("web/huge/{token}.bin"), "private");
-    let huge = sample.dir.path().join("web/huge");
-    for n in 0..50_000 {
-        std::fs::File::create(huge.join(n.to_string())).unwrap();
-    }
-    commit(
-        sample.dir.path(),
-        "ignored folder larger than the key budget",
-    );
-    let out = sample
-        .kept_command()
-        .args(["check", "--json", "--reads", "ui"])
-        .env("GITHUB_TOKEN", token)
-        .output()
-        .unwrap();
-    let (doc, exit) = document(&out);
-    assert_eq!(exit, 0, "{doc}");
-    conforms(&sample, &["check"], &doc);
-    let reads = &doc["reads"];
-    assert_eq!(reads["run"]["status"], "passed", "{doc}");
-    assert_eq!(reads["complete"], false, "{doc}");
-    assert!(!reads["gaps"].as_array().unwrap().is_empty(), "{doc}");
-    let paths = reads["unclassified"]
-        .as_array()
-        .expect("observed paths without a key");
-    for path in ["web/huge/input", "api/input.txt"] {
-        assert!(paths.iter().any(|p| p == path), "{doc}");
-    }
-    assert!(reads["lines"].as_array().unwrap().is_empty(), "{doc}");
-    assert_eq!(reads["protected"], 1, "{doc}");
-    assert!(!doc.to_string().contains(token));
-    let cache = sample.home.path().join("fastgate/cache");
-    assert!(!files(&cache).keys().any(|name| name.contains("pass-")));
-}
-
-#[test]
-fn an_audit_sees_source_beside_build_output_under_a_valid_cache_tag() {
-    let sample = project("web/dist/view/input.txt");
-    sample.write(
-        "web/dist/CACHEDIR.TAG",
-        "Signature: 8a477f597d28d172789f06886806bc55\n",
-    );
-    sample.write("web/dist/view/input.txt", "source");
-    let (doc, exit) = audit(&sample, "ui");
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(
-        named(&doc)
-            .get("web/dist/view/input.txt")
-            .map(String::as_str),
-        Some("boundary.front include"),
-        "{doc}"
-    );
 }

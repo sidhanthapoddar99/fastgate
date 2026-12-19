@@ -978,7 +978,7 @@ impl Run<'_> {
 
     /// Keeps what a part that ran fresh proved, until the run stores its passes.
     pub(crate) fn part_ended(&mut self, part: &TargetReport) {
-        if self.pending.contains_key(&part.name) || self.unkeyed.contains_key(&part.name) {
+        if self.audit || self.pending.contains_key(&part.name) {
             self.leaves.push(part.evidence());
         }
     }

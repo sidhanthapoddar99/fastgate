@@ -162,10 +162,6 @@ impl Plan {
             }
         }
         let (outputs, listed) = (self.outputs, self.listed);
-        let bound = match listed {
-            Some(_) => observe::WIDE,
-            None => observe::FOLDERS,
-        };
         let prune = |folder: &Path| match &listed {
             Some(listed) => wide_prune(listed, &outputs, folder),
             None => outputs.prune_ignored(folder),
@@ -179,7 +175,10 @@ impl Plan {
                 marks: &tagged,
             }),
         };
-        Observer::arm_bounded(watched, bound)
+        match listed {
+            Some(_) => Observer::arm_wide(watched),
+            None => Observer::arm(watched),
+        }
     }
 }
 

@@ -70,6 +70,7 @@ pub(super) fn conclude(observed: Observed, view: &View<'_>, bound: Bound) -> Con
         changed,
         before,
         gaps,
+        ..
     } = observed;
     if let Some(path) = changed.iter().find_map(|path| view.unclaimed(path)) {
         return Concluded {
