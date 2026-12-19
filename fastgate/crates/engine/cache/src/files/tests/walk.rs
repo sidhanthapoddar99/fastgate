@@ -185,3 +185,15 @@ fn cargo_platform_and_profile_each_get_one_listing_even_with_a_named_read() {
         assert_eq!(sees(&fixture, &wanted, &data), !wanted.reads.is_empty());
     }
 }
+
+#[test]
+fn even_an_unmatched_read_glob_checks_the_expansion_deadline() {
+    let fixture = Fixture::new(&["src/main.rs"]);
+    let files = fixture.look();
+    let entries = files.ignored_entries(until()).unwrap();
+    let wanted = Wanted {
+        reads: globs(&["**/input.json"]),
+        ..Wanted::default()
+    };
+    assert!(files.ignored(&entries, &wanted, Instant::now()).is_err());
+}

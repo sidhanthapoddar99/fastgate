@@ -32,10 +32,13 @@ impl Walk<'_> {
                 .iter()
                 .flat_map(|folder| &folder.files)
                 .chain(loose);
-            let names: Vec<_> = found
-                .filter(|path| self.globs.declared(path, false))
-                .cloned()
-                .collect();
+            let mut names = Vec::new();
+            for path in found {
+                self.check_time(path)?;
+                if self.globs.declared(path, false) {
+                    names.push(path.clone());
+                }
+            }
             for name in names {
                 self.read_path(&name, files)?;
             }
@@ -46,17 +49,20 @@ impl Walk<'_> {
     // A pattern can cross a listed directory link. Git never lists its
     // descendants under that name, even in a partly tracked directory.
     fn expand_reads(&mut self, files: &Files) -> Result<(), Stop> {
-        for (path, kind) in files.listed_kinds() {
-            if matches!(
-                kind,
-                Some(Kind::File | Kind::Blob | Kind::Private | Kind::Absent)
-            ) || !self.globs.declared(path, true)
-            {
-                continue;
-            }
-            let full = self.look.root.join(path);
-            if self.globs.declared(path, false) || super::is_link(&full) && full.is_dir() {
+        self.check_time(".")?;
+        for (path, folder) in files.listed_links() {
+            self.check_time(path)?;
+            if self.globs.declared(path, folder.is_some()) {
                 self.read_path(path, files)?;
+            }
+        }
+        // A refused row may itself be an unresolved directory link.
+        for (path, why) in &*files.table.refused {
+            self.check_time(path)?;
+            if self.globs.declared(path, false)
+                || self.globs.declared(path, true) && super::is_link(&self.look.root.join(path))
+            {
+                return Err(Stop::Refused(why.clone()));
             }
         }
         Ok(())
