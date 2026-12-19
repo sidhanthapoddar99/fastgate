@@ -244,12 +244,18 @@ fn list(
     }
     let launcher = ctx.launcher;
     let folder = launcher.native_case_folder(ctx.folder, "rust")?;
+    // Listing runs the tests' own code, so it reaches no database when the target has one.
+    let none = ctx
+        .run
+        .database
+        .as_ref()
+        .map(|_| Copy::none(&launcher.launch_env().set));
     let output = launcher.native_case(NativeCase {
         cwd: &binary.cwd,
         folder: &folder,
         argv: &args,
         extra_env: &binary.env,
-        copy: None,
+        copy: none.as_ref(),
         cap: remaining(ctx, deadline)?,
         bytes: MAX_OUTPUT,
         stop: Some(stop),

@@ -66,10 +66,50 @@ pub struct Copy {
     pub removed: Vec<String>,
 }
 
+impl Copy {
+    /// A binding to no database, for a launch of a database target that gets no copy, such as the
+    /// listing of its tests: it takes away every variable of `env` and of fastgate's own that leads
+    /// to a database, by the rule that binds a copy.
+    pub fn none(env: &BTreeMap<String, String>) -> Self {
+        let ambient = std::env::vars().filter(|(name, _)| !env.contains_key(name));
+        let removed = env
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .chain(ambient)
+            .filter(|(name, value)| fastgate_base::env::leads_to_database(name, value))
+            .map(|(name, _)| name)
+            .collect();
+        Self {
+            name: String::new(),
+            set: BTreeMap::new(),
+            removed,
+        }
+    }
+}
+
 /// A controller uses one binding for its entire process tree. The session
 /// remains open until those processes are retired.
 pub struct Workers {
     pub count: u32,
     pub binding: Copy,
     pub session: Arc<dyn Session>,
+}
+
+/// A launch bound to no database loses every variable that leads to one, the target's and
+/// fastgate's own alike, and keeps the rest.
+#[cfg(test)]
+#[test]
+fn a_binding_to_no_database_takes_away_every_connection() {
+    let env = BTreeMap::from([
+        ("DATABASE_URL".to_owned(), "postgres://dev/dev".to_owned()),
+        ("OTHER".to_owned(), "postgres://u:p@h/d".to_owned()),
+        ("PGSERVICE".to_owned(), "dev".to_owned()),
+        ("OWN".to_owned(), "own".to_owned()),
+    ]);
+    let none = Copy::none(&env);
+    assert!(none.set.is_empty());
+    for name in ["DATABASE_URL", "OTHER", "PGSERVICE"] {
+        assert!(none.removed.iter().any(|gone| gone == name), "{name}");
+    }
+    assert!(!none.removed.iter().any(|gone| gone == "OWN"));
 }
