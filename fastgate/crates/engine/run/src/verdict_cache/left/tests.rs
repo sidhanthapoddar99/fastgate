@@ -1,5 +1,13 @@
-use super::left_behind;
 use fastgate_cache::declared::FoundFiles;
+
+fn left_behind(
+    target: &str,
+    appeared: &FoundFiles,
+    exclude: Option<&str>,
+    written: &FoundFiles,
+) -> Option<String> {
+    super::left_behind(target, appeared, exclude, written, &Default::default())
+}
 
 fn found(paths: &[&str], more: usize) -> FoundFiles {
     let mut found = FoundFiles::default();
@@ -66,4 +74,13 @@ fn only_files_the_target_writes_promise_a_reuse_from_the_run_after_next() {
     assert!(text.ends_with("add `x` to `[cache] exclude`"), "{text}");
     // A file that no line declares may differ again, so no reuse is promised.
     assert!(!text.contains("reuses"), "{text}");
+}
+
+#[test]
+fn protected_ignored_created_files_never_supply_an_exclusion() {
+    let created = found(&[".env.private-key", "visible.txt"], 0);
+    let written = found(&[".env.private-output"], 0);
+    let text = left_behind("t", &created, Some(".env.private-key"), &written).unwrap();
+    assert!(text.contains("visible.txt") && text.contains("protected"));
+    assert!(!text.contains(".env") && !text.contains("exclude"));
 }

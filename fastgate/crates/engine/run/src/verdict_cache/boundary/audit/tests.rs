@@ -24,6 +24,7 @@ fn sorted(seen: Observed) -> super::Audit {
             .any(|f| path.starts_with(f))
     };
     let sorting = Sorting {
+        redactor: &Default::default(),
         root: Path::new(TOP),
         prefix: Path::new("proj"),
         listed: &listed,
@@ -97,4 +98,14 @@ fn a_watch_that_could_not_start_is_no_audit() {
     assert!(found.files.is_empty());
     let why = found.unwatched.expect("a reason");
     assert!(why.contains("EMFILE"), "{why}");
+}
+
+#[test]
+fn protected_ignored_audit_gap_has_no_folder_name() {
+    let gap = Gap::Folder {
+        folder: Path::new(TOP).join("proj/.env.private-audit"),
+        why: "denied".into(),
+    };
+    let result = sorted(observed(&[], &[], vec![gap]));
+    assert_eq!(result.gaps, ["cannot watch 1 protected ignored folder"]);
 }

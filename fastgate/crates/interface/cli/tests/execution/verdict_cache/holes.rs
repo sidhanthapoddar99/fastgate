@@ -590,3 +590,36 @@ fn managed_environment(program: &str) {
         external_package_edit(&project, &home);
     }
 }
+
+#[test]
+fn a_protected_loose_file_has_no_exclusion_hint() {
+    let token = "private-test-4821";
+    let project = Project::command(COMMAND);
+    project.write(".gitignore", "/*.txt\n");
+    project.write(&format!("{token}.txt"), "initial");
+    project.write(
+        "note",
+        &format!("{NOTE}for file in ./*.txt; do echo run >> \"$file\"; done\n"),
+    );
+    commit(project.root(), "a counted loose file");
+    for json in [true, false] {
+        let mut command = project.sample.kept_command();
+        command.env("GITHUB_TOKEN", token).args(["run", "t"]);
+        if json {
+            command.arg("--json");
+        }
+        let out = command.output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success() && text.contains("FG6038"));
+        assert!(
+            !text.contains(token),
+            "the warning exposed the protected name"
+        );
+        assert!(text.contains("1 protected ignored file"), "{text}");
+        assert!(!text.contains("[cache] exclude"), "{text}");
+    }
+}

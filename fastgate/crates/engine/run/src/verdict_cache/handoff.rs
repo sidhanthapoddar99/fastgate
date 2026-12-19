@@ -109,6 +109,8 @@ struct TargetHandoff {
     grouped: Option<VerdictKey>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     more: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    missed: bool,
     failed: VerdictKey,
     looked: SystemTime,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,6 +256,7 @@ impl Run<'_> {
                 key: pending.key.clone(),
                 grouped: pending.grouped.clone(),
                 more: pending.more,
+                missed: pending.missed,
                 failed: pending.failed.clone(),
                 looked: pending.looked,
                 sampled: pending.sampled.clone(),
@@ -447,6 +450,7 @@ impl Run<'_> {
             built.push(Looked {
                 target,
                 pending: Pending {
+                    missed: entry.missed,
                     watch: boundary::Watch::Idle,
                     observed: Vec::new(),
                     learned: boundary::Recorded::default(),

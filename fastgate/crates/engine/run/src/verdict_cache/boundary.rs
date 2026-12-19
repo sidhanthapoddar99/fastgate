@@ -222,6 +222,7 @@ impl Run<'_> {
         };
         let root = pending.before.files.root();
         let view = observed::View {
+            redactor: self.redactor(),
             root,
             uncovered: whole.uncovered(),
             claims: &|path| claims.holds(path),

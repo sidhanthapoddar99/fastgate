@@ -149,6 +149,9 @@ impl Lane {
         let mut refused = files.refused();
         let refused = refused.find(|(path, _)| path.to_str().is_none_or(|name| !made(name, path)));
         if let Some((path, why)) = refused {
+            if crate::files::ignored::visible_path(path, |_| false).is_none() {
+                return Err(Unkeyable("cannot scope a protected input".into()));
+            }
             return Err(Unkeyable(format!(
                 "cannot scope `{}`: {why}",
                 path.display()

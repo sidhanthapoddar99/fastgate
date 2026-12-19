@@ -124,3 +124,35 @@ fn a_file_that_each_run_writes_takes_back_one_pass_and_no_more() {
     green_and_fresh(&project);
     green_and_reused(&project);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_busy_trace_writer_cannot_revoke_a_reused_target_at_the_final_look() {
+    use fastgate_base::fs::flock::{FileLock, open_lock_file};
+    let project = project(&format!("{COMMAND}{}", writer("")), "true\n");
+    project.fresh("the first pass");
+    let root = project.sample.home.path().join("fastgate/cache");
+    let lock = super::check_reads::files(&root)
+        .into_keys()
+        .find(|path| path.ends_with("/.ignored.lock"))
+        .expect("writer lock");
+    let held = FileLock::try_exclusive(open_lock_file(&root.join(lock)).unwrap()).unwrap();
+    green_and_reused(&project);
+    drop(held);
+    project.reused("the last look left the pass intact");
+}
+
+#[test]
+fn taking_back_a_pass_does_not_show_a_protected_ignored_name() {
+    let project = project(
+        &format!("{COMMAND}{}", writer("")),
+        ": > out/.env.private-moved\n",
+    );
+    project.fresh_once("before the second target writes");
+    let (report, exit) = both(&project);
+    assert_eq!(exit, 3, "{report}");
+    let text = report.to_string();
+    assert!(text.contains("FG6036"));
+    assert!(!text.contains("private-moved"));
+    assert!(text.contains("protected"));
+}

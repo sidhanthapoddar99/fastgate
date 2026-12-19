@@ -261,3 +261,32 @@ fn an_omitted_ignored_file_changed_and_put_back_between_two_reads_stores_no_pass
         assert_eq!(exit, 1, "{boundary}: {report}");
     }
 }
+
+#[test]
+fn protected_ignored_rewrite_has_no_config_line_in_the_saved_reason() {
+    let project = Project::command(COMMAND);
+    let token = "hidden-rewrite-427";
+    project.write(".gitignore", "/target\n/gen/\n");
+    project.write(&format!("gen/{token}.txt"), "same");
+    project.write(
+        "note",
+        &format!("{NOTE}for file in gen/*.txt; do printf same > \"$file\"; done\n"),
+    );
+    commit(project.root(), "a protected rewrite");
+    let out = project
+        .sample
+        .kept_command()
+        .env("GITHUB_TOKEN", token)
+        .args(["run", "--json", "t"])
+        .output()
+        .unwrap();
+    let (doc, exit) = crate::common::document(&out);
+    assert_eq!(exit, 0);
+    assert!(!doc.to_string().contains(token));
+    let reason = why(&doc);
+    assert!(reason.contains("protected"), "{reason}");
+    assert!(
+        !reason.contains("rewrites =") && !reason.contains("exclude"),
+        "{reason}"
+    );
+}

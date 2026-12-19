@@ -30,7 +30,9 @@ impl Target {
     /// Open an ordinary controller database and one private CREATEDB login per worker.
     /// The controller gets DATABASE_URL and the worker URLs in index order, separated by
     /// spaces in `worker_env`. The caller must retire the workers before calling [Self::close].
-    /// Each worker must drop databases it created. Cleanup refuses to guess their ownership.
+    /// A database a worker creates and leaves stays until [Self::close] removes the workers'
+    /// private servers whole, because those servers serve this run alone. A copy on a server
+    /// others share is never dropped with a database its role owns: its cleanup refuses instead.
     pub fn open_workers(
         db_dir: &Path,
         db: &Database,

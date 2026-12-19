@@ -35,6 +35,7 @@ impl Checkout {
     fn conclude(&self, observed: Observed, claimed: &[PathBuf], bound: Bound) -> Concluded {
         let claims = |path: &Path| claimed.iter().any(|claimed| claimed == path);
         let view = View {
+            redactor: &Default::default(),
             root: &self.root,
             uncovered: &self.uncovered,
             claims: &claims,
@@ -160,12 +161,12 @@ fn gaps_warn_once_and_never_withhold() {
     assert!(done.withhold.is_none(), "{done:?}");
     assert_eq!(done.stamps.len(), 1);
     assert_eq!(done.gaps.len(), 2);
-    let text = gaps_text(&done.gaps).expect("one warning");
+    let text = gaps_text(&done.gaps, &checkout.root, &Default::default()).expect("one warning");
     assert!(
         text.contains("dist/locked") && text.contains("1 more"),
         "{text}"
     );
-    assert!(gaps_text(&[]).is_none());
+    assert!(gaps_text(&[], &checkout.root, &Default::default()).is_none());
 }
 
 #[test]
@@ -173,4 +174,15 @@ fn nothing_seen_concludes_nothing() {
     let checkout = Checkout::new(&[]);
     let done = checkout.conclude(Observed::default(), &[], BOUND);
     assert!(done.withhold.is_none() && done.stamped.is_none() && done.changed.is_none());
+}
+
+#[test]
+fn protected_ignored_gap_never_shows_a_folder_or_its_error_text() {
+    let root = Path::new("/repo");
+    let gap = Gap::Folder {
+        folder: root.join(".env.private-watch"),
+        why: "failed for .env.private-watch".into(),
+    };
+    let text = gaps_text(&[gap], root, &Default::default()).unwrap();
+    assert!(text.contains("1 protected ignored folder") && !text.contains("private-watch"));
 }
