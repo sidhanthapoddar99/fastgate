@@ -3,6 +3,7 @@
 
 mod kind;
 mod links;
+pub(super) use links::Chain;
 
 use super::cover::Cover;
 use super::glob::Globs;
@@ -65,7 +66,7 @@ pub(super) struct Walk<'a> {
     /// lies behind one counts where it lies, which a key over some folders may not hold.
     pub(super) folder_links: Vec<String>,
     /// Omitted file links whose destinations must count with the link text.
-    pub(super) file_links: Vec<String>,
+    pub(super) file_links: BTreeMap<String, Chain>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
     /// The folders the walk listed and what they held.
@@ -93,7 +94,7 @@ impl<'a> Walk<'a> {
             uncovered: Vec::new(),
             counted: Vec::new(),
             folder_links: Vec::new(),
-            file_links: Vec::new(),
+            file_links: BTreeMap::new(),
             resolved: BTreeMap::new(),
             cover: Cover::default(),
             entries: 0,

@@ -80,3 +80,62 @@ fn omitted_loose_link_may_reach_a_dependency_in_scope() {
     fs::write(root.join("base/util.rs"), "changed").unwrap();
     assert_ne!(key(), before);
 }
+
+#[test]
+fn an_unlisted_hop_between_identical_launchers_changes_the_key_and_revision() {
+    let repo = installed();
+    let root = repo.path();
+    let store = root.join("front/node_modules");
+    for folder in ["left", "right"] {
+        let dir = store.join("oxlint").join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("launch.js"), "require('./config.js')").unwrap();
+        fs::write(dir.join("config.js"), folder).unwrap();
+    }
+    for (first, left, right) in [
+        ("../oxlint/second", "left/launch.js", "right/launch.js"),
+        ("../oxlint/second/launch.js", "left", "right"),
+    ] {
+        let alias = store.join(".bin/oxlint");
+        let hop = store.join("oxlint/second");
+        symlink(first, &alias).unwrap();
+        symlink(left, &hop).unwrap();
+        let swap = |to: &str| {
+            fs::remove_file(&hop).unwrap();
+            symlink(to, &hop).unwrap();
+        };
+        let key = |inputs: &RunInputs| inputs.whole().unwrap().parts();
+        let before = scoped(root).unwrap();
+        let unchanged = scoped(root).unwrap();
+        assert_eq!(key(&before), key(&unchanged));
+        before.verify_verdict_unchanged(&unchanged, None).unwrap();
+        swap(right);
+        assert_ne!(key(&before), key(&scoped(root).unwrap()), "{first}");
+        swap(left);
+        let restored = scoped(root).unwrap();
+        assert_eq!(key(&before), key(&restored));
+        let why = before
+            .verify_verdict_unchanged(&restored, None)
+            .unwrap_err();
+        assert!(why.0.contains(".bin/oxlint"), "{first}: {why:?}");
+        fs::remove_file(alias).unwrap();
+        fs::remove_file(hop).unwrap();
+    }
+}
+
+#[test]
+fn a_chain_cannot_leave_the_scope_and_return_to_the_store() {
+    let repo = installed();
+    let root = repo.path();
+    let alias = root.join("front/node_modules/.bin/oxlint");
+    symlink("../../../server/back", alias).unwrap();
+    symlink(
+        "../front/node_modules/oxlint/bin/tool",
+        root.join("server/back"),
+    )
+    .unwrap();
+    let why = scoped(root)
+        .err()
+        .expect("an unverified hop outside the scope");
+    assert!(why.0.contains(".bin/oxlint"), "{why:?}");
+}

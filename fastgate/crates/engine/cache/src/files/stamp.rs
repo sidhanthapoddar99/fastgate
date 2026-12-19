@@ -42,7 +42,7 @@ pub(super) struct Stamp {
 }
 
 impl Stamp {
-    fn new(meta: &Metadata, id: file::FileId) -> Self {
+    pub(super) fn new(meta: &Metadata, id: file::FileId) -> Self {
         let (written, changed) = times(meta);
         Self {
             device: id.device,

@@ -3,7 +3,8 @@
 
 use super::{Walk, is_link, known};
 use crate::files::Stop;
-use crate::files::stamp::refused;
+use crate::files::stamp::{Stamp, refused, sealed};
+use fastgate_base::fs::{file, link};
 use std::path::{Path, PathBuf};
 
 impl Walk<'_> {
@@ -21,8 +22,14 @@ impl Walk<'_> {
             if meta.is_dir() {
                 self.folder_links.push(path.to_owned());
                 self.unwatched.push(path.into());
-            } else if meta.is_file() && self.local_file(path, &full) {
-                self.file_links.push(path.to_owned());
+            } else if meta.is_file() {
+                let chain = self.chain(path, &full).ok_or_else(|| {
+                    refused(
+                        path,
+                        "is a link across a test boundary or its chain could not be verified",
+                    )
+                })?;
+                self.file_links.insert(path.to_owned(), chain);
             } else {
                 return Err(refused(path, "is a link across a test boundary"));
             }
@@ -30,20 +37,42 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Resolve every hop before testing containment. A narrow include can
-    /// make us visit part of an otherwise omitted tree. A sibling in that
-    /// same tree need not match the include to be a valid destination.
-    fn local_file(&self, path: &str, full: &Path) -> bool {
-        let Ok(real) = fastgate_base::path::canonical(full) else {
-            return false;
+    /// Check every hop, including directory links in the middle of the
+    /// destination. Only the outer alias and final file are stamped by the
+    /// ordinary file reader.
+    fn chain(&self, path: &str, full: &Path) -> Option<Chain> {
+        let root = &self.look.root;
+        let mut chain = Chain::default();
+        let tree = self
+            .folders
+            .last()
+            .filter(|folder| Path::new(path).starts_with(&folder.path));
+        let local = |target: &Path| {
+            tree.is_some_and(|folder| target.starts_with(&folder.path))
+                || fastgate_base::path::slashes(target).is_some_and(|name| self.globs.file(&name))
         };
-        let Ok(target) = real.strip_prefix(&self.look.root) else {
-            return false;
-        };
-        let same_tree = self.folders.last().is_some_and(|folder| {
-            Path::new(path).starts_with(&folder.path) && target.starts_with(&folder.path)
-        });
-        same_tree || fastgate_base::path::slashes(target).is_some_and(|name| self.globs.file(&name))
+        let real = link::trace_within(
+            root,
+            full,
+            |_, _| true,
+            |at, meta, text| {
+                if at == full {
+                    return true;
+                }
+                let Ok(id) = file::id_with_metadata(at, meta) else {
+                    return false;
+                };
+                let Ok(hop) = at.strip_prefix(root) else {
+                    return false;
+                };
+                if !local(hop) {
+                    return false;
+                }
+                chain.add(hop, text, Stamp::new(meta, id));
+                true
+            },
+        )?;
+        local(real.strip_prefix(root).ok()?).then_some(chain)
     }
 
     pub(super) fn leads_away(&mut self, link: &str, name: &str) -> bool {
@@ -76,5 +105,45 @@ impl Walk<'_> {
             }
         }
         linked
+    }
+}
+
+/// Fold intermediate hops into the alias, never into the cached content of
+/// the final file. Retargeting changes the key even between identical files.
+/// Replacing a link with the same text changes only the in-run revision.
+#[derive(Default)]
+pub(in crate::files::ignored) struct Chain {
+    texts: [u8; 32],
+    revisions: [u8; 32],
+}
+
+impl Chain {
+    fn add(&mut self, hop: &Path, text: &Path, stamp: Stamp) {
+        self.texts = sealed(&[
+            &self.texts,
+            hop.as_os_str().as_encoded_bytes(),
+            text.as_os_str().as_encoded_bytes(),
+        ]);
+        let bytes: Vec<_> = stamp
+            .numbers()
+            .into_iter()
+            .flat_map(u64::to_le_bytes)
+            .collect();
+        self.revisions = sealed(&[&self.revisions, &bytes]);
+    }
+
+    pub(in crate::files::ignored) fn bind(
+        self,
+        name: &str,
+        read: &mut super::super::output::Read,
+    ) -> Result<(), Stop> {
+        let lost = || refused(name, "changed during link resolution");
+        let key = read.files.get_mut(name).ok_or_else(lost)?;
+        let revision = read.revisions.get_mut(name).ok_or_else(lost)?;
+        if self.texts != [0; 32] {
+            *key = sealed(&[key, &self.texts]);
+            *revision = sealed(&[revision, &self.revisions]);
+        }
+        Ok(())
     }
 }
