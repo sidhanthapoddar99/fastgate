@@ -627,7 +627,7 @@ reads = ["api/input"]
 | `[cache]` | `reuse` (`true`, `"whole"` or `false`; the removed `"opened"` stops the config from loading), `exclude`, `include-ignored` (`04_reuse.md`), and the variable keys below |
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
-| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs the live view's Runs page and `fastgate status --machine` list (default 1,000, 100 to 10,000; `06_queue-and-status.md`). The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
+| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs the live view's Runs page lists (default 1,000, 100 to 10,000; `06_queue-and-status.md`). The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes. A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
 

@@ -820,7 +820,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 100,
-          "description": "How many of the newest commands the terminal view's Runs page and `fastgate status\n--machine` list, of the project they show. The store keeps every command of its newest 92\ndays that have commands, however many this is.",
+          "description": "How many of the newest commands the live view's Runs page lists, of the project it shows.\n`fastgate status --machine` lists 100 unless `--runs` says. The store keeps every command\nof its newest 92 days that have commands, however many this is.",
           "maximum": 10000,
           "default": 1000
         }

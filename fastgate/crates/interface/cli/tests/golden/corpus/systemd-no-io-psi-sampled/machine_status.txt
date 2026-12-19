@@ -231,7 +231,7 @@ exit: Some(0)
       ],
       "listed": {
         "project": null,
-        "limit": 1000
+        "limit": 100
       },
       "ahead": 0,
       "kept": 1,

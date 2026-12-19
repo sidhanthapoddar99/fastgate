@@ -378,7 +378,7 @@
                 "project": {"oneOf": [{"type": "string"}, {"type": "null"}]},
                 "limit": {"type": "integer", "minimum": 0}
               },
-              "description": "Whose commands runs holds: the newest limit of one project, or of every project when project is null. retention.listed-runs sets the limit."
+              "description": "Whose commands runs holds: the newest limit of one project, or of every project when project is null. --runs sets the limit, 100 unless given."
             },
             "ahead": {
               "type": "integer",

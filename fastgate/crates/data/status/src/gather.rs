@@ -17,6 +17,8 @@ mod local;
 mod roots;
 mod stored_parts;
 
+pub use commands::Runs;
+
 use crate::doc::{
     BEING_MEASURED, Builds, CASES_NOT_ASKED, Capability, CaseLists, Disks, FORMAT, Listed,
     NOT_READ, Part, Point, ProjectInsights, Remote, Status,
@@ -77,6 +79,8 @@ pub struct Setup {
     /// Read the case lists from the first document. A live view asks for them only while it
     /// shows them, with [`Gatherer::want_cases`].
     pub cases: bool,
+    /// How many of the newest commands the document lists.
+    pub runs: Runs,
 }
 
 /// Keeps the readers' state between ticks.
@@ -147,6 +151,7 @@ impl Gatherer {
     pub fn new(setup: Setup) -> Self {
         Self {
             cases_wanted: setup.cases,
+            listed: read::commands::every_project(setup.runs),
             setup,
             window: CpuWindow::default(),
             queue: read::queue::QueueReader::default(),
@@ -159,7 +164,6 @@ impl Gatherer {
             cases: None,
             insights: insights::Reader::default(),
             commands: commands::Reader::default(),
-            listed: read::commands::every_project(),
             activity: activity::Reader::default(),
             disks: disks::Reader::default(),
             local: local::Reader::default(),
@@ -197,8 +201,7 @@ impl Gatherer {
         self.cases_wanted = wanted;
     }
 
-    /// Whose newest commands the document lists: a view asks for the project it shows, so other
-    /// projects' newer commands never push that project's out of the list.
+    /// Lists the newest commands of the project a view shows, so others' never push them out.
     pub fn want_runs_of(&mut self, project: Option<String>) {
         self.listed.project = project;
     }
@@ -379,11 +382,9 @@ impl Gatherer {
                 parsed.starve_after,
             ))
         });
-        self.listed.limit = global
-            .as_ref()
-            .map_or(read::commands::RUNS as u64, |global| {
-                u64::from(global.global.retention.listed_runs)
-            });
+        if self.setup.runs == Runs::Setting {
+            self.listed.limit = commands::listed_runs(global.as_ref().ok());
+        }
         let config = match &self.setup.config {
             Some(options) => read::config::read(options, global.as_ref(), at_ms),
             None => read::config::Read::from_view(Part::None {
@@ -413,8 +414,8 @@ impl Gatherer {
             let read = Stored::read(home, stamp, now, |r| history::read(r, at_ms, known));
             self.store = Some(read);
         }
-        let listed = (every, &self.listed);
-        self.commands.refresh(home, stamp, (now, at_ms), listed);
+        let (listed, times) = ((every, &self.listed), (now, at_ms));
+        self.commands.refresh(home, stamp, times, listed);
         self.activity.refresh(home, stamp, (now, at_ms));
         if self.cases_wanted && !Stored::stands(self.cases.as_ref(), stamp, now, CASES_EVERY) {
             let read = Stored::read(home, stamp, now, |r| history::read_cases(r, at_ms));

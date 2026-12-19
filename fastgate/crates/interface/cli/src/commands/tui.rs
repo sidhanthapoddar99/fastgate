@@ -206,6 +206,7 @@ pub(crate) fn view(json: bool) -> Result<Vec<Diagnostic>, Failure> {
         disk: Disk::Background,
         // Read while the Speed page shows them; the view asks.
         cases: false,
+        runs: fastgate_status::Runs::Setting,
     }));
     let scheme = scheme.unwrap_or(Scheme::Violet);
     let failed =

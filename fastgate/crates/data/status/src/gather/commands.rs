@@ -13,6 +13,22 @@ use std::time::{Duration, Instant};
 pub(crate) const OLDER_STORE: &str = "an older fastgate wrote the store last, so its kept commands are read once this \
      version has recorded a command";
 
+/// How many of the newest commands a document lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runs {
+    /// As `[retention] listed-runs` in the global config says: the live view.
+    Setting,
+    /// This many, whatever the config says: a one-shot document.
+    Exactly(u64),
+}
+
+/// `[retention] listed-runs`, or its default when the global config could not be read.
+pub(super) fn listed_runs(global: Option<&fastgate_workspace::config::load::LoadedGlobal>) -> u64 {
+    global.map_or(crate::read::commands::RUNS as u64, |global| {
+        u64::from(global.global.retention.listed_runs)
+    })
+}
+
 /// The last read, and whose commands it lists.
 #[derive(Default)]
 pub(super) struct Reader(Option<(Stored<Read>, Listed)>);

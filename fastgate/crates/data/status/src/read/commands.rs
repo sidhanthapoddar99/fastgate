@@ -31,11 +31,16 @@ pub(crate) struct Read {
     pub today: Option<kept::Today>,
 }
 
-/// The newest [`RUNS`] commands of every project.
-pub(crate) fn every_project() -> Listed {
+/// The newest commands of every project: as many as `runs` says, or [`RUNS`] until the setting
+/// is read.
+pub(crate) fn every_project(runs: crate::gather::Runs) -> Listed {
+    let limit = match runs {
+        crate::gather::Runs::Setting => RUNS as u64,
+        crate::gather::Runs::Exactly(n) => n,
+    };
     Listed {
         project: None,
-        limit: RUNS as u64,
+        limit,
     }
 }
 

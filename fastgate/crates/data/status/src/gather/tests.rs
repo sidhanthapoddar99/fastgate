@@ -8,6 +8,7 @@ fn setup() -> Setup {
         version: "0.0.0".into(),
         disk: Disk::Background,
         cases: false,
+        runs: Runs::Setting,
     }
 }
 
@@ -200,4 +201,25 @@ fn the_runs_listed_are_the_projects_a_view_asks_for_read_at_once() {
     let (of_q, ids) = listed(&g.first());
     assert_eq!(of_q.project.as_deref(), Some("q"), "read again at once");
     assert_eq!(ids, ["q1"]);
+}
+
+#[test]
+fn the_view_lists_as_many_runs_as_the_setting_says_and_a_one_shot_document_its_own() {
+    let home = tempfile::tempdir().expect("temp");
+    store_with(home.path(), &[("p1", "p")]);
+    let global = home.path().join("fastgate.toml");
+    std::fs::write(&global, "[retention]\nlisted-runs = 200\n").expect("the global config");
+    let limit = |runs: Runs| {
+        let mut g = Gatherer::new(Setup {
+            home: Ok(home.path().to_owned()),
+            runs,
+            ..setup()
+        });
+        g.capabilities = Some(Vec::new());
+        let status = g.first();
+        let c = status.commands.as_ref().and_then(Part::read).expect("read");
+        c.listed.limit
+    };
+    assert_eq!(limit(Runs::Setting), 200);
+    assert_eq!(limit(Runs::Exactly(100)), 100);
 }
