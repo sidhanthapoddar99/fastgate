@@ -232,3 +232,20 @@ fn a_bun_check_target_stops_on_a_transform_plugin() {
     assert!(calls(&project).is_empty(), "{doc}");
     assert!(doc.to_string().contains("transform plugin"), "{doc}");
 }
+
+#[test]
+fn the_report_names_the_bun_a_bun_check_target_configures() {
+    if guard_off() {
+        return;
+    }
+    let project = project();
+    let (doc, exit) = project.check("bun");
+    assert_eq!(exit, 0, "{doc}");
+    let checker = doc["checkers"]["bun"].as_str().unwrap_or_default();
+    assert!(
+        checker.starts_with("bun-check 1.5.0")
+            && checker.contains("web/bun")
+            && checker.contains("configured"),
+        "{doc:#}"
+    );
+}

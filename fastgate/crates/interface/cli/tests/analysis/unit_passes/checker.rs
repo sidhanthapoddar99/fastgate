@@ -78,6 +78,14 @@ fn the_project_can_keep_tsc() {
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(bun_calls(&project), 0, "{doc:#}");
     assert!(!notes(&doc).contains("FG9018"), "{doc:#}");
+    // The report still names the tsc it runs, as configured, since nothing verified it.
+    let checker = doc["checkers"]["ts"].as_str().unwrap_or_default();
+    assert!(
+        checker.starts_with("tsc 7.0.2")
+            && checker.contains("configured")
+            && checker.contains("keeps tsc"),
+        "{doc:#}"
+    );
 }
 
 #[test]
@@ -374,6 +382,20 @@ fn the_report_and_why_name_the_bun_and_where_it_came_from() {
         "{text}{}{:?}",
         crate::common::stderr(&out),
         out.status.code()
+    );
+    let out = project.run(&["why", "ts", "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON document");
+    crate::common::conforms(&project.sample, &["why"], &doc);
+    assert!(
+        doc["checker"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("bun check 1.5.0"),
+        "{doc:#}"
+    );
+    assert!(
+        doc.get("run_id").is_some() && doc.get("explanation").is_some(),
+        "{doc:#}"
     );
     project.write("web/.bun-version", "1.5.0\n");
     let (doc, _) = project.check("ts");

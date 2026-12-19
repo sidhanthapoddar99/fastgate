@@ -133,7 +133,8 @@ fn latest_cache(
 }
 
 /// A TypeScript type-check unit's explanation: which program checks it, and where its Bun came
-/// from, the pin file or `PATH`. None for any other target.
+/// from, the pin file or `PATH`. None for any other target. A check unit has no test selection to
+/// explain, so `run_id` and `explanation` are null, as the schema allows.
 fn checker(
     loaded: &fastgate_workspace::config::Loaded,
     name: &str,
@@ -147,10 +148,7 @@ fn checker(
         return Ok(None);
     }
     let mut chosen = crate::selection::checkers(&mut loaded.clone(), &[name.to_owned()])?;
-    let checker = chosen
-        .checkers
-        .remove(name)
-        .unwrap_or_else(|| "tsc, as the project keeps it".to_owned());
+    let checker = chosen.checkers.remove(name).unwrap_or_default();
     Ok(Some(
         Outcome::new()
             .text(format!(
@@ -158,6 +156,8 @@ fn checker(
             ))
             .field("target", name)
             .field("source", "current")
+            .field("run_id", None::<String>)
+            .field("explanation", None::<explain::Target>)
             .field("checker", checker)
             .diagnostics(chosen.notes),
     ))

@@ -55,7 +55,7 @@ pub fn choose(unit: &Unit, root: &Path, keeps_tsc: bool) -> Choice {
         Err(why) => return Choice::Tsc(Some(format!("could not read its tsconfig ({why})"))),
     };
     if setup.transform {
-        return if !patched(unit, &cwd) {
+        return if !patched(unit, root) {
             Choice::Stop(
                 "a transform plugin in tsconfig needs a patched TypeScript, and the tsc this \
                  target runs is not one; neither is bun check"
@@ -124,6 +124,29 @@ pub fn choose(unit: &Unit, root: &Path, keeps_tsc: bool) -> Choice {
         unit: Box::new(checked),
         notes,
         from,
+    }
+}
+
+/// The checker a unit runs as its target configures it: the tool, the version and the program a
+/// launch finds for it. Nothing ran that program here, so the text says "as configured".
+pub fn configured(unit: &Unit, root: &Path) -> String {
+    let what = format!("{} {}", unit.tool.name(), unit.version);
+    match crate::run::launch::resolved(unit, root) {
+        Ok((launcher, tool)) => {
+            // A program in the project shows from its root, with no `./` left in.
+            let shown = |path: PathBuf| {
+                let path: PathBuf = path.components().collect();
+                path.strip_prefix(root)
+                    .map_or(path.clone(), Path::to_path_buf)
+                    .display()
+                    .to_string()
+            };
+            // The launcher shows as the target writes it, as its path differs from host to host.
+            let launcher = launcher.map(|_| format!("{} ", unit.launcher.join(" ")));
+            let program = format!("{}{}", launcher.unwrap_or_default(), shown(tool));
+            format!("{what} ({program}, as configured)")
+        }
+        Err(why) => format!("{what} (as configured; its program was not found: {why})"),
     }
 }
 
@@ -219,15 +242,14 @@ fn pnp(cwd: &Path, root: &Path) -> bool {
     })
 }
 
-/// Whether the tsc this unit runs carries ts-patch: its `executable`, or `tsc` on `PATH`, found
-/// as a launch finds it from the unit's folder and followed to the package it belongs to. That is
-/// `ts-patch` itself, as `tspc`, or a `typescript` whose `lib/tsc.js` was patched. A launcher may
-/// run any tsc, so it proves nothing.
-fn patched(unit: &Unit, cwd: &Path) -> bool {
+/// Whether the tsc this unit runs carries ts-patch: the program its launch runs, followed to the
+/// package it belongs to. That is `ts-patch` itself, as `tspc`, or a `typescript` whose
+/// `lib/tsc.js` was patched. A launcher may run any tsc, so it proves nothing.
+fn patched(unit: &Unit, root: &Path) -> bool {
     if !unit.launcher.is_empty() {
         return false;
     }
-    let Ok(program) = program(cwd, unit.executable.as_deref().unwrap_or("tsc"), true) else {
+    let Ok((_, program)) = crate::run::launch::resolved(unit, root) else {
         return false;
     };
     let Ok(real) = std::fs::canonicalize(program) else {
@@ -545,18 +567,15 @@ mod tests {
         std::os::unix::fs::symlink("../typescript/bin/tsc", &bin).expect("the link");
         let own = tsc_unit(Some("node_modules/.bin/tsc"), &[]);
         assert!(
-            !patched(&own, &root.join("web")),
+            !patched(&own, root),
             "a patched tsc above is not the one it runs"
         );
         typescript(&root.join("web/node_modules/typescript"), true);
-        assert!(patched(&own, &root.join("web")));
+        assert!(patched(&own, root));
         let launched = tsc_unit(Some("node_modules/.bin/tsc"), &["npx"]);
-        assert!(
-            !patched(&launched, &root.join("web")),
-            "a launcher may run another tsc"
-        );
+        assert!(!patched(&launched, root), "a launcher may run another tsc");
         let missing = tsc_unit(Some("node_modules/.bin/none"), &[]);
-        assert!(!patched(&missing, &root.join("web")));
+        assert!(!patched(&missing, root));
     }
 
     #[test]

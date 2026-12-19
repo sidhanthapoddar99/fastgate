@@ -61,8 +61,9 @@ pub(crate) fn reuses_nothing(m: &ArgMatches, config: &Config) -> bool {
 }
 
 /// What [`checkers`] chose: the notes to show, and each picked TypeScript unit's checker, with
-/// the Bun's path and where it came from, for the report and `fastgate why`. A unit that the
-/// project keeps on tsc is not listed.
+/// the Bun's path and where it came from, for the report and `fastgate why`. A unit whose checker
+/// nothing verified, such as an explicit `bun-check` or a tsc the project keeps, is named as
+/// configured.
 #[derive(Default)]
 pub(crate) struct Chosen {
     pub(crate) notes: Vec<Diagnostic>,
@@ -76,7 +77,7 @@ pub(crate) struct Chosen {
 /// unit neither stops it nor makes it wait.
 pub(crate) fn checkers(loaded: &mut Loaded, picked: &[String]) -> Result<Chosen, Failure> {
     use fastgate_diag::codes::lint::TYPESCRIPT_CHECKER;
-    use fastgate_lint::tools::js::checker::{Choice, choose, refused};
+    use fastgate_lint::tools::js::checker::{Choice, choose, configured, refused};
     use fastgate_workspace::check::Tool;
     let keeps_tsc = loaded.config.keeps_tsc;
     let incremental = loaded.config.reuse != Reuse::Nothing;
@@ -99,7 +100,7 @@ pub(crate) fn checkers(loaded: &mut Loaded, picked: &[String]) -> Result<Chosen,
                     stops.push(stop(name, why));
                     continue;
                 }
-                None => format!("bun check {}, as the target names it", check.unit.version),
+                None => configured(&check.unit, &loaded.root),
             },
             Tool::Tsc => match choose(&check.unit, &loaded.root, keeps_tsc) {
                 Choice::Bun { unit, notes, from } => {
@@ -112,10 +113,12 @@ pub(crate) fn checkers(loaded: &mut Loaded, picked: &[String]) -> Result<Chosen,
                 }
                 Choice::Tsc(Some(why)) => {
                     chosen.notes.push(say(format!("checks with tsc: {why}")));
-                    format!("tsc, because {why}")
+                    format!("{}, because {why}", configured(&check.unit, &loaded.root))
                 }
-                // A project that keeps tsc chose nothing, so the report stays as it was.
-                Choice::Tsc(None) => continue,
+                Choice::Tsc(None) => {
+                    let tsc = configured(&check.unit, &loaded.root);
+                    format!("{tsc}; the project keeps tsc")
+                }
                 Choice::Stop(why) => {
                     stops.push(stop(name, why));
                     continue;
