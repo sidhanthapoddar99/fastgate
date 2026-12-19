@@ -40,7 +40,7 @@ pub(super) fn home<'s, 'e: 's>(
             }
             // Counted before the first claim, so a claimed case is never missed.
             counts.working.fetch_add(1, Ordering::AcqRel);
-            let _working = Working(&counts.working);
+            let working = Working(Some(&counts.working));
             let mut held = true;
             while has_room(pool, queue, counts)
                 && let Some(case) = queue.claim_wait(pool.deadline)
@@ -73,20 +73,32 @@ pub(super) fn home<'s, 'e: 's>(
             // No case is left to claim. While another case of the target still runs, the target
             // cannot leave, so its slot is lent. The last case's slot is lent only while no target
             // of the run waits for threads; else it stays, to go back to the run as the target
-            // leaves, not to a borrower whose case it would then wait for.
-            if counts.working.load(Ordering::Acquire) > 1 || !pool.member.run_waits() {
+            // leaves, not to a borrower whose case it would then wait for. One count down decides
+            // which worker is the last, so two that end at once never both lend.
+            if working.leave() > 1 || !pool.member.run_waits() {
                 pool.member.give(slot);
             }
         })
         .map(drop)
 }
 
-/// One own slot's worker that may run a case, counted until this is dropped.
-struct Working<'c>(&'c AtomicUsize);
+/// One own slot's worker that may run a case, counted until it leaves or this is dropped.
+struct Working<'c>(Option<&'c AtomicUsize>);
+
+impl Working<'_> {
+    /// Stops counting this worker, and returns how many were counted just before, itself included.
+    fn leave(mut self) -> usize {
+        self.0
+            .take()
+            .map_or(0, |count| count.fetch_sub(1, Ordering::AcqRel))
+    }
+}
 
 impl Drop for Working<'_> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        if let Some(count) = self.0.take() {
+            count.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -242,5 +254,43 @@ fn stopped(
             false,
             Arc::clone(&case.binary),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Working;
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Of two workers that leave at once, exactly one is the last, every time.
+    #[test]
+    fn of_two_workers_that_leave_at_once_exactly_one_is_the_last() {
+        for _ in 0..500 {
+            let count = AtomicUsize::new(2);
+            let at_once = Barrier::new(2);
+            let last = std::thread::scope(|scope| {
+                let leave = || {
+                    let working = Working(Some(&count));
+                    at_once.wait();
+                    working.leave() == 1
+                };
+                let (a, b) = (scope.spawn(leave), scope.spawn(leave));
+                [a, b]
+                    .map(|t| t.join().expect("a worker"))
+                    .iter()
+                    .filter(|&&l| l)
+                    .count()
+            });
+            assert_eq!(last, 1);
+            assert_eq!(count.load(Ordering::Acquire), 0);
+        }
+    }
+
+    #[test]
+    fn a_worker_that_unwinds_counts_down_once() {
+        let count = AtomicUsize::new(1);
+        drop(Working(Some(&count)));
+        assert_eq!(count.load(Ordering::Acquire), 0);
     }
 }
