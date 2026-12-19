@@ -306,7 +306,12 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
         .collect();
     let tested: Vec<_> = tested.lines().collect();
     assert_eq!(tested.len(), 3, "{tested:?}");
-    assert_eq!(fields, tested[..2], "{build_log}");
+    assert_eq!(fields.len(), 2, "{build_log}");
+    assert_eq!(fields[0], tested[0], "{build_log}");
+    assert_eq!(
+        tested[1], "1",
+        "each concurrent worker receives its own thread"
+    );
     assert_eq!(fields[0], receipt["run_id"]);
     assert_eq!(fields[1], "2", "{build_log}");
     let store = crate::common::interrupt::active_store(&root);
@@ -326,7 +331,8 @@ fn serial_commands_see_their_own_width_when_they_share_a_wider_lease() {
     let s = crate::queue::sample();
     let config = r#"
 [step.build]
-command = ["sh", "-ec", 'echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL"']
+outputs = ["built"]
+command = ["sh", "-ec", 'touch built; echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL"']
 
 [target.small]
 runner = "command"

@@ -32,7 +32,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Check one named project file, with options set over it",
             },
             Example {
-                run: "fastgate check --reads t",
+                run: "fastgate check --set reserve.cpu=25% --reads t",
                 does: "Run `t` once and name each file it opened that its pass does not count, with the line to add",
             },
         ],
