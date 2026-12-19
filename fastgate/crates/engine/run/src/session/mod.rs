@@ -696,8 +696,8 @@ fn launch(
     } else {
         None
     };
-    let eligible = |cache: &&mut verdict_cache::Run<'_>| reuse::eligible(req, t, cache);
-    let mut cache = cache.filter(eligible);
+    // An audit also watches leaves that were never eligible for a pass.
+    let mut cache = cache.filter(|cache| cache.auditing() || reuse::eligible(req, t, cache));
     if let Some(cache) = cache.as_deref_mut() {
         cache.target_starts(t.name);
     }

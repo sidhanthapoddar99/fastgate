@@ -24,16 +24,32 @@ pub(super) fn look_up<'t>(
     let Some(cache) = cache else {
         return Passes::new();
     };
+    if !cache.auditing() {
+        return look_up_eligible(req, targets, above, cache, done);
+    }
+    // Remember the whole selection before any refusal, including a project's own driver.
+    let mut leaves = Vec::new();
+    let targets = targets.into_iter().inspect(|t| leaves.push(t.name));
+    let passes = look_up_eligible(req, targets, above, cache, done);
+    cache.plan_unkeyed(leaves);
+    passes
+}
+
+fn look_up_eligible<'t>(
+    req: &Request<'_>,
+    targets: impl IntoIterator<Item = target::In<'t>>,
+    above: &[String],
+    cache: &mut verdict_cache::Run<'_>,
+    done: &mut super::steps::Done,
+) -> Passes {
     let mut asked = Vec::new();
     let mut consumer = None;
+    let prepared = req.prepared.is_some_and(|job| job.failed.is_none());
     for t in targets {
         if !eligible(req, &t, cache) {
             continue;
         }
-        if req
-            .prepared
-            .is_some_and(|prepared| prepared.failed.is_none())
-        {
+        if prepared {
             // A prepared job is one whole target or one part.
             consumer = Some(t.name);
         }

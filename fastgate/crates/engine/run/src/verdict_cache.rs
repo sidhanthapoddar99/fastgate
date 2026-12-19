@@ -144,7 +144,7 @@ pub struct Run<'a> {
     settled: BTreeMap<String, String>,
     /// Whether the run is a read audit, which answers from no pass and stores or keeps nothing.
     audit: bool,
-    /// A read audit can watch a target even when its input snapshot failed.
+    /// A read audit watches every leaf, including those refused before a snapshot.
     /// These watches have no key, no pass and no place in normal settlement.
     unkeyed: BTreeMap<String, boundary::Watch>,
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
@@ -944,10 +944,11 @@ impl Run<'_> {
         use fastgate_reuse::program::Mode;
         // A program that does not run is not watched, so the ignored files it reads would be
         // missing from the new pass while a watch is planned or running.
-        if self
-            .pending
-            .get(target)
-            .is_some_and(|pending| pending.watch.watching())
+        if self.audit
+            || self
+                .pending
+                .get(target)
+                .is_some_and(|pending| pending.watch.watching())
         {
             return None;
         }

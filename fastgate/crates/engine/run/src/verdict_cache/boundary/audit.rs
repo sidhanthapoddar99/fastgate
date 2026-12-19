@@ -10,10 +10,12 @@ use super::{Claims, Pending, Run};
 use crate::process::redact::Redactor;
 use crate::session::{Report, TargetReport};
 use crate::verdict_cache::Finished;
+use fastgate_cache::{Unkeyable, declared::Listing, files::Files, outputs::Outputs};
 use fastgate_reuse::observe::{Folders, Gap, Observed};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// What a read audit found for one target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,29 +201,52 @@ impl Run<'_> {
         self.audit = true;
     }
 
+    pub(crate) fn auditing(&self) -> bool {
+        self.audit
+    }
+
     pub(super) fn plan_audit(&self, pending: &mut Pending) {
         let before = &pending.before;
         pending.watch = Watch::plan_wide(&before.files, &before.outputs);
     }
 
-    /// Keep the checkout listing from this exact lookup, even if the
-    /// ignored-file budget prevented the target from obtaining a key.
-    pub(in crate::verdict_cache) fn plan_unkeyed(
-        &mut self,
-        target: &str,
-        files: &std::sync::Arc<fastgate_cache::files::Files>,
-    ) {
-        let prefix = Path::new(&self.place.repo.prefix);
-        if let Ok(outputs) = fastgate_cache::outputs::Outputs::new(
-            files.root(),
-            prefix,
-            &[],
-            &self.place.exclude,
-            &[],
-        ) {
-            let watch = Watch::plan_wide(files, &std::sync::Arc::new(outputs));
-            self.unkeyed.insert(target.into(), watch);
+    /// Plan after lookup so refusals before and during snapshotting share one wide watch
+    /// per leaf. A refused leaf never needs a key or a tool query for the audit.
+    pub(crate) fn plan_unkeyed(&mut self, mut leaves: Vec<&str>) {
+        leaves.retain(|name| !self.pending.contains_key(*name));
+        if leaves.is_empty() {
+            return;
         }
+        let inputs = self.audit_inputs(&leaves);
+        for name in leaves {
+            match &inputs {
+                Ok((files, outputs)) => {
+                    self.unkeyed
+                        .insert(name.into(), Watch::plan_wide(files, outputs));
+                }
+                Err(why) => self.refuse(name, why.0.clone()),
+            }
+        }
+    }
+
+    /// A mixed group already has a checkout listing. If no leaf reached lookup,
+    /// take one listing for the group so the watch knows which folders hold source.
+    fn audit_inputs(&self, leaves: &[&str]) -> Result<(Arc<Files>, Arc<Outputs>), Unkeyable> {
+        let files = match &self.files {
+            Some(files) => Arc::clone(files),
+            None => {
+                let listing = Listing::look_scoped(
+                    Arc::clone(&self.place),
+                    crate::verdict_cache::snapshot::until(),
+                    &self.loaded.project,
+                    leaves.iter().copied(),
+                )?;
+                Arc::clone(listing.files())
+            }
+        };
+        let prefix = Path::new(&self.place.repo.prefix);
+        let outputs = Outputs::new(files.root(), prefix, &[], &self.place.exclude, &[])?;
+        Ok((files, Arc::new(outputs)))
     }
 
     /// What each target the run looked up opened that its key does not count. Nothing is stored,
