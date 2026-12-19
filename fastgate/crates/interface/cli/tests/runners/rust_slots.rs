@@ -397,3 +397,33 @@ fn a_finished_target_gives_its_thread_to_a_waiting_target_not_to_a_borrower() {
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 4, "{doc}");
 }
+
+/// `tail`'s queue drains while its slow case still runs, and a target waits for width all along.
+/// `tail`'s other slot is still lent: `borrower` runs its two cases at once only on it, and the
+/// slow case ends only once both of them ran. A slot kept for the waiting target would sit idle
+/// until the slow case ended, which here is never.
+#[test]
+fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
+    let rust = |name: &str, more: &str| {
+        format!(
+            "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\ntarget-dir = 'target-{name}'\n{more}"
+        )
+    };
+    let config = format!(
+        "[share]\ncpu = '3'\n{}{}{}",
+        rust("tail", "threads = 2\n"),
+        rust("borrower", ""),
+        rust("third", "threads = 1\n"),
+    );
+    let tail = "#[test] fn quick() {}\n#[test] fn slow() { marks::wait_for(2); }\n";
+    let borrower = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
+                    #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
+    let third = "#[test] fn third() {}\n";
+    let sample = workspace(
+        &config,
+        &[("tail", tail), ("borrower", borrower), ("third", third)],
+    );
+    let (doc, exit) = run(&sample, &["tail", "borrower", "third"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 5, "{doc}");
+}
