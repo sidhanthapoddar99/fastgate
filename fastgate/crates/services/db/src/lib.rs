@@ -16,6 +16,8 @@ mod capacity;
 mod case_record;
 #[cfg(target_os = "linux")]
 pub mod child;
+#[cfg(target_os = "linux")]
+mod claim;
 pub mod cli;
 #[cfg(target_os = "linux")]
 pub mod control;
@@ -84,6 +86,8 @@ pub mod wrap;
 pub use borrower::{BorrowerAction, BorrowerMaintenance, Borrowers};
 #[cfg(target_os = "linux")]
 pub use capacity::Capacity;
+#[cfg(target_os = "linux")]
+pub use claim::{Claimed, report_after_stop};
 #[cfg(target_os = "linux")]
 pub use runfile::RunFile;
 #[cfg(target_os = "linux")]
