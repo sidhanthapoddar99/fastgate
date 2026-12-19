@@ -58,14 +58,29 @@ pub struct Settles {
 }
 
 /// Checkout paths that a previously settled tool answer rests on.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct SettledAnswer {
     /// Plain files that must be held by the checkout's look (neither external nor Git-ignored).
     pub files: Vec<PathBuf>,
-    /// Folders inside the checkout that must hold no unexpected Git-ignored entries.
+    /// Folders inside the checkout that must hold no unexpected Git-ignored entries at either the
+    /// earlier or current observation.
     pub folders: Vec<PathBuf>,
     /// Build-output folders (such as `GOCACHE`) excluded from the ignored-entry check.
     pub outputs: Vec<PathBuf>,
+    /// Whether a Git-ignored entry relative to a watched folder (with `is_folder`) cannot affect
+    /// this language's tool answer. Defaults to skipping nothing.
+    pub skip_ignored: fn(&str, bool) -> bool,
+}
+
+impl Default for SettledAnswer {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            folders: Vec::new(),
+            outputs: Vec::new(),
+            skip_ignored: |_, _| false,
+        }
+    }
 }
 
 /// Runs a language's question and gives what the tool printed. Questions may be asked from several

@@ -199,9 +199,9 @@ pub(crate) fn settled_by(asked: &ToolQuery) -> Vec<Settles> {
 }
 
 /// The files that name the main module and vendor list, as `go env -json` printed them.
-/// Workspace mode loads every member's manifest (including members outside the checkout or without
-/// listed packages), and GOPATH / outside-module runs have no single manifest, so both return
-/// `None` and ask Go afresh across phases.
+/// Workspace mode loads every member's manifest, GOPATH / outside-module runs have no single
+/// manifest, and a main `go.mod` with a local directory `replace` can change MVS selection even
+/// when no package from the replaced module is listed; all three return `None` to ask Go afresh.
 fn module_files(printed: &str) -> Option<Vec<PathBuf>> {
     let settings = Settings::read(printed).ok()?;
     if !matches!(settings.get("GOWORK"), "" | "off") {
@@ -211,17 +211,128 @@ fn module_files(printed: &str) -> Option<Vec<PathBuf>> {
     if matches!(gomod, "" | "off" | "/dev/null" | "NUL") {
         return None;
     }
-    let mut files = vec![PathBuf::from(gomod)];
+    let gomod_path = Path::new(gomod);
+    if has_local_replace(gomod_path) {
+        return None;
+    }
+    let mut files = vec![gomod_path.to_owned()];
     if let Some(vendor) = settings.vendor() {
         files.push(vendor);
     }
     Some(files)
 }
 
+/// Whether `go.mod` declares any local directory `replace` directive (or cannot be read safely).
+/// Per Go's module specification, in non-workspace mode only the main module's `go.mod` can apply
+/// `replace` directives, and a versioned replacement always carries a `v`-prefixed version token
+/// on the right-hand side of `=>`.
+fn has_local_replace(gomod: &Path) -> bool {
+    const MAX_MOD_BYTES: usize = 4 << 20;
+    if fastgate_base::forbidden(gomod) {
+        return true;
+    }
+    let Ok(Some(bytes)) = fastgate_base::fs::regular::read(gomod, MAX_MOD_BYTES) else {
+        return true;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return true;
+    };
+    let mut in_block = false;
+    for raw_line in text.lines() {
+        let tokens = tokenize_mod_line(raw_line);
+        if tokens.is_empty() {
+            continue;
+        }
+        if in_block {
+            if tokens[0] == ")" {
+                in_block = false;
+                continue;
+            }
+            if is_local_replace_spec(&tokens) {
+                return true;
+            }
+            continue;
+        }
+        if tokens[0] != "replace" {
+            continue;
+        }
+        let rest = &tokens[1..];
+        if rest.first().is_some_and(|tok| tok == "(") {
+            let inner = &rest[1..];
+            if let Some(close) = inner.iter().position(|tok| tok == ")") {
+                if !inner[..close].is_empty() && is_local_replace_spec(&inner[..close]) {
+                    return true;
+                }
+            } else {
+                if !inner.is_empty() && is_local_replace_spec(inner) {
+                    return true;
+                }
+                in_block = true;
+            }
+        } else if is_local_replace_spec(rest) {
+            return true;
+        }
+    }
+    in_block
+}
+
+fn is_local_replace_spec(tokens: &[String]) -> bool {
+    let Some(arrow) = tokens.iter().position(|tok| tok == "=>") else {
+        return true;
+    };
+    let rhs = &tokens[arrow + 1..];
+    !(rhs.len() == 2 && rhs[1].starts_with('v'))
+}
+
+fn flush_token(tokens: &mut Vec<String>, current: &mut String) {
+    if !current.is_empty() {
+        tokens.push(std::mem::take(current));
+    }
+}
+
+fn read_quoted(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, quote: char) -> String {
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        if quote == '"' && c == '\\' {
+            if let Some(esc) = chars.next() {
+                out.push(esc);
+            }
+        } else if c == quote {
+            break;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn tokenize_mod_line(line: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '/' if chars.peek() == Some(&'/') => break,
+            '"' | '`' => {
+                flush_token(&mut tokens, &mut current);
+                tokens.push(read_quoted(&mut chars, ch));
+            }
+            '(' | ')' => {
+                flush_token(&mut tokens, &mut current);
+                tokens.push(ch.to_string());
+            }
+            c if c.is_whitespace() => flush_token(&mut tokens, &mut current),
+            c => current.push(c),
+        }
+    }
+    flush_token(&mut tokens, &mut current);
+    tokens
+}
+
 /// The checkout files and module folders that an earlier `go list` answer rests on: every own or
-/// replaced module's `go.mod`, every listed source/embed file, and every own module folder (so an
-/// external `replace`, a Git-ignored listed source file, or an unexpected Git-ignored entry under
-/// the module asks Go afresh).
+/// replaced module's `go.mod`, every listed own or vendored source/embed file, and every own
+/// module folder. Hidden/testdata ignored directories are only exempted when no own package has
+/// `EmbedPatterns` and no requested pattern names a hidden/testdata segment.
 pub(crate) fn settled_answer(
     asked: &ToolQuery,
     printed: &str,
@@ -235,24 +346,84 @@ pub(crate) fn settled_answer(
     if listed.own.is_empty() {
         return None;
     }
-    let mut files = BTreeSet::new();
-    let mut folders = BTreeSet::new();
-    for own in listed.own {
-        folders.insert(own.module);
-        files.extend(own.go_mod);
-        files.extend(own.files);
-    }
-    let outputs = settlers
+    let settings = settlers
         .iter()
         .find(|(query, _)| query.program == "go" && query.args == SETTINGS)
-        .and_then(|(_, raw)| Settings::read(raw).ok())
+        .and_then(|(_, raw)| Settings::read(raw).ok());
+    let vendor = settings.as_ref().and_then(Settings::vendor);
+    let mut files = BTreeSet::new();
+    let mut folders = BTreeSet::new();
+    for own in &listed.own {
+        folders.insert(own.module.clone());
+        files.extend(own.go_mod.iter().cloned());
+        files.extend(own.files.iter().cloned());
+    }
+    files.extend(vendored_files(&listed, vendor.as_deref()));
+    let outputs = settings
         .map(|settings| settings.outputs(&asked.cwd))
         .unwrap_or_default();
+    let skip_ignored = if listed.has_embeds || pattern_names_hidden_dir(asked) {
+        skip_private_only
+    } else {
+        skip_private_and_hidden_dirs
+    };
     Some(SettledAnswer {
         files: files.into_iter().collect(),
         folders: folders.into_iter().collect(),
         outputs,
+        skip_ignored,
     })
+}
+
+fn skip_private_only(path: &str, is_folder: bool) -> bool {
+    !is_folder && fastgate_base::forbidden(Path::new(path))
+}
+
+fn skip_private_and_hidden_dirs(path: &str, is_folder: bool) -> bool {
+    skip_private_only(path, is_folder) || (is_folder && is_go_hidden_dir(path))
+}
+
+/// Go's recursive `...` search skips directories starting with `.` or `_`, or named `testdata`.
+fn is_go_hidden_dir(path: &str) -> bool {
+    path.split('/')
+        .any(|part| part.starts_with('.') || part.starts_with('_') || part == "testdata")
+}
+
+/// Whether any package pattern argument to `go list` explicitly enters a `.`-, `_`-, or `testdata`
+/// directory segment (excluding `.`, `..`, and `...`).
+fn pattern_names_hidden_dir(asked: &ToolQuery) -> bool {
+    asked
+        .args
+        .iter()
+        .skip(1)
+        .filter(|arg| !arg.starts_with('-'))
+        .any(|pattern| {
+            pattern.split(['/', '\\']).any(|part| {
+                !matches!(part, "" | "." | ".." | "...")
+                    && (part.starts_with('.') || part.starts_with('_') || part == "testdata")
+            })
+        })
+}
+
+/// Listed files of non-standard dependency packages compiled directly from `vendor/`.
+fn vendored_files(listed: &Listed, vendor: Option<&Path>) -> Vec<PathBuf> {
+    let Some(vendor_dir) = vendor.and_then(Path::parent) else {
+        return Vec::new();
+    };
+    let canonical_vendor = fastgate_base::path::canonical(vendor_dir).ok();
+    let mut files = Vec::new();
+    for (dir, pkg_files) in &listed.foreign_packages {
+        let in_vendor = dir.starts_with(vendor_dir)
+            || canonical_vendor.as_deref().is_some_and(|cv| {
+                fastgate_base::path::canonical(dir)
+                    .ok()
+                    .is_some_and(|cd| cd.starts_with(cv))
+            });
+        if in_vendor {
+            files.extend(pkg_files.iter().cloned());
+        }
+    }
+    files
 }
 
 /// The settings that `go env -json` printed, as a key holds them. Text that is not settings counts
@@ -277,7 +448,8 @@ fn own(
         .filter_map(|list| list.parent())
         .map(Path::to_owned)
         .collect();
-    let mut files: BTreeSet<PathBuf> = vendor.into_iter().chain(beside).collect();
+    let mut files: BTreeSet<PathBuf> = vendor.iter().cloned().chain(beside).collect();
+    files.extend(vendored_files(&listed, vendor.as_deref()));
     for package in listed.assembly {
         files.extend(package.files());
     }

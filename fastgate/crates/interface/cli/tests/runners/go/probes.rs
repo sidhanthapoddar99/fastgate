@@ -86,6 +86,323 @@ fn workspace_mode_asks_go_list_afresh_after_run() {
     assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
 }
 
+#[test]
+fn graph_only_local_replace_asks_go_list_afresh_after_run() {
+    let sample = project(PASSES);
+    let dir = sample.dir.path();
+    let tools = tempfile::tempdir().expect("local replace module");
+    fs::write(
+        tools.path().join("go.mod"),
+        "module example.test/tools\n\ngo 1.16\n",
+    )
+    .expect("tools go.mod");
+    let gomod = format!(
+        "module example.test/fixture\n\ngo 1.16\n\nreplace example.test/tools => {}\n",
+        tools.path().display()
+    );
+    fs::write(dir.join("go.mod"), gomod).expect("go.mod");
+    crate::common::git(dir, &["add", "go.mod"]);
+    crate::common::git(dir, &["commit", "-qm", "graph-only local replace"]);
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    let (before, after) = asked(&doc);
+    assert!(before >= 3, "{doc}");
+    assert_eq!(
+        after, before,
+        "local directory replace in go.mod must ask go list afresh after the run: {}",
+        doc["stages"]
+    );
+    assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
+}
+
+#[test]
+fn vendored_source_edit_outside_boundary_invalidates_warm_pass() {
+    let sample = project(PASSES);
+    let dir = sample.dir.path();
+    fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
+    fs::create_dir_all(dir.join("app")).expect("app dir");
+    fs::create_dir_all(dir.join("vendor/example.org/lib")).expect("vendor lib dir");
+    fs::write(
+        dir.join("go.mod"),
+        "module example.test/fixture\n\ngo 1.24\n\nrequire example.org/lib v1.0.0\n",
+    )
+    .expect("go.mod");
+    fs::write(
+        dir.join("vendor/modules.txt"),
+        "# example.org/lib v1.0.0\n## explicit; go 1.24\nexample.org/lib\n",
+    )
+    .expect("modules.txt");
+    fs::write(
+        dir.join("vendor/example.org/lib/lib.go"),
+        "package lib\nconst Value = \"good\"\n",
+    )
+    .expect("lib.go");
+    fs::remove_file(dir.join("fixture_test.go")).expect("remove root test");
+    fs::write(
+        dir.join("app/app_test.go"),
+        "package app\nimport (\n\t\"example.org/lib\"\n\t\"testing\"\n)\nfunc TestVendor(t *testing.T) {\n\tif lib.Value != \"good\" { t.Fatalf(\"got %q\", lib.Value) }\n}\n",
+    )
+    .expect("app_test.go");
+    let cfg = "\
+[boundary.app]
+paths = ['app/**', 'go.mod']
+[target.go]
+boundary = 'app'
+runner = 'go'
+packages = ['./app']
+threads = 2
+[target.go.env]
+GOENV = 'off'
+GOFLAGS = '-mod=vendor'
+GOTOOLCHAIN = 'local'
+";
+    crate::common::write_project(dir.join("fastgate.toml"), cfg).expect("config");
+    crate::common::git(dir, &["add", "-A"]);
+    crate::common::git(
+        dir,
+        &["commit", "-qm", "vendored dependency outside boundary"],
+    );
+
+    let run_kept = |dir: &std::path::Path| -> (Value, i32) {
+        let mut command = sample.kept_command();
+        for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
+            command.env_remove(name);
+        }
+        if let Some(cache) = super::seed::suite_cache() {
+            command.env("GOCACHE", cache);
+        }
+        let out = command
+            .current_dir(dir)
+            .args(["run", "go", "--json", "--why"])
+            .output()
+            .expect("run fastgate");
+        crate::common::document(&out)
+    };
+
+    let (doc, exit) = run_kept(dir);
+    assert_eq!(exit, 0, "prime vendor run should pass: {doc}");
+    assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
+
+    // Edit ONLY the vendored source file outside the boundary; leave vendor/modules.txt unchanged.
+    fs::write(
+        dir.join("vendor/example.org/lib/lib.go"),
+        "package lib\nconst Value = \"broken\"\n",
+    )
+    .expect("edit vendor source");
+    let (doc, exit) = run_kept(dir);
+    assert_ne!(
+        exit, 0,
+        "editing vendored source outside boundary must invalidate the warm pass and fail: {doc}"
+    );
+    assert!(
+        target(&doc, "go")["reused"].is_null(),
+        "must not reuse the stale pass after vendor source edit: {doc}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_hit_rejects_stale_pass_when_ignored_testdata_embed_changes_during_listing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = project(PASSES);
+    let dir = sample.dir.path();
+    fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
+    fs::remove_file(dir.join("fixture_test.go")).expect("remove root test");
+    fs::create_dir_all(dir.join("app")).expect("app");
+    fs::create_dir_all(dir.join("lib/testdata/generated")).expect("lib/testdata/generated");
+    fs::write(dir.join(".gitignore"), "lib/testdata/generated/\n").expect("gitignore");
+    fs::write(dir.join("lib/testdata/base.txt"), "ok\n").expect("base");
+    fs::write(
+        dir.join("lib/lib.go"),
+        "package lib\nimport (\n\t\"embed\"\n\t\"io/fs\"\n)\n//go:embed testdata\nvar Data embed.FS\nfunc HasExtra() bool {\n\t_, err := fs.Stat(Data, \"testdata/generated/extra.txt\")\n\treturn err == nil\n}\n",
+    )
+    .expect("lib.go");
+    fs::write(
+        dir.join("app/app_test.go"),
+        "package app\nimport (\n\t\"example.test/fixture/lib\"\n\t\"testing\"\n)\nfunc TestEmbed(t *testing.T) {\n\tif lib.HasExtra() {\n\t\tt.Fatal(\"unexpected embedded generated file\")\n\t}\n}\n",
+    )
+    .expect("app_test.go");
+    let cfg = "\
+[target.go]
+runner = 'go'
+packages = ['./app']
+threads = 2
+[target.go.env]
+GOENV = 'off'
+GOFLAGS = ''
+GOTOOLCHAIN = 'local'
+";
+    crate::common::write_project(dir.join("fastgate.toml"), cfg).expect("config");
+    crate::common::git(dir, &["add", "-A"]);
+    crate::common::git(dir, &["commit", "-qm", "embed testdata with ignored dir"]);
+
+    let bin_dir = tempfile::tempdir().expect("bin dir");
+    let arm = bin_dir.path().join("arm");
+    let real_go = locate_go();
+    let extra = dir.join("lib/testdata/generated/extra.txt");
+    let wrapper = bin_dir.path().join("go");
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"list\" ] && [ -f \"{arm}\" ]; then\n\
+           \"{real_go}\" \"$@\"\n\
+           status=$?\n\
+           rm -f \"{arm}\"\n\
+           printf 'boom\\n' > \"{extra}\"\n\
+           exit $status\n\
+         fi\n\
+         exec \"{real_go}\" \"$@\"\n",
+        arm = arm.display(),
+        real_go = real_go,
+        extra = extra.display(),
+    );
+    fs::write(&wrapper, script).expect("wrapper");
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        bin_dir.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
+    assert_eq!(exit, 0, "prime embed run should pass: {doc}");
+    assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
+
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
+    assert_eq!(exit, 0, "un-armed embed run should reuse warm pass: {doc}");
+    assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
+
+    fs::write(&arm, "").expect("arm");
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
+    assert_ne!(
+        exit, 0,
+        "new ignored embed in testdata must invalidate warm hit and run TestEmbed: {doc}"
+    );
+    assert!(target(&doc, "go")["reused"].is_null(), "{doc}");
+    let doc_text = doc.to_string();
+    assert!(doc_text.contains("TestEmbed"), "{doc}");
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_hit_rejects_stale_pass_when_ignored_sub_go_mod_is_removed_during_listing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = project(PASSES);
+    let dir = sample.dir.path();
+    fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
+    fs::remove_file(dir.join("fixture_test.go")).expect("remove root test");
+    fs::create_dir_all(dir.join("app")).expect("app");
+    fs::create_dir_all(dir.join("sub")).expect("sub dir");
+    fs::write(dir.join(".gitignore"), "sub/go.mod\n").expect("gitignore");
+    fs::write(
+        dir.join("app/app_test.go"),
+        "package app\nimport \"testing\"\nfunc TestApp(t *testing.T) {}\n",
+    )
+    .expect("app test");
+    fs::write(
+        dir.join("sub/sub_test.go"),
+        "package sub\nimport \"testing\"\nfunc TestSubFails(t *testing.T) { t.Fatal(\"sub exposed\") }\n",
+    )
+    .expect("sub test");
+    fs::write(
+        dir.join("sub/go.mod"),
+        "module example.test/sub\n\ngo 1.24\n",
+    )
+    .expect("ignored sub/go.mod");
+    let cfg = "\
+[target.go]
+runner = 'go'
+packages = ['./...']
+threads = 2
+[target.go.env]
+GOENV = 'off'
+GOFLAGS = ''
+GOTOOLCHAIN = 'local'
+";
+    crate::common::write_project(dir.join("fastgate.toml"), cfg).expect("config");
+    crate::common::git(dir, &["add", "-A"]);
+    crate::common::git(dir, &["commit", "-qm", "sub excluded by ignored go.mod"]);
+
+    let bin_dir = tempfile::tempdir().expect("bin dir");
+    let arm = bin_dir.path().join("arm");
+    let real_go = locate_go();
+    let sub_mod = dir.join("sub/go.mod");
+    let wrapper = bin_dir.path().join("go");
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"list\" ] && [ -f \"{arm}\" ]; then\n\
+           \"{real_go}\" \"$@\"\n\
+           status=$?\n\
+           rm -f \"{arm}\" \"{sub_mod}\"\n\
+           exit $status\n\
+         fi\n\
+         exec \"{real_go}\" \"$@\"\n",
+        arm = arm.display(),
+        real_go = real_go,
+        sub_mod = sub_mod.display(),
+    );
+    fs::write(&wrapper, script).expect("wrapper");
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        bin_dir.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
+    assert_eq!(
+        exit, 0,
+        "prime run with ignored sub/go.mod should pass: {doc}"
+    );
+    assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
+
+    fs::write(&arm, "").expect("arm");
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
+    assert_ne!(
+        exit, 0,
+        "removing ignored sub/go.mod during listing must reject warm hit and run TestSubFails: {doc}"
+    );
+    assert!(target(&doc, "go")["reused"].is_null(), "{doc}");
+    let doc_text = doc.to_string();
+    assert!(doc_text.contains("TestSubFails"), "{doc}");
+}
+
+#[cfg(unix)]
+fn locate_go() -> String {
+    let real_go = std::process::Command::new("sh")
+        .args(["-c", "command -v go"])
+        .output()
+        .expect("locate go");
+    assert!(real_go.status.success());
+    String::from_utf8(real_go.stdout)
+        .expect("utf8")
+        .trim()
+        .to_owned()
+}
+
+#[cfg(unix)]
+fn run_kept_with_path(
+    sample: &crate::common::Sample,
+    dir: &std::path::Path,
+    path: &str,
+) -> (Value, i32) {
+    let mut command = sample.kept_command();
+    for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
+        command.env_remove(name);
+    }
+    if let Some(cache) = super::seed::suite_cache() {
+        command.env("GOCACHE", cache);
+    }
+    let out = command
+        .env("PATH", path)
+        .current_dir(dir)
+        .args(["run", "go", "--json", "--why"])
+        .output()
+        .expect("run fastgate");
+    crate::common::document(&out)
+}
+
 #[cfg(unix)]
 #[test]
 fn warm_hit_rejects_stale_pass_when_goenv_changes_during_listing() {
@@ -114,45 +431,43 @@ fn warm_hit_rejects_stale_pass_when_goenv_changes_during_listing() {
     );
     crate::common::git(dir, &["commit", "-qm", "goenv and tagged test"]);
 
-    // Wrap `go` identically for both runs so run 2 matches run 1's executable key; arming the
-    // trigger before run 2 makes the first `go list` flip GOENV to `-tags=failtag` after Go reads
-    // the old settings and before `go list` returns.
+    // Wrap `go` identically for both runs so run 2 matches run 1's executable key. Use a FIFO so
+    // `go list` deterministically waits for `go env` to finish reading the old GOENV before
+    // flipping GOENV to `-tags=failtag`, with an explicit failure if synchronization fails.
     let bin_dir = tempfile::tempdir().expect("bin dir");
     let arm = bin_dir.path().join("arm");
-    let env_done = bin_dir.path().join("env_done");
-    let real_go = std::process::Command::new("sh")
-        .args(["-c", "command -v go"])
-        .output()
-        .expect("locate go");
-    assert!(real_go.status.success());
-    let real_go = String::from_utf8(real_go.stdout)
-        .expect("utf8")
-        .trim()
-        .to_owned();
+    let sync_fifo = bin_dir.path().join("env_done.fifo");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&sync_fifo)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let real_go = locate_go();
     let wrapper = bin_dir.path().join("go");
     let script = format!(
         "#!/bin/sh\n\
          if [ \"$1\" = \"env\" ] && [ -f \"{arm}\" ]; then\n\
            \"{real_go}\" \"$@\"\n\
            status=$?\n\
-           : > \"{env_done}\"\n\
+           printf 'ok\\n' > \"{fifo}\"\n\
            exit $status\n\
          fi\n\
          if [ \"$1\" = \"list\" ] && [ -f \"{arm}\" ]; then\n\
            \"{real_go}\" \"$@\"\n\
            status=$?\n\
-           i=0\n\
-           while [ ! -f \"{env_done}\" ] && [ $i -lt 50 ]; do\n\
-             sleep 0.01\n\
-             i=$((i + 1))\n\
-           done\n\
-           rm -f \"{arm}\" \"{env_done}\"\n\
+           if ! read -r token < \"{fifo}\" || [ \"$token\" != \"ok\" ]; then\n\
+             echo 'wrapper sync failed' >&2\n\
+             exit 99\n\
+           fi\n\
+           rm -f \"{arm}\"\n\
            printf 'GOFLAGS=-tags=failtag\\n' > \"{goenv}\"\n\
            exit $status\n\
          fi\n\
          exec \"{real_go}\" \"$@\"\n",
         arm = arm.display(),
-        env_done = env_done.display(),
+        fifo = sync_fifo.display(),
         real_go = real_go,
         goenv = goenv.display(),
     );
@@ -165,30 +480,13 @@ fn warm_hit_rejects_stale_pass_when_goenv_changes_during_listing() {
         std::env::var("PATH").unwrap_or_default()
     );
 
-    let run_kept = |dir: &std::path::Path, path: &str| -> (Value, i32) {
-        let mut command = sample.kept_command();
-        for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
-            command.env_remove(name);
-        }
-        if let Some(cache) = super::seed::suite_cache() {
-            command.env("GOCACHE", cache);
-        }
-        let out = command
-            .env("PATH", path)
-            .current_dir(dir)
-            .args(["run", "go", "--json", "--why"])
-            .output()
-            .expect("run fastgate");
-        crate::common::document(&out)
-    };
-
     // First run primes a warm verified pass under GOFLAGS="".
-    let (doc, exit) = run_kept(dir, &path);
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
     assert_eq!(exit, 0, "prime run should pass: {doc}");
     assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
 
     // Confirm an un-armed second run genuinely reuses the warm pass.
-    let (doc, exit) = run_kept(dir, &path);
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
     assert_eq!(exit, 0, "un-armed run should pass: {doc}");
     assert!(
         !target(&doc, "go")["reused"].is_null(),
@@ -197,7 +495,7 @@ fn warm_hit_rejects_stale_pass_when_goenv_changes_during_listing() {
 
     // Arm the wrapper so the next run's `go list` mutates GOENV before returning.
     fs::write(&arm, "").expect("arm trigger");
-    let (doc, exit) = run_kept(dir, &path);
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
     assert_ne!(
         exit, 0,
         "warm hit must be rejected and the failing build-tagged test must run: {doc}"
@@ -205,5 +503,10 @@ fn warm_hit_rejects_stale_pass_when_goenv_changes_during_listing() {
     assert!(
         target(&doc, "go")["reused"].is_null(),
         "must not reuse the stale pass: {doc}"
+    );
+    let doc_text = doc.to_string();
+    assert!(
+        doc_text.contains("TestTaggedFails") && doc_text.contains("failtag enabled"),
+        "expected TestTaggedFails failure output, got: {doc}"
     );
 }

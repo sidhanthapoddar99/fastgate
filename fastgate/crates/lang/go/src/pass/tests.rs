@@ -188,9 +188,13 @@ fn the_list_rests_on_the_files_that_name_the_modules() {
         serde_json::to_string(&all).expect("text")
     };
     let named = |module, work| (settings.rests_on)(&printed(module, work));
-    assert_eq!(named("/w/go.mod", ""), Some(paths(&["/w/go.mod"])));
+    let plain_dir = tempfile::tempdir().expect("plain module dir");
+    let plain_mod = plain_dir.path().join("go.mod");
+    std::fs::write(&plain_mod, "module x\n\ngo 1.24\n").expect("plain go.mod");
+    let plain_str = plain_mod.to_str().expect("utf8");
+    assert_eq!(named(plain_str, ""), Some(vec![plain_mod.clone()]));
     assert_eq!(
-        named("/w/go.mod", "/far/go.work"),
+        named(plain_str, "/far/go.work"),
         None,
         "workspace mode loads sibling manifests outside go.work itself"
     );
@@ -200,7 +204,7 @@ fn the_list_rests_on_the_files_that_name_the_modules() {
         None,
         "devnull GOMOD is outside a module"
     );
-    assert_eq!(named("/w/go.mod", "off"), Some(paths(&["/w/go.mod"])));
+    assert_eq!(named(plain_str, "off"), Some(vec![plain_mod.clone()]));
     assert_eq!((settings.rests_on)("not settings"), None);
 
     // When `vendor/modules.txt` sits beside `go.mod`, it joins `rests_on` too.
@@ -212,7 +216,35 @@ fn the_list_rests_on_the_files_that_name_the_modules() {
     std::fs::write(&vendor, "# vendor\n").expect("modules.txt");
     assert_eq!(
         named(gomod.to_str().expect("utf8"), "off"),
-        Some(vec![gomod, vendor])
+        Some(vec![gomod.clone(), vendor])
+    );
+
+    // A local directory `replace` in `go.mod` can change MVS selection even without listed
+    // packages, so reuse must be disabled; a versioned `replace` stays reusable.
+    let local_dir = tempfile::tempdir().expect("local replace dir");
+    let local_mod = local_dir.path().join("go.mod");
+    std::fs::write(
+        &local_mod,
+        "module x\n\ngo 1.16\n\nreplace example.org/tools => ../tools\n",
+    )
+    .expect("local go.mod");
+    assert_eq!(
+        named(local_mod.to_str().expect("utf8"), "off"),
+        None,
+        "local directory replace in go.mod must disable go list reuse"
+    );
+
+    let ver_dir = tempfile::tempdir().expect("versioned replace dir");
+    let ver_mod = ver_dir.path().join("go.mod");
+    std::fs::write(
+        &ver_mod,
+        "module x\n\ngo 1.24\n\nreplace example.org/a => example.org/b v1.2.3\n",
+    )
+    .expect("versioned go.mod");
+    assert_eq!(
+        named(ver_mod.to_str().expect("utf8"), "off"),
+        Some(vec![ver_mod]),
+        "versioned replace stays reusable"
     );
 }
 
@@ -242,6 +274,29 @@ fn settled_answer_names_own_module_manifests_files_folders_and_outputs() {
     assert!(settled.outputs.contains(&PathBuf::from("/tmp/gocache")));
     assert!(settled.outputs.contains(&PathBuf::from("/w/tmp-go")));
     assert!(settled_answer(&list, "", &[]).is_none());
+}
+
+#[test]
+fn settled_answer_keeps_hidden_dirs_when_embeds_or_explicit_patterns_reach_them() {
+    let list = ToolQuery::new("go", ["list", "-deps", "-test", "./..."], "/w");
+    let env_query = ToolQuery::new("go", SETTINGS, "/w");
+    let env_json = serde_json::to_string(&BTreeMap::from([("GOMOD", "/w/go.mod")])).expect("json");
+    let plain = r#"{"ImportPath":"x/a","Name":"a","Dir":"/w/a","Module":{"Main":true,"Dir":"/w","GoMod":"/w/go.mod"},"GoFiles":["a.go"]}"#;
+    let settled = settled_answer(&list, plain, &[(&env_query, env_json.as_str())]).expect("plain");
+    assert!((settled.skip_ignored)("testdata", true));
+    assert!(!(settled.skip_ignored)("sub/go.mod", false));
+
+    let embedded = r#"{"ImportPath":"x/a","Name":"a","Dir":"/w/a","Module":{"Main":true,"Dir":"/w","GoMod":"/w/go.mod"},"GoFiles":["a.go"],"EmbedPatterns":["testdata"]}"#;
+    let settled_embed =
+        settled_answer(&list, embedded, &[(&env_query, env_json.as_str())]).expect("embed");
+    assert!(!(settled_embed.skip_ignored)("testdata", true));
+    assert!(!(settled_embed.skip_ignored)(".hidden", true));
+
+    let explicit_list = ToolQuery::new("go", ["list", "-deps", "-test", "./testdata/..."], "/w");
+    let settled_explicit =
+        settled_answer(&explicit_list, plain, &[(&env_query, env_json.as_str())])
+            .expect("explicit");
+    assert!(!(settled_explicit.skip_ignored)("testdata", true));
 }
 
 #[test]
@@ -285,7 +340,7 @@ fn each_module_s_go_mod_and_the_vendored_code_count() {
 {"ImportPath":"x/a","Name":"a","Dir":"/w/a","Module":{"Main":true,"Dir":"/w","GoMod":"/w/go.mod"},
  "GoFiles":["a.go"]}
 {"ImportPath":"lib","Name":"lib","Dir":"/w/vendor/lib","Module":{"Path":"lib","Version":"v1.0.0"},
- "GoFiles":["lib.go"]}
+ "GoFiles":["lib.go"],"EmbedFiles":["data.txt"]}
 "#;
     let mut found = PassInputs::default();
     let vendor = Some(PathBuf::from("/w/vendor/modules.txt"));
@@ -302,6 +357,8 @@ fn each_module_s_go_mod_and_the_vendored_code_count() {
         "/w/a/a.go",
         "/w/go.mod",
         "/w/go.work",
+        "/w/vendor/lib/data.txt",
+        "/w/vendor/lib/lib.go",
         "/w/vendor/modules.txt",
     ];
     assert_eq!(found.files, paths(&files));

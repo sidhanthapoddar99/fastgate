@@ -249,7 +249,8 @@ fn holds_rejects_linked_parents_and_private_paths() {
     let root = fixture.root();
     std::fs::create_dir(root.join("real")).unwrap();
     std::fs::write(root.join("real/modules.txt"), "# v\n").unwrap();
-    let linked = fastgate_base::fs::link::symlink(&root.join("real"), &root.join("vendor")).is_ok();
+    fastgate_base::fs::link::symlink(&root.join("real"), &root.join("vendor"))
+        .expect("creating directory symlink");
     std::fs::write(root.join(".env"), "SECRET=1\n").unwrap();
     let path = std::env::var("PATH").unwrap_or_default();
     assert!(
@@ -264,12 +265,10 @@ fn holds_rejects_linked_parents_and_private_paths() {
     );
     let files = fixture.look();
     assert!(super::holds(&files, &root.join("real/modules.txt")));
-    if linked {
-        assert!(
-            !super::holds(&files, &root.join("vendor/modules.txt")),
-            "linked parent must be rejected even when target is tracked"
-        );
-    }
+    assert!(
+        !super::holds(&files, &root.join("vendor/modules.txt")),
+        "linked parent must be rejected even when target is tracked"
+    );
     assert!(
         !super::holds(&files, &root.join(".env")),
         "forbidden credential path must be rejected"

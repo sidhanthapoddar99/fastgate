@@ -19,6 +19,7 @@ pub(crate) struct Package {
     pub(crate) test_imports: Vec<String>,
     #[serde(rename = "XTestImports")]
     pub(crate) x_test_imports: Vec<String>,
+    pub(crate) embed_patterns: Vec<String>,
     #[serde(flatten, deserialize_with = "file_lists")]
     pub(super) files: Option<FileLists>,
     #[serde(skip)]

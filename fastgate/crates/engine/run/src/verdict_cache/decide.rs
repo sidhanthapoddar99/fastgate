@@ -332,19 +332,11 @@ impl<'a> Run<'a> {
     /// The second look at every match, side by side through a fresh listing made after every first
     /// look ended, then the config and each target's cache generation, read once more.
     fn confirm_all(&mut self, matched: Vec<Matched>, lookups: Listing<'a>, decided: &mut Decided) {
-        if self.answers.has_shared() {
-            // A worker that matched a cached pass using coordinator pre-run metadata asks tools
-            // fresh before confirming reuse.
-            self.answers.reset();
-        } else {
-            // Advance the phase so confirmation re-asks settling probes (such as `go version` and
-            // `go env -json`) fresh instead of reusing memoized before-lookup cells.
-            self.answers.next_phase();
-        }
+        self.answers.begin_confirmation();
         let confirmations = match lookups.next(until()) {
             Ok(confirmations) => confirmations,
             Err(why) => {
-                self.answers.reset();
+                self.answers.discard_confirmation();
                 for found in matched {
                     self.refuse(&found.looked.target, why.0.clone());
                 }
@@ -406,8 +398,8 @@ impl<'a> Run<'a> {
             }
         }
         if changed {
-            // Discard settling answers from a changed snapshot so later phases start clean.
-            self.answers.reset();
+            // Discard settled probes from a changed snapshot while preserving coordinator records.
+            self.answers.discard_confirmation();
         }
     }
 

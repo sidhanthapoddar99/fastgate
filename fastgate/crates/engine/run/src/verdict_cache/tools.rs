@@ -12,10 +12,10 @@ pub use shared::SharedMetadata;
 
 use crate::language::{SettledAnswer, Settles, ToolQuery};
 use fastgate_cache::declared::Listing;
-use fastgate_cache::files::Files;
+use fastgate_cache::files::{Files, ignored::Entries};
 use fastgate_store::CaseKeys;
-use kept::{Earlier, EntriesRef, Moment};
-use std::collections::BTreeMap;
+use kept::{Earlier, Moment};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -53,6 +53,9 @@ pub(super) struct Answers {
     moment: Mutex<Moment>,
     /// What the phase before answered, for the questions whose answer it settles.
     earlier: Option<Earlier>,
+    /// Settled questions and their settling probes asked in this phase, so confirmation refreshes
+    /// only those probes while leaving non-settling probes and coordinator records intact.
+    settled_keys: Mutex<BTreeSet<Asked>>,
     #[cfg(test)]
     calls: AtomicUsize,
     #[cfg(test)]
@@ -99,6 +102,7 @@ impl Answers {
             recorded: None,
             moment: Mutex::default(),
             earlier: None,
+            settled_keys: Mutex::default(),
             #[cfg(test)]
             calls: AtomicUsize::new(0),
             #[cfg(test)]
@@ -139,10 +143,59 @@ impl Answers {
         self.earlier = None;
     }
 
+    /// Begins confirming matched warm passes without ending the coordinator's recording phase.
+    /// Workers using imported metadata reset completely so they ask tools fresh. Local lookups
+    /// move only settled questions and their settling probes into `earlier`, preserving recorded
+    /// coordinator metadata and avoiding repeated probes for non-settling languages.
+    pub(super) fn begin_confirmation(&mut self) {
+        if self.has_shared() {
+            self.reset();
+            return;
+        }
+        let keys = std::mem::take(
+            self.settled_keys
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        if keys.is_empty() {
+            return;
+        }
+        let moment = self
+            .moment
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let mut moved = BTreeMap::new();
+        for key in keys {
+            if let Some(cell) = local.remove(&key) {
+                moved.insert(key, cell);
+            }
+        }
+        if !moved.is_empty() {
+            self.earlier = Earlier::of(moment, moved);
+        }
+    }
+
+    /// Discards settled probes after a failed confirmation while keeping coordinator records
+    /// captured for unrelated missed siblings intact.
+    pub(super) fn discard_confirmation(&mut self) {
+        self.earlier = None;
+        let keys = std::mem::take(
+            self.settled_keys
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
+        for key in keys {
+            local.remove(&key);
+        }
+    }
+
     /// Begins a new phase, once commands ran that may have changed a tool: every question is asked
     /// again, but one whose answer this phase's own look at the checkout and other answers settle
-    /// may keep it, as [`Self::ask_settled`] says. A phase that asked nothing leaves the answers of
-    /// the one before, which each use checks again.
+    /// may keep it, as [`Self::ask_settled_at`] says. A phase that asked nothing leaves the
+    /// answers of the one before, which each use checks again.
     pub(super) fn next_phase(&mut self) {
         let moment = self
             .moment
@@ -150,6 +203,10 @@ impl Answers {
             .unwrap_or_else(PoisonError::into_inner);
         let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
         let (moment, local) = (std::mem::take(moment), std::mem::take(local));
+        self.settled_keys
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         if !matches!(moment, Moment::Unseen) || !local.is_empty() {
             self.earlier = Earlier::of(moment, local);
         }
@@ -204,18 +261,13 @@ impl Answers {
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         (files, settled_by): (&Arc<Files>, &[Settles]),
     ) -> Result<String, String> {
-        let ignored = || {
-            files
-                .ignored_entries(Instant::now() + LIMIT)
-                .ok()
-                .map(EntriesRef::Owned)
-        };
+        self.note_settled(query, effective, settled_by);
         let kept = || {
             self.kept(
                 query,
                 (effective, env),
                 (files, settled_by),
-                ignored,
+                || None,
                 |_, _| Some(SettledAnswer::default()),
             )
         };
@@ -231,12 +283,14 @@ impl Answers {
         (listing, settled_by): (&Listing<'_>, &[Settles]),
         answer_rests_on: impl FnOnce(&str, &[(&ToolQuery, &str)]) -> Option<SettledAnswer>,
     ) -> Result<String, String> {
-        let ignored = || {
-            listing
-                .ignored_entries(Instant::now() + LIMIT)
-                .ok()
-                .map(EntriesRef::Borrowed)
-        };
+        if !settled_by.is_empty() {
+            self.note_settled(query, effective, settled_by);
+            if let Ok(entries) = listing.ignored_entries(Instant::now() + LIMIT) {
+                let mut moment = self.moment.lock().unwrap_or_else(PoisonError::into_inner);
+                moment.record_ignored(listing.files(), entries.clone());
+            }
+        }
+        let ignored = || listing.ignored_entries(Instant::now() + LIMIT).ok();
         let kept = || {
             self.kept(
                 query,
@@ -249,13 +303,32 @@ impl Answers {
         self.answer(query, (effective, env), LIMIT, kept)
     }
 
+    fn note_settled(
+        &self,
+        query: &ToolQuery,
+        effective: &[(OsString, OsString)],
+        settled_by: &[Settles],
+    ) {
+        if settled_by.is_empty() {
+            return;
+        }
+        let mut keys = self
+            .settled_keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        keys.insert((query.clone(), effective.to_vec()));
+        for by in settled_by {
+            keys.insert((by.query.clone(), effective.to_vec()));
+        }
+    }
+
     /// The answer of the phase before to `query`, when it still holds.
     fn kept<'l>(
         &self,
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         (files, settled_by): (&Arc<Files>, &[Settles]),
-        ignored: impl FnOnce() -> Option<EntriesRef<'l>>,
+        ignored: impl FnOnce() -> Option<&'l Entries>,
         answer_rests_on: impl FnOnce(&str, &[(&ToolQuery, &str)]) -> Option<SettledAnswer>,
     ) -> Option<String> {
         // A question that settles itself would wait for its own answer.
@@ -285,7 +358,7 @@ impl Answers {
             .map(|(q, answer)| (*q, answer.as_str()))
             .collect();
         let rests = answer_rests_on(answer, &settlers)?;
-        if !kept::holds_answer(files, ignored, &rests) {
+        if !kept::holds_answer(files, earlier.ignored(), ignored, &rests) {
             return None;
         }
         Some(answer.to_owned())

@@ -13,12 +13,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-/// The look at the checkout that the snapshots of one phase took.
-#[derive(Default)]
+/// The look at the checkout that the snapshots of one phase took, with the Git-ignored inventory
+/// captured when any settled question ran in that phase.
+#[derive(Default, Clone)]
 pub(super) enum Moment {
     #[default]
     Unseen,
-    One(Arc<Files>),
+    One {
+        files: Arc<Files>,
+        ignored: Option<Entries>,
+    },
     /// The snapshots of the phase took different looks, so no answer is known to rest on one.
     Mixed,
 }
@@ -26,16 +30,38 @@ pub(super) enum Moment {
 impl Moment {
     pub(super) fn see(&mut self, files: &Arc<Files>) {
         *self = match std::mem::take(self) {
-            Self::Unseen => Self::One(Arc::clone(files)),
-            Self::One(seen) if Arc::ptr_eq(&seen, files) => Self::One(seen),
-            Self::One(_) | Self::Mixed => Self::Mixed,
+            Self::Unseen => Self::One {
+                files: Arc::clone(files),
+                ignored: None,
+            },
+            Self::One {
+                files: seen,
+                ignored,
+            } if Arc::ptr_eq(&seen, files) => Self::One {
+                files: seen,
+                ignored,
+            },
+            Self::One { .. } | Self::Mixed => Self::Mixed,
         };
+    }
+
+    pub(super) fn record_ignored(&mut self, files: &Arc<Files>, entries: Entries) {
+        if let Self::One {
+            files: seen,
+            ignored,
+        } = self
+            && Arc::ptr_eq(seen, files)
+            && ignored.is_none()
+        {
+            *ignored = Some(entries);
+        }
     }
 }
 
 /// The answers of the phase before, and the one look at the checkout they were made under.
 pub(super) struct Earlier {
     files: Arc<Files>,
+    ignored: Option<Entries>,
     answers: BTreeMap<Asked, String>,
 }
 
@@ -43,7 +69,7 @@ impl Earlier {
     /// What a phase that took `moment` answered in `cells`. Nothing when its snapshots took more
     /// than one look, or none.
     pub(super) fn of(moment: Moment, cells: BTreeMap<Asked, AnswerCell>) -> Option<Self> {
-        let Moment::One(files) = moment else {
+        let Moment::One { files, ignored } = moment else {
             return None;
         };
         let answered = |cell: AnswerCell| match Arc::try_unwrap(cell) {
@@ -56,28 +82,34 @@ impl Earlier {
         });
         Some(Self {
             files,
+            ignored,
             answers: answers.collect(),
         })
     }
 
-    /// The earlier answer to `asked`, when the snapshot asking took the look `files`, the one it
+    /// The earlier answer to `asked`, when the snapshot asking took the same look `files` that it
     /// was made under.
     pub(super) fn answer(&self, asked: &Asked, files: &Arc<Files>) -> Option<&str> {
-        let same = Arc::ptr_eq(&self.files, files);
-        same.then(|| self.answers.get(asked).map(String::as_str))
+        Arc::ptr_eq(&self.files, files)
+            .then(|| self.answers.get(asked).map(String::as_str))
             .flatten()
+    }
+
+    pub(super) fn ignored(&self) -> Option<&Entries> {
+        self.ignored.as_ref()
     }
 }
 
 /// Whether the look `files` holds the plain file at `path`: neither `path` nor its resolved target
 /// is a private credential path, no ancestor inside the checkout is a symlink or reparse point,
-/// and the look lists and vouches for it (so Git does not ignore it and any edit advances the look).
+/// and the look lists and hashed it (so Git does not ignore it and any edit advances the look).
 pub(super) fn holds(files: &Files, path: &Path) -> bool {
     if fastgate_base::forbidden(path) {
         return false;
     }
-    if let Ok(raw_inside) = path.strip_prefix(files.root())
-        && !fastgate_base::fs::inspect::regular(files.root(), raw_inside).unwrap_or(false)
+    let raw_inside = path.strip_prefix(files.root()).ok();
+    if let Some(inside) = raw_inside
+        && !fastgate_base::fs::inspect::regular(files.root(), inside).unwrap_or(false)
     {
         return false;
     }
@@ -90,20 +122,22 @@ pub(super) fn holds(files: &Files, path: &Path) -> bool {
     let Ok(inside) = real.strip_prefix(files.root()) else {
         return false;
     };
-    if !fastgate_base::fs::inspect::regular(files.root(), inside).unwrap_or(false) {
+    if raw_inside != Some(inside)
+        && !fastgate_base::fs::inspect::regular(files.root(), inside).unwrap_or(false)
+    {
         return false;
     }
-    match files.file(inside) {
-        Some(state) => state.kind == Kind::File,
-        None => files.lists(inside) && files.omitted_vouched(),
-    }
+    files
+        .file(inside)
+        .is_some_and(|state| state.kind == Kind::File)
 }
 
 /// Whether every file and module folder named by a settled answer still holds under `files` and
-/// the moment's Git-ignored `entries`.
+/// both the earlier and current Git-ignored inventories.
 pub(super) fn holds_answer<'l>(
     files: &Files,
-    ignored: impl FnOnce() -> Option<EntriesRef<'l>>,
+    before_ignored: Option<&Entries>,
+    after_ignored: impl FnOnce() -> Option<&'l Entries>,
     answer: &SettledAnswer,
 ) -> bool {
     if !answer.files.iter().all(|path| holds(files, path)) {
@@ -112,30 +146,76 @@ pub(super) fn holds_answer<'l>(
     if answer.folders.is_empty() {
         return true;
     }
-    let Some(entries) = ignored() else {
+    let Some(dirs) = resolve_folders(files.root(), &answer.folders) else {
         return false;
     };
-    !answer.folders.iter().any(|folder| {
-        entries
-            .as_ref()
-            .has_under(files.root(), folder, &answer.outputs)
+    if dirs.iter().any(|dir| files.has_omitted_under(dir)) {
+        return false;
+    }
+    let (Some(before), Some(after)) = (before_ignored, after_ignored()) else {
+        return false;
+    };
+    !has_unexpected_ignored(files.root(), &dirs, before, answer)
+        && !has_unexpected_ignored(files.root(), &dirs, after, answer)
+}
+
+fn resolve_folders(root: &Path, folders: &[std::path::PathBuf]) -> Option<Vec<String>> {
+    folders
+        .iter()
+        .map(|folder| {
+            let real = fastgate_base::path::canonical(folder).ok()?;
+            let rel = real.strip_prefix(root).ok()?;
+            fastgate_base::path::slashes(rel)
+        })
+        .collect()
+}
+
+fn has_unexpected_ignored(
+    root: &Path,
+    dirs: &[String],
+    entries: &Entries,
+    answer: &SettledAnswer,
+) -> bool {
+    let out_prefixes: Vec<String> = answer
+        .outputs
+        .iter()
+        .filter_map(|out| {
+            let resolved = fastgate_base::path::canonical(out).unwrap_or_else(|_| out.clone());
+            let rel = resolved.strip_prefix(root).ok()?;
+            let text = fastgate_base::path::slashes(rel)?;
+            (!text.is_empty()).then_some(text)
+        })
+        .collect();
+    dirs.iter().any(|dir| {
+        entries.iter().any(|(path, is_folder)| {
+            let under_dir = dir.is_empty()
+                || path == dir
+                || path_within(path, dir)
+                || (is_folder && path_within(dir, path));
+            if !under_dir {
+                return false;
+            }
+            if out_prefixes
+                .iter()
+                .any(|out| path == out || path_within(path, out))
+            {
+                return false;
+            }
+            let rel_to_dir = if dir.is_empty() {
+                path
+            } else {
+                path.strip_prefix(dir.as_str())
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .unwrap_or(path)
+            };
+            !(answer.skip_ignored)(rel_to_dir, is_folder)
+        })
     })
 }
 
-pub(super) enum EntriesRef<'a> {
-    Borrowed(&'a Entries),
-    #[cfg(test)]
-    Owned(Entries),
-}
-
-impl AsRef<Entries> for EntriesRef<'_> {
-    fn as_ref(&self) -> &Entries {
-        match self {
-            Self::Borrowed(entries) => entries,
-            #[cfg(test)]
-            Self::Owned(entries) => entries,
-        }
-    }
+fn path_within(path: &str, prefix: &str) -> bool {
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 #[cfg(test)]

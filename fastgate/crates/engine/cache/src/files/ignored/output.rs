@@ -163,7 +163,6 @@ fn keep(index: &Path, look: &Look, known: &Table, found: Vec<(String, Seen)>, co
         rows: rows.into_iter().map(Ok).collect(),
         read: 0,
         stale: 0,
-        omitted: None,
     };
     let _ = store::write_keeping(index, &look.root, &scan, Some(known));
 }

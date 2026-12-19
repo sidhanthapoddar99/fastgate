@@ -94,9 +94,6 @@ pub struct Files {
     hashed: usize,
     /// How many rows this look read that the index on disk lacks.
     unwritten: usize,
-    /// Revision digest of regular files omitted by a scoped look, or `None` when any omitted
-    /// file could not be vouched for without reading it.
-    omitted: Option<[u8; 32]>,
 }
 
 /// What the index on disk said, for the questions about what changed.
@@ -147,8 +144,7 @@ impl Files {
             let was = kept.as_ref().map(|kept| &kept.table);
             let _ = store::write_keeping(&index, &root, &scan, was);
         }
-        let (hashed, unwritten, omitted) =
-            (scan.read, if wrote { 0 } else { scan.stale }, scan.omitted);
+        let (hashed, unwritten) = (scan.read, if wrote { 0 } else { scan.stale });
         fastgate_base::trace::record_files_hashed(hashed as u64);
         Ok(Self {
             repo: repo.clone(),
@@ -166,7 +162,6 @@ impl Files {
             kept,
             hashed,
             unwritten,
-            omitted,
         })
     }
 
@@ -435,10 +430,37 @@ impl Files {
         self.those(|_, seen| seen.unopened)
     }
 
-    /// Whether every regular file omitted by a scoped look is vouched for by this look's revision
-    /// digest, so an edit to any omitted file will advance the next look.
-    pub fn omitted_vouched(&self) -> bool {
-        self.omitted.is_some()
+    /// Whether this look left any non-forbidden path under `dir` (relative to `root`, `/`
+    /// separated, or `""` for the whole checkout) unhashed or refused.
+    pub fn has_omitted_under(&self, dir: &str) -> bool {
+        if self.scopes.is_none() && self.table.refused.is_empty() {
+            return false;
+        }
+        let start = if dir.is_empty() {
+            0
+        } else {
+            self.table.paths.partition_point(|path| path.as_str() < dir)
+        };
+        for (path, seen) in self.table.paths[start..]
+            .iter()
+            .zip(self.table.seen[start..].iter())
+        {
+            if !dir.is_empty()
+                && path != dir
+                && !path
+                    .strip_prefix(dir)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            {
+                if path.as_str() > dir && !path.starts_with(dir) {
+                    break;
+                }
+                continue;
+            }
+            if seen.is_none() && !fastgate_base::forbidden(Path::new(path)) {
+                return true;
+            }
+        }
+        false
     }
 
     /// How many files this look read. A file whose revision the index knows is not read.
