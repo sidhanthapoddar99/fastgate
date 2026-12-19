@@ -534,27 +534,44 @@ fn database_error(file: &ProjectFile, def: &TargetDef, name: &str) -> Option<&'s
     fastgate_base::env::worker_database_env_error(&db.env, &def.worker_urls_env.as_ref()?.value)
 }
 
-/// Every `database` names a table of the project, and nothing else in its target opens a session or
-/// hands out copies, because a case would then have two databases.
 /// Whether these words start fastgate's own database session: the program `fastgate`, by its
-/// name or a path, right before `wrap-db` or `db session`. The words of a shell line count one by
-/// one, and the same words anywhere else, such as a suite's filter, start nothing.
+/// name or a path, right before `wrap-db` or `db session`. The body of a shell's `-c` is read word
+/// by word, because the shell splits it; any other argument is one word, so a suite's filter or a
+/// literal argument that holds the same words starts nothing.
 fn opens_session(words: &[String]) -> bool {
-    let words: Vec<&str> = words
-        .iter()
-        .flat_map(|word| word.split_whitespace())
-        .collect();
+    let direct: Vec<&str> = words.iter().map(String::as_str).collect();
+    starts_session(&direct)
+        || shell_body(words).is_some_and(|body| {
+            let words: Vec<&str> = body.split_whitespace().collect();
+            starts_session(&words)
+        })
+}
+
+/// The program `fastgate` right before `wrap-db` or `db session` in `words`.
+fn starts_session(words: &[&str]) -> bool {
     let program = |word: &str| {
         let word = word.trim_matches(|c| c == '\'' || c == '"');
         std::path::Path::new(word).file_name() == Some("fastgate".as_ref())
     };
-    let wraps = words.windows(2).any(|w| program(w[0]) && w[1] == "wrap-db");
-    wraps
+    words.windows(2).any(|w| program(w[0]) && w[1] == "wrap-db")
         || words
             .windows(3)
             .any(|w| program(w[0]) && w[1] == "db" && w[2] == "session")
 }
 
+/// The line a POSIX shell runs: the word after `-c` when the program is one.
+fn shell_body(words: &[String]) -> Option<&str> {
+    let (program, rest) = words.split_first()?;
+    let name = std::path::Path::new(program).file_name()?.to_str()?;
+    if !matches!(name, "sh" | "bash" | "dash" | "zsh" | "ksh") {
+        return None;
+    }
+    let at = rest.iter().position(|word| word == "-c")?;
+    rest.get(at + 1).map(String::as_str)
+}
+
+/// Every `database` names a table of the project, and nothing else in its target opens a session or
+/// hands out copies, because a case would then have two databases.
 pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     let targets = file.target.values().map(|target| &target.value);
     let served =

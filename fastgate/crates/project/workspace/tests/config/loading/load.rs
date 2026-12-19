@@ -802,6 +802,8 @@ fn a_command_target_takes_a_database_and_refuses_a_session_of_its_own() {
         // The same words as a suite's own filters start no session.
         "command = ['suite', '--group', 'db', '--topic', 'session']",
         "command = ['sh', '-c', 'run-tests wrap-db-report']",
+        // A literal argument that holds the words is one word, not a launch.
+        "command = ['suite', '--title', 'fastgate db session']",
     ] {
         assert_eq!(faults(keys).len(), 0, "{keys}");
     }
