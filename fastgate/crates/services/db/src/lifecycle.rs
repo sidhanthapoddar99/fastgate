@@ -269,6 +269,22 @@ fn bound_for(rf: &RunFile, urls: &Urls, lease: &Lease) -> fastgate_diag::Result<
     Ok(bound)
 }
 
+/// Tries a failed cleanup once more, which is as safe as the first try once nothing of the copy
+/// runs. A second failure strands the copy: its reservation may hold the server's room, so its
+/// session gives no more copies. Returns the first failure, and whether the second failed too.
+pub(crate) fn once_more(
+    rf: &RunFile,
+    first: fastgate_diag::Result<()>,
+    again: impl FnOnce() -> fastgate_diag::Result<()>,
+) -> Option<(Box<Diagnostic>, bool)> {
+    let failed = first.err()?;
+    let stranded = again().is_err();
+    if stranded && let Some(within) = &rf.within {
+        within.stranded.set();
+    }
+    Some((failed, stranded))
+}
+
 fn management(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Conn> {
     rf.management(shard)
         .map_err(|e| crate::server::sql_error("reach the test server", &e))

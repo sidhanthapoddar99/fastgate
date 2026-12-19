@@ -12,18 +12,11 @@ pub(super) fn after_failed_open(
     if stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
         return e;
     }
-    // Nothing of the copy runs any more, so a second try is as safe as the first; one that fails
-    // again strands the copy, and its session gives no more.
     let first = clean(rf, lease, bound, stop).result;
-    let Err(c) = first else {
+    let again = || clean(rf, lease, bound, stop).result;
+    let Some((c, true)) = super::once_more(rf, first, again) else {
         return e;
     };
-    if clean(rf, lease, bound, stop).result.is_ok() {
-        return e;
-    }
-    if let Some(within) = &rf.within {
-        within.stranded.set();
-    }
     (*e).note(format!("and its copy is not cleaned up yet: {}", c.cause))
         .boxed()
 }

@@ -173,14 +173,10 @@ impl Target {
     /// session gives no more. The first failure is told either way, so no pass rests on it.
     pub fn drop(&self, name: &str) -> fastgate_diag::Result<()> {
         let drop = || handout::drop_in(&self.file, name, std::process::id(), None);
-        let first = drop();
-        if first.is_err()
-            && drop().is_err()
-            && let Some(within) = &self.file.within
-        {
-            within.stranded.set();
+        match lifecycle::once_more(&self.file, drop(), drop) {
+            Some((first, _)) => Err(first),
+            None => Ok(()),
         }
-        first
     }
 
     fn stranded(&self) -> bool {

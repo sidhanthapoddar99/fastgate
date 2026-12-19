@@ -85,16 +85,29 @@ pub(super) fn create_reserved(
             retire_lease(rf, &lease.name).map(|()| false)
         }
         Err(e) => {
-            let discarded = copy::drop_copy(&mut mgmt, planned)
-                .and_then(|()| capacity::give_back(rf, &mut mgmt))
-                .is_ok();
-            drop(mgmt);
-            if discarded {
+            if discard(rf, shard, Some(mgmt), planned) {
                 let _ = retire_lease(rf, &lease.name);
             }
             Err(e)
         }
     }
+}
+
+/// Drops a copy whose creation failed after its room was charged, and gives the room back. The
+/// creation's own connection may be what failed, so a second try opens a new one; a copy that
+/// stays strands its session. True once the copy and its room are gone.
+fn discard(rf: &RunFile, shard: usize, held: Option<Conn>, planned: &copy::Copy) -> bool {
+    let mut held = held;
+    let mut attempt = || {
+        let mut conn = match held.take() {
+            Some(conn) => conn,
+            None => management(rf, shard)?,
+        };
+        copy::drop_copy(&mut conn, planned)?;
+        capacity::give_back(rf, &mut conn)
+    };
+    let first = attempt();
+    super::once_more(rf, first, attempt).is_none_or(|(_, stranded)| !stranded)
 }
 
 fn reserve_connections(
@@ -150,4 +163,32 @@ fn reserve_case(
         }
     }
     elapsed(&mut timings.lease_write_us, || lease.reserve(&rf.cases_dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::target::{Stranded, Within};
+
+    /// A port nothing listens on, so every connection to it is refused at once.
+    fn closed_port() -> u16 {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        listener.local_addr().expect("address").port()
+    }
+
+    #[test]
+    fn a_creation_whose_cleanup_cannot_reach_the_server_strands_its_session() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut rf = RunFile::fixture(dir.path());
+        rf.ports = vec![closed_port()];
+        let stranded = Stranded::default();
+        rf.within = Some(Within {
+            env: fastgate_base::env::LaunchEnv::default(),
+            until: Instant::now(),
+            stranded: stranded.clone(),
+        });
+        let planned = copy::plan_with(&rf.run, 1, |_| Ok("pw".into())).expect("plan");
+        assert!(!discard(&rf, 0, None, &planned), "nothing was dropped");
+        assert!(stranded.is_set(), "the session gives no more copies");
+    }
 }
