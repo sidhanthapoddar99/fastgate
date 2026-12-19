@@ -443,7 +443,7 @@ impl<'a> Run<'a> {
                 name,
                 &pending.key,
                 pending.before.inputs().whole(),
-                note.ignored_pass.as_mut(),
+                note.ignored_pass.as_ref(),
             );
         }
     }

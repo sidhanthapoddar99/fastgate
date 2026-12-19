@@ -8,6 +8,7 @@ fn blank() -> Changes {
         paths: Vec::new(),
         partial: false,
         protected: 0,
+        removed: 0,
     }
 }
 
@@ -16,8 +17,6 @@ fn baseline(count: usize) -> Baseline {
         origin: "run".into(),
         part: "a".repeat(64),
         count,
-        restricted: false,
-        public: BTreeSet::new(),
     }
 }
 
@@ -35,18 +34,19 @@ fn only_covered_ranges_can_explain_a_truncated_map() {
     let part = "a".repeat(64);
     trace::write(&path, &part, &map, |_| false).unwrap();
     assert!(fs::metadata(&path).unwrap().len() <= 1 << 20);
-    let (first, _) = map.pop_first().unwrap();
+    map.pop_first().unwrap();
     let last = map.last_key_value().unwrap().0.clone();
     map.insert(last.clone(), [2; 32]);
     map.insert(format!("gen/{:092}x", 10_000), [2; 32]);
     map.insert("z".into(), [2; 32]);
     let mut delta = blank();
-    trace::compare(&path, &mut baseline(20_000), &map, &mut delta).unwrap();
+    trace::compare(&path, &baseline(20_000), &map, &mut delta).unwrap();
     assert!(delta.partial);
+    assert_eq!(delta.removed, 1);
     assert_eq!(
         serde_json::to_value(delta.paths).unwrap(),
         serde_json::json!([
-            {"path":first,"change":"removed"}, {"path":last,"change":"changed"},
+            {"path":last,"change":"changed"},
             {"path":"z","change":"added"}
         ])
     );
@@ -65,7 +65,7 @@ fn a_missing_damaged_or_replaced_slot_supplies_no_evidence() {
     let part = "a".repeat(64);
     let missing = || {
         let mut changes = blank();
-        assert!(trace::compare(&path, &mut baseline(4), &map, &mut changes).is_none());
+        assert!(trace::compare(&path, &baseline(4), &map, &mut changes).is_none());
         assert!(changes.paths.is_empty());
     };
     missing();
@@ -159,7 +159,7 @@ fn protected_components_never_enter_the_trace_or_any_kind_of_difference() {
     let fixture = Fixture::new();
     let store = &fixture.store;
     let path = store.ignored_slot(fixture.root.path(), "protected");
-    let mut old = baseline(2);
+    let old = baseline(2);
     let one = Entries::from([
         ("data/.env.local/a".into(), [1; 32]),
         ("data/.env.local/b".into(), [2; 32]),
@@ -172,9 +172,15 @@ fn protected_components_never_enter_the_trace_or_any_kind_of_difference() {
     assert_eq!(added.protected, 2);
     assert!(added.paths.is_empty());
     let mut diff = blank();
-    trace::compare(&path, &mut old, &Entries::new(), &mut diff).unwrap();
-    assert_eq!(diff.protected, 2);
+    trace::compare(&path, &old, &Entries::new(), &mut diff).unwrap();
+    assert_eq!(diff.removed, 2);
     assert!(diff.paths.is_empty());
+    let mut mixed = one;
+    mixed.insert("public".into(), [3; 32]);
+    let mut diff = blank();
+    trace::compare(&path, &old, &mixed, &mut diff).unwrap();
+    assert_eq!(diff.paths[0].path, "public");
+    assert_eq!(diff.protected, 0);
 }
 
 #[test]
@@ -224,4 +230,27 @@ fn holding_the_trace_writer_keeps_pass_lookup_and_confirmation_available() {
     })
     .unwrap();
     confirmed();
+}
+
+#[test]
+fn a_name_from_the_omitted_middle_is_never_shown_on_removal() {
+    let f = Fixture::new();
+    let slot = f.store.ignored_slot(f.root.path(), "t");
+    let wide = files(20_000);
+    let secret = wide.keys().nth(10_000).unwrap();
+    trace::write(&slot, &baseline(wide.len()).part, &wide, |name| {
+        name == secret
+    })
+    .unwrap();
+    let narrow = Entries::from([(secret.clone(), [1; 32])]);
+    let mut changes = blank();
+    trace::compare(&slot, &baseline(wide.len()), &narrow, &mut changes).unwrap();
+    assert!(changes.partial && changes.paths.is_empty());
+    let old = baseline(1);
+    trace::write(&slot, &old.part, &narrow, |_| false).unwrap();
+    let mut removed = blank();
+    trace::compare(&slot, &old, &Entries::new(), &mut removed).unwrap();
+    assert!(removed.paths.is_empty());
+    assert_eq!(removed.removed, 1);
+    assert!(!serde_json::to_string(&removed).unwrap().contains(secret));
 }

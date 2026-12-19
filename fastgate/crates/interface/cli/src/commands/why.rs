@@ -232,6 +232,15 @@ fn describe_ignored(text: &mut String, detail: &serde_json::Value) {
             );
         }
     }
+    if let Some(count) = detail["removed"].as_u64() {
+        let files = if count == 1 { "file" } else { "files" };
+        let qualifier = if detail["partial"] == true {
+            "at least "
+        } else {
+            ""
+        };
+        let _ = writeln!(text, "    {qualifier}{count} ignored {files} removed");
+    }
     if let Some(count) = detail["protected"].as_u64() {
         let files = if count == 1 { "file" } else { "files" };
         let qualifier = if detail["partial"] == true {

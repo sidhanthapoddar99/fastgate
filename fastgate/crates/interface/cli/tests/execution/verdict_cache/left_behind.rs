@@ -107,10 +107,9 @@ fn ignored_paths_are_compared_with_the_pass_and_frozen_for_why() {
     assert_eq!(
         detail,
         &serde_json::json!({
-            "origin": first["run_id"], "partial": false,
+            "origin": first["run_id"], "partial": false, "removed": 1,
             "paths": [
                 {"path":"gen/a.txt", "change":"changed"},
-                {"path":"gen/b.txt", "change":"removed"},
                 {"path":"gen/c.txt", "change":"added"}
             ]
         })
@@ -119,11 +118,14 @@ fn ignored_paths_are_compared_with_the_pass_and_frozen_for_why() {
     for args in [vec!["why", "t"], vec!["why", "t", "--run", id, "--json"]] {
         let out = project.sample.kept_command().args(&args).output().unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
-        assert!(out.status.success() && text.contains("gen/b.txt"), "{text}");
+        assert!(
+            out.status.success() && !text.contains("gen/b.txt"),
+            "{text}"
+        );
         assert!(!text.contains("secret contents"), "{text}");
         if args.len() == 2 {
             assert!(
-                text.contains("removed") && text.contains("gen/c.txt"),
+                text.contains("1 ignored file removed") && text.contains("gen/c.txt"),
                 "{text}"
             );
             let same = project.reused("replacement pass");

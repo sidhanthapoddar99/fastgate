@@ -28,23 +28,23 @@ pub(super) fn write(
     part: &str,
     files: &Entries,
     hide: impl Fn(&str) -> bool,
-) -> io::Result<bool> {
+) -> io::Result<()> {
     if part.len() != PART {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let mut bytes = Vec::with_capacity((HEADER + files.len().saturating_mul(96)).min(PAYLOAD));
     bytes.extend_from_slice(part.as_bytes());
     bytes.resize(HEADER, 0);
-    let mut restricted = false;
+    let mut omitted = false;
     let mut keep = |name: &str| {
+        // Fixed credential paths can be recognised again. A rotated
+        // secret cannot, so only those omissions make pairings uncertain.
         if protected(name) {
             return false;
         }
-        if hide(name) {
-            restricted = true;
-            return false;
-        }
-        true
+        let skip = hide(name);
+        omitted |= skip;
+        !skip
     };
     let half = HEADER + (PAYLOAD - HEADER) / 2;
     let (seen, front) = append(&mut bytes, files.iter(), half, &mut keep);
@@ -56,14 +56,14 @@ pub(super) fn write(
         &mut keep,
     );
     bytes[PART..PART + 4].copy_from_slice(&(front as u32).to_le_bytes());
-    bytes[PART + 4] = 4 + u8::from(back < rest);
+    bytes[PART + 4] = 8 | u8::from(back < rest) | (u8::from(omitted) << 1);
     let sealed = sealed::seal(&bytes);
     with_writer(path, |path| {
         let pending = stage(path, &sealed)?;
         std::fs::rename(pending, path)
-    })?;
-    Ok(restricted)
+    })
 }
+
 pub(super) fn stage(path: &Path, bytes: &[u8]) -> io::Result<std::path::PathBuf> {
     use std::io::Write;
     let pending = path.with_file_name(maintenance::IGNORED_PENDING);
@@ -110,7 +110,7 @@ fn append<'a>(
 
 pub(super) fn compare(
     path: &Path,
-    old: &mut Baseline,
+    old: &Baseline,
     now: &Entries,
     changes: &mut Changes,
 ) -> Option<()> {
@@ -120,11 +120,10 @@ pub(super) fn compare(
         return None;
     }
     let front = u32::from_le_bytes(*take(&mut data)?) as usize;
-    let partial = match *take(&mut data)? {
-        [4] => false,
-        [5] => true,
-        _ => return None,
-    };
+    let [flags] = *take(&mut data)?;
+    if flags & !3 != 8 {
+        return None;
+    }
     let mut rows = Vec::with_capacity(data.len() / 96);
     while !data.is_empty() {
         let len = u16::from_le_bytes(*take(&mut data)?) as usize;
@@ -136,18 +135,14 @@ pub(super) fn compare(
     if rows.len() > old.count || !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         return None;
     }
-    changes.partial = partial;
-    if old.restricted {
-        changes.public_only(&rows, now, old);
-    } else if !partial {
+    changes.partial = flags & 1 != 0;
+    if flags & 2 != 0 {
+        changes.with_omissions(&rows, now, old.count);
+    } else if !changes.partial {
         changes.compare(&rows, now.iter());
-        let hidden = old.count - rows.len();
-        if hidden > 0 {
-            if changes.partial {
-                changes.protected = 0;
-            } else {
-                changes.count_hidden(hidden, changes.protected);
-            }
+        if old.count > rows.len() {
+            let unpaired = std::mem::take(&mut changes.protected);
+            changes.count_unpaired(old.count - rows.len(), unpaired);
         }
     } else {
         let (head, tail) = rows.split_at(front);
@@ -159,7 +154,6 @@ pub(super) fn compare(
             let range = (Bound::Included(*start), Bound::Unbounded);
             changes.compare(tail, now.range::<str, _>(range));
         }
-        // A missing middle cannot establish how many unnamed rows changed.
         changes.protected = 0;
     }
     Some(())

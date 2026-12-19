@@ -323,6 +323,7 @@
           "properties": {
             "origin": { "type": "string" },
             "partial": { "type": "boolean" },
+            "removed": { "type": "integer", "minimum": 1, "description": "Count of removals. Removed names are never included. A lower bound for partial comparisons." },
             "protected": { "type": "integer", "minimum": 1, "description": "Count of differing entries whose names are withheld. A lower bound for partial comparisons." },
             "paths": {
               "type": "array",
@@ -333,7 +334,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "path": { "type": "string" },
-                  "change": { "enum": ["added", "removed", "changed"] }
+                  "change": { "enum": ["added", "changed"] }
                 }
               }
             }
