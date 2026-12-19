@@ -151,6 +151,7 @@ fn cargo_hint_respects_an_unselected_reader_of_a_sibling_program() {
     for command in [
         "command=['sh','check']\nreads=['scratch/rust/release/tool']",
         "cwd='scratch'\ncommand=['rust/release/tool']",
+        "cwd='scratch/tests'\ncommand=['../rust/release/tool']",
     ] {
         let s = project("", REPLACE);
         let body = common::project_text(s.dir.path().join("fastgate.toml")).unwrap();
@@ -158,6 +159,7 @@ fn cargo_hint_respects_an_unselected_reader_of_a_sibling_program() {
             "[target.reader]\nboundary='fixture'\nselection='opt-in'\nrunner='command'\n{command}\n"
         );
         s.write("scratch/rust/release/tool", "program");
+        s.write("scratch/tests/keep", "cwd");
         s.write("fastgate.toml", &format!("{body}\n{reader}"));
         common::commit(s.dir.path(), "another target reads a program in this tree");
         let remedy = blocked(&s, "scratch/rust/debug/app.d");

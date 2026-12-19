@@ -116,7 +116,8 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
 // can embed a path, and a direct operand can be relative to the target.
 fn mentions_tree(cwd: &Path, word: &str, absolute: &Path, root: &str) -> bool {
     let word = word.replace('\\', "/");
-    word.contains(root)
+    parent_reference(&word)
+        || word.contains(root)
         || cwd.join(&word).starts_with(absolute)
         || absolute
             .strip_prefix(cwd)
@@ -125,21 +126,34 @@ fn mentions_tree(cwd: &Path, word: &str, absolute: &Path, root: &str) -> bool {
             .is_some_and(|relative| word.contains(&relative))
 }
 
+// Resolving a parent component may cross a link, even in a tool argument
+// such as --input=../bin. Suppress advice when the destination is uncertain.
+fn parent_reference(word: &str) -> bool {
+    word.contains("../") || word == ".." || word.ends_with("/..")
+}
+
 fn tool_reads(kind: &RunKind, cwd: &Path, root: &Path) -> bool {
     let paths = match kind {
         RunKind::PerFile(per_file) => &per_file.files,
         RunKind::Suite(suite) => {
-            if suite
-                .executable
-                .as_ref()
-                .is_some_and(|exe| cwd.join(exe).starts_with(root))
-            {
+            if suite.executable.as_ref().is_some_and(|exe| {
+                cwd.join(exe).starts_with(root)
+                    || exe
+                        .components()
+                        .any(|c| c == std::path::Component::ParentDir)
+            }) {
                 return true;
             }
             &suite.paths
         }
         _ => return false,
     };
+    if paths
+        .iter()
+        .any(|path| parent_reference(&path.replace('\\', "/")))
+    {
+        return true;
+    }
     let reads: Vec<_> = paths
         .iter()
         .map(|path| Pattern::in_file(path.clone(), cwd))
