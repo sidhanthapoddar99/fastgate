@@ -79,26 +79,37 @@ impl Preparation {
     }
 
     pub fn worker_changes(&self, bytes: &[u8]) -> (Vec<PathBuf>, usize) {
-        // One name may supply both a file revision and a directory
-        // revision (for example a link to a directory).
+        // An installed package can supply the same revision twice, as an
+        // installation record and as the parent of its manifest. Match rows
+        // one for one before counting changed paths.
         let mut old = BTreeMap::new();
         for row in bytes.as_chunks::<{ Self::ROW }>().0 {
             let mut id = [0; 16];
             id.copy_from_slice(&row[..16]);
-            old.insert((id, &row[16..32]), &row[32..]);
+            let (count, _) = old
+                .entry((id, &row[16..32]))
+                .or_insert((0usize, &row[32..]));
+            *count += 1;
         }
         let mut paths = BTreeSet::new();
         let mut parents = BTreeSet::new();
         let mut current = BTreeMap::new();
         for (name, id, revision) in self.details() {
             current.insert(id, name);
-            if old.remove(&(id, revision)).is_none() {
-                paths.insert(name);
-                parents.extend(name.ancestors().skip(1));
+            if let Some((count, _)) = old.get_mut(&(id, revision))
+                && *count > 0
+            {
+                *count -= 1;
+                continue;
             }
+            paths.insert(name);
+            parents.extend(name.ancestors().skip(1));
         }
         let mut removed = BTreeSet::new();
-        for ((id, _), parent) in old {
+        for ((id, _), (count, parent)) in old {
+            if count == 0 {
+                continue;
+            }
             if let Some(&name) = current.get(&id) {
                 paths.insert(name);
                 parents.extend(name.ancestors().skip(1));
