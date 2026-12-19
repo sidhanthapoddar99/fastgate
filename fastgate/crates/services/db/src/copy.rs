@@ -210,15 +210,23 @@ fn drop_owned(
     timings: &mut DropTimings,
 ) -> Result<(), crate::wire::PgError> {
     let proof = ownership::inspect(mgmt, copy)?;
-    if proof.role_owns_other_databases {
-        return Err(crate::wire::PgError::Protocol(
-            "the copy role still owns other databases".into(),
-        ));
-    }
     if proof.present && !proof.published {
         return Err(crate::wire::PgError::Protocol(
             "the database lacks the copy ownership marker".into(),
         ));
+    }
+    if proof.role_owns_other_databases {
+        // The marked role is made for this copy alone and cannot give a database away, so what it
+        // owns its case's tests created, and a suite stopped partway leaves them behind.
+        elapsed(&mut timings.drop_database_us, || {
+            for other in ownership::others(mgmt, copy)? {
+                mgmt.execute(&format!(
+                    "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+                    q(&other)
+                ))?;
+            }
+            Ok::<_, crate::wire::PgError>(())
+        })?;
     }
     if proof.published {
         elapsed(&mut timings.drop_database_us, || {

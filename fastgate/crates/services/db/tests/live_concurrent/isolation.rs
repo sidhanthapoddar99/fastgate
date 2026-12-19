@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn createdb_is_exact_and_unmarked_extra_databases_are_kept(root: &Path) {
+pub(super) fn createdb_is_exact_and_what_a_copy_created_goes_with_it(root: &Path) {
     let db = database(root, &home().marks());
     let options = SessionOptions {
         capacity: Some(Capacity {
@@ -39,33 +39,30 @@ pub(super) fn createdb_is_exact_and_unmarked_extra_databases_are_kept(root: &Pat
     );
     assert_isolated(&session, &db, &[&regular, &other], &privileged);
     assert!(handout::copy(run_file, Some("suite::privileged")).is_err());
-    let refused = handout::drop(run_file, &privileged.name).unwrap_err();
-    assert!(
-        refused.cause.contains("still owns other databases"),
-        "{refused}"
-    );
-    assert!(
-        raw.query("SELECT 1").is_ok(),
-        "the refused cleanup keeps the marked copy too"
-    );
     let mut mgmt = session
         .file
         .management(privileged.shard)
         .expect("management");
-    assert!(
-        !mgmt
-            .query("SELECT oid FROM pg_database WHERE datname = 'owned_extra'")
-            .expect("query")
-            .is_empty()
-    );
-    mgmt.execute("DROP DATABASE owned_extra")
-        .expect("clean up the fixture database");
-    handout::drop(run_file, &privileged.name).expect("retire the case after its own cleanup");
+    mgmt.execute("CREATE DATABASE kept_extra")
+        .expect("a database the copy's role does not own");
+    // A case stopped before its teardown leaves what it created; the copy's drop takes it along.
+    handout::drop(run_file, &privileged.name).expect("the copy and what it created are dropped");
     handout_phases(&session.file.cases_dir, &privileged.name);
+    assert!(
+        raw.query("SELECT 1").is_err(),
+        "the case's connection was ended"
+    );
     let rows = mgmt
-        .query("SELECT datname FROM pg_database WHERE datname = 'owned_extra'")
+        .query("SELECT datname FROM pg_database WHERE datname IN ('owned_extra', 'kept_extra')")
         .expect("database list");
-    assert!(rows.is_empty(), "the extra database was dropped");
+    let names: Vec<_> = rows.iter().filter_map(|row| row[0].as_deref()).collect();
+    assert_eq!(
+        names,
+        ["kept_extra"],
+        "only what the copy's role owned was dropped"
+    );
+    mgmt.execute("DROP DATABASE kept_extra")
+        .expect("clean up the fixture database");
     assert!(
         ordinary.query("SELECT 1").is_ok(),
         "the other case remains usable"

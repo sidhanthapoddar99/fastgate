@@ -68,7 +68,7 @@ fn concurrent_live() {
         cases_at_once_each_get_a_copy_of_their_own(root);
         isolation::sized_runs_reserve_capacity_until_cleanup(root);
         isolation::unsized_copies_reserve_capacity_before_opening_connections(root);
-        isolation::createdb_is_exact_and_unmarked_extra_databases_are_kept(root);
+        isolation::createdb_is_exact_and_what_a_copy_created_goes_with_it(root);
         control::control_connection_owns_its_handouts(root);
         a_run_prepares_one_copy_for_each_worker_slot(root);
         control::parked_worker_copy_yields_its_active_slot(root);

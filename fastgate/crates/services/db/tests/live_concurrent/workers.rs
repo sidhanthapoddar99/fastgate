@@ -195,16 +195,13 @@ fn check_workers(target: &Target, bound: &fastgate_db::bind::Bound) {
         );
     }
     first.execute("DROP DATABASE worker_extra").unwrap();
+    // The second worker's suite stops without its teardown; its database goes with its copy.
     let failures = target.close();
+    assert!(failures.is_empty(), "{failures:?}");
     assert!(
-        failures
-            .iter()
-            .any(|d| d.cause.contains("still owns other databases"))
+        second.query("SELECT 1").is_err(),
+        "the copy and what its login created are dropped, connections and all"
     );
-    second
-        .execute("DROP DATABASE worker_extra")
-        .expect("only its worker may retire the database");
-    assert!(target.close().is_empty());
 }
 
 #[test]
