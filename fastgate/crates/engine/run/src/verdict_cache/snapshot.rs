@@ -259,7 +259,7 @@ impl Reader<'_> {
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
-                .derived(target, (environment, launched), listing.files())?
+                .derived(target, (environment, launched), listing)?
                 .unwrap_or_default(),
         };
         // The key of a target that may read any listed file in its reach needs the bytes of each.
@@ -445,13 +445,13 @@ impl Reader<'_> {
         Ok(facts)
     }
 
-    /// What the target's language adds to its inputs at the look `files`, `None` for a command,
+    /// What the target's language adds to its inputs at `listing`, `None` for a command,
     /// which has none. A language that cannot name its toolchain proves no pass.
     fn derived(
         &self,
         target: &str,
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
-        files: &Arc<Files>,
+        listing: &Listing<'_>,
     ) -> Result<Option<PassInputs>, Unkeyable> {
         let run = &self.loaded.config.runs[target];
         if matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_)) {
@@ -459,9 +459,30 @@ impl Reader<'_> {
         }
         let ask = |query: &ToolQuery| {
             let settled_by = self.languages.settled_by(run, query);
-            let place = (files, &settled_by[..]);
-            self.answers
-                .ask_settled(query, (environment, launched), place)
+            let place = (listing, &settled_by[..]);
+            self.answers.ask_settled_at(
+                query,
+                (environment, launched),
+                place,
+                |answer, settlers| {
+                    let sub_ask = |sub: &ToolQuery| {
+                        let sub_by = self.languages.settled_by(run, sub);
+                        self.answers.ask_settled_at(
+                            sub,
+                            (environment, launched),
+                            (listing, &sub_by[..]),
+                            |sub_ans, sub_set| {
+                                self.languages
+                                    .settled_answer(run, sub, sub_ans, sub_set, &|_| {
+                                        Err("nested settled query not supported".into())
+                                    })
+                            },
+                        )
+                    };
+                    self.languages
+                        .settled_answer(run, query, answer, settlers, &sub_ask)
+                },
+            )
         };
         self.languages
             .pass_inputs(&self.loaded.root, run, launched, &ask)

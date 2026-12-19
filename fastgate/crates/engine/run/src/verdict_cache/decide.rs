@@ -332,14 +332,11 @@ impl<'a> Run<'a> {
     /// The second look at every match, side by side through a fresh listing made after every first
     /// look ended, then the config and each target's cache generation, read once more.
     fn confirm_all(&mut self, matched: Vec<Matched>, lookups: Listing<'a>, decided: &mut Decided) {
-        if self.answers.has_shared() {
-            // A worker that matched a cached pass using coordinator pre-run metadata asks Cargo
-            // fresh before confirming reuse.
-            self.answers.reset();
-        }
+        self.answers.begin_confirmation();
         let confirmations = match lookups.next(until()) {
             Ok(confirmations) => confirmations,
             Err(why) => {
+                self.answers.discard_confirmation();
                 for found in matched {
                     self.refuse(&found.looked.target, why.0.clone());
                 }
@@ -360,10 +357,14 @@ impl<'a> Run<'a> {
             pending.before.verify_unchanged(&after, None)
         });
         let mut confirmed = Vec::new();
+        let mut changed = false;
         for (found, outcome) in matched.into_iter().zip(outcomes) {
             match outcome {
                 Ok(()) => confirmed.push(found),
-                Err(why) => self.refuse(&found.looked.target, why.0),
+                Err(why) => {
+                    changed = true;
+                    self.refuse(&found.looked.target, why.0);
+                }
             }
         }
         // One config check after every second look covers each of them.
@@ -380,6 +381,7 @@ impl<'a> Run<'a> {
         });
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
             if let Err(why) = outcome {
+                changed = true;
                 self.refuse(&found.looked.target, why.0);
                 continue;
             }
@@ -394,6 +396,10 @@ impl<'a> Run<'a> {
                     decided.sampled.insert(target);
                 }
             }
+        }
+        if changed {
+            // Discard settled probes from a changed snapshot while preserving coordinator records.
+            self.answers.discard_confirmation();
         }
     }
 

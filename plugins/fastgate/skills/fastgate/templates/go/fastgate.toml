@@ -13,3 +13,6 @@
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
+
+[gate]                       # fastgate has no Go lint or typecheck unit, so the gate checks nothing there.
+without = ["lint", "typecheck"]  # Say so, or `fastgate gate` exits 3 (FG9014). `go test` still compiles.

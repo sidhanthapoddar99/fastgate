@@ -242,3 +242,78 @@ fn the_list_is_kept_only_while_the_look_holds_the_files_that_name_the_modules() 
         assert_eq!(answers.calls(), calls, "{place}");
     }
 }
+
+#[test]
+fn holds_rejects_linked_parents_and_private_paths() {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    std::fs::create_dir(root.join("real")).unwrap();
+    std::fs::write(root.join("real/modules.txt"), "# v\n").unwrap();
+    fastgate_base::fs::link::symlink(&root.join("real"), &root.join("vendor"))
+        .expect("creating directory symlink");
+    std::fs::write(root.join(".env"), "SECRET=1\n").unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    assert!(
+        Command::new("git")
+            .args(["add", "--", "real/modules.txt", ".env"])
+            .current_dir(&root)
+            .env_clear()
+            .env("PATH", &path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let files = fixture.look();
+    assert!(super::holds(&files, &root.join("real/modules.txt")));
+    assert!(
+        !super::holds(&files, &root.join("vendor/modules.txt")),
+        "linked parent must be rejected even when target is tracked"
+    );
+    assert!(
+        !super::holds(&files, &root.join(".env")),
+        "forbidden credential path must be rejected"
+    );
+}
+
+#[test]
+fn holds_answer_rejects_appearing_ignored_private_name_for_embeds_without_reading_it() {
+    use crate::language::SettledAnswer;
+    use fastgate_cache::files::ignored::Entries;
+
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let files = fixture.look();
+    // Synthetic inventories only: no private file exists on disk or is ever opened.
+    let before = Entries::from_paths([]);
+    let after = Arc::new(Entries::from_paths([(
+        "app/testdata/.env.local".into(),
+        false,
+    )]));
+
+    let with_embed = SettledAnswer {
+        folders: vec![root.clone()],
+        skip_ignored: |_, _| false,
+        ..SettledAnswer::default()
+    };
+    assert!(
+        !super::holds_answer(
+            &files,
+            Some(&before),
+            || Some(Arc::clone(&after)),
+            &with_embed
+        ),
+        "embed-aware check must decline reuse when an ignored private filename appears"
+    );
+
+    let without_embed = SettledAnswer {
+        folders: vec![root],
+        skip_ignored: |path, is_folder| {
+            !is_folder && fastgate_base::forbidden(std::path::Path::new(path))
+        },
+        ..SettledAnswer::default()
+    };
+    assert!(
+        super::holds_answer(&files, Some(&before), || Some(after), &without_embed),
+        "non-embedding target keeps ordinary reuse when an ignored private filename appears"
+    );
+}

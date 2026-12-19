@@ -295,3 +295,52 @@ fn pass_env_lc_all_wins_over_target_lang_drop() {
         project.assert_seen(&[("LC_ALL", Some("C")), ("LANG", Some("de_DE.UTF-8"))]);
     }
 }
+
+#[test]
+fn systemd_names_owned_by_applications_reach_the_test_and_its_key() {
+    let project = Project::new(RUST_TARGET, PROBE);
+    let run = |address| {
+        let (exit, report) = project.run_target(
+            "rust",
+            &[],
+            &[
+                ("REMOTE_ADDR", address),
+                ("CACHE_DIRECTORY", "/fixture/cache"),
+                ("EXIT_CODE", "42"),
+            ],
+        );
+        assert_eq!(exit, 0, "{report}");
+        project.assert_seen(&[
+            ("REMOTE_ADDR", Some(address)),
+            ("CACHE_DIRECTORY", Some("/fixture/cache")),
+            ("EXIT_CODE", Some("42")),
+        ]);
+    };
+    run("192.0.2.1");
+    run("192.0.2.2");
+    assert_eq!(project.count(), 2);
+}
+
+#[test]
+fn systemd_name_explicit_in_the_target_reaches_the_test_and_its_key() {
+    let config = |value: &str| format!("{RUST_TARGET}env.MEMORY_PRESSURE_WATCH = '{value}'\n");
+    let project = Project::new(&config("first"), PROBE);
+    let (exit, first) = project.run_target("rust", &[], &[("MEMORY_PRESSURE_WATCH", "unit-a")]);
+    assert_eq!(exit, 0, "{first}");
+    project.assert_seen(&[("MEMORY_PRESSURE_WATCH", Some("first"))]);
+    let ambient = [("MEMORY_PRESSURE_WATCH", "unit-b")];
+    project.assert_reuses_origin("rust", &ambient, first["run_id"].as_str().unwrap());
+
+    let root = project.sample.dir.path();
+    crate::common::write_project(root.join("fastgate.toml"), config("second")).unwrap();
+    crate::common::commit(root, "change explicit pressure setting");
+    let (exit, changed) = project.run_target("rust", &[], &ambient);
+    assert_eq!(exit, 0, "{changed}");
+    assert_eq!(project.count(), 2, "{changed}");
+    project.assert_seen(&[("MEMORY_PRESSURE_WATCH", Some("second"))]);
+    assert_eq!(
+        changed["targets"][0]["cache"]["changed_environment"],
+        serde_json::json!(["MEMORY_PRESSURE_WATCH"]),
+        "{changed}"
+    );
+}

@@ -395,7 +395,7 @@ components = ["clippy", "rustfmt"]
 - Format the whole project once before the first `fastgate gate`, because that first change to `fastgate.toml` checks every file.
 - A `command` target with `rung = "lint"` loads, but `gate` and `lint` do not run it. Run such a linter from the project's own gate (`09_wiring.md`).
 - No unit edits a file. Run the tool's own fix command to fix findings.
-- `fastgate gate` cannot pass while its lint or typecheck rung has no unit (FG9014). When the project has none on purpose, say so: `[gate]` then `without = ["lint", "typecheck"]`, or only the one. A rung listed there must have no unit (FG2013).
+- `fastgate gate` cannot pass while its lint or typecheck rung has no unit (FG9014). When the project has none on purpose, say so: `[gate]` then `without = ["lint", "typecheck"]`, or only the one. A rung listed there must have no unit (FG2013). A Rust project whose only unit is Clippy as `"lint"` lists `typecheck`, because that Clippy run already type-checks every crate and a second one only costs time.
 
 ### Clippy and rustfmt
 
@@ -508,6 +508,7 @@ env = { TEST_DATABASE_URL = "{url}" }
 - The target takes no `case-wrap` and no `doc = true`. Doctests and the build see no database.
 - A template that does not build, or a copy that cannot be made, ends the run with exit 3.
 - The target reuses its pass. The image, the `inputs`, the files that `build-template` names and the commands of the hooks below count too.
+- In a run over a change, a changed, new or deleted file that the `inputs` match, or that a word of `build-template` or of a hook below names, selects every target on the database, wherever the file lies. `fastgate plan` gives it the reason `database`.
 
 Commands around each copy, each a table with `command` and, optionally, `cases` (globs over case names):
 
@@ -631,6 +632,7 @@ reads = ["api/input"]
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
 | `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days` and `old-builds-keep`. The older `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key |
+| `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes. A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
 
 ## Room for stored passes
@@ -655,8 +657,8 @@ fastgate removes variables that belong to one terminal or login session, because
 | terminal and shell | `TERM`, `TERM_PROGRAM`, `COLORTERM`, `COLORFGBG`, `LS_COLORS`, `PAGER`, `LESS`, `SHLVL`, `PWD`, `OLDPWD`, and the variables of tmux, screen, Zellij and each terminal program |
 | editor | the `VSCODE_*` variables of its terminal, and `TERMINAL_EMULATOR` |
 | agent | `AI_AGENT`, `CLAUDECODE`, `CLAUDE_CODE_*`, `GEMINI_CLI`, `CODEX_SANDBOX`, `CODEX_THREAD_ID` and others that name one session, and the variables by which other agents, such as Cursor, Copilot, Amp and Goose, say that they are there. `AGENT` goes only when it names a known agent. `CODEX_HOME` and `CODEX_API_KEY` stay |
-| desktop and login | `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `GPG_AGENT_INFO`, `XDG_SESSION_*` |
-| systemd | `INVOCATION_ID`, `JOURNAL_STREAM`, `MANAGERPID` |
+| desktop and login | `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `GPG_AGENT_INFO`, `XDG_SEAT`, `XDG_VTNR`, `XDG_SESSION_*` |
+| systemd | what it sets for one start of a service, its service protocol and its pressure watch: `INVOCATION_ID`, `MANAGERPID`, `MANAGERPIDFDID`, `SYSTEMD_EXEC_PID`, `JOURNAL_STREAM`, `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_PIDFDID`, `LISTEN_FDNAMES`, `NOTIFY_SOCKET`, `WATCHDOG_PID`, `WATCHDOG_USEC`, `MEMORY_PRESSURE_WATCH`, `MEMORY_PRESSURE_WRITE`, `CPU_PRESSURE_WATCH`, `CPU_PRESSURE_WRITE`, `IO_PRESSURE_WATCH` and `IO_PRESSURE_WRITE`. Its folder and hook variables, such as `STATE_DIRECTORY` or `EXIT_STATUS`, stay, because a test may read them |
 | locale | on Linux and macOS, `LANG`, `LANGUAGE` and `LC_*`, replaced by one `LC_ALL`: `C.UTF-8`, else `en_US.UTF-8`, else `C` |
 
 | To | Write |

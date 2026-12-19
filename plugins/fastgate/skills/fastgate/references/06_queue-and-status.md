@@ -10,6 +10,8 @@ The queue shares CPU across runs. Once a run has started and the machine has a f
 
 A suite that may take 10 s or more, or one fastgate has not measured yet, waits a moment rather than start on fewer than 2 threads, or a quarter of the most it could get when that is more. It waits at most a twentieth of its best recorded time, between 1 and 10 s, and then starts on what is free. A run alone on an idle machine never waits for this, and a run that will not wait starts on what is free at once.
 
+A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them, up to what its first memory grant covers. Targets that start later use them, and so do the cases of a running Rust target. A command that already runs keeps the threads it started with, because it read its count when it started.
+
 | Command | Shows |
 |---|---|
 | `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script |
@@ -66,11 +68,13 @@ fastgate queue exec --threads 1-4 --memory 8GiB -- make docs
 - It exits 1 when the command exits with any other code than 0.
 - `--estimate <key>` uses the peaks of earlier runs with the same key, so a command that asks for much and uses little waits less.
 - `--set` takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` here. Any other key stops with FG2038.
-- Inside a run, as in a target's own command, `queue exec` takes its threads from that run's grant. A request for more threads than the run still holds stops at once with FG8006 and exit 2, instead of waiting, because a run's grant only shrinks: it hands back threads its targets can no longer use as they finish. Ask for a range, such as `--threads 1-4`.
+- Inside a run, as in a target's own command, `queue exec` takes its threads from that run's grant. A request for more threads than the run holds stops at once with FG8006 and exit 2, instead of waiting, because a run's grant never grows to meet such a request. Ask for a range, such as `--threads 1-4`.
 
 ## End a run
 
 `fastgate queue cancel <run>` ends a waiting or running run.
+
+When the fastgate command that started a run dies, such as when a tool's time limit kills it, the run's tests and builds are killed at once. You need not cancel it before you start again.
 
 When systemd gives no answer for a run, the run keeps its share until fastgate has proved that nothing started. You need do nothing, because the next waiting run proves it. `fastgate queue` names such a run and the command that settles it now. When that cancel fails with FG8015, try it again later.
 

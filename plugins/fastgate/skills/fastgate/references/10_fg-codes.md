@@ -38,7 +38,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6027 | 3 | a producer left a process running on Windows | Check the image and parent PID in the log. Make the command wait for its children. fastgate ends and logs a lone MSVC telemetry helper only when it can verify that the same build’s `link.exe` started `vctip.exe` and the Job then emptied |
 | FG6031 | 3 | fastgate cannot start its memory guard | In CI, follow `09_wiring.md` § In CI. On a person's machine, ask the user, because user systemd is broken there |
 | FG6036 | 3 | a file of a reused target changed during the run | `04_reuse.md` § How fastgate checks itself |
-| FG8006 | 2 | a request inside a run, such as a target's `fastgate queue exec`, asks for more threads than the run still holds | A run's grant only shrinks as its targets finish. Ask for fewer threads, or a range such as `--threads 1-4` (`06_queue-and-status.md` § Run another command in the queue) |
+| FG8006 | 2 | a request inside a run, such as a target's `fastgate queue exec`, asks for more threads than the run holds | A run's grant never grows to meet such a request. Ask for fewer threads, or a range such as `--threads 1-4` (`06_queue-and-status.md` § Run another command in the queue) |
 | FG8011 | 3 | `the gate could not lock the checkout` | Another gate or run works in this checkout. Wait for it to end |
 | FG8011 | 3 | `the admission deadline expired` | The target's `timeout` ended while the run still waited in the queue. Run again when `fastgate queue` shows room |
 | FG8024, FG8027 | 3, 1 | the run was stopped for memory, or a job hit its memory limit | `06_queue-and-status.md` § How memory is asked for. Most often, run the same command again |

@@ -57,6 +57,36 @@ pub struct Settles {
     pub rests_on: fn(&str) -> Option<Vec<PathBuf>>,
 }
 
+/// Checkout paths that a previously settled tool answer rests on.
+#[derive(Clone)]
+pub struct SettledAnswer {
+    /// Plain files that must be held by the checkout's look (neither external nor Git-ignored).
+    pub files: Vec<PathBuf>,
+    /// Folders inside the checkout that must hold no unexpected Git-ignored entries at either the
+    /// earlier or current observation.
+    pub folders: Vec<PathBuf>,
+    /// Build-output folders (such as `GOCACHE`) excluded from the ignored-entry check.
+    pub outputs: Vec<PathBuf>,
+    /// Whether a Git-ignored entry relative to a watched folder (with `is_folder`) cannot affect
+    /// this language's tool answer. Defaults to skipping nothing.
+    pub skip_ignored: fn(&str, bool) -> bool,
+    /// Whether an unhashed (omitted-by-scope) checkout path under a watched folder can affect this
+    /// language's tool answer. Defaults to treating every omitted path as relevant.
+    pub omitted_affects: fn(&str) -> bool,
+}
+
+impl Default for SettledAnswer {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            folders: Vec::new(),
+            outputs: Vec::new(),
+            skip_ignored: |_, _| false,
+            omitted_affects: |_| true,
+        }
+    }
+}
+
 /// Runs a language's question and gives what the tool printed. Questions may be asked from several
 /// threads at once.
 pub type Ask<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + Sync + 'a;
@@ -181,6 +211,19 @@ pub trait Language: Sync {
     fn settled_by(&self, _query: &ToolQuery) -> Vec<Settles> {
         Vec::new()
     }
+
+    /// Checkout paths that an earlier `answer` to `query` rests on, given the fresh answers of its
+    /// settling questions and an `ask` hook for any follow-up tool query (such as `go mod edit -json`).
+    /// `None` means the answer cannot be vouched for and must be asked again.
+    fn settled_answer(
+        &self,
+        _query: &ToolQuery,
+        _answer: &str,
+        _settlers: &[(&ToolQuery, &str)],
+        _ask: &Ask<'_>,
+    ) -> Option<SettledAnswer> {
+        Some(SettledAnswer::default())
+    }
 }
 
 /// Where a target's build outputs go. One crate decides it for every target, because the build
@@ -271,6 +314,18 @@ impl<'a> Languages<'a> {
     pub fn settled_by(&self, run: &Run, query: &ToolQuery) -> Vec<Settles> {
         self.of(run)
             .map_or_else(Vec::new, |language| language.settled_by(query))
+    }
+
+    /// Checkout paths that an earlier `answer` to `query` rests on, from its own language.
+    pub fn settled_answer(
+        &self,
+        run: &Run,
+        query: &ToolQuery,
+        answer: &str,
+        settlers: &[(&ToolQuery, &str)],
+        ask: &Ask<'_>,
+    ) -> Option<SettledAnswer> {
+        self.of(run)?.settled_answer(query, answer, settlers, ask)
     }
 
     /// Every language's unexported variable prefixes.
