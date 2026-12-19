@@ -7,7 +7,7 @@ use super::load_args::{CONFIG_VARS, given, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, Severity, codes::cli};
-use fastgate_merge::{Driver, GateVerdict, Request, Stop};
+use fastgate_merge::{Driver, GateVerdict, Request, Stage, Stop};
 use fastgate_queue::launch::Interrupt;
 use fastgate_workspace::git::Repo;
 use std::io::{self, Write};
@@ -45,7 +45,8 @@ pub(crate) const SPEC: Spec = Spec {
             (
                 1,
                 "a conflict, a red gate, a dirty checkout, a failed version command, or the \
-                 receiving branch moved; nothing landed",
+                 receiving branch moved; nothing landed. Or the branch landed but a checkout's \
+                 files did not follow (FG3029)",
             ),
             (
                 2,
@@ -53,7 +54,8 @@ pub(crate) const SPEC: Spec = Spec {
             ),
             (
                 3,
-                "the gate could not run in full, or git is too old; nothing landed",
+                "the gate could not run in full, or git is too old; nothing landed. Or git gave \
+                 no answer and the branch moved elsewhere (FG3030)",
             ),
             (
                 130,
@@ -74,8 +76,13 @@ fn command() -> Command {
              checkout, then moved into the checkout that holds the branch, where its builds are \
              warm. `[merge] version` runs there and its edits are committed. `fastgate gate --all` \
              then checks that exact commit, and the receiving branch moves to it only while \
-             nobody else moved it. One merge lands on a repository at a time; a second one waits. \
-             `[merge] after` runs once it landed. `version` and `after` are the project's own \
+             nobody else moved it. The branch moves first and is never moved back; then the \
+             checkout that holds it, if one does, takes the new files, and when that fails the \
+             merge says so and prints the command that finishes it. One merge lands on a \
+             repository at a time; a second one waits. An interrupt while the merge waits for \
+             another run takes effect when that wait ends, and the merge then moves nothing. \
+             `[merge] after` runs once it landed, in the checkout that holds the receiving \
+             branch. `version` and `after` are the project's own \
              commands and run with the user's rights; fastgate itself never pushes.",
         )
         .arg(
@@ -144,7 +151,8 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     Ok(outcome(ended, &request, driver))
 }
 
-fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) -> Outcome {
+/// The first line: whether the branch landed, and where.
+fn headline(ended: &fastgate_merge::Ended, request: &Request) -> String {
     let report = &ended.report;
     let mut text = String::new();
     let into = report.into.as_deref().unwrap_or("the receiving branch");
@@ -163,8 +171,23 @@ fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) ->
                 request.branch
             ));
         }
+        (Some(Stop::Pending { checkout, .. }), Some(landed)) => text.push_str(&format!(
+            "Landed {} on {into}: {landed}; the files of {} did not follow\n",
+            request.branch,
+            checkout.display()
+        )),
+        (Some(Stop::Unknown { .. }), _) => text.push_str(&format!(
+            "Not known whether {} landed: {into} holds another commit\n",
+            request.branch
+        )),
         (Some(_), _) => text.push_str(&format!("Nothing landed: {into} did not move\n")),
     }
+    text
+}
+
+fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) -> Outcome {
+    let report = &ended.report;
+    let mut text = headline(&ended, request);
     let stages: Vec<String> = report
         .stages
         .iter()
@@ -180,6 +203,7 @@ fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) ->
             "stopped_at",
             ended.stop.as_ref().map(|stop| match stop {
                 Stop::Refused { stage, .. } | Stop::Interrupted { stage } => stage.name(),
+                Stop::Pending { .. } | Stop::Unknown { .. } => Stage::Land.name(),
             }),
         );
     // The branch landed, so a failed after-merge command is a warning: exit 1 says nothing landed.
@@ -189,7 +213,9 @@ fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) ->
         outcome = outcome.diagnostic(warned);
     }
     match ended.stop {
-        Some(Stop::Refused { why, .. }) => outcome.diagnostic(*why),
+        Some(Stop::Refused { why, .. } | Stop::Pending { why, .. } | Stop::Unknown { why }) => {
+            outcome.diagnostic(*why)
+        }
         Some(Stop::Interrupted { .. }) => outcome.exit(Exit::Interrupted),
         None => outcome,
     }

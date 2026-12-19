@@ -4,18 +4,22 @@
 //! Every step that writes takes the lock of the checkout it writes to, and only then checks again
 //! who holds which branch, where each branch is and that the checkout is clean, because all of it
 //! can change while the step waits. Each write names the ref it moves and the commit that ref must
-//! still hold, so git itself refuses a write the checks could not foresee.
+//! still hold, so git itself refuses a write the checks could not foresee. A branch moves before
+//! its checkout's files, and is never moved back: files that cannot follow are reported, with the
+//! command that finishes the move when the checkout still allows it.
 
+use crate::follow::{self, Behind};
+use crate::git::Swap;
 use crate::owner::{self, Untracked};
 use crate::resolve::{self, Found, refuse};
-use crate::{
-    Driver, Ended, GateVerdict, Report, Request, Stage, Stop, git, lease::Lease, moving, run,
-};
+use crate::{Driver, Ended, GateVerdict, Report, Request, Stage, Stop, git, lease::Lease, run};
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::codes::git as code;
 use fastgate_store::checkout_lock;
 use std::path::Path;
 use std::time::Instant;
+
+mod publish;
 
 /// What earlier stages left for later ones.
 struct Landing<'a> {
@@ -177,9 +181,9 @@ impl Landing<'_> {
         Ok(())
     }
 
-    /// Brings the branch's checkout to the merge commit, so the gate builds where it is warm. The
-    /// checkout's lock is held from here through the version commit, so no run reads a tree half
-    /// moved and no edit slips into the version commit.
+    /// Moves the branch to the merge commit, then its checkout's files, so the gate builds where it
+    /// is warm. The checkout's lock is held from here through the version commit, so no run reads
+    /// a tree half moved and no edit slips into the version commit.
     fn place(&mut self, stage: Stage) -> Result<(), Stop> {
         let refused = |why| Stop::Refused { stage, why };
         let checkout = self.found().checkout.clone();
@@ -190,17 +194,17 @@ impl Landing<'_> {
         self.held = Some(held);
         let (main, branch) = (self.found().main.clone(), self.request.branch.clone());
         let tip = self.tip.clone().expect("the merge stage read the tip");
-        let locks = self.locks();
-        moving::settle(&checkout, &locks).map_err(refused)?;
-        owner::confirm(&main, &checkout, &branch, &tip, Untracked::Count).map_err(refused)?;
         let Some(merge) = self.report.merge_commit.clone() else {
-            return Ok(());
+            return owner::confirm(&main, &checkout, &branch, &tip, Untracked::Count)
+                .map_err(refused);
         };
-        let moved = moving::advance(&checkout, &branch, (&tip, &merge), &[], &locks);
-        if !moved.map_err(refused)? {
-            return Err(refused(branch_moved(&branch)));
-        }
-        Ok(())
+        let moves = (tip.as_str(), merge.as_str());
+        follow::ready(&main, &checkout, &branch, moves, Untracked::Count).map_err(refused)?;
+        let full = format!("refs/heads/{branch}");
+        let swap = git::transaction(&main, &[], (&full, &merge, &tip), &self.locks());
+        swapped(swap, &branch).map_err(refused)?;
+        follow::follow(&main, &checkout, &branch, moves, &self.locks())
+            .map_err(|behind| refused(behind_message(&branch, &merge, &checkout, &behind)))
     }
 
     /// The lease and the held checkout lock, which every git writer holds until it ends.
@@ -245,7 +249,13 @@ impl Landing<'_> {
         let (main, checkout) = (self.found().main.clone(), self.found().checkout.clone());
         let branch = self.request.branch.clone();
         let pinned = self.candidate().to_owned();
-        let printed = run::project_command("version", &words, &checkout, &self.variables())?;
+        let printed = run::project_command(
+            "version",
+            &words,
+            &checkout,
+            &self.variables(),
+            &self.locks(),
+        )?;
         owner::confirm_holder(&main, &checkout, &branch, &pinned)?;
         if git::commit_of(&checkout, "HEAD")?.as_deref() != Some(pinned.as_str()) {
             return Err(branch_moved(&branch));
@@ -275,9 +285,11 @@ impl Landing<'_> {
         let message = run::version_message(branch, printed);
         let commit = git::commit_tree(checkout, &tree, &[pinned], &message)?;
         let full = format!("refs/heads/{branch}");
-        if !git::transaction(checkout, &[], (&full, &commit, pinned), &locks)? {
-            return Err(branch_moved(branch));
-        }
+        let main = self.found().main.clone();
+        swapped(
+            git::transaction(&main, &[], (&full, &commit, pinned), &locks),
+            branch,
+        )?;
         owner::require_clean(checkout, &commit, Untracked::Count)?;
         self.driver
             .say(&format!("committed the versions: {}", git::short(&commit)));
@@ -312,86 +324,25 @@ impl Landing<'_> {
         }
     }
 
-    /// Moves the receiving branch to the gated commit in one ref transaction, which also checks
-    /// that the branch still holds that commit. A checkout that holds the receiving branch now,
-    /// whether or not it held it when the merge began, takes the commit's files in the same move.
-    fn land(&mut self, stage: Stage) -> Result<(), Stop> {
-        let refused = |why| Stop::Refused { stage, why };
-        self.keeps_both().map_err(refused)?;
-        let found = self.found().clone();
-        let candidate = self.candidate().to_owned();
-        let into_ref = format!("refs/heads/{}", found.into);
-        let branch_ref = format!("refs/heads/{}", self.request.branch);
-        let verify = [(branch_ref.as_str(), candidate.as_str())];
-        let swapped = match owner::holder(&found.main, &found.into).map_err(refused)? {
-            Some(receiving) => self.land_in(stage, &receiving, &verify)?,
-            None => {
-                let update = (into_ref.as_str(), candidate.as_str(), self.base());
-                git::transaction(&found.main, &verify, update, &self.locks()).map_err(refused)?
-            }
-        };
-        let now = git::commit_of(&found.main, &into_ref).map_err(refused)?;
-        if !swapped || now.as_deref() != Some(candidate.as_str()) {
-            return Err(refused(moved(&found.into)));
-        }
-        self.report.landed = Some(candidate);
-        Ok(())
-    }
-
-    /// Refuses a commit to land that lost the receiving branch's commit or the branch's tip as
-    /// the merge found them, which a version command that rewrote history could cause.
-    fn keeps_both(&self) -> fastgate_diag::Result<()> {
-        let (found, candidate) = (self.found(), self.candidate());
-        let tip = self.tip.as_deref().expect("the merge stage read the tip");
-        for (kept, name) in [(self.base(), &found.into), (tip, &self.request.branch)] {
-            if !git::contains(&found.main, candidate, kept)? {
-                return Err(refuse(
-                    &code::MERGE_TARGET_MOVED,
-                    format!(
-                        "the commit to land no longer contains `{name}` as the merge found it, so nothing landed; run the merge again"
-                    ),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// Moves the receiving branch and the files of `receiving`, the checkout that holds it now,
-    /// once any run there ends and the checkout is still clean and where the merge found it.
-    fn land_in(
-        &mut self,
-        stage: Stage,
-        receiving: &Path,
-        verify: &[(&str, &str)],
-    ) -> Result<bool, Stop> {
-        let refused = |why| Stop::Refused { stage, why };
-        let held = self.lock(receiving).map_err(refused)?;
-        if self.driver.interrupted() {
-            return Err(Stop::Interrupted { stage });
-        }
-        let found = self.found();
-        let (base, candidate) = (self.base(), self.candidate());
-        let now = owner::holder(&found.main, &found.into).map_err(refused)?;
-        if now.as_deref() != Some(receiving) {
-            return Err(refused(moved(&found.into)));
-        }
-        let locks: Vec<&FileLock> = self.locks().into_iter().chain([&held]).collect();
-        moving::settle(receiving, &locks).map_err(refused)?;
-        owner::confirm(&found.main, receiving, &found.into, base, Untracked::Allow)
-            .map_err(refused)?;
-        moving::advance(receiving, &found.into, (base, candidate), verify, &locks).map_err(refused)
-    }
-
+    /// Runs the after-merge command in the checkout that holds the landed commit with its files.
+    /// With no such checkout it does not run, and says so, because it may read the checkout.
     fn after(&mut self) -> fastgate_diag::Result<()> {
         let landed = self.report.landed.clone().unwrap_or_default();
         let Some(words) = run::words(&self.request.after, "{commit}", &landed) else {
             return Ok(());
         };
-        let found = self.found().clone();
-        let place = found.into_checkout.unwrap_or(found.main);
+        let Some(place) = self.report.into_checkout.clone() else {
+            return Err(refuse(
+                &code::MERGE_COMMAND_FAILED,
+                format!(
+                    "no checkout holds `{}`, so the after-merge command did not run; run it by hand where the landed commit is checked out",
+                    self.found().into
+                ),
+            ));
+        };
         let mut variables = self.variables();
         variables.push(("FASTGATE_MERGE_COMMIT", landed));
-        run::project_command("after", &words, &place, &variables).map(drop)
+        run::project_command("after", &words, &place, &variables, &[]).map(drop)
     }
 
     fn variables(&self) -> Vec<(&'static str, String)> {
@@ -421,15 +372,6 @@ fn tip(dir: &std::path::Path, branch: &str) -> fastgate_diag::Result<String> {
         .ok_or_else(|| refuse(&code::UNKNOWN_REF, format!("the branch `{branch}` is gone")))
 }
 
-fn moved(into: &str) -> Box<fastgate_diag::Diagnostic> {
-    refuse(
-        &code::MERGE_TARGET_MOVED,
-        format!(
-            "{into} moved while the merge ran and kept its new commit; run the merge again, and its gate reuses every pass the new commit did not touch"
-        ),
-    )
-}
-
 fn gate_said(checkout: &std::path::Path, how: &str) -> String {
     format!(
         "the gate of the merged tree {how}, so nothing landed; the branch keeps the merge in {}: fix it there, commit, and run the merge again",
@@ -442,4 +384,37 @@ fn branch_moved(branch: &str) -> Box<fastgate_diag::Diagnostic> {
         &code::MERGE_TARGET_MOVED,
         format!("`{branch}` moved while the merge ran, so the merge moved nothing; run it again"),
     )
+}
+
+/// Refuses a ref transaction that did not move the branch.
+fn swapped(swap: fastgate_diag::Result<Swap>, branch: &str) -> fastgate_diag::Result<()> {
+    match swap? {
+        Swap::Done => Ok(()),
+        Swap::Stale | Swap::Unknown(_) => Err(branch_moved(branch)),
+        Swap::Failed(why) => Err(why),
+    }
+}
+
+/// The report of a branch that moved while its checkout's files did not follow.
+fn behind_message(
+    branch: &str,
+    commit: &str,
+    checkout: &std::path::Path,
+    behind: &Behind,
+) -> Box<fastgate_diag::Diagnostic> {
+    let mut why = refuse(
+        &code::MERGE_CHECKOUT_PENDING,
+        format!(
+            "`{branch}` now holds {commit}, and keeps it, but the files of {} did not follow: {}",
+            checkout.display(),
+            behind.why.cause
+        ),
+    );
+    why.next = Some(
+        behind
+            .finish
+            .clone()
+            .unwrap_or_else(|| format!("git -C {} status", checkout.display())),
+    );
+    why
 }

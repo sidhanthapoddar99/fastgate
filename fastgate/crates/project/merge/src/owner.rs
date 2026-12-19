@@ -52,7 +52,9 @@ pub(crate) fn confirm(
     require_clean(checkout, tip, untracked)
 }
 
-/// Refuses unless `checkout` still holds `branch`, attached, and `branch` is at `tip`.
+/// Refuses unless `checkout` still holds `branch`, attached, `branch` is at `tip` and so is the
+/// checkout's HEAD, and the checkout belongs to the repository `from` is in. A folder that git
+/// still lists as a worktree can hold another clone by now, which has its own refs.
 pub(crate) fn confirm_holder(
     from: &Path,
     checkout: &Path,
@@ -60,8 +62,18 @@ pub(crate) fn confirm_holder(
     tip: &str,
 ) -> fastgate_diag::Result<()> {
     let full = format!("refs/heads/{branch}");
+    if !same_repository(from, checkout)? {
+        return Err(refuse(
+            &code::MERGE_TARGET_MOVED,
+            format!(
+                "{} is listed as a worktree of this repository but holds another repository, so the merge moved nothing there; run `git worktree prune`",
+                checkout.display()
+            ),
+        ));
+    }
     let holds = holder(from, branch)?.as_deref() == Some(checkout)
-        && git::symbolic_head(checkout)?.as_deref() == Some(full.as_str());
+        && git::symbolic_head(checkout)?.as_deref() == Some(full.as_str())
+        && git::commit_of(checkout, "HEAD")?.as_deref() == Some(tip);
     if !holds {
         return Err(refuse(
             &code::MERGE_TARGET_MOVED,
@@ -78,6 +90,12 @@ pub(crate) fn confirm_holder(
         ));
     }
     Ok(())
+}
+
+/// Whether `checkout` shares the common git folder of the repository `from` is in.
+fn same_repository(from: &Path, checkout: &Path) -> fastgate_diag::Result<bool> {
+    let common = |dir: &Path| Repo::open(dir)?.common_dir();
+    Ok(common(from)? == common(checkout)?)
 }
 
 /// What differs in `checkout` from the commit `at`: its paths, and an index entry whose flag can

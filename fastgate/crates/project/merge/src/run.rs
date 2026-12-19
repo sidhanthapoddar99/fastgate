@@ -1,5 +1,6 @@
 //! The project's own commands around a landing: `[merge] version` and `[merge] after`.
 
+use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::{Diagnostic, codes::git as code};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -18,12 +19,14 @@ pub(crate) fn words(template: &[String], placeholder: &str, value: &str) -> Opti
 /// Runs one of the project's commands in `folder` with `variables` set. What it prints on standard
 /// output comes back, for the commit message. A command that fails, or cannot start, is FG3027,
 /// which names it and ends with the last lines it wrote to standard error. Nothing reaches the
-/// terminal, so a `--json` document stays the only output.
+/// terminal, so a `--json` document stays the only output. The command holds `locks` until it ends,
+/// also when fastgate dies first, so no other landing writes beside it.
 pub(crate) fn project_command(
     label: &str,
     words: &[String],
     folder: &Path,
     variables: &[(&str, String)],
+    locks: &[&FileLock],
 ) -> fastgate_diag::Result<String> {
     let (program, args) = words.split_first().expect("a command has a program");
     let mut command = Command::new(program);
@@ -35,7 +38,8 @@ pub(crate) fn project_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let shown = words.join(" ");
-    let out = fastgate_base::launch::spawn(&mut command)
+    let out = crate::git::holding(locks, || fastgate_base::launch::spawn(&mut command))
+        .and_then(|spawned| spawned)
         .and_then(std::process::Child::wait_with_output)
         .map_err(|why| {
             failed(format!(

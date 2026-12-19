@@ -138,8 +138,8 @@ impl FileLock {
     /// Runs `start`, which starts a child process, with this lock's descriptor kept open across
     /// the child's exec. The child then holds the lock until it ends, also when this process dies
     /// first, so a writer that must finish under the lock never runs unlocked. Only the children
-    /// that `start` starts get it. On Windows, where a byte lock cannot pass to a child, nothing
-    /// changes.
+    /// that `start` starts get it. On Windows a byte lock cannot pass to a child, so this refuses
+    /// and starts nothing, rather than leave a writer that could outlive its lock.
     pub fn shared_with_child<R>(&self, start: impl FnOnce() -> R) -> io::Result<R> {
         #[cfg(unix)]
         {
@@ -151,7 +151,11 @@ impl FileLock {
         }
         #[cfg(windows)]
         {
-            Ok(start())
+            let _ = start;
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "on Windows a lock cannot pass to the process that must finish under it",
+            ))
         }
     }
 

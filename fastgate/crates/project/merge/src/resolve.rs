@@ -4,7 +4,6 @@
 
 use crate::Request;
 use crate::git;
-use crate::moving;
 use crate::owner::{self, Untracked};
 use fastgate_diag::{Diagnostic, codes::git as code};
 use fastgate_workspace::git::{Repo, Worktree};
@@ -61,6 +60,7 @@ pub(crate) fn resolve(request: &Request) -> fastgate_diag::Result<Found> {
         common: Repo::open(&main)?.common_dir()?,
         main,
     };
+    git::require_real_history(&found.main, &found.common)?;
     early_clean(&found.checkout, Untracked::Count)?;
     if let Some(receiving) = &found.into_checkout {
         early_clean(receiving, Untracked::Allow)?;
@@ -68,12 +68,8 @@ pub(crate) fn resolve(request: &Request) -> fastgate_diag::Result<Found> {
     Ok(found)
 }
 
-/// Refuses a dirty checkout before any wait. A checkout that an earlier landing was moving is left
-/// to the locked stage, which settles that move first.
+/// Refuses a dirty checkout before any wait.
 fn early_clean(checkout: &Path, untracked: Untracked) -> fastgate_diag::Result<()> {
-    if moving::pending(checkout)? {
-        return Ok(());
-    }
     let head = git::commit_of(checkout, "HEAD")?.unwrap_or_default();
     owner::require_clean(checkout, &head, untracked)
 }

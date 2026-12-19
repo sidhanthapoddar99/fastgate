@@ -26,7 +26,8 @@ mod tests;
 pub(super) const REPORT_LIMIT: usize = 4 * emit::JOB_REPORT_LIMIT;
 /// The test step's place among the gate's steps.
 pub(super) const TESTS: usize = 2;
-pub(super) const RUNGS: [&str; 4] = ["lint", "typecheck", "test", "check"];
+/// The gate's rungs, in the order they run and its report lists them.
+pub(in crate::commands) const RUNGS: [&str; 4] = ["lint", "typecheck", "test", "check"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -37,6 +38,13 @@ pub(super) enum Status {
     Interrupted,
     NoWork,
     NotRun,
+}
+
+/// Whether a rung's status, as the report names it, lets the gate pass: a rung that passed, or one
+/// that had nothing to check.
+pub(in crate::commands) fn passing_status(name: &str) -> bool {
+    serde_json::from_value::<Status>(serde_json::Value::String(name.to_owned()))
+        .is_ok_and(|status| status.exit() == Some(0))
 }
 
 impl Status {

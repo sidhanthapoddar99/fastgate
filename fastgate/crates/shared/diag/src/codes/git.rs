@@ -241,6 +241,41 @@ command leaves the landing in place, because it is done; run that command by han
     next: Some("fastgate config show"),
 };
 
+pub const MERGE_CHECKOUT_PENDING: Code = Code {
+    id: "FG3029",
+    exit: ExitClass::Failed,
+    title: "the branch moved, but a checkout's files did not follow",
+    explain: "`fastgate merge` moves a branch first, by one ref transaction, and only then moves the files \
+of the checkout that holds it, from the old commit to the new. The branch moved, and is never moved back, \
+but the files could not follow: the message says why. Until they do, that checkout shows the reverse of \
+the move as staged, so commit nothing there. When the checkout's index and tracked files are still \
+exactly the old commit, the message gives the one command that finishes the move once its cause is gone. \
+Otherwise look at `git status` there and put the files right by hand.",
+    next: Some("git status"),
+};
+
+pub const MERGE_UNKNOWN: Code = Code {
+    id: "FG3030",
+    exit: ExitClass::CouldNotRun,
+    title: "it is not known whether the branch moved",
+    explain: "`fastgate merge` moves a branch by one ref transaction. Git ended without an answer, and the \
+branch now holds a commit that is neither the old one nor the new, so another writer moved it and the \
+merge cannot tell whether its own move came first. Nothing more was written. Look at the branch's log \
+before you run the merge again, so no version is raised twice.",
+    next: Some("git reflog"),
+};
+
+pub const MERGE_REPLACED_HISTORY: Code = Code {
+    id: "FG3031",
+    exit: ExitClass::Usage,
+    title: "the repository reads its history through replacements",
+    explain: "`fastgate merge` checks that the commit it lands contains the receiving branch and the \
+branch it lands. Replacement refs (`git replace`) and a graft file make git show other parents or other \
+files than the commits hold, so that check would not hold for the commit the branch gets. Remove the \
+replacements, or land by hand.",
+    next: Some("git replace --list"),
+};
+
 pub const ALL: &[&Code] = &[
     &NOT_A_REPO,
     &UNKNOWN_REF,
@@ -264,4 +299,7 @@ pub const ALL: &[&Code] = &[
     &MERGE_GATE_RED,
     &MERGE_GATE_UNRUN,
     &MERGE_COMMAND_FAILED,
+    &MERGE_CHECKOUT_PENDING,
+    &MERGE_UNKNOWN,
+    &MERGE_REPLACED_HISTORY,
 ];

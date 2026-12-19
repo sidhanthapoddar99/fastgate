@@ -1,10 +1,12 @@
-//! Landings on real repositories: what moves, what stays, and what each refusal leaves.
+//! Landings on real repositories: what moves, what stays, and what each refusal leaves. Git writes
+//! cannot keep fastgate's locks on Windows, where a landing refuses, so these run elsewhere.
+#![cfg(unix)]
 
 mod concurrent;
 mod fixture;
 mod project_commands;
+mod publication;
 mod races;
-mod recovery;
 
 use fastgate_merge::{GateVerdict, Stage, Stop};
 use fixture::{Fake, Repo, git, refused};

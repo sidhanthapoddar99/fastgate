@@ -79,6 +79,61 @@ impl Repo {
         self.tip_in(checkout)
     }
 
+    /// A clone of `from` at `at`, on `branch`.
+    pub(crate) fn clone_at(from: &Path, at: &Path, branch: &str) -> PathBuf {
+        let args = [
+            "clone",
+            "-q",
+            "-b",
+            branch,
+            from.to_str().unwrap(),
+            at.to_str().unwrap(),
+        ];
+        git(from, &args);
+        at.to_owned()
+    }
+
+    /// Adds a submodule at `path` in `checkout`, checked out at its first of two commits, and
+    /// commits it. Returns both commits.
+    pub(crate) fn submodule_at(&self, checkout: &Path, path: &str) -> (String, String) {
+        let source = self.main.with_file_name("submodule-source");
+        std::fs::create_dir_all(&source).unwrap();
+        git(&source, &["init", "-q", "-b", "main"]);
+        let commit = |message: &str| {
+            let args = [
+                "-c",
+                "user.name=F",
+                "-c",
+                "user.email=f@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                message,
+            ];
+            git(&source, &args);
+            git(&source, &["rev-parse", "HEAD"])
+        };
+        let (first, second) = (commit("first"), commit("second"));
+        let url = source.to_str().unwrap();
+        git(
+            checkout,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                url,
+                path,
+            ],
+        );
+        git(&checkout.join(path), &["checkout", "-q", &first]);
+        git(checkout, &["add", path]);
+        git(checkout, &["commit", "-q", "-m", "a submodule"]);
+        (first, second)
+    }
+
     /// Holds `checkout`'s lock, as a run there does, until the guard drops.
     pub(crate) fn hold(&self, checkout: &Path) -> fastgate_base::fs::flock::FileLock {
         let git_dir = git(checkout, &["rev-parse", "--absolute-git-dir"]);
@@ -126,6 +181,8 @@ pub(crate) struct Fake {
     pub(crate) gated: Vec<(PathBuf, String)>,
     pub(crate) said: Vec<String>,
     pub(crate) stop: bool,
+    /// Runs inside the gate, as another process could while it runs.
+    pub(crate) on_gate: Option<Box<dyn FnMut()>>,
 }
 
 impl Fake {
@@ -139,6 +196,7 @@ impl Fake {
             gated: Vec::new(),
             said: Vec::new(),
             stop: false,
+            on_gate: None,
         }
     }
 
@@ -164,6 +222,9 @@ impl Driver for Fake {
             "and nothing else"
         );
         self.gated.push((checkout.to_owned(), commit.to_owned()));
+        if let Some(on_gate) = &mut self.on_gate {
+            on_gate();
+        }
         self.verdict
     }
 

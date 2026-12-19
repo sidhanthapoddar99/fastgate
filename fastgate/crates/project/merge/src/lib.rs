@@ -1,15 +1,17 @@
 //! Lands a branch on the branch that receives it, one landing per repository at a time.
 //!
 //! The merged tree comes from `git merge-tree`, which touches no checkout, so a conflict leaves
-//! nothing behind. The merge commit is then fast-forwarded into the checkout that already holds
-//! the branch, where its builds are warm, and the caller gates that exact commit. The receiving
-//! branch moves only after a green gate, by one compare and swap, so no stop leaves it half moved.
-//! This crate runs no check itself: [`Driver::gate`] is the caller's.
+//! nothing behind. The branch then moves to the merge commit, and the checkout that already holds
+//! it follows, where its builds are warm, and the caller gates that exact commit. The receiving
+//! branch moves only after a green gate, by one compare and swap, which is the landing and is never
+//! undone. A checkout that holds the receiving branch follows it after. This crate runs no check
+//! itself: [`Driver::gate`] is the caller's.
 
+mod follow;
 mod git;
+mod guard;
 mod land;
 mod lease;
-mod moving;
 mod owner;
 mod resolve;
 mod run;
@@ -68,6 +70,17 @@ pub enum Stop {
     Refused { stage: Stage, why: Box<Diagnostic> },
     /// The person asked to stop, before the receiving branch moved.
     Interrupted { stage: Stage },
+    /// The receiving branch moved to the landed commit, which stands, but the files of `checkout`,
+    /// which holds it, did not follow. `finish` is the one command that completes the move once
+    /// the cause is gone, when the checkout is still exactly at the old commit.
+    Pending {
+        checkout: PathBuf,
+        why: Box<Diagnostic>,
+        finish: Option<String>,
+    },
+    /// Git gave no answer, and the receiving branch now holds a commit that is neither its old one
+    /// nor the landed one, so whether the landing moved it first is not known.
+    Unknown { why: Box<Diagnostic> },
 }
 
 /// A landing's end: what it did, and why it stopped when it did not land.
@@ -84,7 +97,8 @@ pub struct Report {
     pub into: Option<String>,
     /// The checkout that holds the branch, where the gate runs.
     pub checkout: Option<PathBuf>,
-    /// A checkout that holds the receiving branch, fast-forwarded on landing.
+    /// The checkout that holds the receiving branch: the one the merge found, then the one that
+    /// held it when it landed, whose files follow it.
     pub into_checkout: Option<PathBuf>,
     /// The receiving branch's tip when the merge began.
     pub base: Option<String>,
@@ -92,7 +106,8 @@ pub struct Report {
     pub tree: Option<String>,
     pub merge_commit: Option<String>,
     pub version_commit: Option<String>,
-    /// The commit the receiving branch now points at, once landed.
+    /// The commit the receiving branch points at, from the moment it moved, also when a checkout's
+    /// files did not follow.
     pub landed: Option<String>,
     /// How long the landing waited for the lease.
     pub waited_ms: Option<u64>,

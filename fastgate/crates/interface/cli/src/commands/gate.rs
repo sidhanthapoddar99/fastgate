@@ -17,6 +17,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use fastgate_schedule::Cap;
 use report::Report;
+pub(super) use report::{RUNGS, passing_status};
 
 pub(super) const TARGET: &str = "gate";
 
@@ -115,7 +116,7 @@ fn command() -> Command {
             Arg::new(exact::ARG)
                 .long(exact::ARG)
                 .value_name("COMMIT")
-                .help("Gate only while the checkout is exactly this full commit ID, with no uncommitted or untracked file"),
+                .help("Check that the checkout is exactly this full commit ID, with no uncommitted or untracked file, before the first rung and after the last"),
         )
         .arg(
             Arg::new("test-target")

@@ -1,11 +1,12 @@
-//! `--exact <commit>`: gate a checkout only while it is exactly one commit, with nothing else in it.
+//! `--exact <commit>`: check that a checkout is exactly one commit, with nothing else in it, at the
+//! start of the gate and at its end.
 //!
 //! A caller that lands what the gate passed, such as `fastgate merge`, needs the gate to have
-//! checked that commit's tree and no other. The supervisor checks before it selects, while it
-//! holds the checkout's lock, and again after the last rung, and the report names the commit only
-//! when both checks held. A file rewritten during the run and put back before the last rung ends
-//! is not seen: the lock keeps fastgate's own runs out, and a test that rewrites its own inputs
-//! and restores them is outside what a gate can judge.
+//! checked that commit's tree. The supervisor checks once it holds the checkout's lock, before it
+//! selects, and again after the last rung, and the report names the commit only when both checks
+//! held. These are two checks, not a watch: a file rewritten during the run and put back before
+//! the last rung ends is not seen. The lock keeps fastgate's own runs out, and a test that
+//! rewrites its own inputs and restores them is outside what a gate can judge.
 
 use super::supervisor::fault;
 use crate::frame::spec::Failure;

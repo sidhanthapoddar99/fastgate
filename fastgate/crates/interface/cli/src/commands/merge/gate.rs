@@ -1,6 +1,7 @@
 //! The merge's gate: `fastgate gate --all --exact <commit>` as a child, on the same project in the
 //! branch's checkout, and the check of its receipt before its pass counts.
 
+use super::super::gate::{RUNGS, passing_status};
 use fastgate_base::env::CONFIG_ENV;
 use fastgate_merge::GateVerdict;
 use serde_json::Value;
@@ -10,7 +11,8 @@ use std::process::Stdio;
 
 /// The project the merge was started on, placed in any checkout of the repository.
 pub(super) struct Project {
-    /// The project file, relative to the repository's top folder.
+    /// The project file, relative to the repository's top folder, under the name the config was
+    /// selected by: a link keeps its own name, so each checkout reads what its own link selects.
     pub(super) file: PathBuf,
     /// The load flags the merge was given, but `--config`, for the gate to read the config alike.
     pub(super) given: Vec<OsString>,
@@ -18,10 +20,15 @@ pub(super) struct Project {
 
 impl Project {
     /// The project of `file`, inside the repository whose top folder is `top`. A file outside it
-    /// cannot be found in another checkout.
+    /// cannot be found in another checkout. Only the folder's links are resolved, never the file's
+    /// own, because a link there is how the project selects its config.
     pub(super) fn new(top: &Path, file: &Path, given: Vec<OsString>) -> Result<Self, String> {
         let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-        let file = real(file)
+        let named = match (file.parent(), file.file_name()) {
+            (Some(folder), Some(name)) => real(folder).join(name),
+            _ => file.to_owned(),
+        };
+        let file = named
             .strip_prefix(real(top))
             .map(Path::to_owned)
             .map_err(|_| {
@@ -63,6 +70,7 @@ pub(super) fn run(
     interrupted: impl Fn() -> bool,
 ) -> std::io::Result<Gated> {
     let file = checkout.join(&project.file);
+    inside(&file, checkout)?;
     let root = file.parent().unwrap_or(checkout).to_owned();
     let mut gate = std::process::Command::new(std::env::current_exe()?);
     gate.args(["gate", "--all", "--json", "--exact", commit, "--config"])
@@ -93,6 +101,24 @@ pub(super) fn run(
         document,
         doubt,
     })
+}
+
+/// Refuses a project file in `checkout` that is, or leads to, a file outside it, because the gate
+/// would then check something the commit does not hold.
+fn inside(file: &Path, checkout: &Path) -> std::io::Result<()> {
+    let (real_file, real_checkout) = (
+        std::fs::canonicalize(file)?,
+        std::fs::canonicalize(checkout)?,
+    );
+    if real_file.starts_with(&real_checkout) {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!(
+        "the project file {} leads to {}, outside the checkout {}, so the gate would not check what the commit holds",
+        file.display(),
+        real_file.display(),
+        checkout.display()
+    )))
 }
 
 /// One line from the gate's report: each rung, its status and its time.
@@ -136,24 +162,37 @@ fn receipt(document: Option<&Value>, root: &Path, commit: &str) -> Result<(), St
             root.display()
         ));
     }
+    every_rung(doc)
+}
+
+/// Refuses a report unless it lists the gate's rungs, each once and in order, and each passed or
+/// had nothing to check.
+fn every_rung(doc: &Value) -> Result<(), String> {
     let rungs = doc["rungs"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let bad = rungs.iter().find(|rung| {
-        !matches!(
-            rung["status"].as_str(),
-            Some("passed" | "no-work" | "not-run")
-        )
-    });
-    match (rungs.len(), bad) {
-        (0, _) => Err("the gate's report lists no rungs".into()),
-        (_, Some(rung)) => Err(format!(
+    let names: Vec<&str> = rungs
+        .iter()
+        .map(|rung| rung["name"].as_str().unwrap_or("?"))
+        .collect();
+    if names != RUNGS {
+        return Err(format!(
+            "the gate's report lists the rungs [{}], not [{}]",
+            names.join(", "),
+            RUNGS.join(", ")
+        ));
+    }
+    let bad = rungs
+        .iter()
+        .find(|rung| !rung["status"].as_str().is_some_and(passing_status));
+    match bad {
+        Some(rung) => Err(format!(
             "the gate's report says rung `{}` is {}",
             rung["name"].as_str().unwrap_or("?"),
             rung["status"]
         )),
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 
@@ -162,11 +201,45 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// An edit of a passing receipt's rungs.
+    type Edit = dyn Fn(&mut Vec<Value>);
+
     fn passing(root: &Path) -> Value {
+        let rungs: Vec<Value> = RUNGS
+            .iter()
+            .map(|name| json!({"name": name, "status": "passed"}))
+            .collect();
         json!({
             "command": "gate", "mode": "all", "exit_code": 0, "exact": "c0ffee",
-            "root": root, "rungs": [{"name": "test", "status": "passed"}],
+            "root": root, "rungs": rungs,
         })
+    }
+
+    #[test]
+    fn a_receipt_counts_only_with_every_rung_once_in_order_and_each_passing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let check = |edit: &Edit| {
+            let mut doc = passing(root);
+            edit(doc["rungs"].as_array_mut().unwrap());
+            receipt(Some(&doc), root, "c0ffee")
+        };
+        assert_eq!(check(&|_| {}), Ok(()));
+        assert_eq!(
+            check(&|rungs| rungs[1]["status"] = json!("no-work")),
+            Ok(())
+        );
+        let refused: [&Edit; 6] = [
+            &|rungs| drop(rungs.remove(3)),
+            &|rungs| rungs.push(rungs[3].clone()),
+            &|rungs| rungs.push(json!({"name": "audit", "status": "passed"})),
+            &|rungs| rungs.swap(0, 1),
+            &|rungs| rungs[2]["status"] = json!("not-run"),
+            &|rungs| rungs.clear(),
+        ];
+        for (index, edit) in refused.into_iter().enumerate() {
+            assert!(check(edit).is_err(), "receipt {index} counted");
+        }
     }
 
     #[test]

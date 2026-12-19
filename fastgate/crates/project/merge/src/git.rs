@@ -143,25 +143,15 @@ pub(crate) fn git_dir(checkout: &Path) -> fastgate_diag::Result<std::path::PathB
 }
 
 /// Moves `checkout`'s index and files from the tree of `from` to the tree of `to` with
-/// `git read-tree -m -u`, which checks every path before it writes one. It refuses a local change
-/// to a path the move touches, and an untracked or ignored file in the way, so nothing of the
-/// person's is overwritten. The ref does not move.
+/// `git read-tree -m -u`, which refuses a local change to a path the move touches and an untracked
+/// file in the way. It overwrites an ignored one, so the caller checks those first. The ref does
+/// not move.
 pub(crate) fn read_tree(
     checkout: &Path,
     from: &str,
     to: &str,
     locks: &[&FileLock],
 ) -> fastgate_diag::Result<()> {
-    if let Some(path) = in_the_way(checkout, from, to)? {
-        return Err(Diagnostic::error(
-            &code::MERGE_CHECKOUT_DIRTY,
-            format!(
-                "{} has `{path}`, which git does not track there but the merge would write, so nothing moved; move it aside, then run the merge again",
-                checkout.display()
-            ),
-        )
-        .boxed());
-    }
     let ran = writer(checkout, &["read-tree", "-m", "-u", from, to], None, locks)?;
     if ran.code == Some(0) {
         return Ok(());
@@ -169,7 +159,7 @@ pub(crate) fn read_tree(
     Err(Diagnostic::error(
         &code::MERGE_CHECKOUT_DIRTY,
         format!(
-            "git would not move the files of {} from {} to {}, so nothing moved: {}; move the file it names, then run the merge again",
+            "git would not move the files of {} from {} to {}: {}",
             checkout.display(),
             short(from),
             short(to),
@@ -179,46 +169,63 @@ pub(crate) fn read_tree(
     .boxed())
 }
 
-/// The first path that the move from `from` to `to` adds while something, even an ignored file,
-/// already stands at it or at a folder above it. `read-tree` refuses an untracked file there, but
-/// overwrites an ignored one, which may be a person's local settings.
-fn in_the_way(checkout: &Path, from: &str, to: &str) -> fastgate_diag::Result<Option<String>> {
-    let args = [
-        "diff-tree",
-        "-r",
-        "-z",
-        "--no-renames",
-        "--name-only",
-        "--diff-filter=AT",
-        from,
-        to,
-    ];
-    let ran = run_git(checkout, &args, &[])?;
-    for path in ran
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-    {
-        let path = String::from_utf8_lossy(path);
-        match std::fs::symlink_metadata(checkout.join(path.as_ref())) {
-            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
-            Ok(_) | Err(_) => return Ok(Some(path.into_owned())),
-        }
-    }
-    Ok(None)
+/// How a ref transaction ended, judged from git's exit and, when git gave none, from the ref.
+#[derive(Debug)]
+pub(crate) enum Swap {
+    /// The ref moved to the new commit.
+    Done,
+    /// A ref was not where the transaction expected it, so nothing moved.
+    Stale,
+    /// Git refused for another reason, such as a hook, and nothing moved.
+    Failed(Box<Diagnostic>),
+    /// Git ended with no answer and the ref holds neither commit, so whether it moved first
+    /// cannot be told.
+    Unknown(Option<String>),
 }
 
 /// One ref transaction: every `verify` ref must hold its commit, and the branch `update.0` moves
 /// from `update.2` to `update.1`, all or nothing. Refs are named in full and never followed
-/// through a symbolic ref. False when a ref was not where the transaction expected it; an error
-/// when git refused for another reason, such as a hook.
+/// through a symbolic ref.
 pub(crate) fn transaction(
     dir: &Path,
     verify: &[(&str, &str)],
     update: (&str, &str, &str),
     locks: &[&FileLock],
-) -> fastgate_diag::Result<bool> {
+) -> fastgate_diag::Result<Swap> {
     let (name, new, old) = update;
+    let input = transaction_input(verify, update);
+    let args = ["update-ref", "-m", "fastgate merge", "--stdin"];
+    let ran = writer(dir, &args, Some(&input), locks);
+    let code = ran.as_ref().ok().and_then(|ran| ran.code);
+    if code == Some(0) {
+        return Ok(Swap::Done);
+    }
+    let now = commit_of(dir, name)?;
+    if code.is_none() {
+        // Git was killed, or its answer was lost: only the ref can say what happened.
+        return Ok(match now.as_deref() {
+            Some(at) if at == new => Swap::Done,
+            Some(at) if at == old => Swap::Failed(no_answer(name, new)),
+            _ => Swap::Unknown(now),
+        });
+    }
+    for (name, commit) in verify.iter().copied().chain([(name, old)]) {
+        if commit_of(dir, name)?.as_deref() != Some(commit) {
+            return Ok(Swap::Stale);
+        }
+    }
+    let said = ran.map(|ran| ran.stderr).unwrap_or_default();
+    Ok(Swap::Failed(
+        Diagnostic::error(
+            &code::GIT_FAILED,
+            format!("git would not move {name} to {}: {said}", short(new)),
+        )
+        .boxed(),
+    ))
+}
+
+/// `update-ref --stdin` input for one transaction, every ref named as it is, never followed.
+fn transaction_input(verify: &[(&str, &str)], (name, new, old): (&str, &str, &str)) -> String {
     let mut input = String::from("start\n");
     for (name, commit) in verify {
         input.push_str(&format!("option no-deref\nverify {name} {commit}\n"));
@@ -226,22 +233,48 @@ pub(crate) fn transaction(
     input.push_str(&format!(
         "option no-deref\nupdate {name} {new} {old}\nprepare\ncommit\n"
     ));
-    let args = ["update-ref", "-m", "fastgate merge", "--stdin"];
-    let ran = writer(dir, &args, Some(&input), locks)?;
-    if ran.code == Some(0) {
-        return Ok(true);
-    }
-    for (name, commit) in verify.iter().copied().chain([(name, old)]) {
-        if commit_of(dir, name)?.as_deref() != Some(commit) {
-            return Ok(false);
-        }
-    }
-    Err(Diagnostic::error(
+    input
+}
+
+fn no_answer(name: &str, new: &str) -> Box<Diagnostic> {
+    Diagnostic::error(
         &code::GIT_FAILED,
         format!(
-            "git would not move {name} to {}: {}",
-            short(new),
-            ran.stderr
+            "git ended without an answer while it moved {name} to {}, and the ref did not move",
+            short(new)
+        ),
+    )
+    .boxed()
+}
+
+/// Refuses a repository whose history git reads through replacement refs or a graft file, because
+/// then the commits a landing checks are not the commits a ref points at.
+pub(crate) fn require_real_history(dir: &Path, common: &Path) -> fastgate_diag::Result<()> {
+    let ran = run_git(
+        dir,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "refs/replace/",
+        ],
+        &[],
+    )?;
+    let grafts = common.join("info").join("grafts");
+    let replaced = !first_line(&ran.stdout).is_empty();
+    let grafted = std::fs::metadata(&grafts).is_ok_and(|meta| meta.len() > 0);
+    if !replaced && !grafted {
+        return Ok(());
+    }
+    let what = if replaced {
+        "replacement refs under refs/replace/ (`git replace`)".to_owned()
+    } else {
+        format!("a graft file, {}", grafts.display())
+    };
+    Err(Diagnostic::error(
+        &code::MERGE_REPLACED_HISTORY,
+        format!(
+            "the repository has {what}, so git shows commits other than the ones the branches hold; a merge cannot check what lands, so remove them first"
         ),
     )
     .boxed())
@@ -314,7 +347,7 @@ fn feed(
 }
 
 /// Runs `start` with every lock in `locks` passed on to the children it starts.
-fn holding<R>(locks: &[&FileLock], start: impl FnOnce() -> R) -> std::io::Result<R> {
+pub(crate) fn holding<R>(locks: &[&FileLock], start: impl FnOnce() -> R) -> std::io::Result<R> {
     match locks.split_first() {
         None => Ok(start()),
         Some((first, rest)) => first.shared_with_child(|| holding(rest, start))?,

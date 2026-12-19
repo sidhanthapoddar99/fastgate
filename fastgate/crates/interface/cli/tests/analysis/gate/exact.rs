@@ -91,3 +91,20 @@ fn a_check_that_leaves_a_tracked_file_changed_is_no_exact_pass() {
     let doc = gate(&sample, &["--all", "--exact", &head(root)], 0);
     assert_eq!(doc["exact"], head(root), "{doc:#}");
 }
+
+/// The supervisor checks the commit only once it holds the checkout's lock, so a checkout another
+/// gate is using is refused for that, not judged by a tree the other gate may still change.
+#[test]
+fn the_commit_is_checked_under_the_checkout_lock() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    let first = head(root);
+    let _held = fastgate_store::checkout_lock::exclusive(&root.join(".git")).unwrap();
+    fs::write(root.join("app/new.py"), "value = 2\n").unwrap();
+    let doc = gate(&sample, &["--all", "--exact", &first], 3);
+    let cause = refused(&doc);
+    assert!(cause.contains("could not lock the checkout"), "{doc:#}");
+}
