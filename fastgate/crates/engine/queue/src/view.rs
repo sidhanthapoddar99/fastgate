@@ -173,7 +173,7 @@ impl Snapshot {
     pub fn memory_start_block(&self) -> Option<String> {
         crate::launch::start_block(
             self.machine.memory_available,
-            self.budget.floor.max(self.budget.reserve_memory),
+            self.budget.floor,
             self.machine.memory_full10,
         )
         .or_else(|| self.missing_pressure.clone())
@@ -235,7 +235,7 @@ impl Queue {
         let tickets = self.tickets(&mut scan);
         let mut machine = self.machine()?;
         if matches!(self.probe, crate::Probe::Live) && crate::machine::CPU_COUNTERS {
-            machine.busy_threads = window.sample(&mut scan.leases)?;
+            (machine.busy_threads, machine.cpu_window_ms) = window.sample(&mut scan.leases)?;
         }
         let machine = self.shown_busy(machine)?;
         self.view(scan, tickets, machine, disk.reader(), false)

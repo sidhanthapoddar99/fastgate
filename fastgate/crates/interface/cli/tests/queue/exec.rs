@@ -1129,7 +1129,16 @@ fn a_tmpdir_over_its_cap_cannot_pass_even_if_the_command_exits_zero() {
 }
 
 #[test]
-fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
+fn inherited_exec_does_not_require_the_reserve_twice() {
+    inherited_start("memory", false);
+}
+
+#[test]
+fn inherited_exec_still_refuses_a_start_below_the_memory_floor() {
+    inherited_start("floor", true);
+}
+
+fn inherited_start(limit: &str, blocked: bool) {
     use std::io::{BufRead, BufReader, Write};
 
     let s = sample();
@@ -1144,34 +1153,34 @@ fn inherited_exec_checks_the_enclosing_reserve_again_before_spawning() {
     stdout_pipe.read_line(&mut ready).expect("ready");
     assert_eq!(ready, "ready\n");
 
-    // Only this private fixture changes. The enclosing run can stay active while no new
-    // command can fit its reserve. Its copy of the hard floor stays below available memory.
+    // The reserve limits new leases. The live floor also gates producers
+    // that already own a share. Change only this private fixture's record.
     let root = s.runtime().join("fastgate/queue/v5");
     let store = fastgate_queue::Store::at(root.parent().expect("queue")).expect("store");
     let a = store.admission().expect("admission lock");
     let path = root.join("leases/parent-reserve.json");
     let mut doc: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("lease")).expect("JSON");
-    doc["kept"]["memory"] = Value::from(u64::MAX);
-    std::fs::write(path, serde_json::to_vec(&doc).expect("encoded lease")).expect("change reserve");
+    doc["kept"][limit] = Value::from(u64::MAX);
+    std::fs::write(path, serde_json::to_vec(&doc).expect("encoded lease"))
+        .expect("change fixture limit");
     a.release().expect("release admission");
     let (why, out) = s.json(&["queue", "why", "parent-reserve"]);
     assert_eq!(code(&out), 0, "{why}");
-    assert!(
-        why["why"][0]["memory_start_block"]
-            .as_str()
-            .is_some_and(|why| why.contains("below the reserve")),
-        "{why}"
-    );
+    let reason = &why["why"][0]["memory_start_block"];
+    let below = "below the memory floor";
+    if blocked {
+        assert!(reason.as_str().is_some_and(|r| r.contains(below)), "{why}");
+    } else {
+        assert!(reason.is_null(), "{why}");
+    }
     writeln!(outer.stdin.take().expect("stdin"), "go").expect("release the nested command");
     let out = outer.wait_with_output().expect("wait");
-    assert_eq!(code(&out), 3, "{}", stderr(&out));
-    assert!(
-        stderr(&out).contains("below the reserve"),
-        "{}",
-        stderr(&out)
-    );
-    assert!(!s.dir.path().join("nested-started").exists());
+    assert_eq!(code(&out), if blocked { 3 } else { 0 }, "{}", stderr(&out));
+    if blocked {
+        assert!(stderr(&out).contains(below), "{}", stderr(&out));
+    }
+    assert_eq!(s.dir.path().join("nested-started").exists(), !blocked);
 }
 
 #[test]

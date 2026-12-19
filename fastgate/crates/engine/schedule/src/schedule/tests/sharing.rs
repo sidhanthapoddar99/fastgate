@@ -98,13 +98,13 @@ fn only_measured_suites_of_any_width_share() {
 
 #[test]
 fn suites_the_memory_cannot_hold_take_no_part() {
-    let reserve = budget(&machine()).reserve_memory;
+    let floor = budget(&machine()).floor;
     let pair = || vec![paced("a", (1, 24), 0), paced("b", (1, 24), 1)];
     // Room for one ask of 4 GiB.
-    let m = Machine::fixed(32, 128 * GIB, reserve + 6 * GIB);
+    let m = Machine::fixed(32, 128 * GIB, floor + 6 * GIB);
     assert_eq!(widths(&run(&m, &[], pair())), [24]);
     // Room for both: the first leaves the second what it asks for.
-    let m = Machine::fixed(32, 128 * GIB, reserve + 9 * GIB);
+    let m = Machine::fixed(32, 128 * GIB, floor + 9 * GIB);
     let plan = run(&m, &[], pair());
     assert_eq!(widths(&plan), [12, 12]);
     let memory: u64 = grants(&plan).iter().map(|(_, gib)| gib).sum();

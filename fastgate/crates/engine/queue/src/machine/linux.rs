@@ -29,6 +29,7 @@ pub fn probe() -> fastgate_diag::Result<Machine> {
         load1: kernel_files::load1(&loadavg)
             .ok_or_else(|| unreadable(Path::new(LOADAVG), "no load average"))?,
         busy_threads: 0.0,
+        cpu_window_ms: None,
         memory_full10: memory_pressure()?,
     })
 }

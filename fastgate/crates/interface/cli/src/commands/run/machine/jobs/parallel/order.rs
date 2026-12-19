@@ -18,15 +18,11 @@ impl Driver<'_, '_> {
     pub(super) fn least_times(&self, graph: &Graph<RunId>) -> BTreeMap<String, Duration> {
         let waiting = |id: &&JobId| graph.state(id) == Some(State::Ready);
         if !self.parallel
-            || !contended(
-                self.width,
-                graph.nodes().filter(waiting).map(|id| {
-                    fastgate_run::width::leaf_width(
-                        &self.work.loaded.config.runs[id.run_name()].kind,
-                    )
-                    .0
-                }),
-            )
+            || graph
+                .nodes()
+                .filter(waiting)
+                .nth(self.width as usize)
+                .is_none()
         {
             return BTreeMap::new();
         }
@@ -61,17 +57,6 @@ pub(super) fn longest_first(batch: &Batch) -> Vec<&JobId> {
         Reverse(least.copied().unwrap_or(Duration::MAX))
     });
     ready
-}
-
-fn contended(width: u32, mut demand: impl Iterator<Item = u32>) -> bool {
-    demand.try_fold(width, u32::checked_sub).is_none()
-}
-
-#[test]
-fn order_by_duration_when_threads_not_job_count_exceed_capacity() {
-    assert!(contended(8, [4, 5].into_iter()));
-    assert!(!contended(8, [4, 4].into_iter()));
-    assert!(contended(u32::MAX, [u32::MAX, 1].into_iter()));
 }
 
 /// The earliest expected release among the jobs already running. Jobs chosen

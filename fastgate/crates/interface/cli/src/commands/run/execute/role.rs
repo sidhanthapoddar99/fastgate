@@ -126,7 +126,7 @@ fn verify_job(job: &TargetJob, loaded: &Loaded, lease: &Lease) -> Result<(), Fai
             .runs
             .get(leaf)
             .and_then(|run| run.kind.command_width())
-            .is_some_and(|width| width != job.threads)
+            .is_some_and(|cap| job.threads > cap)
     {
         return Err(machine::fault(
             "the worker could not verify its assigned target and width",

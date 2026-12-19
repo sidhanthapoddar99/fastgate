@@ -37,8 +37,18 @@ fn only_a_count_within_the_reserve_replaces_the_fresh_window() {
 
 #[test]
 fn busy_threads_are_the_busy_share_of_every_cpu() {
-    let busy = rates(&at(0, 1_000, 10_000), &at(1_000, 1_800, 13_200), &mut []);
+    let (busy, window) = rates(&at(0, 1_000, 10_000), &at(1_000, 1_800, 13_200), &mut []);
+    assert_eq!(window, Some(1_000));
     assert!((busy - 8.0).abs() < 1e-9, "{busy}");
+}
+
+#[test]
+fn only_a_complete_counter_window_proves_zero_busy_threads() {
+    let first = at(0, 10, 100);
+    assert_eq!(rates(&first, &at(500, 10, 200), &mut []), (0.0, Some(500)));
+    for last in [at(500, 10, 100), at(500, 9, 200), at(500, 150, 200)] {
+        assert_eq!(rates(&first, &last, &mut []), (32.0, None));
+    }
 }
 
 #[test]
@@ -211,6 +221,31 @@ mod machine_counters {
             ledger_root: None,
         });
         assert!(readings_outlive(&lease), "its parent still counts it");
+    }
+
+    #[test]
+    fn a_live_lease_can_share_cpu_on_the_first_look_after_reclamation() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(&temp.path().join("queue")).unwrap();
+        let admission = store.admission().unwrap();
+        let mut live = Live {
+            lease: super::super::super::entries::tests::lease("idle", 8, 256 << 20),
+            memory_now: None,
+            cpu_threads: None,
+            remaining_threads: None,
+            age_ms: 0,
+            slice: None,
+        };
+        // Both observations fit the shortcut's outside-load test. Only a
+        // brand-new lease can still be charged in full without a sample.
+        for (age, measured) in [(0, false), (5_000, true)] {
+            store.forget_cpu().unwrap();
+            live.age_ms = age;
+            let (_, window) = store
+                .sample_cpu(&admission, std::slice::from_mut(&mut live), Some(u32::MAX))
+                .unwrap();
+            assert_eq!(window.is_some(), measured, "lease age {age} ms");
+        }
     }
 
     #[test]
