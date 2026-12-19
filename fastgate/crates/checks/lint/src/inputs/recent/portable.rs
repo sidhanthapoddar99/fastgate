@@ -70,7 +70,7 @@ impl Scan<'_> {
 
     fn list(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
         let path = physical(path)?;
-        let directory = fastgate_base::fs::regular::open_plain_dir(&path)?;
+        let directory = fastgate_base::fs::regular::open_input_dir(&path)?;
         let id = file::id_from_file(&directory)?;
         if !self.seen.insert(id) {
             return Ok(());
@@ -98,7 +98,7 @@ impl Scan<'_> {
         safe(path)?;
         let meta = path.symlink_metadata()?;
         self.window.check(&meta)?;
-        let (path, meta) = if file::is_link(&meta) {
+        let (path, meta) = if meta.is_symlink() {
             let original = file::id_with_metadata(path, &meta)?;
             let target = match physical(path) {
                 Ok(target) => target,

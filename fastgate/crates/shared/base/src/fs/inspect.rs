@@ -24,7 +24,7 @@ pub fn metadata(root: &Path, relative: &Path) -> io::Result<Option<Metadata>> {
         if parts.peek().is_none() {
             return Ok(Some(entry));
         }
-        if file::is_link(&entry) || !entry.is_dir() {
+        if !entry.is_dir() {
             return Err(io::Error::other(
                 "an ancestor is a link or is not a directory",
             ));
@@ -56,7 +56,7 @@ pub fn absolute(path: &Path) -> io::Result<Option<Metadata>> {
 /// Refuses every existing input that is a link, directory, pipe, socket, or device.
 pub fn regular(root: &Path, relative: &Path) -> io::Result<bool> {
     match metadata(root, relative)? {
-        Some(entry) if entry.is_file() && !file::is_link(&entry) => Ok(true),
+        Some(entry) if entry.is_file() => Ok(true),
         Some(_) => Err(io::Error::other(
             "expected a regular file without symbolic links",
         )),
@@ -165,7 +165,7 @@ impl From<&Metadata> for Identity {
 
 pub fn identity(root: &Path, relative: &Path) -> io::Result<Option<Identity>> {
     match metadata(root, relative)? {
-        Some(entry) if entry.is_file() && !file::is_link(&entry) => {
+        Some(entry) if entry.is_file() => {
             Identity::from_path(&root.join(relative), &entry).map(Some)
         }
         Some(_) => Err(io::Error::other(
@@ -200,7 +200,7 @@ pub fn directories<'a>(
     dirs.into_iter()
         .map(|dir| {
             let stamp = match symlink_metadata(&dir) {
-                Ok(meta) if meta.is_dir() && !file::is_link(&meta) => {
+                Ok(meta) if meta.is_dir() => {
                     Some(DirectoryIdentity(file::id_with_metadata(&dir, &meta)?))
                 }
                 Ok(_) => {

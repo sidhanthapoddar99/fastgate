@@ -91,3 +91,22 @@ fn a_verbatim_drive_or_share_path_compares_as_its_plain_form() {
     assert_eq!(comparable(volume), volume);
     assert_eq!(comparable(r"\\?\C:\a/b"), r"C:\a/b");
 }
+
+#[test]
+fn reparse_inputs_follow_the_name_surrogate_bit() {
+    // Rust's Windows metadata exposes the name-surrogate bit through
+    // is_symlink(). Model that bit here so the same table runs on Unix.
+    let input = |tag: u32| Input::classify(tag != 0, tag & 0x2000_0000 != 0);
+    assert_eq!(input(0), Input::Plain);
+    for tag in [0xa000_0003, 0xa000_000c, 0xa000_001d] {
+        // Junction, symbolic link and LX symbolic link. Each needs a readable hop.
+        assert_eq!(input(tag), Input::Redirect);
+    }
+    for tag in [0x8000_0013, 0x8000_0021] {
+        // Deduplication and OneDrive.
+        assert_eq!(input(tag), Input::Filtered);
+    }
+    for variant in 0..16 {
+        assert_eq!(input(0x9000_001a | (variant << 12)), Input::Filtered);
+    }
+}
