@@ -46,6 +46,8 @@ pub(super) struct Answered {
     /// True when the answer came from coordinator `SharedMetadata`; never carried into the next
     /// phase's after-run check.
     pub(super) from_shared: bool,
+    /// Bracketed pre/post input proof for `go list`, required before local runner reuse.
+    go_proof: Option<Arc<shared::SharedGoEntry>>,
 }
 
 type AnswerCell = Arc<OnceLock<Answered>>;
@@ -115,8 +117,17 @@ impl Probes<'_> {
             return None;
         }
         let asked = (query.clone(), self.effective.to_vec());
-        let local = self.answers.local.lock().ok()?;
-        local.get(&asked)?.get()?.value.as_ref().ok().cloned()
+        let entry = {
+            let local = self.answers.local.lock().ok()?;
+            local.get(&asked)?.get()?.clone()
+        };
+        if SharedMetadata::is_go_list(query) {
+            let proof = entry.go_proof.as_ref()?;
+            if !proof.verify_local(query, self.launched) {
+                return None;
+            }
+        }
+        entry.value.ok()
     }
 }
 
@@ -142,6 +153,19 @@ fn same_probe_env(
 }
 
 impl Answers {
+    #[cfg(test)]
+    pub(in crate::verdict_cache::tools) fn probes<'a>(
+        &'a self,
+        effective: &'a [(OsString, OsString)],
+        launched: &'a BTreeMap<String, String>,
+    ) -> Probes<'a> {
+        Probes {
+            answers: self,
+            effective,
+            launched,
+        }
+    }
+
     pub(super) fn new(keys: CaseKeys) -> Self {
         Self {
             keys,
@@ -218,10 +242,8 @@ impl Answers {
         let Some(recorded) = &self.recorded else {
             return SharedMetadata::default();
         };
-        recorded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        let mut recorded = recorded.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *recorded)
     }
 
     pub(super) fn ask(
@@ -312,16 +334,25 @@ impl Answers {
                 return Answered {
                     value: Ok(answer),
                     from_shared: false,
+                    go_proof: None,
                 };
             }
-            if let Some(answer) = self.shared.as_ref().and_then(|shared| {
+            if let Some(hit) = self.shared.as_ref().and_then(|shared| {
                 shared.lookup(&self.keys, query, (effective, env), settled_by, &settle)
             }) {
                 return Answered {
-                    value: Ok(answer),
+                    value: Ok(hit.answer),
                     from_shared: true,
+                    go_proof: hit.go_proof,
                 };
             }
+            let pre_go = SharedMetadata::pre_stamp_go(
+                &self.keys,
+                query,
+                (effective, env),
+                settled_by,
+                &settle,
+            );
             #[cfg(test)]
             {
                 self.calls.fetch_add(1, Ordering::SeqCst);
@@ -330,23 +361,33 @@ impl Answers {
                 }
             }
             let result = run(query, env, limit);
-            if let Ok(answer) = &result
-                && let Some(recorded) = &self.recorded
-                && let Some(entry) = SharedMetadata::prepare(
-                    &self.keys,
-                    query,
-                    (effective, env),
-                    settled_by,
-                    &settle,
-                    answer,
-                )
-            {
-                let mut recorded = recorded.lock().unwrap_or_else(PoisonError::into_inner);
-                recorded.insert(entry);
+            let mut go_proof = None;
+            if let Ok(answer) = &result {
+                if let Some(pre) = pre_go {
+                    go_proof = SharedMetadata::finish_go_proof(pre, query, env, answer);
+                }
+                if let Some(recorded) = &self.recorded {
+                    let prepared = go_proof
+                        .as_ref()
+                        .map(|proof| SharedMetadata::wrap_go(Arc::clone(proof)))
+                        .or_else(|| {
+                            SharedMetadata::prepare_cargo(
+                                &self.keys,
+                                query,
+                                (effective, env),
+                                answer,
+                            )
+                        });
+                    if let Some(entry) = prepared {
+                        let mut recorded = recorded.lock().unwrap_or_else(PoisonError::into_inner);
+                        recorded.insert(entry);
+                    }
+                }
             }
             Answered {
                 value: result,
                 from_shared: false,
+                go_proof,
             }
         })
         .value
@@ -406,11 +447,11 @@ pub fn run(
         .join()
         .map_err(|_| failed("output could not be read"))?
         .map_err(|_| failed("output could not be read"))?;
-    if !status.success() {
-        return Err(failed(NO_ANSWER));
-    }
     if bytes.len() as u64 > MAX_BYTES {
         return Err(failed(TOO_LARGE));
+    }
+    if !status.success() {
+        return Err(failed(NO_ANSWER));
     }
     String::from_utf8(bytes).map_err(|_| failed("printed text that is not UTF-8"))
 }

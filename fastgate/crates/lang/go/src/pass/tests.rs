@@ -527,10 +527,14 @@ fn oversized_combined_list_falls_back_to_files_only_projection() {
         .expect("config");
     let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
     let root = loaded.root.clone();
-    let module = format!(
-        r#"{{"ImportPath":"x/a","Name":"a","Dir":"{0}/a","Module":{{"Main":true,"Dir":"{0}"}},"GoFiles":["a.go"]}}"#,
-        root.display()
-    );
+    let module = serde_json::json!({
+        "ImportPath": "x/a",
+        "Name": "a",
+        "Dir": root.join("a"),
+        "Module": { "Main": true, "Dir": root },
+        "GoFiles": ["a.go"],
+    })
+    .to_string();
     let list_formats = Mutex::new(Vec::new());
     let ask = |query: &ToolQuery| match query.args[0].as_str() {
         "version" => Ok("go version go1.27.4 linux/amd64".to_owned()),
@@ -550,7 +554,7 @@ fn oversized_combined_list_falls_back_to_files_only_projection() {
         other => Err(format!("unexpected {other}")),
     };
     let found = inputs(&root, &loaded.config.runs["go"], &ask).expect("falls back cleanly");
-    assert_eq!(found.packages, paths(&[&format!("{}/a", root.display())]));
+    assert_eq!(found.packages, vec![root.join("a")]);
     let formats = list_formats.into_inner().unwrap();
     assert_eq!(
         formats,
@@ -559,6 +563,81 @@ fn oversized_combined_list_falls_back_to_files_only_projection() {
             Some(listed::FILES[0].to_owned()),
         ]
     );
+}
+
+#[cfg(all(test, unix))]
+mod real_overflow {
+    use super::*;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    #[test]
+    fn real_child_overflow_on_combined_list_falls_back_to_files_only() {
+        let dir = tempfile::tempdir().expect("project");
+        let path = dir.path().join("fastgate.toml");
+        fastgate_workspace::config::migrate::write_test_project(&path, crate::tests::GO_PROJECT)
+            .expect("config");
+        let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
+        let root = loaded.root.clone();
+        let pkg = root.join("a");
+        std::fs::create_dir_all(&pkg).unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let files_json = dir.path().join("files.json");
+        let log = dir.path().join("go.log");
+        std::fs::write(
+            &files_json,
+            serde_json::json!({
+                "ImportPath": "x/a",
+                "Name": "a",
+                "Dir": &pkg,
+                "Module": { "Main": true, "Dir": &root },
+                "GoFiles": ["a.go"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let go_bin = bin.join("go");
+        let script = format!(
+            "#!/bin/sh\n\
+             case \"$1\" in\n\
+             version) echo 'go version go1.27.4 linux/amd64' ;;\n\
+             env) echo '{{\"GOOS\":\"linux\",\"CGO_ENABLED\":\"0\"}}' ;;\n\
+             list)\n\
+               echo \"$*\" >> '{log}'\n\
+               case \"$*\" in\n\
+               *,Imports,*) head -c 35651584 /dev/zero | tr '\\0' 'a' ;;\n\
+               *) cat '{files}' ;;\n\
+               esac\n\
+             ;;\n\
+             esac\n",
+            log = log.display(),
+            files = files_json.display(),
+        );
+        std::fs::write(&go_bin, script).unwrap();
+        std::fs::set_permissions(&go_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let env = BTreeMap::from([(
+            "PATH".to_owned(),
+            format!("{}:/usr/bin:/bin", bin.display()),
+        )]);
+        let ask = |query: &ToolQuery| {
+            fastgate_run::verdict_cache::ask_tool(query, &env, Duration::from_secs(10))
+        };
+        let found = inputs(&root, &loaded.config.runs["go"], &ask)
+            .expect("real child overflow must fall back cleanly to listed::FILES");
+        assert_eq!(found.packages, vec![pkg]);
+        let calls: Vec<_> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[0].contains(",Imports,"), "{calls:?}");
+        assert!(!calls[1].contains(",Imports,"), "{calls:?}");
+    }
 }
 
 #[test]

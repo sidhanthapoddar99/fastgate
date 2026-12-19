@@ -12,6 +12,10 @@ fn make_executable(path: &Path, body: &str) {
     fs::set_permissions(path, running.permissions()).unwrap();
 }
 
+fn go_bin_name() -> String {
+    format!("go{}", std::env::consts::EXE_SUFFIX)
+}
+
 fn effective(env: &BTreeMap<String, String>) -> Vec<(OsString, OsString)> {
     env.iter()
         .map(|(k, v)| (OsString::from(k), OsString::from(v)))
@@ -24,6 +28,7 @@ struct GoFixture {
     pkg_dir: PathBuf,
     empty_dir: PathBuf,
     vendor_pkg: PathBuf,
+    embed_empty_sub: PathBuf,
     env: BTreeMap<String, String>,
     query: ToolQuery,
     version_query: ToolQuery,
@@ -34,18 +39,20 @@ struct GoFixture {
 }
 
 impl GoFixture {
-    fn new(with_vendor: bool) -> Self {
+    fn new(with_vendor: bool, with_embed: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
         let pkg_dir = root.join("pkg");
         let empty_dir = root.join("empty");
         let vendor_pkg = root.join("vendor/example.test/dep");
+        let embed_dir = pkg_dir.join("testdata");
+        let embed_empty_sub = embed_dir.join("more");
         let bin = dir.path().join("bin");
         let modcache = dir.path().join("modcache");
         for path in [&pkg_dir, &empty_dir, &bin, &modcache] {
             fs::create_dir_all(path).unwrap();
         }
-        make_executable(&bin.join("go"), "#!/bin/sh\nexit 0\n");
+        make_executable(&bin.join(go_bin_name()), "#!/bin/sh\nexit 0\n");
         let gomod = root.join("go.mod");
         fs::write(&gomod, "module example.test/app\ngo 1.24\n").unwrap();
         fs::write(pkg_dir.join("a.go"), "package pkg\n").unwrap();
@@ -59,13 +66,19 @@ impl GoFixture {
             "//go:build ignore\n\npackage empty\n",
         )
         .unwrap();
-        let mut pkgs = vec![serde_json::json!({
+        let mut pkg_json = serde_json::json!({
             "ImportPath": "example.test/app/pkg",
             "Name": "pkg",
             "Dir": pkg_dir,
             "Module": { "Main": true, "Dir": root, "GoMod": gomod },
             "GoFiles": ["a.go"],
-        })];
+        });
+        if with_embed {
+            fs::create_dir_all(&embed_empty_sub).unwrap();
+            fs::write(embed_dir.join("a.txt"), "hello\n").unwrap();
+            pkg_json["EmbedFiles"] = serde_json::json!(["testdata/a.txt"]);
+        }
+        let mut pkgs = vec![pkg_json];
         if with_vendor {
             fs::create_dir_all(&vendor_pkg).unwrap();
             fs::write(
@@ -97,7 +110,7 @@ impl GoFixture {
                 "list",
                 "-deps",
                 "-test",
-                "-json=ImportPath,Dir,Module",
+                "-json=ImportPath,Dir,Module,EmbedFiles",
                 "./...",
             ],
             &root,
@@ -118,6 +131,7 @@ impl GoFixture {
             pkg_dir,
             empty_dir,
             vendor_pkg,
+            embed_empty_sub,
             env,
             query,
             version_query,
@@ -157,35 +171,38 @@ impl GoFixture {
 
     fn record(&self, keys: &fastgate_store::CaseKeys) -> SharedMetadata {
         let mut shared = SharedMetadata::default();
-        let entry = SharedMetadata::prepare(
+        let pre = SharedMetadata::pre_stamp_go(
             keys,
             &self.query,
             (&effective(&self.env), &self.env),
             &self.settlers(),
             &self.ask_settler(),
-            &self.answer,
         )
-        .expect("go list entry prepares cleanly");
-        shared.insert(entry);
+        .expect("pre_stamp succeeds");
+        let proof = SharedMetadata::finish_go_proof(pre, &self.query, &self.env, &self.answer)
+            .expect("finish_go_proof succeeds");
+        shared.insert(SharedMetadata::wrap_go(proof));
         let json = serde_json::to_string(&shared).unwrap();
         assert!(!json.contains("do-not-leak"), "{json}");
         serde_json::from_str(&json).unwrap()
     }
 
     fn lookup(&self, shared: &SharedMetadata, keys: &fastgate_store::CaseKeys) -> Option<String> {
-        shared.lookup(
-            keys,
-            &self.query,
-            (&effective(&self.env), &self.env),
-            &self.settlers(),
-            &self.ask_settler(),
-        )
+        shared
+            .lookup(
+                keys,
+                &self.query,
+                (&effective(&self.env), &self.env),
+                &self.settlers(),
+                &self.ask_settler(),
+            )
+            .map(|hit| hit.answer)
     }
 }
 
 #[test]
 fn shared_go_list_refuses_after_source_ignored_or_new_package_edit() {
-    let f = GoFixture::new(false);
+    let f = GoFixture::new(false, false);
     let keys = Home::fixture(f.dir.path().join("home"))
         .case_keys()
         .unwrap();
@@ -197,8 +214,8 @@ fn shared_go_list_refuses_after_source_ignored_or_new_package_edit() {
     assert_eq!(f.lookup(&shared, &keys).as_deref(), Some(f.answer.as_str()));
     assert_eq!(f.lookup(&shared, &other_keys), None);
 
-    // 1. Editing an existing Go file in place invalidates.
-    fs::write(f.pkg_dir.join("a.go"), "package pkg\n// edited\n").unwrap();
+    // 1. Editing an existing Go file in place (even same length) invalidates.
+    fs::write(f.pkg_dir.join("a.go"), "package xyz\n").unwrap();
     assert_eq!(f.lookup(&shared, &keys), None);
     let shared = f.record(&keys);
     assert!(f.lookup(&shared, &keys).is_some());
@@ -230,7 +247,7 @@ fn shared_go_list_refuses_after_source_ignored_or_new_package_edit() {
 
 #[test]
 fn shared_go_list_refuses_after_module_sum_or_vendor_creation() {
-    let f = GoFixture::new(false);
+    let f = GoFixture::new(false, false);
     let keys = Home::fixture(f.dir.path().join("home"))
         .case_keys()
         .unwrap();
@@ -257,7 +274,7 @@ fn shared_go_list_refuses_after_module_sum_or_vendor_creation() {
 
 #[test]
 fn shared_go_list_refuses_after_vendored_file_or_settler_change() {
-    let mut f = GoFixture::new(true);
+    let mut f = GoFixture::new(true, false);
     let keys = Home::fixture(f.dir.path().join("home"))
         .case_keys()
         .unwrap();
@@ -296,6 +313,97 @@ fn shared_go_list_refuses_after_vendored_file_or_settler_change() {
     assert_eq!(f.lookup(&shared, &keys), None);
 }
 
+#[test]
+fn editing_a_file_during_go_list_refuses_to_certify_the_proof() {
+    let f = GoFixture::new(false, false);
+    let keys = Home::fixture(f.dir.path().join("home"))
+        .case_keys()
+        .unwrap();
+    let pre = SharedMetadata::pre_stamp_go(
+        &keys,
+        &f.query,
+        (&effective(&f.env), &f.env),
+        &f.settlers(),
+        &f.ask_settler(),
+    )
+    .expect("pre_stamp succeeds");
+    // Same-byte-length edit while `go list` is running must prevent proof creation.
+    fs::write(f.pkg_dir.join("a.go"), "package alt\n").unwrap();
+    assert!(
+        SharedMetadata::finish_go_proof(pre, &f.query, &f.env, &f.answer).is_none(),
+        "mid-list edit must refuse proof certification"
+    );
+}
+
+#[test]
+fn adding_a_file_under_an_initially_empty_embedded_subdir_invalidates() {
+    let f = GoFixture::new(false, true);
+    let keys = Home::fixture(f.dir.path().join("home"))
+        .case_keys()
+        .unwrap();
+    let shared = f.record(&keys);
+    assert_eq!(f.lookup(&shared, &keys).as_deref(), Some(f.answer.as_str()));
+
+    // Adding a file below the initially-empty `testdata/more/` directory must invalidate.
+    fs::write(f.embed_empty_sub.join("b.txt"), "new embedded file\n").unwrap();
+    assert_eq!(
+        f.lookup(&shared, &keys),
+        None,
+        "new file in initially-empty embedded subdir must invalidate shared go list"
+    );
+}
+
+#[test]
+fn shared_metadata_caps_cumulative_go_bundle_size() {
+    let f = GoFixture::new(false, false);
+    let keys = Home::fixture(f.dir.path().join("home"))
+        .case_keys()
+        .unwrap();
+    let pad = " ".repeat(9 << 20);
+    let big_answer = format!("{}{pad}", f.answer);
+    let mut shared = SharedMetadata::default();
+    for idx in 0..3 {
+        let mut env = f.env.clone();
+        env.insert("SLOT".into(), idx.to_string());
+        let pre = SharedMetadata::pre_stamp_go(
+            &keys,
+            &f.query,
+            (&effective(&env), &env),
+            &f.settlers(),
+            &f.ask_settler(),
+        )
+        .expect("pre_stamp succeeds");
+        let proof = SharedMetadata::finish_go_proof(pre, &f.query, &env, &big_answer)
+            .expect("9 MiB answer fits single-entry cap");
+        shared.insert(SharedMetadata::wrap_go(proof));
+    }
+    // 2 entries (~18 MiB) fit under the 24 MiB bundle cap; the 3rd (~27 MiB) is declined.
+    let serialized = serde_json::to_string(&shared).unwrap();
+    assert!(
+        serialized.len() < (24 << 20),
+        "bundle exceeded 24 MiB cap: {}",
+        serialized.len()
+    );
+}
+
+#[test]
+fn probes_get_ignoring_returns_none_before_go_list_is_recorded() {
+    use crate::verdict_cache::tools::Answers;
+
+    let f = GoFixture::new(false, false);
+    let keys = Home::fixture(f.dir.path().join("home"))
+        .case_keys()
+        .unwrap();
+    let eff = effective(&f.env);
+    let answers = Answers::new(keys);
+    assert_eq!(
+        answers
+            .probes(&eff, &f.env)
+            .get_ignoring(&f.query, &f.env, &[]),
+        None
+    );
+}
+
 #[cfg(all(test, unix))]
 mod recording {
     use super::*;
@@ -309,7 +417,7 @@ mod recording {
         use std::sync::Arc;
         use std::time::{Duration, Instant};
 
-        let f = GoFixture::new(false);
+        let f = GoFixture::new(false, false);
         let home = f.dir.path().join("home");
         let real_path = std::env::var("PATH").unwrap_or_default();
         for args in [&["init", "-q"][..], &["add", "--", "."][..]] {
@@ -409,6 +517,113 @@ mod recording {
             fs::read_to_string(&list_log).unwrap().lines().count(),
             2,
             "after-run check must ask go list fresh when pre-run came from coordinator"
+        );
+    }
+
+    #[test]
+    fn local_probes_get_ignoring_refuses_go_list_after_a_source_edit() {
+        use crate::verdict_cache::tools::Answers;
+        use fastgate_cache::files::Files;
+        use fastgate_workspace::git::Repo;
+        use std::process::Command;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let f = GoFixture::new(false, false);
+        let home = f.dir.path().join("home");
+        let real_path = std::env::var("PATH").unwrap_or_default();
+        for args in [&["init", "-q"][..], &["add", "--", "."][..]] {
+            assert!(
+                Command::new("git")
+                    .args(args)
+                    .current_dir(&f.root)
+                    .env_clear()
+                    .env("PATH", &real_path)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let version_file = f.dir.path().join("version.txt");
+        let env_file = f.dir.path().join("env.txt");
+        let list_file = f.dir.path().join("list.txt");
+        fs::write(&version_file, &f.go_version).unwrap();
+        fs::write(&env_file, &f.go_env_json).unwrap();
+        fs::write(&list_file, &f.answer).unwrap();
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\nversion) cat '{}' ;;\nenv) cat '{}' ;;\nlist) cat '{}' ;;\nesac\n",
+            version_file.display(),
+            env_file.display(),
+            list_file.display(),
+        );
+        let tmp_script = f.dir.path().join("go-script");
+        make_executable(&tmp_script, &script);
+        assert!(
+            Command::new("cp")
+                .arg(&tmp_script)
+                .arg(f.dir.path().join("bin/go"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut env = f.env.clone();
+        env.insert(
+            "PATH".into(),
+            format!("{}:/usr/bin:/bin", f.dir.path().join("bin").display()),
+        );
+        let eff = effective(&env);
+        let repo = Repo::open(&f.root).unwrap();
+        let index = f.dir.path().join("index");
+        let files = Arc::new(
+            Files::look(
+                &repo,
+                &index,
+                &std::collections::BTreeSet::new(),
+                Instant::now() + Duration::from_secs(10),
+            )
+            .unwrap(),
+        );
+        let settlers = f.settlers();
+        let answers = Answers::new(Home::fixture(&home).case_keys().unwrap());
+        answers.look_at(&files);
+        assert_eq!(
+            answers
+                .ask_settled(&f.query, (&eff, &env), (&files, &settlers))
+                .unwrap(),
+            f.answer
+        );
+        let probes = answers.probes(&eff, &env);
+        assert_eq!(
+            probes.get_ignoring(&f.query, &env, &[]),
+            Some(f.answer.clone())
+        );
+
+        // Same-length in-place edit between key probe and GoRunner must invalidate local reuse.
+        fs::write(f.pkg_dir.join("a.go"), "package alt\n").unwrap();
+        assert_eq!(
+            probes.get_ignoring(&f.query, &env, &[]),
+            None,
+            "local GoRunner reuse must refuse stale go list after a source edit"
+        );
+    }
+
+    #[test]
+    fn real_child_exceeding_output_cap_reports_too_large_even_on_sigpipe_exit() {
+        use crate::verdict_cache::tools::{TOO_LARGE, run};
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let env = BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
+        // Write 34 MiB (> 32 MiB MAX_BYTES) so the closed pipe causes a nonzero/SIGPIPE exit.
+        let query = ToolQuery::new(
+            "sh",
+            ["-c", "head -c 35651584 /dev/zero | tr '\\0' 'a'"],
+            dir.path(),
+        );
+        let err = run(&query, &env, Duration::from_secs(10)).expect_err("must exceed cap");
+        assert!(
+            err.ends_with(TOO_LARGE),
+            "expected TOO_LARGE overflow classification, got: {err}"
         );
     }
 }

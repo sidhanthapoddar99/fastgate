@@ -15,12 +15,13 @@ mod go;
 use crate::language::{Settles, ToolQuery};
 use fastgate_base::fs::inspect::Identity;
 use fastgate_store::CaseKeys;
-use go::SharedGoEntry;
+pub(super) use go::{PreStamp as GoPreStamp, SharedGoEntry};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Serializable set of pre-run tool metadata answers captured by one coordinator.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -29,6 +30,8 @@ pub struct SharedMetadata {
     entries: Vec<SharedEntry>,
     #[serde(default)]
     go_entries: Vec<SharedGoEntry>,
+    #[serde(skip)]
+    approx_bytes: usize,
 }
 
 /// One prepared shared entry, built outside the `recorded` mutex so settling queries never nest
@@ -36,8 +39,15 @@ pub struct SharedMetadata {
 pub(super) struct PreparedEntry(PreparedKind);
 
 enum PreparedKind {
-    Cargo(SharedEntry),
-    Go(SharedGoEntry),
+    Cargo(Box<SharedEntry>),
+    Go(Arc<SharedGoEntry>),
+}
+
+/// Result of a matching `SharedMetadata::lookup`: the answer plus the verified Go proof when the
+/// entry came from a `go list` handoff so local runner reuse can re-verify it.
+pub(super) struct SharedHit {
+    pub(super) answer: String,
+    pub(super) go_proof: Option<Arc<SharedGoEntry>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,58 +83,94 @@ impl SharedMetadata {
         (effective, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
         settled_by: &[Settles],
         ask_settler: &dyn Fn(&ToolQuery) -> Option<String>,
-    ) -> Option<String> {
+    ) -> Option<SharedHit> {
         if is_cargo_metadata(query) {
             let digest = key_digest(keys, query, effective);
             let entry = self.entries.iter().find(|e| e.key_digest == digest)?;
-            return verify_entry(entry, query, launched).then(|| entry.answer.clone());
+            return verify_entry(entry, query, launched).then(|| SharedHit {
+                answer: entry.answer.clone(),
+                go_proof: None,
+            });
         }
         if go::is_go_list(query) {
             let digest = key_digest(keys, query, effective);
             let entry = self.go_entries.iter().find(|e| e.key_digest() == digest)?;
-            return go::verify(keys, entry, query, launched, settled_by, ask_settler)
-                .then(|| entry.answer().to_owned());
+            return go::verify(keys, entry, query, launched, settled_by, ask_settler).then(|| {
+                SharedHit {
+                    answer: entry.answer().to_owned(),
+                    go_proof: Some(Arc::new(entry.clone())),
+                }
+            });
         }
         None
     }
 
-    /// Prepares a shareable entry for `query` and `answer` without holding any lock.
-    pub(super) fn prepare(
+    /// Captures a pre-run Go filesystem snapshot before `go list` runs.
+    pub(super) fn pre_stamp_go(
         keys: &CaseKeys,
         query: &ToolQuery,
         (effective, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
         settled_by: &[Settles],
         ask_settler: &dyn Fn(&ToolQuery) -> Option<String>,
+    ) -> Option<GoPreStamp> {
+        go::is_go_list(query)
+            .then(|| go::pre_stamp(keys, query, (effective, launched), settled_by, ask_settler))
+            .flatten()
+    }
+
+    /// Finishes and post-verifies a Go proof after `go list` returns.
+    pub(super) fn finish_go_proof(
+        pre: GoPreStamp,
+        query: &ToolQuery,
+        launched: &BTreeMap<String, String>,
+        answer: &str,
+    ) -> Option<Arc<SharedGoEntry>> {
+        go::finish_proof(pre, query, launched, answer).map(Arc::new)
+    }
+
+    pub(super) fn is_go_list(query: &ToolQuery) -> bool {
+        go::is_go_list(query)
+    }
+
+    /// Prepares a shareable Cargo entry without holding any lock.
+    pub(super) fn prepare_cargo(
+        keys: &CaseKeys,
+        query: &ToolQuery,
+        (effective, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
         answer: &str,
     ) -> Option<PreparedEntry> {
-        if is_cargo_metadata(query) {
-            let cargo = resolve_tool(query, launched)?;
-            let manifests = metadata_manifests(query, answer)?;
-            if manifests.is_empty() {
-                return None;
-            }
-            return Some(PreparedEntry(PreparedKind::Cargo(SharedEntry {
-                key_digest: key_digest(keys, query, effective),
-                cargo,
-                manifests,
-                answer: answer.to_owned(),
-            })));
+        if !is_cargo_metadata(query) {
+            return None;
         }
-        if go::is_go_list(query) {
-            return go::prepare(
-                keys,
-                query,
-                (effective, launched),
-                settled_by,
-                ask_settler,
-                answer,
-            )
-            .map(|entry| PreparedEntry(PreparedKind::Go(entry)));
+        let cargo = resolve_tool(query, launched)?;
+        let manifests = metadata_manifests(query, answer)?;
+        if manifests.is_empty() {
+            return None;
         }
-        None
+        Some(PreparedEntry(PreparedKind::Cargo(Box::new(SharedEntry {
+            key_digest: key_digest(keys, query, effective),
+            cargo,
+            manifests,
+            answer: answer.to_owned(),
+        }))))
+    }
+
+    pub(super) fn wrap_go(proof: Arc<SharedGoEntry>) -> PreparedEntry {
+        PreparedEntry(PreparedKind::Go(proof))
     }
 
     pub(super) fn insert(&mut self, entry: PreparedEntry) {
+        let added = match &entry.0 {
+            PreparedKind::Cargo(entry) => entry
+                .answer
+                .len()
+                .saturating_add(entry.manifests.len().saturating_mul(160)),
+            PreparedKind::Go(entry) => entry.estimated_bytes(),
+        };
+        // Bound cumulative bundle size well below the worker's 32 MiB read cap.
+        if self.approx_bytes.saturating_add(added) > go::MAX_BUNDLE_BYTES {
+            return;
+        }
         match entry.0 {
             PreparedKind::Cargo(entry) => {
                 if !self
@@ -132,7 +178,8 @@ impl SharedMetadata {
                     .iter()
                     .any(|e| e.key_digest == entry.key_digest)
                 {
-                    self.entries.push(entry);
+                    self.approx_bytes = self.approx_bytes.saturating_add(added);
+                    self.entries.push(*entry);
                 }
             }
             PreparedKind::Go(entry) => {
@@ -141,7 +188,8 @@ impl SharedMetadata {
                     .iter()
                     .any(|e| e.key_digest() == entry.key_digest())
                 {
-                    self.go_entries.push(entry);
+                    self.approx_bytes = self.approx_bytes.saturating_add(added);
+                    self.go_entries.push((*entry).clone());
                 }
             }
         }
@@ -156,9 +204,10 @@ impl SharedMetadata {
         launched: &BTreeMap<String, String>,
     ) -> Option<String> {
         self.lookup(keys, query, (effective, launched), &[], &|_| None)
+            .map(|hit| hit.answer)
     }
 
-    /// Records a successful metadata answer directly (used by unit tests).
+    /// Records a successful Cargo metadata answer directly (used by unit tests).
     #[cfg(test)]
     pub(super) fn record(
         &mut self,
@@ -168,9 +217,7 @@ impl SharedMetadata {
         launched: &BTreeMap<String, String>,
         answer: &str,
     ) {
-        if let Some(entry) =
-            Self::prepare(keys, query, (effective, launched), &[], &|_| None, answer)
-        {
+        if let Some(entry) = Self::prepare_cargo(keys, query, (effective, launched), answer) {
             self.insert(entry);
         }
     }
