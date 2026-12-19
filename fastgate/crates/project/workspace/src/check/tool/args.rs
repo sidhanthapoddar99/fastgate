@@ -240,11 +240,13 @@ fn rust_args(tool: Tool, args: &[String]) -> Option<String> {
     let supported = |arg: &String| match tool {
         Tool::Clippy => {
             matches!(arg.as_str(), "--all-features" | "--no-default-features")
-                || ["--package=", "--features="].iter().any(|prefix| {
-                    arg.strip_prefix(prefix).is_some_and(|value| {
-                        !value.is_empty() && !value.starts_with('-') && !value.contains('*')
+                || ["--package=", "--features=", "--target="]
+                    .iter()
+                    .any(|prefix| {
+                        arg.strip_prefix(prefix).is_some_and(|value| {
+                            !value.is_empty() && !value.starts_with('-') && !value.contains('*')
+                        })
                     })
-                })
         }
         Tool::Rustfmt => matches!(
             arg.as_str(),

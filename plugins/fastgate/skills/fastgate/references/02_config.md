@@ -402,6 +402,7 @@ components = ["clippy", "rustfmt"]
 - Clippy needs Rust 1.97 or newer and a committed `Cargo.lock`.
 - A Clippy unit at the workspace root checks every workspace package. One whose `root` is a member checks that member. Choose packages with `args = ["--package=<name>"]`.
 - `args` also takes `--features=<list>`, `--all-features` and `--no-default-features`.
+- `args = ["--target=<triple>"]` checks the code for another system, such as `x86_64-pc-windows-msvc`, under the same stale-build guard. The pinned toolchain must hold that target's standard library (`rustup target add <triple>`), or the unit could not run.
 - Clippy runs with `--all-targets` and `--no-deps`. Set `all-targets = false` or `no-deps = false` under `[rust]`, `[rust.lint]` or `[rust.typecheck]` to change that.
 - A warning from Clippy fails the unit.
 - To check Clippy on both the lint and the typecheck rung, give both units the same root, version and arguments. The typecheck rung then reuses the lint result.
