@@ -131,9 +131,6 @@ pub(super) fn a_cleanup_that_keeps_failing_remains_available_to_gc(root: &Path) 
 
 pub(super) fn a_confirmed_hook_is_not_run_again_when_drop_retries(root: &Path) {
     let (marks, mut db) = scenario(root);
-    db.server
-        .settings
-        .push("max_prepared_transactions=4".into());
     db.before_drop = Some(Hook {
         expand: Default::default(),
         command: vec![
@@ -146,18 +143,12 @@ pub(super) fn a_confirmed_hook_is_not_run_again_when_drop_retries(root: &Path) {
     let session = common::open(&db_dir(), &db).unwrap();
     let handed = handout::copy(&session.opened.run_file, Some("live_lifecycle::helper")).unwrap();
     let lease = Lease::read(&Lease::path(&session.file.cases_dir, &handed.name)).unwrap();
-    let target = lease
-        .copy(&session.file)
-        .target(session.file.ports[lease.shard], &handed.name);
-    Conn::connect(&target)
-        .unwrap()
-        .execute("BEGIN; SELECT 1; PREPARE TRANSACTION 'fixture_pending_drop';")
-        .unwrap();
+    // A second database that the copy's role owns makes the drop refuse after its hook ran.
+    let mut mgmt = session.file.management(lease.shard).unwrap();
+    let other = format!("CREATE DATABASE fixture_pending_drop OWNER \"{}\"", handed.name);
+    mgmt.execute(&other).unwrap();
     assert!(handout::drop(&session.opened.run_file, &handed.name).is_err());
-    Conn::connect(&target)
-        .unwrap()
-        .execute("ROLLBACK PREPARED 'fixture_pending_drop'")
-        .unwrap();
+    mgmt.execute("DROP DATABASE fixture_pending_drop").unwrap();
     handout::drop(&session.opened.run_file, &handed.name).unwrap();
     assert_eq!(
         std::fs::read_to_string(marks.join("cleanup-count")).unwrap(),

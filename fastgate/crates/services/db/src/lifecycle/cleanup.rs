@@ -106,18 +106,19 @@ fn drop_locked(
     } else {
         drop(width);
     }
-    drop_copy(rf, &copy, mgmt, cleaned)
+    let inside = crate::server::target(rf.ports[lease.shard], &rf.password, &copy.name);
+    drop_copy(rf, (&copy, &inside), mgmt, cleaned)
 }
 
 fn drop_copy(
     rf: &RunFile,
-    copy: &copy::Copy,
+    (copy, inside): (&copy::Copy, &crate::wire::Target),
     mut mgmt: Conn,
     cleaned: &mut Cleaned,
 ) -> fastgate_diag::Result<()> {
     let timings = &mut cleaned.drop_timings;
     let dropping = Instant::now();
-    let dropped = copy::drop_timed(&mut mgmt, copy, timings);
+    let dropped = copy::drop_timed(&mut mgmt, copy, Some(inside), timings);
     cleaned.drop_ms =
         (dropping.elapsed().as_micros() as u64 + timings.management_connect_us) / 1000;
     dropped?;

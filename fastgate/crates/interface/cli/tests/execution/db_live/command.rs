@@ -316,7 +316,44 @@ fn a_drop_that_fails_once_strands_no_room() {
     }
     // A copy that cannot be dropped again either leaves the later files no wait for room.
     project.write("drop.sh", "exit 4\n");
-    let out = project.command(&["run", "files", "--json"]).output().unwrap();
+    let out = project
+        .command(&["run", "files", "--json"])
+        .output()
+        .unwrap();
     let report = assert_json_exit(&out, 3);
-    assert!(report.to_string().contains("gives no more copies"), "{report}");
+    assert!(
+        report.to_string().contains("gives no more copies"),
+        "{report}"
+    );
+}
+
+/// A prepared transaction that a launch leaves in its copy, which no forced drop can end, is
+/// rolled back before the copy is dropped, and only that copy's own.
+#[test]
+fn a_prepared_transaction_left_in_a_copy_is_rolled_back_before_its_drop() {
+    let project = Project::new();
+    commands(&project);
+    let env = "env = { APP_URL = \"{url}\" }";
+    project.configure(
+        env,
+        &format!("settings = [\"max_prepared_transactions=2\"]\n{env}"),
+    );
+    commit(dir_of(&project), "a server with two-phase commit");
+    std::fs::write(project.seen.join("hold"), "").unwrap();
+    let mut command = project.command(&["run", "whole"]);
+    let mut starter = Starter::spawn(&mut command, dir_of(&project));
+    starter.wait_for(&project.seen.join("whole"), "the launch to run");
+    let url = &saw(&project, "whole")[0];
+    let schema = url.rsplit("%3D").next().unwrap();
+    let prepare =
+        format!("BEGIN; CREATE TABLE {schema}.left_open (); PREPARE TRANSACTION 'fg_left_open'");
+    connect(url).execute(&prepare).unwrap();
+    std::fs::remove_file(project.seen.join("hold")).unwrap();
+    let out = starter.finish();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    project.assert_nothing_left();
 }
