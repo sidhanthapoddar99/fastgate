@@ -153,3 +153,78 @@ fn a_hook_sees_the_run_folder_its_launch_sees() {
     }
     project.assert_nothing_left();
 }
+
+/// Writes a failing JUnit report whose case name, message and detail carry the copy's password.
+const LEAKS: &str = r#"printf '%s' "$PGPASSWORD" > "$SEEN/password"
+printf '<testsuite><testcase name="case %s"><failure message="bad %s">detail %s</failure></testcase></testsuite>' \
+    "$PGPASSWORD" "$PGPASSWORD" "$PGPASSWORD" > "$FASTGATE_JUNIT"
+exit 1
+"#;
+
+/// A JUnit report that names the copy's password shows it nowhere: not in the progress, the
+/// report, the log, the last failures, or any file the run keeps.
+#[test]
+fn a_report_that_names_its_copy_password_keeps_it_nowhere() {
+    let project = Project::new();
+    project.write("leaks.sh", LEAKS);
+    project.write("cases/one.txt", "");
+    let targets = "[target.whole]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+        junit = true\ncommand = [\"sh\", \"leaks.sh\"]\n\n\
+        [target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\njunit = true\n\
+        per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"leaks.sh\", \"{file}\"] }\n\n\
+        [cache]";
+    project.configure("[cache]", targets);
+    commit(dir_of(&project), "reports that name their copy's password");
+    for target in ["whole", "files"] {
+        let out = project
+            .command(&["run", target, "--json"])
+            .output()
+            .unwrap();
+        let report = assert_json_exit(&out, 1);
+        let password = std::fs::read_to_string(project.seen.join("password")).unwrap();
+        assert!(password.len() >= 16, "{password}");
+        assert!(
+            report.to_string().contains("[redacted]"),
+            "{target}: the failure is told, masked"
+        );
+        let last = project.command(&["last", "--failed"]).output().unwrap();
+        for (what, out) in [("run", &out), ("last --failed", &last)] {
+            let printed = [&out.stdout[..], &out.stderr[..]].concat();
+            assert!(!contains(&printed, &password), "{target}: {what} shows it");
+        }
+        let home = project.home();
+        let db = fastgate_store::Area::Db.path(&home);
+        let runtime = project.sample.runtime();
+        for file in files_under(&[&home, &runtime], &[&db, &project.seen]) {
+            let bytes = std::fs::read(&file).unwrap_or_default();
+            assert!(!contains(&bytes, &password), "{target}: {}", file.display());
+        }
+    }
+    project.assert_nothing_left();
+}
+
+fn contains(bytes: &[u8], text: &str) -> bool {
+    bytes
+        .windows(text.len())
+        .any(|window| window == text.as_bytes())
+}
+
+/// Every file under `roots`, leaving out the folders in `skip`.
+fn files_under(roots: &[&std::path::Path], skip: &[&std::path::Path]) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut folders: Vec<_> = roots.iter().map(|root| root.to_path_buf()).collect();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let (path, kind) = (entry.path(), entry.file_type().unwrap());
+            if skip.iter().any(|gone| path.starts_with(gone)) {
+                continue;
+            }
+            if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() {
+                found.push(path);
+            }
+        }
+    }
+    found
+}

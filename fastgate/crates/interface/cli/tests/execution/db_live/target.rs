@@ -95,7 +95,7 @@ impl Project {
         crate::common::write_test_project(&file, text.replace(from, to)).unwrap();
     }
 
-    fn home(&self) -> PathBuf {
+    pub(super) fn home(&self) -> PathBuf {
         self.sample.home.path().join("fastgate")
     }
 

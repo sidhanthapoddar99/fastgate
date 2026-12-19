@@ -231,6 +231,25 @@ fn a_bad_report_is_masked_all_the_same() {
 }
 
 #[test]
+fn the_rows_read_are_masked_and_names_masking_joins_are_numbered() {
+    let dir = tempfile::tempdir().expect("temp");
+    let run = claimed(&dir);
+    let xml = r#"<testsuite tests="2" failures="1"><testcase name="a SECRET1"><failure message="m SECRET1">o SECRET1</failure></testcase><testcase name="a SECRET2"/></testsuite>"#;
+    std::fs::write(run.path().join("junit.xml"), xml).expect("write");
+    let mask = |x: &str| {
+        x.replace("SECRET1", "[masked]")
+            .replace("SECRET2", "[masked]")
+    };
+    let rows = read_kept(&run, "junit.xml", &mask)
+        .expect("read")
+        .expect("rows");
+    let shown = format!("{rows:?}");
+    assert!(!shown.contains("SECRET"), "{shown}");
+    let ids: Vec<_> = rows.iter().map(|row| row.id.0.as_str()).collect();
+    assert_eq!(ids, ["a [masked] [#1]", "a [masked] [#2]"]);
+}
+
+#[test]
 fn a_suite_whose_totals_its_cases_do_not_bear_out_is_not_a_report() {
     for (xml, what) in [
         (
