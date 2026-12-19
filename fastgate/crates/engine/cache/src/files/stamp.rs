@@ -162,12 +162,62 @@ pub(super) fn sealed(parts: &[&[u8]]) -> [u8; 32] {
 }
 
 pub(super) fn refused(path: &str, what: &str) -> Stop {
-    if !super::ignored::visible_ignored(path, |_| false) {
+    if !shown(path) {
         return Stop::Refused("a protected input could not be inspected".into());
     }
     Stop::Refused(format!("`{path}` {what}"))
 }
 
+/// Whether a refusal may name `path`. A name in the checkout passes the filter for ignored names.
+/// A path outside it, such as a Python environment elsewhere, is no checkout name, so it passes
+/// when it holds no credential name.
+fn shown(path: &str) -> bool {
+    let outside = Path::new(path);
+    if outside.is_absolute() {
+        return !path.contains('\0') && !fastgate_base::forbidden(outside);
+    }
+    super::ignored::visible_ignored(path, |_| false)
+}
+
 pub(super) fn unreadable(path: &str, why: &io::Error) -> Stop {
     refused(path, &format!("could not be read: {why}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Stop, refused};
+
+    fn says(path: &str) -> String {
+        match refused(path, "is odd") {
+            Stop::Refused(why) => why,
+            _ => unreachable!("refused always refuses"),
+        }
+    }
+
+    #[test]
+    fn a_refusal_names_a_path_outside_the_checkout() {
+        let outside = if cfg!(windows) {
+            "C:/tools/own.pth"
+        } else {
+            "/tools/own.pth"
+        };
+        assert_eq!(says(outside), format!("`{outside}` is odd"));
+        assert_eq!(says("venv/own.pth"), "`venv/own.pth` is odd");
+    }
+
+    #[test]
+    fn a_refusal_never_names_a_credential_file_inside_or_outside_the_checkout() {
+        let outside = if cfg!(windows) {
+            "C:/tools/.env"
+        } else {
+            "/tools/.env"
+        };
+        for path in [outside, "app/.env", "../app/own.pth"] {
+            assert_eq!(
+                says(path),
+                "a protected input could not be inspected",
+                "{path}"
+            );
+        }
+    }
 }
