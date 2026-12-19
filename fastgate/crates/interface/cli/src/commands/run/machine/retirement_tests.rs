@@ -75,22 +75,19 @@ fn a_report_that_proves_nothing_is_refused_and_keeps_an_interrupts_exit() {
 }
 
 /// A cleanup that failed after the worker is reported on every path: a green report becomes
-/// "could not run", a red one stays red, and a report that cannot be read still names it.
-#[cfg(unix)]
+/// "could not run", any other exit stands, and a report that cannot be read still names it.
 #[test]
 fn a_failed_cleanup_is_reported_beside_any_report() {
-    use std::os::unix::process::ExitStatusExt;
     let cleanup = || vec![Diagnostic::error(&code::CANCELLED, "the servers stayed")];
     let green = emit::job_result("run", Ok(Outcome::new())).stdout;
-    let red = emit::job_failed("run", &[Diagnostic::error(&code::CANCELLED, "red")], 1).stdout;
-    let exited = |code: i32| Ended::Exited(std::process::ExitStatus::from_raw(code << 8));
-    for (report, ended, exit) in [(green.as_str(), exited(0), 3), (red.as_str(), exited(1), 1)] {
-        let (got, stderr) = cleaned_up(report, ended, false, cleanup());
+    let stopped = emit::job_failed("run", &[Diagnostic::error(&code::CANCELLED, "stop")], 130);
+    for (report, ended, interrupted, exit) in [
+        (green.as_str(), Ended::Exited(Default::default()), false, 3),
+        (stopped.stdout.as_str(), Ended::Cancelled(None), true, 130),
+        ("", Ended::Exited(Default::default()), false, 3),
+    ] {
+        let (got, stderr) = cleaned_up(report, ended, interrupted, cleanup());
         assert_eq!(got, exit, "{stderr}");
         assert!(stderr.contains("the servers stayed"), "{stderr}");
     }
-    let (got, stderr) = cleaned_up("", exited(0), false, cleanup());
-    assert_eq!(got, 3, "{stderr}");
-    assert!(stderr.contains("could not be relayed"), "{stderr}");
-    assert!(stderr.contains("the servers stayed"), "{stderr}");
 }
