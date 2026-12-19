@@ -17,6 +17,9 @@ use std::{
 pub struct VerdictNote {
     pub state: VerdictState,
     pub why: String,
+    /// Informational only. A fresh run still decides the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,
     #[serde(default, skip_serializing_if = "ChangedEnvironment::is_unchanged")]
@@ -226,6 +229,7 @@ mod tests {
                 Some(first),
                 VerdictNote {
                     state: VerdictState::Fresh,
+                    code: None,
                     why: "first".into(),
                     changed: Vec::new(),
                     changed_environment: ChangedEnvironment::Unchanged,
@@ -293,6 +297,7 @@ mod tests {
     fn changed_environment_round_trips_through_json() {
         let unchanged = VerdictNote {
             state: VerdictState::Reused,
+            code: None,
             why: "hit".into(),
             changed: Vec::new(),
             changed_environment: ChangedEnvironment::Unchanged,
@@ -306,6 +311,7 @@ mod tests {
 
         let unknown = VerdictNote {
             state: VerdictState::Fresh,
+            code: None,
             why: "miss".into(),
             changed: vec!["environment".into()],
             changed_environment: ChangedEnvironment::Unknown,
@@ -322,6 +328,7 @@ mod tests {
 
         let named = VerdictNote {
             state: VerdictState::Fresh,
+            code: None,
             why: "miss".into(),
             changed: vec!["environment".into()],
             changed_environment: ChangedEnvironment::Names(vec!["FOO".into()]),

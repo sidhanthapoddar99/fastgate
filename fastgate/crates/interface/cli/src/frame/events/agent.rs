@@ -220,6 +220,7 @@ pub(crate) fn result(doc: &Value, max: usize, kept: Option<&str>) -> String {
     lines.push(verdict_line(doc));
     lines.extend(crate::runview::skip_list::lines(doc));
     lines.extend(warning_lines(doc));
+    lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc));
     lines.extend(not_run_line(doc));
     let before = lines.len();
@@ -295,7 +296,8 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         BUILDS_NOT_SHARED, RUN_LEAVES_INPUT, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED,
         SKIP_MATCHES_NOTHING, STORED_PASS_WRONG,
     };
-    const SHOWN: [&str; 7] = [
+    const SHOWN: [&str; 8] = [
+        fastgate_diag::codes::select::COMPUTED_PROGRAM.id,
         SHARED_BUILD_CHANGED.id,
         BUILDS_NOT_SHARED.id,
         STORED_PASS_WRONG.id,
@@ -312,6 +314,20 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         .filter(|(code, _)| SHOWN.contains(code))
         .map(|(code, cause)| format!("warning[{code}]: {}", single_line(cause)))
         .collect()
+}
+
+/// Only coded notes need a line on every run. Other details stay in `why`.
+pub(super) fn cache_information(doc: &Value) -> impl Iterator<Item = String> + '_ {
+    rows(doc, "targets")
+        .flat_map(|target| std::iter::once(target).chain(rows(target, "parts")))
+        .filter(|t| t["cache"]["code"].is_string())
+        .filter_map(|t| {
+            Some(format!(
+                "{}: {}",
+                t["name"].as_str()?,
+                single_line(t["cache"]["why"].as_str()?)
+            ))
+        })
 }
 
 /// The headless end: nothing, unless no log could keep the result, when the diagnostics and why

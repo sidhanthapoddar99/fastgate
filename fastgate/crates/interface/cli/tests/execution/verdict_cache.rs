@@ -22,6 +22,7 @@ mod moved;
 mod narrowed;
 mod observed;
 mod own_output;
+mod programs;
 mod reads_table;
 mod rewrites;
 mod rooted;

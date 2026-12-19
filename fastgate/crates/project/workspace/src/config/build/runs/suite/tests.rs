@@ -69,9 +69,15 @@ fn a_runner_alone_is_a_whole_target_with_the_tools_own_defaults() {
             split: true,
             database: None,
         },
-        SuiteTool::Vitest,
+        SuiteTool::Vitest {
+            runtime: Default::default(),
+        },
         SuiteTool::Jest,
-        SuiteTool::Bun { isolate: true },
+        SuiteTool::Bun {
+            isolate: true,
+            bunfig: None,
+            files: None,
+        },
         cmake,
         dotnet,
         unity,
@@ -119,7 +125,11 @@ fn each_tool_keeps_the_settings_that_are_its_own() {
     );
     assert_eq!(
         tool("runner = 'bun'\nisolate = false"),
-        SuiteTool::Bun { isolate: false }
+        SuiteTool::Bun {
+            isolate: false,
+            bunfig: None,
+            files: None
+        }
     );
     assert_eq!(
         tool("runner = 'unity'\nmode = 'play'"),

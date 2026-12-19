@@ -13,9 +13,12 @@ const OUTSIDE: &str = "# Unhandled error between tests";
 /// What comes between an error and the first place Bun gives it.
 const AT: &str = " at ";
 
+pub(super) mod files;
+
 pub(super) fn run(
     start: &Start<'_>,
     isolate: bool,
+    bunfig: Option<&str>,
     results: &mut Results<'_>,
 ) -> fastgate_diag::Result<Ended> {
     let Start { ctx, .. } = start;
@@ -26,7 +29,27 @@ pub(super) fn run(
     ];
     // A project driver may supply a custom bunfig. Bun's parallel workers also load
     // the default config, which can import modules that the driver explicitly omitted.
-    let parallel = start.suite.driver().is_none();
+    if let Some(file) = bunfig {
+        if fastgate_base::fs::Beneath::open(start.cwd)
+            .and_then(|dir| dir.regular(Path::new(file)))
+            .ok()
+            .flatten()
+            != Some(true)
+        {
+            return Err(super::stopped(
+                ctx,
+                &format!("cannot open bunfig {file} as a regular file"),
+            ));
+        }
+        ours.push(format!("--config=./{file}"));
+    }
+    let parallel = bunfig.is_none()
+        && start.suite.driver().is_none()
+        && !start
+            .suite
+            .args
+            .iter()
+            .any(|arg| arg == "--config" || arg.starts_with("--config="));
     if parallel {
         ours.push(format!("--parallel={}", start.width));
         ours.extend((!isolate).then(|| "--no-isolate".to_owned()));
@@ -34,10 +57,18 @@ pub(super) fn run(
         ours.push("--isolate".to_owned());
     }
     let own = start.executable().unwrap_or_else(|| "bun".to_owned());
+    let mut program = vec![own];
+    if matches!(
+        start.suite.tool,
+        fastgate_workspace::config::SuiteTool::Bun { files: Some(_), .. }
+    ) {
+        program.push("--no-env-file".into());
+    }
+    program.push("test".into());
     let mut printed = Printed::default();
     let mut header = None;
     let ended = ctx.launcher.run_observed(
-        &start.argv(&[own, "test".to_owned()], ours),
+        &start.argv(&program, ours),
         &environment(),
         ctx.target_cap(),
         &mut |line| {

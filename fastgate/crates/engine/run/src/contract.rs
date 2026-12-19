@@ -86,6 +86,8 @@ pub struct RunCtx<'a> {
     /// What the runner may do with each test program's own pass, `None` when the run reuses no
     /// pass of the target.
     pub programs: Option<&'a Programs>,
+    /// Exact list selected from the initial snapshot, when one was taken.
+    pub test_files: Option<&'a [String]>,
     /// Whether the target's own tool may answer from results it saved itself. It may not while a
     /// file that the target's pass counts and Git never lists is other than the pass recorded it,
     /// because such a tool keys a file by its size and time, which an edit can keep.

@@ -17,8 +17,8 @@ pub(crate) fn inputs(
     ask: &Ask<'_>,
     jest_cache: Folder<'_>,
 ) -> Result<PassInputs, String> {
-    if suite.driver().is_some() {
-        return Err("the project driver selects its own test inputs".to_owned());
+    if let Some(code) = suite.selection_refusal() {
+        return Err(code.title.to_owned());
     }
     let mut inputs = PassInputs::default();
     if matches!(suite.tool, SuiteTool::Jest) {
@@ -40,12 +40,12 @@ pub(crate) fn inputs(
     };
     let tool = suite.tool.name();
     let oldest = match suite.tool {
-        SuiteTool::Vitest => Some(OLDEST_VITEST),
+        SuiteTool::Vitest { .. } => Some(OLDEST_VITEST),
         SuiteTool::Jest => Some(OLDEST_JEST),
         _ => None,
     };
     if oldest.is_some() {
-        version("node")?;
+        version(crate::runtime(suite))?;
     }
     match (&suite.executable, oldest) {
         (Some(own), _) => version(&own.to_string_lossy())?,
@@ -56,6 +56,12 @@ pub(crate) fn inputs(
         }
     }
     installed(root, cwd, &mut inputs)?;
+    if let SuiteTool::Bun {
+        bunfig: Some(name), ..
+    } = &suite.tool
+    {
+        inputs.files.push(cwd.join(name));
+    }
     inputs.files.extend(suite.executable.clone());
     Ok(inputs)
 }

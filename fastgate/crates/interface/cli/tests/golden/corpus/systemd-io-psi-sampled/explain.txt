@@ -182,6 +182,8 @@ Every error code, its exit code and its title:
   FG4021  3  an owner exception kept a check unit out of the plan
   FG4022  3  some test inputs could not be determined
   FG4023  2  two test targets run the same tests
+  FG4024  2  a script chooses a program at run time
+  FG4025  2  a data name no longer matches its script
   FG5001  2  FASTGATE_HOME is set but empty
   FG5002  2  no home folder could be found
   FG5003  3  the home needs a newer fastgate
@@ -230,6 +232,8 @@ Every error code, its exit code and its title:
   FG6038  3  a run writes a file that its pass depends on
   FG6039  2  an entry of the skip list matches no case
   FG6042  2  a run left ignored files that its next run counts
+  FG6043  2  the project driver selects its own test inputs
+  FG6044  2  extra Bun arguments can change the selected test files
   FG7001  3  Docker is not available
   FG7002  3  a Docker command failed
   FG7003  3  the test server did not accept connections in time
