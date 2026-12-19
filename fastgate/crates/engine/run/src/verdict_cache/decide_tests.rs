@@ -588,6 +588,35 @@ fn a_config_change_during_the_run_stores_no_target() {
 }
 
 #[test]
+fn replacing_the_checkout_at_the_same_path_refuses_every_pass() {
+    let checkout = Checkout::new(names("t", 4), |_| "shared.txt");
+    let replacement = Checkout::new(names("t", 4), |_| "shared.txt");
+    let root = checkout.loaded.root.clone();
+    let backup = checkout.dir.path().join("repo-old");
+    let options = checkout.loaded.options.clone();
+    let reload = Box::new(move || Some(options.clone()));
+
+    let notes = decide_and_finish(&checkout, reload, || {
+        fs::rename(&root, &backup).expect("move original checkout aside");
+        fs::rename(&replacement.loaded.root, &root).expect("move replacement into same path");
+    });
+    let refused = |note: &VerdictNote| {
+        !note.why.contains("a verified pass was stored")
+            && note.why.contains("config changed during the run")
+    };
+    assert!(notes.len() == 4 && notes.values().all(refused), "{notes:?}");
+
+    let (lang, dir) = (StubRust::default(), checkout.claim("after-swap"));
+    let languages = Languages::new().with(&lang);
+    let mut again = checkout.run(&checkout.home, &dir, &languages);
+    let later = again.decide_all(&checkout.asked(&checkout.names));
+    assert!(
+        later.reused.is_empty(),
+        "a swapped checkout must not publish a pass"
+    );
+}
+
+#[test]
 fn parallel_decision_matches_single_thread_results_and_notes() {
     let checkout = Checkout::with_sources(
         names("t", 12),

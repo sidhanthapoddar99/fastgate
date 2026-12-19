@@ -40,15 +40,18 @@ fn dead_leader(dir: &Path, script: &str) -> (u32, u64, u32) {
 /// and the live `named` processes by ID and start.
 fn write_ledger(ledger: &Path, (leader, start): (u32, u64), named: &[u32]) {
     let boot = fastgate_base::process::linux::boot_id().expect("boot ID");
-    let members: serde_json::Map<String, serde_json::Value> = named
+    let members: Vec<_> = named
         .iter()
         .map(|&pid| {
             let born = task_of(pid).expect("read").expect("it runs").started;
-            (pid.to_string(), born.into())
+            serde_json::json!({"pid": pid, "ticks": born})
         })
         .collect();
-    let written =
-        serde_json::json!({"boot_id": boot, "members": members, "launcher": [leader, start]});
+    let written = serde_json::json!({
+        "boot_id": boot,
+        "launcher": {"pid": leader, "ticks": start},
+        "members": members,
+    });
     std::fs::write(ledger, written.to_string()).expect("the ledger");
 }
 
@@ -116,8 +119,8 @@ fn a_member_whose_parents_died_is_found_only_through_the_ledger() {
     let boot = fastgate_base::process::linux::boot_id().expect("boot ID");
     let written = serde_json::json!({
         "boot_id": boot,
-        "members": {leaf.to_string(): born},
-        "launcher": [leader, start],
+        "launcher": {"pid": leader, "ticks": start},
+        "members": [{"pid": leaf, "ticks": born}],
     });
     std::fs::write(&ledger, written.to_string()).expect("the ledger");
     assert_eq!(presence(leader, start, None), Presence::Absent);
@@ -168,8 +171,8 @@ fn a_group_no_ledger_ties_to_its_run_is_never_swept() {
     let script = "sleep 30 & echo $! > \"$1.tmp\"; mv \"$1.tmp\" \"$1\"";
     let (leader, start, member) = dead_leader(dir.path(), script);
     let born = |pid| task_of(pid).expect("read").expect("it runs").started;
-    let older = serde_json::json!({before.id().to_string(): born(before.id())});
-    let own = serde_json::json!({member.to_string(): born(member)});
+    let older = serde_json::json!([{"pid": before.id(), "ticks": born(before.id())}]);
+    let own = serde_json::json!([{"pid": member, "ticks": born(member)}]);
     // The ledger names a process that has ended since, as a launcher's last write can.
     let _ = before.kill();
     let _ = before.wait();
@@ -177,7 +180,7 @@ fn a_group_no_ledger_ties_to_its_run_is_never_swept() {
     let ledger = |name: &str, members: &serde_json::Value, launcher: Option<u64>| {
         let mut written = serde_json::json!({"boot_id": boot, "members": members});
         if let Some(started) = launcher {
-            written["launcher"] = serde_json::json!([leader, started]);
+            written["launcher"] = serde_json::json!({"pid": leader, "ticks": started});
         }
         let path = dir.path().join(format!("{name}.json"));
         std::fs::write(&path, written.to_string()).expect("the ledger");
@@ -185,9 +188,13 @@ fn a_group_no_ledger_ties_to_its_run_is_never_swept() {
     };
     // A launcher that had the same ID and an earlier start, long before this group.
     let old = start.saturating_sub(1000).max(1);
-    let gone = serde_json::json!({"4194303": old});
-    let none = serde_json::json!({});
-    let (unwritten, untied) = ("no ledger its launcher wrote", "nothing shows");
+    let gone = serde_json::json!([{"pid": 4_194_303_u32, "ticks": old}]);
+    let none = serde_json::json!([]);
+    let (unwritten, untied, unreadable) = (
+        "no ledger its launcher wrote",
+        "nothing shows",
+        "cannot be read",
+    );
     for (name, start, ledger, refusal) in [
         ("no-ledger", start, None, unwritten),
         (
@@ -200,7 +207,7 @@ fn a_group_no_ledger_ties_to_its_run_is_never_swept() {
             "no-launcher",
             start,
             ledger("no-launcher", &own, None),
-            unwritten,
+            unreadable,
         ),
         (
             "another-launcher",

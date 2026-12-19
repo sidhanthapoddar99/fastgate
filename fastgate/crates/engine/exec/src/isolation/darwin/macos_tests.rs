@@ -404,19 +404,33 @@ fn a_foreground_keeps_its_terminal_after_a_child_starts_a_session() {
 }
 
 /// The body of the `launcher` role: leads a session as a lease's unit, keeps its ledger at the
-/// path `file`, starts a sleeper in it, says so, and sleeps.
+/// path `file`, starts a sleeper in a nested target group as fastgate does, says so, and sleeps.
 pub(super) fn launcher(file: &str) {
     let backend = Backend::host().expect("the host backend");
-    let spec =
-        UnitSpec::run("r2-launcher", Instant::now() + Duration::from_secs(5)).swap_inherited();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let spec = UnitSpec::run("r2-launcher", deadline).swap_inherited();
     let lease = backend.create(None, &spec, &|_| Ok(())).expect("a session");
     lease.keep_ledger(Path::new(file)).expect("a ledger");
+    let target_spec = UnitSpec::nested("r2-launcher".into(), Level::Target(0), deadline);
+    let target = backend
+        .create(Some(&lease), &target_spec, &|_| Ok(()))
+        .expect("a target group");
     let held = backend
-        .spawn(&lease, &mut roles::command("sleep", ""))
+        .spawn(&target, &mut roles::command("sleep", ""))
         .expect("a sleeper");
-    println!("sleeper {}", held.identity().pid);
+    // Let the session watch record the sleeper in the ledger before the parent kills this launcher.
+    let sleeper = held.identity().clone();
+    let recorded = poll::wait(Duration::from_secs(2), || {
+        crate::isolation::darwin::ledger::read(Path::new(file))
+            .ok()
+            .flatten()
+            .is_some_and(|members| members.contains(&sleeper))
+    });
+    assert!(recorded, "the session ledger recorded the sleeper");
+    println!("sleeper {}", sleeper.pid);
     let _ = std::io::Write::flush(&mut std::io::stdout());
     std::thread::sleep(Duration::from_secs(120));
+    drop((held, target, lease));
 }
 
 /// A launcher killed with SIGKILL leaves its session running. Its ledger and a scan of its session
@@ -509,13 +523,19 @@ pub(super) fn lifecycle() {
     let target = backend
         .create(Some(&lease), &target_spec, &record)
         .expect("a target group");
+    assert!(
+        backend
+            .spawn(&lease, &mut roles::command("sleep", ""))
+            .is_err(),
+        "a process group cannot start directly in a session"
+    );
     let held = backend
         .spawn(&target, &mut roles::command("sleep", ""))
         .expect("started");
     let running = held.release().expect("released");
     assert!(matches!(target.census(), Census::Populated { .. }));
-    assert!(target.holds(&running.identity));
     let membership = backend.membership(lease.handle(), &running.identity);
+    assert_eq!(membership, crate::isolation::handle::Membership::Member);
     let at = Instant::now();
     let retirement = target.retire(StopReason::Cancel, Duration::from_secs(1));
     let target_ms = at.elapsed().as_millis();

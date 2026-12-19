@@ -5,9 +5,9 @@
 
 use super::{Finished, Request};
 use crate::process::Retire;
-use crate::process::capture::ByteBudget;
+use crate::process::capture::{ByteBudget, settle_drained};
 use crate::process::drain::{self, Limits, Termination};
-use crate::producer::{Cpu, Gate, Home, Sharing, Spec};
+use crate::producer::{Cpu, Gate, Spec};
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
@@ -70,20 +70,15 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
             .as_mut()
             .map(|watch| watch as &mut dyn FnMut() -> drain::Observation),
     );
-    let mut seen = match drained {
-        Ok(seen) => seen,
-        Err(failure) => {
-            retire(&home, vec![failure.child])?;
-            return Err(io::Error::other(failure.why));
-        }
-    };
-    let Some(leader) = seen.child.take() else {
-        // The exit watcher still owns the leader, so the Job cannot be shown empty.
-        let _ = home.kill();
-        crate::process::owned::block_launches();
-        return Err(io::Error::other("the case's exit could not be confirmed"));
-    };
-    let retired = retire(&home, vec![leader])?;
+    let settled = settle_drained(
+        &home,
+        drained,
+        "the case's exit could not be confirmed",
+        "the case Job Object did not retire",
+    )
+    .map_err(|failure| io::Error::other(failure.into_cause()))?;
+    let mut seen = settled.drained;
+    let retired = settled.retire;
     if seen.termination == Termination::Stopped {
         return Err(super::stopped());
     }
@@ -115,21 +110,6 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         },
         peak_bytes: home.sample().peak_bytes,
     })
-}
-
-/// Reaps the case and proves its Job empty, ending what outlived the grace. A Job that cannot be
-/// shown empty fails the case, and the home has already blocked later starts.
-fn retire(home: &Home, exited: Vec<crate::producer::Exited>) -> io::Result<Retire> {
-    let retired = home.retire(exited, Sharing::Exclusive);
-    match (retired.retire, retired.fault) {
-        (Retire::Unknown, fault) => {
-            Err(io::Error::other(fault.unwrap_or_else(|| {
-                "the case Job Object did not retire".into()
-            })))
-        }
-        (_, Some(why)) => Err(io::Error::other(why)),
-        (retire, None) => Ok(retire),
-    }
 }
 
 /// No helper process runs a Windows case: each starts inside its Job directly.

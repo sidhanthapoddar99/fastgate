@@ -17,6 +17,8 @@ mod sealed;
 pub use budget::{ByteBudget, MAX_OUTPUT};
 #[cfg(not(target_os = "linux"))]
 pub use home::Session;
+#[cfg(windows)]
+pub(super) use home::settle_drained;
 #[cfg(not(target_os = "linux"))]
 pub(super) use home::stop_scopes;
 #[cfg(target_os = "linux")]

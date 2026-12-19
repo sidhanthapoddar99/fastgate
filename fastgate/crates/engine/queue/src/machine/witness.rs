@@ -51,10 +51,18 @@ mod tests {
         std::fs::create_dir(witness_dir(&ack)).expect("witness folder");
         let file = witness_file(&ack);
         let boot = crate::store::boot_id().expect("boot ID");
-        let earlier = serde_json::json!({"boot_id": "an-earlier-boot", "members": {"7": 42}});
+        let earlier = serde_json::json!({
+            "boot_id": "an-earlier-boot",
+            "launcher": {"pid": 5, "ticks": 9},
+            "members": [{"pid": 7, "ticks": 42}],
+        });
         std::fs::write(&file, earlier.to_string()).expect("earlier witness");
         assert!(anchors(&ack).expect("read earlier witness").is_empty());
-        let owned = serde_json::json!({"boot_id": boot, "members": {"7": 42}});
+        let owned = serde_json::json!({
+            "boot_id": boot,
+            "launcher": {"pid": 5, "ticks": 9},
+            "members": [{"pid": 7, "ticks": 42}],
+        });
         std::fs::write(file, owned.to_string()).expect("descendant witness");
         assert_eq!(anchors(&ack), Ok(BTreeMap::from([(7, 42)])));
     }

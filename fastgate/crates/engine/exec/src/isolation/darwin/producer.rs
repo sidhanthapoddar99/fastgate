@@ -186,6 +186,9 @@ impl Groups {
                 fault.get_or_insert(why);
             }
         }
+        if retire == Retire::Unknown {
+            owned::block_launches();
+        }
         Retired { retire, fault }
     }
 
