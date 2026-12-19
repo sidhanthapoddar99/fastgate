@@ -17,10 +17,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// How long a stopped tool is given to end on its own before it is ended hard. A worker stopped
-/// this way stops its own producers in less, so it still ends in time.
-const POLITE: Duration = Duration::from_secs(2);
-
 pub struct Session {
     folder: tempfile::TempDir,
 }
@@ -87,7 +83,7 @@ impl Session {
         let producer = start(&home, &spec, deadline, limit, check)?;
         // A producer here is placed before its workload runs, so a kill always meets the workload.
         let mut kill = || {
-            let _ = home.end(POLITE);
+            let _ = home.kill();
             true
         };
         let drained = drain::capture(
@@ -124,7 +120,9 @@ impl Session {
             cap: Some(startup_limit),
             grace: GRACE,
         };
-        if let Err(why) = limits.check() {
+        let stop_grace =
+            crate::process::retirement_grace() + crate::process::COORDINATOR_STOP_MARGIN;
+        if let Err(why) = limits.check_with_stop(stop_grace) {
             return failed(Failed::Start(why));
         }
         let (argv, cwd, env) = match (words(command), folder(command), environment(command)) {
@@ -156,16 +154,22 @@ impl Session {
                 drain::Observation::Running
             }
         };
+        let mut polite_stop = || home.request_polite_stop();
+        let polite = drain::Polite {
+            grace: stop_grace,
+            ask: &mut polite_stop,
+        };
         let mut kill = || {
-            let _ = home.end(POLITE);
+            let _ = home.kill();
             true
         };
-        let drained = drain::capture(
+        let drained = drain::capture_stoppable(
             producer,
             &limits,
             started,
             ByteBudget::new(MAX_OUTPUT),
             &mut kill,
+            Some(polite),
             Some(&mut poll),
         );
         let settled = match settle_drained(

@@ -166,7 +166,9 @@ impl Group {
             if remaining.is_zero() {
                 return Ok(Err("the group still held a process".into()));
             }
-            std::thread::sleep(remaining.min(LOOK));
+            if !self.watch.wait_event(remaining) {
+                std::thread::sleep(remaining.min(LOOK));
+            }
         }
     }
 

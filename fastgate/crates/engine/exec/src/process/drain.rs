@@ -87,6 +87,8 @@ pub struct Drained {
     pub signal: Option<i32>,
     pub wall: Option<Duration>,
     pub termination: Termination,
+    /// The hard kill ran (at a cap, pipe grace, or after a polite stop grace expired).
+    pub force_killed: bool,
     /// The tree was killed but never let go of its output, so the wait stopped watching it.
     pub abandoned: bool,
     /// Why the child's exit could not be seen, when it could not.
@@ -115,14 +117,27 @@ impl Limits {
     /// Whether every deadline of a wait that starts now can be kept on this clock, checked before
     /// the child starts, so a limit too long to add is refused instead of dropped.
     pub fn check(&self) -> Result<(), String> {
+        self.check_with_stop(Duration::ZERO)
+    }
+
+    /// As [`Limits::check`], also checking that a polite stop grace fits before the hard-kill wait.
+    pub fn check_with_stop(&self, stop_grace: Duration) -> Result<(), String> {
         self.cap
             .unwrap_or_default()
             .max(self.grace)
+            .max(stop_grace)
             .checked_add(AFTER_KILL + MARGIN)
             .and_then(|longest| Instant::now().checked_add(longest))
             .map(|_| ())
             .ok_or_else(|| format!("the time limit {:?} is too long to keep", self.cap))
     }
+}
+
+/// A polite stop sent on [`Observation::Stop`] before escalating to the hard kill.
+/// `ask` returns `false` when the host has no polite stop, so the hard kill runs at once.
+pub struct Polite<'a> {
+    pub grace: Duration,
+    pub ask: &'a mut dyn FnMut() -> bool,
 }
 
 /// Waits for `child`, giving each stdout line to `out` and each stderr line to `err` with
@@ -170,6 +185,20 @@ pub fn capture(
     kill: &mut dyn FnMut() -> bool,
     observe: Option<&mut dyn FnMut() -> Observation>,
 ) -> Result<Drained, MonitorFailed> {
+    capture_stoppable(child, limits, started, output, kill, None, observe)
+}
+
+/// As [`capture`], sending `polite` on [`Observation::Stop`] and waiting up to its grace for the
+/// child's exit event before escalating to `kill`.
+pub fn capture_stoppable(
+    child: Producer,
+    limits: &Limits,
+    started: Instant,
+    output: impl Into<Bounded>,
+    kill: &mut dyn FnMut() -> bool,
+    polite: Option<Polite<'_>>,
+    observe: Option<&mut dyn FnMut() -> Observation>,
+) -> Result<Drained, MonitorFailed> {
     monitor(
         child,
         limits,
@@ -177,6 +206,7 @@ pub fn capture(
         &mut |_| {},
         &mut |_| {},
         kill,
+        polite,
         &mut spawn,
         Some(output.into()),
         observe,
@@ -201,7 +231,9 @@ fn wait_with(
     kill: &mut dyn FnMut() -> bool,
     spawn: &mut Spawner<'_>,
 ) -> Result<Drained, MonitorFailed> {
-    monitor(child, limits, started, out, err, kill, spawn, None, None)
+    monitor(
+        child, limits, started, out, err, kill, None, spawn, None, None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -212,6 +244,7 @@ fn monitor(
     out: &mut dyn FnMut(&str),
     err: &mut dyn FnMut(&str),
     kill: &mut dyn FnMut() -> bool,
+    polite: Option<Polite<'_>>,
     spawn: &mut Spawner<'_>,
     bytes: Option<Bounded>,
     observe: Option<&mut dyn FnMut() -> Observation>,
@@ -243,10 +276,12 @@ fn monitor(
         started,
         exited: None,
         deadline: limits.cap.map(|c| later(started, c)),
+        stopping_at: None,
         killed_at: None,
         d: Drained::default(),
     };
-    loop_.run(limits.grace, out, err, kill, Instant::now, observe);
+    loop_.run(limits.grace, out, err, kill, polite, Instant::now, observe);
+    loop_.d.force_killed = loop_.killed_at.is_some();
     // An exit that came after the wait stopped watching still hands back its child, so the
     // launcher reaps it with the rest.
     if loop_.d.child.is_none() {
@@ -384,17 +419,20 @@ struct Loop {
     started: Instant,
     exited: Option<Instant>,
     deadline: Option<Instant>,
+    stopping_at: Option<Instant>,
     killed_at: Option<Instant>,
     d: Drained,
 }
 
 impl Loop {
+    #[allow(clippy::too_many_arguments)]
     fn run(
         &mut self,
         grace: Duration,
         out: &mut dyn FnMut(&str),
         err: &mut dyn FnMut(&str),
         kill: &mut dyn FnMut() -> bool,
+        mut polite: Option<Polite<'_>>,
         now: impl Fn() -> Instant,
         mut observe: Option<&mut dyn FnMut() -> Observation>,
     ) {
@@ -424,6 +462,7 @@ impl Loop {
             }
             let mut wake = self.deadline;
             if self.exited.is_none()
+                && self.stopping_at.is_none()
                 && self.killed_at.is_none()
                 && let Some(observe) = observe.as_deref_mut()
             {
@@ -431,11 +470,7 @@ impl Loop {
                     Observation::Starting | Observation::Waiting => {}
                     Observation::Running => self.deadline = None,
                     Observation::Stop => {
-                        if !self.take_exit(grace, None) {
-                            kill();
-                            self.d.termination = Termination::Stopped;
-                            self.wait_after_kill(now());
-                        }
+                        self.stop_requested(grace, kill, polite.as_mut(), &now);
                         continue;
                     }
                 }
@@ -501,15 +536,43 @@ impl Loop {
         true
     }
 
-    /// The cap, or the grace after the exit, passed: the tree is killed, and the loop waits a
-    /// last while for its output to close.
+    /// Starts a polite stop when available, waiting on the child's exit event up to its grace, or
+    /// escalates straight to the hard kill when the host has no polite stop or zero grace.
+    fn stop_requested(
+        &mut self,
+        grace: Duration,
+        kill: &mut dyn FnMut() -> bool,
+        polite: Option<&mut Polite<'_>>,
+        now: impl Fn() -> Instant,
+    ) {
+        if self.take_exit(grace, None) {
+            return;
+        }
+        self.d.termination = Termination::Stopped;
+        if let Some(polite) = polite
+            && !polite.grace.is_zero()
+            && (polite.ask)()
+        {
+            let at = now();
+            self.stopping_at = Some(at);
+            self.deadline = Some(later(at, polite.grace));
+            return;
+        }
+        kill();
+        self.wait_after_kill(now());
+    }
+
+    /// The cap, polite stop grace, or pipe grace after the exit passed: the tree is killed, and
+    /// the loop waits a last while for its output to close.
     fn deadline_passed(&mut self, kill: &mut dyn FnMut() -> bool, now: impl FnOnce() -> Instant) {
         let workload_exec = kill();
-        self.d.termination = match (self.exited, workload_exec) {
-            (Some(_), _) => Termination::PipeGrace,
-            (None, true) => Termination::WorkloadCap,
-            (None, false) => Termination::StartupCap,
-        };
+        if self.d.termination != Termination::Stopped {
+            self.d.termination = match (self.exited, workload_exec) {
+                (Some(_), _) => Termination::PipeGrace,
+                (None, true) => Termination::WorkloadCap,
+                (None, false) => Termination::StartupCap,
+            };
+        }
         self.wait_after_kill(now());
     }
 

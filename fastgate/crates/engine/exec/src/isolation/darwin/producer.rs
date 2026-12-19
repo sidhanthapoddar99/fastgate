@@ -159,8 +159,25 @@ impl Groups {
         }
     }
 
+    /// Asks every group this home started to end, without waiting.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn stop_polite(&self) -> Result<(), String> {
+        let mut faults = Vec::new();
+        for group in lock(&self.held).iter() {
+            if let Err(why) = lock(group).stop(StopStep::Polite) {
+                faults.push(why);
+            }
+        }
+        if faults.is_empty() {
+            Ok(())
+        } else {
+            Err(faults.join("; "))
+        }
+    }
+
     /// Asks every group this home started to end, then ends hard what is not shown empty within
     /// `grace`.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn end(&self, grace: Duration) -> Result<(), String> {
         let held = lock(&self.held).clone();
         end_groups(&held, grace)
@@ -239,20 +256,62 @@ fn end_groups(groups: &[Arc<Mutex<Group>>], grace: Duration) -> Result<(), Strin
     }
 }
 
-/// The groups not shown empty by `deadline`, each followed as it is counted.
+/// The groups not shown empty by `deadline`, each followed as it is counted. On macOS, waits on a
+/// kqueue (`EVFILT_PROC` `NOTE_EXIT` / `NOTE_FORK`) for every live member instead of polling.
 fn wait_empty(groups: &[Arc<Mutex<Group>>], deadline: Instant) -> Vec<Arc<Mutex<Group>>> {
     let mut left: Vec<_> = groups.to_vec();
+    #[cfg(target_os = "macos")]
+    let mut kqueue = super::events::Kqueue::new().ok();
     loop {
-        left.retain(|group| {
-            let mut group = lock(group);
-            let _ = group.try_wait();
-            !matches!(group.census(), crate::isolation::handle::Census::Empty(_))
-        });
-        if left.is_empty() || Instant::now() >= deadline {
+        retain_non_empty(&mut left);
+        if left.is_empty() {
             return left;
         }
-        std::thread::sleep(FOLLOW);
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return left;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(queue) = kqueue.as_mut() {
+            if watch_members(queue, &left) {
+                retain_non_empty(&mut left);
+                if left.is_empty() {
+                    return left;
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return left;
+                }
+                if queue.wait(remaining).is_ok() {
+                    continue;
+                }
+            }
+            kqueue = None;
+        }
+        std::thread::sleep(remaining.min(FOLLOW));
     }
+}
+
+fn retain_non_empty(left: &mut Vec<Arc<Mutex<Group>>>) {
+    left.retain(|group| {
+        let mut group = lock(group);
+        let _ = group.try_wait();
+        !matches!(group.census(), crate::isolation::handle::Census::Empty(_))
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn watch_members(queue: &mut super::events::Kqueue, groups: &[Arc<Mutex<Group>>]) -> bool {
+    use super::watch::ForkEvents;
+    for group in groups {
+        let group = lock(group);
+        for member in group.watch().tracker().unended() {
+            if queue.watch(member.pid).is_err() {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn retire_group(group: &mut Group, grace: Duration) -> (Retire, Option<String>) {

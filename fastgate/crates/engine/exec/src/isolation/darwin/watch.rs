@@ -13,7 +13,7 @@ use super::{SAMPLE_EVERY, SCAN_EVERY};
 use crate::isolation::handle::Census;
 use crate::isolation::stop::StopStep;
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A member's fork or exit, as the platform reported it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,11 @@ pub trait ForkEvents: Send {
     fn watch(&mut self, pid: u32) -> Result<(), String>;
     /// The events that arrived since the last call, without waiting.
     fn drain(&mut self) -> Result<Vec<Event>, String>;
+    /// Blocks until an event arrives or `wait` elapses. Backends without blocking events return
+    /// `None` so callers can fall back to a bounded wait.
+    fn wait(&mut self, _wait: Duration) -> Result<Vec<Event>, String> {
+        Err("blocking fork events are unavailable".into())
+    }
 }
 
 /// What the policer did to the tree, for its report.
@@ -138,6 +143,19 @@ impl Watch {
         census
     }
 
+    /// Waits on the platform's event source up to `wait` for a member to fork or exit, returning
+    /// `true` when an event wait ran or `false` when no event source is available.
+    pub fn wait_event(&mut self, wait: Duration) -> bool {
+        let Some(events) = self.events.as_mut() else {
+            return false;
+        };
+        let Ok(received) = events.wait(wait) else {
+            return false;
+        };
+        self.handle_events(received);
+        true
+    }
+
     /// Sends one step of a stop to the whole tree. A polite step scans first, so it reaches every
     /// member there is; a hard step scans between its freeze and its kill.
     pub fn stop(&mut self, step: StopStep) -> Result<(), String> {
@@ -200,7 +218,11 @@ impl Watch {
             Ok(drained) => drained,
             Err(why) => return self.note(why),
         };
-        for event in drained.into_iter().filter(|event| event.forked) {
+        self.handle_events(drained);
+    }
+
+    fn handle_events(&mut self, events: Vec<Event>) {
+        for event in events.into_iter().filter(|event| event.forked) {
             match self.tracker.forked(self.source.as_ref(), event.pid) {
                 Ok(found) => self.follow(&found),
                 Err(why) => self.note(why),

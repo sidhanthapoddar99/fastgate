@@ -178,18 +178,17 @@ impl Home {
         }
     }
 
-    /// Asks every process of this home to end, waits up to `grace` for the home to show empty,
-    /// then ends what is left. A backend with no polite step ends them at once.
-    pub fn end(&self, grace: Duration) -> Result<(), String> {
+    /// Asks every process of this home to end without waiting, returning `true` when the platform
+    /// sent a polite stop or `false` when it has none (so the caller escalates to [`Home::kill`]).
+    pub fn request_polite_stop(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
             let HomeOs::Darwin(home) = &self.os;
-            home.end(grace)
+            home.request_polite_stop()
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = grace;
-            self.kill()
+            false
         }
     }
 

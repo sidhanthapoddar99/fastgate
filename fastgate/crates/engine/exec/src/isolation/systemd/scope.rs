@@ -180,6 +180,11 @@ impl RunSlice {
         &self.claim
     }
 
+    /// The pinned cgroup directory of a confirmed slice activation.
+    pub(crate) fn pin(&self) -> Option<&Arc<OwnedFd>> {
+        self.pin.as_ref()
+    }
+
     /// The slice of the run's `index`th target or step, inside this one.
     pub fn target(&self, index: usize) -> Slice {
         self.child(&index.to_string())

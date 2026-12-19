@@ -70,9 +70,10 @@ impl DarwinHome {
         self.groups.kill()
     }
 
-    /// Asks every group to end, then ends hard what is not shown empty within `grace`.
-    pub(super) fn end(&self, grace: Duration) -> Result<(), String> {
-        self.groups.end(grace)
+    /// Asks every group to end without waiting; the caller waits for the exit event up to its grace.
+    pub(super) fn request_polite_stop(&self) -> bool {
+        let _ = self.groups.stop_polite();
+        true
     }
 
     /// Each group is its own unit, shown empty on its own, so a case that shares the run's tree
