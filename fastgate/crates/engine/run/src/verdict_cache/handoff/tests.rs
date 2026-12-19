@@ -399,7 +399,7 @@ fn s1_go_env_fact_is_never_exported_in_before_handoff() {
             pending
                 .before
                 .inputs()
-                .to_handoff(&pending.before.files, "alpha")
+                .to_handoff(&pending.before.files, "alpha", BeforeHandoff::MAX_BYTES)
                 .unwrap(),
             &pending.before.files,
             None,

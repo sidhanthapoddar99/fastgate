@@ -872,7 +872,11 @@ fn load_shared_metadata(
     invocation_folder: &Folder,
     meta_ref: &crate::frame::worker::SharedMetadataRef,
 ) -> Option<fastgate_run::verdict_cache::SharedMetadata> {
-    let bytes = load_sealed_bytes(invocation_folder, meta_ref, 32 << 20)?;
+    let bytes = load_sealed_bytes(
+        invocation_folder,
+        meta_ref,
+        fastgate_run::verdict_cache::SharedMetadata::MAX_BYTES,
+    )?;
     serde_json::from_slice(&bytes).ok()
 }
 

@@ -96,6 +96,9 @@ enum ProbeKind {
 }
 
 impl SharedMetadata {
+    /// Maximum encoded size for `.shared-metadata.json`, enforced on both writer and reader.
+    pub const MAX_BYTES: usize = 32 << 20;
+
     /// Whether this bundle carries no shared answers.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()

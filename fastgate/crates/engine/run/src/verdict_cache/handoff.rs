@@ -213,8 +213,8 @@ impl Run<'_> {
             return None;
         }
         let base_files = self.files.as_ref()?;
-        let files_bin = base_files.export_handoff();
         let mut budget = max_bytes.checked_sub(WIRE_MAGIC.len().checked_add(16)?)?;
+        let files_bin = base_files.export_handoff_bounded(budget)?;
         budget = budget.checked_sub(files_bin.len())?;
 
         let mut checkout_wide_bin: Option<Vec<u8>> = None;
@@ -235,11 +235,15 @@ impl Run<'_> {
             let Some(key_digest) = self.handoff_digest(target, &pending.environment) else {
                 continue;
             };
-            let Some(inputs) = pending.before.inputs().to_handoff(base_files, target) else {
+            let Some(inputs) = pending
+                .before
+                .inputs()
+                .to_handoff(base_files, target, budget)
+            else {
                 continue;
             };
             if inputs.uses_checkout_wide() && checkout_wide_bin.is_none() {
-                let wide = base_files.export_widened("")?;
+                let wide = base_files.export_widened_bounded("", budget)?;
                 budget = budget.checked_sub(wide.len())?;
                 checkout_wide_bin = Some(wide);
             }
