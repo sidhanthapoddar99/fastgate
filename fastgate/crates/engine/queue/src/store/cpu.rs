@@ -263,8 +263,26 @@ fn measure_with(
     let busy = match pick(&ring.readings, now.boot_ms) {
         Some(reference) => {
             let (measured, window) = rates(reference, &now, leases);
-            let guarded = guard_long_window(measured, window, now.ticks.cpus, running, leases);
-            (guarded, window)
+            if running.is_none() && window.is_some_and(|w| w > 2 * WINDOW_MS) {
+                // Without live runnable-thread telemetry, a multi-second gap can dilute a recent
+                // burst; use the bounded initial grant while keeping measured outside load as a
+                // floor so sustained saturation still blocks admission.
+                let (fallback, _) =
+                    fallback_busy(now.ticks.cpus, load1, None, leases, unmeasured_cap);
+                let measured_outside = (measured - top_level_grants(leases)).max(0.0);
+                for l in leases.iter_mut() {
+                    l.cpu_threads = None;
+                }
+                (
+                    fallback
+                        .max(measured_outside)
+                        .min(f64::from(now.ticks.cpus)),
+                    None,
+                )
+            } else {
+                let guarded = guard_long_window(measured, window, now.ticks.cpus, running, leases);
+                (guarded, window)
+            }
         }
         None => fallback_busy(now.ticks.cpus, load1, running, leases, unmeasured_cap),
     };
@@ -273,7 +291,9 @@ fn measure_with(
 }
 
 /// Guards an unusually long counter window (`> WINDOW_MS`, up to `KEEP_MS`) against a recent
-/// burst diluted by preceding idle seconds, without double-charging live fastgate leases.
+/// burst diluted by preceding idle seconds, subtracting only the lease share the scheduler
+/// actually accounts for (including its allowance for starting leases) so an older asleep lease
+/// cannot hide outside load.
 fn guard_long_window(
     measured_host: f64,
     window: Option<u64>,
@@ -289,20 +309,32 @@ fn guard_long_window(
     }
     let cpus = f64::from(cpus);
     let instant = f64::from(n.saturating_sub(1)).clamp(0.0, cpus);
-    let granted = top_level_grants(leases);
-    let outside_now = (instant - granted).max(0.0);
+    let mut accounted = 0.0;
+    let mut attributed = 0.0;
+    for l in leases.iter().filter(|l| l.lease.ticket.parent.is_none()) {
+        let width = f64::from(l.charged_threads());
+        match l.cpu_threads {
+            Some(used) => {
+                attributed += used;
+                accounted += if l.can_share_cpu(elapsed) {
+                    used
+                } else {
+                    width.max(used)
+                };
+            }
+            None if l.can_share_cpu(elapsed) => {
+                attributed += width;
+                accounted += width;
+            }
+            None => {
+                accounted += width;
+            }
+        }
+    }
+    let outside_now = (instant - accounted).max(0.0);
     if outside_now <= 0.0 {
         return measured_host;
     }
-    let attributed: f64 = leases
-        .iter()
-        .filter(|l| l.lease.ticket.parent.is_none())
-        .map(|l| match l.cpu_threads {
-            Some(used) => used,
-            None if l.can_share_cpu(elapsed) => f64::from(l.charged_threads()),
-            None => 0.0,
-        })
-        .sum();
     measured_host.max((attributed + outside_now).min(cpus))
 }
 

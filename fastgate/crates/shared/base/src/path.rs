@@ -18,12 +18,24 @@ pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
 /// Maximum symlink hops followed while resolving a path component by component.
 const MAX_LINK_HOPS: usize = 40;
 
-/// Resolves `path` component by component, rejecting any component or symlink target that matches
-/// [`crate::forbidden`] before stating or opening it. Also declines ambiguous `..` traversal after
-/// a missing component, symlink loops, or unreadable links.
-pub fn resolve_guarded(path: &Path) -> Option<PathBuf> {
+/// Outcome of resolving a path component by component while enforcing [`crate::forbidden`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GuardedPath {
+    /// Resolved safely without crossing any forbidden component or link target.
+    Safe(PathBuf),
+    /// An existing directory/parent returned `PermissionDenied` or `NotADirectory` before any
+    /// forbidden component, so an ordinary shell cannot search or execute through this entry.
+    Unsearchable,
+    /// Crosses a forbidden component or symlink target, symlink loop, I/O error, or ambiguous `..`
+    /// traversal after a missing or unsearchable component.
+    Blocked,
+}
+
+/// Resolves `path` component by component, distinguishing safe paths, unsearchable (`EACCES` /
+/// `ENOTDIR`) proven misses, and forbidden or ambiguous paths before stating or opening targets.
+pub fn inspect_guarded(path: &Path) -> GuardedPath {
     if crate::forbidden(path) {
-        return None;
+        return GuardedPath::Blocked;
     }
     let mut pending: Vec<std::ffi::OsString> = Vec::new();
     let mut base = PathBuf::new();
@@ -33,29 +45,39 @@ pub fn resolve_guarded(path: &Path) -> Option<PathBuf> {
     while let Some(part) = pending.pop() {
         if part == ".." {
             if absent_tail {
-                return None;
+                return GuardedPath::Blocked;
             }
             base.pop();
             continue;
         }
         base.push(&part);
         if crate::forbidden(&base) {
-            return None;
+            return GuardedPath::Blocked;
         }
         if absent_tail {
             continue;
         }
         match std::fs::symlink_metadata(&base) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => absent_tail = true,
-            Err(_) => return None,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return unsearchable_tail(&mut base, &mut pending);
+            }
+            Err(_) => return GuardedPath::Blocked,
             Ok(meta) if meta.file_type().is_symlink() => {
                 hops += 1;
                 if hops > MAX_LINK_HOPS {
-                    return None;
+                    return GuardedPath::Blocked;
                 }
-                let target = std::fs::read_link(&base).ok()?;
+                let Ok(target) = std::fs::read_link(&base) else {
+                    return GuardedPath::Blocked;
+                };
                 if crate::forbidden(&target) {
-                    return None;
+                    return GuardedPath::Blocked;
                 }
                 base.pop();
                 if target.is_absolute() {
@@ -66,7 +88,33 @@ pub fn resolve_guarded(path: &Path) -> Option<PathBuf> {
             Ok(_) => {}
         }
     }
-    (!crate::forbidden(&base)).then_some(base)
+    if crate::forbidden(&base) {
+        GuardedPath::Blocked
+    } else {
+        GuardedPath::Safe(base)
+    }
+}
+
+fn unsearchable_tail(base: &mut PathBuf, pending: &mut Vec<std::ffi::OsString>) -> GuardedPath {
+    while let Some(part) = pending.pop() {
+        if part == ".." {
+            return GuardedPath::Blocked;
+        }
+        base.push(&part);
+        if crate::forbidden(base) {
+            return GuardedPath::Blocked;
+        }
+    }
+    GuardedPath::Unsearchable
+}
+
+/// Resolves `path` component by component, returning `Some(resolved)` only for
+/// [`GuardedPath::Safe`].
+pub fn resolve_guarded(path: &Path) -> Option<PathBuf> {
+    match inspect_guarded(path) {
+        GuardedPath::Safe(resolved) => Some(resolved),
+        GuardedPath::Unsearchable | GuardedPath::Blocked => None,
+    }
 }
 
 fn push_components(path: &Path, base: &mut PathBuf, pending: &mut Vec<std::ffi::OsString>) {
