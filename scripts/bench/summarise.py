@@ -56,7 +56,7 @@ def slice_peak(sample):
 
 
 def why_failed(row, found, expected):
-    why = []
+    why = list(row["flags"])
     if row["timed_out"]:
         why.append(row["timed_out"])
     if row["warm_up_exit"]:
@@ -249,7 +249,7 @@ def judge_canary(sample, plan, max_crates):
     expect = next((block.get("expect", {}) for block in plan if block["repo"] == sample.resolve().parts[-4]), {})
     row = judge(sample, expect)
     CHECK.show({**row, "wall_s": row["wall_s"] and round(row["wall_s"], 1)})
-    why = row["failed_because"] + row["flags"]
+    why = row["failed_because"]
     # No count at all is as bad as too many: it means the logs were not read, not that nothing was built.
     # Every line counts, not every distinct crate: a split build compiles the same crates again, so its
     # distinct count is no higher than a single build's.

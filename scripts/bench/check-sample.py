@@ -25,6 +25,9 @@ Flags, each a reason not to roll a config out to the fleet:
            Cargo built without it
   CACHE    a target whose cache.state is missing, or, in a fresh sample (a cold cell or a *-nocache
            tool), a target that was reused; a --no-cache run reports no state at all
+  REPORT   missing or failed target evidence, or an incomplete worktree lane
+  SETUP    timeout, failed warm-up or failed cleanup
+  TIME     missing wall time
   EXIT     the sample did not exit 0
   NO-LOGS  a fastgate sample with no copied target logs, so nothing could be counted
 Exit status: 0 when no sample is flagged, 1 when any is, 2 on bad input.
@@ -94,15 +97,24 @@ def debug_off(sample, tool):
     return profile.get("debug") in (0, False, "none")
 
 
+def passed(report):
+    """Success requires positive evidence from the report and every selected target."""
+    cases = report.get("cases") or {}
+    targets = report.get("targets") or []
+    return (report.get("ok") is True and report.get("exit_code") == 0 and targets
+            and all(t.get("status") == "passed" for t in targets)
+            and all(cases.get(k) == 0 for k in ("failed", "not_run", "unjudged")))
+
+
 def check(sample, cores):
     parts = sample.resolve().parts
     repo, scenario, tool, index = parts[-4:]
     fastgate = tool.startswith("fastgate")
     metrics = json.loads(read(sample / "metrics.json") or "{}")
-    text = read(sample / "stdout.log")
-    for lane in sorted(sample.parent.glob(f"{sample.name}.lanes-*.log")):
-        text += read(lane)
-    found = reports(text) if fastgate else []
+    logs = ([sample.parent / f"{sample.name}.lanes-{i}.log" for i in range(1, 5)]
+            if scenario == "four-worktrees" else [sample / "stdout.log"])
+    lanes = [reports(read(path)) for path in logs] if fastgate else []
+    found = [report for lane in lanes for report in lane]
     cargo, logs = cargo_text(sample, fastgate)
     compiled = [m.group(1) for line in cargo.splitlines() if (m := COMPILING.match(line))]
     counts = Counter(compiled)
@@ -123,11 +135,17 @@ def check(sample, cores):
         "most_repeated": ", ".join(f"{name} x{n}" for name, n in counts.most_common(3) if n > 1),
         "target_logs": logs,
     }
-    flags = []
+    flags = list(metrics.get("flags") or [])
+    if metrics.get("timed_out") or metrics.get("warm_up_exit") or metrics.get("cleanup_failed"):
+        flags.append("SETUP")
+    if metrics.get("wall_s") is None:
+        flags.append("TIME")
     if row["exit"] != 0:
         flags.append("EXIT")
     if fastgate and not found:
         flags.append("NO-REPORT")
+    elif fastgate and (any(len(lane) != 1 for lane in lanes) or not all(map(passed, found))):
+        flags.append("REPORT")
     if row["width"] and row["effective_width"] is not None and row["effective_width"] < row["width"] / 4:
         flags.append("WIDTH")
     if scenario in FRESH and row["effective_width"] is not None and row["effective_width"] < cores / 2:
@@ -158,7 +176,7 @@ def show(row):
 
 
 def samples_under(results):
-    return sorted(p.parent for p in results.glob("*/*/*/[0-9][0-9]/metrics.json"))
+    return sorted(p for p in results.glob("*/*/*/[0-9][0-9]") if p.is_dir())
 
 
 def main():

@@ -56,7 +56,10 @@ target = {"name": "all", "status": "failed" if failed else "passed",
           "cache": {"state": "reused" if whole else "fresh"}, "reused": {"passed": len(kept)} if whole else None,
           "narrowed": {"noun": "file", "ran": len(ran), "kept": len(kept), "kept_cases": len(kept)} if kept and ran else None}
 cases = {"passed": target["cases"]["passed"], "failed": len(failed), "skipped": 0, "not_run": 0, "unjudged": 0}
-print(json.dumps({"schema_version": 1, "cases": cases, "targets": [target], "width": 4, "effective_width": 6.0,
+run_dir = home / f"run-{os.getpid()}"
+run_dir.mkdir(parents=True)
+(run_dir / "all.log").write_text("\n".join(ran))
+print(json.dumps({"schema_version": 1, "run_dir": str(run_dir), "ok": not failed, "exit_code": int(bool(failed)), "cases": cases, "targets": [target], "width": 4, "effective_width": 6.0,
                   "phases": {"build_ms": 1000, "test_ms": 2000, "lock_wait_ms": 0},
                   "failures": [{"target": "all", "case": file, "same_cause": []} for file in failed]}, indent=2))
 sys.exit(1 if failed else 0)
