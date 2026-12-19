@@ -8,10 +8,7 @@ mod trees;
 
 use crate::common::{Sample, code, fixture, git, write};
 use fastgate_workspace::config::keys::gate::GateRung;
-use fastgate_workspace::config::keys::target::Runner;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, PROJECT_FILE, load};
-use fastgate_workspace::select::Rung;
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use trees::TREES;
@@ -82,7 +79,8 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
 }
 
 /// A project set up from the template `name` can pass its gate: each lint and typecheck rung has a
-/// unit or is left out on purpose, and each language checked on one rung is checked on the other.
+/// unit or is left out on purpose. `fastgate check` warns about a language checked on one rung
+/// only, and the template must check clean.
 fn gate_rungs_can_pass(name: &str, loaded: &Loaded) {
     let left_out = |gate: GateRung| {
         let mut without = loaded.project.gate.without.iter();
@@ -101,41 +99,6 @@ fn gate_rungs_can_pass(name: &str, loaded: &Loaded) {
             "{name}: no {} unit, and `[gate] without` does not name the rung",
             rung.name()
         );
-    }
-    // The gate needs a passing native unit on each rung it runs for every changed .rs, .py or
-    // .ts file, or that rung could not run (FG9016). So a language a template checks on one
-    // rung, it checks on the other, unless `[gate] without` leaves the other out.
-    let checked = |rung: Rung| -> BTreeSet<&str> {
-        let targets = loaded.project.target.values();
-        targets
-            .filter(|target| target.value.rung == rung)
-            .filter_map(|target| language(target.value.runner))
-            .collect()
-    };
-    for (gate, rung, other) in [
-        (GateRung::Typecheck, Rung::Lint, Rung::Typecheck),
-        (GateRung::Lint, Rung::Typecheck, Rung::Lint),
-    ] {
-        if left_out(gate) {
-            continue;
-        }
-        let missing: Vec<_> = checked(rung).difference(&checked(other)).copied().collect();
-        assert!(
-            missing.is_empty(),
-            "{name}: the {} rung checks no {missing:?} source, so a change to one could not \
-             pass the gate",
-            gate.name()
-        );
-    }
-}
-
-/// The language whose changed files a native unit of `runner` covers in the gate.
-fn language(runner: Runner) -> Option<&'static str> {
-    match runner {
-        Runner::Clippy => Some("Rust"),
-        Runner::Ruff | Runner::Mypy | Runner::Ty => Some("Python"),
-        Runner::Oxlint | Runner::Tsc => Some("TypeScript"),
-        _ => None,
     }
 }
 

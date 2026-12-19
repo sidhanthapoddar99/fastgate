@@ -4,11 +4,10 @@ use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_diag::{Diagnostic, codes::lint};
 use fastgate_lint::tools::js;
 use fastgate_workspace::boundary::Tracking;
-use fastgate_workspace::check::Tool;
+use fastgate_workspace::check::{Language, Tool};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::{Fate, Rung, trace};
 use std::collections::BTreeSet;
-use std::path::Path;
 
 #[cfg(test)]
 mod tests;
@@ -38,13 +37,13 @@ pub(super) fn required(
 }
 
 fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure> {
-    match Path::new(path).extension().and_then(|ext| ext.to_str()) {
-        Some("rs" | "py" | "pyi" | "pyw") => Ok(true),
-        Some("ts" | "tsx" | "mts" | "cts") => Ok(kind == Kind::Lint
+    match Language::of_path(path) {
+        Some(Language::Rust | Language::Python) => Ok(true),
+        Some(Language::TypeScript) => Ok(kind == Kind::Lint
             || ![".d.ts", ".d.mts", ".d.cts"]
                 .iter()
                 .any(|ending| path.ends_with(ending))),
-        Some("js" | "jsx" | "mjs" | "cjs") if kind == Kind::Typecheck => {
+        Some(Language::JavaScript) if kind == Kind::Typecheck => {
             let units = loaded
                 .config
                 .checks
@@ -59,8 +58,8 @@ fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure>
                 Diagnostic::error(&lint::UNCOVERED_SOURCE, format!("{path}: {why}")).into()
             })
         }
-        Some("js" | "jsx" | "mjs" | "cjs") => Ok(true),
-        _ => Ok(false),
+        Some(Language::JavaScript) => Ok(true),
+        None => Ok(false),
     }
 }
 

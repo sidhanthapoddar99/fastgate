@@ -44,8 +44,8 @@ const WORKFLOW: &[Step] = &[
         command: "fastgate queue",
     },
     Step {
-        purpose: "Before handing over, check what the changes reach. Use your actual base ref",
-        command: "fastgate run --changed main --agent",
+        purpose: "Before handing over, run lint, type checks, the tests and the project's own checks on everything the branch changed. Use your actual base ref",
+        command: "fastgate gate --delta main",
     },
     Step {
         purpose: "Read the latest results in this checkout",
@@ -151,6 +151,23 @@ fn text(guide: &Guide<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The last step hands over through the gate on the branch's changes, because only the gate
+    /// runs the lint and typecheck rungs and the project's command units beside the tests.
+    #[test]
+    fn the_hand_over_step_runs_the_gate_on_the_branch() {
+        let hand_over = super::WORKFLOW
+            .iter()
+            .find(|step| step.purpose.starts_with("Before handing over"))
+            .expect("a hand-over step");
+        assert_eq!(hand_over.command, "fastgate gate --delta main");
+        let runs = super::WORKFLOW.iter().map(|step| step.command);
+        let branch_runs: Vec<_> = runs.filter(|c| c.contains("--changed main")).collect();
+        assert!(
+            branch_runs.iter().all(|c| !c.starts_with("fastgate run")),
+            "a branch check without lint and typecheck: {branch_runs:?}"
+        );
+    }
+
     #[test]
     fn every_workflow_command_still_parses() {
         let root = crate::frame::tree::tree();
