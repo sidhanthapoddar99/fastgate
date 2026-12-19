@@ -6,7 +6,7 @@ use crate::resolve::refuse;
 use fastgate_base::fs::file::{FileId, id_following, id_from_file};
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::codes::git as code;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The identity of the folder or file at `path`.
 pub(crate) fn id(path: &Path) -> fastgate_diag::Result<FileId> {
@@ -36,11 +36,24 @@ pub(crate) fn holds(lock: &FileLock, path: &Path) -> fastgate_diag::Result<()> {
     Err(replaced(path))
 }
 
+/// A checkout lock and the path it was taken at.
+pub(crate) struct Held {
+    pub(crate) lock: FileLock,
+    pub(crate) path: PathBuf,
+}
+
+impl Held {
+    /// Refuses unless the lock is still the file at its path.
+    pub(crate) fn check(&self) -> fastgate_diag::Result<()> {
+        holds(&self.lock, &self.path)
+    }
+}
+
 fn replaced(path: &Path) -> Box<fastgate_diag::Diagnostic> {
     refuse(
         &code::MERGE_TARGET_MOVED,
         format!(
-            "{} was replaced while the merge ran, so the merge wrote nothing there; run it again",
+            "{} was replaced while the merge ran, so the merge wrote nothing there",
             path.display()
         ),
     )

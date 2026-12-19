@@ -2,6 +2,7 @@
 //! cannot keep fastgate's locks on Windows, where a landing refuses, so these run elsewhere.
 #![cfg(unix)]
 
+mod bindings;
 mod concurrent;
 mod fixture;
 mod project_commands;

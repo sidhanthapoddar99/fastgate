@@ -19,10 +19,24 @@ pub(crate) enum Untracked {
 }
 
 /// The checkout that has `branch` checked out, if one has. Two is an error: git keeps a branch in
-/// one worktree unless forced, and a landing cannot know which of two to move.
+/// one worktree unless forced, and a landing cannot know which of two to move. So is a worktree
+/// whose HEAD git cannot read, because it may be the one that holds `branch`.
 pub(crate) fn holder(from: &Path, branch: &str) -> fastgate_diag::Result<Option<PathBuf>> {
     let full = format!("refs/heads/{branch}");
-    let mut holding = Worktree::list(from)?
+    let listed = Worktree::list(from)?;
+    let unreadable = |tree: &&Worktree| {
+        !tree.bare && tree.head.is_none() && tree.branch.is_none() && !tree.detached
+    };
+    if let Some(tree) = listed.iter().find(unreadable) {
+        return Err(refuse(
+            &code::MERGE_NO_CHECKOUT,
+            format!(
+                "git cannot read the HEAD of the worktree {}, so whether it holds `{branch}` is not known; repair it with `git worktree repair`, or remove it",
+                tree.path.display()
+            ),
+        ));
+    }
+    let mut holding = listed
         .into_iter()
         .filter(|tree| tree.branch.as_deref() == Some(full.as_str()))
         .map(|tree| tree.path);
@@ -118,12 +132,33 @@ pub(crate) fn dirt(checkout: &Path, at: &str, untracked: Untracked) -> fastgate_
     let changed = repo.changed_since(at, |_| untracked == Untracked::Allow)?;
     let mut paths = changed.paths;
     paths.extend(changed.outside);
+    if untracked == Untracked::Count {
+        paths.extend(own_output(&repo)?);
+    }
     paths.sort();
     paths.dedup();
     Ok(Dirt {
         paths,
         hidden: changed.hidden.map(|hidden| hidden.describe()),
     })
+}
+
+/// The untracked files that git does not ignore and that this process's own output leads to. The
+/// shared reader leaves them out, so a run that writes its report into its checkout tests the
+/// checkout it found; a landing commits what it finds, so its own report counts like any file.
+fn own_output(repo: &Repo) -> fastgate_diag::Result<Vec<String>> {
+    if fastgate_base::fs::own_output::files().is_empty() {
+        return Ok(Vec::new());
+    }
+    let args = ["ls-files", "-z", "--others", "--exclude-standard"];
+    let listed = fastgate_workspace::git::run_git(&repo.top, &args, &[])?.stdout;
+    let names = listed
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty());
+    let names = names.map(|name| String::from_utf8_lossy(name).into_owned());
+    Ok(names
+        .filter(|name| fastgate_base::fs::own_output::is_at(&repo.top, name))
+        .collect())
 }
 
 /// Refuses a checkout whose index or files differ from `at`.

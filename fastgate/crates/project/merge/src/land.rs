@@ -36,7 +36,7 @@ struct Landing<'a> {
     candidate: Option<String>,
     /// The branch checkout's lock, held alone from the fast-forward through the version commit,
     /// so no run there reads a half-moved tree. The gate takes it next.
-    held: Option<FileLock>,
+    held: Option<bound::Held>,
 }
 
 pub(crate) fn merge(request: &Request, driver: &mut dyn Driver) -> Ended {
@@ -118,7 +118,7 @@ impl Landing<'_> {
         let common = found.common.clone();
         let started = Instant::now();
         let driver = &mut *self.driver;
-        let lease = Lease::take(&common, &holder, |line| {
+        let lease = Lease::take(&common, |line| {
             let line = if line.is_empty() {
                 "another merge"
             } else {
@@ -140,6 +140,7 @@ impl Landing<'_> {
         bound::holds(lease.lock(), &crate::lease::path(&common))?;
         bound::same(&common, found.common_id)?;
         git::require_real_history(&found.main, &common)?;
+        lease.announce(&common, &holder);
         self.lease = Some(lease);
         Ok(())
     }
@@ -215,21 +216,26 @@ impl Landing<'_> {
     }
 
     /// The lease and the held checkout lock, which every git writer holds until it ends, once the
-    /// repository is still the one the merge found.
+    /// repository is still the one the merge found and each lock is still the file at its path.
     fn locks(&self) -> fastgate_diag::Result<Vec<&FileLock>> {
         let found = self.found();
         bound::same(&found.common, found.common_id)?;
+        if let Some(lease) = &self.lease {
+            bound::holds(lease.lock(), &crate::lease::path(&found.common))?;
+        }
+        self.held.as_ref().map_or(Ok(()), bound::Held::check)?;
         Ok(self.writers())
     }
 
     /// The lease and the held checkout lock, unchecked: for the writers that follow a landing.
     fn writers(&self) -> Vec<&FileLock> {
         let lease = self.lease.as_ref().map(Lease::lock);
-        lease.into_iter().chain(self.held.as_ref()).collect()
+        let held = self.held.as_ref().map(|held| &held.lock);
+        lease.into_iter().chain(held).collect()
     }
 
     /// Takes `checkout`'s lock alone, after any run or gate there ends.
-    fn lock(&mut self, checkout: &Path) -> fastgate_diag::Result<FileLock> {
+    fn lock(&mut self, checkout: &Path) -> fastgate_diag::Result<bound::Held> {
         let git_dir = git::git_dir(checkout)?;
         let was = bound::id(&git_dir)?;
         let driver = &mut *self.driver;
@@ -249,8 +255,12 @@ impl Landing<'_> {
             )
         })?;
         bound::same(&git_dir, was)?;
-        bound::holds(&lock, &checkout_lock::path(&git_dir))?;
-        Ok(lock)
+        let held = bound::Held {
+            lock,
+            path: checkout_lock::path(&git_dir),
+        };
+        held.check()?;
+        Ok(held)
     }
 
     /// Runs the project's version command on the placed commit, then commits what it changed with

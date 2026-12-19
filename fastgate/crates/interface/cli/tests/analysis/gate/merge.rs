@@ -346,3 +346,110 @@ fn a_local_file_that_changes_a_target_is_named_by_the_gate_and_the_merge() {
     );
     assert!(named(&doc["diagnostics"]), "the merge repeats it: {doc:#}");
 }
+
+/// The branch's project link reaches its config through a folder link that only the branch's
+/// checkout has, and git ignores: the commit alone cannot select that config, so nothing lands.
+#[cfg(unix)]
+#[test]
+fn an_ignored_folder_link_on_the_way_to_the_config_lands_nothing() {
+    if guard_off() {
+        return;
+    }
+    let diverged = Diverged::new("pass\n");
+    let (root, slot) = (diverged.sample.dir.path(), &diverged.slot);
+    let green = std::fs::read_to_string(slot.join("fastgate.toml")).unwrap();
+    crate::common::write(root, ".git/info/exclude", "selected\n");
+    crate::common::write(slot, "green/gate.toml", &green);
+    std::fs::remove_file(slot.join("fastgate.toml")).unwrap();
+    std::os::unix::fs::symlink("selected/gate.toml", slot.join("fastgate.toml")).unwrap();
+    commit(
+        slot,
+        "the project file reaches its config through `selected`",
+    );
+    std::os::unix::fs::symlink("green", slot.join("selected")).unwrap();
+    let base = tip(root, "main");
+    let (doc, out) = diverged
+        .sample
+        .json_env(&["merge", "feature"], &[LIGHT_JOBS]);
+    assert_ne!(
+        code(&out),
+        0,
+        "the commit cannot select its config: {doc:#}"
+    );
+    let said = doc.to_string();
+    assert!(
+        said.contains("selected") && said.contains("does not track"),
+        "{doc:#}"
+    );
+    assert_eq!(tip(root, "main"), base, "main did not move");
+}
+
+/// The merge's own report goes to a new file in the branch's checkout while the version command
+/// changes a file: the report is not the version commit's, so the merge refuses before it writes.
+#[cfg(unix)]
+#[test]
+fn a_report_written_into_the_branchs_checkout_is_never_committed() {
+    if guard_off() {
+        return;
+    }
+    let diverged = Diverged::new("pass\n");
+    let (root, slot) = (diverged.sample.dir.path(), &diverged.slot);
+    let (base, tip_before) = (tip(root, "main"), tip(root, "feature"));
+    let report = std::fs::File::create(slot.join("merge-result.json")).unwrap();
+    let out = diverged
+        .sample
+        .command()
+        .args(["merge", "feature", "--json"])
+        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
+        .stdout(report)
+        .output()
+        .unwrap();
+    assert_ne!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(tip(root, "main"), base, "main did not move");
+    assert_eq!(tip(root, "feature"), tip_before, "nothing was placed");
+    let logged = git_command(
+        root,
+        &["log", "--all", "--format=%H", "--", "merge-result.json"],
+    )
+    .output()
+    .unwrap();
+    assert!(logged.stdout.is_empty(), "no commit holds the report");
+}
+
+/// The main worktree holds the branch, main is checked out nowhere, and a hook's `GIT_INDEX_FILE`
+/// names a clean copy of the worktree's index while its own index holds a staged edit: the merge
+/// would check one index and write the other, so it refuses before it writes.
+#[cfg(unix)]
+#[test]
+fn an_inherited_index_file_is_refused_before_any_write() {
+    if guard_off() {
+        return;
+    }
+    let diverged = Diverged::new("pass\n");
+    let (root, slot) = (diverged.sample.dir.path(), &diverged.slot);
+    git(slot, &["switch", "-q", "--detach"]);
+    git(root, &["switch", "-q", "feature"]);
+    let (base, tip_before) = (tip(root, "main"), tip(root, "feature"));
+    let admin = root.join(".git");
+    std::fs::copy(admin.join("index"), admin.join("clean-index")).unwrap();
+    let kept = std::fs::read_to_string(root.join("app/lint.py")).unwrap();
+    crate::common::write(root, "app/lint.py", "value = 'staged and valuable'\n");
+    git(root, &["add", "app/lint.py"]);
+    crate::common::write(root, "app/lint.py", &kept);
+    let index = admin.join("clean-index");
+    let (doc, out) = diverged.sample.json_env(
+        &["merge", "feature"],
+        &[LIGHT_JOBS, ("GIT_INDEX_FILE", index.to_str().unwrap())],
+    );
+    assert_ne!(code(&out), 0, "{doc:#}");
+    assert!(doc.to_string().contains("GIT_INDEX_FILE"), "{doc:#}");
+    assert_eq!(
+        (tip(root, "main"), tip(root, "feature")),
+        (base, tip_before)
+    );
+    let staged = git_command(root, &["diff", "--cached", "--name-only"])
+        .output()
+        .unwrap();
+    let staged = String::from_utf8_lossy(&staged.stdout);
+    assert_eq!(staged.trim(), "app/lint.py", "the staged edit stays");
+}

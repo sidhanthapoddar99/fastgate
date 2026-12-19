@@ -35,6 +35,17 @@ pub(crate) fn resolve(request: &Request) -> fastgate_diag::Result<Found> {
             "`fastgate merge` cannot land on Windows yet: a lock cannot pass to the git writers and the version command there, so one could outlive fastgate and write beside the next merge. Nothing was written. `--dry-run` works; land from Linux or macOS, or with git. Landing on Windows needs each writer in a Job that ends with fastgate".into(),
         ));
     }
+    if let Some(index) = std::env::var_os("GIT_INDEX_FILE").filter(|_| !request.dry_run) {
+        // Git's writers here use each checkout's own index; a hook's index would be the one
+        // checked and not the one written.
+        return Err(refuse(
+            &code::FOREIGN_CHECKOUT,
+            format!(
+                "`GIT_INDEX_FILE` is `{}`, and a landing checks and writes each checkout's own index, so nothing was written; unset it, or land from outside the hook",
+                Path::new(&index).display()
+            ),
+        ));
+    }
     git::require_version(&request.from)?;
     let worktrees = Worktree::list(&request.from)?;
     let main = worktrees.first().map(|tree| tree.path.clone());

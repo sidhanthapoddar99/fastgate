@@ -322,7 +322,7 @@ fn a_repository_replaced_while_the_merge_waits_for_its_lease_is_never_written() 
         &repo.main,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     );
-    let lease = fastgate_merge::Lease::take(Path::new(&common), "a test", |_| {}).unwrap();
+    let lease = fastgate_merge::Lease::take(Path::new(&common), |_| {}).unwrap();
     let mut request = repo.request("feature");
     request.version = ["sh", "-c", "echo 2 > VERSION"].map(str::to_owned).to_vec();
     let (handle, heard, _) = start(request, passing);
@@ -360,4 +360,21 @@ fn a_repository_replaced_while_the_merge_waits_for_its_lease_is_never_written() 
             "{name}'s feature"
         );
     }
+}
+
+#[test]
+fn a_replacement_made_while_the_landing_waits_for_the_main_checkout_is_refused() {
+    let repo = Repo::new();
+    repo.commit_in(&repo.slot, "feature.txt", "new\n", "a feature");
+    let base = repo.commit_in(&repo.main, "main.txt", "main\n", "main moves");
+    let held = repo.hold(&repo.main);
+    let (handle, heard, _) = start(repo.request("feature"), passing);
+    waiting(&heard);
+    let candidate = repo.tip("feature");
+    git(&repo.main, &["replace", "-f", &candidate, &base]);
+    drop(held);
+    let ended = handle.join().unwrap();
+    git(&repo.main, &["replace", "-d", &candidate]);
+    assert!(ended.report.landed.is_none(), "{:?}", ended.stop);
+    assert_eq!(repo.tip("main"), base);
 }

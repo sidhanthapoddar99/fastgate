@@ -7,12 +7,12 @@ use fastgate_merge::Ended;
 use std::path::Path;
 
 /// The stop, as text, so a test can look for its code and its next command.
-fn stop(ended: &Ended) -> String {
+pub(crate) fn stop(ended: &Ended) -> String {
     format!("{:?}", ended.stop)
 }
 
 /// `main` one commit on, so `feature`, one commit on too, needs a merge commit.
-fn diverged(repo: &Repo) -> String {
+pub(crate) fn diverged(repo: &Repo) -> String {
     repo.commit_in(&repo.slot, "feature.txt", "new\n", "a feature");
     repo.commit_in(&repo.main, "main.txt", "main\n", "main moves")
 }
@@ -23,7 +23,7 @@ fn on_main(repo: &Repo, phase: &str, script: &str) {
 }
 
 /// A `reference-transaction` hook that runs `script` once `refs/heads/<branch>` reaches `phase`.
-fn on_ref(repo: &Repo, branch: &str, phase: &str, script: &str) {
+pub(crate) fn on_ref(repo: &Repo, branch: &str, phase: &str, script: &str) {
     let hook = repo.hooks.join("reference-transaction");
     std::fs::write(
         &hook,
@@ -33,7 +33,7 @@ fn on_ref(repo: &Repo, branch: &str, phase: &str, script: &str) {
     executable(&hook);
 }
 
-fn executable(path: &Path) {
+pub(crate) fn executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }

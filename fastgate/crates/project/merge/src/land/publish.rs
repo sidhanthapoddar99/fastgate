@@ -2,6 +2,7 @@
 //! the checkout that holds it follows.
 
 use super::{Landing, behind_message, unknown};
+use crate::bound::Held;
 use crate::follow::{self, Behind};
 use crate::git::{self, Swap};
 use crate::owner::{self, Untracked};
@@ -17,9 +18,7 @@ impl Landing<'_> {
     /// branch is locked and checked before, and its files follow after.
     pub(super) fn land(&mut self, stage: Stage) -> Result<(), Stop> {
         let refused = |why| Stop::Refused { stage, why };
-        self.keeps_both().map_err(refused)?;
         let found = self.found().clone();
-        git::require_real_history(&found.main, &found.common).map_err(refused)?;
         let receiving = owner::holder(&found.main, &found.into).map_err(refused)?;
         let held = match &receiving {
             Some(checkout) => Some(self.lock(checkout).map_err(refused)?),
@@ -28,6 +27,9 @@ impl Landing<'_> {
         if self.driver.interrupted() {
             return Err(Stop::Interrupted { stage });
         }
+        // After the last wait, so history replaced while it waited is refused.
+        git::require_real_history(&found.main, &found.common).map_err(refused)?;
+        self.keeps_both().map_err(refused)?;
         let moves = (self.base().to_owned(), self.candidate().to_owned());
         let moves = (moves.0.as_str(), moves.1.as_str());
         if let Some(checkout) = &receiving {
@@ -35,12 +37,14 @@ impl Landing<'_> {
                 .map_err(refused)?;
         }
         let checked = self.locks().map_err(refused)?;
-        let locks: Vec<&FileLock> = checked.into_iter().chain(held.as_ref()).collect();
+        held.as_ref().map_or(Ok(()), Held::check).map_err(refused)?;
+        let held_lock = held.as_ref().map(|held| &held.lock);
+        let locks: Vec<&FileLock> = checked.into_iter().chain(held_lock).collect();
         self.publish(stage, moves, &locks)?;
         self.report.landed = Some(moves.1.to_owned());
         // From here the landing stands: what follows reports, and never refuses.
-        let locks: Vec<&FileLock> = self.writers().into_iter().chain(held.as_ref()).collect();
-        let (now, followed) = self.catch_up(receiving, moves, &locks);
+        let locks: Vec<&FileLock> = self.writers().into_iter().chain(held_lock).collect();
+        let (now, followed) = self.catch_up(receiving, moves, (&locks, held.as_ref()));
         self.report.into_checkout = now;
         followed
     }
@@ -73,71 +77,70 @@ impl Landing<'_> {
     }
 
     /// Moves the files of the checkout that holds the receiving branch, and names that checkout. A
-    /// checkout that took the branch while it moved was never checked, so its files are left for a
-    /// person.
+    /// checkout that took the branch while it moved was never checked, one that the merge saw and
+    /// that git no longer lists may still hold the old files, and one whose holder or locks cannot
+    /// be shown again is in doubt: each is left for a person, with no command to finish.
     fn catch_up(
         &self,
         receiving: Option<PathBuf>,
         moves: (&str, &str),
-        locks: &[&FileLock],
+        writers: (&[&FileLock], Option<&Held>),
     ) -> (Option<PathBuf>, Result<(), Stop>) {
         let found = self.found();
-        match owner::holder(&found.main, &found.into) {
-            Ok(now) => (now.clone(), self.follow_in(receiving, now, moves, locks)),
-            Err(why) => {
-                let checkout = receiving.unwrap_or_else(|| found.main.clone());
-                let behind = Behind {
-                    why: refuse(
-                        &code::MERGE_CHECKOUT_PENDING,
-                        format!(
-                            "which checkout holds `{}` now could not be told: {}",
-                            found.into, why.cause
-                        ),
-                    ),
-                    finish: None,
-                };
-                let why = behind_message(&found.into, moves.1, &checkout, &behind);
-                (
-                    None,
-                    Err(Stop::Pending {
-                        checkout,
-                        why,
-                        finish: None,
-                    }),
-                )
+        let now = owner::holder(&found.main, &found.into);
+        let shown = now.as_ref().ok().cloned().flatten();
+        let followed = self.follow_in(receiving, now, moves, writers);
+        let followed = followed.map_err(|(checkout, behind)| Stop::Pending {
+            why: behind_message(&found.into, moves.1, &checkout, &behind),
+            finish: behind.finish,
+            checkout,
+        });
+        (shown, followed)
+    }
+
+    /// The files of the checkout that held the receiving branch before it moved, `receiving`, and
+    /// of the one that holds it `now`, or the checkout left behind and why.
+    fn follow_in(
+        &self,
+        receiving: Option<PathBuf>,
+        now: fastgate_diag::Result<Option<PathBuf>>,
+        moves: (&str, &str),
+        (locks, held): (&[&FileLock], Option<&Held>),
+    ) -> Result<(), (PathBuf, Behind)> {
+        let (main, into) = (&self.found().main, &self.found().into);
+        match (receiving, now) {
+            (None, Ok(None)) => Ok(()),
+            (Some(was), Ok(Some(now))) if was == now => {
+                let bound = self.still_bound(held);
+                bound.map_err(|why| (now.clone(), doubt(why.cause)))?;
+                follow::follow(main, &now, into, moves, Untracked::Allow, locks)
+                    .map_err(|behind| (now, behind))
+            }
+            (_, Ok(Some(now))) => {
+                let behind = follow::untouched(main, &now, into, moves);
+                Err((now, behind))
+            }
+            (Some(was), Ok(None)) => {
+                let why = format!("{} held `{into}` and git no longer lists it", was.display());
+                Err((was, doubt(why)))
+            }
+            (was, Err(why)) => {
+                let why = format!(
+                    "which checkout holds `{into}` now could not be told: {}",
+                    why.cause
+                );
+                Err((was.unwrap_or_else(|| main.clone()), doubt(why)))
             }
         }
     }
 
-    fn follow_in(
-        &self,
-        receiving: Option<PathBuf>,
-        now: Option<PathBuf>,
-        (old, new): (&str, &str),
-        locks: &[&FileLock],
-    ) -> Result<(), Stop> {
+    /// Whether the repository, its history, the lease and the receiving checkout's lock are
+    /// still the ones the landing took, once the branch moved.
+    fn still_bound(&self, held: Option<&Held>) -> fastgate_diag::Result<()> {
         let found = self.found();
-        let pending = |checkout: PathBuf, behind: Behind| Stop::Pending {
-            why: behind_message(&found.into, new, &checkout, &behind),
-            finish: behind.finish,
-            checkout,
-        };
-        match (receiving, now) {
-            (_, None) => Ok(()),
-            (Some(held), Some(now)) if held == now => follow::follow(
-                &found.main,
-                &now,
-                &found.into,
-                (old, new),
-                Untracked::Allow,
-                locks,
-            )
-            .map_err(|behind| pending(now, behind)),
-            (_, Some(now)) => {
-                let behind = follow::untouched(&found.main, &now, &found.into, (old, new));
-                Err(pending(now, behind))
-            }
-        }
+        self.locks()?;
+        held.map_or(Ok(()), Held::check)?;
+        git::require_real_history(&found.main, &found.common)
     }
 
     /// Refuses a commit to land that lost the receiving branch's commit or the branch's tip as
@@ -166,4 +169,12 @@ pub(super) fn moved(into: &str) -> Box<fastgate_diag::Diagnostic> {
             "{into} moved while the merge ran and kept its new commit; run the merge again, and its gate reuses every pass the new commit did not touch"
         ),
     )
+}
+
+/// A checkout's files left as they are because the landing cannot show what holds them.
+fn doubt(why: String) -> Behind {
+    Behind {
+        why: refuse(&code::MERGE_CHECKOUT_PENDING, why),
+        finish: None,
+    }
 }

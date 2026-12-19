@@ -36,8 +36,9 @@ pub(crate) fn path(common: &Path) -> PathBuf {
 impl Lease {
     /// Takes the lease of the repository whose common git folder is `common`. When another
     /// landing holds it, `waiting` gets that landing's line once, and this call waits until it
-    /// ends.
-    pub fn take(common: &Path, holder: &str, waiting: impl FnOnce(&str)) -> io::Result<Self> {
+    /// ends. The holder writes its own line with [`Lease::announce`] once it checked the lease is
+    /// still the lock at its path, so a lease that went stale never names itself.
+    pub fn take(common: &Path, waiting: impl FnOnce(&str)) -> io::Result<Self> {
         let lock = match FileLock::try_exclusive(open_lock_file(&path(common))?) {
             Ok(lock) => lock,
             Err(TryLockError::WouldBlock) => {
@@ -46,9 +47,13 @@ impl Lease {
             }
             Err(TryLockError::Error(why)) => return Err(why),
         };
-        // Written only while held, so the line names the holder or one that ended.
-        let _ = atomic::write_unflushed(&common.join(HOLDER), format!("{holder}\n").as_bytes());
         Ok(Self { lock })
+    }
+
+    /// Writes `holder` as the line a waiter reads. Written only while held, so the line names the
+    /// holder or one that ended.
+    pub fn announce(&self, common: &Path, holder: &str) {
+        let _ = atomic::write_unflushed(&common.join(HOLDER), format!("{holder}\n").as_bytes());
     }
 
     /// The held lock, for a git writer to hold until it ends.
@@ -70,20 +75,26 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
+    /// The lease, taken and announced as `holder`.
+    fn announced(common: &Path, holder: &str, waiting: impl FnOnce(&str)) -> Lease {
+        let lease = Lease::take(common, waiting).unwrap();
+        lease.announce(common, holder);
+        lease
+    }
+
     #[test]
     fn a_second_taker_waits_for_the_first_and_hears_its_line() {
         let dir = tempfile::tempdir().unwrap();
         let common = dir.path();
-        let first = Lease::take(common, "branch a", |_| panic!("nobody holds it")).unwrap();
+        let first = announced(common, "branch a", |_| panic!("nobody holds it"));
         let (heard, hear) = mpsc::channel();
         let (took, taken) = mpsc::channel();
         let second = std::thread::spawn({
             let common = common.to_owned();
             move || {
-                let lease = Lease::take(&common, "branch b", |line| {
+                let lease = announced(&common, "branch b", |line| {
                     heard.send(line.to_owned()).unwrap();
-                })
-                .unwrap();
+                });
                 took.send(()).unwrap();
                 lease
             }
@@ -107,7 +118,7 @@ mod tests {
         let sentinel = dir.path().join("sentinel");
         std::fs::write(&sentinel, "keep\n").unwrap();
         std::os::unix::fs::symlink(&sentinel, common.join(HOLDER)).unwrap();
-        let held = Lease::take(common, "branch a", |_| panic!("nobody holds it")).unwrap();
+        let held = announced(common, "branch a", |_| panic!("nobody holds it"));
         assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "keep\n");
         drop(held);
         let _ = std::fs::remove_file(common.join(HOLDER));
@@ -117,6 +128,6 @@ mod tests {
             .unwrap();
         assert!(made.success());
         assert_eq!(read_holder(common), "", "a pipe is no line, and no wait");
-        drop(Lease::take(common, "branch b", |_| {}).unwrap());
+        drop(announced(common, "branch b", |_| {}));
     }
 }
