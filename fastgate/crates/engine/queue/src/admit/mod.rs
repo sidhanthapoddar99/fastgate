@@ -82,6 +82,7 @@ impl Probe {
 pub struct Queue {
     pub store: Store,
     pub limits: Limits,
+    machine_limits: Option<Limits>,
     pub probe: Probe,
     /// The program that starts a run's command, and its first arguments, before the launcher's
     /// own arguments and the command. `None` is this program's own `__launch`, which is fastgate;
@@ -122,6 +123,7 @@ impl Queue {
         Self {
             store,
             limits,
+            machine_limits: None,
             probe,
             launcher: None,
             meminfo: machine::MEMINFO.into(),
@@ -131,6 +133,14 @@ impl Queue {
             parent: None,
             application: Application::Explicit,
         }
+    }
+
+    /// Apply a command's reserve privately. Other tickets still use their own policy.
+    pub fn override_reserve(&mut self, limits: Limits) {
+        self.machine_limits.get_or_insert(self.limits);
+        self.limits.reserve_cpu = limits.reserve_cpu;
+        self.limits.reserve_memory = limits.reserve_memory;
+        self.limits.memory_floor = limits.memory_floor;
     }
 
     /// The machine now, with the CPU it kept busy over the last window, and each lease's own CPU
@@ -279,6 +289,9 @@ impl Queue {
         let boot_id = Some(crate::store::boot_id()?.to_owned());
         let bounds = self.bounds(slice)?;
         let mut ticket = crate::ticket::from_request(req, (pid, pid_start), boot_id, disk, &budget);
+        ticket.policy.shared = self
+            .machine_limits
+            .map(|base| base.shared_reserve(&machine, budget.kept()));
         ticket.bounds = bounds;
         ticket.needs = (!ticket.checkout_cap.is_empty())
             .then(|| model::CHECKOUT_CAP.to_owned())

@@ -93,6 +93,17 @@ impl Limits {
 }
 
 impl Limits {
+    /// A live lease protects only the part both the machine and this command reserve.
+    pub fn shared_reserve(&self, machine: &Machine, own: Kept) -> Kept {
+        Kept {
+            threads: own
+                .threads
+                .min(self.reserve_threads(machine.threads.into()) as u32),
+            memory: own.memory.min(self.reserve_bytes(machine.memory_total)),
+            floor: own.floor.min(self.memory_floor.of(machine.memory_total)),
+        }
+    }
+
     fn reserve_threads(&self, total: u64) -> u64 {
         reserved_threads(self.reserve_cpu, total)
     }
@@ -110,6 +121,9 @@ pub fn reserved_threads(reserve: Amount, total: u64) -> u64 {
 /// The resolved reserve of the waiting caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitingPolicy {
+    /// A command-line choice can reduce its own room, never another caller's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<Kept>,
     pub kept: Kept,
     pub starve_after_ms: u64,
 }

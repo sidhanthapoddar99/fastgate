@@ -82,6 +82,7 @@ impl Ticket {
             memory_estimate: None,
             pace: None,
             policy: WaitingPolicy {
+                shared: None,
                 kept: Kept {
                     threads: 0,
                     memory: 0,

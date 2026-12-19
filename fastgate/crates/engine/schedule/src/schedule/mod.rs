@@ -325,6 +325,18 @@ pub fn plan_with_child_rooms(
         let place = at + 1;
         let policy = w.ticket.policy;
         let own = policy.budget(machine).strictest(&kept);
+        let shared = policy.shared.unwrap_or(policy.kept);
+        let protected = if policy.shared.is_some() {
+            crate::model::WaitingPolicy {
+                kept: shared,
+                ..policy
+            }
+            .budget(machine)
+            .strictest(&kept)
+            .kept()
+        } else {
+            own.kept()
+        };
         walk.room.set_budget(own);
         let mut adjusted;
         let w = match w
@@ -355,7 +367,7 @@ pub fn plan_with_child_rooms(
             place,
             leases,
             behind: behind
-                .map(|w| (w, w.ticket.policy.budget(machine).strictest([&own.kept()])))
+                .map(|w| (w, w.ticket.policy.budget(machine).strictest([&protected])))
                 .collect(),
         };
         let verdict = walk.decide(w, &pass);
@@ -363,7 +375,7 @@ pub fn plan_with_child_rooms(
             && w.ticket.parent.is_none()
             && !w.ticket.ask.claims_only()
         {
-            kept.push(policy.kept);
+            kept.push(shared);
         }
         if matches!(verdict, Verdict::Granted { .. })
             && let Some(parent) = w.ticket.supplemental_parent()

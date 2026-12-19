@@ -665,6 +665,45 @@ mod tests {
     }
 
     #[test]
+    fn run_reserve_is_private_even_while_a_stricter_caller_is_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut changed = queue(dir.path(), 2);
+        let ordinary = changed.clone();
+        let mut limits = changed.limits;
+        limits.reserve_cpu = Amount::Count(0);
+        changed.override_reserve(limits);
+        let wide = changed
+            .admit(request("wide", 8, dir.path()), Wait::No, &mut |_| {})
+            .unwrap();
+        assert_eq!(wide.threads(), 8);
+        drop(wide);
+        assert!(
+            ordinary
+                .admit(request("wide", 8, dir.path()), Wait::No, &mut |_| {})
+                .is_err()
+        );
+        limits.reserve_cpu = Amount::Count(6);
+        limits.reserve_memory = Some(Amount::Count(32 * GIB));
+        limits.memory_floor = Amount::Count(16 * GIB);
+        changed.override_reserve(limits);
+        let held = changed
+            .admit(request("strict", 1, dir.path()), Wait::No, &mut |_| {})
+            .unwrap();
+        let budget = ordinary.snapshot().unwrap().budget;
+        assert_eq!(
+            budget,
+            ordinary
+                .limits
+                .budget(&ordinary.machine().unwrap())
+                .unwrap()
+        );
+        let peer = ordinary
+            .admit(request("peer", 5, dir.path()), Wait::No, &mut |_| {})
+            .unwrap();
+        assert_eq!(peer.threads() + held.threads(), 6);
+    }
+
+    #[test]
     fn a_lease_with_a_stricter_reserve_holds_back_an_admitter_with_a_laxer_one() {
         let dir = tempfile::tempdir().expect("temp");
         let strict = queue(dir.path(), 6);

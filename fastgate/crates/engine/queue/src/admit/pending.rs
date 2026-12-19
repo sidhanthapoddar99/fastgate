@@ -348,10 +348,10 @@ impl Queue {
                     .unwrap_or(0)
                     .max(kept.floor);
                 Ok(Planned::Grant(Box::new(Offer {
+                    kept: ticket.policy.shared.unwrap_or(kept),
                     ticket,
                     threads,
                     memory,
-                    kept,
                     floor,
                 })))
             }
