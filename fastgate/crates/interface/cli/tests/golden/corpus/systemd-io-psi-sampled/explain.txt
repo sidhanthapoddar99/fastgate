@@ -309,6 +309,7 @@ Every error code, its exit code and its title:
   FG9014  3  a check rung has no unit to follow the changes
   FG9015  3  lint reports exceeded their combined limit
   FG9016  3  changed source was not covered by a native gate check
+  FG9017  3  a language is checked on one gate rung only
 next: fastgate explain FG1001
 --- stderr
 

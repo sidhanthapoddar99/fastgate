@@ -6,6 +6,7 @@ mod cli;
 mod config;
 mod doctor;
 mod export;
+mod gate_rungs;
 mod home;
 mod init;
 mod report;

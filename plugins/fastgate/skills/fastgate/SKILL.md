@@ -46,8 +46,8 @@ Run fastgate on the checkout you edited. From another folder, add `--dir <folder
 
 ```sh
 fastgate run TARGET --filter CASE --agent  # one case, while you edit
-fastgate run --changed main --agent        # everything the branch reaches, before you hand over
-fastgate gate --delta main                 # the same, with lint and type checks
+fastgate run --changed main --agent        # the tests the branch reaches, while you work
+fastgate gate --delta main                 # before you hand over: lint, type checks, tests and the project's checks
 fastgate drift --base main                 # did the branch weaken a test? (exit 1 if so)
 fastgate gate --all                        # the whole project, with lint and type checks
 ```

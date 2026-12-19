@@ -5,10 +5,12 @@
 //! pins, and fastgate chooses what to give it and reads the report.
 
 mod args;
+mod language;
 mod version;
 
 pub(in crate::check) use args::refused_launcher;
 pub use args::{refused, refused_unit_args};
+pub use language::Language;
 pub use version::is_version;
 
 use serde::Serialize;
@@ -72,6 +74,31 @@ impl Tool {
             Self::Tsc => "tsc",
             Self::Clippy => "clippy",
             Self::Rustfmt => "rustfmt",
+        }
+    }
+
+    /// The language whose changed files this tool's unit covers in `fastgate gate`, or `None` for a
+    /// formatter, which never covers a file. The gate needs a passing unit of a changed file's
+    /// language on each lint and typecheck rung it runs, or that rung could not run. A JavaScript
+    /// file is covered by the TypeScript tools, so no tool names that language.
+    pub const fn language(self) -> Option<Language> {
+        match self {
+            Self::Clippy => Some(Language::Rust),
+            Self::Ruff | Self::Mypy | Self::Ty => Some(Language::Python),
+            Self::Oxlint | Self::Tsc => Some(Language::TypeScript),
+            Self::Oxfmt | Self::Rustfmt => None,
+        }
+    }
+
+    /// The tool a project most often runs for `language` on a gate rung, for a suggestion.
+    pub const fn usual(language: Language, rung: crate::config::keys::gate::GateRung) -> Self {
+        use crate::config::keys::gate::GateRung;
+        match (language, rung) {
+            (Language::Rust, _) => Self::Clippy,
+            (Language::Python, GateRung::Lint) => Self::Ruff,
+            (Language::Python, GateRung::Typecheck) => Self::Mypy,
+            (Language::TypeScript | Language::JavaScript, GateRung::Lint) => Self::Oxlint,
+            (Language::TypeScript | Language::JavaScript, GateRung::Typecheck) => Self::Tsc,
         }
     }
 
