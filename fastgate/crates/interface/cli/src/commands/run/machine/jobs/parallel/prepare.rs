@@ -213,11 +213,20 @@ fn judged(packet: JobPacket, (run, staging): (&str, Option<&Path>), exit: i32) -
         )));
     }
     let steps = doc["steps"].as_array().cloned().unwrap_or_default();
-    let said = reports::Said {
-        rows: doc["diagnostics"].as_array().cloned().unwrap_or_default(),
-        text: packet.diagnostics,
-    };
-    Ok((prepared, steps, said))
+    let rows = doc["diagnostics"].as_array().cloned().unwrap_or_default();
+    Ok((prepared, steps, unblocked(rows, packet.diagnostics)))
+}
+
+/// What the steps' worker said, without the error of a step that failed: each target that step
+/// blocks says it already, with the same reason and log.
+fn unblocked(rows: Vec<Value>, mut text: String) -> reports::Said {
+    let failed = fastgate_diag::codes::run::STEP_FAILED.id;
+    let (blocked, rows): (Vec<Value>, Vec<Value>) =
+        rows.into_iter().partition(|row| row["code"] == failed);
+    for rendered in blocked.iter().filter_map(|row| row["rendered"].as_str()) {
+        text = text.replacen(rendered, "", 1);
+    }
+    reports::Said { rows, text }
 }
 
 /// Panics once the steps ran, in a test build's run that asks for it, so a test can prove that a
