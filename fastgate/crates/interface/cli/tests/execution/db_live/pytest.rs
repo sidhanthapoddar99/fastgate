@@ -262,7 +262,7 @@ fn a_cleanup_that_fails_after_the_worker_keeps_its_verdicts() {
     }
 }
 
-/// The run's template build waits for the test, then succeeds.
+/// The run's first template build waits for the test, then every build succeeds.
 fn configure_held(sample: &Sample) {
     let config = r#"
 [gate]
@@ -284,7 +284,8 @@ build-template = ["sh", "hold.sh"]
     sample.write("fastgate.toml", &bounded(config));
     sample.write(
         "hold.sh",
-        "set -eu\nmkfifo release\necho ready > ready\nread -r token < release\n",
+        // Each shard builds the template; only the first waits for the test.
+        "set -eu\nif mkfifo release 2>/dev/null; then\n    echo ready > ready\n    read -r token < release\nfi\n",
     );
     sample.write("test_db.py", "def test_unreachable(): assert False");
     commit(sample.dir.path(), "a held template build");
@@ -309,4 +310,53 @@ fn plant_unreadable_closing(sample: &Sample) -> Vec<std::path::PathBuf> {
         std::fs::write(path, "not a run file").unwrap();
     }
     planted
+}
+
+/// A private server is its run's alone, so once the run has ended it goes whole, with whatever its
+/// tests left on it that no copy owns.
+#[test]
+fn a_private_server_retires_whole_with_what_its_tests_left() {
+    let (sample, _fixture) = database_sample();
+    let host = docker_host();
+    configure_held(&sample);
+    let mut started = sample.kept_command();
+    started
+        .env("FG_TEST_COLD_MEMORY_MIB", "4096")
+        .env("DOCKER_HOST", &host)
+        .args(["run", "py", "--json"]);
+    let mut starter = Starter::spawn(&mut started, sample.dir.path());
+    starter.wait_for(&sample.dir.path().join("ready"), "the private servers");
+    let status = sample.run_env(&["db", "status", "--json"], &[("DOCKER_HOST", &host)]);
+    let status = assert_json_exit(&status, 0);
+    let containers: Vec<_> = status["db"]["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|server| server["shards"].as_array().unwrap())
+        .map(|shard| shard["container"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(!containers.is_empty(), "{status}");
+    for container in &containers {
+        let made = std::process::Command::new("docker")
+            .env("DOCKER_HOST", &host)
+            .args([
+                "exec", container, "psql", "-U", "fastgate", "-d", "postgres", "-c",
+            ])
+            .arg("CREATE DATABASE left_by_tests")
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+    }
+    std::fs::write(sample.dir.path().join("release"), "release\n").unwrap();
+    starter.finish();
+    let last = sample.run_env(&["last", "--json"], &[("DOCKER_HOST", &host)]);
+    let causes = serde_json::from_slice::<serde_json::Value>(&last.stdout).unwrap()["last"]
+        ["report"]["diagnostics"]
+        .to_string();
+    assert!(!causes.contains("FG7011"), "{causes}");
+    assert_no_workers(&sample);
 }
