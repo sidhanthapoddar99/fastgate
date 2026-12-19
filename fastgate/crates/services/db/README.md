@@ -33,6 +33,20 @@ The broker runs on Linux only. On other systems the crate holds just `unavailabl
 
 The `test-fixtures` feature adds the hidden `test_fixture` module: disposable Docker servers for the live tests.
 
+## Copy hook ownership
+
+The `before-rename`, `after-copy` and `before-drop` hooks receive `FASTGATE_DB_WRAPPER_PID` and `FASTGATE_DB_WRAPPER_BIRTH`. The second value is the Linux start time in clock ticks from field 22 of the owner's `/proc/<pid>/stat`. The owner is the target worker, the wrapper or the process requesting a handout. A hook worker receives both variables in its request's `environment` map. The schema names in `FASTGATE_DB_SCHEMAS` match `FASTGATE_DB_URLS` in order. On a socket these lists are `schemas` and `urls`.
+
+Fastgate verifies the owner before invoking either setup hook. A hook that records ownership should check that same pair again when it publishes the record. Cleanup can run after the owner exits. It receives the original identity, with an empty birth if an older lease lacks that evidence. Make cleanup safe to retry even if setup did not finish.
+
+Use `before-rename` to reserve names while the template schemas still have their old names. The base URL connects to the new copy as its ordinary borrower. The broker then renames the schemas with that login. Prebuilt pools and database-creating roles cannot use this stage. A failed command prevents handout.
+
+By default each hook runs once with literal arguments. Set `expand = "copy"` to expand `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` in command words. Use `expand = "schema"` to run once per schema, bringing that schema and its URL to the front for the invocation. Keep credentials in the environment.
+
+## Controller databases
+
+`Target::open_workers` supplies a controller login without database creation rights. Each worker receives a login with creation rights on its own PostgreSQL server. The queue takes the Docker caps out of the runner's memory limit before launch. When the workers finish, they must have dropped the databases they created. The last session stops its isolated servers after checking ownership and borrowers. Ambiguous ownership or failed cleanup prevents a pass.
+
 ## Depends on
 
 - `fastgate-diag`, because every failure is a `Diagnostic` with a `db` code.

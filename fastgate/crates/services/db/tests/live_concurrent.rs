@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod lost_shards;
+mod workers;
 
 const CASES_AT_ONCE: usize = 8;
 
@@ -51,6 +52,7 @@ fn database(root: &Path, marks: &Path) -> Database {
             ("TEST_SCHEMA".into(), "{schema}".into()),
             ("FG_MARKS".into(), marks.display().to_string()),
         ]),
+        before_rename: None,
         after_copy: None,
         before_drop: None,
         idle_stop: Duration::from_secs(1800),
@@ -331,10 +333,12 @@ fn fixture_worker_runs_both_hooks(root: &Path) {
     });
     let mut db = database(root, &home().marks());
     db.after_copy = Some(Hook {
+        expand: Default::default(),
         command: vec!["false".into()],
         cases: vec![],
     });
     db.before_drop = Some(Hook {
+        expand: Default::default(),
         command: vec!["true".into()],
         cases: vec![],
     });
@@ -398,6 +402,7 @@ fn a_partial_hook_cannot_block_control_close(root: &Path) {
     });
     let mut db = database(root, &home().marks());
     db.after_copy = Some(Hook {
+        expand: Default::default(),
         command: vec!["false".into()],
         cases: vec![],
     });
@@ -546,6 +551,7 @@ fn ordinary_logins_end_with_their_copies(root: &Path) {
     use fastgate_db::spec::Hook;
     let mut db = database(root, &home().marks());
     db.after_copy = Some(Hook {
+        expand: Default::default(),
         command: [
             "sh",
             "-c",

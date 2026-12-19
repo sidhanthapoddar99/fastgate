@@ -1,9 +1,8 @@
 //! A session inside a run that is admitted already: the run's worker opens it for one target, makes
 //! and drops each case's copy itself, and ends it while the run goes on.
 //!
-//! The run's own share pays for it, so the queue is not asked again. Its connections are reserved
-//! for one case at a time, so it never holds more of the server than its cases use, and a full
-//! server makes a case wait instead of failing the run.
+//! The run's own share pays for it, so the queue is not asked again. Ordinary cases reserve
+//! connections as they start. A controller and its workers hold their shards together until cleanup.
 
 use crate::bind::Bound;
 use crate::lease::By;
@@ -19,6 +18,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
+#[path = "target_workers.rs"]
+mod workers;
+
 /// What only the process that opened the session holds. Its run file does not name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Within {
@@ -29,10 +31,24 @@ pub(crate) struct Within {
 }
 
 /// One target's open session.
-#[derive(Debug)]
 pub struct Target {
     file: RunFile,
-    session: Mutex<Option<Session>>,
+    session: Mutex<State>,
+}
+
+/// Stop a worker server only after all SQL cleanup succeeded and its shared lock was released.
+enum State {
+    Open(Box<Session>),
+    Stopping(crate::server::Record),
+    Closed,
+}
+
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target")
+            .field("run", &self.file.run)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Target {
@@ -42,23 +58,54 @@ impl Target {
     pub fn open(
         db_dir: &Path,
         db: &Database,
-        (lease, maintenance): (&Lease, BorrowerMaintenance),
+        share: (&Lease, BorrowerMaintenance),
         env: BTreeMap<String, String>,
         until: Instant,
         unfinished: impl FnOnce(Self),
     ) -> fastgate_diag::Result<Self> {
-        let within = Within { env, until };
+        Self::start(
+            db_dir,
+            db,
+            share,
+            Within { env, until },
+            vec![],
+            |_| Ok(()),
+            unfinished,
+        )
+        .map(|(target, ())| target)
+    }
+
+    /// A failed template or a partially opened worker group leaves the same cleanup obligation.
+    fn start<T>(
+        db_dir: &Path,
+        db: &Database,
+        share: (&Lease, BorrowerMaintenance),
+        within: Within,
+        workers: Vec<String>,
+        setup: impl FnOnce(&RunFile) -> fastgate_diag::Result<T>,
+        unfinished: impl FnOnce(Self),
+    ) -> fastgate_diag::Result<(Self, T)> {
         let target = |session: Session| Self {
             file: session.file.clone(),
-            session: Mutex::new(Some(session)),
+            session: Mutex::new(State::Open(Box::new(session))),
         };
-        let cleanup = |session| {
-            let failed = target(session);
-            if !failed.close().is_empty() {
-                unfinished(failed);
+        let mut failed = None;
+        let opened = Session::within(db_dir, db, share, within, workers, |session| {
+            failed = Some(target(session));
+        });
+        let result = opened.and_then(|session| match setup(&session.file) {
+            Ok(value) => Ok((target(session), value)),
+            Err(error) => {
+                failed = Some(target(session));
+                Err(error)
             }
-        };
-        Session::within(db_dir, db, (lease, maintenance), within, cleanup).map(target)
+        });
+        if let Some(failed) = failed
+            && !failed.close().is_empty()
+        {
+            unfinished(failed);
+        }
+        result
     }
 
     /// A fresh copy for `case`: its name, and the variables that lead to it.
@@ -82,13 +129,22 @@ impl Target {
     /// could not be ended. A later call waits for the first. It does nothing after a full end and
     /// ends the rest after a failure, because a stop can kill the `docker` that the first one asked.
     pub fn close(&self) -> Vec<Diagnostic> {
-        let mut open = lock(&self.session);
-        let failures = open
-            .as_ref()
-            .map_or_else(Vec::new, |session| session.end().failures);
-        if failures.is_empty() {
-            *open = None;
+        let mut state = lock(&self.session);
+        if let State::Open(session) = &*state {
+            let failures = session.end().failures;
+            if !failures.is_empty() {
+                return failures;
+            }
+            *state = session
+                .worker_record()
+                .map_or(State::Closed, State::Stopping);
         }
-        failures
+        if let State::Stopping(record) = &*state {
+            if let Err(why) = crate::gc::stop_workers(&self.file.server_dir(), record) {
+                return vec![*why];
+            }
+            *state = State::Closed;
+        }
+        Vec::new()
     }
 }

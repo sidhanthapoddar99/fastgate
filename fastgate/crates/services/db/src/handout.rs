@@ -83,12 +83,7 @@ pub(crate) fn drop_in(
         .boxed());
     }
     let lease = Lease::read(&Lease::path(&rf.cases_dir, name))?;
-    let birth = crate::procs::start_time(owner).ok().flatten();
-    if lease.by != By::Handout
-        || lease.owner_pid != owner
-        || birth.is_none()
-        || lease.owner_birth != birth
-    {
+    if lease.by != By::Handout || !lease.owned_by(owner) {
         return Err(foreign_copy(name));
     }
     let cleaned = lifecycle::cleanup_with_stop(rf, &lease, stop);

@@ -33,6 +33,7 @@ pub(super) fn write_run_file(
         template: template.to_owned(),
         schemas: db.schemas.clone(),
         env: db.env.clone(),
+        before_rename: db.before_rename.clone(),
         after_copy: db.after_copy.clone(),
         before_drop: db.before_drop.clone(),
         capacity: options.capacity,

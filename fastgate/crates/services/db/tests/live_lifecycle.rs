@@ -33,6 +33,7 @@ fn db_dir() -> PathBuf {
 
 fn database(root: &Path, marks: &Path) -> Database {
     let hook = |script: String| Hook {
+        expand: Default::default(),
         command: vec!["sh".into(), "-c".into(), script],
         cases: vec!["live_lifecycle::helper".into()],
     };
@@ -49,6 +50,7 @@ fn database(root: &Path, marks: &Path) -> Database {
             ("FG_HELPER".into(), "case".into()),
             ("FG_MARKS".into(), marks.display().to_string()),
         ]),
+        before_rename: None,
         after_copy: Some(hook(
             "echo \"$FASTGATE_DB_WRAPPER_PID\" > \"$FG_MARKS/$FASTGATE_DB_NAME\"".into(),
         )),
@@ -78,6 +80,7 @@ fn lifecycle_live() {
     std::fs::create_dir(root.path().join("migrations")).expect("mkdir");
     std::fs::write(root.path().join("migrations/1.sql"), "one").expect("write");
     let root = root.path();
+    a_copy_registers_each_name_before_it_exists(root);
     planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
     a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root);
@@ -254,6 +257,7 @@ fn a_confirmed_hook_is_not_run_again_when_drop_retries(root: &Path) {
         .settings
         .push("max_prepared_transactions=4".into());
     db.before_drop = Some(Hook {
+        expand: Default::default(),
         command: vec![
             "sh".into(),
             "-c".into(),
@@ -294,6 +298,7 @@ fn closing_survives_an_unlink_failure_and_lost_reservation(root: &Path) {
     let saved = stale.cases_dir.with_extension("saved");
     handout::copy(&active, Some("live_lifecycle::helper")).unwrap();
     session.file.before_drop = Some(Hook {
+        expand: Default::default(),
         command: vec![
             "sh".into(),
             "-c".into(),
@@ -464,6 +469,21 @@ fn an_ended_run_makes_no_more_copies(root: &Path) {
 fn helper() {
     match std::env::var("FG_HELPER").as_deref() {
         Ok("build") => build(),
+        Ok("case") if std::env::var("FASTGATE_DB_HOOK").as_deref() == Ok("before-rename") => {
+            let mut db = connect(&std::env::var("FASTGATE_DB_BASE_URL").unwrap());
+            let schemas = std::env::var("FASTGATE_DB_SCHEMAS").unwrap();
+            for name in schemas.split_whitespace() {
+                assert!(
+                    db.query(&format!(
+                        "SELECT 1 FROM pg_namespace WHERE nspname='{name}'"
+                    ))
+                    .unwrap()
+                    .is_empty()
+                );
+            }
+            let marks = PathBuf::from(std::env::var_os("FG_MARKS").unwrap());
+            std::fs::write(marks.join("planned"), schemas).unwrap();
+        }
         Ok("case") => case(),
         Ok("wrapper") => {
             let run_file = PathBuf::from(std::env::var("FG_RUN_FILE").expect("run file"));
@@ -486,4 +506,32 @@ fn build() {
 fn case() {
     let marks = PathBuf::from(std::env::var_os("FG_MARKS").expect("marks"));
     common::hold_case(&marks);
+}
+
+fn a_copy_registers_each_name_before_it_exists(root: &Path) {
+    let (marks, mut db) = scenario(root);
+    db.schemas.push("test_other".into());
+    db.before_rename = Some(Hook {
+        expand: Default::default(),
+        command: common::helper_command(HELPER),
+        cases: vec![],
+    });
+    let session = common::open(&db_dir(), &db).unwrap();
+    let run = &session.opened.run_file;
+    let copy = handout::copy(run, Some(HELPER)).unwrap();
+    let planned = std::fs::read_to_string(marks.join("planned")).unwrap();
+    assert_eq!(planned.split_whitespace().count(), 2);
+    let mut conn = connect(&copy.urls[0]);
+    for name in planned.split_whitespace() {
+        conn.execute(&format!("SELECT * FROM {name}.items"))
+            .unwrap();
+    }
+    drop(conn);
+    handout::drop(run, &copy.name).unwrap();
+    assert!(session.close().failures.is_empty());
+
+    db.before_rename.as_mut().unwrap().command = vec!["false".into()];
+    let session = common::open(&db_dir(), &db).unwrap();
+    assert!(handout::copy(&session.opened.run_file, Some(HELPER)).is_err());
+    assert!(session.close().failures.is_empty());
 }

@@ -9,7 +9,7 @@ mod find;
 mod memory;
 
 pub(crate) use find::{Found, inspect, list};
-pub(crate) use memory::reserve_memory;
+pub(crate) use memory::{reserve_memory, total_memory};
 #[cfg(feature = "test-fixtures")]
 pub(crate) use {find::list_with_label, memory::engine_memory};
 

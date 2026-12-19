@@ -86,6 +86,7 @@ pub(crate) struct Options {
     pub limit: Option<u32>,
     pub createdb: bool,
     pub standby: bool,
+    pub defer_rename: bool,
 }
 
 pub(crate) fn create_with_options(
@@ -122,11 +123,11 @@ pub(crate) fn create_with_options(
         }
         Err(e) => return Err(failed(name, "create it from the template", &e)),
     }
-    let made = elapsed(&mut timings.role_acl_us, || {
+    elapsed(&mut timings.role_acl_us, || {
         crate::roles::grant_copy(mgmt, planned, &options, &ownership::marker(planned))
     })
-    .map_err(|e| failed(name, "give it its own role", &e))
-    .and_then(|()| {
+    .map_err(|e| failed(name, "give it its own role", &e))?;
+    if !options.defer_rename {
         elapsed(&mut timings.prepare_schemas_us, || {
             let mut conn = Conn::connect(&copy_target(name))?;
             conn.execute(&rename_sql(template_schemas, &planned.schemas))?;
@@ -139,9 +140,8 @@ pub(crate) fn create_with_options(
             }
             Ok(())
         })
-        .map_err(|e| failed(name, "rename its schemas", &e))
-    });
-    made?;
+        .map_err(|e| failed(name, "rename its schemas", &e))?;
+    }
     if options.standby {
         mgmt.execute(&format!(
             "ALTER DATABASE {} ALLOW_CONNECTIONS false",

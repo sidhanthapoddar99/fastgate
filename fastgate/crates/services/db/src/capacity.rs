@@ -46,6 +46,23 @@ pub(crate) struct Grant {
 }
 
 impl Grant {
+    /// A controller occupies every shard until cleanup, one login per shard.
+    /// Keep one connection free on each for its broker.
+    pub(crate) fn workers(server: &Server) -> fastgate_diag::Result<Self> {
+        let reserved = pool(server)?;
+        if reserved < 2 {
+            return Err(rejected(
+                "each shard needs a worker connection and one for its broker",
+            ));
+        }
+        Ok(Self {
+            reserved,
+            limit: reserved - 1,
+            width: u32::try_from(server.record.shards.len())
+                .map_err(|_| rejected("too many worker shards"))?,
+        })
+    }
+
     /// The grant of a session whose cases reserve their own connections: its record alone.
     pub(crate) fn per_case(server: &Server) -> fastgate_diag::Result<Self> {
         let pool = pool(server)?;
@@ -96,10 +113,15 @@ pub(crate) fn when_free<T>(
     }
 }
 
+/// Standalone sessions and worker groups already reserve their connections for the whole run.
+fn per_case(rf: &RunFile) -> bool {
+    rf.within.is_some() && rf.createdb_cases.is_empty()
+}
+
 /// Reserves one case's connections and the broker's own beside them, for a session whose cases each
 /// reserve theirs.
 pub(crate) fn take(rf: &RunFile, conn: &mut Conn) -> fastgate_diag::Result<()> {
-    if rf.within.is_none() {
+    if !per_case(rf) {
         return Ok(());
     }
     let case = rf.connection_limit + 1;
@@ -111,7 +133,7 @@ pub(crate) fn take(rf: &RunFile, conn: &mut Conn) -> fastgate_diag::Result<()> {
 
 /// Returns what [`take`] reserved, once the case's copy is gone.
 pub(crate) fn give_back(rf: &RunFile, conn: &mut Conn) -> fastgate_diag::Result<()> {
-    if rf.within.is_none() {
+    if !per_case(rf) {
         return Ok(());
     }
     crate::records::add_connections(conn, &rf.run, -i64::from(rf.connection_limit + 1))

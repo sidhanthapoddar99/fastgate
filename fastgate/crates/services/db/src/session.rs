@@ -96,20 +96,19 @@ impl Session {
         db: &Database,
         (lease, maintenance): (&Lease, BorrowerMaintenance),
         within: crate::target::Within,
+        createdb_cases: Vec<String>,
         on_error: impl FnOnce(Self),
     ) -> fastgate_diag::Result<Session> {
         let borrowers = Borrowers::new(lease.store(), maintenance);
-        let server = server::ensure_with_isolation(db_dir, &db.server, 0, Some(borrowers))?;
+        let isolated = createdb_cases.len();
+        let server = server::ensure_with_isolation(db_dir, &db.server, isolated, Some(borrowers))?;
         crate::gc::ended_runs(&server, borrowers);
-        let grant = Grant::per_case(&server)?;
-        let options = SessionOptions::default();
-        let (file, opened) = Self::prepare(
-            (db_dir, db, &options),
-            &server,
-            (lease, grant),
-            (None, None),
-            Some(within),
-        )?;
+        let start = Self::register_target(db_dir, db, &server, lease, within, createdb_cases);
+        let (file, opened) = match start {
+            Ok(ready) => ready,
+            Err(error) if isolated > 0 => return Err(rollback_workers(server, error)),
+            Err(error) => return Err(error),
+        };
         let session = Session {
             server,
             lease: None,
@@ -119,6 +118,36 @@ impl Session {
             opened,
         };
         session.with_templates(db, on_error)
+    }
+
+    fn register_target(
+        db_dir: &Path,
+        db: &Database,
+        server: &Server,
+        lease: &Lease,
+        within: crate::target::Within,
+        createdb_cases: Vec<String>,
+    ) -> fastgate_diag::Result<(RunFile, Opened)> {
+        let grant = if createdb_cases.is_empty() {
+            Grant::per_case(server)?
+        } else {
+            Grant::workers(server)?
+        };
+        let options = SessionOptions {
+            createdb_cases,
+            ..SessionOptions::default()
+        };
+        Self::prepare(
+            (db_dir, db, &options),
+            server,
+            (lease, grant),
+            (None, None),
+            Some(within),
+        )
+    }
+
+    pub(crate) fn worker_record(&self) -> Option<server::Record> {
+        (!self.file.createdb_cases.is_empty()).then(|| self.server.record.clone())
     }
 
     fn with_templates(
@@ -145,6 +174,11 @@ impl Session {
         mut request: Request,
         maintenance: BorrowerMaintenance,
     ) -> fastgate_diag::Result<Session> {
+        if db.before_rename.is_some()
+            && (options.pool_copies > 0 || !options.createdb_cases.is_empty())
+        {
+            return Err(bad_state("before-rename requires ordinary unpooled copies"));
+        }
         if options.pool_copies > 0
             && (options.pool_copies > crate::lifecycle::pool::MAX_DEPTH
                 || options
@@ -342,6 +376,22 @@ impl Session {
             closed.failures.push(*e);
         }
         closed
+    }
+}
+
+/// Before registration succeeds there is no session to close. Release the shared lock first.
+fn rollback_workers(
+    server: Server,
+    error: Box<fastgate_diag::Diagnostic>,
+) -> Box<fastgate_diag::Diagnostic> {
+    let dir = server.dir.clone();
+    let record = server.record.clone();
+    drop(server);
+    match crate::gc::stop_workers(&dir, &record) {
+        Ok(()) => error,
+        Err(why) => (*error)
+            .note(format!("could not stop the worker server: {why}"))
+            .boxed(),
     }
 }
 

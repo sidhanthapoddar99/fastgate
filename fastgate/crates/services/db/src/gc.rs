@@ -408,21 +408,72 @@ fn stop_if_idle(
     if !due {
         return Ok(());
     }
-    let Some(_held) = lock::try_acquire(&dir.join("lock"), Mode::Exclusive)
-        .map_err(|e| server::state_error(dir, "locked", &e))?
-    else {
+    stop_unheld(db_dir, dir, identity, None, report)
+}
+
+/// The last worker group returns its Docker allowance when the target closes.
+/// A retry may find another generation of the same server. Leave that group to its owners.
+pub(crate) fn stop_workers(dir: &Path, expected: &Record) -> fastgate_diag::Result<()> {
+    let home = dir.parent().expect("a server has a home");
+    let mut report = Report::default();
+    stop_unheld(home, dir, &expected.identity, Some(expected), &mut report)?;
+    if let Some(why) = report.kept.pop() {
+        return Err(Diagnostic::error(&fastgate_diag::codes::db::BAD_STATE, why).boxed());
+    }
+    Ok(())
+}
+
+fn stop_unheld(
+    db_dir: &Path,
+    dir: &Path,
+    identity: &str,
+    expected: Option<&Record>,
+    report: &mut Report,
+) -> fastgate_diag::Result<()> {
+    let path = dir.join("lock");
+    let mut held = lock::try_acquire(&path, Mode::Exclusive)
+        .map_err(|e| server::state_error(dir, "locked", &e))?;
+    if held.is_none() && expected.is_some() {
+        // Another session shares this lock. Wait only for exclusive maintenance to finish
+        // before the last worker checks whether it can release the containers.
+        drop(
+            lock::acquire(&path, Mode::Shared)
+                .map_err(|e| server::state_error(dir, "locked", &e))?,
+        );
+        held = lock::try_acquire(&path, Mode::Exclusive)
+            .map_err(|e| server::state_error(dir, "locked", &e))?;
+    }
+    let Some(_held) = held else {
         return Ok(());
     };
     // A server with no record is already stopped; a container it left is a stray.
     let Some(record) = server::read_record(dir)? else {
         return Ok(());
     };
-    if server::has_run_files(dir)? {
+    if expected.is_some_and(|owner| *owner != record) {
         return Ok(());
     }
+    if server::has_run_files(dir)? {
+        if expected.is_some() {
+            report.kept.push(format!(
+                "server {identity}: borrower records remain after cleanup"
+            ));
+        }
+        return Ok(());
+    }
+    remove_if_empty(db_dir, dir, identity, &record, report)
+}
+
+fn remove_if_empty(
+    db_dir: &Path,
+    dir: &Path,
+    identity: &str,
+    record: &Record,
+    report: &mut Report,
+) -> fastgate_diag::Result<()> {
     let empty = match server::found(db_dir, dir, identity)? {
         Found::Ready(_, password) => shards_empty(
-            &record,
+            record,
             &password,
             &(0..record.shards.len()).collect::<Vec<_>>(),
         )?,
@@ -430,7 +481,7 @@ fn stop_if_idle(
             password,
             available,
             ..
-        } => shards_empty(&record, &password, &available)?,
+        } => shards_empty(record, &password, &available)?,
         Found::Gone => false,
     };
     if !empty {

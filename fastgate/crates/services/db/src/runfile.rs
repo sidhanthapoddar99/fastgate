@@ -34,6 +34,7 @@ pub struct RunFile {
     /// The template's schema names, which each copy renames.
     pub schemas: Vec<String>,
     pub env: BTreeMap<String, String>,
+    pub before_rename: Option<Hook>,
     pub after_copy: Option<Hook>,
     pub before_drop: Option<Hook>,
     #[serde(default)]
@@ -183,12 +184,9 @@ impl RunFile {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A run file as this fastgate writes it, with its cases folder under `dir`.
-    fn current(dir: &Path) -> serde_json::Value {
-        let file = RunFile {
+impl RunFile {
+    pub(crate) fn fixture(dir: &Path) -> Self {
+        Self {
             format: FORMAT,
             run: "0123456789abcdef".into(),
             queue_run: fastgate_base::RunId::new("queue-run").expect("run ID"),
@@ -201,6 +199,7 @@ mod tests {
             template: "template".into(),
             schemas: vec!["public".into()],
             env: BTreeMap::new(),
+            before_rename: None,
             after_copy: None,
             before_drop: None,
             capacity: None,
@@ -214,8 +213,16 @@ mod tests {
             worker_scope: None,
             within: None,
             cases_dir: dir.join("identity/runs/0123456789abcdef"),
-        };
-        serde_json::to_value(&file).expect("a run file serialises")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn current(dir: &Path) -> serde_json::Value {
+        serde_json::to_value(RunFile::fixture(dir)).expect("a run file serialises")
     }
 
     fn read_refusal(dir: &Path, value: &serde_json::Value) -> Box<Diagnostic> {

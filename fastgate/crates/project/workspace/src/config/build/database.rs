@@ -97,7 +97,7 @@ pub(super) fn layer_faults(node: &Node, key: &str) -> Vec<Diagnostic> {
                 read::<Sourced<Vec<String>>>(n, &k, &quiet).and_then(|c| command_fault(&c)),
             );
         }
-        for hook in ["after-copy", "before-drop"] {
+        for hook in ["before-rename", "after-copy", "before-drop"] {
             if let Some((n, k)) = field(hook) {
                 faults.extend(
                     read::<HookDef>(n, &k, &quiet)
@@ -119,7 +119,10 @@ pub(super) fn merged_faults(def: &Sourced<DatabaseDef>) -> Vec<Diagnostic> {
         .chain(globs_fault(&d.inputs))
         .chain(command_fault(&d.build_template))
         .collect();
-    for hook in [&d.after_copy, &d.before_drop].into_iter().flatten() {
+    for hook in [&d.before_rename, &d.after_copy, &d.before_drop]
+        .into_iter()
+        .flatten()
+    {
         faults.extend(hook_faults(hook));
     }
     if d.inputs.value.is_empty() {

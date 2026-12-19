@@ -81,6 +81,13 @@ impl Lease {
         }
     }
 
+    /// A PID alone cannot identify the original borrower after it exits.
+    pub(crate) fn owned_by(&self, pid: u32) -> bool {
+        self.owner_pid == pid
+            && self.owner_birth.is_some()
+            && crate::procs::start_time(pid).ok().flatten() == self.owner_birth
+    }
+
     /// Both sides of a transition stay charged until the new server state is recorded.
     pub(crate) fn charges(&self, parked: bool) -> bool {
         self.transition.is_some()

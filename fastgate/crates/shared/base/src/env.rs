@@ -168,6 +168,9 @@ pub const DB_CASE_ENV: &str = "FASTGATE_DB_CASE";
 /// The process ID of the wrapper a hook runs under.
 pub const DB_WRAPPER_PID_ENV: &str = "FASTGATE_DB_WRAPPER_PID";
 
+/// Linux start ticks of the copy's original owner, paired with its PID in both hooks.
+pub const DB_WRAPPER_BIRTH_ENV: &str = "FASTGATE_DB_WRAPPER_BIRTH";
+
 /// Which hook runs.
 pub const DB_HOOK_ENV: &str = "FASTGATE_DB_HOOK";
 
@@ -191,7 +194,7 @@ pub const DB_SCHEMAS_ENV: &str = "FASTGATE_DB_SCHEMAS";
 pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 36] = [
+pub const ALL: [&str; 37] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -221,6 +224,7 @@ pub const ALL: [&str; 36] = [
     DB_COPY_ENV,
     DB_CASE_ENV,
     DB_WRAPPER_PID_ENV,
+    DB_WRAPPER_BIRTH_ENV,
     DB_HOOK_ENV,
     DB_URL_ENV,
     DB_URLS_ENV,
@@ -475,3 +479,25 @@ pub fn is_strict_tool_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// The broker may put private connection strings only in a project variable.
+/// In particular, never replace the execution path, loader or test tool settings.
+pub fn worker_urls_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    if !bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return false;
+    }
+    let key = name.to_ascii_uppercase();
+    !is_strict_tool_name(&key)
+        && !matches!(
+            key.as_str(),
+            "DATABASE_URL" | "VIRTUAL_ENV" | "BASH_ENV" | "ENV"
+        )
+        && ![PREFIX, "PG", "LD_", "DYLD_", "PYTHON", "PYTEST_"]
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
+}

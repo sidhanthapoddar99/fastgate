@@ -51,6 +51,10 @@ pub struct DatabaseDef {
     /// separated by spaces), `{schema}`, `{schema:N}`, `{base-url}`, `{database}` and `{root}`.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Runs once on a fresh copy before its template schemas receive their new names.
+    /// Use the base URL to register the planned names. Requires ordinary, unpooled copies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_rename: Option<HookDef>,
     /// A command run after a copy is made, before the test starts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after_copy: Option<HookDef>,
@@ -67,15 +71,30 @@ fn one() -> Sourced<u16> {
     Sourced::default_value(1)
 }
 
+/// How often a hook expands its arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum HookExpansion {
+    /// Once with the copy's first schema.
+    Copy,
+    /// Once for each schema with its own URL first.
+    Schema,
+}
+
 /// A command run around a copy.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct HookDef {
+    /// Expand `{schema}`, `{database}`, `{owner-pid}` and `{owner-birth}` in arguments.
+    /// Omit for a literal command. URLs and credentials remain in the environment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expand: Option<HookExpansion>,
     /// The program and its arguments, run from the project root with the test's variables,
     /// `FASTGATE_DB_URL` (the first schema's URL), `FASTGATE_DB_URLS` (every schema's, separated by
     /// spaces), `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`,
-    /// `FASTGATE_DB_CASE` (the case's name) and `FASTGATE_DB_WRAPPER_PID`.
+    /// `FASTGATE_DB_CASE` (the case's name) `FASTGATE_DB_WRAPPER_PID` and `FASTGATE_DB_WRAPPER_BIRTH` (Linux process start ticks).
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub command: Sourced<Vec<String>>,
     /// Globs over case names, such as `canvas_http_ws::*`. Empty or absent: every case.

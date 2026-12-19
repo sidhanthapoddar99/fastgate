@@ -8,7 +8,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::database::{DatabaseDef, HookDef};
 
 /// The database `name` of the loaded project.
-pub(super) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure> {
+pub(in crate::commands::db) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure> {
     let Some(def) = loaded.project.database.get(name) else {
         let known: Vec<&str> = loaded.project.database.keys().map(String::as_str).collect();
         let d = Diagnostic::error(
@@ -43,6 +43,7 @@ pub(super) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure>
         build: def.build_template.value.clone(),
         build_env: def.build_env.clone(),
         env: def.env.clone(),
+        before_rename: def.before_rename.as_ref().map(hook),
         after_copy: def.after_copy.as_ref().map(hook),
         before_drop: def.before_drop.as_ref().map(hook),
         idle_stop: std::time::Duration::from_secs(u64::from(global.idle_stop_minutes) * 60),
@@ -50,7 +51,14 @@ pub(super) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure>
 }
 
 fn hook(h: &HookDef) -> Hook {
+    use fastgate_db::spec::Expansion;
+    use fastgate_workspace::config::database::HookExpansion;
     Hook {
+        expand: match h.expand {
+            None => Expansion::Literal,
+            Some(HookExpansion::Copy) => Expansion::Copy,
+            Some(HookExpansion::Schema) => Expansion::Schema,
+        },
         command: h.command.value.clone(),
         cases: h.cases.value.clone(),
     }

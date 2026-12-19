@@ -28,6 +28,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 pub(crate) mod pool;
+mod setup;
+
+#[cfg(test)]
+mod hook_owner;
 
 /// An open copy, ready for its test.
 #[derive(Debug)]
@@ -78,16 +82,13 @@ pub(crate) fn open_with_stop(
         Err(e) => return Err(after_failed_open(rf, &lease, None, e, stop)),
     };
     let hooks = Instant::now();
+    if let Some(hook) = rf.before_rename.as_ref().filter(|h| h.matches(case)) {
+        setup::invoke(rf, &urls, &bound, &mut lease, hook, "before-rename", stop)?;
+        // The project has already connected. Use only the copy's own privileges from now on.
+        rename_as_borrower(rf, &lease)?;
+    }
     if let Some(hook) = rf.after_copy.as_ref().filter(|h| h.matches(case)) {
-        run_hook(
-            rf,
-            &urls,
-            &bound,
-            &mut lease,
-            &hook.command,
-            "after-copy",
-            stop,
-        )?;
+        setup::invoke(rf, &urls, &bound, &mut lease, hook, "after-copy", stop)?;
     }
     Ok(Opened {
         lease,
@@ -99,10 +100,19 @@ pub(crate) fn open_with_stop(
     })
 }
 
+fn rename_as_borrower(rf: &RunFile, lease: &Lease) -> fastgate_diag::Result<()> {
+    let mut target = rf.target(lease.shard, &lease.name);
+    target.user = lease.name.clone();
+    target.password = Some(rf.copy_password(&lease.name));
+    Conn::connect(&target)
+        .and_then(|mut db| db.execute(&copy::rename_sql(&rf.schemas, &lease.schemas)))
+        .map_err(|e| crate::server::sql_error("rename the reserved schemas", &e))
+}
+
 /// A hook with a `cases` filter cannot be matched without the case's name, and skipping it would
 /// leave the case without what the hook makes.
 fn refuse_unknown_case(rf: &RunFile, case: Option<&str>) -> fastgate_diag::Result<()> {
-    let filtered = [&rf.after_copy, &rf.before_drop]
+    let filtered = [&rf.before_rename, &rf.after_copy, &rf.before_drop]
         .into_iter()
         .flatten()
         .any(|h| !h.cases.is_empty());
@@ -150,6 +160,10 @@ fn lease_and_create(
             limit: Some(rf.connection_limit),
             createdb: isolated.is_some(),
             standby: false,
+            defer_rename: rf
+                .before_rename
+                .as_ref()
+                .is_some_and(|hook| hook.matches(case)),
         };
         if create_reserved(rf, &lease, &planned, options, timings)? {
             return Ok(lease);
@@ -444,7 +458,7 @@ fn before_drop(
     hook: &crate::spec::Hook,
     stop: Option<&AtomicBool>,
 ) -> fastgate_diag::Result<()> {
-    run_hook(rf, urls, bound, lease, &hook.command, "before-drop", stop)?;
+    setup::invoke(rf, urls, bound, lease, hook, "before-drop", stop)?;
     lease.before_drop_done = true;
     lease.write(&rf.cases_dir)
 }
@@ -570,17 +584,20 @@ fn run_hook(
     which: &str,
     stop: Option<&AtomicBool>,
 ) -> fastgate_diag::Result<()> {
+    let failure = |why: &str| hook_error(which, urls, vec![why.to_owned()]);
     if stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
-        return Err(hook_error(
-            which,
-            urls,
-            vec!["the fixture exchange was cancelled".into()],
-        ));
+        return Err(failure("the fixture exchange was cancelled"));
+    }
+    // Recovery must still clean the original borrower's resources after it has exited.
+    if which != "before-drop" && !lease.owned_by(lease.owner_pid) {
+        return Err(failure("the copy owner is no longer verifiably live"));
     }
     let log = rf.cases_dir.join(format!("{}.log", urls.database));
     if let Some(socket) = &rf.hook_socket {
         lease.hook_in_flight = true;
         lease.write(&rf.cases_dir)?;
+        let mut environment = bound.set.clone();
+        environment.extend(owner_variables(lease).map(|(key, value)| (key.to_owned(), value)));
         let request = crate::hook_worker::Request {
             phase: which,
             arguments: argv,
@@ -591,7 +608,7 @@ fn run_hook(
             urls: (0..urls.schemas.len())
                 .filter_map(|i| urls.schema_url(i))
                 .collect(),
-            environment: &bound.set,
+            environment: &environment,
         };
         let copy = lease.copy(rf);
         let call = socket.call(&request, &log, &[&rf.password, &copy.password], stop);
@@ -606,6 +623,16 @@ fn run_hook(
     run_hook_command(rf, urls, bound, lease, argv, which, &log)
 }
 
+fn owner_variables(lease: &Lease) -> [(&'static str, String); 2] {
+    [
+        (env::DB_WRAPPER_PID_ENV, lease.owner_pid.to_string()),
+        (
+            env::DB_WRAPPER_BIRTH_ENV,
+            lease.owner_birth.clone().unwrap_or_default(),
+        ),
+    ]
+}
+
 fn run_hook_command(
     rf: &RunFile,
     urls: &Urls,
@@ -615,9 +642,11 @@ fn run_hook_command(
     which: &str,
     log: &Path,
 ) -> fastgate_diag::Result<()> {
+    let [pid, birth] = owner_variables(lease);
     let extra = [
         (env::DB_CASE_ENV, lease.case.clone().unwrap_or_default()),
-        (env::DB_WRAPPER_PID_ENV, lease.owner_pid.to_string()),
+        pid,
+        birth,
         (env::DB_HOOK_ENV, which.to_owned()),
         (env::DB_RUN_ENV, rf.run.clone()),
     ];
