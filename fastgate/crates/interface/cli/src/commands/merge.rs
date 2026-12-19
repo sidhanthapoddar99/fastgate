@@ -4,7 +4,7 @@
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use fastgate_diag::{Diagnostic, codes::cli};
+use fastgate_diag::{Diagnostic, Severity, codes::cli};
 use fastgate_merge::{Driver, GateVerdict, Request, Stop};
 use fastgate_queue::launch::Interrupt;
 use fastgate_store::{Area, Home};
@@ -181,8 +181,11 @@ fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) ->
                 Stop::Refused { stage, .. } | Stop::Interrupted { stage } => stage.name(),
             }),
         );
+    // The branch landed, so a failed after-merge command is a warning: exit 1 says nothing landed.
     if let Some(after) = &report.after {
-        outcome = outcome.diagnostic(*after.clone());
+        let mut warned = *after.clone();
+        warned.severity = Severity::Warning;
+        outcome = outcome.diagnostic(warned);
     }
     match ended.stop {
         Some(Stop::Refused { why, .. }) => outcome.diagnostic(*why),
