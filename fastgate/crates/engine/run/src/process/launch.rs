@@ -52,12 +52,18 @@ impl Launcher {
     ) -> (Vec<(String, String)>, Vec<&'c str>) {
         let mut extra = extra.to_vec();
         if let Some(copy) = copy {
+            // What the runner adds of its own, such as Cargo's `[env]`, is judged by the rule the
+            // broker judged the inherited variables by, and the copy's own settings come last.
+            extra.retain(|(name, value)| !fastgate_base::env::leads_to_database(name, value));
             self.hide(&copy.set);
             extra.extend(copy.set.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
         let own: &[String] = copy.map_or(&[], |copy| &copy.removed);
+        let bound = |(name, value): &(String, String)| {
+            copy.is_some_and(|copy| copy.set.get(name) == Some(value))
+        };
         let mut env = self.child_env(&extra);
-        env.retain(|set| !own.contains(&set.0) || extra.contains(set));
+        env.retain(|set| !own.contains(&set.0) || bound(set));
         let own = own.iter().map(String::as_str);
         (env, self.removed_env.iter().copied().chain(own).collect())
     }

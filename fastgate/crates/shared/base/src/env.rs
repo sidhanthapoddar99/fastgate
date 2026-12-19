@@ -481,6 +481,8 @@ pub fn is_strict_tool_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests;
 
+mod connection;
+pub use connection::{database_url_name, has_postgres_url, keyword_dsn, leads_to_database};
 mod launch;
 pub use launch::LaunchEnv;
 mod worker_urls;

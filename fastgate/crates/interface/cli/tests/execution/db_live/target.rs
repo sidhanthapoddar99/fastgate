@@ -214,6 +214,29 @@ fn cases_run_beside_each_other_on_copies_of_their_own() {
     project.assert_nothing_left();
 }
 
+/// A connection setting that the runner adds of its own, from Cargo's `[env]`, never reaches a
+/// case bound to its copy: the same rule takes it away as takes away an inherited one.
+#[test]
+fn a_connection_the_runner_adds_never_reaches_a_case() {
+    let project = Project::new();
+    let cargo_env =
+        "[env]\nPGSERVICE = \"inert\"\nOTHER = \"postgres://inert@127.0.0.1:1/inert\"\n";
+    project.write(".cargo/config.toml", cargo_env);
+    crate::common::commit(dir_of(&project), "Cargo adds connection settings");
+    let out = project.command(&["run", "db", "--json"]).output().unwrap();
+    crate::common::assert_json_exit(&out, 0);
+    for name in ["a", "b"] {
+        let case = saw(&project, name);
+        assert_eq!(case[0], case[1], "{name}: both names lead to the copy");
+        assert_eq!(
+            case[4..],
+            ["", "", "own", ""],
+            "{name}: no other database is named"
+        );
+    }
+    project.assert_nothing_left();
+}
+
 /// A name, and an edit of something that the database `d` gives each case.
 type Edit<'a> = (&'a str, Box<dyn Fn() + 'a>);
 
