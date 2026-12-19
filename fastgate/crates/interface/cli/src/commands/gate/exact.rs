@@ -11,7 +11,10 @@
 use super::supervisor::fault;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
+use fastgate_diag::Diagnostic;
+use fastgate_diag::codes::config::LOCAL_CHANGES_GATE;
 use fastgate_workspace::config::load::{LayerKind, Loaded};
+use fastgate_workspace::config::tree::Node;
 use fastgate_workspace::git::{Repo, run_git};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -175,4 +178,40 @@ fn chain(top: &Path, file: &Path, wanted: &mut BTreeSet<String>) -> Result<(), S
 fn real_folder(folder: &Path) -> Result<PathBuf, String> {
     std::fs::canonicalize(folder)
         .map_err(|why| format!("{} could not be read ({why})", folder.display()))
+}
+
+/// With `--exact`, a warning that names what the machine's local files define or change in the
+/// gate: each target, each boundary and the gate's settings. Those files are not the commit's,
+/// so a fresh checkout of it would gate differently; that is rare and allowed, and said.
+pub(super) fn local_changes(args: &ArgMatches, loaded: &Loaded) -> Option<Diagnostic> {
+    let commit = args.get_one::<String>(ARG)?;
+    let mut named = BTreeSet::new();
+    for layer in loaded
+        .layers
+        .iter()
+        .filter(|layer| layer.kind == LayerKind::Local)
+    {
+        for (table, what) in [("target", "target"), ("boundary", "boundary")] {
+            let keys = layer.tree.at(&[table]).and_then(Node::table);
+            named.extend(
+                keys.into_iter()
+                    .flat_map(|t| t.entries.keys())
+                    .map(|name| format!("{what} `{name}`")),
+            );
+        }
+        if layer.tree.at(&["gate"]).is_some() {
+            named.insert("the `[gate]` settings".to_owned());
+        }
+    }
+    if named.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = named.into_iter().collect();
+    Some(Diagnostic::warning(
+        &LOCAL_CHANGES_GATE,
+        format!(
+            "this machine's local config changes {}, which {commit} does not hold, so a fresh checkout of it would gate differently",
+            named.join(", ")
+        ),
+    ))
 }

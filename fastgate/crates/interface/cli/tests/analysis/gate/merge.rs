@@ -313,3 +313,36 @@ fn a_landing_whose_holder_cannot_be_told_is_pending() {
     assert_eq!(tip(root, "main"), landed, "the landing stands");
     assert!(!doc.to_string().contains("read-tree"), "{doc:#}");
 }
+
+/// An ignored local file changes a target in the branch's checkout: the gate's definition is not
+/// all in the commit, which is rare and allowed, so the gate warns and names the target, and the
+/// merge's own report repeats it.
+#[cfg(unix)]
+#[test]
+fn a_local_file_that_changes_a_target_is_named_by_the_gate_and_the_merge() {
+    if guard_off() {
+        return;
+    }
+    let diverged = Diverged::new("pass\n");
+    let (root, slot) = (diverged.sample.dir.path(), &diverged.slot);
+    crate::common::write(root, ".git/info/exclude", "fastgate.local.toml\n");
+    crate::common::write(
+        slot,
+        "fastgate.local.toml",
+        "[target.app-tests]\ncommand = [\"/bin/sh\", \"-c\", \"true\"]\n",
+    );
+    let doc = diverged.merge(0);
+    let named = |list: &Value| {
+        list.as_array().into_iter().flatten().any(|d| {
+            d["severity"] == "warning"
+                && d["cause"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("`app-tests`"))
+        })
+    };
+    assert!(
+        named(&doc["gate"]["diagnostics"]),
+        "the gate warns: {doc:#}"
+    );
+    assert!(named(&doc["diagnostics"]), "the merge repeats it: {doc:#}");
+}

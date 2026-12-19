@@ -50,12 +50,14 @@ pub(super) fn run(
     let checkout = fastgate_store::checkout_lock::exclusive(&repo.git_dir)
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
     super::exact::check(args, &repo, &loaded)?;
+    let local = super::exact::local_changes(args, &loaded);
     let selection = Selection::make(loaded, repo, mode)?;
     let locked = Locked {
         selection,
         _checkout: checkout,
     };
-    let warnings = supervise(ctx, args, mode, &locked, report)?;
+    let mut warnings = supervise(ctx, args, mode, &locked, report)?;
+    warnings.extend(local);
     report.exact = super::exact::confirm(args, &locked.selection.inputs.repo)?;
     Ok(warnings)
 }

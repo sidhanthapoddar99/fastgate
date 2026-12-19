@@ -195,6 +195,7 @@ fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) ->
         .map(|timed| format!("{} {} ms", timed.stage.name(), timed.ms))
         .collect();
     text.push_str(&format!("Stages: {}\n", stages.join(", ")));
+    let local = local_changes(driver.gate.as_ref());
     let mut outcome = Outcome::new()
         .text(text)
         .field("merge", report)
@@ -207,6 +208,9 @@ fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) ->
                 Stop::Pending { .. } | Stop::Unknown { .. } => Stage::Land.name(),
             }),
         );
+    for warned in local {
+        outcome = outcome.diagnostic(warned);
+    }
     // The branch landed, so a failed after-merge command is a warning: exit 1 says nothing landed.
     if let Some(after) = &report.after {
         let mut warned = *after.clone();
@@ -220,6 +224,20 @@ fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) ->
         Some(Stop::Interrupted { .. }) => outcome.exit(Exit::Interrupted),
         None => outcome,
     }
+}
+
+/// The gate's warnings that a local file changed what it ran, repeated in the merge's own report
+/// so they stay on record with what landed.
+fn local_changes(gate: Option<&serde_json::Value>) -> Vec<fastgate_diag::Diagnostic> {
+    let code = &fastgate_diag::codes::config::LOCAL_CHANGES_GATE;
+    let listed = gate.and_then(|doc| doc["diagnostics"].as_array());
+    listed
+        .into_iter()
+        .flatten()
+        .filter(|d| d["code"] == code.id)
+        .filter_map(|d| d["cause"].as_str())
+        .map(|message| fastgate_diag::Diagnostic::warning(code, message))
+        .collect()
 }
 
 /// The landing's driver: progress lines on stderr, the gate as a child process. With `--json`,
