@@ -61,13 +61,11 @@ def has_tests(package):
 
 
 def command(package):
-    """The build, the package's tests, and the report with fastgate.retries. TZDIR as abseil's CI sets it."""
-    report = '"$FASTGATE_JUNIT.ctest.xml"'
+    """CTest writes the one report of this invocation directly."""
     return ('export TZDIR="$PWD/absl/time/internal/cctz/testdata/zoneinfo"; '
             'cmake --build build -j"$FASTGATE_LEASE_THREADS" && '
-            f'ctest --test-dir build/absl/{package} -j"$FASTGATE_LEASE_THREADS" --output-junit {report}; e=$?; '
-            'python3 "$(getent passwd "$(id -u)" | cut -d: -f6)/fastgate-lab/bench/scripts/junit-merge.py" '
-            f'"$FASTGATE_JUNIT" {report}; exit $e')
+            f'ctest --test-dir build/absl/{package} -j"$FASTGATE_LEASE_THREADS" --output-junit "$FASTGATE_JUNIT"')
+
 
 
 tested = [p for p in packages if has_tests(p)]

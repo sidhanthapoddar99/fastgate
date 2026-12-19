@@ -3,7 +3,7 @@ uses = ["configuration", "lib-algorithm", "lib-base", "lib-cleanup", "lib-contai
 
 [target.strings]
 runner = "command"
-command = ["sh", "-c", "export TZDIR=\"$PWD/absl/time/internal/cctz/testdata/zoneinfo\"; cmake --build build -j\"$FASTGATE_LEASE_THREADS\" && ctest --test-dir build/absl/strings -j\"$FASTGATE_LEASE_THREADS\" --output-junit \"$FASTGATE_JUNIT.ctest.xml\"; e=$?; python3 \"$(getent passwd \"$(id -u)\" | cut -d: -f6)/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" \"$FASTGATE_JUNIT.ctest.xml\"; exit $e"]
+command = ["sh", "-c", "export TZDIR=\"$PWD/absl/time/internal/cctz/testdata/zoneinfo\"; cmake --build build -j\"$FASTGATE_LEASE_THREADS\" && ctest --test-dir build/absl/strings -j\"$FASTGATE_LEASE_THREADS\" --output-junit \"$FASTGATE_JUNIT\""]
 junit = true
 threads = 8
 timeout = "90m"
