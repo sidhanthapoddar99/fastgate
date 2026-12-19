@@ -55,7 +55,10 @@ fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
             changes,
             &repo,
             None,
-            &[],
+            super::selection::Unlisted {
+                unverified: &[],
+                unseen: &[],
+            },
             &configs,
             &mut None,
         )

@@ -206,3 +206,65 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
         "plain text output should mention stale-build guard:\n{text}"
     );
 }
+
+/// The triple of the compiler the fixture's toolchain runs.
+fn host_triple(sample: &Sample) -> String {
+    let out = std::process::Command::new("rustc")
+        .arg("-vV")
+        .env("RUSTUP_HOME", host_rustup_home())
+        .current_dir(sample.dir.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let host = text.lines().find_map(|line| line.strip_prefix("host: "));
+    host.expect("rustc names its host").to_owned()
+}
+
+#[test]
+fn clippy_for_a_named_target_catches_a_restored_mtime_type_error() {
+    let clean_math = "pub fn value() -> i32 { 3 }\n";
+    let broken_math = "pub fn value() -> u32 { 3 }\n";
+    let clean_leaf = "pub fn check() -> i32 { mathlib::value() }\n";
+    let sample = clippy_workspace(clean_math, clean_leaf);
+    let root = sample.dir.path();
+    let triple = host_triple(&sample);
+    let config = format!(
+        "{CLIPPY_CONFIG}\n[target.rust-cross]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"typecheck\"\nfollows = [\"test\"]\ntimeout = \"30s\"\nversion = \"0.1.100\"\nargs = [\"--target={triple}\"]\n"
+    );
+    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
+    commit_workspace(root);
+    let args = ["typecheck", "rust-cross", "--changed", "HEAD~1"];
+
+    let (rc1, r1) = run_native_json(&sample, &args);
+    assert_eq!(rc1, 0, "clean typecheck for {triple} failed: {r1}");
+
+    write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), broken_math);
+    let (rc2, r2) = run_native_json(&sample, &args);
+    assert_eq!(
+        rc2, 1,
+        "restored-mtime type error for {triple} must fail: {r2}"
+    );
+    let guard = &r2["units"][0]["stale_build_guard"];
+    assert_eq!(guard["retried"], Value::Bool(true), "{r2}");
+
+    let (rc3, r3) = run_native_json(&sample, &args);
+    assert_eq!(rc3, 1, "the failure is never stored as a pass: {r3}");
+}
+
+#[test]
+fn clippy_for_a_target_the_toolchain_lacks_could_not_run() {
+    let sample = clippy_workspace("pub fn value() -> i32 { 3 }\n", "pub fn check() {}\n");
+    let root = sample.dir.path();
+    let config = format!(
+        "{CLIPPY_CONFIG}\n[target.rust-cross]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"typecheck\"\nfollows = [\"test\"]\ntimeout = \"30s\"\nversion = \"0.1.100\"\nargs = [\"--target=x86_64-nowhere-none\"]\n"
+    );
+    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
+    commit_workspace(root);
+    let (rc, doc) = run_native_json(&sample, &["typecheck", "rust-cross", "--changed", "HEAD~1"]);
+    assert_eq!(rc, 3, "{doc}");
+    assert!(
+        doc.to_string()
+            .contains("rustup target add x86_64-nowhere-none"),
+        "{doc}"
+    );
+}

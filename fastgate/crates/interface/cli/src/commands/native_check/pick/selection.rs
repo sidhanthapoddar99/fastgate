@@ -1,13 +1,13 @@
 //! Select the changed units and widen the selection when the Cargo graph can add work.
 
-use super::{ConfigInputs, Kind, UnitPick, UnitScope, failure, on_rung};
+use super::{ConfigInputs, Kind, UnitPick, UnitScope, failure};
 use crate::frame::spec::Failure;
 use fastgate_lang_rust::cargo::Widen;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{
     Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why, every_automatic,
-    for_rung_with_inputs_and_configs, select_checks,
+    for_rung_with_inputs_and_configs, select_checks, with_unseen,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +19,14 @@ pub(super) struct Selected {
     pub(super) commands: Vec<String>,
 }
 
+/// What reaches units besides Git's changed paths: inputs with no trustworthy earlier state, and
+/// each target with the reason a file Git never lists gives it.
+#[derive(Clone, Copy)]
+pub(super) struct Unlisted<'a> {
+    pub(super) unverified: &'a [UnverifiedInput],
+    pub(super) unseen: &'a [(String, Reason)],
+}
+
 /// The units of `kind` the changes select. `widen` keeps the Cargo graphs one snapshot of changes
 /// reads, so every rung selected from that snapshot asks Cargo once.
 #[allow(clippy::too_many_arguments)]
@@ -28,25 +36,19 @@ pub(super) fn selected<'a>(
     changes: &'a Changes,
     repo: &Repo,
     unsure: Option<&Reason>,
-    unverified: &[UnverifiedInput],
+    unlisted: Unlisted<'_>,
     configs: &ConfigInputs,
     widen: &mut Option<Widen<'a>>,
 ) -> Result<Selected, Failure> {
-    if !loaded
-        .config
-        .checks
-        .keys()
-        .any(|name| on_rung(kind, loaded, name))
-    {
+    if !super::has_units(kind, loaded) {
         return Err(failure(format!(
-            "the config declares no native {} unit",
+            "the config declares no {} unit",
             kind.label()
         )));
     }
     let compiled = &loaded.compiled;
-    let select = |plan: Option<&Plan>| {
-        select_rungs(kind, loaded, changes, unsure, unverified, configs, plan)
-    };
+    let select =
+        |plan: Option<&Plan>| select_rungs(kind, loaded, changes, unsure, unlisted, configs, plan);
     if unsure.is_some() {
         return select(None);
     }
@@ -96,7 +98,7 @@ fn select_rungs(
     loaded: &Loaded,
     changes: &Changes,
     unsure: Option<&Reason>,
-    unverified: &[UnverifiedInput],
+    unlisted: Unlisted<'_>,
     configs: &ConfigInputs,
     plan: Option<&Plan>,
 ) -> Result<Selected, Failure> {
@@ -117,11 +119,14 @@ fn select_rungs(
                 compiled,
                 plan.clone(),
                 rung,
-                unverified,
+                unlisted.unverified,
                 &configs.changed,
             )?,
             (None, None) => return Err(failure("no project selection was verified")),
         };
+        // The files Git never lists reach their readers and the units that follow them, as the
+        // test plan's do, so a native unit that follows such a reader checks its whole scope.
+        let lane = with_unseen(compiled, lane, rung, unlisted.unseen.to_vec());
         let (units, commands) = runnable(kind, loaded, lane, &configs.global);
         selected.units.extend(units);
         selected.commands.extend(commands);

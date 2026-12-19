@@ -108,17 +108,34 @@ pub fn launch(unit: &Unit, root: &Path) -> invoke::Result<Launch> {
     } else {
         channel
     };
-    let bin = rustup.join("toolchains").join(name).join("bin");
-    let launch = Launch { bin };
-    if launch
+    let toolchain = rustup.join("toolchains").join(name);
+    let launch = Launch {
+        bin: toolchain.join("bin"),
+    };
+    if !launch
         .installed(unit.tool)
         .iter()
         .all(|path| path.is_file())
     {
-        Ok(launch)
-    } else {
-        Err(bad_pin())
+        return Err(bad_pin());
     }
+    for triple in unit
+        .args
+        .iter()
+        .filter_map(|arg| arg.strip_prefix("--target="))
+    {
+        let library = toolchain.join("lib/rustlib").join(triple).join("lib");
+        if !library.is_dir() {
+            return Err(invoke::unreadable(
+                unit,
+                &format!(
+                    "has no standard library for `{triple}` in the pinned toolchain; \
+                     install it with `rustup target add {triple}`"
+                ),
+            ));
+        }
+    }
+    Ok(launch)
 }
 
 /// The channel the toolchain file that counts for `cwd` names, read as rustup reads it: the file is
