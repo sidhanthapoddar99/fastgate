@@ -308,6 +308,14 @@ pass is not stored.",
     next: Some("fastgate help config-files"),
 };
 
+pub const PROJECT_DRIVER: Code = Code {
+    id: "FG6043",
+    exit: ExitClass::Usage,
+    title: "the project driver selects its own test inputs",
+    explain: "The final `{args}` hands selection to a project command. Its results are valid for this run. To reuse passes, remove the driver and set `paths` and `args` on the native runner.",
+    next: Some("fastgate help runners"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -338,4 +346,5 @@ pub const ALL: &[&Code] = &[
     &RUN_WRITES_INPUT,
     &SKIP_MATCHES_NOTHING,
     &RUN_LEAVES_INPUT,
+    &PROJECT_DRIVER,
 ];

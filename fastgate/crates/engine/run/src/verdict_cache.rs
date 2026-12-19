@@ -503,7 +503,7 @@ impl<'a> Run<'a> {
             let (_, note) = self
                 .decisions
                 .entry(target.name.clone())
-                .or_insert_with(|| (None, fresh(unpermitted_reason_for(loaded, &target.name))));
+                .or_insert_with(|| (None, unpermitted_reason_for(loaded, &target.name)));
             if target.rested() > 0 {
                 note.why.push_str(&format!(
                     ". {} of its packages that can start programs rested, because the change holds only \
@@ -791,8 +791,14 @@ impl<'a> Run<'a> {
 }
 
 /// Why a target the run never looked up reuses nothing.
-fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> Cow<'static, str> {
-    permit::refusal(loaded, target).unwrap_or_else(|| "a run of chosen cases reuses no pass".into())
+fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> VerdictNote {
+    match permit::refusal(loaded, target) {
+        Some(reason) => VerdictNote {
+            code: reason.code.map(|code| code.id.to_owned()),
+            ..fresh(reason.why)
+        },
+        None => fresh("a run of chosen cases reuses no pass"),
+    }
 }
 
 impl Run<'_> {
@@ -954,6 +960,7 @@ fn config_unchanged(loaded: &Loaded, options: &LoadOptions) -> bool {
 fn fresh(why: impl Into<String>) -> VerdictNote {
     VerdictNote {
         state: VerdictState::Fresh,
+        code: None,
         why: why.into(),
         changed: Vec::new(),
         changed_environment: ChangedEnvironment::Unchanged,

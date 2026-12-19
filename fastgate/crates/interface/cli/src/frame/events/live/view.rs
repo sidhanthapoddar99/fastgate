@@ -185,6 +185,7 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
         .filter_map(|line| line.split_once(": "))
         .map(|(label, text)| (label.to_owned(), text.to_owned()))
         .collect();
+    tail.extend(agent::cache_information(doc).map(|line| ("cache".to_owned(), line)));
     if doc["next_action"].is_object() {
         let next = agent::next_line(doc);
         let text = next.strip_prefix("next: ").unwrap_or(&next);

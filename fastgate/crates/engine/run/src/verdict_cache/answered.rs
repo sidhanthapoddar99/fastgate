@@ -246,6 +246,7 @@ mod tests {
             skipped: 1,
             note: VerdictNote {
                 state: VerdictState::Reused,
+                code: None,
                 why: "it matches".into(),
                 changed: Vec::new(),
                 changed_environment: Default::default(),

@@ -91,6 +91,20 @@ fn a_project_launcher_receives_the_native_reporter_arguments_once() {
     assert_eq!(exit, 0, "{doc:#}");
     let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
     assert!(why.contains("project driver"), "{why}");
+    assert_eq!(doc["targets"][0]["cache"]["code"], "FG6043", "{doc}");
+    assert!(why.contains("paths") && why.contains("FG6043"), "{why}");
+    let output = project
+        .sample
+        .kept_command()
+        .args(["run", "web", "--cache", "--agent"])
+        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success() && text.contains("FG6043") && text.contains("paths"),
+        "{text}"
+    );
     let args = project.told("args");
     let args: Vec<_> = args.lines().collect();
     assert_eq!(&args[..3], &["partition.ts", "first", "--reporter=junit"]);

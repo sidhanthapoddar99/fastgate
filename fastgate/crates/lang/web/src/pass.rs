@@ -18,7 +18,7 @@ pub(crate) fn inputs(
     jest_cache: Folder<'_>,
 ) -> Result<PassInputs, String> {
     if suite.driver().is_some() {
-        return Err("the project driver selects its own test inputs".to_owned());
+        return Err(fastgate_diag::codes::run::PROJECT_DRIVER.title.to_owned());
     }
     let mut inputs = PassInputs::default();
     if matches!(suite.tool, SuiteTool::Jest) {

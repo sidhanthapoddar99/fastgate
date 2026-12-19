@@ -1,10 +1,23 @@
 //! Whether a target may reuse a pass, and the reasons that say why not.
 
 use super::reach::SESSION_NAMES;
+use fastgate_diag::{Code, codes::run::PROJECT_DRIVER};
+use fastgate_workspace::config::SuiteTool;
 use fastgate_workspace::config::{Config, Loaded, RunKind, keys::target::CacheInputs};
-use std::borrow::Cow;
 
-type Reason = Cow<'static, str>;
+pub(super) struct Reason {
+    pub(super) why: String,
+    pub(super) code: Option<&'static Code>,
+}
+
+impl From<&str> for Reason {
+    fn from(why: &str) -> Self {
+        Self {
+            why: why.into(),
+            code: None,
+        }
+    }
+}
 
 const ALWAYS_RUNS: &str = "the target sets `cache-inputs = \"never\"`, so it always runs";
 
@@ -38,11 +51,18 @@ pub(super) fn refusal(loaded: &Loaded, target: &str) -> Option<Reason> {
     {
         reasons.push("the run is inside a database session, whose state is outside the pass key");
     }
-    match reasons.as_slice() {
-        [] => None,
-        [one] => Some((*one).into()),
-        _ => Some(reasons.join("\n").into()),
+    let driver = matches!(&run.kind, RunKind::Suite(suite)
+        if matches!(suite.tool, SuiteTool::Vitest | SuiteTool::Jest | SuiteTool::Bun{..}) && suite.driver().is_some());
+    let code = driver.then_some(&PROJECT_DRIVER);
+    let message;
+    if let Some(code) = code {
+        message = format!("{} · {}. {}", code.id, code.title, code.explain);
+        reasons.push(&message);
     }
+    (!reasons.is_empty()).then(|| Reason {
+        why: reasons.join("\n"),
+        code,
+    })
 }
 
 /// Whether a tree outside the checkout names the target, or a `parts` target that runs it.
@@ -76,7 +96,7 @@ mod tests {
     }
 
     fn why(body: &str, rest: &str) -> Option<String> {
-        refusal(&loaded(body, rest), "t").map(Cow::into_owned)
+        refusal(&loaded(body, rest), "t").map(|reason| reason.why)
     }
 
     #[test]
