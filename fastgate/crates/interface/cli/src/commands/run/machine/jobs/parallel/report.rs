@@ -614,6 +614,7 @@ mod tests {
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
 
             steps: Vec::new(),
+            prepared: None,
             results: Default::default(),
             report_bytes: 0,
             timing_bytes: 0,

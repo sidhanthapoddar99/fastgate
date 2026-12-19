@@ -2,6 +2,7 @@
 
 mod charge;
 mod order;
+mod prepare;
 mod report;
 mod reused;
 
@@ -44,6 +45,17 @@ impl Settled {
         match self {
             Self::Judged(packet) if packet.exit == 0 => Completion::Passed,
             Self::Judged(packet) if packet.filter_missed() => Completion::Filtered,
+            Self::Judged(packet)
+                if packet.exit == 3
+                    && packet.worker.document["diagnostics"]
+                        .as_array()
+                        .is_some_and(|rows| {
+                            rows.iter()
+                                .any(|row| row["code"] == fastgate_diag::codes::run::STEP_FAILED.id)
+                        }) =>
+            {
+                Completion::Blocked
+            }
             Self::Judged(packet) => match &packet.worker.evidence {
                 Some(evidence) if packet.exit == 1 => {
                     Completion::Failed(evidence.reason.unwrap_or_else(|| {
@@ -78,6 +90,7 @@ struct JobSpan {
 struct Batch {
     graph: Graph<RunId>,
     steps: Vec<Value>,
+    prepared: Option<fastgate_run::session::Prepared>,
     /// The leaves whose workers run.
     active: BTreeMap<JobId, RunId>,
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
@@ -132,6 +145,7 @@ impl Driver<'_, '_> {
         let mut batch = Batch {
             graph,
             steps: Vec::new(),
+            prepared: None,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
             build_pools: BTreeMap::new(),
@@ -153,6 +167,7 @@ impl Driver<'_, '_> {
             least: BTreeMap::new(),
         };
         self.settle_reused(&mut batch, &dir)?;
+        self.prepare(&mut batch, &dir)?;
         batch.least = self.least_times(&batch.graph);
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
@@ -182,7 +197,9 @@ impl Driver<'_, '_> {
         for id in batch.graph.nodes() {
             if batch.graph.state(id) == Some(State::Ready) {
                 let (target, part) = id.names();
-                let pool = crate::frame::worker::build_pool(config, &groups, target, part);
+                let prepared = batch.prepared.as_ref().is_some_and(|p| p.failed.is_none());
+                let pool =
+                    crate::frame::worker::build_pool(config, &groups, target, part, prepared);
                 batch.build_pools.insert(id.clone(), pool);
                 left.push(target.to_owned());
             }
@@ -318,6 +335,14 @@ impl Driver<'_, '_> {
                 // none itself still names its compiler.
                 let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
                 let job = TargetJob {
+                    prepared: batch
+                        .prepared
+                        .as_ref()
+                        .filter(|_| {
+                            let runs = &self.work.loaded.config.runs;
+                            !runs[target].needs.is_empty() || !runs[id.run_name()].needs.is_empty()
+                        })
+                        .cloned(),
                     selection: self.work.selection.to_vec(),
                     databases: self
                         .ctx

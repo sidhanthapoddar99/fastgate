@@ -144,13 +144,21 @@ fn a_later_target_whose_log_cannot_be_made_leaves_the_earlier_result_standing() 
 fn a_step_whose_log_cannot_be_made_says_why_in_place_of_pointing_at_it() {
     let s = Sample::new();
     let path = s.dir.path().join("steplog.toml");
-    // `a` puts a folder where the step's log goes, in its own run's folder.
-    crate::common::write_project(
-        &path,
-        "[step.build]\ncommand = [\"true\"]\n\n\
-         [target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/logs/*/*/ | head -1); mkdir \\\"${d}step.build.log\\\"\"]\n\n\
-         [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"build\"]\n",
-    )
+    // A prior step occupies the next step's log before either consumer can run.
+    crate::common::write_project(&path, r#"
+[step.prime]
+command = ["sh", "-ec", 'd=$(ls -td "$FASTGATE_HOME"/logs/*/*/ | head -1); mkdir "${d}step.build.log"']
+[step.build]
+command = ["true"]
+[target.a]
+runner = "command"
+command = ["true"]
+needs = ["prime", "build"]
+[target.b]
+runner = "command"
+command = ["true"]
+needs = ["prime", "build"]
+"#)
     .expect("write");
     let (doc, out) = s.json(&["run", "a", "b", "--config", path.to_str().expect("UTF-8")]);
     assert_eq!(code(&out), 3, "{doc}");
@@ -318,4 +326,47 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
     assert!(blocked.to_string().contains("step path"), "{blocked}");
     assert!(!outside.path().join("proof").exists());
     assert!(!root.join("ran").exists());
+}
+
+/// The reader cannot succeed until the writer runs, and neither may run before prep.
+#[test]
+fn shared_preparation_runs_once_then_consumers_overlap() {
+    let sample = Sample::new();
+    let path = sample.dir.path().join("prepared.toml");
+    common::write_project(&path, r#"
+[step.setup]
+command = ["sh", "-ec", 'echo prepared; echo "$FASTGATE_RUN_DIR" > stage-path; mkfifo "$FASTGATE_RUN_DIR/barrier"']
+[step.first]
+command = ["sh", "-ec", 'test -p "$FASTGATE_RUN_DIR/barrier"; touch "$FASTGATE_RUN_DIR/ready"']
+[target.read]
+runner = "command"
+command = ["sh", "-ec", 'test -f "$FASTGATE_RUN_DIR/ready"; read token < "$FASTGATE_RUN_DIR/barrier"; test "$token" = passed']
+needs = ["setup","first"]
+timeout = "5s"
+[target.write]
+runner = "command"
+command = ["sh", "-ec", 'test -f "$FASTGATE_RUN_DIR/ready"; echo passed > "$FASTGATE_RUN_DIR/barrier"']
+needs = ["setup","first"]
+timeout = "5s"
+"#).unwrap();
+    let out = sample.run_env(
+        &[
+            "run",
+            "--config",
+            path.to_str().unwrap(),
+            "--no-cache",
+            "--json",
+        ],
+        &[common::FIXED_QUEUE],
+    );
+    let doc = common::assert_json_exit(&out, 0);
+    assert_eq!(names(&doc, "steps"), ["setup", "first"]);
+    assert_eq!(prepare_calls(&doc), 1);
+    assert_eq!(doc["cases"]["passed"], 2);
+    assert!(!doc.to_string().contains("FG6015"));
+    let path = std::fs::read_to_string(sample.dir.path().join("stage-path")).unwrap();
+    assert!(
+        !std::path::Path::new(path.trim()).exists(),
+        "shared stage survived retirement"
+    );
 }

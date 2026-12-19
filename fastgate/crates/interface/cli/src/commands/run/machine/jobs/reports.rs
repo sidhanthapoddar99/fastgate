@@ -354,7 +354,7 @@ impl<'a> Reports<'a> {
         let floor = match stop {
             Some((_, StopReason::CouldNotRun)) => 3,
             Some(_) => 1,
-            None if !self.unsettled.is_empty() => 3,
+            None if !self.unsettled.is_empty() || steps.iter().any(|s| s["passed"] != true) => 3,
             None => 0,
         };
         let exit = self

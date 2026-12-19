@@ -34,6 +34,14 @@ typecheck` for `cargo check`.
 - A command with its own job starts with the standard cold memory request. Recent passing runs at the same width and tool-width settings can raise that request within the existing admission caps. Shared serial and enclosing leases keep their own memory budgets.
 - Targets and prepare steps cannot set environment names that begin with `FASTGATE_LEASE`, because the queue sets them.
 
+### Shared preparation
+
+When several targets need the same private setup, fastgate checks for stored
+passes first. It runs the remaining shared steps once and keeps their staging
+folder until the workers finish. Targets can then overlap within the machine
+budget. Shared outputs, external resources and ordered parts of a single
+target keep their serial execution where required.
+
 ### The built-in Rust runner
 
 The built-in Rust runner uses Cargo to build test executables and libtest to list

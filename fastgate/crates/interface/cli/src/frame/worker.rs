@@ -63,6 +63,9 @@ pub(crate) enum WorkerPlan {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TargetJob {
+    /// The coordinator's result for the common recipe, carried inside the sealed job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared: Option<fastgate_run::session::Prepared>,
     pub selection: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub databases: Option<DatabaseWork>,
@@ -166,7 +169,7 @@ pub(crate) enum LogDirectory {
 }
 
 /// The pool a leaf's Rust builds join in a run whose Rust groups that build together are
-/// `groups`. A leaf that runs after no steps pools every build by its output folder, whose ledger
+/// `groups`. A leaf whose steps have finished pools every build by its output folder, whose ledger
 /// keeps the threads of a finished target only while another one waits to build. A leaf that runs
 /// its own steps first could wait long before it builds, and would keep those threads idle, so it
 /// pools only its group's one build, which the group's own lock beside Cargo's outputs keeps to one
@@ -176,6 +179,7 @@ pub(crate) fn build_pool(
     groups: &[Vec<String>],
     target: &str,
     part: Option<&str>,
+    prepared: bool,
 ) -> Option<fastgate_lang_rust::builds::group::BuildPool> {
     let run = part.unwrap_or(target);
     let steps = |name| {
@@ -184,7 +188,7 @@ pub(crate) fn build_pool(
             .get(name)
             .is_none_or(|run| !run.needs.is_empty())
     };
-    let meets = !steps(target) && !steps(run);
+    let meets = prepared || (!steps(target) && !steps(run));
     fastgate_lang_rust::builds::group::pool(config, groups, run, meets)
 }
 
@@ -201,7 +205,13 @@ impl TargetJob {
         let threads = self.build_threads?;
         let groups = together(config, &self.selection);
         Some(
-            match build_pool(config, &groups, &self.target, self.part.as_deref())? {
+            match build_pool(
+                config,
+                &groups,
+                &self.target,
+                self.part.as_deref(),
+                self.prepared.as_ref().is_some_and(|p| p.failed.is_none()),
+            )? {
                 BuildPool::Folder(_) => Funding::Folder(Ledgered {
                     member: self.run.as_str().to_owned(),
                     memory,
@@ -390,11 +400,12 @@ selection = "opt-in"
         let groups = together(&config, &selected);
         let folder = BuildPool::Folder(output_folder(&config.runs["alpha"]).expect("Rust"));
         let folder = Some(folder);
-        assert_eq!(build_pool(&config, &groups, "alpha", None), folder);
-        let part = build_pool(&config, &groups, "suite", Some("alpha"));
+        assert_eq!(build_pool(&config, &groups, "alpha", None, false), folder);
+        let part = build_pool(&config, &groups, "suite", Some("alpha"), false);
         assert_eq!(part, folder);
         for (target, part) in [("after", None), ("prepared", Some("later"))] {
-            let pool = build_pool(&config, &groups, target, part);
+            assert_eq!(build_pool(&config, &groups, target, part, true), folder);
+            let pool = build_pool(&config, &groups, target, part, false);
             assert!(
                 matches!(pool, Some(BuildPool::Group(_))),
                 "{target}: {pool:?}"
@@ -405,6 +416,7 @@ selection = "opt-in"
     #[test]
     fn a_leaf_rechecks_the_full_seal_and_must_belong_to_it() {
         let job = TargetJob {
+            prepared: None,
             databases: None,
             selection: vec!["first".into(), "second".into()],
             target: "second".into(),

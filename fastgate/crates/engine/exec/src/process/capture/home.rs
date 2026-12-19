@@ -46,6 +46,13 @@ impl Session {
         Ok(session)
     }
 
+    /// Claim a staging folder that lives until the captured consumers retire.
+    pub fn begin_staging(&self) -> std::io::Result<PathBuf> {
+        let path = self.folder.path().join("stage");
+        std::fs::create_dir(&path)?;
+        Ok(path)
+    }
+
     pub fn run(&self, command: &Command, limit: Duration, bytes: usize) -> Result<Output, Failed> {
         self.run_checked(command, limit, bytes, None)
     }

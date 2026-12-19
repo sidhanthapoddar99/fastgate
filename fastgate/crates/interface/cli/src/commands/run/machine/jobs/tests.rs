@@ -53,9 +53,8 @@ fn different_recipes_run_side_by_side() {
 }
 
 #[test]
-fn one_shared_recipe_runs_in_series() {
-    let why = "serial execution preserves the shared preparation for a, b";
-    assert_eq!(jobs(STEPS, "'b', 'a'", "'b', 'a'"), Err(why.into()));
+fn shared_preparation_keeps_the_parallel_graph() {
+    assert_eq!(jobs(STEPS, "'b', 'a'", "'b', 'a'"), Ok(2));
 }
 
 #[test]

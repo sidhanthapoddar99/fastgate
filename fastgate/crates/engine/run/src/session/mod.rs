@@ -22,6 +22,7 @@ pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetComplet
 pub(crate) use parts::case_name;
 pub use parts::{PartReport, StopReason};
 pub use reuse::{keyed_environment, may_reuse, reused_report};
+pub use steps::{Preparation, Prepared};
 
 use crate::contract::{BuilderCompiler, CasePriority, Filter};
 use crate::driver::Event;
@@ -69,6 +70,8 @@ pub struct Request<'a> {
     pub machine: &'a dyn Machine,
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a fastgate_exec::scratch::Scratch,
+    /// Preparation verified by the coordinator of this leaf.
+    pub prepared: Option<&'a Prepared>,
     pub build_cache: &'a crate::placement::Placement,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
@@ -462,13 +465,15 @@ fn uses_shared_paths(req: &Request<'_>) -> bool {
                     .into_iter()
                     .flat_map(|run| &run.needs)
                     .filter_map(|step| req.config.steps.get(step))
-                    .any(|step| {
-                        !step.outputs.is_empty()
-                            || step.inputs.iter().any(|path| {
-                                Path::new(&path.glob).is_absolute()
-                                    || path.glob.contains(['*', '?', '[', '{'])
-                            })
-                    })
+                    .any(shared_paths)
+        })
+}
+
+/// Steps that need the account's output lock stay under a single supervisor.
+pub fn shared_paths(step: &fastgate_workspace::config::Step) -> bool {
+    !step.outputs.is_empty()
+        || step.inputs.iter().any(|path| {
+            Path::new(&path.glob).is_absolute() || path.glob.contains(['*', '?', '[', '{'])
         })
 }
 

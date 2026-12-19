@@ -312,6 +312,22 @@ impl<'a> Run<'a> {
         self.checks = Checks::Every;
     }
 
+    /// Parallel workers each see one parent, but the store has only one key per part.
+    /// Match a serial run's second lookup even when the two parents start together.
+    pub fn check_part_owners(&mut self, part: &str, selection: &[String]) {
+        let mut owners = selection.iter().filter(|parent| {
+            self.loaded
+                .config
+                .graph
+                .leaves(parent)
+                .is_some_and(|leaves| leaves.iter().any(|leaf| leaf.id.run_name() == part))
+        });
+        if owners.nth(1).is_some() {
+            self.looked.insert(part.to_owned());
+            self.refuse(part, "more than one selected target runs this part");
+        }
+    }
+
     /// Installs pre-run `cargo metadata` answers captured by this run's coordinator.
     pub fn with_shared_metadata(&mut self, metadata: SharedMetadata) {
         self.answers.install_shared(metadata);

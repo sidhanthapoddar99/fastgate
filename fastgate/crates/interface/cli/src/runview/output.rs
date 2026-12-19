@@ -220,17 +220,13 @@ fn overlapping(s: &Shown<'_>) -> overlap::Found {
     overlap::count(s.runs, s.root, &ran.collect::<Vec<_>>())
 }
 
-/// The steps that ran, and the targets left out, each with why.
+/// One step in either a coordinator or a worker report.
+pub(crate) fn step(st: &fastgate_run::session::StepReport) -> Value {
+    json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log})
+}
+
 fn steps_and_left_out(s: &Shown<'_>) -> (Vec<Value>, Vec<Value>) {
-    let steps = s
-        .report
-        .steps
-        .iter()
-        .map(|st| {
-            let row = json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log});
-            row
-        })
-        .collect();
+    let steps = s.report.steps.iter().map(step).collect();
     let left_out = s
         .picked
         .left_out

@@ -48,7 +48,12 @@ pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
     if steps
         .iter()
         .any(|name| !config.steps[*name].outputs.is_empty())
-        || (!steps.is_empty() && verify_serial_recipe(work).is_ok())
+        || (!steps.is_empty()
+            && (work.picked.targets.len() == 1
+                || steps
+                    .iter()
+                    .any(|name| fastgate_run::session::shared_paths(&config.steps[*name])))
+            && verify_serial_recipe(work).is_ok())
     {
         return Err(format!(
             "serial execution preserves the shared preparation for {}",
