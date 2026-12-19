@@ -222,6 +222,11 @@ impl Throwaway {
     fn file(&self) -> PathBuf {
         self.dir.join(TRUSTED)
     }
+
+    /// The empty folder itself, for a call that must read no project file.
+    pub(crate) fn path(&self) -> &Path {
+        &self.dir
+    }
 }
 
 impl Drop for Throwaway {

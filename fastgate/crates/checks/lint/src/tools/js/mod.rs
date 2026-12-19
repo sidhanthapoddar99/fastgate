@@ -3,6 +3,7 @@
 //! and TypeScript's whole-program check.
 
 pub(crate) mod bun_state;
+pub mod checker;
 pub mod configs;
 pub(crate) mod inventory;
 pub(crate) mod packages;

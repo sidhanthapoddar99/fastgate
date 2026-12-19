@@ -160,7 +160,7 @@ impl Work<'_, '_> {
         prepared: Option<&Pick>,
         clippy: Option<&mut SharedClippy<'_>>,
     ) -> (Result<Outcome, Failure>, Option<pick::ChangedConfigs>) {
-        if let Some(outcome) = pick::no_unit(kind, &self.inputs.loaded) {
+        if let Some(outcome) = pick::no_unit(kind, &self.inputs.checked) {
             return (Ok(outcome), None);
         }
         let fallback;
@@ -176,7 +176,7 @@ impl Work<'_, '_> {
         };
         let outcome = native_check::borrowed_rung(
             self.mode.reference().unwrap_or("all"),
-            &self.inputs.loaded,
+            &self.inputs.checked,
             &self.inputs.repo,
             pick,
             (self.lease, self.home, self.project),
@@ -184,7 +184,7 @@ impl Work<'_, '_> {
             || {
                 let current = Inputs::load(self.args, self.mode)?;
                 let pick = current.native(kind)?;
-                Ok((current.loaded, current.repo, pick))
+                Ok((current.checked, current.repo, pick))
             },
         );
         (outcome, Some(pick.changed_configs.clone()))

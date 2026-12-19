@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 /// Logs `warm` or `cold` for each check in `.git/bun.calls`, writes its state file when warm, and fails while `.git/fail` is there,
 /// which no key holds: so a check with state and one without can disagree on the same inputs.
-const BUN: &str = r#"
+pub(super) const BUN: &str = r#"
 if [ "$1" = "--version" ]; then echo '1.5.0'; exit 0; fi
 files() { printf '%s\n' 'bundled:///libs/lib.es5.d.ts' "$PWD/a.ts"; }
 case "$*" in *--listFilesOnly*) files; echo '✓ No type errors in 0 files [1ms]' >&2; exit 0 ;; esac

@@ -202,7 +202,10 @@ fn load_pick(
     base: &mut Option<String>,
     notices: Option<&mut Vec<Diagnostic>>,
 ) -> Result<(Loaded, Repo, pick::Pick), Failure> {
-    let loaded = super::run::session_environment::load(m)?;
+    let mut loaded = super::run::session_environment::load(m)?;
+    if kind == Kind::Typecheck {
+        crate::selection::checkers(&mut loaded)?;
+    }
     let repo = Repo::open(&loaded.root)?;
     let (changed, inventory) =
         repo.changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;

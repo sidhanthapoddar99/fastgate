@@ -44,8 +44,6 @@ pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
     }
 }
 
-/// Whether the command answers nothing from an earlier run: `--no-cache` says so for one run, and
-/// `[cache] reuse = false` for every run.
 /// A gate checks `bun check` units with no state, so each gate pass has a full check behind it,
 /// and a pass checked with state, which is keyed apart, never answers one.
 pub(crate) fn cold(loaded: &mut Loaded) {
@@ -56,8 +54,48 @@ pub(crate) fn cold(loaded: &mut Loaded) {
     }
 }
 
+/// Whether the command answers nothing from an earlier run: `--no-cache` says so for one run, and
+/// `[cache] reuse = false` for every run.
 pub(crate) fn reuses_nothing(m: &ArgMatches, config: &Config) -> bool {
     config.reuse == Reuse::Nothing || matches!(m.try_get_one("no-cache"), Ok(Some(true)))
+}
+
+/// Runs each `tsc` unit as `bun check` where Bun 1.5 or later is found for it, unless the project
+/// keeps tsc. A unit that stays on tsc says why, and a Bun unit says where its parity with tsc is
+/// weakest. A setup that neither checks right stops the command.
+pub(crate) fn checkers(loaded: &mut Loaded) -> Result<(), Failure> {
+    use fastgate_diag::codes::lint::TYPESCRIPT_CHECKER;
+    use fastgate_lint::tools::js::checker::{Choice, choose};
+    if loaded.config.keeps_tsc {
+        return Ok(());
+    }
+    let incremental = loaded.config.reuse != Reuse::Nothing;
+    let mut stops = Vec::new();
+    let tsc = |check: &&mut fastgate_workspace::config::Check| {
+        check.unit.tool == fastgate_workspace::check::Tool::Tsc
+    };
+    for (name, check) in loaded.config.checks.iter_mut().filter(|(_, c)| tsc(c)) {
+        let say =
+            |text: String| Diagnostic::warning(&TYPESCRIPT_CHECKER, format!("`{name}`: {text}"));
+        match choose(&check.unit, &loaded.root) {
+            Choice::Bun { unit, notes } => {
+                check.unit = unit;
+                check.unit.incremental = incremental;
+                loaded.warnings.extend(notes.into_iter().map(say));
+            }
+            Choice::Tsc(Some(why)) => loaded.warnings.push(say(format!("checks with tsc: {why}"))),
+            Choice::Tsc(None) => {}
+            Choice::Stop(why) => stops.push(Diagnostic::error(
+                &TYPESCRIPT_CHECKER,
+                format!("`{name}` cannot be checked: {why}"),
+            )),
+        }
+    }
+    if stops.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure(stops))
+    }
 }
 
 /// The rules measured against the files git tracks under the project root. Outside a git work

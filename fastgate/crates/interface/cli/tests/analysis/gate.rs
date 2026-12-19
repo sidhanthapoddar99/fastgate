@@ -19,6 +19,10 @@ mod units;
 mod worker;
 
 const CONFIG: &str = r#"
+# tsc, so a Bun on the machine never checks in its place.
+[typescript.typecheck]
+checker = "tsc"
+
 [share]
 memory = "1GiB"
 cpu = "2"

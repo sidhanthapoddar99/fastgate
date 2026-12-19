@@ -138,6 +138,21 @@ pub const UNCOVERED_SOURCE: Code = Code {
     next: Some("fastgate check"),
 };
 
+pub const TYPESCRIPT_CHECKER: Code = Code {
+    id: "FG9017",
+    exit: ExitClass::CouldNotRun,
+    title: "the TypeScript checker of a tsc target",
+    explain: "A `tsc` target is checked by `bun check` when Bun 1.5 or later is found for the project: \
+its pin first (`.bun-version`, `.tool-versions`, `mise.toml` or `packageManager`), then `PATH`. It \
+stays on tsc, with a warning that says why, when no such Bun is found, the Bun found is not the pinned \
+one, the project uses Yarn Plug'n'Play, or its tsconfig has `references` or `contentMappers`. A Bun \
+check warns where its parity with tsc is weakest: a TypeScript version other than the project's, \
+and `strict` off. A tsconfig with a `transform` plugin stops the check unless the project's tsc is \
+patched, because only a patched compiler reports that plugin's errors. Write \
+`checker = \"tsc\"` under `[typescript.typecheck]` to keep tsc.",
+    next: Some("fastgate config show"),
+};
+
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -151,4 +166,5 @@ pub const ALL: &[&Code] = &[
     &NO_CHECK_CONFIG,
     &REPORT_LIMIT,
     &UNCOVERED_SOURCE,
+    &TYPESCRIPT_CHECKER,
 ];

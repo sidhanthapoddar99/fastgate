@@ -2,6 +2,7 @@
 //! the way the pinned versions do.
 
 mod bun;
+mod checker;
 mod keys;
 mod links;
 mod outside;
