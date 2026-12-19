@@ -190,7 +190,9 @@
     "case-prefixes": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "string",
+        "minLength": 3,
+        "pattern": "^([_\\p{Alphabetic}][_\\p{Alphabetic}\\p{N}]*::)+$"
       },
       "description": "For native Rust cases: select module paths such as `api::read::`. A command-line\nfilter can only narrow this set. Select a native harness with lib, bins, tests or test.",
       "minItems": 1
@@ -317,7 +319,9 @@
     },
     "worker-urls-env": {
       "type": "string",
-      "description": "For pytest with a database and split = false: the variable that receives the\nspace-separated private PostgreSQL URLs, one per xdist worker in index order."
+      "description": "For pytest with a database and split = false: the variable that receives the\nspace-separated private PostgreSQL URLs, one per xdist worker in index order.",
+      "minLength": 1,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
     },
     "env": {
       "type": "object",
@@ -571,7 +575,9 @@
         "case-prefixes": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 3,
+            "pattern": "^([_\\p{Alphabetic}][_\\p{Alphabetic}\\p{N}]*::)+$"
           },
           "description": "For native Rust cases: select module paths such as `api::read::`. A command-line\nfilter can only narrow this set. Select a native harness with lib, bins, tests or test.",
           "minItems": 1
@@ -698,7 +704,9 @@
         },
         "worker-urls-env": {
           "type": "string",
-          "description": "For pytest with a database and split = false: the variable that receives the\nspace-separated private PostgreSQL URLs, one per xdist worker in index order."
+          "description": "For pytest with a database and split = false: the variable that receives the\nspace-separated private PostgreSQL URLs, one per xdist worker in index order.",
+          "minLength": 1,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
         },
         "env": {
           "type": "object",

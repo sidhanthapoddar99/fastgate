@@ -514,6 +514,23 @@ fn names_an_image(image: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._-/:@".contains(c))
 }
 
+fn database_error(file: &ProjectFile, def: &TargetDef, name: &str) -> Option<&'static str> {
+    let Some(db) = file.database.get(name).map(|db| &db.value) else {
+        return Some("names no `[database.<name>]` of the project");
+    };
+    if def.runner != Runner::Pytest {
+        return None;
+    }
+    if db.shards.value != 1
+        || db.before_rename.is_some()
+        || db.after_copy.is_some()
+        || db.before_drop.is_some()
+    {
+        return Some("needs one controller shard and no per-case hooks for pytest");
+    }
+    fastgate_base::env::worker_database_env_error(&db.env, &def.worker_urls_env.as_ref()?.value)
+}
+
 /// Every `database` names a table of the project, and nothing else in its target opens a session or
 /// hands out copies, because a case would then have two databases.
 pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
@@ -527,16 +544,8 @@ pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) 
             let names = |word: &str| words().any(|have| have == word);
             names("wrap-db") || names("db") && names("session")
         };
-        let why = if !file.database.contains_key(&name.value) {
-            "names no `[database.<name>]` of the project"
-        } else if def.runner == Runner::Pytest && {
-            let db = &file.database[&name.value].value;
-            db.shards.value != 1
-                || db.before_rename.is_some()
-                || db.after_copy.is_some()
-                || db.before_drop.is_some()
-        } {
-            "needs one controller shard and no per-case hooks for pytest"
+        let why = if let Some(reason) = database_error(file, def, &name.value) {
+            reason
         } else if def.case_wrap.is_some() {
             "already gives each case its copy; remove `case-wrap`"
         } else if def.wrap.as_ref().is_some_and(opens) {

@@ -1,8 +1,22 @@
 //! What the target's processes add up to, in the shape the judge reads.
 
 use super::Tally;
+use fastgate_diag::Diagnostic;
 use fastgate_run::Reported;
 use fastgate_run::contract::{Executed, Filter, Listing, Report, RunEnd, ToolObservation};
+
+pub(super) fn stopped(fault: Diagnostic, faults: Vec<Diagnostic>) -> Executed {
+    Executed::new(Listing::Unknown(fault), None, faults)
+}
+
+#[test]
+fn native_database_retirement_fault_survives_an_empty_pytest_run() {
+    use fastgate_diag::codes::run::REPORT_DISAGREES;
+    let error = |cause| Diagnostic::error(&REPORT_DISAGREES, cause);
+    let report = stopped(error("pytest failed"), vec![error("cleanup failed")]);
+    assert!(matches!(report.inventory, Listing::Unknown(ref d) if d.cause == "pytest failed"));
+    assert_eq!(report.faults[0].cause, "cleanup failed");
+}
 
 pub(super) fn executed(target: &str, filter: Option<&Filter>, mut tally: Tally<'_>) -> Executed {
     let mut rows = tally.rows.iter();

@@ -9,6 +9,8 @@ mod near;
 mod process;
 mod records;
 mod runner;
+#[cfg(test)]
+mod tests;
 
 use env::Search;
 use fastgate_run::contract::{Runner, Schedule};
@@ -52,6 +54,16 @@ fn suite(run: &Run) -> Option<(&Suite, bool)> {
     }
 }
 
+fn has_worker_database(suite: &Suite) -> bool {
+    matches!(
+        suite.tool,
+        SuiteTool::Pytest {
+            database: Some(_),
+            ..
+        }
+    )
+}
+
 impl Language for Python<'_> {
     fn runs(&self, run: &Run) -> bool {
         suite(run).is_some()
@@ -83,6 +95,11 @@ impl Language for Python<'_> {
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         let (suite, _) = suite(run)?;
+        if has_worker_database(suite) {
+            return Some(Err(
+                "the pytest worker database is outside the pass key".into()
+            ));
+        }
         // `env` is all the tests get. In strict mode they get none of fastgate's own variables, so
         // reading those would find a Python the tests never run.
         let var = |name: &str| env.get(name).cloned();

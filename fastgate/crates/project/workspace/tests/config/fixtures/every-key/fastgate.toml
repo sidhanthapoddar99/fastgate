@@ -181,8 +181,9 @@ build-template = ["bun", "scripts/test/migrate.ts"]
 build-env = { TEST_DATABASE_URL = "{url}" }
 shards = 1
 env = { DOCUMENT_TEST_DATABASE_URL = "{url}" }
-after-copy = { command = ["scripts/test/db-hook.sh", "after-copy"], cases = ["canvas_http_ws::*"] }
-before-drop = { command = ["scripts/test/db-hook.sh", "before-drop"], cases = ["canvas_http_ws::*"] }
+before-rename = { command = ["scripts/test/db-hook.sh", "before-rename"], cases = ["canvas_http_ws::*"], expand = "schema" }
+after-copy = { command = ["scripts/test/db-hook.sh", "after-copy"], cases = ["canvas_http_ws::*"], expand = "copy" }
+before-drop = { command = ["scripts/test/db-hook.sh", "before-drop"], cases = ["canvas_http_ws::*"], expand = "copy" }
 description = "the document service's database suites"
 
 [retention]

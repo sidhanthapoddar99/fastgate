@@ -61,22 +61,14 @@ impl Target {
 
 fn check_env(db: &Database, env: &BTreeMap<String, String>, name: &str) -> Result<()> {
     if !fastgate_base::env::worker_urls_name(name)
-        || db.env.contains_key(name)
-        || env.contains_key(name)
+        || env.keys().any(|key| key.eq_ignore_ascii_case(name))
     {
         return Err(invalid(
             "the worker URL variable must have a valid, unused name",
         ));
     }
-    if db.env.keys().any(|key| key.starts_with("PG"))
-        || db
-            .env
-            .get("DATABASE_URL")
-            .is_some_and(|v| v != "{base-url}")
-    {
-        return Err(invalid(
-            "database workers require the base URL without libpq defaults",
-        ));
+    if let Some(why) = fastgate_base::env::worker_database_env_error(&db.env, name) {
+        return Err(invalid(why));
     }
     Ok(())
 }

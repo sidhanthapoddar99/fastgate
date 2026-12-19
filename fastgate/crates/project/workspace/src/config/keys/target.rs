@@ -181,7 +181,9 @@ definitions! {
     /// For native Rust cases: select module paths such as `api::read::`. A command-line
     /// filter can only narrow this set. Select a native harness with lib, bins, tests or test.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("items" = {
+        "type": "string", "minLength": 3, "pattern": r"^([_\p{Alphabetic}][_\p{Alphabetic}\p{N}]*::)+$"
+    })))]
     pub case_prefixes: Option<Sourced<Vec<String>>>,
     /// For a Rust runner: whether cases marked `#[ignore]` run.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -267,6 +269,7 @@ definitions! {
     /// For pytest with a database and split = false: the variable that receives the
     /// space-separated private PostgreSQL URLs, one per xdist worker in index order.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = crate::config::session_environment::NAME), length(min = 1)))]
     pub worker_urls_env: Option<Sourced<String>>,
     /// Variables set for every child of this target. In a value, `{root}` becomes the absolute path
     /// of the checkout that runs. Any other word in braces stays as written.

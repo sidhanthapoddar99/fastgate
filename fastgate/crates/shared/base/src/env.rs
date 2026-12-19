@@ -411,6 +411,15 @@ pub fn is_locale_name(name: &str) -> bool {
     matches!(name, "LANG" | "LANGUAGE") || name.starts_with("LC_")
 }
 
+const WINDOWS_EXTRA: &[&str] = &[
+    "TEMP",
+    "TMP",
+    "SYSTEMROOT",
+    "USERPROFILE",
+    "COMSPEC",
+    "PATHEXT",
+];
+
 /// Whether `name` belongs to the built-in tool list that strict environment mode forwards to tests
 /// beside declared `env`, `pass-env`, and language-specific variables.
 pub fn is_strict_tool_name(name: &str) -> bool {
@@ -445,14 +454,6 @@ pub fn is_strict_tool_name(name: &str) -> bool {
         "CMAKE_BUILD_PARALLEL_LEVEL",
         "CTEST_PARALLEL_LEVEL",
     ];
-    const WINDOWS_EXTRA: &[&str] = &[
-        "TEMP",
-        "TMP",
-        "SYSTEMROOT",
-        "USERPROFILE",
-        "COMSPEC",
-        "PATHEXT",
-    ];
     const CARGO_EXCLUDED_PREFIXES: &[&str] = &["CARGO_BIN_EXE_", "CARGO_PKG_", "CARGO_MANIFEST_"];
     const CARGO_EXCLUDED_EXACT: &[&str] = &[
         "CARGO_CRATE_NAME",
@@ -480,24 +481,5 @@ pub fn is_strict_tool_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests;
 
-/// The broker may put private connection strings only in a project variable.
-/// In particular, never replace the execution path, loader or test tool settings.
-pub fn worker_urls_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    if !bytes
-        .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-        || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
-        return false;
-    }
-    let key = name.to_ascii_uppercase();
-    !is_strict_tool_name(&key)
-        && !matches!(
-            key.as_str(),
-            "DATABASE_URL" | "VIRTUAL_ENV" | "BASH_ENV" | "ENV"
-        )
-        && ![PREFIX, "PG", "LD_", "DYLD_", "PYTHON", "PYTEST_"]
-            .iter()
-            .any(|prefix| key.starts_with(prefix))
-}
+mod worker_urls;
+pub use worker_urls::{worker_database_env_error, worker_urls_name};

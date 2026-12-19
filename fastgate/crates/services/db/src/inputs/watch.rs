@@ -51,7 +51,7 @@ impl Watch {
             }
         }
         let input = input_files(root, &db.inputs)?;
-        let named = named_files(root, &db.build);
+        let named = named_files(root, &db.build)?;
         for (_, file) in input.into_iter().chain(named) {
             watch.path(root, &file)?;
             watch.entry(&file)?.all = true;

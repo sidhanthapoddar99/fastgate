@@ -655,27 +655,27 @@ fn an_oxlint_lint_unit_refuses_type_check_only_mode() {
 /// Every key only some runners read, set on one target of each runner.
 #[test]
 fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
-    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\ncase-prefixes = ['api::']\nrun-ignored = 'all'\ndata-readers = { 'x' = ['x'] }\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\ndatabase = 'x'\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nthreads = 1\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
-    let tool = "command per-file junit manifest packages trimpath features filter case-prefixes run-ignored data-readers target-dir wrap case-wrap database env budget needs parts threads lib bins tests test doc profile";
+    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\ncase-prefixes = ['api::']\nrun-ignored = 'all'\ndata-readers = { 'x' = ['x'] }\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\ndatabase = 'x'\nworker-urls-env = 'APP_URLS'\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nthreads = 1\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
+    let tool = "command per-file junit manifest packages trimpath features filter case-prefixes run-ignored data-readers target-dir wrap case-wrap database worker-urls-env env budget needs parts threads lib bins tests test doc profile";
     let tools = [
         "ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt",
     ];
     let tests = [
         (
             "command",
-            "manifest packages features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap database profile",
+            "manifest packages features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap database worker-urls-env profile",
         ),
         (
             "rust",
-            "command junit root paths launcher executable version project-file args parts per-file trimpath",
+            "command junit root paths launcher executable version project-file args parts per-file trimpath worker-urls-env",
         ),
         (
             "go",
-            "command junit manifest features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts per-file lib bins tests test doc case-wrap database profile",
+            "command junit manifest features filter case-prefixes run-ignored data-readers target-dir root paths launcher executable version project-file args parts per-file lib bins tests test doc case-wrap database worker-urls-env profile",
         ),
         (
             "parts",
-            "command junit manifest packages features filter case-prefixes run-ignored data-readers target-dir wrap cwd env budget timeout threads root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap database profile",
+            "command junit manifest packages features filter case-prefixes run-ignored data-readers target-dir wrap cwd env budget timeout threads root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap database worker-urls-env profile",
         ),
     ];
     for (runner, refused) in tests.into_iter().chain(tools.map(|name| (name, tool))) {
@@ -787,7 +787,7 @@ fn the_config_and_compiled_rules_share_the_loaded_model() {
 }
 
 #[test]
-fn pytest_controller_gets_one_exclusive_database_server_per_worker() {
+fn native_database_pytest_controller_gets_one_exclusive_database_server_per_worker() {
     let template = r#"
 [boundary.lane]
 paths = ["**"]
@@ -807,6 +807,7 @@ build-template = ["true"]
 "#;
     let load = |text: &str| Setup::new(&[("fastgate.toml", text)], &[]).load(&[], &[]);
     load(template).expect("single controller and private worker databases");
+    load(&format!("{template}env.DATABASE_URL = '{{base-url}}'\n")).expect("base URL");
     for (from, to) in [
         ("split = false", "split = true"),
         ("cache-inputs = \"never\"", ""),
@@ -824,6 +825,46 @@ build-template = ["true"]
         ("threads = 4", "threads = 4\nenv.TEST_WORKER_URLS='bad'"),
         ("[database.local]", "[database.wrong]"),
         ("[database.local]", "[database.local]\nshards = 2"),
+    ] {
+        assert!(
+            load(&template.replace(from, to)).is_err(),
+            "accepted {to} in place of {from}"
+        );
+    }
+    reject_worker_overrides(template);
+}
+
+fn reject_worker_overrides(template: &str) {
+    let load = |text: &str| Setup::new(&[("fastgate.toml", text)], &[]).load(&[], &[]);
+    for (from, to) in [
+        ("threads = 4", "args = ['-n', '4']"),
+        ("threads = 4", "args = ['--tx', 'popen']"),
+        ("threads = 4", "wrap = ['fastgate','wrap-db']"),
+        (
+            "[database.local]",
+            "[database.local]\nbefore-rename = {command=['true']}",
+        ),
+        (
+            "[database.local]",
+            "[database.local]\nafter-copy = {command=['true']}",
+        ),
+        (
+            "[database.local]",
+            "[database.local]\nbefore-drop = {command=['true']}",
+        ),
+        (
+            "[database.local]",
+            "[database.local]\nenv.test_worker_urls = 'bad'",
+        ),
+        ("[database.local]", "[database.local]\nenv.PgHost = 'bad'"),
+        (
+            "[database.local]",
+            "[database.local]\nenv.database_url = '{url}'",
+        ),
+        (
+            "[database.local]",
+            "[database.local]\nenv.DATABASE_URL = '{url}'",
+        ),
     ] {
         assert!(
             load(&template.replace(from, to)).is_err(),

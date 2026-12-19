@@ -2,6 +2,18 @@
 
 use super::{suite, target};
 
+#[test]
+fn a_project_driver_keeps_launcher_words_before_args() {
+    let root = tempfile::tempdir().unwrap();
+    for runner in ["bun", "vitest"] {
+        let text = format!(
+            "runner = '{runner}'\ncache-inputs = 'never'\nlauncher = ['bun','run','check','{{args}}']"
+        );
+        let driver = suite(root.path(), &text);
+        assert_eq!(driver.driver().unwrap(), ["bun", "run", "check"]);
+    }
+}
+
 /// The one fault of a target with these keys, as its code, its key and its cause.
 fn fault(body: &str) -> (&'static str, String, String) {
     let root = tempfile::tempdir().expect("temp");

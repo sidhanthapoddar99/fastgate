@@ -117,6 +117,14 @@ pub(super) fn discover_one(
     Ok(inventory)
 }
 
+impl Choice<'_> {
+    fn selects(self, modules: &mut prefixes::Modules<'_>, name: &str, ignored: bool) -> bool {
+        self.configured_filter
+            .is_none_or(|filter| name.contains(filter))
+            && modules.select(name, ignored, self.mode)
+    }
+}
+
 fn choose(
     ctx: &RunCtx<'_>,
     binary: &Arc<Binary>,
@@ -136,13 +144,7 @@ fn choose(
     }
     for name in all {
         let ignored = ignored.contains(&name);
-        if !modules.select(&name, ignored, choice.mode) {
-            continue;
-        }
-        if choice
-            .configured_filter
-            .is_some_and(|filter| !name.contains(filter))
-        {
+        if !choice.selects(modules, &name, ignored) {
             continue;
         }
         let id = CaseId(format!("{} {name}", binary.id));

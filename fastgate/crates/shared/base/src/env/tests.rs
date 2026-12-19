@@ -2,6 +2,34 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
+fn native_database_urls_avoid_reserved_names_on_every_host() {
+    for name in PASS_ENV_RESERVED.into_iter().chain([
+        "TEMP",
+        "TMP",
+        "SYSTEMROOT",
+        "USERPROFILE",
+        "COMSPEC",
+        "PATHEXT",
+        "LANG",
+        "LANGUAGE",
+        "LC_MESSAGES",
+        "FG_PRIVATE",
+        "GIT_CONFIG",
+        "PGHOST",
+        "DATABASE_URL",
+        "PYTEST_ADDOPTS",
+        "PATH",
+        "BAD-NAME",
+        "0BAD",
+        "",
+    ]) {
+        assert!(!worker_urls_name(name), "{name}");
+        assert!(!worker_urls_name(&name.to_ascii_lowercase()), "{name}");
+    }
+    assert!(worker_urls_name("App_Worker_Urls2"));
+}
+
+#[test]
 fn every_fastgate_name_is_distinct_and_shares_the_prefix() {
     let names: BTreeSet<&str> = ALL.into_iter().collect();
     assert_eq!(names.len(), ALL.len());

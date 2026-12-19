@@ -76,7 +76,7 @@ impl Runner for PytestRunner<'_> {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             grain: Grain::Case,
-            filter: true,
+            filter: !crate::has_worker_database(self.suite),
         }
     }
 
@@ -113,7 +113,7 @@ impl Runner for PytestRunner<'_> {
             }
         }
         match result {
-            Err(fault) if tally.rows.is_empty() => return Executed::stopped(*fault),
+            Err(fault) if tally.rows.is_empty() => return report::stopped(*fault, tally.faults),
             // Cases that ended before the fault keep their results beside it.
             Err(fault) => tally.faults.push(*fault),
             Ok(()) => {}

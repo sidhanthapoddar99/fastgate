@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn native_database_prefixes_must_survive_the_configured_filter() {
+    let paths = ["api::".to_owned(), "db::".to_owned()];
+    let mut modules = prefixes::Modules::new(&paths);
+    let choice = Choice {
+        prefixes: &paths,
+        configured_filter: Some("db_only"),
+        mode: RunIgnored::Only,
+        filter: None,
+        left_out: &[],
+    };
+    assert!(!choice.selects(&mut modules, "api::health", true));
+    assert!(choice.selects(&mut modules, "db::db_only", true));
+    assert_eq!(modules.missing(), Some("api::"));
+}
+
+#[test]
 fn inventory_keeps_qualified_labels_and_rejects_duplicate_rows() {
     let inventory = names(b"a::b: test\nlong bench: benchmark\n").unwrap();
     assert_eq!(inventory, BTreeSet::from(["a::b".to_owned()]));

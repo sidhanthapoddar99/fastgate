@@ -66,7 +66,14 @@ pub(super) fn globs_fault(globs: &Sourced<Vec<String>>) -> Option<Diagnostic> {
 }
 
 fn hook_faults(hook: &HookDef) -> Vec<Diagnostic> {
-    command_fault(&hook.command)
+    let command = command_fault(&hook.command).or_else(|| {
+        hook.expand.as_ref()?;
+        fastgate_base::hook_args::HookArgs::default()
+            .expand(&hook.command.value)
+            .err()
+            .map(|message| hook.command.diagnostic(&BAD_VALUE, message))
+    });
+    command
         .into_iter()
         .chain(globs_fault(&hook.cases))
         .collect()
@@ -200,6 +207,28 @@ mod tests {
 
     fn strings(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn expanded_hook_rejects_misspelled_arguments_and_dynamic_programs() {
+        use crate::config::keys::database::HookExpansion;
+        for words in [
+            ["{schema}", "arg"],
+            ["run", "{owner_pid}"],
+            ["run", "{url}"],
+            ["run", "{schema"],
+        ] {
+            let mut hook = HookDef {
+                command: sourced(strings(&words)),
+                expand: None,
+                cases: sourced(vec![]),
+            };
+            assert!(hook_faults(&hook).is_empty());
+            hook.expand = Some(HookExpansion::Copy);
+            assert_eq!(hook_faults(&hook).len(), 1, "{words:?}");
+            hook.command.value = strings(&["run", "{{literal}", "{owner-pid}", "{schema}"]);
+            assert!(hook_faults(&hook).is_empty());
+        }
     }
 
     #[test]
