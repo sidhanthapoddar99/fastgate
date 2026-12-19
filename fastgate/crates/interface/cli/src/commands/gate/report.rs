@@ -159,8 +159,8 @@ impl Row {
         let stopped = matches!(status, Status::Failed | Status::CouldNotRun);
         if name == "run" && stopped && details["targets"].is_array() {
             text = test_result(&mut details, exit, elapsed);
-        } else if details["no_unit"] != true {
-            // The last line names the steps that the config has no unit for.
+        } else {
+            // A rung with no unit also names itself on the verdict line; its error says the fix.
             let said = rows(&details, "diagnostics");
             text.extend(said.filter_map(|diagnostic| diagnostic["rendered"].as_str()));
         }

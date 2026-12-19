@@ -244,20 +244,27 @@ pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Res
 
 /// The outcome of a rung that the config names no unit for: nothing was checked, which is said and
 /// is no pass. Units that only run by name are a mistake in the config, and stay a fault.
+/// The gate rung's answer when the config has no unit for it, or `None` when it has one. A rung
+/// that `[gate] without` names checked nothing on purpose. Any other rung that checked nothing could
+/// not run, because a gate that passes with it would read as green for code no tool looked at.
 pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::Outcome> {
     let mut targets = loaded.config.model.targets.values();
     if targets.any(|target| kind.rungs().contains(&target.rung)) {
         return None;
     }
-    let why = format!(
-        "the config has no {} unit, so nothing was checked",
-        kind.label()
-    );
-    let said = Diagnostic::warning(&code::NO_CHECK_CONFIG, why);
     let outcome = spec::Outcome::new()
         .field("outcome", "no-work")
         .field("no_unit", true);
-    Some(outcome.diagnostic(said))
+    let rung = kind.gate_rung();
+    if loaded.config.gate_without.contains(&rung) {
+        return Some(outcome.field("left_out", true));
+    }
+    let why = format!(
+        "the config has no {} unit, so nothing was checked; add one, or write `without = [\"{}\"]` under `[gate]` when the project has none on purpose",
+        kind.label(),
+        rung.name()
+    );
+    Some(outcome.diagnostic(Diagnostic::error(&code::NO_CHECK_CONFIG, why)))
 }
 
 impl Pick {

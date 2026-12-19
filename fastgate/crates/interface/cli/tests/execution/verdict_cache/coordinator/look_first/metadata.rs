@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-const ONE: &str = "[boundary.sources]\npaths = ['**/*.rs']\n[target.t]\nboundary = 'sources'\nrunner = 'rust'\nbudget = '30s'\n";
+const ONE: &str = "[gate]\nwithout = ['lint', 'typecheck']\n[boundary.sources]\npaths = ['**/*.rs']\n[target.t]\nboundary = 'sources'\nrunner = 'rust'\nbudget = '30s'\n";
 const RUN: [&str; 4] = ["run", "--json", "--changed", "HEAD"];
 
 /// `alpha` and `beta` below `crates`, which a member glob picks, and `outer` outside the checkout,

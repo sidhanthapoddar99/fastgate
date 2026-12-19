@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const CONFIG: &str = "[boundary.sources]\npaths = ['**/*.rs']\n[target.t]\nboundary = 'sources'\nrunner = 'rust'\nbudget = '30s'\n";
+const CONFIG: &str = "[gate]\nwithout = ['lint', 'typecheck']\n[boundary.sources]\npaths = ['**/*.rs']\n[target.t]\nboundary = 'sources'\nrunner = 'rust'\nbudget = '30s'\n";
 const CHANGED: [&str; 2] = ["--changed", "HEAD"];
 const WHOLE: [&str; 1] = ["t"];
 

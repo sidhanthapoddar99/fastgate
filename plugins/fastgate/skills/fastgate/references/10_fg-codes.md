@@ -45,7 +45,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG9004 | 3 | `requires an exact installed release in rust-toolchain.toml or rust-toolchain` | Set `channel` in the toolchain file rustup reads for the unit's folder to one exact release, such as `"1.100.0"`, and install it. In each folder rustup reads `rust-toolchain` before `rust-toolchain.toml`, and the nearest folder with either wins |
 | FG9004 | 3 | any other cause | fastgate could not read the tool's output. Run the tool by hand to see it. Until it is fixed, check that tool in the project's own gate |
 | FG9013 | 3 | `permission denied at <path>` | Lint and typecheck scan the checkout, Git-ignored files too, to see an edit during the check, and could not read that path. Give the user that runs fastgate read access to it. Or, when no check reads it, add the line the cause gives, such as `exclude = ["pgdata"]` under `[cache]`. A path that Git tracks, or tracks something in, is still scanned |
-| FG9014 | 3 | the config has units for the rung, but no change can select one | Give a unit `follows` |
+| FG9014 | 3 | the config has units for the rung, but no change can select one; or `fastgate gate` found no unit at all for its lint or typecheck rung | Give a unit `follows`; or add a unit, or write `without = ["lint"]` under `[gate]` when the project has none on purpose |
 
 ## Warnings
 
@@ -70,4 +70,3 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6039 | a `[[skip]]` entry names no case of its target | The test was renamed or removed. Correct the entry or remove it |
 | FG6037, FG6038 | a stored pass did not hold, or cannot be kept | If the target alone writes the files named, commit the `rewrites` line the message prints; it takes globs. Otherwise `04_reuse.md` § How fastgate checks itself |
 | FG8035 | the run filled its memory limit with files | Nothing. The result is right, and its pass is stored. If a test skips itself after an error, read the log |
-| FG9014 | the config has no unit at all for the lint or typecheck rung | Add a unit, or name the rung as unchecked when you report |

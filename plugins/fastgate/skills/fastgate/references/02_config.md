@@ -391,6 +391,7 @@ components = ["clippy", "rustfmt"]
 - Format the whole project once before the first `fastgate gate`, because that first change to `fastgate.toml` checks every file.
 - A `command` target with `rung = "lint"` loads, but `gate` and `lint` do not run it. Run such a linter from the project's own gate (`09_wiring.md`).
 - No unit edits a file. Run the tool's own fix command to fix findings.
+- `fastgate gate` cannot pass while its lint or typecheck rung has no unit (FG9014). When the project has none on purpose, say so: `[gate]` then `without = ["lint", "typecheck"]`, or only the one. A rung listed there must have no unit (FG2013).
 
 ### Clippy and rustfmt
 
