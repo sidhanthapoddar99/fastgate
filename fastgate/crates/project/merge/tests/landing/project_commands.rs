@@ -50,10 +50,18 @@ fn a_failing_version_command_lands_nothing() {
     let base = repo.tip("main");
     repo.commit_in(&repo.slot, "feature.txt", "new\n", "a feature");
     let mut request = repo.request("feature");
-    request.version = sh("exit 4");
+    request.version = sh("echo the version file is broken >&2; exit 4");
     let mut driver = Fake::passing();
     let ended = driver.merge(&request);
     assert_eq!(refused(&ended), "FG3027");
+    let Some(fastgate_merge::Stop::Refused { why, .. }) = &ended.stop else {
+        unreachable!()
+    };
+    assert!(
+        why.cause.ends_with(":\nthe version file is broken"),
+        "{}",
+        why.cause
+    );
     assert_eq!(repo.tip("main"), base);
     assert!(driver.gated.is_empty());
 }

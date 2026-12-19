@@ -21,6 +21,19 @@ pub fn exclusive(git_dir: &Path) -> io::Result<FileLock> {
     open_lock(&git_dir.join(LOCK), true, false)
 }
 
+/// The checkout lock, held alone, for a command that changes the checkout's files. When a run or a
+/// gate uses the checkout, `waiting` is called once and this waits for them to end.
+pub fn exclusive_waiting(git_dir: &Path, waiting: impl FnOnce()) -> io::Result<FileLock> {
+    let path = git_dir.join(LOCK);
+    match open_lock(&path, true, false) {
+        Err(why) if why.kind() == io::ErrorKind::WouldBlock => {
+            waiting();
+            open_lock(&path, true, true)
+        }
+        taken => taken,
+    }
+}
+
 /// A standalone run's share of the checkout.
 pub enum Hold {
     Shared {

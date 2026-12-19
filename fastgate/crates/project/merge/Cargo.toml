@@ -9,10 +9,12 @@ publish.workspace = true
 [dependencies]
 fastgate-base.workspace = true
 fastgate-diag.workspace = true
+fastgate-store.workspace = true
 fastgate-workspace.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+fastgate-store = { workspace = true, features = ["test-home"] }
 tempfile.workspace = true
 
 [lints]

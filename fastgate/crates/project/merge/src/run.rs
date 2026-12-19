@@ -15,9 +15,10 @@ pub(crate) fn words(template: &[String], placeholder: &str, value: &str) -> Opti
     })
 }
 
-/// Runs one of the project's commands in `folder` with `variables` set. Its errors go to the
-/// terminal, and what it prints on standard output comes back, for the commit message. A command
-/// that fails, or cannot start, is FG3027 and names which one it was.
+/// Runs one of the project's commands in `folder` with `variables` set. What it prints on standard
+/// output comes back, for the commit message. A command that fails, or cannot start, is FG3027,
+/// which names it and ends with the last lines it wrote to standard error. Nothing reaches the
+/// terminal, so a `--json` document stays the only output.
 pub(crate) fn project_command(
     label: &str,
     words: &[String],
@@ -32,7 +33,7 @@ pub(crate) fn project_command(
         .envs(variables.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
+        .stderr(Stdio::piped());
     let shown = words.join(" ");
     let out = fastgate_base::launch::spawn(&mut command)
         .and_then(std::process::Child::wait_with_output)
@@ -48,8 +49,9 @@ pub(crate) fn project_command(
             .code()
             .map_or_else(|| "a signal".to_owned(), |code| format!("exit {code}"));
         return Err(failed(format!(
-            "the {label} command `{shown}` failed ({status}) in {}",
-            folder.display()
+            "the {label} command `{shown}` failed ({status}) in {}{}",
+            folder.display(),
+            tail(&out.stderr)
         )));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -63,6 +65,22 @@ pub(crate) fn version_message(branch: &str, printed: &str) -> String {
     } else {
         format!("Set the versions {branch} lands with\n\n{body}")
     }
+}
+
+/// How many of a failed command's last stderr lines its error shows.
+const TAIL: usize = 20;
+
+/// The last lines of `said`, after a colon, or nothing when it is empty.
+fn tail(said: &[u8]) -> String {
+    let said = String::from_utf8_lossy(said);
+    let lines: Vec<&str> = said.trim_end().lines().collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        ":\n{}",
+        lines[lines.len().saturating_sub(TAIL)..].join("\n")
+    )
 }
 
 fn failed(why: String) -> Box<Diagnostic> {

@@ -3,7 +3,11 @@
 
 use crate::resolve::{self, Found, refuse};
 use crate::{Driver, Ended, GateVerdict, Report, Request, Stage, Stop, git, lease::Lease, run};
+use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::codes::git as code;
+use fastgate_store::checkout_lock;
+use fastgate_workspace::git::Repo;
+use std::path::Path;
 use std::time::Instant;
 
 /// What earlier stages left for later ones.
@@ -17,6 +21,9 @@ struct Landing<'a> {
     tip: Option<String>,
     /// The commit the gate checks and the receiving branch gets.
     candidate: Option<String>,
+    /// The branch checkout's lock, held alone from the fast-forward through the version commit,
+    /// so no run there reads a half-moved tree. The gate takes it next.
+    held: Option<FileLock>,
 }
 
 pub(crate) fn merge(request: &Request, driver: &mut dyn Driver) -> Ended {
@@ -28,6 +35,7 @@ pub(crate) fn merge(request: &Request, driver: &mut dyn Driver) -> Ended {
         lease: None,
         tip: None,
         candidate: None,
+        held: None,
     };
     let mut stage = Stage::Resolve;
     while stage != Stage::Done {
@@ -161,12 +169,41 @@ impl Landing<'_> {
 
     /// Brings the branch's checkout to the merge commit, so the gate builds where it is warm.
     fn place(&mut self) -> fastgate_diag::Result<()> {
+        let checkout = self.found().checkout.clone();
+        self.held = Some(self.lock(&checkout)?);
+        let branch = &self.request.branch;
+        if Some(tip(&checkout, branch)?) != self.tip {
+            return Err(refuse(
+                &code::MERGE_TARGET_MOVED,
+                format!("{branch} gained a commit while the merge ran; run the merge again"),
+            ));
+        }
         let Some(merge) = self.report.merge_commit.clone() else {
             return Ok(());
         };
-        let checkout = self.found().checkout.clone();
         resolve::require_clean(&checkout, true)?;
         git::fast_forward(&checkout, &merge)
+    }
+
+    /// Takes `checkout`'s lock alone, after any run or gate there ends.
+    fn lock(&mut self, checkout: &Path) -> fastgate_diag::Result<FileLock> {
+        let git_dir = Repo::open(checkout)?.git_dir;
+        let driver = &mut *self.driver;
+        checkout_lock::exclusive_waiting(&git_dir, || {
+            driver.say(&format!(
+                "waiting for the run in {} to end",
+                checkout.display()
+            ));
+        })
+        .map_err(|why| {
+            refuse(
+                &code::GIT_FAILED,
+                format!(
+                    "the checkout {} could not be locked ({why})",
+                    checkout.display()
+                ),
+            )
+        })
     }
 
     fn version(&mut self) -> fastgate_diag::Result<()> {
@@ -197,6 +234,7 @@ impl Landing<'_> {
         let checkout = self.found().checkout.clone();
         let candidate = self.candidate().to_owned();
         let stage = Stage::Gate;
+        self.held = None;
         match self.driver.gate(&checkout, &candidate) {
             GateVerdict::Passed => Ok(()),
             GateVerdict::Interrupted => Err(Stop::Interrupted { stage }),
@@ -235,6 +273,7 @@ impl Landing<'_> {
         }
         match &found.into_checkout {
             Some(receiving) => {
+                let _held = self.lock(receiving)?;
                 resolve::require_clean(receiving, false)?;
                 git::fast_forward(receiving, &candidate)?;
             }

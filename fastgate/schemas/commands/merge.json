@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate merge --json",
+  "allOf": [
+    {"$ref": "envelope.json"},
+    {
+      "type": "object",
+      "properties": {
+        "stopped_at": {
+          "enum": [null, "resolve", "lease", "merge", "place", "version", "gate", "land", "after", "done"],
+          "description": "The stage that refused or was interrupted; null when the branch landed or a dry run ended."
+        },
+        "gate": {
+          "anyOf": [{"type": "null"}, {"$ref": "gate.json"}],
+          "description": "With --json, the document of the gate that checked the merged commit; null when no gate ran."
+        },
+        "progress": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The progress lines a run without --json writes to stderr, such as a wait for another merge."
+        },
+        "merge": {
+          "type": "object",
+          "required": ["branch", "into", "checkout", "into_checkout", "base", "tree", "merge_commit", "version_commit", "landed", "waited_ms", "stages"],
+          "properties": {
+            "branch": {"type": "string"},
+            "into": {"type": ["null", "string"], "description": "The receiving branch, once known."},
+            "checkout": {"type": ["null", "string"], "description": "The checkout that holds the branch, where the gate runs."},
+            "into_checkout": {"type": ["null", "string"], "description": "A checkout that holds the receiving branch; null when none does."},
+            "base": {"type": ["null", "string"], "description": "The receiving branch's tip when the merge began."},
+            "tree": {"type": ["null", "string"], "description": "The merged tree; null when the branch already contained the base."},
+            "merge_commit": {"type": ["null", "string"]},
+            "version_commit": {"type": ["null", "string"], "description": "The commit of the version command's edits; null when it changed nothing or there is none."},
+            "landed": {"type": ["null", "string"], "description": "The commit the receiving branch now points at; null when nothing landed."},
+            "waited_ms": {"type": ["null", "integer"], "description": "How long the merge waited for another merge of the repository."},
+            "stages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["stage", "ms"],
+                "properties": {
+                  "stage": {"enum": ["resolve", "lease", "merge", "place", "version", "gate", "land", "after", "done"]},
+                  "ms": {"type": "integer"}
+                }
+              }
+            }
+          }
+        }
+      },
+      "description": "A refusal still carries `merge` and `stopped_at`; only an error before the merge began, such as a bad config, leaves them out."
+    }
+  ]
+}

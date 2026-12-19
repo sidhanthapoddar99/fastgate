@@ -93,6 +93,21 @@ Runs four rungs in order, under one share of the machine:
 
 **Another worktree.** `fastgate gate --git <name>` gates one of this repository's worktrees, as if fastgate ran inside it. Name it by its path, or by the last parts of its path, such as `slot-3`. A branch or a commit is refused (FG3013), because it has no checked-out files. When a name fits two things, write `worktree:<name>` (FG3009).
 
+## `fastgate merge`
+
+`fastgate merge <branch>` lands a branch on the receiving branch: `--into <branch>`, else `into` under `[merge]`, else `origin/HEAD`. A worktree must have the branch checked out.
+
+1. It finds the merged tree with `git merge-tree`, which touches no checkout. A conflict stops it here (FG3020) and changes nothing. Merge the receiving branch into yours, settle the conflict, and run it again.
+2. It fast-forwards the branch's own checkout to the merge commit, so the gate builds where the branch's builds are warm.
+3. It runs `version` under `[merge]` there, with `{base}` as the receiving branch's commit and the words after `--` added, and commits what it changed.
+4. It runs `fastgate gate --all --exact <commit>` there. A red gate stops it (FG3026, or FG3028 when the gate could not run in full). The branch keeps the merge: fix it there, commit, and run the merge again, which reuses every pass.
+5. It moves the receiving branch only while it is still where the merge found it (FG3023 when another commit landed first), then runs `after` under `[merge]` with `{commit}`.
+
+- One merge lands on a repository at a time. A second one waits for the first, then merges onto what the first landed.
+- It refuses a checkout of the branch with uncommitted or untracked files, and a checkout of the receiving branch with uncommitted changes (FG3021). It needs git 2.38 or later (FG3024).
+- `--dry-run` says whether the branch merges cleanly, and changes nothing.
+- Until the receiving branch moved, an interrupt leaves it where it was.
+
 ## `fastgate lint` and `fastgate typecheck`
 
 Each runs one rung of the gate on its own. Neither edits a file.
