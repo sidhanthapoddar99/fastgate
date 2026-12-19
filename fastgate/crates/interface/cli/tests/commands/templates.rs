@@ -8,6 +8,9 @@ mod trees;
 
 use crate::common::{Sample, code, fixture, git, write};
 use fastgate_workspace::config::keys::gate::GateRung;
+use fastgate_workspace::config::keys::target::Runner;
+use fastgate_workspace::select::Rung;
+use std::collections::BTreeSet;
 use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -78,6 +81,31 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
                 rung.name()
             );
         }
+        // The gate needs a passing native unit on each rung it runs for every changed .rs, .py or
+        // .ts file, or that rung could not run (FG9016). So a language a template checks on one
+        // rung, it checks on the other, unless `[gate] without` leaves the other out.
+        let checked = |rung: Rung| -> BTreeSet<&str> {
+            let targets = loaded.project.target.values();
+            targets
+                .filter(|target| target.value.rung == rung)
+                .filter_map(|target| language(target.value.runner))
+                .collect()
+        };
+        for (gate, rung, other) in [
+            (GateRung::Typecheck, Rung::Lint, Rung::Typecheck),
+            (GateRung::Lint, Rung::Typecheck, Rung::Lint),
+        ] {
+            if loaded.project.gate.without.iter().any(|entry| entry.value == gate) {
+                continue;
+            }
+            let missing: Vec<_> = checked(rung).difference(&checked(other)).copied().collect();
+            assert!(
+                missing.is_empty(),
+                "{name}: the {} rung checks no {missing:?} source, so a change to one could not \
+                 pass the gate",
+                gate.name()
+            );
+        }
 
         let tools = tool_env();
         let tools: Vec<(&str, &str)> = tools.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -94,6 +122,16 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
                 "{name}: {diagnostic}"
             );
         }
+    }
+}
+
+/// The language whose changed files a native unit of `runner` covers in the gate.
+fn language(runner: Runner) -> Option<&'static str> {
+    match runner {
+        Runner::Clippy => Some("Rust"),
+        Runner::Ruff | Runner::Mypy | Runner::Ty => Some("Python"),
+        Runner::Oxlint | Runner::Tsc => Some("TypeScript"),
+        _ => None,
     }
 }
 
