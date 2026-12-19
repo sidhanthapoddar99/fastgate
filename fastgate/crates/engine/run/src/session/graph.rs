@@ -220,6 +220,13 @@ impl<H: Eq> Graph<H> {
         (next.prepares == *first && pending.all(|leaf| leaf.prepares == *first)).then_some(first)
     }
 
+    /// Use the same order when choosing widths and when publishing each
+    /// admitted wave. Preserve selection order for ties and untimed leaves.
+    pub fn longest_first(&mut self, wall: impl Fn(&JobId) -> Option<std::time::Duration>) {
+        self.order
+            .sort_by_cached_key(|id| std::cmp::Reverse(wall(id)));
+    }
+
     pub fn nodes(&self) -> impl Iterator<Item = &JobId> {
         self.order.iter()
     }

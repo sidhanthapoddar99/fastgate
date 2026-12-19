@@ -46,15 +46,24 @@ can use the staged files without that check and store no pass.
 Staging that contains links or special files such as pipes stays serial, as do
 shared outputs, external resources and ordered parts where required.
 
+### Scheduling
+
+Fastgate starts ready targets with the longest median full runs first.
+Ties and targets without timings keep their selection order. When other jobs
+need the cores, a database or container client first gets its measured CPU use,
+rounded up to a whole thread within its ceiling. Unclaimed threads remain
+available to it. The database keeps its own connection and memory limits.
+
 ### The built-in Rust runner
 
 The built-in Rust runner uses Cargo to build test executables and libtest to list
 their cases. A parallel pool starts a separate process group per case inside
 the target's allocation. A Linux subreaper retires descendants that leave
-the group. The runner applies the case timeout and records the result after cleanup. Cases that failed on their last run start
-first. In a run over a change, the cases of the packages that hold a changed file come next, because
-an edit most often breaks its own package's tests; this only orders, and every selected case still
-runs. Then come the cases with the longest recorded p95 passing times. With `database = "<name>"` each
+the group. The runner applies the case timeout and records the result after cleanup.
+
+The Rust runner starts ready cases with the longest recorded p95 passing times first.
+For ties and cases with no time, recent failures come first, then cases from edited packages.
+These priorities only change the order. With `database = "<name>"` each
 native case of a Rust target gets its own copy of the `[database.<name>]`. The target's worker opens one
 session for all of them, inside the run's own share of the machine.
 

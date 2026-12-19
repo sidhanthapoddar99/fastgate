@@ -1,6 +1,5 @@
-//! One target's cases that wait for a slot: a recent failure first, then the cases of the packages
-//! the change edits, then the longest recorded case, then the order they were added. Cases can
-//! arrive while others run, until it is closed.
+//! Start the longest measured case that is ready now. Cases can arrive
+//! while others run, until the queue closes.
 
 use fastgate_base::sync::lock;
 use fastgate_run::case::CaseId;
@@ -11,12 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// What a case's history says of when it should start: a recent failure, then its long time.
+/// The last outcome and the long passing time of one case.
 type Recorded = (bool, Option<Duration>);
 
-/// When a case should start: a recent failure, then whether its package holds an edit, then its
-/// long time.
-type Rank = (bool, bool, Option<Duration>);
+/// Timed cases first. Ties and unknown times retain failure and edit priority.
+type Rank = (Option<Duration>, bool, bool);
 
 /// A case the queue holds, named by its ID and the test binary that runs it.
 pub(in crate::runner) trait Named: Clone {
@@ -110,7 +108,7 @@ impl<'q, T: Named> Queue<'q, T> {
         }
     }
 
-    /// Starts the cases of the packages in `folders` before the others of the same failure rank,
+    /// Starts the cases of the packages in `folders` first among ties on time and failure,
     /// because an edit most often breaks its own package's tests. It only orders.
     pub(in crate::runner) fn edited(mut self, folders: &'q BTreeSet<PathBuf>) -> Self {
         self.edited = Some(folders).filter(|folders| !folders.is_empty());
@@ -122,7 +120,7 @@ impl<'q, T: Named> Queue<'q, T> {
         let edited = self
             .edited
             .is_some_and(|folders| folders.contains(case.folder()));
-        (failed, edited, long)
+        (long, failed, edited)
     }
 
     /// The long time the case's history records, when it has passed before.
@@ -270,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recent_failure_precedes_a_slow_pass_and_ties_keep_inventory_order() {
+    fn a_longer_measurement_precedes_a_recent_failure_and_ties_keep_inventory_order() {
         let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| CaseId(name.into()));
         let priors = [
             CasePriority {
@@ -286,7 +284,7 @@ mod tests {
         ];
         let queue = Queue::open(&priors, 1);
         queue.add([&a, &b, &c, &d]);
-        assert_eq!(drained(&queue), [&b, &d, &a, &c]);
+        assert_eq!(drained(&queue), [&d, &b, &a, &c]);
     }
 
     #[test]
@@ -379,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn an_edited_packages_cases_start_after_a_recent_failure_and_before_longer_ones() {
+    fn measured_cases_precede_unknowns_then_failures_and_edits_break_ties() {
         let far = bin_cases("far", 2);
         let near = bin_cases("near", 2);
         let failed = bin_cases("failed", 1);
@@ -399,7 +397,7 @@ mod tests {
         let queue = Queue::open(&priors, 1).edited(&edited);
         queue.add(far.iter().chain(&near).chain(&failed));
         let got = drained(&queue);
-        assert_eq!(got, [&failed[0], &near[0], &near[1], &far[1], &far[0]]);
+        assert_eq!(got, [&far[1], &failed[0], &near[0], &near[1], &far[0]]);
     }
 
     #[test]

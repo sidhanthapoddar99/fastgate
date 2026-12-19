@@ -637,7 +637,7 @@ mod tests {
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             warnings: Vec::new(),
             started_at: None,
-            least: BTreeMap::new(),
+            times: BTreeMap::new(),
         }
     }
 

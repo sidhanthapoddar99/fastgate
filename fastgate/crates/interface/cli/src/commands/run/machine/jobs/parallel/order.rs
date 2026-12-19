@@ -1,85 +1,100 @@
-//! Which ready targets start first when their minimum widths exceed the grant. The one that takes
+//! Which ready targets start first and how much CPU to give service clients. The one that takes
 //! longest goes first, because a long test that starts last keeps the whole run waiting for it alone.
 
 use super::{Batch, Driver};
-use fastgate_analytics::timings;
+use fastgate_analytics::timings::{self, Dispatch};
 use fastgate_base::RunId;
 use fastgate_run::session::graph::{Graph, State};
-use fastgate_workspace::config::{JobId, RunKind};
-use std::cmp::Reverse;
+use fastgate_workspace::config::{JobId, Loaded, RunKind, SuiteTool};
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 impl Driver<'_, '_> {
-    /// How long each target that waits takes at least, however many threads it gets, from its
-    /// newest full run. Rust targets run their cases on each other's threads, so theirs is their
-    /// longest case; any other target's is its usual time. Empty when every target starts at once.
-    /// The order is only a help, so a history that cannot be read gives no time and stops nothing.
-    pub(super) fn least_times(&self, graph: &Graph<RunId>) -> BTreeMap<String, Duration> {
-        let waiting = |id: &&JobId| graph.state(id) == Some(State::Ready);
-        if !self.parallel
-            || graph
-                .nodes()
-                .filter(waiting)
-                .nth(self.width as usize)
-                .is_none()
-        {
+    /// A target's full elapsed time includes the build and all of its cases.
+    /// Look up a parent once even when several parts are waiting for it.
+    pub(super) fn times(&self, graph: &Graph<RunId>) -> BTreeMap<String, Dispatch> {
+        let waiting = graph
+            .nodes()
+            .filter(|id| graph.state(id) == Some(State::Ready));
+        let targets: std::collections::BTreeSet<_> = waiting.map(|id| id.names().0).collect();
+        if targets.len() < 2 {
             return BTreeMap::new();
         }
         let Ok(Some(reader)) = timings::open_reader(self.home) else {
             return BTreeMap::new();
         };
-        let project = self.work.project.as_str();
-        let targets = graph.nodes().filter(waiting).map(|id| id.names().0);
-        targets
-            .filter_map(|target| {
-                let least = match self.work.loaded.config.runs.get(target)?.kind {
-                    RunKind::Rust(_) => timings::longest_case(&reader, project, target).ok()??,
-                    _ => {
-                        let usual = timings::target_stats(&reader, project, target).ok()??;
-                        Duration::from_secs_f64(usual.p50_ms / 1000.0)
-                    }
-                };
-                Some((target.to_owned(), least))
-            })
-            .collect()
+        timings::dispatch_stats(&reader, self.work.project.as_str(), targets).unwrap_or_default()
     }
 }
 
-/// The ready leaves, the longest first. A target with no history goes before them, because a short
-/// one costs little there and a long one at the end costs its whole time. Equal ones keep the
-/// graph's order.
-pub(super) fn longest_first(batch: &Batch) -> Vec<&JobId> {
-    let ready = |id: &&JobId| batch.graph.state(id) == Some(State::Ready);
-    let mut ready: Vec<&JobId> = batch.graph.nodes().filter(ready).collect();
-    ready.sort_by_key(|id| {
-        let least = batch.least.get(id.names().0);
-        Reverse(least.copied().unwrap_or(Duration::MAX))
-    });
-    ready
+/// Parts have only their parent's aggregate measurements. Never attribute
+/// that CPU to one of several independent clients.
+pub(super) fn service_share(
+    loaded: &Loaded,
+    times: &BTreeMap<String, Dispatch>,
+    id: &JobId,
+) -> Option<NonZeroU32> {
+    let JobId::Target(name) = id else { return None };
+    let share = times.get(name)?.cpu_share?;
+    let database = match &loaded.config.runs[name].kind {
+        RunKind::Rust(test) => test.database.is_some(),
+        RunKind::Suite(suite) => matches!(
+            suite.tool,
+            SuiteTool::Pytest {
+                database: Some(_),
+                ..
+            }
+        ),
+        _ => false,
+    };
+    let containers = || {
+        loaded
+            .project
+            .target
+            .get(name)
+            .is_some_and(|def| !def.value.container_images.is_empty())
+    };
+    (database || containers()).then_some(share)
+}
+
+/// A job passing a blocked job must fit beside both an active job and
+/// the first job chosen in this wave, when present.
+pub(super) fn backfill(
+    batch: &Batch,
+    id: &JobId,
+    first: Option<&JobId>,
+    active: &std::cell::OnceCell<Duration>,
+) -> bool {
+    let wall = |job: &JobId| batch.times.get(job.names().0).map(|hint| &hint.wall);
+    wall(id).is_some_and(|time| {
+        let lead = first.map_or(Some(&Duration::MAX), wall);
+        fits(*time, lead, *active.get_or_init(|| window(batch)))
+    })
 }
 
 /// The earliest expected release among the jobs already running. Jobs chosen
 /// in this wave are longest first, so a shorter one can finish alongside them.
 /// An unknown or overdue active job may release its threads immediately.
-pub(super) fn window(batch: &Batch) -> Duration {
+fn window(batch: &Batch) -> Duration {
     let now = std::time::Instant::now();
     batch
         .active
         .keys()
         .map(|id| {
-            let Some(time) = batch.least.get(id.names().0) else {
+            let Some(time) = batch.times.get(id.names().0) else {
                 return Duration::ZERO;
             };
-            time.saturating_sub(now.saturating_duration_since(batch.spans[id].start))
+            time.wall
+                .saturating_sub(now.saturating_duration_since(batch.spans[id].start))
         })
         .min()
         .unwrap_or(Duration::MAX)
 }
 
-/// Unknown targets sort first. If the first chosen job has no measurement,
+/// If the first chosen job has no measurement,
 /// it could finish immediately, just like a running job with no history.
-pub(super) fn fits(duration: Duration, lead: Option<&Duration>, active: Duration) -> bool {
+fn fits(duration: Duration, lead: Option<&Duration>, active: Duration) -> bool {
     !duration.is_zero() && lead.is_some_and(|time| duration <= active.min(*time))
 }
 
@@ -92,3 +107,69 @@ fn backfill_respects_an_unknown_first_wave_and_the_active_deadline() {
     assert!(!fits(candidate, Some(&known), Duration::from_secs(49)));
     assert!(!fits(Duration::ZERO, Some(&known), Duration::ZERO));
 }
+
+#[test]
+fn service_share_needs_a_service_and_a_measurement_of_that_leaf() {
+    use fastgate_workspace::config::{
+        load,
+        load::{Find, LoadOptions},
+        migrate,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("fastgate.toml");
+    migrate::write_test_project(&file, SERVICES).unwrap();
+    let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
+    let cpu_share = NonZeroU32::new(2);
+    let hint = || Dispatch {
+        wall: Duration::from_secs(5),
+        cpu_share,
+    };
+    let mut times = BTreeMap::new();
+    for name in ["db", "external", "py", "plain"] {
+        let id = JobId::Target(name.into());
+        assert_eq!(service_share(&loaded, &times, &id), None);
+        times.insert(name.into(), hint());
+        assert_eq!(
+            service_share(&loaded, &times, &id),
+            if name == "plain" { None } else { cpu_share }
+        );
+    }
+    let part = JobId::Part {
+        parent: "external".into(),
+        name: "db".into(),
+    };
+    assert_eq!(service_share(&loaded, &times, &part), None);
+}
+
+#[cfg(test)]
+const SERVICES: &str = r#"
+[boundary.fixture]
+paths = ["**"]
+[target.db]
+boundary = "fixture"
+runner = "rust"
+database = "d"
+lib = true
+[target.py]
+boundary = "fixture"
+runner = "pytest"
+database = "d"
+worker-urls-env = "URLS"
+threads = 2
+split = false
+[target.external]
+boundary = "fixture"
+runner = "command"
+command = ["true"]
+container-images = ["cache:1"]
+[target.plain]
+boundary = "fixture"
+runner = "command"
+command = ["true"]
+[database.d]
+image = "postgres:19.0-alpine"
+schemas = ["test_d"]
+inputs = ["m.sql"]
+build-template = ["sh", "build.sh"]
+env = { APP_URL = "{url}" }
+"#;

@@ -1,5 +1,5 @@
-//! Run one case per child. A target's cases wait in its own queue: a recent failure first, then
-//! the cases of the packages the change edits, then the longest recorded case. They run on the
+//! Run one case per child. A target's cases wait in its own queue: longest time first,
+//! with earlier failures and edited packages breaking ties. They run on the
 //! target's own slots, and on the slots other Rust targets of the run lend while
 //! they have no case waiting. Each case still runs in its own target's home, under its own
 //! target's deadline, fail-fast and report. The target's doctest call can take one of its own slots
