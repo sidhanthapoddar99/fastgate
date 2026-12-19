@@ -42,6 +42,14 @@ fastgate looks for a newer release by itself at most once a day, only beside a r
 
 0.3.3 changes where a project's config lives and reads nothing of the older layout: it stops with FG2057 and exit 2. Run `fastgate config migrate` once in the project, then `fastgate check`, and commit the files. `02_config.md` § A project with the older layout says what it does. An older fastgate cannot read the new files, so update every machine and CI job that tests the project first.
 
+## After an update to 0.4.2
+
+Projects using `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored` must migrate. Until then 0.4.2 stops with FG2057 and exit 2. Update every machine and CI runner before committing the conversion.
+
+1. Run `fastgate config migrate --dry-run`. Review the paths, especially bare names that match at any depth.
+2. Run `fastgate config migrate`, then `fastgate check` and `fastgate config migrate --check`. Commit the new rules, the TOML changes and the removal of the old files together. A 0.4.2 conversion writes `min-version = "0.4.2"` unless a higher minimum already applies.
+3. For any TypeScript project, run `fastgate why <unit>` to check whether a `tsc` unit now uses `bun check`. See `02_config.md` § TypeScript: bun check or tsc for the fallback rules and how to keep tsc.
+
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.

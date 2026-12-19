@@ -74,7 +74,7 @@ Runs four rungs in order, under one share of the machine:
 | Rung | What it runs |
 |---|---|
 | lint | the selected native lint and format units (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`), and the selected command units with `rung = "lint"` or `"format"` |
-| typecheck | the selected native typecheck units (`mypy`, `ty`, `tsc`, `clippy`), over their full scope, and the selected command units with `rung = "typecheck"` |
+| typecheck | the selected native typecheck units (`mypy`, `ty`, `tsc`, `bun-check` from 0.4.2, `clippy`), over their full scope, and the selected command units with `rung = "typecheck"` |
 | test | the selected test targets, as `fastgate run` would |
 | check | the full `fastgate check`, then the selected command units with `rung = "check"`, on the tree as the tests left it, compared with the commit the gate began from |
 
@@ -96,7 +96,7 @@ A command unit is a `runner = "command"` target with a `rung` (`02_config.md` §
   - on the lint rung: `.js`, `.jsx`, `.mjs` and `.cjs`;
   - on the typecheck rung: those JavaScript files when a `tsc` unit's `tsconfig.json` checks JavaScript.
 
-  `fastgate check` names a unit whose language no unit on the other rung checks, with the unit to add (FG9017), so run it after you add or change a unit. Other files, such as `.go`, `.c` or `.cs`, need no native unit. When a file of these kinds has none, that rung is `could-not-run` and the gate exits 3 (FG9016), because no tool looked at the file. A command unit never counts for this, so ESLint alone does not cover a `.ts` file. A project with tsc on the typecheck rung and a Rust crate needs Clippy on that rung too: give the two Clippy units the same `root`, `version` and `args`, so the second one reuses the first one's result. A Rust file that no `mod` line reaches is never covered, so delete it or wire it in.
+  From 0.4.2, `fastgate check` names a unit whose language no unit on the other rung checks, with the unit to add (FG9017), so run it after you add or change a unit. Other files, such as `.go`, `.c` or `.cs`, need no native unit. When a file of these kinds has none, that rung is `could-not-run` and the gate exits 3 (FG9016), because no tool looked at the file. A command unit never counts for this, so ESLint alone does not cover a `.ts` file. A project with tsc on the typecheck rung and a Rust crate needs Clippy on that rung too: give the two Clippy units the same `root`, `version` and `args`, so the second one reuses the first one's result. A Rust file that no `mod` line reaches is never covered, so delete it or wire it in.
 - `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than its share, within the queue's and the project's limits. Use them on a shared machine instead of changing the reserve, which needs the user's yes.
 - The check rung compares the tree with the commit the gate began from. A commit made while the tests ran is still checked, and a base that is no longer an ancestor of `HEAD` is a fault.
 - When the run's private database servers cannot be retired after the rungs, the rungs keep their verdicts and the cleanup error is added beside them: a gate that was green exits 3, a red one stays 1. `fastgate db gc --stop` retires the servers once nothing of the run is alive.
@@ -135,7 +135,7 @@ A command unit is a `runner = "command"` target with a `rung` (`02_config.md` §
 Each runs one rung of the gate on its own, with the native units only. Neither edits a file.
 
 - `fastgate lint [unit]` runs the lint and format units over the changed files. A change to `fastgate.toml` or to a tool's config makes a unit check its whole scope. rustfmt then checks only the files that use the config. Clippy always checks the selected packages in full.
-- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. For Rust this runs Clippy.
+- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. For Rust this runs Clippy. From 0.4.2, a `tsc` unit defaults to `bun check` when compatible Bun 1.5 or newer is available. Read `checkers` in the JSON or use `fastgate why <unit>` to verify the choice. See `02_config.md` § TypeScript: bun check or tsc.
 
 Both exit 0 when no change needed a check. When a change selects a command unit, both stop with exit 3 (FG9014) and name `fastgate gate`, which runs it, and `fastgate run <name>`, which runs it alone. So prove a change with `fastgate gate`, not with `lint` and `typecheck`.
 

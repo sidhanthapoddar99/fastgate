@@ -37,10 +37,10 @@ A run that ends before any test starts leaves out fields such as `failures` and 
 | every command | `ok`, `exit_code`, `diagnostics` (each with `code`, `severity`, `cause`, `location`, `next`), `next` |
 | `run` | `verdict`, `next_action`, `failures`, `targets`, `log` |
 | `gate` | `rungs`, each with `name`, `status`, `exit_code`, `elapsed_ms` and `details`; `rungs_without_unit`; `lease`. A rung that ran command units lists them in `details.commands.targets`, each with its `name` and, when it reused its pass, `reused` |
-| `lint`, `typecheck` | `units`, each with `name`, `tool`, `status`, `version` and `findings` |
+| `lint`, `typecheck` | `units`, each with `name`, `tool`, `status`, `version` and `findings`. From 0.4.2, `checkers` maps selected TypeScript unit names to their checker descriptions when present |
 | `check --reads` | `reads`, with optional `unclassified` (opened paths without a verified input key), `files` (each with `path`, `git`, `counted_on_linux` for eligibility and `place`), `lines` (each with `file`, `section`, `line` and `paths`), `complete` and `run`. `folders` holds the totals the watch `listed`, found `eligible` and `watched`, and `roots` the same per top-level folder. `discovery_truncated` and `lost_events` say why an audit is incomplete: the folder walk stopped early, or an event queue overflowed. Act on `lines` only when `complete` is true |
 | `plan` | `run_exit`: 3 when nothing changed, 0 when paths changed but none selects a test, null when targets would run |
-| `why` | `explanation.selection`, and `explanation.cache` with `state` and `why` |
+| `why` | `explanation.selection` and `explanation.cache` with `state` and `why`. From 0.4.2, asking about a TypeScript unit returns `checker` with `explanation` set to null |
 | `status --machine` | the live runs and the queue; `commands.listed` says whose runs the list holds (`project`) and how many (`limit`) |
 | `export` | `path` of the zip, `bytes`, `parts`, `redactions`, `left_out`, `note` and `read_before_sending` |
 | `--version` | `program` and `version` |
@@ -55,6 +55,7 @@ The fields of `run` in detail:
 | `failures[]` | `target`, `case`, `why`, `cause`, `location`, `rerun` and `log` of each failed case |
 | `next_action` | the next move, when there is one. `kind` is `fix` (with `location`), `rerun` (with `command`), `wait` or `setup` |
 | `targets[]` | each target's `name`, `status`, `cases`, `log`, and `cache.why` for why it was reused or ran |
+| `targets[].cache.preparation` | From 0.4.2, a shared preparation note can give the `step`, `outcome`, changed `paths` and `remedy`. Look for the same note in `explanation.cache.preparation` from `why` |
 | `cases.overlap`, for the run and for each target | how many of the passed and failed cases an earlier target of the run had judged too: the same ID, runner and folder. The other counts include them. Absent when there is none, null when fastgate did not keep the case IDs |
 | `targets[].idle_ms` | at least this long no process of the target used a CPU after it started. It can include lock waits. `waiting_ms` holds the same number for readers older than 0.3.4 |
 | `targets[].in_run_queue_ms`, `targets[].in_run_queue_reason` | the time from the run's grant to the target's start, and why it waited: `setup` (the first targets), `threads` or `serial`. Absent for a reused target |

@@ -26,6 +26,8 @@ The built-in runners need no reporter. When you run Vitest as a `command` with `
 
 `02_config.md` § Time limits has the defaults. `fastgate times` lists the slowest cases with their newest time, the one before it, the median and the 95th percentile. `fastgate times <target> --slowest 5` narrows it.
 
+A preparation step has its own `timeout`. From 0.4.2, FG6025 names the exceeded limit and the step log. Check that log before changing any test budget. A step that timed out does not get the shared preparation retry.
+
 ## Suggestions for a faster suite
 
 `fastgate run --json` and `fastgate gate --json` can hold an `insights` array with codes FG6910 to FG6917, such as one case that decides how long the whole target takes. Each one has the `target`, a `message` that says what was found, the numbers in `evidence`, and a `next` command.

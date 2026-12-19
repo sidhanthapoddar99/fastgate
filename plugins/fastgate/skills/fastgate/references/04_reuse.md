@@ -60,6 +60,7 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | the packages of a Rust target that an edit reaches | yes, for those packages alone |
 | a single test file or test case inside a target that runs | no, every test of a target that runs runs |
 | a `tsc`, `mypy` or `ty` unit | yes |
+| `bun-check` (0.4.2), including a `tsc` unit checked with Bun | yes. The gate reuses only another gate pass (`02_config.md` § TypeScript: bun check or tsc) |
 | a native lint or format unit, and a native Clippy unit | no, it runs each time |
 | a command unit, a `runner = "command"` target with a `rung` | yes, as a test target does (`02_config.md` § Lint, format and typecheck units) |
 | a run with `--filter` or `--case` | no |
@@ -126,7 +127,7 @@ rewrites = ["data/input.txt"]
 - The file is an input, counted by its content at the start, whether Git tracks it, ignores it, or the default filters skip it. An edit to it selects the target and changes the key.
 - After a fresh run, the file may have been written if its kind, mode and bytes at the end equal those at the start. Other bytes at the end store no pass, and the next run starts from them. A reuse still needs the file unchanged between its two looks.
 - It must be committed, like the boundaries and `reads`, and it is part of the key.
-- A file that the run creates, such as data a test builds when it is missing and reads on later runs, stands as the run left it. When every counted file that appeared during a fresh run is one that `rewrites` or a step declares, the pass is also stored under the key of the files as the run left them, so the next run reuses it, and the run warns of nothing. Any other file that appeared, the run's own or another program's, is new to the key. The pass holds the files as they were before, so the next run counts it and starts the target again. FG6042 lists visible new files and counts protected ones on the run that made them. Add the suggested path to `.fastignore` if no test reads those files, or declare them in `rewrites` if the target writes them.
+- A file that the run creates, such as data a test builds when it is missing and reads on later runs, stands as the run left it. When every counted file that appeared during a fresh run is one that `rewrites` or a step declares, the pass is also stored under the key of the files as the run left them, so the next run reuses it, and the run warns of nothing. From 0.4.2, a new file that matches a declared read prevents storing the pass. Any other file that appeared, the run's own or another program's, is new to the key. The pass holds the files as they were before, so the next run counts it and starts the target again. FG6042 lists visible new files and counts protected ones on the run that made them. Add the suggested path to `.fastignore` if no test reads those files, or declare them in `rewrites` if the target writes them.
 
 Choose the fix that describes the dependency. A shared fixture belongs in a boundary's `paths`. For a default-ignored input inside those paths, use `include`. For a single consumer, use `reads` even outside the boundary. Disabling `warnings.ignored-read` hides the diagnostic. The same inputs and checks still apply.
 
@@ -154,7 +155,7 @@ One file does not count: the file that this command's own output goes to, as in 
 - If a test needs a folder to exist, have its setup create that folder. An ignored output directory may be missing in another worktree.
 - For a Rust or Go target, check ignored inputs outside the package folders, such as `web/dist` served by a Rust server. Name them in the target’s `reads` and check the Git-ignore policy with `fastgate why <target>`.
 
-**Outputs that no check needs.** Put a narrow rule in a committed `.fastignore`. The same rule applies to selection, pass keys, file walks and scans for edits during lint and typecheck. It can hide tracked data and also keeps the read audit from looking there. Check the code and fixtures before excluding a folder.
+**Outputs that no check needs.** From 0.4.2, put a narrow rule in a committed `.fastignore` at the project root or in the affected folder. Migrate older rules first (`02_config.md` § A project with the older layout). The same rule applies to selection, pass keys, file walks and scans for edits during lint and typecheck. It can hide tracked data and also keeps the read audit from looking there. Check the code and fixtures before excluding a folder.
 
 ```gitignore
 # .fastignore at the project root
@@ -326,7 +327,7 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 - an installed package is a link to a folder outside the checkout, or a Python environment reads code from outside, as an editable install does;
 - the checkout holds another Git repository that is no submodule. Let Git ignore it, or name its exact path in `.fastignore`.
 - a file that counts cannot be read, or is a link to a folder outside the checkout;
-- the walk keeps more than 50,000 ignored entries across the checkout, fills a 65,536-entry directory buffer or runs out of time. The shared limit includes ignored files Git lists beside tracked files. Discarded entries can take time and buffer space but do not spend the entry budget. The run report and `fastgate why` name the folder where the walk crossed the limit. Check the inputs there before adding an anchored rule to `.fastignore`.
+- the walk keeps more than 50,000 ignored entries across the checkout, fills a 65,536-entry directory buffer or runs out of time. The shared limit includes ignored files Git lists beside tracked files. From 0.4.2, each retained entry counts once. Discarded entries can take time and buffer space but do not spend the entry budget. The run report and `fastgate why` name the folder where the walk crossed the limit. Check the inputs there before adding an anchored rule to `.fastignore`.
 - On Windows, a walk that retains programs or file links still uses the earlier 50,000-entry listing limit. The available timestamps cannot reliably detect an in-place restore that preserves size and modification time.
 
 ## Containers
@@ -367,6 +368,8 @@ When a target with `container-images` has to run, it takes nothing from a tool's
 fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when the command names that one. It starts no container and pulls nothing. The target runs, and `cache.why` says why, when the engine does not answer within 5 seconds or has no such image. It also runs when the command picks another engine, with `--context`, `-H` or `DOCKER_HOST=` in its own words.
 
 ## Typecheck units
+
+From 0.4.2, check `fastgate why <unit>` before investigating a `tsc` pass. If fastgate chose Bun, its version counts in the pass. The gate checks without saved compiler state. A failed check clears both kinds of passes and the saved state.
 
 A `tsc`, `mypy` or `ty` unit keeps its pass when it ran over its full scope and found nothing, not even a note. These count:
 
@@ -434,7 +437,7 @@ This can hide a failure when the started program reads Go source that the change
 
 ## Declared inputs (`cache-inputs = "declared"`)
 
-List optional files too. For example, `reads = ["settings/override.json"]` lets a pass cover the file's absence while the path is plain. Creating the file invalidates the pass. If a declared read appears during the command, fastgate stores no pass. During a command, fastgate checks the file’s containing folder or the nearest existing parent for a missing path. For a directory or glob, it checks each folder where an input could appear, including through folder links and when the glob starts with zero matches. A change to one of those folders prevents storing a pass. Otherwise a temporary input could have come and gone. A broken link cannot establish absence. Give fastgate a resolvable path before expecting reuse.
+From 0.4.2, fastgate checks folder revisions for every form of declared read. List optional files too. For example, `reads = ["settings/override.json"]` lets a pass cover the file's absence while the path is plain. Creating the file invalidates the pass. If a declared read appears during the command, fastgate stores no pass. During a command, fastgate checks the file’s containing folder or the nearest existing parent for a missing path. For a directory or glob, it checks folders where an input could appear, including through links and when the glob initially matches nothing. If a folder changes, fastgate stores no pass because a temporary input could have come and gone. A broken link cannot establish absence. Give fastgate a resolvable path before expecting reuse.
 
 A target that must run fresh, for example because a shared step starts a service with outside state, still checks the step's file inputs before using its staged files. A part selected through two parents also runs fresh. Neither case allows a stored pass to stand in for that execution.
 
