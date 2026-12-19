@@ -95,6 +95,12 @@ struct Batch {
     graph: Graph<RunId>,
     steps: Vec<Value>,
     prepared: Option<fastgate_run::session::Prepared>,
+    /// The threads the shared steps hold while they run. Only the leaves that need no step start
+    /// until they end.
+    preparing: Option<u32>,
+    /// The shared steps ended and no leaf that needs them has started yet, so those that start
+    /// next waited for the run's setup.
+    after_steps: bool,
     /// The leaves whose workers run.
     active: BTreeMap<JobId, RunId>,
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
@@ -141,6 +147,8 @@ enum WorkerEvent {
     CaseFailed(JobId, RunId),
     /// A leaf's result, and why its processes could not be shown retired when they could not.
     Finished(JobId, RunId, Settled, Option<String>),
+    /// The shared steps ended.
+    Prepared(Box<prepare::Done>),
 }
 
 impl Driver<'_, '_> {
@@ -158,6 +166,8 @@ impl Driver<'_, '_> {
             graph,
             steps: Vec::new(),
             prepared: None,
+            preparing: None,
+            after_steps: false,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
             build_pools: BTreeMap::new(),
@@ -179,7 +189,7 @@ impl Driver<'_, '_> {
             times: BTreeMap::new(),
         };
         self.settle_reused(&mut batch, &dir)?;
-        self.prepare(&mut batch, &dir)?;
+        let steps = self.shared_steps(&batch)?;
         batch.times = self.times(&batch.graph);
         if !batch.times.is_empty() {
             batch
@@ -188,7 +198,7 @@ impl Driver<'_, '_> {
         }
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
-        let driven = self.drive(&mut batch, logs);
+        let driven = self.drive(&mut batch, logs, steps, &dir);
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
         // no keyed environment hashes remain in the run's log folder.
         if let Some(meta_ref) = batch.shared_metadata.take() {
@@ -205,34 +215,58 @@ impl Driver<'_, '_> {
         report::render_selection(self, &dir, batch)
     }
 
-    /// Place the builds left after reuse. Group membership depends on the full selection,
-    /// but only leaves still ready need a pool, and it stays the same while they wait.
+    /// Place the builds left after reuse.
     fn place_builds(&self, batch: &mut Batch) -> builds::Placed {
+        let left = self.pool_ready(batch);
+        let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
+        let checkout = (self.work.loaded, self.work.checkout);
+        builds::place(self.lease, plan, home, checkout, &left)
+    }
+
+    /// Gives every ready leaf its build pool and returns their targets. Group membership depends
+    /// on the full selection, but only leaves still ready need a pool, and it stays the same while
+    /// they wait, until the shared steps end.
+    fn pool_ready(&self, batch: &mut Batch) -> Vec<String> {
         let config = &self.work.loaded.config;
         let groups = together(config, self.work.selection);
+        let prepared = batch.prepared.as_ref().is_some_and(|p| p.failed.is_none());
         let mut left = Vec::new();
         for id in batch.graph.nodes() {
             if batch.graph.state(id) == Some(State::Ready) {
                 let (target, part) = id.names();
-                let prepared = batch.prepared.as_ref().is_some_and(|p| p.failed.is_none());
                 let pool =
                     crate::frame::worker::build_pool(config, &groups, target, part, prepared);
                 batch.build_pools.insert(id.clone(), pool);
                 left.push(target.to_owned());
             }
         }
-        let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
-        let checkout = (self.work.loaded, self.work.checkout);
-        builds::place(self.lease, plan, home, checkout, &left)
+        left
     }
 
-    fn drive(&self, batch: &mut Batch, logs: LogDirectory) -> Result<(), Failure> {
+    fn drive(
+        &self,
+        batch: &mut Batch,
+        logs: LogDirectory,
+        steps: Option<prepare::Steps<'_>>,
+        dir: &fastgate_base::fs::claimed::Claimed,
+    ) -> Result<(), Failure> {
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
         thread::scope(|scope| {
             let (send, receive) = mpsc::channel();
             let mut charge = charge::Charge::new(self, batch, send.clone());
             let result = (|| {
+                if let Some(steps) = steps {
+                    let width = self.steps_width(batch);
+                    let (send, builds) = (send.clone(), batch.builds.clone());
+                    thread::Builder::new()
+                        .spawn_scoped(scope, move || {
+                            let done = self.run_steps(steps, width, &builds, dir);
+                            let _ = send.send(WorkerEvent::Prepared(Box::new(done)));
+                        })
+                        .map_err(output_fault)?;
+                    batch.preparing = Some(width);
+                }
                 loop {
                     for event in receive.try_iter() {
                         self.observe(batch, event)?;
@@ -282,7 +316,7 @@ impl Driver<'_, '_> {
                         locks::sample(&self.capture, probes);
                         next_sample = Instant::now() + locks::INTERVAL;
                     }
-                    if batch.active.is_empty() {
+                    if batch.active.is_empty() && batch.preparing.is_none() {
                         batch.interrupted = interrupted;
                         return Ok(());
                     }
@@ -325,12 +359,22 @@ impl Driver<'_, '_> {
                 batch.folders.join(id, key, runs[id].as_str(), *threads);
             }
         }
-        // All pending leaves compete in the first plan. Later waves waited for width
-        // or for the single supervisor on a host without parallel retirement.
-        let reason = match (batch.spans.is_empty(), self.parallel_for(batch)) {
-            (true, _) => "setup",
-            (false, true) => "threads",
-            (false, false) => "serial",
+        // All pending leaves compete in the first plan, and those that need the shared steps in
+        // the first plan after them. Later waves waited for width or for the single supervisor on
+        // a host without parallel retirement.
+        let config = &self.work.loaded.config;
+        let first = batch.spans.is_empty();
+        let after_steps = std::mem::take(&mut batch.after_steps);
+        batch.after_steps = after_steps && !ready.keys().any(|id| prepare::needs_steps(config, id));
+        let parallel = self.parallel_for(batch);
+        let reason = |id: &JobId| {
+            if first || after_steps && prepare::needs_steps(config, id) {
+                "setup"
+            } else if parallel {
+                "threads"
+            } else {
+                "serial"
+            }
         };
         let result = batch.graph.submit_ready_where(
             |id| ready.contains_key(id),
@@ -352,10 +396,7 @@ impl Driver<'_, '_> {
                     prepared: batch
                         .prepared
                         .as_ref()
-                        .filter(|_| {
-                            let runs = &self.work.loaded.config.runs;
-                            !runs[target].needs.is_empty() || !runs[id.run_name()].needs.is_empty()
-                        })
+                        .filter(|_| prepare::needs_steps(&self.work.loaded.config, id))
                         .cloned(),
                     selection: self.work.selection.to_vec(),
                     databases: self
@@ -406,7 +447,7 @@ impl Driver<'_, '_> {
                         probe: Default::default(),
                         start: Instant::now(),
                         end: None,
-                        reason,
+                        reason: reason(id),
                     },
                 );
                 Ok::<_, Failure>(run)
@@ -443,10 +484,13 @@ impl Driver<'_, '_> {
     }
 
     fn widths(&self, batch: &Batch) -> BTreeMap<JobId, u32> {
+        let config = &self.work.loaded.config;
+        // While the shared steps run, only the leaves that need none may start.
         let mut ready = batch
             .graph
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready))
+            .filter(|id| batch.preparing.is_none() || !prepare::needs_steps(config, id))
             .peekable();
         if ready.peek().is_none() {
             return BTreeMap::new();
@@ -486,6 +530,15 @@ impl Driver<'_, '_> {
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
         match event {
             WorkerEvent::Capacity => batch.capacity_changed = true,
+            WorkerEvent::Prepared(done) => {
+                batch.preparing = None;
+                let (prepared, reports) = (*done)?;
+                batch.steps.extend(reports);
+                batch.prepared = Some(prepared);
+                batch.after_steps = true;
+                // A leaf after the steps pools its builds by its output folder.
+                self.pool_ready(batch);
+            }
             WorkerEvent::Command(id, probe) => {
                 if let Some(span) = batch.spans.get_mut(&id) {
                     span.probe = Some(probe);
@@ -668,7 +721,7 @@ impl Batch {
     fn held(&self) -> Vec<u32> {
         let orphaned = Some(self.spare.orphaned()).filter(|threads| *threads > 0);
         let held = self.shares.values().filter_map(TargetShare::held);
-        held.chain(orphaned).collect()
+        held.chain(orphaned).chain(self.preparing).collect()
     }
 
     /// Moves a finished leaf's share to exited, then returns its width when its processes are

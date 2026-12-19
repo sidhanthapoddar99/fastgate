@@ -330,3 +330,39 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
 
 /// The reader cannot succeed until the writer runs, and neither may run before prep.
 mod preparation;
+
+/// A target that needs no step starts while the shared step still runs, and the targets that need
+/// it start only after it. The step waits on a FIFO that only the independent target writes, so it
+/// ends only if that target started beside it; otherwise both run out of time.
+#[cfg(unix)]
+#[test]
+fn a_target_with_no_needs_runs_beside_the_shared_step() {
+    let s = Sample::new();
+    let config = needing(&s, 0);
+    let fifo = s.dir.path().join("handoff");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+    let text = crate::common::project_text(&config).expect("config");
+    let text = text
+        .replace("[step.prep]\n", "[step.prep]\ntimeout = \"30s\"\n")
+        .replace(
+            "echo prepared;",
+            &format!("read line < \"{}\"; echo prepared;", fifo.display()),
+        );
+    let independent = format!(
+        "\n[target.independent]\nrunner = \"command\"\ntimeout = \"30s\"\ncommand = [\"sh\", \"-c\", 'echo go > \"{}\"']\n",
+        fifo.display()
+    );
+    crate::common::write_project(&config, text + &independent).expect("append");
+    let (doc, out) = s.json(&["run", "--config", &config]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
+    assert!(
+        ran(&s, "a") && ran(&s, "b"),
+        "both ran after the step: {doc}"
+    );
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+}

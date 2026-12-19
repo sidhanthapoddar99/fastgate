@@ -273,7 +273,7 @@ Keys every test target can take:
 | `covered-by` | targets that run this one's work too; when one is selected, this one is skipped |
 | `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes), `opt-in` (skipped by automatic selection). Explicit names and `run --all` can run all three. A target in `.fastgate/` starts as `opt-in`, any other as `default` |
 | `tier`, `budget`, `timeout` | § Time limits |
-| `needs` | steps that run before this target, once per run |
+| `needs` | steps that run before this target, once per run. A target with no `needs` starts while the steps run, so name every step whose output a target reads |
 | `env` | variables for every child of the target. `{root}` in a value becomes the checkout's absolute path, as in `env = { TZDIR = "{root}/testdata/zoneinfo" }`, so one config serves every worktree. Other words in braces stay as written |
 | `cache-inputs` | which files decide whether a pass still holds: `"auto"` (default), `"declared"` or `"never"` (`04_reuse.md`) |
 | `container-images` | the images its containers start from, as in `["postgres:17"]`. A target that starts containers can then reuse a pass (`04_reuse.md` § Containers) |

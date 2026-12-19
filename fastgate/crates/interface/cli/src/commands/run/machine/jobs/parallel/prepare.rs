@@ -1,21 +1,42 @@
-//! A shared recipe runs once, after reuse and before the first wave. Its
-//! private staging folder lives as long as the coordinator's capture session.
+//! A shared recipe runs once, after reuse, beside the leaves that need no step: only the leaves
+//! that need it wait for it. Its private staging folder lives as long as the coordinator's capture
+//! session.
 
 use super::super::super::{ShareOf, gate_memory, worker_unit};
 use super::{Batch, Driver, Failure, fault};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_exec::process::owned;
-use fastgate_run::session::Preparation;
+use fastgate_run::session::{Preparation, Prepared, graph::State};
+use fastgate_workspace::config::{Config, JobId};
+use serde_json::Value;
+use std::path::PathBuf;
+
+/// The shared steps of a run, ready to start.
+pub(super) struct Steps<'a> {
+    recipe: &'a [String],
+    staging: PathBuf,
+}
+
+/// What the shared steps left: the result the leaves that need them read, and each step's report.
+pub(super) type Done = Result<(Prepared, Vec<Value>), Failure>;
+
+/// Whether the leaf `id` needs a step, through its target or its part.
+pub(super) fn needs_steps(config: &Config, id: &JobId) -> bool {
+    let (target, _) = id.names();
+    !config.runs[target].needs.is_empty() || !config.runs[id.run_name()].needs.is_empty()
+}
 
 impl Driver<'_, '_> {
-    pub(super) fn prepare(&self, batch: &mut Batch, dir: &Folder) -> Result<(), Failure> {
+    /// The recipe every ready leaf that needs steps shares, with its staging folder, when the run
+    /// runs it once for them all.
+    pub(super) fn shared_steps(&self, batch: &Batch) -> Result<Option<Steps<'_>>, Failure> {
         let config = &self.work.loaded.config;
         let Some(recipe) =
             batch
                 .graph
                 .common_recipe(&config.graph, &self.work.picked.targets, self.work.filter)
         else {
-            return Ok(());
+            return Ok(None);
         };
         // Distinct recipes keep their worker-local lock even if reuse leaves just one recipe.
         if self.interrupt.requested()
@@ -23,13 +44,40 @@ impl Driver<'_, '_> {
                 .iter()
                 .any(|name| fastgate_run::session::shared_paths(&config.steps[name]))
         {
-            return Ok(());
+            return Ok(None);
         }
         let staging = self
             .capture
             .begin_staging()
             .map_err(|e| fault(format!("cannot create shared staging folder: {e}")))?;
-        let share = self.preparation_share(&batch.builds)?;
+        Ok(Some(Steps { recipe, staging }))
+    }
+
+    /// The threads the shared steps hold while they run: every thread when no ready leaf can run
+    /// beside them, else half, rounded up, because every leaf that needs them waits for them.
+    pub(super) fn steps_width(&self, batch: &Batch) -> u32 {
+        let config = &self.work.loaded.config;
+        let beside = batch
+            .graph
+            .nodes()
+            .any(|id| batch.graph.state(id) == Some(State::Ready) && !needs_steps(config, id));
+        if beside {
+            batch.width.div_ceil(2)
+        } else {
+            batch.width
+        }
+    }
+
+    /// Runs the shared steps on `width` threads, and stops at the first that fails.
+    pub(super) fn run_steps(
+        &self,
+        steps: Steps<'_>,
+        width: u32,
+        builds: &super::BuildFolder,
+        dir: &Folder,
+    ) -> Done {
+        let config = &self.work.loaded.config;
+        let share = self.preparation_share(width, builds)?;
         let _adopt = owned::adopt_orphans().map_err(fault)?;
         let project = (self.work.loaded, self.home, self.work.project);
         let (prepared, reports) = crate::languages::of_project(project, None, |languages| {
@@ -38,25 +86,26 @@ impl Driver<'_, '_> {
                 config,
                 languages,
                 dir,
-                staging,
+                staging: steps.staging,
                 filter: self.work.filter,
             }
-            .run(recipe, &share)
+            .run(steps.recipe, &share)
         });
         if owned::launches_blocked() {
             return Err(fault("the preparation process tree did not retire"));
         }
-        batch
-            .steps
-            .extend(reports.iter().map(crate::runview::output::step));
-        batch.prepared = Some(prepared);
-        Ok(())
+        let reports = reports.iter().map(crate::runview::output::step).collect();
+        Ok((prepared, reports))
     }
 
-    fn preparation_share(&self, builds: &super::BuildFolder) -> Result<ShareOf, Failure> {
+    fn preparation_share(
+        &self,
+        width: u32,
+        builds: &super::BuildFolder,
+    ) -> Result<ShareOf, Failure> {
         Ok(ShareOf {
             granted_at_ms: Some(self.lease.record().grant.at_ms),
-            width: self.width,
+            width,
             gate_memory: gate_memory(self.lease, builds),
             lease_env: self.lease.env(),
             unit: worker_unit(self.lease)?,
