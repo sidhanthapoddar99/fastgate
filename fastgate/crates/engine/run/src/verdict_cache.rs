@@ -99,6 +99,7 @@ pub struct Run<'a> {
     /// The last look at the checkout's files. The next decision asks only what moved since.
     files: Option<Arc<Files>>,
     common_git_dir: PathBuf,
+    checkout_id: CheckoutIdentity,
     /// The steps that the `parts` target running a target needs, by that target's name.
     above: BTreeMap<String, Vec<String>>,
     /// The targets a serial run looked up, each once.
@@ -143,6 +144,26 @@ pub struct Run<'a> {
     records: Option<fastgate_cache::ordinary::learned::Records>,
     #[cfg(test)]
     snapshot_threads: Option<usize>,
+}
+
+/// Filesystem identities of the checkout root and its Git directories at run start, so swapping
+/// a different checkout into the same path is detected even when config text and paths match.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CheckoutIdentity {
+    root: fastgate_base::fs::file::FileId,
+    dot_git: fastgate_base::fs::file::FileId,
+    common_git: fastgate_base::fs::file::FileId,
+}
+
+impl CheckoutIdentity {
+    fn of(root: &Path, top: &Path, common_git_dir: &Path) -> Option<Self> {
+        use fastgate_base::fs::file::{id_at, id_following};
+        Some(Self {
+            root: id_following(root).ok()?,
+            dot_git: id_at(&top.join(".git")).ok()?,
+            common_git: id_following(common_git_dir).ok()?,
+        })
+    }
 }
 
 /// What moved while the run was going for a target that used another target's build.
@@ -225,6 +246,8 @@ impl<'a> Run<'a> {
             hints: store.hints(&run.loaded.root),
             repo,
         };
+        let common_git_dir = place.repo.common_dir().ok()?;
+        let checkout_id = CheckoutIdentity::of(&run.loaded.root, &place.repo.top, &common_git_dir)?;
         Some(Self {
             loaded: run.loaded,
             scoped: run.scoped,
@@ -235,7 +258,8 @@ impl<'a> Run<'a> {
             dir: run.dir,
             configs: run.loaded.keyed_configs().cloned().collect(),
             store,
-            common_git_dir: place.repo.common_dir().ok()?,
+            common_git_dir,
+            checkout_id,
             place: Arc::new(place),
             files: None,
             above: BTreeMap::new(),
@@ -353,9 +377,11 @@ impl<'a> Run<'a> {
             config_unchanged(self.loaded, &options)
                 && Repo::open(&self.loaded.root).is_ok_and(|repo| {
                     repo.prefix == self.place.repo.prefix
-                        && repo
-                            .common_dir()
-                            .is_ok_and(|dir| dir == self.common_git_dir)
+                        && repo.common_dir().is_ok_and(|dir| {
+                            dir == self.common_git_dir
+                                && CheckoutIdentity::of(&self.loaded.root, &repo.top, &dir)
+                                    == Some(self.checkout_id)
+                        })
                 })
         })
     }
