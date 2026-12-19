@@ -4,6 +4,7 @@
 mod kind;
 mod links;
 mod list;
+mod reads;
 #[cfg(test)]
 mod tests;
 pub(super) use kind::runs;
@@ -241,7 +242,10 @@ impl<'a> Walk<'a> {
         if self.output(path) {
             return Ok(());
         }
-        if self.folder_links.contains(path) && self.globs.declared(path, true) {
+        if self.folder_links.contains(path)
+            && !self.chains.contains_key(path)
+            && self.globs.declared(path, true)
+        {
             self.trace_folder(path)?;
         }
         let by_name = known(name(path));

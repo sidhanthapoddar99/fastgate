@@ -228,7 +228,7 @@ impl<'a> Walk<'a> {
     ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
         let mut found = BTreeSet::new();
         for input in patterns {
-            if input.glob.contains(['*', '?', '[', '{', '\\']) {
+            if crate::globs::pattern(&input.glob) {
                 let prefix = glob_start(&input.glob);
                 let matcher = GlobScope::new(std::slice::from_ref(input))?;
                 let named = owner.then(|| self.exclusions.named(input));

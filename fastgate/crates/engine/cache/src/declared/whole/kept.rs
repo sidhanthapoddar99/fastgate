@@ -79,9 +79,16 @@ pub(super) fn kept(request: &Request<'_>, listing: &Listing<'_>) -> Result<Arc<K
 
 /// What the target says it reads, with what its runner and its steps say.
 pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {
+    let mut paths = required(request);
+    paths.extend(rewrites(request));
+    paths
+}
+
+/// A rewrite may be absent before the run creates it. Only reads must resolve.
+pub(super) fn required(request: &Request<'_>) -> Vec<Pattern> {
     let model = request.compiled.model();
     let units = covered_units(request.compiled, &request.targets);
-    let reads = units.iter().flat_map(|unit| model.targets[*unit].inputs());
+    let reads = units.iter().flat_map(|unit| &model.targets[*unit].reads);
     reads.chain(request.around.reads).cloned().collect()
 }
 

@@ -405,7 +405,7 @@ fn wanted(
         project: PathBuf::from(&listing.place.repo.prefix),
         // A file the run writes again counts at the start even where Git would leave it out.
         also: rewrites(request),
-        reads: reads(request),
+        reads: kept::required(request),
         whole,
         made: request.around.made.to_vec(),
         outputs: request.around.outputs.to_vec(),

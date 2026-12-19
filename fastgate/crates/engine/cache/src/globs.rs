@@ -67,10 +67,14 @@ const WILD: [char; 5] = ['*', '?', '[', '{', '\\'];
 
 /// The part of a glob that spells out a path: all of it when it holds no wildcard.
 pub(crate) fn literal(glob: &str) -> &str {
-    match glob.contains(WILD) {
+    match pattern(glob) {
         true => start(glob),
         false => glob,
     }
+}
+
+pub(crate) fn pattern(glob: &str) -> bool {
+    glob.contains(WILD)
 }
 
 pub(crate) fn start(glob: &str) -> &str {

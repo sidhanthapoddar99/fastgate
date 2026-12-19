@@ -20,7 +20,6 @@ use crate::Unkeyable;
 use crate::key::feed;
 use crate::outputs::Outputs;
 use fastgate_workspace::boundary::Scope;
-use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Pattern;
 use glob::Globs;
 use output::Output;
@@ -266,7 +265,7 @@ impl Files {
             entries,
             wanted,
             (&globs, &outputs),
-            (&look, &self.repo, &index),
+            (&look, self, &index),
             change_time,
         )?)
     }
@@ -365,10 +364,10 @@ fn collect(
     entries: &Entries,
     wanted: &Wanted,
     (globs, outputs): (&Globs, &Outputs),
-    (look, repo, index): (&Arc<Look>, &Repo, &Path),
+    (look, files, index): (&Arc<Look>, &Files, &Path),
     change_time: bool,
 ) -> Result<Ignored, Stop> {
-    let mut walk = Walk::new(look, (wanted, globs, outputs), repo);
+    let mut walk = Walk::new(look, (wanted, globs, outputs), &files.repo);
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
         if walk.proof(path, *folder).is_some() {
@@ -396,6 +395,7 @@ fn collect(
     {
         node::above(look, &mut walk)?;
     }
+    walk.explicit_reads(files, &loose)?;
     let guard_programs = !change_time && walk.over_listing_limit();
     let links = walk.linked_folders();
     let Walk {

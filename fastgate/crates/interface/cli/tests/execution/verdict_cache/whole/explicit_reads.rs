@@ -89,7 +89,12 @@ fn a_migrated_wildcard_read_reaches_through_a_git_ignored_parent() {
 
 #[cfg(unix)]
 fn linked_input() -> Project {
-    let p = Project::command(&format!("{COMMAND}reads=['out/current/input.json']\n"));
+    linked_read("out/current/input.json")
+}
+
+#[cfg(unix)]
+fn linked_read(read: &str) -> Project {
+    let p = Project::command(&format!("{COMMAND}reads=['{read}']\n"));
     p.write(".gitignore", "/out/\n");
     p.write(".fastignore", "/out/\n");
     p.write(
@@ -156,4 +161,43 @@ fn a_read_through_a_folder_link_stores_nothing_for_a_broken_chain() {
         report.to_string().contains("unresolved link destination"),
         "{report}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_through_a_tracked_folder_link_counts_ignored_files_beside_tracked_source() {
+    mixed("out/current/input.json");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_glob_through_a_tracked_folder_link_counts_ignored_files_beside_tracked_source() {
+    mixed("out/cur*/input.json");
+}
+
+#[cfg(unix)]
+fn mixed(read: &str) {
+    let p = linked_read(read);
+    p.write(".gitignore", "/out/v1/input.json\n/out/v2/input.json\n");
+    p.write("out/v1/README", "first\n");
+    p.write("out/v2/README", "second\n");
+    commit(
+        p.root(),
+        "track the alias and source beside each ignored input",
+    );
+    p.fresh_once("a tracked link into a mixed folder");
+    let link = p.root().join("out/current");
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("v2", link).unwrap();
+    p.fresh_once("the tracked link now points at an identical input");
+    p.write("out/v2/input.json", "0\n");
+    let out = p
+        .sample
+        .kept_command()
+        .args(["run", "--json", "t"])
+        .output()
+        .unwrap();
+    let (report, exit) = document(&out);
+    assert_eq!(exit, 1, "{report}");
+    assert_eq!(p.ran(), 3, "{report}");
 }

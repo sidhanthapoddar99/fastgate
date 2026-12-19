@@ -52,7 +52,12 @@ impl Walk<'_> {
     /// Check every hop, including directory links in the middle of the
     /// destination. Only the outer alias and final file are stamped by the
     /// ordinary file reader.
-    fn chain(&self, path: &str, full: &Path, declared: bool) -> Option<(Chain, PathBuf)> {
+    pub(super) fn chain(
+        &self,
+        path: &str,
+        full: &Path,
+        declared: bool,
+    ) -> Option<(Chain, PathBuf)> {
         let root = &self.look.root;
         let mut chain = Chain::default();
         let local = |target: &Path| declared || self.local(path, target);
