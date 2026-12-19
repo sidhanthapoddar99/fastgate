@@ -11,6 +11,14 @@ use fastgate_workspace::select::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// What the changes select on one rung: the native units, and the command units, which the gate
+/// runs through the test runner and a lone `fastgate lint` or `typecheck` cannot run.
+#[derive(Default)]
+pub(super) struct Selected {
+    pub(super) units: Vec<UnitPick>,
+    pub(super) commands: Vec<String>,
+}
+
 /// The units of `kind` the changes select. `widen` keeps the Cargo graphs one snapshot of changes
 /// reads, so every rung selected from that snapshot asks Cargo once.
 #[allow(clippy::too_many_arguments)]
@@ -23,7 +31,7 @@ pub(super) fn selected<'a>(
     unverified: &[UnverifiedInput],
     configs: &ConfigInputs,
     widen: &mut Option<Widen<'a>>,
-) -> Result<Vec<UnitPick>, Failure> {
+) -> Result<Selected, Failure> {
     if !loaded
         .config
         .checks
@@ -46,7 +54,7 @@ pub(super) fn selected<'a>(
     if changes.paths.len() == 1
         && changes.outside.is_empty()
         && let Ok(picks) = select(Some(&plan))
-        && includes_all_units(kind, loaded, &picks)
+        && includes_all_units(kind, loaded, &picks.units)
     {
         return Ok(picks);
     }
@@ -68,7 +76,19 @@ fn includes_all_units(kind: Kind, loaded: &Loaded, picks: &[UnitPick]) -> bool {
             kind.rungs().contains(&target.rung) && target.selection != SelectionKind::OptIn
         })
         .count();
-    picks.len() == count
+    picks.len()
+        == count
+            - loaded
+                .compiled
+                .model()
+                .targets
+                .iter()
+                .filter(|(name, target)| {
+                    kind.rungs().contains(&target.rung)
+                        && target.selection != SelectionKind::OptIn
+                        && !loaded.config.checks.contains_key(*name)
+                })
+                .count()
 }
 
 fn select_rungs(
@@ -79,9 +99,9 @@ fn select_rungs(
     unverified: &[UnverifiedInput],
     configs: &ConfigInputs,
     plan: Option<&Plan>,
-) -> Result<Vec<UnitPick>, Failure> {
+) -> Result<Selected, Failure> {
     let compiled = &loaded.compiled;
-    let mut selected = Vec::new();
+    let mut selected = Selected::default();
     for &rung in kind.rungs() {
         if !compiled
             .model()
@@ -102,31 +122,45 @@ fn select_rungs(
             )?,
             (None, None) => return Err(failure("no project selection was verified")),
         };
-        selected.extend(runnable(kind, loaded, lane, &configs.global)?);
+        let (units, commands) = runnable(kind, loaded, lane, &configs.global);
+        selected.units.extend(units);
+        selected.commands.extend(commands);
     }
+    selected.commands.sort();
+    selected.commands.dedup();
     Ok(selected)
 }
 
+/// The lane's native units, each with its scope, and apart from them its command units.
 fn runnable(
     kind: Kind,
     loaded: &Loaded,
     lane: Plan,
     global: &BTreeSet<String>,
-) -> Result<Vec<UnitPick>, Failure> {
-    let mut run: BTreeMap<_, _> = lane
-        .run
-        .into_iter()
-        .map(|unit| {
-            let pick = planned(kind, loaded, unit, global)?;
-            Ok((pick.name.clone(), pick))
-        })
-        .collect::<Result<_, Failure>>()?;
+) -> (Vec<UnitPick>, Vec<String>) {
+    let native = |name: &str| loaded.config.checks.contains_key(name);
+    let mut commands = Vec::new();
+    let mut run = BTreeMap::new();
+    for unit in lane.run {
+        if native(&unit.name) {
+            let pick = planned(kind, loaded, unit, global);
+            run.insert(pick.name.clone(), pick);
+        } else {
+            commands.push(unit.name);
+        }
+    }
     for covered in lane.covered {
-        let pick = planned(kind, loaded, covered.target, global)?;
+        if !native(&covered.target.name) {
+            // A cover is native evidence for native units only: a command unit stays selected,
+            // so a rung that cannot run it says so rather than passing it unseen.
+            commands.push(covered.target.name);
+            continue;
+        }
+        let pick = planned(kind, loaded, covered.target, global);
         // A declared cover can only replace full native evidence when its own invocation
         // can establish the same check across the full set.
         if matches!(pick.scope, UnitScope::Full)
-            && !run.get(&covered.by).is_some_and(|by| {
+            && !run.get(&covered.by).is_some_and(|by: &UnitPick| {
                 matches!(by.scope, UnitScope::Full)
                     && loaded.config.checks[&by.name]
                         .unit
@@ -136,22 +170,11 @@ fn runnable(
             run.insert(pick.name.clone(), pick);
         }
     }
-    Ok(run.into_values().collect())
+    (run.into_values().collect(), commands)
 }
 
-fn planned(
-    kind: Kind,
-    loaded: &Loaded,
-    unit: Planned,
-    global: &BTreeSet<String>,
-) -> Result<UnitPick, Failure> {
-    if !loaded.config.checks.contains_key(&unit.name) {
-        return Err(failure(format!(
-            "selected target `{}` has no native {} runner",
-            unit.name,
-            kind.name()
-        )));
-    }
+/// A native unit's pick, with the scope its reasons call for.
+fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>) -> UnitPick {
     let check = &loaded.config.checks[&unit.name].unit;
     let tool = check.tool;
     let full = kind.whole_unit()
@@ -181,5 +204,5 @@ fn planned(
             | Why::CargoReader { .. }
             | Why::CargoEvery { .. } => false,
         });
-    Ok(UnitPick::new(unit.name, full))
+    UnitPick::new(unit.name, full)
 }

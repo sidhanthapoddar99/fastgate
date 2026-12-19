@@ -8,6 +8,7 @@ members = [
   "crates/checks/slop",
   "crates/checks/review",
   "crates/project/workspace",
+  "crates/project/merge",
   "crates/data/store",
   "crates/data/analytics",
   "crates/engine/exec",
@@ -72,6 +73,7 @@ fastgate-link = { path = "crates/engine/link" }
 fastgate-store = { path = "crates/data/store" }
 fastgate-update = { path = "crates/services/update" }
 fastgate-workspace = { path = "crates/project/workspace", default-features = false }
+fastgate-merge = { path = "crates/project/merge" }
 fastgate-lint = { path = "crates/checks/lint" }
 fastgate-lang-rust = { path = "crates/lang/rust" }
 fastgate-lang-go = { path = "crates/lang/go" }

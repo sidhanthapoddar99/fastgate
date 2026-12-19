@@ -44,7 +44,9 @@ pub(super) struct Reach {
     pub(super) git: bool,
     pub(super) computed: BTreeSet<String>,
     /// A literal script was listed, but outside the original content scope.
-    pub(super) omitted: bool,
+    pub(super) needs_checkout: bool,
+    /// Every source the scan read must still count after the boundary is applied.
+    pub(super) sources: BTreeSet<PathBuf>,
     pub(super) declarations: BTreeSet<(String, String)>,
     pub(super) data_files: BTreeSet<PathBuf>,
     declared_paths: BTreeSet<PathBuf>,

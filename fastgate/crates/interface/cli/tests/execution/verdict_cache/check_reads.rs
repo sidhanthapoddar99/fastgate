@@ -93,31 +93,74 @@ fn named(doc: &Value) -> BTreeMap<String, String> {
     named.collect()
 }
 
-/// A listed extensionless operand can name a script. If the first
-/// snapshot omits it, the conservative key covers the whole checkout.
+/// Widening the inventory to inspect one possible script does not make
+/// the file a computed command. Its bytes still count.
 #[test]
-fn an_extensionless_operand_outside_the_lane_widens_the_key() {
+fn a_resolved_extensionless_operand_keeps_the_other_lane_out_of_the_key() {
     let sample = project("api/input");
     sample.write("api/input", "first");
-    commit(sample.dir.path(), "possible script outside the lane");
-    let first = run(&sample, "fresh");
-    assert!(
-        first["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["code"] == "FG4024"),
-        "{first}"
-    );
-    run(&sample, "reused");
+    commit(sample.dir.path(), "plain operand outside the lane");
+    resolved(&sample);
     let (doc, exit) = audit(&sample, "ui");
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["reads"]["complete"], true, "{doc}");
     assert!(named(&doc).is_empty(), "{doc}");
     sample.write("api/input", "changed");
     run(&sample, "fresh");
+}
+
+fn resolved(sample: &Sample) {
+    let first = run(sample, "fresh");
+    assert!(
+        !first["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "FG4024"),
+        "{first}"
+    );
+    run(sample, "reused");
     sample.write("api/input.txt", "unrelated edit");
+    run(sample, "reused");
+}
+
+#[test]
+fn a_script_in_the_other_lane_still_keys_its_bytes_and_nested_launches() {
+    let sample = project("web/input");
+    sample.write("web/input", "sh api/input");
+    sample.write("api/input", "exit 0");
+    let config = crate::common::project_text(sample.dir.path().join("fastgate.toml"))
+        .unwrap()
+        .replace("cat web/input > /dev/null", "sh web/input");
+    sample.write("fastgate.toml", &config);
+    commit(sample.dir.path(), "literal shell outside the lane");
+    resolved(&sample);
+    sample.write("api/input", "exit 1");
+    let out = sample
+        .kept_command()
+        .args(["run", "--json", "--cache", "ui"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    sample.write("api/input", "name=true; \"$name\"");
+    let computed = run(&sample, "fresh");
+    assert!(
+        computed["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "FG4024"),
+        "{computed}"
+    );
+    sample.write("api/input.txt", "a change under a computed program");
     run(&sample, "fresh");
+    sample.write("api/input", "if false; then docker info; fi");
+    assert!(run(&sample, "fresh").to_string().contains("docker"));
 }
 
 /// A tracked doc in the lane, a tracked file in another lane and an ignored file in the lane are

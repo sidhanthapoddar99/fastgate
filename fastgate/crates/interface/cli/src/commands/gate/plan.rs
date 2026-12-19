@@ -67,7 +67,7 @@ pub(super) struct Inputs {
 }
 
 enum Scope {
-    Changed(Changed, Inventory),
+    Changed(Box<Changed>, Inventory),
     All { tracked: Vec<String> },
 }
 
@@ -131,7 +131,7 @@ impl Inputs {
             Some(reference) => {
                 let (changed, inventory) = repo
                     .changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
-                Scope::Changed(changed, inventory)
+                Scope::Changed(Box::new(changed), inventory)
             }
             None => Scope::All {
                 tracked: repo.tracked()?,
@@ -153,6 +153,7 @@ impl Inputs {
             }
             Scope::All { tracked } => pick::full(kind, &self.loaded, &self.repo.files()?, tracked),
         }
+        .and_then(|pick| pick.require_native(kind))
     }
 
     pub(super) fn native_pair(&self) -> Result<[pick::Pick; 2], Failure> {
@@ -163,15 +164,20 @@ impl Inputs {
             Scope::Changed(changed, inventory) => {
                 let [lint, types] = pick::pair(&self.loaded, &self.repo, changed, inventory)?;
                 Ok([
-                    lint.require_gate_coverage(&self.loaded)?,
-                    types.require_gate_coverage(&self.loaded)?,
+                    lint.require_gate_coverage(&self.loaded)?
+                        .require_native(Kind::Lint)?,
+                    types
+                        .require_gate_coverage(&self.loaded)?
+                        .require_native(Kind::Typecheck)?,
                 ])
             }
             Scope::All { tracked } => {
                 let files = self.repo.files()?;
                 Ok([
-                    pick::full(Kind::Lint, &self.loaded, &files, tracked)?,
-                    pick::full(Kind::Typecheck, &self.loaded, &files, tracked)?,
+                    pick::full(Kind::Lint, &self.loaded, &files, tracked)?
+                        .require_native(Kind::Lint)?,
+                    pick::full(Kind::Typecheck, &self.loaded, &files, tracked)?
+                        .require_native(Kind::Typecheck)?,
                 ])
             }
         }
@@ -198,7 +204,7 @@ impl Inputs {
                 mode.reference().expect("a change base"),
                 Rung::Test,
                 &self.repo,
-                changed.clone(),
+                (**changed).clone(),
                 Some(&inventory.tracked),
                 None,
             )?;
@@ -233,7 +239,7 @@ impl Inputs {
             _ => None,
         };
         let changed = match &self.scope {
-            Scope::Changed(changed, _) => Some(changed),
+            Scope::Changed(changed, _) => Some(&**changed),
             Scope::All { .. } => all_changes.as_ref(),
         };
         let snapshot = self.snapshot(changed)?;

@@ -141,6 +141,153 @@ or run the gate from inside it. The default `--changed` selection compares that 
     next: Some("git worktree list"),
 };
 
+pub const MERGE_CONFLICT: Code = Code {
+    id: "FG3020",
+    exit: ExitClass::Failed,
+    title: "the branch conflicts with the branch it would land on",
+    explain: "`fastgate merge` finds the merged tree with `git merge-tree`, which touches no checkout. \
+The branch and the receiving branch changed the same lines, or one removed a file the other changed, so \
+there is no merged tree to gate. Nothing was written. Merge the receiving branch into the branch in its \
+own checkout, settle the conflicting paths the message lists, commit, and run `fastgate merge` again.",
+    next: Some("git status"),
+};
+
+pub const MERGE_CHECKOUT_DIRTY: Code = Code {
+    id: "FG3021",
+    exit: ExitClass::Failed,
+    title: "a checkout the merge writes to has uncommitted files",
+    explain: "`fastgate merge` moves the branch's checkout to the merged commit and gates that commit \
+alone, so the branch's checkout must hold no uncommitted or untracked file. It also fast-forwards a \
+checkout that holds the receiving branch, which must hold no uncommitted change, because the branch would \
+then move under it. The message lists the files. Commit them, move them out, or remove them, then run \
+`fastgate merge` again.",
+    next: Some("git status"),
+};
+
+pub const MERGE_NO_CHECKOUT: Code = Code {
+    id: "FG3022",
+    exit: ExitClass::Usage,
+    title: "no worktree holds the branch to land",
+    explain: "`fastgate merge` builds and gates the merged tree in the checkout that already holds the \
+branch, because its builds are warm there, and a new checkout would build from nothing for minutes. No \
+worktree of this repository has the branch checked out. Check it out in a worktree, such as with \
+`git worktree add <folder> <branch>`, and run `fastgate merge` again.",
+    next: Some("git worktree list"),
+};
+
+pub const MERGE_TARGET_MOVED: Code = Code {
+    id: "FG3023",
+    exit: ExitClass::Failed,
+    title: "the receiving branch moved while the merge ran",
+    explain: "`fastgate merge` lands only the commit its gate passed, and moves the receiving branch only \
+while it still points where it did when the merge began, so no commit on it is ever lost. Another commit \
+reached the receiving branch in the meantime, so the gated tree is not the tree that would land. The \
+receiving branch kept that commit. Run `fastgate merge` again: it merges the new tip, and the gate \
+reuses every pass the other commit did not touch.",
+    next: Some("fastgate merge --help"),
+};
+
+pub const MERGE_OLD_GIT: Code = Code {
+    id: "FG3024",
+    exit: ExitClass::CouldNotRun,
+    title: "git is too old for `fastgate merge`",
+    explain: "`fastgate merge` finds the merged tree and its conflicts with `git merge-tree --write-tree`, \
+which touches no checkout and came in git 2.38. The installed git is older, so the merge cannot run. \
+Install git 2.38 or newer.",
+    next: Some("git --version"),
+};
+
+pub const MERGE_NO_TARGET: Code = Code {
+    id: "FG3025",
+    exit: ExitClass::Usage,
+    title: "the branch to land on is not known",
+    explain: "`fastgate merge` lands on the branch `--into` names, else `into` under `[merge]` in \
+`fastgate.toml`, else the branch `origin/HEAD` names. None of these is set, or the named branch is not a \
+local branch, or it is the branch being landed. A guess could land on the wrong branch, so the merge stops. \
+Name the branch with `--into <branch>`, or write `into = \"<branch>\"` under `[merge]`.",
+    next: Some("fastgate merge --help"),
+};
+
+pub const MERGE_GATE_RED: Code = Code {
+    id: "FG3026",
+    exit: ExitClass::Failed,
+    title: "the gate of the merged tree did not pass",
+    explain: "`fastgate merge` lands a branch only after `fastgate gate --all` passes on the exact commit \
+that would land. It failed or could not run, so the receiving branch did not move. The branch keeps the \
+merge commit and any version commit, as its checkout shows. Fix the branch there, commit, and run \
+`fastgate merge` again: the merge is already in, and every target that passed is reused.",
+    next: Some("fastgate last --failed"),
+};
+
+pub const MERGE_GATE_UNRUN: Code = Code {
+    id: "FG3028",
+    exit: ExitClass::CouldNotRun,
+    title: "the gate of the merged tree could not run in full",
+    explain: "`fastgate merge` lands a branch only after `fastgate gate --all` passes on the exact commit \
+that would land. A check of that gate could not run, so nothing is known about it and the receiving \
+branch did not move. The gate's own output above names what it needs. Give it that, then run \
+`fastgate merge` again: every target that passed is reused.",
+    next: Some("fastgate last"),
+};
+
+pub const MERGE_COMMAND_FAILED: Code = Code {
+    id: "FG3027",
+    exit: ExitClass::Failed,
+    title: "the project's version or after-merge command failed",
+    explain: "`[merge] version` runs in the merged checkout before the gate, and `[merge] after` runs in \
+the receiving branch's checkout once the branch has landed. The message names which one failed and its \
+exit. A failed version command lands nothing, and the checkout keeps what it wrote. A failed after-merge \
+command leaves the landing in place, because it is done; run that command by hand.",
+    next: Some("fastgate config show"),
+};
+
+pub const MERGE_CHECKOUT_PENDING: Code = Code {
+    id: "FG3029",
+    exit: ExitClass::Failed,
+    title: "the branch moved, but a checkout's files did not follow",
+    explain: "`fastgate merge` moves a branch first, by one ref transaction, and only then moves the files \
+of the checkout that holds it, from the old commit to the new. The branch moved, and is never moved back, \
+but the files could not follow: the message says why. Until they do, that checkout shows the reverse of \
+the move as staged, so commit nothing there. The message gives the one command that finishes the move \
+only when, as it is written, the checkout still holds the branch at the new commit, its index and tracked \
+files are exactly the old commit, and no untracked or ignored file stands where the move writes. \
+Otherwise look at `git status` there and put the files right by hand.",
+    next: Some("git status"),
+};
+
+pub const MERGE_UNKNOWN: Code = Code {
+    id: "FG3030",
+    exit: ExitClass::CouldNotRun,
+    title: "it is not known whether the branch moved",
+    explain: "`fastgate merge` moves a branch by one ref transaction. Git ended without an answer, and the \
+branch then held neither the old commit nor the new, or could not be read, so the merge cannot tell \
+whether its own move happened. Nothing more was written. Look at the branch's log before you run the \
+merge again, so no version is raised twice.",
+    next: Some("git reflog"),
+};
+
+pub const MERGE_REPLACED_HISTORY: Code = Code {
+    id: "FG3031",
+    exit: ExitClass::Usage,
+    title: "the repository reads its history through replacements",
+    explain: "`fastgate merge` checks that the commit it lands contains the receiving branch and the \
+branch it lands. Replacement refs (`git replace`) and a graft file make git show other parents or other \
+files than the commits hold, so that check would not hold for the commit the branch gets. Remove the \
+replacements, or land by hand.",
+    next: Some("git replace --list"),
+};
+
+pub const MERGE_NO_LOCK_PASSING: Code = Code {
+    id: "FG3032",
+    exit: ExitClass::CouldNotRun,
+    title: "`fastgate merge` cannot land on this system yet",
+    explain: "`fastgate merge` keeps its merge lease and the checkout's lock held by every git writer and the \
+version command until they end, also when fastgate itself dies first, so a second merge never writes beside \
+them. On Windows a lock cannot pass to another process, so a landing refuses before it writes anything. \
+`fastgate merge --dry-run` works there. Land from Linux or macOS, or with git.",
+    next: Some("fastgate merge --dry-run"),
+};
+
 pub const ALL: &[&Code] = &[
     &NOT_A_REPO,
     &UNKNOWN_REF,
@@ -155,4 +302,17 @@ pub const ALL: &[&Code] = &[
     &FOREIGN_WORKTREE,
     &SHALLOW_HISTORY,
     &NEEDS_A_WORKTREE,
+    &MERGE_CONFLICT,
+    &MERGE_CHECKOUT_DIRTY,
+    &MERGE_NO_CHECKOUT,
+    &MERGE_TARGET_MOVED,
+    &MERGE_OLD_GIT,
+    &MERGE_NO_TARGET,
+    &MERGE_GATE_RED,
+    &MERGE_GATE_UNRUN,
+    &MERGE_COMMAND_FAILED,
+    &MERGE_CHECKOUT_PENDING,
+    &MERGE_UNKNOWN,
+    &MERGE_REPLACED_HISTORY,
+    &MERGE_NO_LOCK_PASSING,
 ];

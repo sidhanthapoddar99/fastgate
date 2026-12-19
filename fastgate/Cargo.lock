@@ -757,6 +757,7 @@ dependencies = [
  "fastgate-lang-web",
  "fastgate-link",
  "fastgate-lint",
+ "fastgate-merge",
  "fastgate-queue",
  "fastgate-reuse",
  "fastgate-run",
@@ -1018,6 +1019,18 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "fastgate-merge"
+version = "0.0.0"
+dependencies = [
+ "fastgate-base",
+ "fastgate-diag",
+ "fastgate-store",
+ "fastgate-workspace",
+ "serde",
+ "tempfile",
 ]
 
 [[package]]

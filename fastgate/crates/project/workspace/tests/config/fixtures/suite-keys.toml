@@ -1,6 +1,9 @@
 # A target for each runner that hands its suite to a test tool, with every key that runner reads of
 # its own. Tests read it; keep it complete.
 
+[cache.data-names]
+"scripts/copy.ts" = ["build"]
+
 [boundary.tools]
 paths = ["**"]
 runner = "pytest"
@@ -32,6 +35,11 @@ args = ["--config", "vitest.unit.ts"]
 launcher = ["mise", "exec", "--"]
 executable = "node_modules/.bin/vitest"
 
+[target.web-bun]
+boundary = "tools"
+runner = "vitest"
+runtime = "bun"
+
 [target.web-old]
 boundary = "tools"
 runner = "jest"
@@ -40,7 +48,8 @@ args = ["--config", "jest.unit.js"]
 [target.scripts]
 boundary = "tools"
 runner = "bun"
-paths = ["scripts"]
+test-files = { root = "scripts", patterns = ["**/*.test.ts", "!slow/**"] }
+bunfig = "bunfig.test.toml"
 isolate = false
 
 [target.native]

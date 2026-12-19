@@ -344,7 +344,7 @@ impl Files {
     }
 
     /// Whether this snapshot was taken for the union of specific test boundaries.
-    pub(crate) fn is_scoped(&self) -> bool {
+    pub fn is_scoped(&self) -> bool {
         self.scopes.is_some()
     }
 
