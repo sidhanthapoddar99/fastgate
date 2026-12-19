@@ -156,11 +156,9 @@ impl Inputs {
     }
 
     /// The scope step against `reference`, or over every tracked file when there is none.
-    fn select_at(mut loaded: Loaded, repo: Repo, reference: Option<&str>) -> Result<Self, Failure> {
+    fn select_at(loaded: Loaded, repo: Repo, reference: Option<&str>) -> Result<Self, Failure> {
         let mut checked = loaded.clone();
-        crate::selection::checkers(&mut checked)?;
         crate::selection::cold(&mut checked);
-        loaded.warnings.clone_from(&checked.warnings);
         let scope = match reference {
             Some(reference) => {
                 let (changed, inventory) = repo
@@ -177,6 +175,18 @@ impl Inputs {
             repo,
             scope,
         })
+    }
+
+    /// The config a native rung checks `pick` with: each `tsc` unit it picked on its chosen
+    /// checker, checking with no state, and the notes that choice gives.
+    pub(super) fn chosen(
+        &self,
+        pick: &pick::Pick,
+    ) -> Result<(Loaded, Vec<fastgate_diag::Diagnostic>), Failure> {
+        let mut checked = self.checked.clone();
+        let notes = crate::selection::checkers(&mut checked, &pick.names())?;
+        crate::selection::cold(&mut checked);
+        Ok((checked, notes))
     }
 
     pub(super) fn native(&self, kind: Kind) -> Result<pick::Pick, Failure> {

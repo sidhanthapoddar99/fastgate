@@ -60,30 +60,33 @@ pub(crate) fn reuses_nothing(m: &ArgMatches, config: &Config) -> bool {
     config.reuse == Reuse::Nothing || matches!(m.try_get_one("no-cache"), Ok(Some(true)))
 }
 
-/// Runs each `tsc` unit as `bun check` where Bun 1.5 or later is found for it, unless the project
-/// keeps tsc. A unit that stays on tsc says why, and a Bun unit says where its parity with tsc is
-/// weakest. A setup that neither checks right stops the command.
-pub(crate) fn checkers(loaded: &mut Loaded) -> Result<(), Failure> {
+/// Runs each `tsc` unit among `picked` as `bun check` where Bun 1.5 or later is found for it,
+/// unless the project keeps tsc, and returns the notes to show. A unit that stays on tsc says why,
+/// and a Bun unit says where its parity with tsc is weakest. A setup that neither checks right
+/// stops the command. Only the units a command checks are asked about, so an unrelated unit
+/// neither stops it nor makes it wait.
+pub(crate) fn checkers(loaded: &mut Loaded, picked: &[String]) -> Result<Vec<Diagnostic>, Failure> {
     use fastgate_diag::codes::lint::TYPESCRIPT_CHECKER;
     use fastgate_lint::tools::js::checker::{Choice, choose};
-    if loaded.config.keeps_tsc {
-        return Ok(());
-    }
+    let keeps_tsc = loaded.config.keeps_tsc;
     let incremental = loaded.config.reuse != Reuse::Nothing;
-    let mut stops = Vec::new();
-    let tsc = |check: &&mut fastgate_workspace::config::Check| {
-        check.unit.tool == fastgate_workspace::check::Tool::Tsc
-    };
-    for (name, check) in loaded.config.checks.iter_mut().filter(|(_, c)| tsc(c)) {
+    let (mut notes, mut stops) = (Vec::new(), Vec::new());
+    for name in picked {
+        let Some(check) = loaded.config.checks.get_mut(name) else {
+            continue;
+        };
+        if check.unit.tool != fastgate_workspace::check::Tool::Tsc {
+            continue;
+        }
         let say =
             |text: String| Diagnostic::warning(&TYPESCRIPT_CHECKER, format!("`{name}`: {text}"));
-        match choose(&check.unit, &loaded.root) {
-            Choice::Bun { unit, notes } => {
+        match choose(&check.unit, &loaded.root, keeps_tsc) {
+            Choice::Bun { unit, notes: said } => {
                 check.unit = unit;
                 check.unit.incremental = incremental;
-                loaded.warnings.extend(notes.into_iter().map(say));
+                notes.extend(said.into_iter().map(say));
             }
-            Choice::Tsc(Some(why)) => loaded.warnings.push(say(format!("checks with tsc: {why}"))),
+            Choice::Tsc(Some(why)) => notes.push(say(format!("checks with tsc: {why}"))),
             Choice::Tsc(None) => {}
             Choice::Stop(why) => stops.push(Diagnostic::error(
                 &TYPESCRIPT_CHECKER,
@@ -92,7 +95,7 @@ pub(crate) fn checkers(loaded: &mut Loaded) -> Result<(), Failure> {
         }
     }
     if stops.is_empty() {
-        Ok(())
+        Ok(notes)
     } else {
         Err(Failure(stops))
     }

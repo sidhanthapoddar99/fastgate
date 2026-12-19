@@ -341,6 +341,11 @@ impl Pick {
         self.paths.len() == 1 && self.outside.is_empty() && short_capture_jobs(jobs)
     }
 
+    /// The names of the units this pick checks.
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.units.iter().map(|unit| unit.name.clone()).collect()
+    }
+
     pub(super) fn jobs<'a>(&'a self, loaded: &'a Loaded) -> Vec<Job<'a>> {
         self.units
             .iter()

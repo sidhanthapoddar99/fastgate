@@ -4,8 +4,15 @@
 
 use crate::tools::chains;
 use fastgate_workspace::check::{Tool, Unit};
+use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How long Bun may take to print a version, for a shim that resolves it or a slow first start.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// The first Bun whose `bun check` keeps state and proves what it checked.
 const FIRST: (u64, u64, u64) = (1, 5, 0);
@@ -34,25 +41,32 @@ pub(crate) struct Setup {
     pub strict: Option<bool>,
 }
 
-/// Chooses the checker of `unit`, a `tsc` unit, in the project at `root`.
-pub fn choose(unit: &Unit, root: &Path) -> Choice {
+/// Chooses the checker of `unit`, a `tsc` unit, in the project at `root`. A project that keeps
+/// tsc still stops on a transform plugin that the unit's own tsc cannot run.
+pub fn choose(unit: &Unit, root: &Path, keeps_tsc: bool) -> Choice {
     let cwd = unit.cwd(root);
     let setup = match setup(unit, &cwd) {
         Ok(setup) => setup,
+        Err(_) if keeps_tsc => return Choice::Tsc(None),
         Err(why) => return Choice::Tsc(Some(format!("could not read its tsconfig ({why})"))),
     };
     if setup.transform {
-        return if patched(&cwd, root) {
+        return if !patched(unit, root) {
+            Choice::Stop(
+                "a transform plugin in tsconfig needs a patched TypeScript, and the tsc this \
+                 target runs is not one; neither is bun check"
+                    .into(),
+            )
+        } else if keeps_tsc {
+            Choice::Tsc(None)
+        } else {
             Choice::Tsc(Some(
                 "a transform plugin needs the project's patched tsc".into(),
             ))
-        } else {
-            Choice::Stop(
-                "a transform plugin in tsconfig needs a patched TypeScript, and neither bun check \
-                 nor TypeScript 7's tsc runs one"
-                    .into(),
-            )
         };
+    }
+    if keeps_tsc {
+        return Choice::Tsc(None);
     }
     if let Some(why) = refused_setup(&setup, &cwd, root) {
         return Choice::Tsc(Some(why));
@@ -149,6 +163,8 @@ pub(crate) fn read(text: &str, own: bool, setup: &mut Setup) -> Result<(), Strin
     if own && let Some(JsonValue::Array(references)) = doc.get("references") {
         setup.references |= !references.is_empty();
     }
+    // Bun reads it at the root; a copy under `compilerOptions` counts too.
+    setup.mappers |= doc.get("contentMappers").is_some();
     let Some(options) = doc.get_object("compilerOptions") else {
         return Ok(());
     };
@@ -180,12 +196,54 @@ fn pnp(cwd: &Path, root: &Path) -> bool {
     })
 }
 
-/// Whether the project's installed tsc carries ts-patch.
-fn patched(cwd: &Path, root: &Path) -> bool {
-    upward(cwd, root).any(|dir| {
-        let tsc = dir.join("node_modules/typescript/lib/tsc.js");
-        std::fs::read(tsc).is_ok_and(|bytes| bytes.windows(8).any(|w| w == b"ts-patch"))
-    })
+/// Whether the tsc this unit runs carries ts-patch: its `executable`, or `tsc` on `PATH`, followed
+/// to the package it belongs to. That is `ts-patch` itself, as `tspc`, or a `typescript` whose
+/// `lib/tsc.js` was patched. A launcher may run any tsc, so it proves nothing.
+fn patched(unit: &Unit, root: &Path) -> bool {
+    if !unit.launcher.is_empty() {
+        return false;
+    }
+    let program = match &unit.executable {
+        Some(file) => unit.cwd(root).join(file),
+        None => match on_path("tsc") {
+            Some(program) => program,
+            None => return false,
+        },
+    };
+    let Ok(real) = std::fs::canonicalize(program) else {
+        return false;
+    };
+    let package = |dir: &Path| {
+        let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
+        let manifest: serde_json::Value = serde_json::from_str(&text).ok()?;
+        manifest["name"].as_str().map(str::to_owned)
+    };
+    let Some((dir, name)) = real
+        .ancestors()
+        .skip(1)
+        .find_map(|dir| Some((dir, package(dir)?)))
+    else {
+        return false;
+    };
+    match name.as_str() {
+        "ts-patch" => true,
+        "typescript" => std::fs::read(dir.join("lib/tsc.js"))
+            .is_ok_and(|bytes| bytes.windows(8).any(|w| w == b"ts-patch")),
+        _ => false,
+    }
+}
+
+/// The first file called `name` in a folder of `PATH`.
+fn on_path(name: &str) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(&name))
+        .find(|file| file.is_file())
 }
 
 /// The Bun version the project pins, from the nearest place that names one.
@@ -195,23 +253,22 @@ pub(crate) fn pin(cwd: &Path, root: &Path) -> Option<String> {
             return Some(text.trim().trim_start_matches('v').to_owned());
         }
         if let Ok(text) = std::fs::read_to_string(dir.join(".tool-versions")) {
-            let line = text
-                .lines()
-                .find_map(|line| line.trim().strip_prefix("bun "));
+            let line = text.lines().find_map(|line| {
+                let mut words = line.split_whitespace();
+                (words.next() == Some("bun"))
+                    .then(|| words.next())
+                    .flatten()
+            });
             if let Some(version) = line {
-                return Some(version.trim().to_owned());
+                return Some(version.to_owned());
             }
         }
         for name in ["mise.toml", ".mise.toml"] {
             let Ok(text) = std::fs::read_to_string(dir.join(name)) else {
                 continue;
             };
-            let value = text.lines().find_map(|line| {
-                let (key, value) = line.split_once('=')?;
-                (key.trim() == "bun").then(|| value.trim().trim_matches('"').to_owned())
-            });
-            if value.is_some() {
-                return value;
+            if let Some(version) = mise_pin(&text) {
+                return Some(version);
             }
         }
         if let Ok(text) = std::fs::read_to_string(dir.join("package.json"))
@@ -226,37 +283,99 @@ pub(crate) fn pin(cwd: &Path, root: &Path) -> Option<String> {
     None
 }
 
+/// The Bun version `[tools]` names in a mise file: `bun = "1.5.0"`, a list whose first entry
+/// wins, or a table with `version`, in any TOML spelling.
+fn mise_pin(text: &str) -> Option<String> {
+    let doc: toml::Table = text.parse().ok()?;
+    let value = doc.get("tools")?.get("bun")?;
+    let first = match value {
+        toml::Value::Array(list) => list.first()?,
+        other => other,
+    };
+    match first {
+        toml::Value::String(version) => Some(version.clone()),
+        toml::Value::Table(table) => table.get("version")?.as_str().map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// What each Bun answered in this process, by the question, the program and the folder: a run
+/// asks each once, however many units it chooses for.
+static ANSWERS: Mutex<BTreeMap<Question, Result<String, String>>> = Mutex::new(BTreeMap::new());
+
+/// A question to Bun: its first word, the program and the folder it runs in.
+type Question = (&'static str, PathBuf, PathBuf);
+
+/// What `bun` prints for `words` in `dir`, trimmed, once per run. With no `dir`, it runs in a
+/// private empty folder, so no project file or config is read. A Bun that does not answer within
+/// [`PATIENCE`] is stopped.
+fn ask(bun: &Path, dir: Option<&Path>, words: &'static [&'static str]) -> Result<String, String> {
+    let key = (
+        words[0],
+        bun.to_path_buf(),
+        dir.map(Path::to_path_buf).unwrap_or_default(),
+    );
+    if let Some(answer) = ANSWERS.lock().ok().and_then(|map| map.get(&key).cloned()) {
+        return answer;
+    }
+    let answer = match dir {
+        Some(dir) => asked(bun, dir, words),
+        None => super::bun_state::Throwaway::new()
+            .map_err(|why| format!("could not make an empty folder: {why}"))
+            .and_then(|empty| asked(bun, empty.path(), words)),
+    };
+    if let Ok(mut map) = ANSWERS.lock() {
+        map.insert(key, answer.clone());
+    }
+    answer
+}
+
+fn asked(bun: &Path, dir: &Path, words: &[&str]) -> Result<String, String> {
+    let mut child = Command::new(bun)
+        .args(words)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Bun did not start")?;
+    let deadline = Instant::now() + PATIENCE;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "Bun printed no version within {} seconds",
+                    PATIENCE.as_secs()
+                ));
+            }
+        }
+    };
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_string(&mut out);
+    }
+    let out = out.trim().to_owned();
+    if !status.success() || triple(&out).is_none() {
+        return Err("Bun printed no version".into());
+    }
+    Ok(out)
+}
+
 /// The `bun` on `PATH` and the version it prints, asked in the unit's folder so that a shim follows
 /// the project's pin.
 fn found(cwd: &Path) -> Result<(PathBuf, String), String> {
-    let name = if cfg!(windows) { "bun.exe" } else { "bun" };
-    let path = std::env::var_os("PATH").ok_or("no PATH")?;
-    let bun = std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|file| file.is_file())
-        .ok_or("no Bun on PATH")?;
-    let out = Command::new(&bun)
-        .arg("--version")
-        .current_dir(cwd)
-        .output()
-        .map_err(|_| "Bun did not start")?;
-    let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if !out.status.success() || triple(&version).is_none() {
-        return Err("Bun printed no version".into());
-    }
+    let bun = on_path("bun").ok_or("no Bun on PATH")?;
+    let version = ask(&bun, Some(cwd), &["--version"])?;
     Ok((bun, version))
 }
 
 /// The TypeScript version Bun follows, asked in an empty folder, so no project file is read.
 fn bun_typescript(bun: &Path) -> Option<String> {
-    let empty = super::bun_state::Throwaway::new().ok()?;
-    let out = Command::new(bun)
-        .args(["-p", "process.versions.typescript"])
-        .current_dir(empty.path())
-        .output()
-        .ok()?;
-    let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (out.status.success() && triple(&version).is_some()).then_some(version)
+    ask(bun, None, &["-p", "process.versions.typescript"]).ok()
 }
 
 /// The version of the `typescript` package the project installs.
@@ -304,6 +423,10 @@ mod tests {
         assert!(said(&[r#"{ "references": [{ "path": "a" }] }"#]).references);
         assert!(!said(&["{}", r#"{ "references": [{ "path": "a" }] }"#]).references);
         assert!(said(&[r#"{ "compilerOptions": { "contentMappers": [] } }"#]).mappers);
+        assert!(
+            said(&[r#"{ "contentMappers": [] }"#]).mappers,
+            "Bun reads it at the root"
+        );
         let strict = said(&[
             r#"{ "compilerOptions": { "strict": false } }"#,
             r#"{ "compilerOptions": { "strict": true } }"#,
@@ -333,7 +456,82 @@ mod tests {
     }
 
     #[test]
-    fn yarn_plug_n_play_and_a_patched_tsc_are_found_up_to_the_root() {
+    fn every_way_asdf_and_mise_write_a_pin_is_read() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = dir.path();
+        std::fs::write(root.join(".tool-versions"), "nodejs\t24\nbun\t1.5.4\n").expect("asdf");
+        assert_eq!(pin(root, root).as_deref(), Some("1.5.4"), "a tab");
+        std::fs::remove_file(root.join(".tool-versions")).expect("gone");
+        for (text, version) in [
+            ("[tools]\nbun = { version = \"1.5.5\" }\n", "1.5.5"),
+            ("[tools]\nbun = [\"1.5.6\", \"1.4.0\"]\n", "1.5.6"),
+            ("tools.bun = \"1.5.7\"\n", "1.5.7"),
+            ("[tools]\n\"bun\" = \"1.5.8\"\n", "1.5.8"),
+        ] {
+            std::fs::write(root.join("mise.toml"), text).expect("mise");
+            assert_eq!(pin(root, root).as_deref(), Some(version), "{text}");
+        }
+        std::fs::write(root.join("mise.toml"), "[env]\nbun = \"x\"\n").expect("mise");
+        assert_eq!(pin(root, root), None, "only [tools] pins");
+    }
+
+    #[cfg(unix)]
+    fn tsc_unit(executable: Option<&str>, launcher: &[&str]) -> Unit {
+        Unit {
+            name: "types".into(),
+            tool: Tool::Tsc,
+            root: "web".into(),
+            paths: vec![],
+            launcher: launcher.iter().map(|word| (*word).to_owned()).collect(),
+            executable: executable.map(str::to_owned),
+            version: "5.9.3".into(),
+            project_file: None,
+            args: vec![],
+            clippy: Default::default(),
+            incremental: false,
+        }
+    }
+
+    #[cfg(unix)]
+    /// A `typescript` package at `dir`, its `tsc.js` patched or not, with `bin/tsc` beside it.
+    fn typescript(dir: &Path, patched: bool) {
+        std::fs::create_dir_all(dir.join("lib")).expect("lib");
+        std::fs::create_dir_all(dir.join("bin")).expect("bin");
+        std::fs::write(dir.join("package.json"), r#"{"name":"typescript"}"#).expect("manifest");
+        let text = if patched {
+            "/* ts-patch */"
+        } else {
+            "/* tsc */"
+        };
+        std::fs::write(dir.join("lib/tsc.js"), text).expect("tsc.js");
+        std::fs::write(dir.join("bin/tsc"), "#!/usr/bin/env node\n").expect("bin");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_tsc_the_unit_runs_counts_as_patched() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = dir.path();
+        typescript(&root.join("node_modules/typescript"), true);
+        typescript(&root.join("web/node_modules/typescript"), false);
+        std::fs::create_dir_all(root.join("web/node_modules/.bin")).expect(".bin");
+        let bin = root.join("web/node_modules/.bin/tsc");
+        std::os::unix::fs::symlink("../typescript/bin/tsc", &bin).expect("the link");
+        let own = tsc_unit(Some("node_modules/.bin/tsc"), &[]);
+        assert!(
+            !patched(&own, root),
+            "a patched tsc above is not the one it runs"
+        );
+        typescript(&root.join("web/node_modules/typescript"), true);
+        assert!(patched(&own, root));
+        let launched = tsc_unit(Some("node_modules/.bin/tsc"), &["npx"]);
+        assert!(!patched(&launched, root), "a launcher may run another tsc");
+        let missing = tsc_unit(Some("node_modules/.bin/none"), &[]);
+        assert!(!patched(&missing, root));
+    }
+
+    #[test]
+    fn yarn_plug_n_play_is_found_up_to_the_root() {
         let dir = tempfile::tempdir().expect("a folder");
         let root = dir.path();
         let web = root.join("web");
@@ -341,14 +539,6 @@ mod tests {
         assert!(!pnp(&web, root));
         std::fs::write(root.join(".pnp.cjs"), "").expect("pnp");
         assert!(pnp(&web, root));
-        assert!(!patched(&web, root));
-        std::fs::create_dir_all(root.join("node_modules/typescript/lib")).expect("typescript");
-        std::fs::write(
-            root.join("node_modules/typescript/lib/tsc.js"),
-            "/* ts-patch */",
-        )
-        .expect("tsc");
-        assert!(patched(&web, root));
     }
 
     #[test]

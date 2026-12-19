@@ -12,14 +12,17 @@ use std::os::unix::fs::PermissionsExt;
 /// The fake prints `.git/bin/version` as its version, 1.5.0 when that is absent.
 fn project() -> Project {
     let mut project = Project::new();
-    let config = fs::read_to_string(project.root().join("fastgate.toml")).expect("the config");
+    let config =
+        crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
     let config = config.replace("checker = 'tsc'", "checker = 'bun-check'");
     project.write("fastgate.toml", &config);
     crate::common::commit(project.root(), "the default checker");
     // Only a change gives a unit work.
     project.write("web/a.ts", "export const a = 2\n");
     let bin = project.root().join(".git/bin");
-    let version = "if [ \"$1\" = --version ]; then cat \"$(dirname \"$0\")/version\" 2>/dev/null || echo 1.5.0; exit 0; fi\n\
+    let version = "if [ \"$1\" = --version ]; then echo asked >> \"$(dirname \"$0\")/../bun.versions\"; \
+                   if [ -e \"$(dirname \"$0\")/hang\" ]; then exec sleep 60; fi; \
+                   cat \"$(dirname \"$0\")/version\" 2>/dev/null || echo 1.5.0; exit 0; fi\n\
                    if [ \"$1\" = -p ]; then echo 7.0.2; exit 0; fi\n";
     let fake = format!("#!/bin/sh\n{version}{BUN}");
     project.write(".git/bin/bun", &fake);
@@ -67,7 +70,8 @@ fn the_project_can_keep_tsc() {
         return;
     }
     let project = project();
-    let config = fs::read_to_string(project.root().join("fastgate.toml")).expect("the config");
+    let config =
+        crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
     project.write("fastgate.toml", &config.replace("'bun-check'", "'tsc'"));
     let (doc, exit) = project.check("ts");
     assert_eq!(exit, 0, "{doc:#}");
@@ -166,4 +170,103 @@ fn a_gate_checks_a_tsc_target_with_bun_and_no_state() {
     assert_eq!(out.status.code(), Some(0), "{text}");
     let calls = fs::read_to_string(project.root().join(".git/bun.calls")).unwrap_or_default();
     assert_eq!(calls, "cold\n", "{text}");
+}
+
+/// Adds a `tsc` target `name` over the folder `name`, with `tsconfig` as its config.
+fn add_unit(project: &Project, name: &str, tsconfig: &str) {
+    let config =
+        crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
+    let unit = format!(
+        "\n[target.{name}]\nboundary = 'fixture'\nrung = 'typecheck'\nlauncher = ['sh']\n\
+         runner = 'tsc'\nroot = '{name}'\nexecutable = './tsc'\nversion = '7.0.2'\n\
+         project-file = 'tsconfig.json'\nreads = ['{name}/**']\n"
+    );
+    project.write("fastgate.toml", &format!("{config}{unit}"));
+    let tsc = fs::read_to_string(project.root().join("web/tsc")).expect("the fake tsc");
+    project.write(&format!("{name}/tsc"), &tsc);
+    project.write(&format!("{name}/tsconfig.json"), tsconfig);
+    project.write(&format!("{name}/a.ts"), "export {}\n");
+}
+
+const TRANSFORM: &str =
+    "{ \"compilerOptions\": { \"plugins\": [{ \"transform\": \"typia/lib/transform\" }] } }\n";
+
+#[test]
+fn an_unrelated_units_transform_plugin_stops_nothing() {
+    if guard_off() {
+        return;
+    }
+    let project = project();
+    add_unit(&project, "other", TRANSFORM);
+    let (doc, exit) = project.check("ts");
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(bun_calls(&project), 1, "{doc:#}");
+    let (doc, exit) = project.check("other");
+    assert_eq!(exit, 3, "the unit itself still stops: {doc:#}");
+}
+
+/// How often Bun was asked its version while `fastgate typecheck` checked the project, with
+/// `twin` as a second unit over the same folder or not.
+fn versions_asked(twin: bool) -> usize {
+    let project = project();
+    if twin {
+        let config =
+            crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
+        let unit = config
+            .split("[target.ts]")
+            .nth(1)
+            .and_then(|rest| rest.split("\n[").next())
+            .expect("the ts target");
+        project.write(
+            "fastgate.toml",
+            &format!("{config}\n[target.ts-again]{unit}\n"),
+        );
+    }
+    let out = project.run(&["typecheck", "--json"]);
+    let (doc, exit) = crate::common::document(&out);
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(bun_calls(&project), 1, "one check answers both: {doc:#}");
+    let asked = fs::read_to_string(project.root().join(".git/bun.versions")).unwrap_or_default();
+    asked.lines().count()
+}
+
+#[test]
+fn bun_is_asked_its_version_once_for_the_units_of_a_folder() {
+    if guard_off() {
+        return;
+    }
+    assert_eq!(versions_asked(true), versions_asked(false));
+}
+
+#[test]
+fn a_bun_that_never_answers_is_stopped_and_tsc_checks() {
+    if guard_off() {
+        return;
+    }
+    let project = project();
+    project.write(".git/bin/hang", "");
+    let started = std::time::Instant::now();
+    let (doc, exit) = project.check("ts");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(40),
+        "{doc:#}"
+    );
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(bun_calls(&project), 0, "{doc:#}");
+    assert!(notes(&doc).contains("within 5 seconds"), "{doc:#}");
+}
+
+#[test]
+fn keeping_tsc_still_stops_on_a_transform_plugin_its_tsc_cannot_run() {
+    if guard_off() {
+        return;
+    }
+    let project = project();
+    let config =
+        crate::common::project_text(project.root().join("fastgate.toml")).expect("the config");
+    project.write("fastgate.toml", &config.replace("'bun-check'", "'tsc'"));
+    project.write("web/tsconfig.json", TRANSFORM);
+    let (doc, exit) = project.check("ts");
+    assert_eq!(exit, 3, "{doc:#}");
+    assert!(doc.to_string().contains("transform plugin"), "{doc:#}");
 }

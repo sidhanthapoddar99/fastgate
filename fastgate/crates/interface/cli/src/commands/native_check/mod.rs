@@ -203,16 +203,15 @@ fn load_pick(
     notices: Option<&mut Vec<Diagnostic>>,
 ) -> Result<(Loaded, Repo, pick::Pick), Failure> {
     let mut loaded = super::run::session_environment::load(m)?;
-    if kind == Kind::Typecheck {
-        crate::selection::checkers(&mut loaded)?;
-    }
     let repo = Repo::open(&loaded.root)?;
     let (changed, inventory) =
         repo.changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
     *base = Some(changed.base.clone());
     let target = m.get_one::<String>("target").map(String::as_str);
     let pick = pick::pick(kind, &loaded, &repo, &changed, &inventory, target)?;
-    let pick = pick.require_native(kind)?;
+    let mut pick = pick.require_native(kind)?;
+    let notes = crate::selection::checkers(&mut loaded, &pick.names())?;
+    pick.warnings.extend(notes);
     if let Some(notices) = notices {
         let names: Vec<_> = pick.units.iter().map(|unit| unit.name.clone()).collect();
         notices.extend(crate::selection::boundaries::warnings(

@@ -174,9 +174,13 @@ impl Work<'_, '_> {
                 Err(failure) => return (Err(failure), None),
             },
         };
+        let (checked, notes) = match self.inputs.chosen(pick) {
+            Ok(chosen) => chosen,
+            Err(failure) => return (Err(failure), None),
+        };
         let outcome = native_check::borrowed_rung(
             self.mode.reference().unwrap_or("all"),
-            &self.inputs.checked,
+            &checked,
             &self.inputs.repo,
             pick,
             (self.lease, self.home, self.project),
@@ -184,9 +188,11 @@ impl Work<'_, '_> {
             || {
                 let current = Inputs::load(self.args, self.mode)?;
                 let pick = current.native(kind)?;
-                Ok((current.checked, current.repo, pick))
+                let (checked, _) = current.chosen(&pick)?;
+                Ok((checked, current.repo, pick))
             },
-        );
+        )
+        .map(|outcome| outcome.diagnostics(notes));
         (outcome, Some(pick.changed_configs.clone()))
     }
 

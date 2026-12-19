@@ -525,13 +525,13 @@ components = ["clippy", "rustfmt"]
 
 A `tsc` unit runs as `bun check` when Bun 1.5 or later is found for the project, because Bun checks the same program several times faster and keeps its state between runs. fastgate never installs Bun.
 
-- Bun comes from the project's pin first, then `PATH`. The pin is the nearest `.bun-version`, `bun` in `.tool-versions`, `bun` under `[tools]` in `mise.toml` or `.mise.toml`, or `"packageManager": "bun@<version>"` in `package.json`, from the unit's `root` up. Bun's `--version` runs in the unit's folder, so a version manager's shim follows that pin.
+- Bun comes from the project's pin first, then `PATH`. The pin is the nearest `.bun-version`, `bun` in `.tool-versions`, `bun` under `[tools]` in `mise.toml` or `.mise.toml`, or `"packageManager": "bun@<version>"` in `package.json`, from the unit's `root` up. Bun's `--version` runs in the unit's folder, so a version manager's shim follows that pin. fastgate asks only for the units a command checks, once per folder, and a Bun that does not answer within 5 seconds leaves the unit on tsc.
 - The report names the checker and its version, such as `bun-check 1.5.0`, and so does the pass. Another Bun version checks again.
 - `fastgate typecheck` and `fastgate run` keep Bun's state in fastgate's home, one file per unit. `fastgate gate` checks with no state, so its pass always has a full check behind it, and a gate reuses only another gate's pass. A failure in any mode clears both passes and the kept state.
 - A pass needs Bun's summary to show that it checked the program's TypeScript sources. An empty, skipped or unfinished check could not run (FG9004).
 - The unit stays on tsc, with FG9018 saying why, when no Bun 1.5 or later is found, the Bun found is not the pinned one, the project uses Yarn Plug'n'Play, or the tsconfig has `references` or `contentMappers`.
 - A Bun check warns with FG9018 when the project installs a TypeScript major.minor other than Bun's, and when `strict` is off, because that is where its parity with tsc is weakest.
-- A tsconfig plugin with `transform` stops the unit with FG9018 and exit 3, unless the project's installed tsc carries ts-patch, because only a patched compiler reports that plugin's errors.
+- A tsconfig plugin with `transform` stops the unit with FG9018 and exit 3, even with `checker = "tsc"`, unless the tsc the unit runs carries ts-patch, because only a patched compiler reports that plugin's errors. That tsc is the unit's `executable`, or `tsc` on `PATH`, followed to its package: `ts-patch` itself, or a `typescript` whose `lib/tsc.js` ts-patch changed. A unit with a `launcher` cannot prove it.
 
 To keep tsc, which a project that must match its editor's TypeScript exactly may want, write this in `fastgate.toml`:
 
