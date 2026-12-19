@@ -63,7 +63,7 @@ impl Sources {
         format!("{} {} {}", self.name, self.version, self.sum)
     }
 
-    pub(crate) fn files(self) -> Vec<PathBuf> {
+    pub(crate) fn files(&self) -> Vec<PathBuf> {
         self.files
             .iter()
             .map(|name| self.folder.join(name))

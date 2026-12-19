@@ -419,7 +419,24 @@ impl Reader<'_> {
                 query,
                 (environment, launched),
                 place,
-                |answer, settlers| self.languages.settled_answer(run, query, answer, settlers),
+                |answer, settlers| {
+                    let sub_ask = |sub: &ToolQuery| {
+                        let sub_by = self.languages.settled_by(run, sub);
+                        self.answers.ask_settled_at(
+                            sub,
+                            (environment, launched),
+                            (listing, &sub_by[..]),
+                            |sub_ans, sub_set| {
+                                self.languages
+                                    .settled_answer(run, sub, sub_ans, sub_set, &|_| {
+                                        Err("nested settled query not supported".into())
+                                    })
+                            },
+                        )
+                    };
+                    self.languages
+                        .settled_answer(run, query, answer, settlers, &sub_ask)
+                },
             )
         };
         self.languages

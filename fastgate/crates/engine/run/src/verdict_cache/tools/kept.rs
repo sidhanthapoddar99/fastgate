@@ -21,7 +21,7 @@ pub(super) enum Moment {
     Unseen,
     One {
         files: Arc<Files>,
-        ignored: Option<Entries>,
+        ignored: Option<Arc<Entries>>,
     },
     /// The snapshots of the phase took different looks, so no answer is known to rest on one.
     Mixed,
@@ -45,7 +45,17 @@ impl Moment {
         };
     }
 
-    pub(super) fn record_ignored(&mut self, files: &Arc<Files>, entries: Entries) {
+    pub(super) fn needs_ignored(&self, files: &Arc<Files>) -> bool {
+        matches!(
+            self,
+            Self::One {
+                files: seen,
+                ignored: None,
+            } if Arc::ptr_eq(seen, files)
+        )
+    }
+
+    pub(super) fn record_ignored(&mut self, files: &Arc<Files>, entries: Arc<Entries>) {
         if let Self::One {
             files: seen,
             ignored,
@@ -61,7 +71,7 @@ impl Moment {
 /// The answers of the phase before, and the one look at the checkout they were made under.
 pub(super) struct Earlier {
     files: Arc<Files>,
-    ignored: Option<Entries>,
+    ignored: Option<Arc<Entries>>,
     answers: BTreeMap<Asked, String>,
 }
 
@@ -96,7 +106,7 @@ impl Earlier {
     }
 
     pub(super) fn ignored(&self) -> Option<&Entries> {
-        self.ignored.as_ref()
+        self.ignored.as_deref()
     }
 }
 
@@ -134,10 +144,10 @@ pub(super) fn holds(files: &Files, path: &Path) -> bool {
 
 /// Whether every file and module folder named by a settled answer still holds under `files` and
 /// both the earlier and current Git-ignored inventories.
-pub(super) fn holds_answer<'l>(
+pub(super) fn holds_answer(
     files: &Files,
     before_ignored: Option<&Entries>,
-    after_ignored: impl FnOnce() -> Option<&'l Entries>,
+    after_ignored: impl FnOnce() -> Option<Arc<Entries>>,
     answer: &SettledAnswer,
 ) -> bool {
     if !answer.files.iter().all(|path| holds(files, path)) {
@@ -149,14 +159,17 @@ pub(super) fn holds_answer<'l>(
     let Some(dirs) = resolve_folders(files.root(), &answer.folders) else {
         return false;
     };
-    if dirs.iter().any(|dir| files.has_omitted_under(dir)) {
+    if dirs
+        .iter()
+        .any(|dir| files.has_omitted_under(dir, answer.omitted_affects))
+    {
         return false;
     }
     let (Some(before), Some(after)) = (before_ignored, after_ignored()) else {
         return false;
     };
     !has_unexpected_ignored(files.root(), &dirs, before, answer)
-        && !has_unexpected_ignored(files.root(), &dirs, after, answer)
+        && !has_unexpected_ignored(files.root(), &dirs, &after, answer)
 }
 
 fn resolve_folders(root: &Path, folders: &[std::path::PathBuf]) -> Option<Vec<String>> {

@@ -106,10 +106,12 @@ fn graph_only_local_replace_asks_go_list_afresh_after_run() {
     let (doc, exit) = run(&sample, dir, &[], &[]);
     assert_eq!(exit, 0, "{doc}");
     let (before, after) = asked(&doc);
-    assert!(before >= 3, "{doc}");
-    assert_eq!(
-        after, before,
-        "local directory replace outside checkout must ask go list afresh after the run: {}",
+    // Before: version, env, list, mod edit -json (4); after: version, env, fresh list (3, while
+    // mod edit -json is reused because app's go.mod did not change).
+    assert!(before >= 4, "{doc}");
+    assert!(
+        after >= 3,
+        "local directory replace outside checkout must ask go list afresh after the run (before={before}, after={after}): {}",
         doc["stages"]
     );
     assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
@@ -162,11 +164,12 @@ GOTOOLCHAIN = 'local'
     let (doc, exit) = run(&sample, dir, &[], &[]);
     assert_eq!(exit, 0, "{doc}");
     let (before, after) = asked(&doc);
-    assert!(before >= 3, "{doc}");
-    assert_eq!(
-        after,
-        before - 1,
-        "in-checkout local replace must still reuse go list after the run: {}",
+    // Before: version, env, list, mod edit -json (4); after: only version and env (2), reusing both
+    // `go list` and `go mod edit -json`.
+    assert!(before >= 4, "{doc}");
+    assert!(
+        after <= before - 2,
+        "in-checkout local replace must reuse go list and go mod edit after the run (before={before}, after={after}): {}",
         doc["stages"]
     );
     assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
@@ -399,8 +402,13 @@ fn warm_hit_rejects_stale_pass_when_ignored_testdata_embed_changes_during_listin
         "package app\nimport (\n\t\"example.test/fixture/lib\"\n\t\"testing\"\n)\nfunc TestEmbed(t *testing.T) {\n\tif lib.HasExtra() {\n\t\tt.Fatal(\"unexpected embedded generated file\")\n\t}\n}\n",
     )
     .expect("app_test.go");
+    // Include every Git-visible file in scope (so `has_omitted_under` is false) while leaving
+    // Git-ignored `lib/testdata/generated/` outside the ordinary boundary globs.
     let cfg = "\
+[boundary.app]
+paths = ['app/**', 'lib/*.go', 'lib/testdata/base.txt', 'go.mod', '.fastgate/**']
 [target.go]
+boundary = 'app'
 runner = 'go'
 packages = ['./app']
 threads = 2
@@ -684,5 +692,313 @@ fn warm_hit_rejects_stale_pass_when_goenv_changes_during_listing() {
     assert!(
         doc_text.contains("TestTaggedFails") && doc_text.contains("failtag enabled"),
         "expected TestTaggedFails failure output, got: {doc}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_hit_rejects_stale_pass_when_same_pkg_test_only_embed_changes_during_listing() {
+    assert_test_only_embed_invalidates_warm_hit(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_hit_rejects_stale_pass_when_external_test_only_embed_changes_during_listing() {
+    assert_test_only_embed_invalidates_warm_hit(true);
+}
+
+#[cfg(unix)]
+fn assert_test_only_embed_invalidates_warm_hit(external_pkg: bool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = project(PASSES);
+    let dir = sample.dir.path();
+    fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
+    fs::remove_file(dir.join("fixture_test.go")).expect("remove root test");
+    fs::create_dir_all(dir.join("app/testdata/generated")).expect("testdata/generated");
+    fs::write(dir.join(".gitignore"), "app/testdata/generated/\n").expect("gitignore");
+    fs::write(dir.join("app/testdata/base.txt"), "ok\n").expect("base");
+    // Production file has NO embeds at all.
+    fs::write(dir.join("app/app.go"), "package app\n").expect("app.go");
+    let (file_name, pkg_decl) = if external_pkg {
+        ("app/ext_test.go", "package app_test")
+    } else {
+        ("app/app_test.go", "package app")
+    };
+    fs::write(
+        dir.join(file_name),
+        format!(
+            "{pkg_decl}\nimport (\n\t\"embed\"\n\t\"io/fs\"\n\t\"testing\"\n)\n//go:embed testdata\nvar Data embed.FS\nfunc TestOnlyEmbed(t *testing.T) {{\n\tif _, err := fs.Stat(Data, \"testdata/generated/extra.txt\"); err == nil {{\n\t\tt.Fatal(\"unexpected test-only embedded file\")\n\t}}\n}}\n"
+        ),
+    )
+    .expect("test file");
+    // Include every Git-visible file in scope (so `has_omitted_under` is false) while leaving
+    // Git-ignored `app/testdata/generated/` outside the ordinary boundary globs.
+    let cfg = "\
+[boundary.app]
+paths = ['app/*.go', 'app/testdata/base.txt', 'go.mod', '.fastgate/**']
+[target.go]
+boundary = 'app'
+runner = 'go'
+packages = ['./app']
+threads = 2
+[target.go.env]
+GOENV = 'off'
+GOFLAGS = ''
+GOTOOLCHAIN = 'local'
+";
+    crate::common::write_project(dir.join("fastgate.toml"), cfg).expect("config");
+    crate::common::git(dir, &["add", "-A"]);
+    crate::common::git(dir, &["commit", "-qm", "test-only embed"]);
+
+    let bin_dir = tempfile::tempdir().expect("bin dir");
+    let arm = bin_dir.path().join("arm");
+    let real_go = locate_go();
+    let extra = dir.join("app/testdata/generated/extra.txt");
+    let wrapper = bin_dir.path().join("go");
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"list\" ] && [ -f \"{arm}\" ]; then\n\
+           \"{real_go}\" \"$@\"\n\
+           status=$?\n\
+           rm -f \"{arm}\"\n\
+           printf 'boom\\n' > \"{extra}\"\n\
+           exit $status\n\
+         fi\n\
+         exec \"{real_go}\" \"$@\"\n",
+        arm = arm.display(),
+        real_go = real_go,
+        extra = extra.display(),
+    );
+    fs::write(&wrapper, script).expect("wrapper");
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        bin_dir.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
+    assert_eq!(exit, 0, "prime run should pass: {doc}");
+    assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
+
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
+    assert_eq!(exit, 0, "un-armed run should reuse warm pass: {doc}");
+    assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
+
+    fs::write(&arm, "").expect("arm");
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
+    assert_ne!(
+        exit, 0,
+        "test-only embed in ignored testdata must reject warm hit (external={external_pkg}): {doc}"
+    );
+    assert!(target(&doc, "go")["reused"].is_null(), "{doc}");
+    let doc_text = doc.to_string();
+    assert!(
+        doc_text.contains("TestOnlyEmbed")
+            && doc_text.contains("unexpected test-only embedded file"),
+        "{doc}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn quoted_graph_only_local_replace_with_real_mvs_bump_invalidates_pass() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = project(PASSES);
+    let dir = sample.dir.path();
+    fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
+    fs::remove_file(dir.join("fixture_test.go")).expect("remove root test");
+    fs::remove_file(dir.join("go.mod")).expect("remove root go.mod");
+    for sub in ["app", "lib", "tools", "x74ools", "dep1", "dep2"] {
+        fs::create_dir_all(dir.join(sub)).expect(sub);
+    }
+    fs::write(
+        dir.join("dep1/go.mod"),
+        "module example.test/dep\n\ngo 1.16\n",
+    )
+    .expect("dep1 go.mod");
+    fs::write(
+        dir.join("dep1/dep.go"),
+        "package dep\nconst Ver = \"v1.0.0\"\n",
+    )
+    .expect("dep1.go");
+    fs::write(
+        dir.join("dep2/go.mod"),
+        "module example.test/dep\n\ngo 1.16\n",
+    )
+    .expect("dep2 go.mod");
+    fs::write(
+        dir.join("dep2/dep.go"),
+        "package dep\nconst Ver = \"v1.1.0\"\n",
+    )
+    .expect("dep2.go");
+    fs::write(
+        dir.join("lib/go.mod"),
+        "module example.test/lib\n\ngo 1.16\n\nrequire example.test/dep v1.0.0\n",
+    )
+    .expect("lib go.mod");
+    fs::write(
+        dir.join("lib/lib.go"),
+        "package lib\nimport \"example.test/dep\"\nfunc Ver() string { return dep.Ver }\n",
+    )
+    .expect("lib.go");
+    fs::write(
+        dir.join("tools/go.mod"),
+        "module example.test/tools\n\ngo 1.16\n\nrequire example.test/dep v1.0.0\n",
+    )
+    .expect("tools go.mod");
+    // Decoy directory matching naive backslash stripping of `"../\x74ools"`.
+    fs::write(
+        dir.join("x74ools/go.mod"),
+        "module example.test/x74ools\n\ngo 1.16\n",
+    )
+    .expect("decoy go.mod");
+    // Unpruned go 1.16 graph: app requires both lib and graph-only tools; tools is replaced via a
+    // Go hex-escaped quoted path that names `../tools`, not `../x74ools`.
+    fs::write(
+        dir.join("app/go.mod"),
+        "module example.test/app\n\ngo 1.16\n\nrequire (\n\texample.test/lib v0.0.0\n\texample.test/tools v0.0.0\n)\n\nreplace (\n\texample.test/lib => ../lib\n\texample.test/tools => \"../\\x74ools\"\n\texample.test/dep v1.0.0 => ../dep1\n\texample.test/dep v1.1.0 => ../dep2\n)\n",
+    )
+    .expect("app go.mod");
+    fs::write(
+        dir.join("app/app_test.go"),
+        "package app\nimport (\n\t\"example.test/lib\"\n\t\"testing\"\n)\nfunc TestDep(t *testing.T) {\n\tif lib.Ver() != \"v1.0.0\" {\n\t\tt.Fatalf(\"got %s\", lib.Ver())\n\t}\n}\n",
+    )
+    .expect("app_test.go");
+    // Scope to everything EXCEPT `tools/**`, keeping the decoy `x74ools/**` in scope.
+    let cfg = "\
+[boundary.app]
+paths = ['app/**', 'lib/**', 'dep1/**', 'dep2/**', 'x74ools/**']
+[target.go]
+boundary = 'app'
+runner = 'go'
+cwd = 'app'
+packages = ['./...']
+threads = 2
+[target.go.env]
+GOENV = 'off'
+GOFLAGS = ''
+GOPROXY = 'off'
+GOTOOLCHAIN = 'local'
+";
+    crate::common::write_project(dir.join("fastgate.toml"), cfg).expect("config");
+    crate::common::git(dir, &["add", "-A"]);
+    crate::common::git(dir, &["commit", "-qm", "quoted graph-only local replace"]);
+
+    let bin_dir = tempfile::tempdir().expect("bin dir");
+    let arm = bin_dir.path().join("arm");
+    let real_go = locate_go();
+    let tools_mod = dir.join("tools/go.mod");
+    let wrapper = bin_dir.path().join("go");
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"list\" ] && [ -f \"{arm}\" ]; then\n\
+           \"{real_go}\" \"$@\"\n\
+           status=$?\n\
+           rm -f \"{arm}\"\n\
+           printf 'module example.test/tools\\n\\ngo 1.16\\n\\nrequire example.test/dep v1.1.0\\n' > \"{tools_mod}\"\n\
+           exit $status\n\
+         fi\n\
+         exec \"{real_go}\" \"$@\"\n",
+        arm = arm.display(),
+        real_go = real_go,
+        tools_mod = tools_mod.display(),
+    );
+    fs::write(&wrapper, script).expect("wrapper");
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        bin_dir.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
+    assert_eq!(exit, 0, "prime run at dep v1.0.0 should pass: {doc}");
+    assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
+
+    // During lookup's `go list`, raise tools/go.mod's minimum for example.test/dep to v1.1.0.
+    // Confirmation must recognize `tools/go.mod` (not decoy `x74ools/go.mod`), re-list, reject the
+    // stale warm pass, and fail `TestDep` with `got v1.1.0`.
+    fs::write(&arm, "").expect("arm");
+    let (doc, exit) = run_kept_with_path(&sample, dir, &path);
+    assert_ne!(
+        exit, 0,
+        "raising dep minimum in quoted graph-only replace during listing must reject warm pass and fail: {doc}"
+    );
+    assert!(target(&doc, "go")["reused"].is_null(), "{doc}");
+    let doc_text = doc.to_string();
+    assert!(
+        doc_text.contains("TestDep") && doc_text.contains("got v1.1.0"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn root_module_with_readme_reuses_go_list_while_out_of_scope_tagged_go_relists() {
+    let sample = project(PASSES);
+    let dir = sample.dir.path();
+    fs::remove_dir_all(dir.join(".fastgate-settings")).expect("remove template settings");
+    fs::remove_file(dir.join("fixture_test.go")).expect("remove root test");
+    fs::create_dir_all(dir.join("app")).expect("app dir");
+    fs::write(dir.join("README.md"), "# docs outside boundary\n").expect("readme");
+    fs::write(
+        dir.join("app/app_test.go"),
+        "package app\nimport \"testing\"\nfunc TestApp(t *testing.T) {}\n",
+    )
+    .expect("app test");
+    let cfg = "\
+[boundary.app]
+paths = ['app/**', 'go.mod']
+[target.go]
+boundary = 'app'
+runner = 'go'
+packages = ['./app']
+threads = 2
+[target.go.env]
+GOENV = 'off'
+GOFLAGS = ''
+GOTOOLCHAIN = 'local'
+";
+    crate::common::write_project(dir.join("fastgate.toml"), cfg).expect("config");
+    crate::common::git(dir, &["add", "-A"]);
+    crate::common::git(
+        dir,
+        &["commit", "-qm", "root module with readme outside boundary"],
+    );
+
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 0, "root module with README should pass: {doc}");
+    let (before, after) = asked(&doc);
+    assert!(before >= 3, "{doc}");
+    assert_eq!(
+        after,
+        before - 1,
+        "unrelated README outside boundary must not disable go list reuse: {}",
+        doc["stages"]
+    );
+
+    // Add a tracked build-tagged .go file outside the boundary: now go list must re-ask afresh.
+    fs::create_dir_all(dir.join("lib")).expect("lib dir");
+    fs::write(
+        dir.join("lib/tagged.go"),
+        "//go:build ignore\n\npackage lib\n",
+    )
+    .expect("tagged go");
+    crate::common::git(dir, &["add", "lib/tagged.go"]);
+    crate::common::git(dir, &["commit", "-qm", "out of scope tagged go file"]);
+
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(
+        exit, 0,
+        "run with out-of-scope tagged .go should pass: {doc}"
+    );
+    let (before, after) = asked(&doc);
+    assert!(before >= 3, "{doc}");
+    assert_eq!(
+        after, before,
+        "omitted .go file under root module must ask go list afresh: {}",
+        doc["stages"]
     );
 }

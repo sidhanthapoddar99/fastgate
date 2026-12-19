@@ -31,6 +31,7 @@ pub struct Go<'a> {
     temp: Folder<'a>,
     fresh: bool,
     only_source: bool,
+    listed: pass::ListedCache,
 }
 
 impl<'a> Go<'a> {
@@ -41,6 +42,7 @@ impl<'a> Go<'a> {
             temp,
             fresh,
             only_source: false,
+            listed: pass::ListedCache::default(),
         }
     }
 
@@ -99,7 +101,8 @@ impl Language for Go<'_> {
         _env: &BTreeMap<String, String>,
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
-        self.runs(run).then(|| pass::inputs(root, run, ask))
+        self.runs(run)
+            .then(|| pass::inputs(root, run, ask, &self.listed))
     }
 
     fn settled_by(&self, query: &ToolQuery) -> Vec<Settles> {
@@ -111,8 +114,9 @@ impl Language for Go<'_> {
         query: &ToolQuery,
         answer: &str,
         settlers: &[(&ToolQuery, &str)],
+        ask: &Ask<'_>,
     ) -> Option<SettledAnswer> {
-        pass::settled_answer(query, answer, settlers)
+        pass::settled_answer(query, answer, settlers, ask, &self.listed)
     }
 }
 

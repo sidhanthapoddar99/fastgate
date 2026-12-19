@@ -20,6 +20,9 @@ pub(crate) struct Package {
     #[serde(rename = "XTestImports")]
     pub(crate) x_test_imports: Vec<String>,
     pub(crate) embed_patterns: Vec<String>,
+    pub(crate) test_embed_patterns: Vec<String>,
+    #[serde(rename = "XTestEmbedPatterns")]
+    pub(crate) x_test_embed_patterns: Vec<String>,
     #[serde(flatten, deserialize_with = "file_lists")]
     pub(super) files: Option<FileLists>,
     #[serde(skip)]
@@ -69,6 +72,14 @@ impl Package {
 
     pub(crate) fn calls_c(&self) -> bool {
         self.has("CgoFiles") || self.has("SwigFiles") || self.has("SwigCXXFiles")
+    }
+
+    /// Whether this package or its same-package / external tests declare or match `//go:embed`.
+    pub(crate) fn has_embeds(&self) -> bool {
+        !self.embed_patterns.is_empty()
+            || !self.test_embed_patterns.is_empty()
+            || !self.x_test_embed_patterns.is_empty()
+            || self.has("EmbedFiles")
     }
 }
 

@@ -106,6 +106,7 @@ impl Language for StubGo {
         query: &ToolQuery,
         _answer: &str,
         _settlers: &[(&ToolQuery, &str)],
+        _ask: &Ask<'_>,
     ) -> Option<SettledAnswer> {
         let lists = query
             .args

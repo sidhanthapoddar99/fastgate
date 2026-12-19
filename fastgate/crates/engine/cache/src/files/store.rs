@@ -77,12 +77,14 @@ pub(super) fn read(path: &Path, root: &Path) -> Option<Kept> {
         paths.push(String::from_utf8(body.bytes()?.to_vec()).ok()?);
         seen.push(body.seen()?);
     }
+    let has_omitted = seen.iter().any(Option::is_none);
     Some(Kept {
         written: UNIX_EPOCH.checked_add(since)?,
         table: Table {
             paths: Arc::new(paths),
             seen: Arc::new(seen),
             refused: Arc::default(),
+            has_omitted,
         },
     })
 }

@@ -430,10 +430,10 @@ impl Files {
         self.those(|_, seen| seen.unopened)
     }
 
-    /// Whether this look left any non-forbidden path under `dir` (relative to `root`, `/`
-    /// separated, or `""` for the whole checkout) unhashed or refused.
-    pub fn has_omitted_under(&self, dir: &str) -> bool {
-        if self.scopes.is_none() && self.table.refused.is_empty() {
+    /// Whether this look left any refused path or any non-forbidden path matching `relevant` under
+    /// `dir` (relative to `root`, `/` separated, or `""` for the whole checkout) unhashed.
+    pub fn has_omitted_under(&self, dir: &str, relevant: impl Fn(&str) -> bool) -> bool {
+        if !self.table.has_omitted && self.table.refused.is_empty() {
             return false;
         }
         let start = if dir.is_empty() {
@@ -456,7 +456,10 @@ impl Files {
                 }
                 continue;
             }
-            if seen.is_none() && !fastgate_base::forbidden(Path::new(path)) {
+            if seen.is_none()
+                && !fastgate_base::forbidden(Path::new(path))
+                && (self.table.refused.contains_key(path) || relevant(path))
+            {
                 return true;
             }
         }

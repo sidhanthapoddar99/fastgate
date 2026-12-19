@@ -102,7 +102,6 @@ type Digests = BTreeMap<String, [u8; 32]>;
 
 /// What Git ignored in a checkout at one moment, so that several questions about that moment ask
 /// Git once.
-#[derive(Clone)]
 pub struct Entries {
     ignored: Vec<Entry>,
     /// Folders without any file that Git does not ignore. No list of files shows that one is there.

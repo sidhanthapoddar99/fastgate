@@ -226,19 +226,24 @@ fn the_index_does_not_hash_skipped_paths_and_rechecks_the_same_set() {
     let project = project(root);
     let request = request_for_project(&project, &project.root, &[]);
     let first = boundary_look(&request).unwrap();
-    let first_omitted = first.files().has_omitted_under("");
+    let first_omitted = first.files().has_omitted_under("", |_| true);
     assert_eq!(first.files().hashed(), 7);
     assert!(first.files().file(Path::new("server/api.go")).is_none());
     assert!(first.files().file(Path::new("data/input.md")).is_some());
-    assert!(first.files().has_omitted_under("server"));
-    assert!(first.files().has_omitted_under("front"));
-    assert!(!first.files().has_omitted_under("admin"));
+    assert!(first.files().has_omitted_under("server", |_| true));
+    assert!(first.files().has_omitted_under("front", |_| true));
+    assert!(
+        !first
+            .files()
+            .has_omitted_under("front", |p| p.ends_with(".go"))
+    );
+    assert!(!first.files().has_omitted_under("admin", |_| true));
     fs::write(root.join("server/api.go"), "other").unwrap();
     let next = first.next(deadline()).unwrap();
     assert!(next.moved().is_empty());
     assert!(next.files().file(Path::new("server/api.go")).is_none());
     assert!(first_omitted);
-    assert!(next.files().has_omitted_under(""));
+    assert!(next.files().has_omitted_under("", |_| true));
 }
 
 #[cfg(unix)]
@@ -255,9 +260,9 @@ fn scoped_look_never_opens_recent_out_of_scope_file() {
     let request = request_for_project(&project, &project.root, &[]);
     let first = boundary_look(&request).unwrap();
     assert_eq!(first.files().hashed(), 7);
-    assert!(first.files().has_omitted_under("server"));
-    assert!(first.files().has_omitted_under("front"));
-    assert!(!first.files().has_omitted_under("admin"));
+    assert!(first.files().has_omitted_under("server", |_| true));
+    assert!(first.files().has_omitted_under("front", |_| true));
+    assert!(!first.files().has_omitted_under("admin", |_| true));
     assert!(first.files().file(Path::new("server/api.go")).is_none());
     fs::set_permissions(&outside, fs::Permissions::from_mode(0o600)).unwrap();
 }

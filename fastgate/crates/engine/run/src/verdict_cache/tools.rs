@@ -285,9 +285,13 @@ impl Answers {
     ) -> Result<String, String> {
         if !settled_by.is_empty() {
             self.note_settled(query, effective, settled_by);
-            if let Ok(entries) = listing.ignored_entries(Instant::now() + LIMIT) {
+            let needs = {
+                let moment = self.moment.lock().unwrap_or_else(PoisonError::into_inner);
+                moment.needs_ignored(listing.files())
+            };
+            if needs && let Ok(entries) = listing.ignored_entries(Instant::now() + LIMIT) {
                 let mut moment = self.moment.lock().unwrap_or_else(PoisonError::into_inner);
-                moment.record_ignored(listing.files(), entries.clone());
+                moment.record_ignored(listing.files(), entries);
             }
         }
         let ignored = || listing.ignored_entries(Instant::now() + LIMIT).ok();
@@ -323,12 +327,12 @@ impl Answers {
     }
 
     /// The answer of the phase before to `query`, when it still holds.
-    fn kept<'l>(
+    fn kept(
         &self,
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         (files, settled_by): (&Arc<Files>, &[Settles]),
-        ignored: impl FnOnce() -> Option<&'l Entries>,
+        ignored: impl FnOnce() -> Option<Arc<Entries>>,
         answer_rests_on: impl FnOnce(&str, &[(&ToolQuery, &str)]) -> Option<SettledAnswer>,
     ) -> Option<String> {
         // A question that settles itself would wait for its own answer.

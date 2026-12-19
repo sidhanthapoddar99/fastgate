@@ -174,7 +174,7 @@ impl<'a> Listing<'a> {
     pub fn ignored_entries(
         &self,
         until: Instant,
-    ) -> Result<&crate::files::ignored::Entries, Unkeyable> {
+    ) -> Result<Arc<crate::files::ignored::Entries>, Unkeyable> {
         super::whole::entries(self, until)
     }
 

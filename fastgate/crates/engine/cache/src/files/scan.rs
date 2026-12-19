@@ -21,6 +21,8 @@ pub(super) struct Table {
     pub(super) seen: Arc<Vec<Option<Seen>>>,
     /// Why nothing stands for a listed path, such as a link to a folder outside the checkout.
     pub(super) refused: Arc<BTreeMap<String, String>>,
+    /// Whether any non-refused row was left unhashed (omitted by scope or lifted excluded private).
+    pub(super) has_omitted: bool,
 }
 
 impl Table {
@@ -65,19 +67,27 @@ impl Scan {
     pub(super) fn finish(self) -> Result<Table, Stop> {
         let mut refused = BTreeMap::new();
         let mut seen = Vec::with_capacity(self.rows.len());
+        let mut has_omitted = false;
         for (path, row) in self.paths.iter().zip(self.rows) {
             seen.push(match row {
                 Err(Stop::Refused(why)) => {
                     refused.insert(path.clone(), why);
                     None
                 }
-                row => row?,
+                row => {
+                    let item = row?;
+                    if item.is_none() {
+                        has_omitted = true;
+                    }
+                    item
+                }
             });
         }
         Ok(Table {
             paths: self.paths,
             seen: Arc::new(seen),
             refused: Arc::new(refused),
+            has_omitted,
         })
     }
 }

@@ -70,6 +70,9 @@ pub struct SettledAnswer {
     /// Whether a Git-ignored entry relative to a watched folder (with `is_folder`) cannot affect
     /// this language's tool answer. Defaults to skipping nothing.
     pub skip_ignored: fn(&str, bool) -> bool,
+    /// Whether an unhashed (omitted-by-scope) checkout path under a watched folder can affect this
+    /// language's tool answer. Defaults to treating every omitted path as relevant.
+    pub omitted_affects: fn(&str) -> bool,
 }
 
 impl Default for SettledAnswer {
@@ -79,6 +82,7 @@ impl Default for SettledAnswer {
             folders: Vec::new(),
             outputs: Vec::new(),
             skip_ignored: |_, _| false,
+            omitted_affects: |_| true,
         }
     }
 }
@@ -209,12 +213,14 @@ pub trait Language: Sync {
     }
 
     /// Checkout paths that an earlier `answer` to `query` rests on, given the fresh answers of its
-    /// settling questions. `None` means the answer cannot be vouched for and must be asked again.
+    /// settling questions and an `ask` hook for any follow-up tool query (such as `go mod edit -json`).
+    /// `None` means the answer cannot be vouched for and must be asked again.
     fn settled_answer(
         &self,
         _query: &ToolQuery,
         _answer: &str,
         _settlers: &[(&ToolQuery, &str)],
+        _ask: &Ask<'_>,
     ) -> Option<SettledAnswer> {
         Some(SettledAnswer::default())
     }
@@ -317,8 +323,9 @@ impl<'a> Languages<'a> {
         query: &ToolQuery,
         answer: &str,
         settlers: &[(&ToolQuery, &str)],
+        ask: &Ask<'_>,
     ) -> Option<SettledAnswer> {
-        self.of(run)?.settled_answer(query, answer, settlers)
+        self.of(run)?.settled_answer(query, answer, settlers, ask)
     }
 
     /// Every language's unexported variable prefixes.

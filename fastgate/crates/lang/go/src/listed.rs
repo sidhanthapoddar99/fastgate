@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 /// The fields that `go list` prints: with every list of the files that a package is built from.
 pub(crate) const FILES: &[&str] = &[
     "-json=ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,CFiles,\
-CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles,EmbedPatterns",
+CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,\
+EmbedFiles,EmbedPatterns,TestEmbedPatterns,XTestEmbedPatterns",
 ];
 
 /// The runner asks for imports, including those of tests. Leave them out of the size-limited
@@ -84,7 +85,7 @@ pub(crate) fn read(printed: &str) -> Result<Listed, String> {
     let mut listed = Listed::default();
     for package in &packages {
         if !package.standard {
-            listed.has_embeds |= !package.embed_patterns.is_empty();
+            listed.has_embeds |= package.has_embeds();
         }
         if !package.own() {
             listed
