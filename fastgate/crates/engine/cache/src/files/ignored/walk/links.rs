@@ -20,7 +20,7 @@ impl Walk<'_> {
                 .metadata()
                 .map_err(|_| refused(path, "has an unresolved link destination"))?;
             if meta.is_dir() {
-                self.folder_links.push(path.to_owned());
+                self.folder_links.insert(path.to_owned());
                 self.unwatched.push(path.into());
             } else if meta.is_file() {
                 let chain = self.chain(path, &full).ok_or_else(|| {

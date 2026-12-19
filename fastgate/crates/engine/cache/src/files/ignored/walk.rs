@@ -62,7 +62,7 @@ pub(super) struct Walk<'a> {
     pub(super) counted: Vec<String>,
     /// The links to folders that lie where the key looks, whatever the walk makes of them. What
     /// lies behind one counts where it lies, which a key over some folders may not hold.
-    pub(super) folder_links: Vec<String>,
+    pub(super) folder_links: BTreeSet<String>,
     /// Omitted file links whose destinations must count with the link text.
     pub(super) file_links: BTreeMap<String, Chain>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
@@ -95,7 +95,7 @@ impl<'a> Walk<'a> {
             unwatched: Vec::new(),
             uncovered: Vec::new(),
             counted: Vec::new(),
-            folder_links: Vec::new(),
+            folder_links: BTreeSet::new(),
             file_links: BTreeMap::new(),
             resolved: BTreeMap::new(),
             programs: BTreeMap::new(),
@@ -125,7 +125,7 @@ impl<'a> Walk<'a> {
             Some(take) => {
                 // Git lists a link as a file, so a folder entry that is a link leads to a folder.
                 if is_link(&self.look.root.join(path)) {
-                    self.folder_links.push(path.to_owned());
+                    self.folder_links.insert(path.to_owned());
                 }
                 self.folder(path.to_owned(), take)
             }
@@ -133,7 +133,13 @@ impl<'a> Walk<'a> {
                 self.unwatched.push(at.to_owned());
                 self.omit(path)
             }
+        }?;
+        // Nested aliases are charged by their parent's listing. A root
+        // returned directly by Git has no parent listing in this walk.
+        if self.folder_links.contains(path) {
+            self.count(path)?;
         }
+        Ok(())
     }
 
     /// Git lists ignored files individually beside tracked source. A file
@@ -270,12 +276,8 @@ impl<'a> Walk<'a> {
         };
         let holds_a_file = children.iter().any(|child| !child.folder);
         if take != Take::Named && (holds_a_file || children.is_empty()) {
-            // Git supplies the root itself. Only a child came from a listing.
-            if self
-                .folders
-                .last()
-                .is_some_and(|folder| folder.path != path)
-            {
+            // A retained alias and its directory represent one entry.
+            if !self.folder_links.contains(path) {
                 self.count(path)?;
             }
             self.counted.push(path.to_owned());
@@ -364,7 +366,7 @@ impl<'a> Walk<'a> {
         let proof = self.proof(&at);
         let named = !matches!(proof, None | Some(Proof::Excluded | Proof::Made));
         if child.folder_link && (named || self.take(&at, take).is_some()) {
-            self.folder_links.push(at.clone());
+            self.folder_links.insert(at.clone());
         }
         if proof.is_some() {
             return Ok(());
