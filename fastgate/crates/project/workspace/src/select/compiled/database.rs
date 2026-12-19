@@ -43,6 +43,8 @@ impl Matcher {
 
     /// The command word that names the path, else the first input that matches it.
     pub(super) fn first_match(&self, path: &str) -> Option<&Pattern> {
+        #[cfg(test)]
+        tests::PROBES.with(|probes| probes.set(probes.get() + 1));
         if let Some(file) = self.files.get(path) {
             return Some(file);
         }
@@ -70,4 +72,75 @@ pub(super) fn matchers(model: &Model) -> BTreeMap<String, (Matcher, Vec<String>)
             Some((name.to_owned(), (matcher, targets)))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::select::Compiled;
+    use crate::select::model::{DatabasePaths, Model, Pattern, Target};
+    use fastgate_diag::Location;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// How often this thread asked a database's matcher about a path.
+        pub(super) static PROBES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn pattern(glob: &str) -> Pattern {
+        let source = Location::file("fastgate.toml");
+        Pattern {
+            glob: glob.to_owned(),
+            source,
+        }
+    }
+
+    fn target(database: Option<&str>) -> Target {
+        Target {
+            rung: Default::default(),
+            selection: Default::default(),
+            tier: Default::default(),
+            reaches: Vec::new(),
+            reads: Vec::new(),
+            rewrites: Vec::new(),
+            database: database.map(str::to_owned),
+            covered_by: Vec::new(),
+            follows: Vec::new(),
+            description: None,
+            source: Location::file("fastgate.toml"),
+        }
+    }
+
+    /// Each changed path asks each named database once, however many targets name it, and a
+    /// project whose targets name none asks nothing.
+    #[test]
+    fn a_path_asks_each_database_once_whatever_its_number_of_targets() {
+        let mut model = Model::default();
+        for (name, database) in [("one", Some("d")), ("two", Some("d")), ("plain", None)] {
+            model.targets.insert(name.to_owned(), target(database));
+        }
+        let paths = DatabasePaths {
+            globs: vec![pattern("db/*.sql")],
+            files: vec![pattern("scripts/build.sh")],
+        };
+        model.databases.insert("d".to_owned(), paths.clone());
+        model.databases.insert("unused".to_owned(), paths);
+        let compiled = Compiled::new(model.clone()).expect("compiles");
+        let changed = ["db/1.sql", "scripts/build.sh", "src/lib.rs", "README"];
+        let probes = |compiled: &Compiled| {
+            PROBES.with(|probes| probes.set(0));
+            let readers: Vec<_> = changed
+                .iter()
+                .flat_map(|path| compiled.database_readers(path).map(|(t, ..)| t.to_owned()))
+                .collect();
+            (PROBES.with(Cell::get), readers)
+        };
+        let (asked, readers) = probes(&compiled);
+        assert_eq!(asked, changed.len());
+        assert_eq!(readers, ["one", "two", "one", "two"]);
+        for target in model.targets.values_mut() {
+            target.database = None;
+        }
+        let plain = Compiled::new(model).expect("compiles");
+        assert_eq!(probes(&plain), (0, Vec::new()));
+    }
 }

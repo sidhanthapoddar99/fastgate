@@ -60,8 +60,8 @@ pub fn scope_changed(
     }
     let data = read_by_some_target(data, &plan);
     for (name, build, readers) in candidates {
-        if let Some(path) = database_path(loaded, name, changes) {
-            explain(loaded, &mut plan, name, &[every(path, DATABASE)]);
+        if let Some(path) = database_path(&plan, name) {
+            explain(loaded, &mut plan, name, &[every(&path, DATABASE)]);
             continue;
         }
         let (graph, manifest) = catalog.for_manifest(&build.manifest_declared, true);
@@ -79,15 +79,13 @@ pub fn scope_changed(
 const DATABASE: &str =
     "it builds or serves the test database that every case of the target runs on";
 
-/// A changed path that builds or serves the target's test database. Any case of any package may
-/// read the database, so the change narrows the target to no package.
-fn database_path<'c>(loaded: &Loaded, target: &str, changes: &'c Changes) -> Option<&'c str> {
-    let compiled = &loaded.compiled;
-    if !compiled.has_database(target) {
-        return None;
-    }
-    let mut paths = changes.paths.iter().map(String::as_str);
-    paths.find(|path| compiled.database_read(target, path).is_some())
+/// A changed path that builds or serves the target's test database, as selection found it. Any
+/// case of any package may read the database, so the change narrows the target to no package.
+fn database_path(plan: &Plan, target: &str) -> Option<String> {
+    let names = |path: &&fastgate_workspace::select::PathTrace| {
+        path.databases.iter().any(|(name, ..)| name == target)
+    };
+    plan.paths.iter().find(names).map(|path| path.path.clone())
 }
 
 /// What a target runs when `readers` says who reads its `data` files.

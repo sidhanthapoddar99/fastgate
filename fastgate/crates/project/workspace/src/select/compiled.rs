@@ -148,12 +148,6 @@ impl Compiled {
         self.data.databases.get(name)?.0.first_match(path)
     }
 
-    /// Whether the target names a test database.
-    pub fn has_database(&self, target: &str) -> bool {
-        let target = self.data.model.targets.get(target);
-        target.is_some_and(|target| target.database.is_some())
-    }
-
     /// Every target `reads` glob or `rewrites` file that matches the path: the target and the
     /// index in its [`inputs`](crate::select::model::Target::inputs).
     pub fn read_hits<'a>(&'a self, path: &'a str) -> impl Iterator<Item = (&'a str, usize)> + 'a {

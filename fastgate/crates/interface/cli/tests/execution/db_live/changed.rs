@@ -99,3 +99,47 @@ fn a_migration_changed_while_the_cases_run_keeps_no_pass() {
         assert_eq!(project.ran(), ["a", "b"], "{text}");
     }
 }
+
+/// The run of the change, limited to `names`.
+fn changed_in(project: &Project, names: &[&str]) -> Value {
+    let mut args = vec!["run"];
+    args.extend(names);
+    args.extend(["--changed", "HEAD", "--json"]);
+    let out = project.command(&args).output().unwrap();
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        let err = String::from_utf8_lossy(&out.stderr);
+        panic!("{e}: {err}")
+    })
+}
+
+fn names(report: &Value) -> Vec<&str> {
+    let rows = report["targets"].as_array().into_iter().flatten();
+    rows.filter_map(|row| row["name"].as_str()).collect()
+}
+
+/// An opt-in target runs only when named, and then also for a change that only builds or serves its
+/// database, by its own name or by its boundary's.
+#[test]
+fn a_named_opt_in_target_runs_for_a_change_to_its_database() {
+    let project = Project::new();
+    narrow(&project);
+    let lane = "[target.db]\nboundary = 'lane-db'";
+    project.configure(lane, &format!("{lane}\nselection = 'opt-in'"));
+    commit(dir_of(&project), "the database's target is opt-in");
+    project.write("seed.sql", "-- two\n");
+    let report = changed_in(&project, &[]);
+    assert!(!names(&report).contains(&"db"), "automatic: {report}");
+    assert_eq!(project.ran(), [""; 0]);
+    let report = changed_in(&project, &["db"]);
+    assert_eq!(names(&report), ["db"], "{report}");
+    assert_eq!(project.ran(), ["a", "b"], "{report}");
+    let report = changed_in(&project, &["lane-db"]);
+    assert_eq!(names(&report), ["db"], "{report}");
+    assert_eq!(cache(&report, "db"), "reused", "{report}");
+    // A change that neither the target's lane nor its database holds leaves it out.
+    commit(dir_of(&project), "the seed");
+    project.write("other.txt", "one\n");
+    let report = changed_in(&project, &["db"]);
+    assert!(names(&report).is_empty(), "{report}");
+    assert_eq!(project.ran(), [""; 0]);
+}

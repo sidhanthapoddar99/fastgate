@@ -208,6 +208,20 @@ pub struct PathTrace {
     pub shadowed: Vec<RuleRef>,
 }
 
+impl PathTrace {
+    /// Each target whose test database the path builds or serves, with the reason that says so.
+    pub fn database_reasons(&self) -> impl Iterator<Item = (String, Reason)> + '_ {
+        self.databases.iter().map(|(target, database, pattern)| {
+            let why = Why::Database {
+                database: database.clone(),
+                pattern: pattern.clone(),
+            };
+            let path = Some(self.path.clone());
+            (target.clone(), Reason { path, why })
+        })
+    }
+}
+
 /// Which case of the selection produced the plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {

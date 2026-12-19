@@ -266,7 +266,7 @@ fn pick(model: &Model, traces: &[PathTrace]) -> Picked {
         let mut found = read_reasons(model, t);
         // A database path selects its targets and reaches nothing else, so it widens no other
         // target's narrowing, as a path that only an unrelated target reaches would.
-        found.extend(database_reasons(t));
+        found.extend(t.database_reasons());
         let mut names: Vec<String> = test_readers(model, t).map(|(n, _)| n.clone()).collect();
         let first = match &t.fate {
             Fate::Owned { rule, owner } => Some((rule, owner)),
@@ -329,18 +329,6 @@ fn read_reasons(model: &Model, t: &PathTrace) -> Vec<(String, Reason)> {
             (target.clone(), Reason { path, why })
         })
         .collect()
-}
-
-/// Each target whose test database the path builds or serves.
-fn database_reasons(t: &PathTrace) -> impl Iterator<Item = (String, Reason)> + '_ {
-    t.databases.iter().map(|(target, database, pattern)| {
-        let why = Why::Database {
-            database: database.clone(),
-            pattern: pattern.clone(),
-        };
-        let path = Some(t.path.clone());
-        (target.clone(), Reason { path, why })
-    })
 }
 
 /// Steps 3 and 4: each target the owner reaches or a `selects` group picks, with its chain.
