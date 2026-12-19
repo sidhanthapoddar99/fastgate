@@ -34,7 +34,7 @@ type Links = Vec<(PathBuf, PathBuf)>;
 #[derive(Default)]
 pub(super) struct Shared {
     kept: OnceLock<Arc<Kept>>,
-    entries: OnceLock<Result<Entries, Unkeyable>>,
+    entries: OnceLock<Result<Arc<Entries>, Unkeyable>>,
     /// Each listed link to a folder of the checkout, with that folder.
     linked: OnceLock<Arc<Links>>,
     ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
@@ -381,10 +381,10 @@ fn linked(listing: &Listing<'_>) -> Arc<Links> {
 }
 
 /// What Git ignores, asked once for all targets of the moment.
-fn entries<'l>(listing: &'l Listing<'_>, until: Instant) -> Result<&'l Entries, Unkeyable> {
+pub(super) fn entries(listing: &Listing<'_>, until: Instant) -> Result<Arc<Entries>, Unkeyable> {
     let entries = &listing.whole.entries;
-    let entries = entries.get_or_init(|| listing.files().ignored_entries(until));
-    entries.as_ref().map_err(Clone::clone)
+    let entries = entries.get_or_init(|| listing.files().ignored_entries(until).map(Arc::new));
+    entries.clone()
 }
 
 /// The ignored state as `wanted` asks for it, read once for every target that asks the same.
@@ -417,7 +417,7 @@ fn ignored(
             target.map(|name| fastgate_workspace::boundary::Scope::new(request.project, name));
         let scope = scope.transpose().map_err(Unkeyable)?;
         files
-            .ignored_for(entries, &key.0, until, scope)
+            .ignored_for(&entries, &key.0, until, scope)
             .map(Arc::new)
     };
     cell.get_or_init(read).clone()

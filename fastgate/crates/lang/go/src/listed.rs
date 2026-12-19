@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 /// The fields that `go list` prints: with every list of the files that a package is built from.
 pub(crate) const FILES: &[&str] = &[
     "-json=ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,CFiles,\
-CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles",
+CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,\
+EmbedFiles,EmbedPatterns,TestEmbedPatterns,XTestEmbedPatterns",
 ];
 
 /// The runner asks for imports, including those of tests. Leave them out of the size-limited
@@ -70,6 +71,12 @@ pub(crate) struct Listed {
     pub(crate) assembly: Vec<assembly::Sources>,
     /// A package of Go's own that builds C code, with the C flags that the person may set.
     pub(crate) standard_cgo: Option<String>,
+    /// Non-standard dependency packages with their directory and listed files, so locally vendored
+    /// packages join the pass key's exact files without walking unrelated vendor content.
+    pub(crate) foreign_packages: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// Whether any own package declares `//go:embed` patterns (which can match files inside
+    /// `testdata`, `.`-, or `_`-prefixed directories).
+    pub(crate) has_embeds: bool,
 }
 
 /// The packages in what `go list` printed.
@@ -77,11 +84,19 @@ pub(crate) fn read(printed: &str) -> Result<Listed, String> {
     let packages = Package::read(printed)?;
     let mut listed = Listed::default();
     for package in &packages {
+        if !package.standard {
+            listed.has_embeds |= package.has_embeds();
+        }
         if !package.own() {
             listed
                 .releases
                 .extend(package.module.iter().map(Module::release));
             listed.foreign_code(package);
+            if !package.standard && !package.dir.as_os_str().is_empty() {
+                listed
+                    .foreign_packages
+                    .push((package.dir.clone(), package.all_files()));
+            }
         } else if !package.test_main(&packages) {
             listed.own.push(package.inputs());
         }
@@ -142,15 +157,18 @@ impl Package {
         self.name == "main" && only && synthetic && packages.iter().any(beside)
     }
 
-    fn inputs(&self) -> Own {
-        let native = self.native();
-        let files = self
-            .files
+    fn all_files(&self) -> Vec<PathBuf> {
+        self.files
             .iter()
             .flat_map(|files| files.values())
             .flatten()
             .map(|name| self.dir.join(name))
-            .collect();
+            .collect()
+    }
+
+    fn inputs(&self) -> Own {
+        let native = self.native();
+        let files = self.all_files();
         // A test variant is named `p [p.test]`.
         let path = self.import_path.split(" [").next().unwrap_or_default();
         let module = self.module.as_ref();
