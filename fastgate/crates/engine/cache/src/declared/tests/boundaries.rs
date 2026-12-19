@@ -229,10 +229,37 @@ fn the_index_does_not_hash_skipped_paths_and_rechecks_the_same_set() {
     assert_eq!(first.files().hashed(), 7);
     assert!(first.files().file(Path::new("server/api.go")).is_none());
     assert!(first.files().file(Path::new("data/input.md")).is_some());
+    let before = Arc::clone(first.files());
     fs::write(root.join("server/api.go"), "other").unwrap();
     let next = first.next(deadline()).unwrap();
     assert!(next.moved().is_empty());
     assert!(next.files().file(Path::new("server/api.go")).is_none());
+    assert!(
+        !Arc::ptr_eq(&before, next.files()),
+        "editing an omitted regular file must advance the Files look"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn racy_forbidden_file_outside_boundary_is_never_opened() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = fixture();
+    let root = repo.path();
+    let secret = root.join("server/.env");
+    fs::write(&secret, "SECRET=1\n").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+    let project = project(root);
+    let request = request_for_project(&project, &project.root, &[]);
+    let first = boundary_look(&request).unwrap();
+    let state = first
+        .files()
+        .file(Path::new("server/.env"))
+        .expect("private file row");
+    assert_eq!(state.kind, crate::files::Kind::Private);
+    // Restore permissions so tempdir cleanup succeeds cleanly.
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 #[test]

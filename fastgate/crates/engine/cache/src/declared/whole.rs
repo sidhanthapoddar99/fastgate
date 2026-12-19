@@ -381,7 +381,10 @@ fn linked(listing: &Listing<'_>) -> Arc<Links> {
 }
 
 /// What Git ignores, asked once for all targets of the moment.
-fn entries<'l>(listing: &'l Listing<'_>, until: Instant) -> Result<&'l Entries, Unkeyable> {
+pub(super) fn entries<'l>(
+    listing: &'l Listing<'_>,
+    until: Instant,
+) -> Result<&'l Entries, Unkeyable> {
     let entries = &listing.whole.entries;
     let entries = entries.get_or_init(|| listing.files().ignored_entries(until));
     entries.as_ref().map_err(Clone::clone)

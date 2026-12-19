@@ -15,7 +15,7 @@ mod wide;
 
 use cache::Source;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Ask, Language, PassInputs, Settles, ToolQuery};
+use fastgate_run::language::{Ask, Language, PassInputs, SettledAnswer, Settles, ToolQuery};
 use fastgate_workspace::config::{Config, Run, RunKind};
 use fastgate_workspace::select::Changes;
 use runner::GoRunner;
@@ -104,6 +104,15 @@ impl Language for Go<'_> {
 
     fn settled_by(&self, query: &ToolQuery) -> Vec<Settles> {
         pass::settled_by(query)
+    }
+
+    fn settled_answer(
+        &self,
+        query: &ToolQuery,
+        answer: &str,
+        settlers: &[(&ToolQuery, &str)],
+    ) -> Option<SettledAnswer> {
+        pass::settled_answer(query, answer, settlers)
     }
 }
 

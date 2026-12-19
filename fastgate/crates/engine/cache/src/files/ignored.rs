@@ -114,6 +114,78 @@ struct Entry {
     folder: bool,
 }
 
+impl Entries {
+    /// Whether Git ignores any path inside `folder` (or an ancestor folder of `folder`),
+    /// excluding tool `outputs` and standalone private credential files. Returns `true`
+    /// fail-closed if `folder` cannot be resolved inside `root`.
+    pub fn has_under(&self, root: &Path, folder: &Path, outputs: &[PathBuf]) -> bool {
+        let Ok(real) = fastgate_base::path::canonical(folder) else {
+            return true;
+        };
+        let Ok(rel) = real.strip_prefix(root) else {
+            return true;
+        };
+        let Some(dir) = fastgate_base::path::slashes(rel) else {
+            return true;
+        };
+        let out_prefixes: Vec<String> = outputs
+            .iter()
+            .filter_map(|out| {
+                let resolved = fastgate_base::path::canonical(out).unwrap_or_else(|_| out.clone());
+                let rel = resolved.strip_prefix(root).ok()?;
+                let text = fastgate_base::path::slashes(rel)?;
+                (!text.is_empty()).then_some(text)
+            })
+            .collect();
+        self.ignored.iter().any(|entry| {
+            let under_dir = dir.is_empty()
+                || entry.path == dir
+                || path_within(&entry.path, &dir)
+                || (entry.folder && path_within(&dir, &entry.path));
+            if !under_dir {
+                return false;
+            }
+            if out_prefixes
+                .iter()
+                .any(|out| entry.path == *out || path_within(&entry.path, out))
+            {
+                return false;
+            }
+            if !entry.folder && fastgate_base::forbidden(Path::new(&entry.path)) {
+                return false;
+            }
+            if entry.folder {
+                let rel_to_dir = if dir.is_empty() {
+                    entry.path.as_str()
+                } else {
+                    entry
+                        .path
+                        .strip_prefix(&dir)
+                        .and_then(|rest| rest.strip_prefix('/'))
+                        .unwrap_or(&entry.path)
+                };
+                if hidden_dir(rel_to_dir) {
+                    return false;
+                }
+            }
+            true
+        })
+    }
+}
+
+/// Directories skipped by tool recursive package discovery (`.`-prefixed such as
+/// `.fastgate-settings` or `.vscode`, `_`-prefixed, and `testdata`). Any file inside one that a
+/// build actually reads is still listed in the answer's explicit `files` and rejected there.
+fn hidden_dir(path: &str) -> bool {
+    path.split('/')
+        .any(|part| part.starts_with('.') || part.starts_with('_') || part == "testdata")
+}
+
+fn path_within(path: &str, prefix: &str) -> bool {
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
 impl Files {
     /// Asks Git what it ignores now.
     pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {

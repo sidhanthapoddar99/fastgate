@@ -4,13 +4,29 @@ use super::Stop;
 use super::list::List;
 use super::pool::each;
 use super::seen::{Kind, Look, Seen};
-use super::stamp::quiet_before;
+use super::stamp::{OmittedStamp, Stamp, quiet_before};
+use crate::key::feed;
 use crate::outputs::excluded;
+use fastgate_base::forbidden;
+use fastgate_base::fs::{file, inspect, regular};
 use fastgate_workspace::boundary::Tracking;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Instant, SystemTime};
+
+/// Caps on hashing recently written regular files omitted by a scoped look.
+const MAX_RACY_OMITTED_FILES: usize = 32;
+const MAX_RACY_OMITTED_BYTES: u64 = 4 << 20;
+
+enum OmittedRow {
+    Quiet(OmittedStamp),
+    Racy(OmittedStamp, [u8; 32]),
+    Unprovable,
+}
 
 /// What a look found at each path.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,6 +73,9 @@ pub(super) struct Scan {
     pub(super) read: usize,
     /// How many of those an index could answer for next time, if it were written again.
     pub(super) stale: usize,
+    /// Revision digest of every regular file omitted by a scoped look, or `None` when an omitted
+    /// file was too recent to vouch for safely without reading it (such as a private file).
+    pub(super) omitted: Option<[u8; 32]>,
 }
 
 impl Scan {
@@ -113,6 +132,8 @@ pub(super) fn scan(
     let (until, listed, known) = (look.until, Arc::clone(&paths), was.clone());
     let untracked = Arc::clone(&list.trees[0].untracked);
     let places = Arc::new((0..paths.len()).collect());
+    let racy_files = Arc::new(AtomicUsize::new(0));
+    let racy_bytes = Arc::new(AtomicU64::new(0));
     let rows = each(places, until, move |&at: &usize| {
         let path = &listed[at];
         let hint = known.near(at, path).and_then(|at| known.seen[at]);
@@ -125,27 +146,128 @@ pub(super) fn scan(
         };
         if scopes.as_ref().is_some_and(|scope| !needs(scope)) {
             let full = look.root.join(path);
-            if std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file()) {
-                return Ok((None, false));
+            if let Ok(meta) = std::fs::symlink_metadata(&full)
+                && meta.is_file()
+                && !file::is_link(&meta)
+            {
+                let omitted = inspect_omitted(&look, path, &full, &meta, &racy_files, &racy_bytes);
+                return Ok((None, false, Some(omitted)));
             }
             // A symlink has separate identity and destination stamps. Leave it to
             // the regular link reader. The observer watches the physical path.
         }
-        row(&look, path, hint, vouched.get(path))
+        let (seen, fresh) = row(&look, path, hint, vouched.get(path))?;
+        Ok((seen, fresh, None))
     });
     let (mut read, mut stale) = (0, 0);
-    let rows = rows.into_iter().map(|row| {
-        let (seen, fresh) = row.unwrap_or(Err(Stop::Late))?;
+    let mut omitted_hash = Some(Sha256::new());
+    let mut collected = Vec::with_capacity(rows.len());
+    for (path, row) in paths.iter().zip(rows) {
+        let (seen, fresh, omitted) = match row {
+            Some(Ok(triple)) => triple,
+            Some(Err(err)) => {
+                collected.push(Err(err));
+                continue;
+            }
+            None => {
+                collected.push(Err(Stop::Late));
+                continue;
+            }
+        };
         read += usize::from(fresh);
         stale += usize::from(fresh && seen.is_some_and(|seen| seen.quiet));
-        Ok(seen)
-    });
+        if let Some(omitted) = omitted {
+            fold_omitted(&mut omitted_hash, path, omitted);
+        }
+        collected.push(Ok(seen));
+    }
     Ok(Scan {
-        rows: rows.collect(),
+        rows: collected,
         paths,
         read,
         stale,
+        omitted: omitted_hash.map(|hash| hash.finalize().into()),
     })
+}
+
+fn inspect_omitted(
+    look: &Look,
+    path: &str,
+    full: &Path,
+    meta: &std::fs::Metadata,
+    racy_files: &AtomicUsize,
+    racy_bytes: &AtomicU64,
+) -> OmittedRow {
+    let stamp = OmittedStamp::from_meta(meta);
+    if stamp.quiet(look.quiet) {
+        return OmittedRow::Quiet(stamp);
+    }
+    // Check forbidden paths before any ancestor walk or open.
+    let rel = Path::new(path);
+    if forbidden(rel) {
+        return OmittedRow::Unprovable;
+    }
+    if racy_files.fetch_add(1, Ordering::Relaxed) >= MAX_RACY_OMITTED_FILES {
+        return OmittedRow::Unprovable;
+    }
+    let size = meta.len();
+    if size > MAX_RACY_OMITTED_BYTES
+        || racy_bytes.fetch_add(size, Ordering::Relaxed) + size > MAX_RACY_OMITTED_BYTES
+    {
+        return OmittedRow::Unprovable;
+    }
+    // Verify plain non-link ancestors before opening.
+    let Ok(Some(checked)) = inspect::metadata(&look.root, rel) else {
+        return OmittedRow::Unprovable;
+    };
+    if !checked.is_file() || file::is_link(&checked) {
+        return OmittedRow::Unprovable;
+    }
+    match hash_racy_omitted(full, look.until) {
+        Some((opened_stamp, digest)) => OmittedRow::Racy(opened_stamp, digest),
+        None => OmittedRow::Unprovable,
+    }
+}
+
+fn hash_racy_omitted(full: &Path, until: Instant) -> Option<(OmittedStamp, [u8; 32])> {
+    let mut opened = regular::open(full).ok()??;
+    let before = Stamp::of(&opened).ok()?;
+    let mut hash = Sha256::new();
+    let mut buf = [0u8; 16 << 10];
+    loop {
+        if Instant::now() >= until {
+            return None;
+        }
+        match opened.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hash.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    let after_meta = opened.metadata().ok()?;
+    let after = Stamp::of(&opened).ok()?;
+    (before == after).then(|| (OmittedStamp::from_meta(&after_meta), hash.finalize().into()))
+}
+
+fn fold_omitted(hash: &mut Option<Sha256>, path: &str, row: OmittedRow) {
+    let Some(h) = hash.as_mut() else {
+        return;
+    };
+    match row {
+        OmittedRow::Quiet(stamp) => {
+            feed(h, b"q", path.as_bytes());
+            stamp.feed_into(h);
+        }
+        OmittedRow::Racy(stamp, digest) => {
+            feed(h, b"r", path.as_bytes());
+            stamp.feed_into(h);
+            h.update(digest);
+        }
+        OmittedRow::Unprovable => {
+            *hash = None;
+        }
+    }
 }
 
 /// What is at `path` now, the file Git vouches for if it does, and whether the look read it. `hint`
@@ -208,5 +330,6 @@ pub(super) fn widen(
         rows,
         read,
         stale,
+        omitted: None,
     }
 }

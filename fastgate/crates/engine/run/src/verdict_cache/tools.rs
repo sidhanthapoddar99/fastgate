@@ -10,10 +10,11 @@ mod shared;
 
 pub use shared::SharedMetadata;
 
-use crate::language::{Settles, ToolQuery};
+use crate::language::{SettledAnswer, Settles, ToolQuery};
+use fastgate_cache::declared::Listing;
 use fastgate_cache::files::Files;
 use fastgate_store::CaseKeys;
-use kept::{Earlier, Moment};
+use kept::{Earlier, EntriesRef, Moment};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Read;
@@ -196,22 +197,66 @@ impl Answers {
     /// file of the checkout moved since the phase before, which then made its snapshots under the
     /// same look, and each question of `settled_by` answers what it counts as it did then, the
     /// answer of the phase before is the answer. An empty `settled_by` asks the tool again.
+    #[cfg(test)]
     pub(super) fn ask_settled(
         &self,
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         (files, settled_by): (&Arc<Files>, &[Settles]),
     ) -> Result<String, String> {
-        let kept = || self.kept(query, (effective, env), (files, settled_by));
+        let ignored = || {
+            files
+                .ignored_entries(Instant::now() + LIMIT)
+                .ok()
+                .map(EntriesRef::Owned)
+        };
+        let kept = || {
+            self.kept(
+                query,
+                (effective, env),
+                (files, settled_by),
+                ignored,
+                |_, _| Some(SettledAnswer::default()),
+            )
+        };
+        self.answer(query, (effective, env), LIMIT, kept)
+    }
+
+    /// Like [`Self::ask_settled`], sharing `listing`'s Git-ignored inventory and validating
+    /// `answer_rests_on` for the earlier answer.
+    pub(super) fn ask_settled_at(
+        &self,
+        query: &ToolQuery,
+        (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
+        (listing, settled_by): (&Listing<'_>, &[Settles]),
+        answer_rests_on: impl FnOnce(&str, &[(&ToolQuery, &str)]) -> Option<SettledAnswer>,
+    ) -> Result<String, String> {
+        let ignored = || {
+            listing
+                .ignored_entries(Instant::now() + LIMIT)
+                .ok()
+                .map(EntriesRef::Borrowed)
+        };
+        let kept = || {
+            self.kept(
+                query,
+                (effective, env),
+                (listing.files(), settled_by),
+                ignored,
+                answer_rests_on,
+            )
+        };
         self.answer(query, (effective, env), LIMIT, kept)
     }
 
     /// The answer of the phase before to `query`, when it still holds.
-    fn kept(
+    fn kept<'l>(
         &self,
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         (files, settled_by): (&Arc<Files>, &[Settles]),
+        ignored: impl FnOnce() -> Option<EntriesRef<'l>>,
+        answer_rests_on: impl FnOnce(&str, &[(&ToolQuery, &str)]) -> Option<SettledAnswer>,
     ) -> Option<String> {
         // A question that settles itself would wait for its own answer.
         let itself = settled_by.iter().any(|by| by.query == *query);
@@ -221,6 +266,7 @@ impl Answers {
         let earlier = self.earlier.as_ref()?;
         let asked = |query: &ToolQuery| (query.clone(), effective.to_vec());
         let answer = earlier.answer(&asked(query), files)?;
+        let mut fresh = Vec::with_capacity(settled_by.len());
         for by in settled_by {
             let was = earlier.answer(&asked(&by.query), files)?;
             let now = self.ask(&by.query, effective, env).ok()?;
@@ -232,6 +278,15 @@ impl Answers {
             if !named.iter().all(|path| kept::holds(files, path)) {
                 return None;
             }
+            fresh.push((&by.query, now));
+        }
+        let settlers: Vec<(&ToolQuery, &str)> = fresh
+            .iter()
+            .map(|(q, answer)| (*q, answer.as_str()))
+            .collect();
+        let rests = answer_rests_on(answer, &settlers)?;
+        if !kept::holds_answer(files, ignored, &rests) {
+            return None;
         }
         Some(answer.to_owned())
     }

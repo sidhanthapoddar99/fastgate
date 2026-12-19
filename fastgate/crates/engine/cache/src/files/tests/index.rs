@@ -194,6 +194,7 @@ fn a_row_a_look_left_out_is_kept_and_vouches_only_for_its_own_bytes() {
         rows: only_a.collect(),
         read: 0,
         stale: 0,
+        omitted: None,
     };
     store::write_keeping(&index, &fixture.root, &scan, Some(&kept)).expect("written");
     let carried = store::read(&index, &fixture.root).expect("an index").table;

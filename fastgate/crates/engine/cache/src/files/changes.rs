@@ -59,7 +59,7 @@ impl Files {
         let mut list = list(&self.repo, &look)?;
         let head = list.heads != self.heads;
         let scan = scan(look, &mut list, &self.table, self.scopes.clone())?;
-        let (read, stale) = (scan.read, scan.stale);
+        let (read, stale, omitted) = (scan.read, scan.stale, scan.omitted);
         let table = scan.finish()?;
         let mut moved = moved(&self.table, &table);
         if head {
@@ -70,7 +70,8 @@ impl Files {
             .iter()
             .map(|tree| &tree.folders)
             .eq(list.trees.iter().map(|tree| &tree.folders));
-        if moved.is_empty() && same_folders {
+        let same_omitted = self.omitted.is_some() && self.omitted == omitted;
+        if moved.is_empty() && same_folders && same_omitted {
             return Ok(None);
         }
         let mut unwritten = self.unwritten + stale;
@@ -80,6 +81,7 @@ impl Files {
                 rows: table.seen.iter().map(|seen| Ok(*seen)).collect(),
                 read: 0,
                 stale: 0,
+                omitted,
             });
             unwritten = 0;
         }
@@ -100,6 +102,7 @@ impl Files {
             kept: self.kept.clone(),
             hashed: read,
             unwritten,
+            omitted,
         };
         Ok(Some((files, moved)))
     }
@@ -141,6 +144,7 @@ impl Files {
             kept: self.kept.clone(),
             hashed: self.hashed + read,
             unwritten,
+            omitted: None,
         })
     }
 

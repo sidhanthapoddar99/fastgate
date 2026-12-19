@@ -242,3 +242,36 @@ fn the_list_is_kept_only_while_the_look_holds_the_files_that_name_the_modules() 
         assert_eq!(answers.calls(), calls, "{place}");
     }
 }
+
+#[test]
+fn holds_rejects_linked_parents_and_private_paths() {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    std::fs::create_dir(root.join("real")).unwrap();
+    std::fs::write(root.join("real/modules.txt"), "# v\n").unwrap();
+    let linked = fastgate_base::fs::link::symlink(&root.join("real"), &root.join("vendor")).is_ok();
+    std::fs::write(root.join(".env"), "SECRET=1\n").unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    assert!(
+        Command::new("git")
+            .args(["add", "--", "real/modules.txt", ".env"])
+            .current_dir(&root)
+            .env_clear()
+            .env("PATH", &path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let files = fixture.look();
+    assert!(super::holds(&files, &root.join("real/modules.txt")));
+    if linked {
+        assert!(
+            !super::holds(&files, &root.join("vendor/modules.txt")),
+            "linked parent must be rejected even when target is tracked"
+        );
+    }
+    assert!(
+        !super::holds(&files, &root.join(".env")),
+        "forbidden credential path must be rejected"
+    );
+}

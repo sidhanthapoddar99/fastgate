@@ -8,7 +8,7 @@ use crate::goflags;
 use crate::listed::{self, Listed};
 use crate::settings::Settings;
 use fastgate_base::executable::{candidates, is_executable};
-use fastgate_run::language::{Ask, Ignored, PassInputs, Settles, ToolQuery};
+use fastgate_run::language::{Ask, Ignored, PassInputs, SettledAnswer, Settles, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -198,15 +198,61 @@ pub(crate) fn settled_by(asked: &ToolQuery) -> Vec<Settles> {
     vec![release, settings]
 }
 
-/// The files that name the main modules, `go.mod` and `go.work`, as `go env -json` printed them.
-/// Each one decides the list, also one outside the checkout. `None` for text that is not settings.
+/// The files that name the main module and vendor list, as `go env -json` printed them.
+/// Workspace mode loads every member's manifest (including members outside the checkout or without
+/// listed packages), and GOPATH / outside-module runs have no single manifest, so both return
+/// `None` and ask Go afresh across phases.
 fn module_files(printed: &str) -> Option<Vec<PathBuf>> {
     let settings = Settings::read(printed).ok()?;
-    let named = ["GOMOD", "GOWORK"].map(|name| settings.get(name));
-    let named = named
-        .into_iter()
-        .filter(|file| !matches!(*file, "" | "off"));
-    Some(named.map(PathBuf::from).collect())
+    if !matches!(settings.get("GOWORK"), "" | "off") {
+        return None;
+    }
+    let gomod = settings.get("GOMOD");
+    if matches!(gomod, "" | "off" | "/dev/null" | "NUL") {
+        return None;
+    }
+    let mut files = vec![PathBuf::from(gomod)];
+    if let Some(vendor) = settings.vendor() {
+        files.push(vendor);
+    }
+    Some(files)
+}
+
+/// The checkout files and module folders that an earlier `go list` answer rests on: every own or
+/// replaced module's `go.mod`, every listed source/embed file, and every own module folder (so an
+/// external `replace`, a Git-ignored listed source file, or an unexpected Git-ignored entry under
+/// the module asks Go afresh).
+pub(crate) fn settled_answer(
+    asked: &ToolQuery,
+    printed: &str,
+    settlers: &[(&ToolQuery, &str)],
+) -> Option<SettledAnswer> {
+    let lists = asked.program == "go" && asked.args.first().is_some_and(|word| word == "list");
+    if !lists {
+        return Some(SettledAnswer::default());
+    }
+    let listed = listed::read(printed).ok()?;
+    if listed.own.is_empty() {
+        return None;
+    }
+    let mut files = BTreeSet::new();
+    let mut folders = BTreeSet::new();
+    for own in listed.own {
+        folders.insert(own.module);
+        files.extend(own.go_mod);
+        files.extend(own.files);
+    }
+    let outputs = settlers
+        .iter()
+        .find(|(query, _)| query.program == "go" && query.args == SETTINGS)
+        .and_then(|(_, raw)| Settings::read(raw).ok())
+        .map(|settings| settings.outputs(&asked.cwd))
+        .unwrap_or_default();
+    Some(SettledAnswer {
+        files: files.into_iter().collect(),
+        folders: folders.into_iter().collect(),
+        outputs,
+    })
 }
 
 /// The settings that `go env -json` printed, as a key holds them. Text that is not settings counts

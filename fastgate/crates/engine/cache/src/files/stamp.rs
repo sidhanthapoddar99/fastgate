@@ -125,6 +125,59 @@ impl Stamp {
     }
 }
 
+/// Metadata revision of a regular file omitted by a scoped look, taken from `Metadata` alone
+/// without extra opens or syscalls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OmittedStamp {
+    device: u64,
+    inode: u64,
+    size: u64,
+    mode: u32,
+    written: Time,
+    changed: Time,
+}
+
+impl OmittedStamp {
+    pub(super) fn from_meta(meta: &Metadata) -> Self {
+        let (written, changed) = times(meta);
+        #[cfg(unix)]
+        let (device, inode) = {
+            let id = file::id_from_metadata(meta);
+            (id.device, id.inode)
+        };
+        #[cfg(windows)]
+        let (device, inode) = (0, 0);
+        Self {
+            device,
+            inode,
+            size: meta.len(),
+            mode: file::attributes(meta),
+            written,
+            changed,
+        }
+    }
+
+    pub(super) fn quiet(&self, before: Time) -> bool {
+        self.written.max(self.changed) < before
+    }
+
+    pub(super) fn feed_into(&self, hash: &mut Sha256) {
+        let numbers = [
+            self.device,
+            self.inode,
+            self.size,
+            u64::from(self.mode),
+            self.written.0.cast_unsigned(),
+            self.written.1.cast_unsigned(),
+            self.changed.0.cast_unsigned(),
+            self.changed.1.cast_unsigned(),
+        ];
+        for number in numbers {
+            hash.update(number.to_le_bytes());
+        }
+    }
+}
+
 fn present<T>(found: io::Result<T>) -> io::Result<Option<T>> {
     match found {
         Ok(found) => Ok(Some(found)),

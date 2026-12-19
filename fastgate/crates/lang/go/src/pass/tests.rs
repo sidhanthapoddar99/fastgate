@@ -189,10 +189,59 @@ fn the_list_rests_on_the_files_that_name_the_modules() {
     };
     let named = |module, work| (settings.rests_on)(&printed(module, work));
     assert_eq!(named("/w/go.mod", ""), Some(paths(&["/w/go.mod"])));
-    let both = Some(paths(&["/w/go.mod", "/far/go.work"]));
-    assert_eq!(named("/w/go.mod", "/far/go.work"), both);
+    assert_eq!(
+        named("/w/go.mod", "/far/go.work"),
+        None,
+        "workspace mode loads sibling manifests outside go.work itself"
+    );
+    assert_eq!(named("", ""), None, "no module cannot vouch for go list");
+    assert_eq!(
+        named("/dev/null", ""),
+        None,
+        "devnull GOMOD is outside a module"
+    );
     assert_eq!(named("/w/go.mod", "off"), Some(paths(&["/w/go.mod"])));
     assert_eq!((settings.rests_on)("not settings"), None);
+
+    // When `vendor/modules.txt` sits beside `go.mod`, it joins `rests_on` too.
+    let dir = tempfile::tempdir().expect("module dir");
+    let gomod = dir.path().join("go.mod");
+    let vendor = dir.path().join("vendor/modules.txt");
+    std::fs::write(&gomod, "module x\n").expect("go.mod");
+    std::fs::create_dir_all(vendor.parent().expect("vendor")).expect("vendor dir");
+    std::fs::write(&vendor, "# vendor\n").expect("modules.txt");
+    assert_eq!(
+        named(gomod.to_str().expect("utf8"), "off"),
+        Some(vec![gomod, vendor])
+    );
+}
+
+#[test]
+fn settled_answer_names_own_module_manifests_files_folders_and_outputs() {
+    let list = ToolQuery::new("go", ["list", "-deps", "-test", "./..."], "/w");
+    let env_query = ToolQuery::new("go", SETTINGS, "/w");
+    let env_json = serde_json::to_string(&BTreeMap::from([
+        ("GOMOD", "/w/go.mod"),
+        ("GOCACHE", "/tmp/gocache"),
+        ("GOTMPDIR", "tmp-go"),
+    ]))
+    .expect("json");
+    let printed = r#"
+{"ImportPath":"x/a","Name":"a","Dir":"/w/a","Module":{"Main":true,"Dir":"/w","GoMod":"/w/go.mod"},"GoFiles":["a.go"],"EmbedFiles":["embed.txt"]}
+{"ImportPath":"y/b","Name":"b","Dir":"/outside/b","Module":{"Main":false,"Dir":"/outside","GoMod":"/outside/go.mod","Replace":{"Dir":"/outside","GoMod":"/outside/go.mod"}},"GoFiles":["b.go"]}
+"#;
+    let settled =
+        settled_answer(&list, printed, &[(&env_query, env_json.as_str())]).expect("settled");
+    assert!(settled.files.contains(&PathBuf::from("/w/go.mod")));
+    assert!(settled.files.contains(&PathBuf::from("/w/a/a.go")));
+    assert!(settled.files.contains(&PathBuf::from("/w/a/embed.txt")));
+    assert!(settled.files.contains(&PathBuf::from("/outside/go.mod")));
+    assert!(settled.files.contains(&PathBuf::from("/outside/b/b.go")));
+    assert!(settled.folders.contains(&PathBuf::from("/w")));
+    assert!(settled.folders.contains(&PathBuf::from("/outside")));
+    assert!(settled.outputs.contains(&PathBuf::from("/tmp/gocache")));
+    assert!(settled.outputs.contains(&PathBuf::from("/w/tmp-go")));
+    assert!(settled_answer(&list, "", &[]).is_none());
 }
 
 #[test]

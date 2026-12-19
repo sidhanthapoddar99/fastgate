@@ -170,6 +170,14 @@ impl<'a> Listing<'a> {
         &self.files
     }
 
+    /// What Git ignores at this listing's moment, queried once per listing.
+    pub fn ignored_entries(
+        &self,
+        until: Instant,
+    ) -> Result<&crate::files::ignored::Entries, Unkeyable> {
+        super::whole::entries(self, until)
+    }
+
     /// The one answer to which paths of this look's checkout are outputs of the target that
     /// `request` describes: what its tools and its steps write, and what every target leaves out.
     pub fn outputs(&self, request: &Request<'_>) -> Result<Outputs, Unkeyable> {

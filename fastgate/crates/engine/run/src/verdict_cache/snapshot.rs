@@ -253,7 +253,7 @@ impl Reader<'_> {
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
-                .derived(target, (environment, launched), listing.files())?
+                .derived(target, (environment, launched), listing)?
                 .unwrap_or_default(),
         };
         // The key of a target that may read any listed file in its reach needs the bytes of each.
@@ -400,13 +400,13 @@ impl Reader<'_> {
         Ok((facts, reach.engines))
     }
 
-    /// What the target's language adds to its inputs at the look `files`, `None` for a command,
+    /// What the target's language adds to its inputs at `listing`, `None` for a command,
     /// which has none. A language that cannot name its toolchain proves no pass.
     fn derived(
         &self,
         target: &str,
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
-        files: &Arc<Files>,
+        listing: &Listing<'_>,
     ) -> Result<Option<PassInputs>, Unkeyable> {
         let run = &self.loaded.config.runs[target];
         if matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_)) {
@@ -414,9 +414,13 @@ impl Reader<'_> {
         }
         let ask = |query: &ToolQuery| {
             let settled_by = self.languages.settled_by(run, query);
-            let place = (files, &settled_by[..]);
-            self.answers
-                .ask_settled(query, (environment, launched), place)
+            let place = (listing, &settled_by[..]);
+            self.answers.ask_settled_at(
+                query,
+                (environment, launched),
+                place,
+                |answer, settlers| self.languages.settled_answer(run, query, answer, settlers),
+            )
         };
         self.languages
             .pass_inputs(&self.loaded.root, run, launched, &ask)

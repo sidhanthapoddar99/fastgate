@@ -7,7 +7,8 @@
 //! the tool again.
 
 use super::{AnswerCell, Asked};
-use fastgate_cache::files::{Files, Kind};
+use crate::language::SettledAnswer;
+use fastgate_cache::files::{Files, Kind, ignored::Entries};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -68,17 +69,73 @@ impl Earlier {
     }
 }
 
-/// Whether the look `files` holds the file at `path`: it lies in the checkout, and the look lists it,
-/// so it would have seen the file change. Git ignores no such file.
+/// Whether the look `files` holds the plain file at `path`: neither `path` nor its resolved target
+/// is a private credential path, no ancestor inside the checkout is a symlink or reparse point,
+/// and the look lists and vouches for it (so Git does not ignore it and any edit advances the look).
 pub(super) fn holds(files: &Files, path: &Path) -> bool {
+    if fastgate_base::forbidden(path) {
+        return false;
+    }
+    if let Ok(raw_inside) = path.strip_prefix(files.root())
+        && !fastgate_base::fs::inspect::regular(files.root(), raw_inside).unwrap_or(false)
+    {
+        return false;
+    }
     let Ok(real) = fastgate_base::path::canonical(path) else {
         return false;
     };
+    if fastgate_base::forbidden(&real) {
+        return false;
+    }
     let Ok(inside) = real.strip_prefix(files.root()) else {
         return false;
     };
-    let state = files.file(inside);
-    state.is_some_and(|state| state.kind != Kind::Absent)
+    if !fastgate_base::fs::inspect::regular(files.root(), inside).unwrap_or(false) {
+        return false;
+    }
+    match files.file(inside) {
+        Some(state) => state.kind == Kind::File,
+        None => files.lists(inside) && files.omitted_vouched(),
+    }
+}
+
+/// Whether every file and module folder named by a settled answer still holds under `files` and
+/// the moment's Git-ignored `entries`.
+pub(super) fn holds_answer<'l>(
+    files: &Files,
+    ignored: impl FnOnce() -> Option<EntriesRef<'l>>,
+    answer: &SettledAnswer,
+) -> bool {
+    if !answer.files.iter().all(|path| holds(files, path)) {
+        return false;
+    }
+    if answer.folders.is_empty() {
+        return true;
+    }
+    let Some(entries) = ignored() else {
+        return false;
+    };
+    !answer.folders.iter().any(|folder| {
+        entries
+            .as_ref()
+            .has_under(files.root(), folder, &answer.outputs)
+    })
+}
+
+pub(super) enum EntriesRef<'a> {
+    Borrowed(&'a Entries),
+    #[cfg(test)]
+    Owned(Entries),
+}
+
+impl AsRef<Entries> for EntriesRef<'_> {
+    fn as_ref(&self) -> &Entries {
+        match self {
+            Self::Borrowed(entries) => entries,
+            #[cfg(test)]
+            Self::Owned(entries) => entries,
+        }
+    }
 }
 
 #[cfg(test)]

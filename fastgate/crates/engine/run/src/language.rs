@@ -57,6 +57,17 @@ pub struct Settles {
     pub rests_on: fn(&str) -> Option<Vec<PathBuf>>,
 }
 
+/// Checkout paths that a previously settled tool answer rests on.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SettledAnswer {
+    /// Plain files that must be held by the checkout's look (neither external nor Git-ignored).
+    pub files: Vec<PathBuf>,
+    /// Folders inside the checkout that must hold no unexpected Git-ignored entries.
+    pub folders: Vec<PathBuf>,
+    /// Build-output folders (such as `GOCACHE`) excluded from the ignored-entry check.
+    pub outputs: Vec<PathBuf>,
+}
+
 /// Runs a language's question and gives what the tool printed. Questions may be asked from several
 /// threads at once.
 pub type Ask<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + Sync + 'a;
@@ -181,6 +192,17 @@ pub trait Language: Sync {
     fn settled_by(&self, _query: &ToolQuery) -> Vec<Settles> {
         Vec::new()
     }
+
+    /// Checkout paths that an earlier `answer` to `query` rests on, given the fresh answers of its
+    /// settling questions. `None` means the answer cannot be vouched for and must be asked again.
+    fn settled_answer(
+        &self,
+        _query: &ToolQuery,
+        _answer: &str,
+        _settlers: &[(&ToolQuery, &str)],
+    ) -> Option<SettledAnswer> {
+        Some(SettledAnswer::default())
+    }
 }
 
 /// Where a target's build outputs go. One crate decides it for every target, because the build
@@ -271,6 +293,17 @@ impl<'a> Languages<'a> {
     pub fn settled_by(&self, run: &Run, query: &ToolQuery) -> Vec<Settles> {
         self.of(run)
             .map_or_else(Vec::new, |language| language.settled_by(query))
+    }
+
+    /// Checkout paths that an earlier `answer` to `query` rests on, from its own language.
+    pub fn settled_answer(
+        &self,
+        run: &Run,
+        query: &ToolQuery,
+        answer: &str,
+        settlers: &[(&ToolQuery, &str)],
+    ) -> Option<SettledAnswer> {
+        self.of(run)?.settled_answer(query, answer, settlers)
     }
 
     /// Every language's unexported variable prefixes.

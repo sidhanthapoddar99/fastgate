@@ -333,13 +333,18 @@ impl<'a> Run<'a> {
     /// look ended, then the config and each target's cache generation, read once more.
     fn confirm_all(&mut self, matched: Vec<Matched>, lookups: Listing<'a>, decided: &mut Decided) {
         if self.answers.has_shared() {
-            // A worker that matched a cached pass using coordinator pre-run metadata asks Cargo
+            // A worker that matched a cached pass using coordinator pre-run metadata asks tools
             // fresh before confirming reuse.
             self.answers.reset();
+        } else {
+            // Advance the phase so confirmation re-asks settling probes (such as `go version` and
+            // `go env -json`) fresh instead of reusing memoized before-lookup cells.
+            self.answers.next_phase();
         }
         let confirmations = match lookups.next(until()) {
             Ok(confirmations) => confirmations,
             Err(why) => {
+                self.answers.reset();
                 for found in matched {
                     self.refuse(&found.looked.target, why.0.clone());
                 }
@@ -360,10 +365,14 @@ impl<'a> Run<'a> {
             pending.before.verify_unchanged(&after, None)
         });
         let mut confirmed = Vec::new();
+        let mut changed = false;
         for (found, outcome) in matched.into_iter().zip(outcomes) {
             match outcome {
                 Ok(()) => confirmed.push(found),
-                Err(why) => self.refuse(&found.looked.target, why.0),
+                Err(why) => {
+                    changed = true;
+                    self.refuse(&found.looked.target, why.0);
+                }
             }
         }
         // One config check after every second look covers each of them.
@@ -380,6 +389,7 @@ impl<'a> Run<'a> {
         });
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
             if let Err(why) = outcome {
+                changed = true;
                 self.refuse(&found.looked.target, why.0);
                 continue;
             }
@@ -394,6 +404,10 @@ impl<'a> Run<'a> {
                     decided.sampled.insert(target);
                 }
             }
+        }
+        if changed {
+            // Discard settling answers from a changed snapshot so later phases start clean.
+            self.answers.reset();
         }
     }
 

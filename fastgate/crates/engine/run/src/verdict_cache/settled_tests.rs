@@ -3,7 +3,9 @@
 //! answer the same. Otherwise it asks again, and a change during the run stores no pass.
 
 use super::{Run, Scope, check::Checks};
-use crate::language::{Ask, Ignored, Language, Languages, PassInputs, Settles, ToolQuery};
+use crate::language::{
+    Ask, Ignored, Language, Languages, PassInputs, SettledAnswer, Settles, ToolQuery,
+};
 use crate::session::{Report, TargetReport};
 use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -19,15 +21,23 @@ static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
 /// settle. Each prints a file beside the checkout, and notes in `ran` that it ran.
 struct StubGo {
     beside: PathBuf,
+    list_override: Option<String>,
 }
 
 impl StubGo {
     fn question(&self, cwd: &Path, name: &str) -> ToolQuery {
         let shown = |name: &str| self.beside.join(name).display().to_string();
         let (ran, file) = (shown("ran"), shown(name));
+        let script = if name == "list" {
+            self.list_override
+                .clone()
+                .unwrap_or_else(|| format!("echo {name} >> {ran}; cat {file}"))
+        } else {
+            format!("echo {name} >> {ran}; cat {file}")
+        };
         ToolQuery {
             program: "sh".into(),
-            args: vec!["-c".into(), format!("echo {name} >> {ran}; cat {file}")],
+            args: vec!["-c".into(), script],
             cwd: cwd.to_owned(),
         }
     }
@@ -89,6 +99,25 @@ impl Language for StubGo {
         });
         settles.collect()
     }
+
+    fn settled_answer(
+        &self,
+        query: &ToolQuery,
+        _answer: &str,
+        _settlers: &[(&ToolQuery, &str)],
+    ) -> Option<SettledAnswer> {
+        let lists = query
+            .args
+            .last()
+            .is_some_and(|words| words.ends_with("/list"));
+        if !lists {
+            return Some(SettledAnswer::default());
+        }
+        Some(SettledAnswer {
+            folders: vec![query.cwd.join("pkg")],
+            ..SettledAnswer::default()
+        })
+    }
 }
 
 struct Checkout {
@@ -127,7 +156,10 @@ impl Checkout {
             loaded,
             home: Home::fixture(dir.path().join("home")),
             env: BTreeMap::from([("PATH".to_owned(), path)]),
-            go: StubGo { beside },
+            go: StubGo {
+                beside,
+                list_override: None,
+            },
             dir,
         };
         checkout.tool("version", "go1.27.4");
@@ -222,7 +254,8 @@ fn the_list_from_before_the_commands_keys_the_pass_they_prove() {
     );
     assert!(why.contains(STORED), "{why}");
     let (ran, why) = checkout.run("second", || {});
-    assert_eq!((ran, why.as_str()), ((2, 3), "reused"));
+    // Confirmation re-asks `env` fresh while still reusing `list` from `before`.
+    assert_eq!((ran, why.as_str()), ((2, 4), "reused"));
 }
 
 #[test]
@@ -242,4 +275,80 @@ fn settings_changed_during_the_run_ask_the_list_again_and_store_nothing() {
     let (ran, why) = checkout.run("first", change);
     assert_eq!(ran, (2, 2), "{why}");
     assert!(!why.contains(STORED), "{why}");
+}
+
+#[test]
+fn warm_hit_confirmation_rejects_stale_pass_when_settings_change_during_listing() {
+    let checkout = Checkout::new();
+    let (_, why) = checkout.run("first", || {});
+    assert!(why.contains(STORED), "{why}");
+    // Simulate an external settings file changing while `list` runs, after `env` read the old
+    // value: confirmation must re-ask `env` fresh and refuse the warm pass.
+    let env_file = checkout.go.beside.join("env");
+    let list_script = format!(
+        "echo list >> {}; printf '{{\"GOOS\":\"darwin\"}}' > {}; cat {}",
+        checkout.go.beside.join("ran").display(),
+        env_file.display(),
+        checkout.go.beside.join("list").display(),
+    );
+    let go = StubGo {
+        beside: checkout.go.beside.clone(),
+        list_override: Some(list_script),
+    };
+    let languages = Languages::new().with(&go);
+    let dir = Folder::claim(&checkout.dir.path().join("second")).unwrap();
+    let options = checkout.loaded.options.clone();
+    let scope = Scope {
+        loaded: &checkout.loaded,
+        scoped: &NONE,
+        home: &checkout.home,
+        project: &checkout.project,
+        run_id: "test-run-2",
+        dir: &dir,
+        languages: &languages,
+        shadow: false,
+        repo: fastgate_workspace::git::Repo::open(&checkout.loaded.root).unwrap(),
+    };
+    let mut run = Run::new(scope, Box::new(move || Some(options.clone()))).unwrap();
+    run.checks = Checks::Drawn;
+    let decided = run.decide_all(&checkout.asked());
+    assert!(
+        decided.reused.is_empty(),
+        "stale warm hit must be rejected when settings changed during listing"
+    );
+    assert!(
+        go.ran("env") >= 4,
+        "confirmation must re-ask settings fresh (ran env {} times)",
+        go.ran("env")
+    );
+}
+
+#[test]
+fn out_of_scope_file_edit_during_run_asks_list_again() {
+    let checkout = Checkout::new();
+    let root = checkout.loaded.root.clone();
+    fs::create_dir_all(root.join("other")).unwrap();
+    fs::write(root.join("other/lib.go"), "package other\n").unwrap();
+    super::tests::committed_checkout(&root);
+    let edit_outside_boundary =
+        || fs::write(root.join("other/lib.go"), "package other\n// edited\n").unwrap();
+    let (ran, why) = checkout.run("first", edit_outside_boundary);
+    assert_eq!(
+        ran.0, 2,
+        "editing an out-of-scope file must ask list again instead of reusing: {why}"
+    );
+}
+
+#[test]
+fn ignored_file_under_module_asks_list_again() {
+    let checkout = Checkout::new();
+    let root = checkout.loaded.root.clone();
+    fs::write(root.join(".gitignore"), "*.gen.go\n").unwrap();
+    super::tests::committed_checkout(&root);
+    let write_ignored = || fs::write(root.join("pkg/extra.gen.go"), "package pkg\n").unwrap();
+    let (ran, why) = checkout.run("first", write_ignored);
+    assert_eq!(
+        ran.0, 2,
+        "adding an ignored file under the module must ask list again: {why}"
+    );
 }
