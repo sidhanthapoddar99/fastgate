@@ -1,7 +1,7 @@
 //! What a target's key holds beside its declaration: the programs its runner starts, the files a
 //! per-file target runs, and the steps it needs.
 
-use super::tools::{Answers, NO_ANSWER};
+use super::tools::Answers;
 use crate::language::ToolQuery;
 use fastgate_cache::{Unkeyable, declared::Which};
 use fastgate_diag::Location;
@@ -160,10 +160,6 @@ pub(super) fn which<'a>(
 ) -> Box<Which<'a>> {
     Box::new(move |manager, name| {
         let query = ToolQuery::new(manager.to_string_lossy(), ["which", name], cwd);
-        match answers.ask(&query, effective, launched) {
-            Ok(path) => Ok(Some(path)),
-            Err(why) if why.ends_with(NO_ANSWER) => Ok(None),
-            Err(why) => Err(why),
-        }
+        super::tools::manager_answer(answers.ask(&query, effective, launched))
     })
 }

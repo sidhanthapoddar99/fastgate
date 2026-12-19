@@ -37,7 +37,7 @@ pub use reach::check_data_names;
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
-pub use tools::{SharedMetadata, run as ask_tool};
+pub use tools::{LIMIT as TOOL_LIMIT, SharedMetadata, manager_answer, run as ask_tool};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, run_redactor};

@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 /// How long one question may take. A tool that stalls, such as Cargo waiting on a lock another
 /// build holds, makes the target run fresh instead of holding the run. Go's list of a large project
 /// reads thousands of folders, which takes half a minute while the disk has none of them at hand.
-const LIMIT: Duration = Duration::from_secs(60);
+pub const LIMIT: Duration = Duration::from_secs(60);
 
 /// The most a tool may print. A larger answer is refused, never cut.
 const MAX_BYTES: u64 = 32 << 20;
@@ -36,6 +36,16 @@ const MAX_BYTES: u64 = 32 << 20;
 /// How the reason ends when a tool ran to its end and gave no answer, such as a version manager that
 /// starts nothing here. Every other reason says the question itself failed.
 pub(super) const NO_ANSWER: &str = "did not succeed";
+
+/// A version manager's answer to which file it starts: `None` when it ran to its end and starts
+/// none here, an error when the question itself failed.
+pub fn manager_answer(asked: Result<String, String>) -> Result<Option<String>, String> {
+    match asked {
+        Ok(path) => Ok(Some(path)),
+        Err(why) if why.ends_with(NO_ANSWER) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
 
 type Asked = (ToolQuery, Vec<(OsString, OsString)>);
 type AnswerCell = Arc<OnceLock<Result<String, String>>>;

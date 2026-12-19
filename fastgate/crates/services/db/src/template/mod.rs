@@ -19,6 +19,7 @@ use crate::spec::Database;
 use crate::wire::{Conn, ident as q, literal};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 const KEY_FORMAT: &str = "fast-gate-db template 5";
@@ -45,6 +46,35 @@ pub const BUILD_PASSES: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "TMPDIR"]
 /// The variables of the caller's environment that change what a build makes, so the key hashes their
 /// values: the build sees them as they are.
 pub const BUILD_KEYED: &[&str] = &["LANG", "LC_ALL", "LC_COLLATE", "LC_CTYPE", "TZ"];
+
+/// The variables a build of `db` starts with, as far as they are known before it has a server:
+/// this process's in `BUILD_PASSES` and `BUILD_KEYED`, then `build-env` expanded as the build
+/// expands it. `None` for a variable whose value depends on the build's server, database or
+/// schema, which nothing before the build can know. For finding the file the build starts.
+pub fn known_build_env(db: &Database) -> BTreeMap<String, Option<String>> {
+    let mut env: BTreeMap<String, Option<String>> = BUILD_PASSES
+        .iter()
+        .chain(BUILD_KEYED)
+        .filter_map(|name| Some(((*name).to_owned(), Some(std::env::var(name).ok()?))))
+        .collect();
+    let urls = |seen: &str| crate::spec::Urls {
+        server: format!("postgresql://{seen}"),
+        database: seen.to_owned(),
+        schemas: (0..db.schemas.len())
+            .map(|i| format!("{seen}{i}"))
+            .collect(),
+        root: db.project_root.clone(),
+    };
+    let (one, two) = (urls("a"), urls("b"));
+    for (name, value) in &db.build_env {
+        let known = match (one.expand(value), two.expand(value)) {
+            (Ok(one), Ok(two)) => (one == two).then_some(one),
+            _ => None,
+        };
+        env.insert(name.clone(), known);
+    }
+    env
+}
 
 /// The template's key: its inputs by content, every word of the build command that names a file in
 /// the project and that file's content, the build's variables and the keyed part of its

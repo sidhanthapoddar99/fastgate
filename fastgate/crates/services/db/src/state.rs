@@ -140,6 +140,26 @@ mod tests {
         assert_ne!(state(), before, "the state a pass is keyed by");
     }
 
+    /// What a lookup knows of the build's variables: a placeholder of the checkout is expanded as
+    /// the build expands it, and one of the build's own server is unknown.
+    #[test]
+    fn a_lookup_knows_the_build_variables_that_need_no_server() {
+        let root = tempfile::tempdir().expect("a project");
+        let mut db = migrated(root.path());
+        db.build_env = [
+            ("PATH", "{root}/bin"),
+            ("TARGET", "{url}"),
+            ("MODE", "plain"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .into();
+        let known = template::known_build_env(&db);
+        let bin = format!("{}/bin", root.path().display());
+        assert_eq!(known["PATH"], Some(bin));
+        assert_eq!(known["TARGET"], None);
+        assert_eq!(known["MODE"].as_deref(), Some("plain"));
+    }
+
     #[test]
     fn each_thing_that_a_case_gets_is_in_the_state() {
         let root = tempfile::tempdir().expect("a project");

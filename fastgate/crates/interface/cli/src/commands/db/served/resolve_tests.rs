@@ -1,22 +1,68 @@
 use super::build_program;
+use fastgate_db::ident::Identity;
+use fastgate_db::server::Spec;
+use fastgate_db::{Database, template};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
-/// The build's migration tool is the file its own search path finds, so the template is keyed by
-/// that file and not by the word alone.
+/// An executable file at `path` that prints `text`: its permissions are those of this test's own
+/// program, so it is one on every system.
+fn tool(path: &Path, text: &str) {
+    std::fs::write(path, format!("#!/bin/sh\necho {text}\n")).unwrap();
+    let this = std::fs::metadata(std::env::current_exe().unwrap()).unwrap();
+    std::fs::set_permissions(path, this.permissions()).unwrap();
+}
+
+fn database(root: &Path, search: String) -> Database {
+    Database {
+        project_id: "p".into(),
+        name: "d".into(),
+        project_root: root.into(),
+        server: Spec {
+            image: "postgres:19".into(),
+            initdb_args: Vec::new(),
+            settings: Vec::new(),
+            shards: 1,
+            max_connections: 100,
+            memory: "1g".into(),
+            tmpfs: "1g".into(),
+        },
+        schemas: vec!["s".into()],
+        inputs: vec!["m.sql".into()],
+        build: vec!["migrate".into(), "up".into()],
+        build_env: BTreeMap::from([("PATH".to_owned(), search)]),
+        build_program: None,
+        env: BTreeMap::new(),
+        before_rename: None,
+        after_copy: None,
+        before_drop: None,
+        idle_stop: std::time::Duration::ZERO,
+    }
+}
+
+/// The build's migration tool is the file its own search path finds, with its placeholders
+/// expanded as the build expands them, so a tool in the checkout that is changed in place builds
+/// a new template although a tool of the same name comes later on the path.
 #[test]
-fn the_build_program_is_the_file_its_search_path_finds() {
-    // A link to this test's own program is an executable on every system, with no copy made.
-    let this = std::env::current_exe().unwrap();
-    let near = |_| tempfile::tempdir_in(this.parent().unwrap()).unwrap();
-    let (root, first, second) = (near(0), near(1), near(2));
-    let tool = second
-        .path()
-        .join(format!("migrate{}", std::env::consts::EXE_SUFFIX));
-    std::fs::hard_link(&this, &tool).unwrap();
-    let search = std::env::join_paths([first.path(), second.path()]).unwrap();
-    let env = BTreeMap::from([("PATH".to_owned(), search.into_string().unwrap())]);
-    let argv = ["migrate".to_owned(), "up".to_owned()];
-    assert_eq!(build_program(&argv, &env, root.path()), Some(tool));
-    let none = BTreeMap::from([("PATH".to_owned(), first.path().display().to_string())]);
-    assert_eq!(build_program(&argv, &none, root.path()), None);
+fn the_build_program_is_the_file_the_build_starts() {
+    let root = tempfile::tempdir().unwrap();
+    let later = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("m.sql"), "one").unwrap();
+    std::fs::create_dir(root.path().join("tools")).unwrap();
+    let named = format!("migrate{}", std::env::consts::EXE_SUFFIX);
+    let own = root.path().join("tools").join(&named);
+    tool(&own, "own");
+    tool(&later.path().join(&named), "later");
+    let search = [PathBuf::from("{root}").join("tools"), later.path().into()];
+    let search = std::env::join_paths(search).unwrap().into_string().unwrap();
+    let mut db = database(root.path(), search);
+    let identity = Identity::new("sha256:1", &[], &[], &[]);
+    let key = |db: &mut Database| {
+        db.build_program = build_program(db);
+        template::key(db, &identity).unwrap()
+    };
+    let built = key(&mut db);
+    assert_eq!(db.build_program, Some(own.clone()));
+    tool(&own, "own, upgraded in place");
+    assert_ne!(key(&mut db), built);
 }
