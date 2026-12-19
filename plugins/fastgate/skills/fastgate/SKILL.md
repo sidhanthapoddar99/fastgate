@@ -68,6 +68,7 @@ Decide these yourself, then name each one in your reply, because each one makes 
 - a path in `[cache] exclude`;
 - `cache-inputs = "declared"`, each `data-readers` entry, each entry of the reads table and each `container-images` list;
 - `selection = "opt-in"`;
+- a rung in `[gate] without`, because the gate then passes with nothing checked there;
 - a `launcher` that ends in `{args}`, because the project's own command then picks which test files run.
 
 Stop and ask the user before:
