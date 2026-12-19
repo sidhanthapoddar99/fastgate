@@ -46,6 +46,21 @@ What `send` does, either way:
 - Without that, nothing is sent: the command prints a new-issue link with the title and the report's "What happened" section, both cut short. Give the user the link and the file's path, and tell them to paste the whole file into the issue's body.
 - On a terminal, `send` asks the person itself. With no terminal, or with `--json`, it sends only with `--yes`.
 
+## Export everything, when a report is not enough
+
+When the maintainers ask for more than a report holds, such as the logs of a whole day, write one zip:
+
+```sh
+fastgate export            # into the Downloads folder, else the home folder with a note
+fastgate export --to <folder>
+```
+
+- It holds the kept run logs and records of past runs (`run-logs/`), every row of fastgate's store as JSON lines (`analytics/`), the home's `fastgate.toml` and `tui.toml` and every config file this project reads (`settings/`), fastgate's own records of the queue, the drafted reports and the update check (`fastgate/`), and `manifest.json`, which names the version, the system, what each folder holds and every file left out with why.
+- Every file goes through the same scrubber as `draft`, and so does each file's name inside the zip. The values of `env` entries whose names mark a secret are taken out too. An environment file such as `.env` never goes in.
+- Unlike a draft, the run logs hold whatever the tests printed. Tell the user to read the zip before sending it, and never send it yourself: it is the user's file to send.
+- It only reads: no record is changed or removed. A failed export leaves no half zip, and exits 3 with FG1032.
+- The live view's Settings › Export page writes the same zip with Enter and shows how far it got.
+
 ## Hard limits
 
 - Never write a secret, a token, a client's name or a file's contents into `--what`. Describe what happened instead.
@@ -61,3 +76,4 @@ What `send` does, either way:
 | FG1021 | 2 | the file is longer than GitHub's 65,536 characters | Shorten its longest section, such as the run's output, show the user again, then send |
 | FG1022 | 2 | no terminal to ask on, and no `--yes` | Ask the user, then pass `--yes` |
 | FG1023 | 3 | `gh issue create` failed or timed out | Read gh's words in the cause. After a timeout, ask the user to look at fastgate's open issues before you send again, because the issue may exist |
+| FG1032 | 3 | the export could not be written | Read the cause: no folder to write in, no room, or a store that could not be read. Give a writable folder with `--to` |

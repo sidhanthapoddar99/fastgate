@@ -12,6 +12,7 @@ mod clean;
 mod copy;
 mod cx;
 mod events;
+pub mod export;
 mod fmt;
 pub mod logo;
 mod model;
@@ -98,6 +99,9 @@ pub trait Actions: Send + Sync + 'static {
     fn check_updates(&self) -> Result<updates::Updates, String>;
     /// Puts the newest version in the place of the one in use, and gives back its number.
     fn install_update(&self) -> Result<String, String>;
+    /// Writes one zip of the logs, records and settings in Downloads, telling `step` how far it
+    /// got, and gives back the zip.
+    fn export(&self, step: &mut dyn FnMut(export::Progress)) -> Result<export::Written, String>;
     /// Someone asked the program to end from outside.
     fn stop_asked(&self) -> bool;
 }

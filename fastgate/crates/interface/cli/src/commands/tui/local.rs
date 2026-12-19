@@ -146,6 +146,34 @@ impl fastgate_tui::Actions for Local {
         crate::commands::update::install_newest(&located.path)
     }
 
+    fn export(
+        &self,
+        step: &mut dyn FnMut(fastgate_tui::export::Progress),
+    ) -> Result<fastgate_tui::export::Written, String> {
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        let source = crate::commands::export::Source {
+            home: located.path.clone(),
+            cwd: std::env::current_dir().ok(),
+        };
+        let place = crate::commands::export::Place::downloads()?;
+        let mut told = |s: crate::commands::export::Step| {
+            step(fastgate_tui::export::Progress {
+                part: s.part.to_owned(),
+                done: s.done,
+                of: s.of,
+            });
+        };
+        let exported = crate::commands::export::export(&source, &place, &mut told)?;
+        Ok(fastgate_tui::export::Written {
+            path: exported.path.display().to_string(),
+            bytes: exported.bytes,
+            files: exported.parts.iter().map(|p| p.files).sum(),
+            taken_out: exported.redactions.iter().map(|r| r.count as u64).sum(),
+            left_out: exported.left_out.len() as u64,
+            note: exported.note,
+        })
+    }
+
     fn stop_asked(&self) -> bool {
         self.stop.requested()
     }

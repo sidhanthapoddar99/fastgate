@@ -13,7 +13,7 @@ use std::path::Path;
 
 /// One rule and how many times it replaced something.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct Redaction {
+pub(crate) struct Redaction {
     pub rule: &'static str,
     pub count: usize,
 }
@@ -22,7 +22,7 @@ pub(super) struct Redaction {
 /// longer and more specific match goes first: the checkout before the home that may hold it, a
 /// host name before the account name inside it.
 #[derive(Debug, Default)]
-pub(super) struct Redactor {
+pub(crate) struct Redactor {
     /// Values of variables whose names say they hold a secret.
     pub secrets: Vec<String>,
     /// The checkout's absolute path in each spelling, such as as given and with links resolved.
@@ -36,7 +36,7 @@ pub(super) struct Redactor {
 
 impl Redactor {
     /// `text` with every rule applied, and the rules that replaced something.
-    pub(super) fn apply(&self, text: &str) -> (String, Vec<Redaction>) {
+    pub(crate) fn apply(&self, text: &str) -> (String, Vec<Redaction>) {
         let mut done = Vec::new();
         let mut text = self.masked(text, &mut done);
         let mut note = |rule, (out, count): (String, usize)| {
@@ -156,7 +156,7 @@ fn replace_folded(text: &str, from: &str, with: &str) -> (String, usize) {
 }
 
 /// The names and values on this machine that a report must not hold.
-pub(super) fn of_machine(checkout: Option<&Path>, projects: Vec<String>) -> Redactor {
+pub(crate) fn of_machine(checkout: Option<&Path>, projects: Vec<String>) -> Redactor {
     let homes = homes();
     let mut checkouts = Vec::new();
     if let Some(path) = checkout {
@@ -171,6 +171,22 @@ pub(super) fn of_machine(checkout: Option<&Path>, projects: Vec<String>) -> Reda
         projects,
         hosts: hosts(),
     }
+}
+
+/// Every spelling of a project's name: its folder's, and its ID with and without the hex part
+/// fastgate adds. fastgate's own name is left out, because it is public and every log holds it.
+pub(crate) fn project_names(folder: Option<&Path>, id: Option<&str>) -> Vec<String> {
+    let mut names: Vec<String> = folder
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
+    if let Some(id) = id {
+        names.extend(id.rsplit_once('-').map(|(name, _)| name.to_owned()));
+        names.push(id.to_owned());
+    }
+    names.retain(|name| !name.eq_ignore_ascii_case("fastgate"));
+    names
 }
 
 fn var(name: &str) -> Option<String> {

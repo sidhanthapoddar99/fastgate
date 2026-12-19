@@ -14,9 +14,9 @@
  │ 9 !1  │ │ ! not run     new 13:48  uv was not found …  ● lumen       13:48 │
  │ ·     │ │ ~ sometimes   2 Dec      deadline passed w…  ● fastgate    11:08 │
  │ ·     │ │ ~ sometimes   9 Dec      could not bind 12…  ● lumen         Thu │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ timed out after 30s waiting for .sidebar ───────────── met once ─╮
- │       │ │ In        tests/sidebar.spec.ts:31:5 · web                       │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ timed out after 30s waiting for .sidebar ───────────── met once ─╮
+ │ ·     │ │ In        tests/sidebar.spec.ts:31:5 · web                       │
  │       │ │ slot-3    failed 14:24, and no pass is kept                      │
  │       │ │ Run it    fastgate run --no-fail-fast web --case 'sidebar: keeps │
  │       │ │           its width'  c copies                                   │
@@ -43,10 +43,10 @@
  │ Global        !1 9 │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           kept                         │
  │ Project          · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      timed out after 30s waiting  │
  │ Project local    · │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           for .sidebar                 │
- │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │ Tests     sidebar: keeps its width     │
- │ Help             ? │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │ Log       …b/1a24177b0c5-42d1e/web.log │
- │ Integrations     · │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Run it    fastgate run --no-fail-fast  │
- │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           web --case 'sidebar: keeps   │
+ │ Export           · │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │ Tests     sidebar: keeps its width     │
+ │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │ Log       …b/1a24177b0c5-42d1e/web.log │
+ │ Help             ? │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Run it    fastgate run --no-fail-fast  │
+ │ Integrations     · │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           web --case 'sidebar: keeps   │
  │                    │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │           its width'  c copies         │
  │ Machine            │ │ ✓ 7 Dec     link target `10_… ● notebook     Mon │ │                                        │
  │ Processor      72% │ │                                                  │ │                                        │
@@ -84,10 +84,10 @@
  │ Global        !1 9 │ │ ✓ passes now  11 Dec     unused variable: `grant`  ● fastgate      Fri │ │                                                          │
  │ Project          · │ │ ✓ passes now  7 Dec      connection refused (os …  ● harbor        Fri │ │                                                          │
  │ Project local    · │ │ ✓ passes now  11 Dec     left 3, right 4           ● fastgate      Fri │ │                                                          │
- │                    │ │ ✓ passes now  10 Dec     expected `u64`, found `…  ● harbor        Thu │ │                                                          │
- │ Help             ? │ │ ✓ passes now  10 Dec     no space left on device   ● docs-site     Thu │ │                                                          │
- │ Integrations     · │ │ ✓ passes now  9 Dec      snapshot differs: setti…  ● harbor        Wed │ │                                                          │
- │                    │ │ ✓ passes now  8 Dec      unresolved import `crat…  ● fastgate      Tue │ │                                                          │
+ │ Export           · │ │ ✓ passes now  10 Dec     expected `u64`, found `…  ● harbor        Thu │ │                                                          │
+ │                    │ │ ✓ passes now  10 Dec     no space left on device   ● docs-site     Thu │ │                                                          │
+ │ Help             ? │ │ ✓ passes now  9 Dec      snapshot differs: setti…  ● harbor        Wed │ │                                                          │
+ │ Integrations     · │ │ ✓ passes now  8 Dec      unresolved import `crat…  ● fastgate      Tue │ │                                                          │
  │                    │ │ ✓ passes now  8 Dec      row count 12, expected …  ● harbor        Tue │ │                                                          │
  │                    │ │ ✓ passes now  7 Dec      link target `10_setup.m…  ● notebook      Mon │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -133,10 +133,10 @@
  │ Global        !1 9 │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │           4be19c2, failed 14:27, and   │
  │ Project          · │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           not passed since             │
  │ Project local    · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      error[E0425]: cannot find    │
- │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           value `limit` in this scope  │
- │ Help             ? │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │              |                         │
- │ Integrations     · │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           12 |     total.min(limit)    │
- │                    │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │           | ^^^^^ not found in this    │
+ │ Export           · │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           value `limit` in this scope  │
+ │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │              |                         │
+ │ Help             ? │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           12 |     total.min(limit)    │
+ │ Integrations     · │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │           | ^^^^^ not found in this    │
  │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           scope                        │
  │ Machine            │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │ Log       …b/1a2416f2a10-41d07/api.log │
  │ Processor      72% │ │ ✓ 7 Dec     link target `10_… ● notebook     Mon │ │ Run it    fastgate run api    c copies │
@@ -174,10 +174,10 @@
  │ Global        !1 9 │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           4be19c2, failed 14:02, and   │
  │ Project          · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │           not passed since             │
  │ Project local    · │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           Some tests passed since      │
- │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │           (14:07), but no full run     │
- │ Help             ? │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           has.                         │
- │ Integrations     · │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Says      assertion `left == right`    │
- │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           failed: create returns 201   │
+ │ Export           · │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │           (14:07), but no full run     │
+ │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           has.                         │
+ │ Help             ? │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Says      assertion `left == right`    │
+ │ Integrations     · │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           failed: create returns 201   │
  │                    │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │             left: 409                  │
  │ Machine            │ │ ✓ 7 Dec     link target `10_… ● notebook     Mon │ │            right: 201                  │
  │ Processor      72% │ │                                                  │ │ Tests     projects::create_returns_201 │
@@ -211,9 +211,9 @@
  │ 9     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -236,9 +236,9 @@
  │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

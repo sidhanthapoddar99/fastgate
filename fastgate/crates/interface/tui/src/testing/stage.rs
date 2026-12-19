@@ -26,6 +26,9 @@ pub(crate) struct Stage {
     pub(crate) slow: bool,
     /// Lists no project's runs when one is picked, as before the reader's next document.
     pub(crate) slow_runs: bool,
+    /// What the program answers an export with, in order: a step and the zip, unless a test
+    /// says otherwise.
+    pub(crate) exports: Vec<crate::export::ExportMove>,
     kept: Vec<(u64, PathBuf)>,
     /// Setup's choices as the program would read them, with every pick saved so far.
     setup: Vec<crate::setup::Choice>,
@@ -65,6 +68,7 @@ impl Stage {
             did: Vec::new(),
             slow: false,
             slow_runs: false,
+            exports: super::story::export_answers(),
             kept: Vec::new(),
             setup: super::choices::all(),
             settings: super::catalogue::story(),
@@ -201,6 +205,11 @@ impl Stage {
                     if let Some(whole) = self.whole.clone() {
                         let doc = Box::new(listed_of(whole, of.clone()));
                         self.send(Msg::Document { doc, first: false });
+                    }
+                }
+                Effect::Export => {
+                    for answer in self.exports.clone() {
+                        self.send(Msg::Export(answer));
                     }
                 }
                 Effect::SaveTheme(_) => {

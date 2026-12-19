@@ -14,9 +14,9 @@
  │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
  │ ·     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
- │ ?     │ │ ✓  ● harbor     gate            slot-2  ● Claude  2m 41s   14:29 │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ harbor · web in slot-2 is first in line ─────────────────────────╮
+ │ ·     │ │ ✓  ● harbor     gate            slot-2  ● Claude  2m 41s   14:29 │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ harbor · web in slot-2 is first in line ─────────────────────────╮
  │       │ │ started by Claude Code                                           │
  │       │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget… │
  │       │ │ Held by      api in slot-3  24.0 GiB  ~28s left, and 2 more      │
@@ -43,10 +43,10 @@
  │ Global        !1 9 │ │▌○  ● harbor     web       slot-2    ● Claude    it needs 12.0 GiB            ~28s       48s │
  │ Project          · │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads        ~2m 36s       12s │
  │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ harbor · web in slot-2 is first in line ──╮
- │ Help             ? │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ started by Claude Code                    ▐
- │ Integrations     · │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Why          it needs 12.0 GiB and 8.1    ▐
- │                    │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              GiB of fastgate's budget is  ▐
+ │ Export           · │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ harbor · web in slot-2 is first in line ──╮
+ │                    │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ started by Claude Code                    ▐
+ │ Help             ? │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Why          it needs 12.0 GiB and 8.1    ▐
+ │ Integrations     · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              GiB of fastgate's budget is  ▐
  │                    │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              free                         ▐
  │ Machine            │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Held by      harbor · api in slot-3       ▐
  │ Processor      72% │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │              24.0 GiB  ~28s left          ▐
@@ -84,10 +84,10 @@
  │ Global        !1 9 │ │▌○  ● harbor     web       slot-2    ● Claude    it needs 12.0 GiB                    ~28s         48s       4-8, 12.0 GiB  14:31:18 │
  │ Project          · │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads                ~2m 36s         12s       8-16, 6.0 GiB  14:31:54 │
  │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Last finished ─────────────────────────────────────────────────────╮ ╭ harbor · web in slot-2 is first in line ─────────────────────╮
- │ Help             ? │ │    PROJECT      TARGET          WORKTREE  BY          TOOK    WHEN │ │ started by Claude Code                                       │
- │ Integrations     · │ │ ✓  ● harbor     gate            slot-2    ● Claude  2m 41s   14:29 │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's     │
- │                    │ │ ✗  ● harbor     web             slot-3    ● Agy        58s   14:24 │ │              budget is free                                  │
+ │ Export           · │ ╭ Last finished ─────────────────────────────────────────────────────╮ ╭ harbor · web in slot-2 is first in line ─────────────────────╮
+ │                    │ │    PROJECT      TARGET          WORKTREE  BY          TOOK    WHEN │ │ started by Claude Code                                       │
+ │ Help             ? │ │ ✓  ● harbor     gate            slot-2    ● Claude  2m 41s   14:29 │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's     │
+ │ Integrations     · │ │ ✗  ● harbor     web             slot-3    ● Agy        58s   14:24 │ │              budget is free                                  │
  │                    │ │ ✓  ● fastgate   gate            slot-4    ● Claude  3m 12s   14:22 │ │ Held by      harbor · api in slot-3                          │
  │                    │ │ ✓  ● fastgate   fastgate        slot-4    ● Claude  2m 52s   14:13 │ │              24.0 GiB  ~28s left                             │
  │                    │ │ ✗  ● harbor     api             slot-2    ● Claude  2m 20s   14:04 │ │              fastgate · gate in slot-4                       │
@@ -133,10 +133,10 @@
  │ Global        !1 9 │ │ ○  ● harbor     web       slot-2    ● Claude    it needs 12.0 GiB            ~28s       48s │
  │ Project          · │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads        ~2m 36s       12s │
  │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ Details ── ! 41s, 11s over the usual 30s ─╮
- │ Help             ? │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project      notebook                     │
- │ Integrations     · │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Folder       ~/projects/notebook          │
- │                    │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by you                │
+ │ Export           · │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ Details ── ! 41s, 11s over the usual 30s ─╮
+ │                    │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project      notebook                     │
+ │ Help             ? │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Folder       ~/projects/notebook          │
+ │ Integrations     · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by you                │
  │                    │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Ran on       this machine, dev-desktop    │
  │ Machine            │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ System       Ubuntu 24.04.1 LTS · x86_64  │
  │ Processor      72% │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Threads      2.9 busy of the 3 threads it │
@@ -170,9 +170,9 @@
  │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
  │ ·     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
- │ ?     │ │▌✗  ● harbor     api             slot-2  ● Claude  2m 31s   13:14 │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Details ────────────────────────────────────────────── ✗ failed ─╮
+ │ ·     │ │▌✗  ● harbor     api             slot-2  ● Claude  2m 31s   13:14 │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ────────────────────────────────────────────── ✗ failed ─╮
  │       │ │ Cause        create returns 201 (left 409, right 201), at        │
  │       │ │              crates/api/tests/projects.rs:118                    │
  │       │ │ Run it again fastgate run api                           c copies │
@@ -199,10 +199,10 @@
  │ Global        !1 9 │ │ ! ● lumen     gate       you        6s  13:48 │ │ Cause        timed out after 30s waiting  │
  │ Project          · │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              for .sidebar, at             │
  │ Project local    · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              tests/sidebar.spec.ts:31     │
- │                    │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ It took      58s                          │
- │ Help             ? │ ╰───────────────────────────────────────────────╯ │ Run it again fastgate run web    c copies │
- │ Integrations     · │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │                                           │
- │                    │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ Where the time went            58s in all │
+ │ Export           · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ It took      58s                          │
+ │                    │ ╰───────────────────────────────────────────────╯ │ Run it again fastgate run web    c copies │
+ │ Help             ? │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │                                           │
+ │ Integrations     · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ Where the time went            58s in all │
  │                    │ │ 72% now                                       │ │ ░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ │
  │ Machine            │ │               ▁▆▆▄▁         ▃▅▆▅              │ │ ░ got ready 4s   ▓ built 20s              │
  │ Processor      72% │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │ █ tested 32s   ▒ finished up 2s           │
@@ -240,10 +240,10 @@
  │ Global        !1 9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Project          · │ ╭ Last finished ────────────────────────────────╮ ╭ harbor · web in slot-2 is first in line ──╮
  │ Project local    · │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ started by Claude Code                    │
- │                    │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Why          it needs 4 threads and 0 are │
- │ Help             ? │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              free                         │
- │ Integrations     · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Held by      harbor · long in slot-1      │
- │                    │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              12 threads  no usual time    │
+ │ Export           · │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Why          it needs 4 threads and 0 are │
+ │                    │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              free                         │
+ │ Help             ? │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Held by      harbor · long in slot-1      │
+ │ Integrations     · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              12 threads  no usual time    │
  │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │              harbor · long in slot-2      │
  │ Machine            │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              12 threads  no usual time    │
  │ Processor      72% │ │ ! ● lumen     gate       you        6s  13:48 │ │ Starts       nobody knows: a run that     │
@@ -277,9 +277,9 @@
  │ 9     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
- │ ?     │ │                                                                  │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ The queue could not be read ─────────────────────────────────────╮
+ │ ·     │ │                                                                  │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ The queue could not be read ─────────────────────────────────────╮
  │       │ │ Why          the store is locked                                 │
  │       │ │ Ask it       fastgate queue                             c copies │
  │       │ │                                                                  │
@@ -302,9 +302,9 @@
  │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

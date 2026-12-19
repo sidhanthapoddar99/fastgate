@@ -14,9 +14,9 @@
  │ 9 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ ·     │ │   everything else                  ~3,468 GB         —         — │
  │ ·     │ │   the whole disk                    4,870 GB         —         — │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ harbor wrote at least 902 GB in 7 days, at least 128 GB a day ───╮
- │       │ │ Other days   Today 121 GB, 14 days 1,669 GB+                     │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ harbor wrote at least 902 GB in 7 days, at least 128 GB a day ───╮
+ │ ·     │ │ Other days   Today 121 GB, 14 days 1,669 GB+                     │
  │       │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more, 117 GB    │
  │       │ │              together                                            │
  │       │ │ By target    api 498 GB+, web 187 GB, 3 more, 217 GB together    │
@@ -43,10 +43,10 @@
  │ Global        !1 9 │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
  │ Project          · │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
  │ Project local    · │ │   the whole disk      4,870 GB        —        — │ │                                        │
- │                    │ │                                                  │ │ Day     harbor  fastgate  Whole disk   │
- │ Help             ? │ │                                                  │ │ Sun     136 GB    214 GB      702 GB   │
- │ Integrations     · │ │                                                  │ │ Mon    154 GB+   241 GB+      811 GB   │
- │                    │ │                                                  │ │ Tue     143 GB    223 GB      764 GB   │
+ │ Export           · │ │                                                  │ │ Day     harbor  fastgate  Whole disk   │
+ │                    │ │                                                  │ │ Sun     136 GB    214 GB      702 GB   │
+ │ Help             ? │ │                                                  │ │ Mon    154 GB+   241 GB+      811 GB   │
+ │ Integrations     · │ │                                                  │ │ Tue     143 GB    223 GB      764 GB   │
  │                    │ │                                                  │ │ Wed    125 GB+   196 GB+      690 GB   │
  │ Machine            │ │                                                  │ │ Thu    112 GB+   176 GB+      655 GB   │
  │ Processor      72% │ │                                                  │ │ Fri     108 GB    170 GB      637 GB   │
@@ -84,10 +84,10 @@
  │ Global        !1 9 │ ╭ This disk ─────────────────────────────────────────────────────────────╮ │ Day     harbor  fastgate  █ fastgate  ━ eve…  Whole disk │
  │ Project          · │ │   everything else    ~429 GB  ~3,468 GB    unknown         —         — │ │ Sun     136 GB    214 GB  █████━━━━━━━━━━━        702 GB │
  │ Project local    · │ │   the whole disk      611 GB   4,870 GB  4,870 GB+         —         — │ │ Mon    154 GB+   241 GB+  █████━━━━━━━━━━━━━      811 GB │
- │                    │ │                                                                        │ │ Tue     143 GB    223 GB  █████━━━━━━━━━━━━       764 GB │
- │ Help             ? │ │                                                                        │ │ Wed    125 GB+   196 GB+  ████━━━━━━━━━━━         690 GB │
- │ Integrations     · │ │                                                                        │ │ Thu    112 GB+   176 GB+  ████━━━━━━━━━━━         655 GB │
- │                    │ │                                                                        │ │ Fri     108 GB    170 GB  ████━━━━━━━━━━          637 GB │
+ │ Export           · │ │                                                                        │ │ Tue     143 GB    223 GB  █████━━━━━━━━━━━━       764 GB │
+ │                    │ │                                                                        │ │ Wed    125 GB+   196 GB+  ████━━━━━━━━━━━         690 GB │
+ │ Help             ? │ │                                                                        │ │ Thu    112 GB+   176 GB+  ████━━━━━━━━━━━         655 GB │
+ │ Integrations     · │ │                                                                        │ │ Fri     108 GB    170 GB  ████━━━━━━━━━━          637 GB │
  │                    │ │                                                                        │ │ Today   121 GB    182 GB  ████━━━━━━━━━━          611 GB │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -133,10 +133,10 @@
  │ Global        !1 9 │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
  │ Project          · │ │                                                  │ │ Tue          —         —               │
  │ Project local    · │ │                                                  │ │ Wed          —         —               │
- │                    │ │                                                  │ │ Thu          —         —               │
- │ Help             ? │ │                                                  │ │ Fri          —         —               │
- │ Integrations     · │ │                                                  │ │ Sat          —         —               │
- │                    │ │                                                  │ │ Sun    8.6 GB+   8.6 GB+  ███████████  │
+ │ Export           · │ │                                                  │ │ Thu          —         —               │
+ │                    │ │                                                  │ │ Fri          —         —               │
+ │ Help             ? │ │                                                  │ │ Sat          —         —               │
+ │ Integrations     · │ │                                                  │ │ Sun    8.6 GB+   8.6 GB+  ███████████  │
  │                    │ │                                                  │ │ Today  9.6 GB+   9.6 GB+  ████████████ │
  │ Machine            │ │                                                  │ │                                        │
  │ Processor      36% │ │                                                  │ │                                        │
@@ -170,9 +170,9 @@
  │ 9     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -195,9 +195,9 @@
  │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -220,9 +220,9 @@
  │ 9 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ ·     │ │   everything else                  ~3,468 GB         —         — │
  │ ·     │ │▌  the whole disk                    4,870 GB         —         — │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ The whole disk took 4,870 GB in 7 days, 695 GB a day ────────────╮
- │       │ │ Other days   Today 611 GB, 14 days 4,870 GB+                     │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ The whole disk took 4,870 GB in 7 days, 695 GB a day ────────────╮
+ │ ·     │ │ Other days   Today 611 GB, 14 days 4,870 GB+                     │
  │       │ │ Everything that any program wrote to it, fastgate's runs         │
  │       │ │ included.                                                        │
  │       │ │ The disk     nvme2n1, XPG Gammix S70, 2,000 GB, 212 MB a second… │
@@ -245,9 +245,9 @@
  │ 9 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ ·     │ │   everything else                  ~4,869 GB         —         — │
  │ ·     │ │   the whole disk                    4,870 GB         —         — │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ harbor wrote at least 90 MB in 7 days, at least 12 MB a day ─────╮
- │       │ │ Other days   Today 12 MB, 14 days 166 MB+                        │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ harbor wrote at least 90 MB in 7 days, at least 12 MB a day ─────╮
+ │ ·     │ │ Other days   Today 12 MB, 14 days 166 MB+                        │
  │       │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more, 117 GB    │
  │       │ │              together                                            │
  │       │ │ By target    api 49 MB+, web 18 MB, 3 more, 21 MB together       │
@@ -274,10 +274,10 @@
  │ Global        !1 9 │ ╭ This disk ───────────────────────────────────────╮ │                                        │
  │ Project          · │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
  │ Project local    · │ │   the whole disk        611 GB        —        — │ │ Sun         136 GB    214 GB  702 GB   │
- │                    │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
- │ Help             ? │ │                                                  │ │ Tue         143 GB    223 GB  764 GB   │
- │ Integrations     · │ │                                                  │ │ Wed        125 GB+   196 GB+  690 GB   │
- │                    │ │                                                  │ │ Thu           0 GB      0 GB       —   │
+ │ Export           · │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
+ │                    │ │                                                  │ │ Tue         143 GB    223 GB  764 GB   │
+ │ Help             ? │ │                                                  │ │ Wed        125 GB+   196 GB+  690 GB   │
+ │ Integrations     · │ │                                                  │ │ Thu           0 GB      0 GB       —   │
  │                    │ │                                                  │ │ Fri           0 GB      0 GB       —   │
  │ Machine            │ │                                                  │ │ since Wed   121 GB    182 GB  611 GB   │
  │ Processor      72% │ │                                                  │ │                                        │

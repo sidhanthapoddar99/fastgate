@@ -97,6 +97,21 @@ impl Actions for Nothing {
         Ok(super::updates::NEWER.to_owned())
     }
 
+    fn export(
+        &self,
+        step: &mut dyn FnMut(crate::export::Progress),
+    ) -> Result<crate::export::Written, String> {
+        for done in [400, 800, 1_200] {
+            std::thread::sleep(Duration::from_millis(500));
+            step(crate::export::Progress {
+                part: "run-logs".into(),
+                done,
+                of: 1_200,
+            });
+        }
+        Ok(super::story::exported())
+    }
+
     fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String> {
         let mut choices = fastgate_base::sync::lock(&self.choices);
         let choice = choices.iter_mut().find(|c| c.key == key);

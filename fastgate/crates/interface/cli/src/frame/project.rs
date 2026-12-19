@@ -93,6 +93,7 @@ mod tests {
                 "db",
                 "doctor",
                 "explain",
+                "export",
                 "help",
                 "home",
                 "init",

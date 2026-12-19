@@ -129,3 +129,55 @@ fn a_name_goes_inside_a_compound_name_too() {
         "<project>-api, <project>_core and <user>-dev; banana and apple stay"
     );
 }
+
+#[test]
+fn a_project_s_names_are_its_folder_and_its_id_but_never_fastgate_s_own() {
+    let acme = project_names(
+        Some(Path::new("/w/acme-api")),
+        Some("acme-api-1a2b3c4d5e6f"),
+    );
+    assert_eq!(acme, ["acme-api", "acme-api", "acme-api-1a2b3c4d5e6f"]);
+    let own = project_names(
+        Some(Path::new("/w/fastgate")),
+        Some("fastgate-1a2b3c4d5e6f"),
+    );
+    assert_eq!(own, ["fastgate-1a2b3c4d5e6f"]);
+    let (text, _) = Redactor {
+        projects: own,
+        ..Redactor::default()
+    }
+    .apply("fastgate run in fastgate-1a2b3c4d5e6f");
+    assert_eq!(text, "fastgate run in <project>");
+}
+
+#[test]
+fn a_long_word_with_no_space_is_read_once() {
+    let hex = "0f".repeat(100_000);
+    let text = format!("\"blob\":\"{hex}\" at /work/home/ana/x\n");
+    let clock = std::time::Instant::now();
+    let (out, count) = paths::paths(&text);
+    assert!(
+        clock.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        clock.elapsed()
+    );
+    assert_eq!(count, 1);
+    assert!(out.ends_with(" at <path>\n") && out.contains(&hex));
+}
+
+#[test]
+fn a_path_after_an_escaped_newline_is_taken_out_as_after_a_real_one() {
+    for (json, scrubbed) in [
+        (
+            r#""at x.rs:1\n/work/home/ana/notes/a.md""#,
+            r#""at x.rs:1\n~/<path>""#,
+        ),
+        (r#""at x.rs:1\t/srv/acme/b.txt""#, r#""at x.rs:1\t<path>""#),
+        (
+            r#""at x.rs:1\r/work/home/ana/code/app/src/c.rs""#,
+            r#""at x.rs:1\rsrc/c.rs""#,
+        ),
+    ] {
+        assert_eq!(redactor().apply(json).0, scrubbed);
+    }
+}

@@ -387,3 +387,33 @@ fn a_mostly_empty_file_gives_its_room_back_and_a_busy_store_is_left_as_it_is() {
     assert!(pages(&store) < full / 10);
     assert!(full > 5_000);
 }
+
+#[test]
+fn a_dump_hands_every_row_of_every_table_with_blobs_as_hex() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+    store
+        .connection_mut()
+        .execute_batch(
+            "CREATE TABLE zz_export (n INTEGER, x REAL, t TEXT, b BLOB, e);
+             INSERT INTO zz_export VALUES (7, 1.5, 'word', x'00ff', NULL);",
+        )
+        .expect("a table of every kind");
+    drop(store);
+    let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+    let mut seen = Vec::new();
+    let rows = reader
+        .dump(&mut |table, row| {
+            seen.push((table.to_owned(), row));
+            Ok(())
+        })
+        .expect("dump");
+    assert_eq!(rows, seen.len() as u64);
+    assert!(seen.iter().any(|(t, _)| t == "meta"), "{seen:?}");
+    let ours: Vec<_> = seen.iter().filter(|(t, _)| t == "zz_export").collect();
+    assert_eq!(
+        ours[0].1,
+        serde_json::json!({"n": 7, "x": 1.5, "t": "word", "b": "00ff", "e": null})
+    );
+}

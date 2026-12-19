@@ -136,6 +136,7 @@ impl Links {
                 drop(self.work.send(Work::Save(scheme)));
             }
             Effect::Updates(errand) => self.run_errand(errand)?,
+            Effect::Export => self.run_export()?,
             Effect::ReadLog { ticket, path } => {
                 let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
                 thread("fastgate-tui-log", move || {

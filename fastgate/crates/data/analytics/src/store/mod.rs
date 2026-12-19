@@ -10,6 +10,7 @@
 //! write transaction, so a process that opened the store before a newer build made it unusable to
 //! it stops writing instead of writing in a format it does not know.
 
+mod dump;
 mod migrate;
 pub(crate) mod peek;
 mod stamp;

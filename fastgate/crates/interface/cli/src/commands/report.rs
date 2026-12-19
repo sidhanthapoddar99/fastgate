@@ -4,7 +4,7 @@
 mod config;
 mod draft;
 mod gh;
-mod redact;
+pub(crate) mod redact;
 mod run;
 mod send;
 

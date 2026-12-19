@@ -14,9 +14,9 @@
  │▌9 !1  │ │                                                                  │
  │ ·     │ │ Updates                                                          │
  │ ·     │ │ Check once a day        ● on                           …efault   │
- │ ?     │ │ Check for updates now   0.1.230                                  │
- │ ·     │ │ Install update          none found                               │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ │ Check for updates now   0.1.230                                  │
+ │ ?     │ │ Install update          none found                               │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Test ────────────────────────────────────────────────────────────╮
  │       │ │ budget                  ·                              …al  +1   │
  │       │ │ threads                 ·                              …roject   │
@@ -43,10 +43,10 @@
  │▌Global        !1 9 │ │ Install update                                 no update found                              │▐
  │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ Project local    · │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮▐
- │                    │ │ budget                                         ·                                …ocal  +1   │▐
- │ Help             ? │ │ threads                                        ·                                … project   │
- │ Integrations     · │ │ lint.fix                                       ·                                …ct local   │
- │                    │ │ format.mode                                    ·                                … default   │
+ │ Export           · │ │ budget                                         ·                                …ocal  +1   │▐
+ │                    │ │ threads                                        ·                                … project   │
+ │ Help             ? │ │ lint.fix                                       ·                                …ct local   │
+ │ Integrations     · │ │ format.mode                                    ·                                … default   │
  │                    │ │ typecheck.budget                               ·                                … default   │
  │ Machine            │ │ warnings.unowned-paths                         ·                                … default   │
  │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -84,10 +84,10 @@
  │▌Global        !1 9 │ │ Install update                                           no update found                                                            │▐
  │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ Project local    · │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
- │                    │ │ budget                                                   ·                                4m  project local  +1                     │▐
- │ Help             ? │ │ threads                                                  ·                                8  project                                │▐
- │ Integrations     · │ │ lint.fix                                                 ·                                yes  project local                        │▐
- │                    │ │ format.mode                                              ·                                check  default                            │▐
+ │ Export           · │ │ budget                                                   ·                                4m  project local  +1                     │▐
+ │                    │ │ threads                                                  ·                                8  project                                │▐
+ │ Help             ? │ │ lint.fix                                                 ·                                yes  project local                        │▐
+ │ Integrations     · │ │ format.mode                                              ·                                check  default                            │▐
  │                    │ │ typecheck.budget                                         ·                                5m  default                               │▐
  │                    │ │ warnings.unowned-paths                                   ·                                yes  default                              │▐
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
@@ -133,10 +133,10 @@
  │▌Global        !1 9 │ │ fastgate db gc                Drops what ended test runs left in their databases, and stop… │
  │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Project local    · │ ╭ Remote ─────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ Nothing to set yet: fastgate runs every check on this machine.                              │
- │ Help             ? │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Integrations     · │ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────╮▐
- │                    │ │ Nothing is experimental in this version.                                                    │▐
+ │ Export           · │ │ Nothing to set yet: fastgate runs every check on this machine.                              │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Help             ? │ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────╮▐
+ │ Integrations     · │ │ Nothing is experimental in this version.                                                    │▐
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ Machine            │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮▐
  │ Processor      72% │ │ Rust                                                                                        │▐
@@ -170,9 +170,9 @@
  │▌9     │ │                                                                  │
  │ ·     │ │ Updates                                                          │
  │ ·     │ │ Check once a day        ● on                           …efault   │
- │ ?     │ │ Check for updates now   0.1.230                                  │
- │ ·     │ │ Install update          none found                               │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ │ Check for updates now   0.1.230                                  │
+ │ ?     │ │ Install update          none found                               │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Test ────────────────────────────────────────────────────────────╮
  │       │ │ budget                  ·                              …al  +1   │
  │       │ │ threads                 ·                              …roject   │
@@ -199,10 +199,10 @@
  │ Global        !1 9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ Project          · │ ╭ Boundaries ─────────────────────────────────────────────────────────────────────────────────╮▐
  │ Project local    · │ │ docs                    exclude                                project                      │▐
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Help             ? │ ╭ Boundary web ───────────────────────────────────────────────────────────────────────────────╮
- │ Integrations     · │ │ paths                   web/**, package.json                   .fastgate/boundaries/web.to… │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Export           · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │                    │ ╭ Boundary web ───────────────────────────────────────────────────────────────────────────────╮
+ │ Help             ? │ │ paths                   web/**, package.json                   .fastgate/boundaries/web.to… │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Target fastgate ────────────────────────────────────────────────────────────────────────────╮
  │ Machine            │ │ runner                  cargo                                  project                      │
  │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -236,9 +236,9 @@
  │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Boundary core ───────────────────────────────────────────────────╮
  │ ·     │ │ paths                   crates/**…  project                      │
- │ ?     │ │ ignore                  src/gen/**  .fastgate/boundaries/core.t… │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Boundaries ──────────────────────────────────────────────────────╮
+ │ ·     │ │ ignore                  src/gen/**  .fastgate/boundaries/core.t… │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Boundaries ──────────────────────────────────────────────────────╮
  │       │ │ docs                    exclude     project                      │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Boundary web ────────────────────────────────────────────────────╮
@@ -261,9 +261,9 @@
  │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │ Esc close                                                        │
@@ -290,10 +290,10 @@
  │▌Global        !1 9 │     │     ○ 256 MiB               Keeps yesterday's branches.                             │
  │ Project          · │     │     ○ 512 MiB  recommended  Keeps a week of branches and worktrees.                 │
  │ Project local    · │     │     ○ 2 GiB                 Keeps a month of them; for a large project.             │
- │                    │     │   › ● manual                ‹ 1.5 GiB › In steps of 128 MiB.                        │
- │ Help             ? │     │                             128 MiB  ━━━●─────────────────────────────────  16 GiB  │
- │ Integrations     · │     │                                                                                     │
- │                    │     │   How long a run takes, in an example project                                       │
+ │ Export           · │     │   › ● manual                ‹ 1.5 GiB › In steps of 128 MiB.                        │
+ │                    │     │                             128 MiB  ━━━●─────────────────────────────────  16 GiB  │
+ │ Help             ? │     │                                                                                     │
+ │ Integrations     · │     │   How long a run takes, in an example project                                       │
  │                    │     │     First run            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s                       │
  │ Machine            │     │     Nothing changed      ▆                               0.3 s                      │
  │ Processor      72% │     │     Small edit           ▆▆▆                             5 s: what it reaches       │
@@ -331,10 +331,10 @@
  │▌Global        !1 9 │      │                                                                                                                          │
  │ Project          · │      │   For incremental builds, the Rust compiler keeps old copies of each crate, and target/ grows by gigabytes. Once a       │
  │ Project local    · │      │   day, fastgate removes the copies no build wrote for this many days. Stored passes and your finished builds are never   │
- │                    │      │   touched; a crate whose copy went builds a little longer once.                                                          │
- │ Help             ? │      │                                                                                                                          │
- │ Integrations     · │      │     ○ off                  ⚠ Old copies stay until you remove them, for example with cargo clean, and target/ keeps      │
- │                    │      │                            growing.                                                                                      │
+ │ Export           · │      │   touched; a crate whose copy went builds a little longer once.                                                          │
+ │                    │      │                                                                                                                          │
+ │ Help             ? │      │     ○ off                  ⚠ Old copies stay until you remove them, for example with cargo clean, and target/ keeps      │
+ │ Integrations     · │      │                            growing.                                                                                      │
  │                    │      │                                                                                                                          │
  │                    │      │     ○ 1 day                Frees the most disk. A crate you come back to after a day builds longer once.                 │
  │                    │      │                                                                                                                          │
@@ -392,10 +392,10 @@
  │ Global        !1 9 │ ╭ Boundaries ─────────────────────────────────────────────────────────────────────────────────╮▐
  │▌Project          · │ │ docs                    exclude                         exclude  project                    │▐
  │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │                    │ ╭ Boundary web ───────────────────────────────────────────────────────────────────────────────╮▐
- │ Help             ? │ │ paths                   web/**, package.json            …n  .fastgate/boundaries/web.toml   │▐
- │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │                    │ ╭ Target fastgate ────────────────────────────────────────────────────────────────────────────╮
+ │ Export           · │ ╭ Boundary web ───────────────────────────────────────────────────────────────────────────────╮▐
+ │                    │ │ paths                   web/**, package.json            …n  .fastgate/boundaries/web.toml   │▐
+ │ Help             ? │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Integrations     · │ ╭ Target fastgate ────────────────────────────────────────────────────────────────────────────╮
  │                    │ │ runner                  cargo                           cargo  project                      │
  │ Machine            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Processor      72% │ ╭ Target web ─────────────────────────────────────────────────────────────────────────────────╮
@@ -433,10 +433,10 @@
  │ Global        !1 9 │ │ runner                  ·       cargo  project                                              │▐
  │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │▌Project local    · │ ╭ Target web ─────────────────────────────────────────────────────────────────────────────────╮▐
- │                    │ │ runner                  ·       vitest  .fastgate/boundaries/web.toml                       │▐
- │ Help             ? │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Integrations     · │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮▐
- │                    │ │ budget                  4m      4m  project local  +1                                       │▐
+ │ Export           · │ │ runner                  ·       vitest  .fastgate/boundaries/web.toml                       │▐
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Help             ? │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮▐
+ │ Integrations     · │ │ budget                  4m      4m  project local  +1                                       │▐
  │                    │ │ threads                 ·       8  project                                                  │▐
  │ Machine            │ │ lint.fix                yes     yes  project local                                          │▐
  │ Processor      72% │ │ format.mode             ·       check  default                                              │▐

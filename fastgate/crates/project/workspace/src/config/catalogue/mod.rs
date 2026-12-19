@@ -193,15 +193,7 @@ pub fn config_file(options: &LoadOptions, path: &Path) -> Result<String, String>
     let root = load::find(&options.find).ok().map(|(root, _)| root);
     let places = Places::new(options.home.as_deref(), root.as_deref());
     let own = places.files().into_iter().any(|(_, f)| f == path);
-    let other = || {
-        let loaded = root.as_ref().and_then(|_| load::load(options).ok());
-        loaded.is_some_and(|l| {
-            sources::sources(&l.layers, &places)
-                .iter()
-                .any(|s| s.file == path)
-        })
-    };
-    if !own && !other() {
+    if !own && !config_files(options).iter().any(|f| f == path) {
         return Err(format!(
             "{} is not one of this project's config files",
             path.display()
@@ -212,6 +204,22 @@ pub fn config_file(options: &LoadOptions, path: &Path) -> Result<String, String>
         Err(e) if own && e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(format!("{} could not be read: {e}", path.display())),
     }
+}
+
+/// Every config file there is for the project `options` finds: each layer's own file, then each
+/// file a layer names, such as a boundary's file or an include, each once and in that order. With
+/// no project, the home's file alone.
+pub fn config_files(options: &LoadOptions) -> Vec<PathBuf> {
+    let root = load::find(&options.find).ok().map(|(root, _)| root);
+    let places = Places::new(options.home.as_deref(), root.as_deref());
+    let mut files: Vec<PathBuf> = places.files().into_iter().map(|(_, f)| f).collect();
+    if let Some(loaded) = root.as_ref().and_then(|_| load::load(options).ok()) {
+        let named = sources::sources(&loaded.layers, &places);
+        files.extend(named.into_iter().map(|s| s.file));
+    }
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|f| f.is_file() && seen.insert(f.clone()));
+    files
 }
 
 /// The home's file as the one layer, outside a project or when the project does not load.

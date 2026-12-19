@@ -45,6 +45,8 @@ pub(crate) enum Enter {
     CheckUpdates,
     /// "install" the newer fastgate, or "why not" where there is none to install.
     InstallUpdate,
+    /// "export": one zip of the logs, records and settings.
+    Export,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

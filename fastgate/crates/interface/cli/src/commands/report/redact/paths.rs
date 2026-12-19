@@ -58,7 +58,7 @@ fn within(text: &str, prefix: &str, inside: Inside) -> (String, usize) {
         let start = at + found;
         out.push_str(&text[at..start]);
         let after = start + prefix.len();
-        if !text[..start].chars().next_back().is_none_or(path_edge) {
+        if !edge_before(&text[..start]) {
             out.push_str(prefix);
             at = after;
             continue;
@@ -82,10 +82,13 @@ pub(super) fn paths(text: &str) -> (String, usize) {
     let (mut out, mut count, mut rest) = (String::with_capacity(text.len()), 0, text);
     let mut before = None;
     while let Some(c) = rest.chars().next() {
-        let starts = before.is_none_or(|b: char| b.is_whitespace() || "\"'(=:,[<`".contains(b));
-        let end = token_end(rest);
+        let done = &text[..text.len() - rest.len()];
+        let opens = |b: char| b.is_whitespace() || "\"'(=:,[<`".contains(b);
+        let starts = before.is_none_or(opens) || escaped_space(done);
+        // Only where a path can start is its end looked for, so a long word is read once.
+        let end = if starts { token_end(rest) } else { 0 };
         let token = &rest[..end];
-        if starts && end > 0 && private_path(token) {
+        if end > 0 && private_path(token) {
             // `file:///x` keeps its scheme's slashes.
             if token.starts_with("///") {
                 out.push_str("//");
@@ -144,6 +147,17 @@ fn private_path(token: &str) -> bool {
     }
     let first = inner.split('/').next().unwrap_or_default();
     !SYSTEM.contains(&first) || inner.starts_with("dev/shm")
+}
+
+/// Whether a path may start right after `before`: at the start, after a character that cannot be
+/// part of one, or after an escaped space.
+fn edge_before(before: &str) -> bool {
+    before.chars().next_back().is_none_or(path_edge) || escaped_space(before)
+}
+
+/// `\n`, `\t` or `\r` as JSON and many logs write a line break or a tab: a space between words.
+fn escaped_space(before: &str) -> bool {
+    ["\\n", "\\t", "\\r"].iter().any(|e| before.ends_with(e))
 }
 
 /// A path ends where a character that cannot be part of one stands.

@@ -14,9 +14,9 @@
  │ 9 !1  │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
  │ ·     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
  │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
- │ ?     │ │ 13:55      ✓   ● notebook  gate                             24s  │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ ·     │ │ 13:55      ✓   ● notebook  gate                             24s  │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
  │       │ │ Time         2m 41s, no usual time yet                           │
  │       │ │ Project      harbor                                              │
  │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
@@ -43,10 +43,10 @@
  │ Global        !1 9 │ │ 13:48     !  ● lumen    gate                 6s  │ │ Time         3m 26s, 24s more than the ▐
  │ Project          · │ │ 13:40     ✓  ● docs-si… gate                11s  │ │              usual 2m 44s + 18s wait   ▐
  │ Project local    · │ │ 13:31     ✓  ● harbor   gate                14s  │ │ Why          rename returns 200 (left  ▐
- │                    │ │ 13:12     ✗  ● harbor   api              2m 31s  │ │              404, right 200)           ▐
- │ Help             ? │ │ Fri 18:20 ✓  ● harbor   vector           1m 44s  │ │              …pi/tests/projects.rs:161 ▐
- │ Integrations     · │ │▌Fri 16:48 ✗! ● harbor   gate             3m 26s  │ │ Reused       3 of 5                    ▐
- │                    │ │ Fri 15:21 ✗  ● fastgate lint                21s  │ │ Run it again fastgate gate    c copies ▐
+ │ Export           · │ │ 13:12     ✗  ● harbor   api              2m 31s  │ │              404, right 200)           ▐
+ │                    │ │ Fri 18:20 ✓  ● harbor   vector           1m 44s  │ │              …pi/tests/projects.rs:161 ▐
+ │ Help             ? │ │▌Fri 16:48 ✗! ● harbor   gate             3m 26s  │ │ Reused       3 of 5                    ▐
+ │ Integrations     · │ │ Fri 15:21 ✗  ● fastgate lint                21s  │ │ Run it again fastgate gate    c copies ▐
  │                    │ │ Thu 17:05 ✓  ● harbor   gate             2m 50s  │ │                                        ▐
  │ Machine            │ │ Thu 16:40 ✓  ● harbor   gate             2m 44s  │ │ Where the time went      3m 26s in all ▐
  │ Processor      72% │ │ Thu 15:20 ✓  ● harbor   gate             2m 40s  │ │ ···░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒ ▐
@@ -84,10 +84,10 @@
  │ Global        !1 9 │ │ 13:48      !   ● lumen     gate                                    6s  │ │ Why          rename returns 200 (left 404, right 200)    │
  │ Project          · │ │ 13:40      ✓   ● docs-si…  gate                                   11s  │ │              crates/api/tests/projects.rs:161            │
  │ Project local    · │ │ 13:31      ✓   ● harbor    gate                                   14s  │ │ Reused       3 of 5                                      │
- │                    │ │ 13:12      ✗   ● harbor    api                                 2m 31s  │ │ Run it again fastgate gate                      c copies │
- │ Help             ? │ │ Fri 18:20  ✓   ● harbor    vector                              1m 44s  │ │                                                          │
- │ Integrations     · │ │▌Fri 16:48  ✗!  ● harbor    gate                                3m 26s  │ │ Where the time went                        3m 26s in all │
- │                    │ │ Fri 15:21  ✗   ● fastgate  lint                                   21s  │ │ ·····░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████▒ │
+ │ Export           · │ │ 13:12      ✗   ● harbor    api                                 2m 31s  │ │ Run it again fastgate gate                      c copies │
+ │                    │ │ Fri 18:20  ✓   ● harbor    vector                              1m 44s  │ │                                                          │
+ │ Help             ? │ │▌Fri 16:48  ✗!  ● harbor    gate                                3m 26s  │ │ Where the time went                        3m 26s in all │
+ │ Integrations     · │ │ Fri 15:21  ✗   ● fastgate  lint                                   21s  │ │ ·····░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████▒ │
  │                    │ │ Thu 17:05  ✓   ● harbor    gate                                2m 50s  │ │ · waited in line 18s   ░ got ready 8s   ▓ built 1m 52s   │
  │                    │ │ Thu 16:40  ✓   ● harbor    gate                                2m 44s  │ │ █ tested 1m 04s   ▒ finished up 4s                       │
  │                    │ │ Thu 15:20  ✓   ● harbor    gate                                2m 40s  │ │                                                          │
@@ -133,10 +133,10 @@
  │ Global        !1 9 │ │ 13:48      ! not run   lumen      gate            6s   uv was not found on PATH            — │ │              crates/api/tests/projects.rs:161                              │
  │ Project          · │ │ 13:40      ✓ passed    docs-site  gate           11s   ░░░░░████████████████████▒▒    1.0 GB │ │ Reused       3 of 5                                                        │
  │ Project local    · │ │ 13:31      ✓ passed    harbor     gate           14s   ░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒         — │ │ Run it again fastgate gate                                     c copies it │
- │                    │ │ 13:12      ✗ failed    harbor     api         2m 31s   3 of 1,212: create returns…    7.3 GB │ │                                                                            │
- │ Help             ? │ │ Fri 18:20  ✓ passed    harbor     vector      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒    6.2 GB │ │ Where the time went                                          3m 26s in all │
- │ Integrations     · │ │▌Fri 16:48  ✗ failed !  harbor     gate        3m 26s   3 of 1,395: rename returns…   11.4 GB │ │ ·······░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ │
- │                    │ │ Fri 15:21  ✗ failed    fastgate   lint           21s   unused variable: `grant`         0 GB │ │ · waited in line 18s   ░ got ready 8s   ▓ built 1m 52s   █ tested 1m 04s   │
+ │ Export           · │ │ 13:12      ✗ failed    harbor     api         2m 31s   3 of 1,212: create returns…    7.3 GB │ │                                                                            │
+ │                    │ │ Fri 18:20  ✓ passed    harbor     vector      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒    6.2 GB │ │ Where the time went                                          3m 26s in all │
+ │ Help             ? │ │▌Fri 16:48  ✗ failed !  harbor     gate        3m 26s   3 of 1,395: rename returns…   11.4 GB │ │ ·······░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ │
+ │ Integrations     · │ │ Fri 15:21  ✗ failed    fastgate   lint           21s   unused variable: `grant`         0 GB │ │ · waited in line 18s   ░ got ready 8s   ▓ built 1m 52s   █ tested 1m 04s   │
  │                    │ │ Thu 17:05  ✓ passed    harbor     gate        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB │ │ ▒ finished up 4s                                                           │
  │                    │ │ Thu 16:40  ✓ passed    harbor     gate        2m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB │ │                                                                            │
  │                    │ │ Thu 15:20  ✓ passed    harbor     gate        2m 40s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB │ │ What it used                                                               │
@@ -176,9 +176,9 @@
  │ 9     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -201,9 +201,9 @@
  │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

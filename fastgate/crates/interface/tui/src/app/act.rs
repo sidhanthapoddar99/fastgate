@@ -3,6 +3,7 @@
 
 mod catalogue;
 mod deeper;
+mod export;
 mod file;
 mod mouse;
 mod moves;
