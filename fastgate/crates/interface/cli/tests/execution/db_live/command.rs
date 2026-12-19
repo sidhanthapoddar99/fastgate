@@ -40,9 +40,11 @@ fn each_launch_runs_on_a_fresh_copy_of_its_own() {
     commands(&project);
     std::fs::write(project.seen.join("hold"), "").unwrap();
     let mut command = project.command(&["run", "whole", "files"]);
+    // An inherited `OWN` that leads to a database hides nothing: the target's own value wins.
     let command = command
         .env("PGSERVICE", "dev")
-        .env("DATABASE_URL", "postgres://dev/dev");
+        .env("DATABASE_URL", "postgres://dev/dev")
+        .env("OWN", "postgres://localhost/dev");
     let mut starter = Starter::spawn(command, dir_of(&project));
     let names = ["whole", "one.txt", "two.txt"];
     for name in names {

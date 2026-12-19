@@ -236,14 +236,21 @@ pub fn urls(rf: &RunFile, lease: &Lease) -> Urls {
 }
 
 /// The variables of the copy's test and hooks, over this process's own. A target's own variables
-/// stand between the two, without those that lead to another database.
+/// stand between the two, without those that lead to another database. A target's own variable
+/// hides an inherited one of its name before either is judged, as in the pass key and the record.
 fn bound_for(rf: &RunFile, urls: &Urls, lease: &Lease) -> fastgate_diag::Result<Bound> {
     let copy = lease.copy(rf);
     let own = || rf.launch_env().into_iter().flat_map(|launch| &launch.set);
     let own_os = own().map(|(name, value)| (name.into(), value.into()));
     let ambient = std::env::vars_os();
     let inherited: Vec<_> = match rf.launch_env() {
-        Some(launch) => launch.inherits(ambient).collect(),
+        Some(launch) => launch
+            .inherits(ambient)
+            .filter(|(name, _)| {
+                name.to_str()
+                    .is_none_or(|name| !launch.set.contains_key(name))
+            })
+            .collect(),
         None => ambient.collect(),
     };
     let mut bound = crate::bind::bind(
