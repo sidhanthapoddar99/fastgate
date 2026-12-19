@@ -11,6 +11,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::time::Duration;
 
+mod changed;
 mod pool;
 mod pytest;
 mod selection;

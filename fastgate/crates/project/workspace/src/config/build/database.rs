@@ -1,6 +1,7 @@
 //! The values of a `[database.<name>]` table and of the global `[db]` that are wrong whatever another
 //! layer sets, checked in each layer and again in the merged table, and what the merged table must
-//! hold. A fault names its key, so a bad value never reaches Docker or silently skips a hook.
+//! hold. A fault names its key, so a bad value never reaches Docker or silently skips a hook. Also
+//! the project paths a database is built and served from, which select the targets that use it.
 
 use super::values::command_fault;
 use crate::config::de::{Sink, Sourced, read};
@@ -139,6 +140,61 @@ pub(super) fn merged_faults(def: &Sourced<DatabaseDef>) -> Vec<Diagnostic> {
         ));
     }
     faults
+}
+
+/// The project paths that build or serve the database: each glob of `inputs`, and each word of
+/// `build-template` and of its hooks taken as a literal project path, the way the database's state
+/// hashes a word that names a file. A word that can name no path in the project, such as one
+/// that leaves it, is left out, because no changed path can match it. Each keeps the place of
+/// the key it came from.
+pub(super) fn reads(def: &DatabaseDef) -> Vec<crate::select::Pattern> {
+    let hooks = [&def.before_rename, &def.after_copy, &def.before_drop];
+    let commands = std::iter::once(&def.build_template)
+        .chain(hooks.into_iter().flatten().map(|hook| &hook.command));
+    let globs = def
+        .inputs
+        .value
+        .iter()
+        .map(|glob| (glob.clone(), &def.inputs));
+    let words = commands.flat_map(|command| {
+        let literal = |word: &String| match cfg!(windows) {
+            true => globset::escape(&word.replace('\\', "/")),
+            false => globset::escape(word),
+        };
+        command
+            .value
+            .iter()
+            .map(move |word| (literal(word), command))
+    });
+    let mut out: Vec<crate::select::Pattern> = Vec::new();
+    for (glob, key) in globs.chain(words) {
+        let Some(source) = key.source.location(&key.key) else {
+            continue;
+        };
+        let Some(glob) = inside(&glob) else { continue };
+        if crate::select::matcher::project_glob(&glob).is_ok()
+            && !out.iter().any(|p| p.glob == glob)
+        {
+            out.push(crate::select::Pattern { glob, source });
+        }
+    }
+    out
+}
+
+/// `glob` with its `.` components and each `..` with the folder before it removed, or `None` when
+/// it leaves the project's folder or names nothing.
+fn inside(glob: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in glob.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    (!glob.starts_with('/') && !parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// The faults of the global `[db]`: the connection limit's range, Docker's size form for the caps,

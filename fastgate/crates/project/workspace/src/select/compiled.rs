@@ -25,6 +25,8 @@ struct CompiledModel {
     filters: BTreeMap<usize, crate::boundary::Filter>,
     /// Each target's `reads`, for the targets that have any.
     reads: BTreeMap<String, PatternSet>,
+    /// Each target's `database_reads`, for the targets that have any.
+    database_reads: BTreeMap<String, PatternSet>,
     ignore_untracked: PatternSet,
 }
 
@@ -60,6 +62,7 @@ impl Compiled {
             }
         }
         let mut reads = BTreeMap::new();
+        let mut database_reads = BTreeMap::new();
         for (name, target) in &model.targets {
             let what = format!("the `reads` of target `{name}`");
             let inputs: Vec<_> = target.inputs().cloned().collect();
@@ -67,6 +70,12 @@ impl Compiled {
                 && !set.is_empty()
             {
                 reads.insert(name.clone(), set);
+            }
+            let what = format!("the database paths of target `{name}`");
+            if let Some(set) = PatternSet::new(&target.database_reads, &what, &mut faults)
+                && !set.is_empty()
+            {
+                database_reads.insert(name.clone(), set);
             }
         }
         let ignore_untracked = PatternSet::new(
@@ -81,6 +90,7 @@ impl Compiled {
                     rules,
                     filters,
                     reads,
+                    database_reads,
                     ignore_untracked,
                 }),
             }),
@@ -103,15 +113,33 @@ impl Compiled {
         &self.data.rules
     }
 
-    /// The targets whose `reads` or `rewrites` match the path, each with the glob that matched.
+    /// The targets whose `reads`, `rewrites` or database paths match the path, each once, with the
+    /// glob that matched, its own reads first.
     pub fn readers<'a>(
         &'a self,
         path: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a crate::select::model::Pattern)> + 'a {
-        self.data
-            .reads
-            .iter()
-            .filter_map(move |(name, set)| set.first_match(path).map(|p| (name.as_str(), p)))
+        let first = move |(name, set): (&'a String, &'a PatternSet)| {
+            set.first_match(path).map(|p| (name.as_str(), p))
+        };
+        let reads = &self.data.reads;
+        let own = reads.iter().filter_map(first);
+        let database = self.data.database_reads.iter().filter(move |(name, _)| {
+            reads
+                .get(*name)
+                .is_none_or(|set| set.first_match(path).is_none())
+        });
+        own.chain(database.filter_map(first))
+    }
+
+    /// The glob of the target's database paths that matches the path, when one does: the path
+    /// builds or serves the database that every case of the target runs on.
+    pub fn database_read(
+        &self,
+        target: &str,
+        path: &str,
+    ) -> Option<&crate::select::model::Pattern> {
+        self.data.database_reads.get(target)?.first_match(path)
     }
 
     /// Every target `reads` glob or `rewrites` file that matches the path: the target and the

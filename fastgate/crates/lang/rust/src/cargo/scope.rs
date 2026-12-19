@@ -60,6 +60,10 @@ pub fn scope_changed(
     }
     let data = read_by_some_target(data, &plan);
     for (name, build, readers) in candidates {
+        if let Some(path) = database_path(loaded, name, changes) {
+            explain(loaded, &mut plan, name, &[every(path, DATABASE)]);
+            continue;
+        }
         let (graph, manifest) = catalog.for_manifest(&build.manifest_declared, true);
         let Some(graph) = graph else { continue };
         let scoped = match readers.filter(|_| !data.is_empty()) {
@@ -70,6 +74,16 @@ pub fn scope_changed(
         scopes.extend(scoped.scope.map(|scope| (name.clone(), scope)));
     }
     Ok((plan, scopes))
+}
+
+const DATABASE: &str =
+    "it builds or serves the test database that every case of the target runs on";
+
+/// A changed path that builds or serves the target's test database. Any case of any package may
+/// read the database, so the change narrows the target to no package.
+fn database_path<'c>(loaded: &Loaded, target: &str, changes: &'c Changes) -> Option<&'c str> {
+    let mut paths = changes.paths.iter().map(String::as_str);
+    paths.find(|path| loaded.compiled.database_read(target, path).is_some())
 }
 
 /// What a target runs when `readers` says who reads its `data` files.

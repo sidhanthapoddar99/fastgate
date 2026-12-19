@@ -483,6 +483,7 @@ mod tests {
                 source: source.clone(),
             }],
             rewrites: Vec::new(),
+            database_reads: Vec::new(),
             covered_by: Vec::new(),
             follows: Vec::new(),
             description: None,

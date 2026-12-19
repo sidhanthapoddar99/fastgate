@@ -144,6 +144,11 @@ pub struct Target {
     /// Files or globs of files the target writes again during its run. Each is an input that
     /// selects it, as one of its `reads` does.
     pub rewrites: Vec<Pattern>,
+    /// The paths that build or serve the target's test database: the database's `inputs`, and each
+    /// word of its template build and hook commands taken as a project path. Each selects the
+    /// target as a `reads` glob does, also when the path was added or deleted. The database's state
+    /// holds their content in the target's pass key, so they are not hashed again as its inputs.
+    pub database_reads: Vec<Pattern>,
     /// Targets that run this one's work too. When one of them is selected, this one is not run,
     /// and the plan keeps it as covered, with its own reasons.
     pub covered_by: Vec<Name>,
