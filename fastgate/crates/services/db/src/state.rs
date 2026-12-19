@@ -1,6 +1,6 @@
 //! What a database gives a case, as one digest that can be told without a server.
 
-use crate::spec::{Database, Hook};
+use crate::spec::{Database, Expansion, Hook};
 use crate::{docker, inputs, server, template};
 use sha2::{Digest, Sha256};
 
@@ -19,7 +19,12 @@ fn digest(db: &Database, image: &str) -> fastgate_diag::Result<String> {
         // passes once, keeping the per-copy PID and start time out of the stable key.
         Ok((
             fastgate_base::env::DB_WRAPPER_BIRTH_ENV,
-            hook.expand,
+            // The second argument grammar also unescapes closing braces.
+            match hook.expand {
+                Expansion::Literal => "Literal",
+                Expansion::Copy => "Copy-v2",
+                Expansion::Schema => "Schema-v2",
+            },
             hook.command.clone(),
             hook.cases.clone(),
             files,

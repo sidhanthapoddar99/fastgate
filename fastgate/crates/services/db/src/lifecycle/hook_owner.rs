@@ -204,7 +204,7 @@ fn expanded_hook_checks_tokens_and_unescapes_a_literal_open_brace() {
             "-c",
             r#"printf '%s' "$1" > argument"#,
             "hook",
-            "{{schema}",
+            "{{schema} {{literal}} {schema}",
         ]
         .map(String::from)
         .to_vec(),
@@ -213,7 +213,7 @@ fn expanded_hook_checks_tokens_and_unescapes_a_literal_open_brace() {
     expanded(&run, &mut lease, &hook, "after-copy").unwrap();
     assert_eq!(
         fs::read_to_string(dir.path().join("argument")).unwrap(),
-        "{schema}"
+        format!("{{schema}} {{literal}} {}", lease.schemas[0])
     );
     hook.command[4] = "{shema}".into();
     assert!(expanded(&run, &mut lease, &hook, "after-copy").is_err());

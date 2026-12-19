@@ -28,8 +28,14 @@ impl HookArgs<'_> {
 
     fn argument(&self, mut rest: &str) -> Result<String, String> {
         let mut out = String::with_capacity(rest.len());
-        while let Some((before, after)) = rest.split_once('{') {
-            out.push_str(before);
+        while let Some(at) = rest.find(['{', '}']) {
+            out.push_str(&rest[..at]);
+            let after = &rest[at + 1..];
+            if rest.as_bytes()[at] == b'}' {
+                out.push('}');
+                rest = after.strip_prefix('}').unwrap_or(after);
+                continue;
+            }
             if let Some(tail) = after.strip_prefix('{') {
                 out.push('{');
                 rest = tail;

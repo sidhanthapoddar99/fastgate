@@ -41,7 +41,7 @@ Fastgate verifies the owner before invoking either setup hook. A hook that recor
 
 Use `before-rename` to reserve names while the template schemas still have their old names. The base URL connects to the new copy as its ordinary borrower. The broker then renames the schemas with that login. Prebuilt pools and database-creating roles cannot use this stage. A failed command prevents handout.
 
-By default each hook runs once with literal arguments. Set `expand = "copy"` to expand `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` in arguments. Use `{{` for a literal opening brace. The program name is fixed. Use `expand = "schema"` to run once per schema, bringing that schema and its URL to the front for the invocation. Keep credentials in the environment.
+By default each hook runs once with literal arguments. Set `expand = "copy"` to expand `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` in arguments. Use `{{` and `}}` for literal braces. The program name is fixed. Use `expand = "schema"` to run once per schema, bringing that schema and its URL to the front for the invocation. Keep credentials in the environment.
 
 ## Controller databases
 
