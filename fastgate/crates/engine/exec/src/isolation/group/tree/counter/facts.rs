@@ -52,7 +52,17 @@ fn facts(pid: u32) -> String {
     let owner = fs::metadata(format!("/proc/{pid}/io"))
         .map(|m| m.uid().to_string())
         .unwrap_or_else(|e| e.to_string());
-    format!("{status} io_owner={owner} cgroup={cgroup}")
+    // The kernel's task flags tell a task on its way out, whose io is root-owned once it has
+    // dropped its memory map, from a live one that is not dumpable.
+    let flags = fs::read(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            fastgate_base::proc::Stat::parse_bytes(&stat)?
+                .flags()
+                .map(|flags| format!("{flags:#x}"))
+        })
+        .unwrap_or_else(|| "unread".into());
+    format!("{status} flags={flags} io_owner={owner} cgroup={cgroup}")
 }
 
 fn fields(status: &str) -> String {
@@ -60,7 +70,11 @@ fn fields(status: &str) -> String {
         .lines()
         .filter_map(|row| {
             let (key, values) = row.split_once(':')?;
-            matches!(key, "Uid" | "Gid" | "PPid" | "NoNewPrivs" | "CapEff").then(|| {
+            matches!(
+                key,
+                "State" | "Uid" | "Gid" | "PPid" | "NoNewPrivs" | "CapEff"
+            )
+            .then(|| {
                 format!(
                     "{key}={}",
                     values.split_whitespace().collect::<Vec<_>>().join("/")
@@ -73,9 +87,9 @@ fn fields(status: &str) -> String {
 
 #[test]
 fn only_the_requested_status_fields_leave_the_fixture() {
-    let rows = "Name:\tprivate\nPPid:\t3\nUid:\t1\t1\t1\t1\nGid:\t2\t2\t2\t2\nCapEff:\t0000\nNoNewPrivs:\t0\nGroups:\t9\n";
+    let rows = "Name:\tprivate\nState:\tR (running)\nPPid:\t3\nUid:\t1\t1\t1\t1\nGid:\t2\t2\t2\t2\nCapEff:\t0000\nNoNewPrivs:\t0\nGroups:\t9\n";
     assert_eq!(
         fields(rows),
-        "PPid=3 Uid=1/1/1/1 Gid=2/2/2/2 CapEff=0000 NoNewPrivs=0"
+        "State=R/(running) PPid=3 Uid=1/1/1/1 Gid=2/2/2/2 CapEff=0000 NoNewPrivs=0"
     );
 }

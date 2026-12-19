@@ -15,13 +15,25 @@ pub(super) struct Task {
     /// The kernel is taking it off the table.
     pub(super) dead: bool,
     threads: u32,
+    /// The kernel has begun to end its first thread.
+    exiting: bool,
 }
+
+/// The kernel's `PF_EXITING` task flag, which `do_exit` sets before anything else.
+const PF_EXITING: u32 = 0x4;
 
 impl Task {
     /// Whether it still runs something. A process whose first thread has ended shows as a zombie
     /// while its other threads work on.
     pub(super) fn runs(&self) -> bool {
         !self.zombie || self.threads > 1
+    }
+
+    /// Whether its only thread is ending. `do_exit` drops the memory map well before the task
+    /// shows as a zombie, and from then on its `/proc` files are root-owned, so for that window
+    /// stat still shows it running while its counters are closed.
+    pub(super) fn leaving(&self) -> bool {
+        self.exiting && self.threads == 1
     }
 
     /// Nothing reads the session, but a line whose session is not a number is still refused.
@@ -36,6 +48,7 @@ impl Task {
             zombie: matches!(state, "Z" | "X"),
             dead: state == "X",
             threads: stat.threads()?,
+            exiting: stat.flags()? & PF_EXITING != 0,
         })
     }
 
