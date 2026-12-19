@@ -34,6 +34,11 @@ pub fn trace_within(
         at.push(next);
         let meta = at.symlink_metadata().ok()?;
         let link = meta.is_symlink();
+        // A Windows junction or another reparse point can redirect the
+        // walk without supplying a symbolic link hop that we can record.
+        if !link && super::file::is_link(&meta) {
+            return None;
+        }
         if !step(&at, link) {
             return None;
         }
@@ -94,4 +99,22 @@ pub fn symlink(original: &Path, link: &Path) -> io::Result<()> {
             )
         })
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_junction_is_not_a_plain_folder_on_the_way_to_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("destination")).unwrap();
+    std::fs::write(root.join("destination/file"), "inside").unwrap();
+    let made = std::process::Command::new("cmd.exe")
+        .current_dir(root)
+        .args(["/d", "/c", "mklink", "/J", "alias", "destination"])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let resolve = |name: &str| within(root, &root.join(name), |_, link| !link);
+    assert!(resolve("destination/file").is_some());
+    assert!(resolve("alias/file").is_none());
 }
