@@ -15,6 +15,13 @@ pub mod producer;
 mod rerun;
 #[cfg_attr(not(target_os = "linux"), path = "scratch_portable.rs")]
 pub mod scratch;
+#[cfg(all(test, target_os = "linux"))]
+#[expect(
+    unreachable_pub,
+    dead_code,
+    reason = "Linux tests exercise the portable scratch lock directly"
+)]
+mod scratch_portable;
 #[cfg(any(test, feature = "test-scratch"))]
 pub mod snapshot;
 
