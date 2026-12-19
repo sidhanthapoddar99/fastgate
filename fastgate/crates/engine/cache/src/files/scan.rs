@@ -92,11 +92,17 @@ impl Scan {
     }
 }
 
-pub(super) fn look(root: &Path, exclude: &BTreeSet<String>, until: Instant) -> Look {
+pub(super) fn look(
+    root: &Path,
+    exclude: &fastgate_workspace::config::FastIgnore,
+    until: Instant,
+) -> Look {
     Look {
         root: root.into(),
         exclude: exclude.clone(),
         quiet: quiet_before(now()),
+        #[cfg(test)]
+        hashed: super::tests::HASHED.with(Arc::clone),
         until,
     }
 }

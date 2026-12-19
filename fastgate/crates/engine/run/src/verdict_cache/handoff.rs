@@ -54,7 +54,7 @@ struct TargetBundle {
     prefix: String,
     common_git_dir: PathBuf,
     checkout_id: CheckoutIdentityDto,
-    exclude: BTreeSet<String>,
+    exclude: fastgate_workspace::config::FastIgnore,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     manager_checks: Vec<ManagerCheck>,
     entries: Vec<TargetHandoff>,

@@ -9,10 +9,13 @@
 #   README.md          read by no test
 # `.fastgate/reads.toml` says what api's tests read outside their package. The tests behind the
 # integration build tag are the opt-in target `api-integration`, so a plain run leaves them out.
-# fastgate has no Go lint unit. Run `go vet` or golangci-lint from the project's own gate script.
+# `go vet` runs on the gate's lint rung as a command unit in each module's boundary file.
+
+[general]
+min-version = "0.4.1"        # 0.4.0 and older stop the gate on a command unit
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
 
-[gate]                       # fastgate has no Go lint or typecheck unit, so the gate checks nothing there.
-without = ["lint", "typecheck"]  # Say so, or `fastgate gate` exits 3 (FG9014). `go test` still compiles.
+[gate]                       # The typecheck rung has no unit: `go test` and `go vet` already compile every package.
+without = ["typecheck"]      # Say so, or `fastgate gate` exits 3 (FG9014). A rung with a unit cannot be named here.

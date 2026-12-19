@@ -17,8 +17,6 @@ pub(super) struct View<'a> {
     pub(super) redactor: &'a crate::process::redact::Redactor,
     /// The checkout's top, which the ignored entries are relative to.
     pub(super) root: &'a Path,
-    /// The ignored entries the key leaves out, sorted, relative to `root`.
-    pub(super) uncovered: &'a [PathBuf],
     /// Whether a role already claims the file at an absolute path.
     pub(super) claims: &'a dyn Fn(&Path) -> bool,
 }
@@ -30,9 +28,8 @@ pub(super) struct Concluded {
     pub(super) learned: Vec<(PathBuf, Identity)>,
     /// Why this run stores no pass.
     pub(super) withhold: Option<String>,
-    /// The file a test read that changed during the run, relative to the checkout's top, and the
-    /// name that `[cache] exclude` takes to leave it out.
-    pub(super) changed: Option<(PathBuf, String)>,
+    /// The file a test read that changed during the run, relative to the checkout's top.
+    pub(super) changed: Option<PathBuf>,
     /// What the pass checks now that it did not before.
     pub(super) stamped: Option<Stamped>,
     pub(super) gaps: Vec<Gap>,
@@ -41,9 +38,8 @@ pub(super) struct Concluded {
 /// The opened ignored files the pass now answers for.
 #[derive(Debug, Default)]
 pub(super) struct Stamped {
-    /// The first, relative to the checkout's top, and its `[cache] exclude` name.
+    /// The first opened file relative to the checkout's top.
     pub(super) first: PathBuf,
-    pub(super) name: String,
     /// How many carry a stamp.
     pub(super) count: usize,
     /// Files fastgate never reads, which the pass cannot check.
@@ -78,7 +74,7 @@ pub(super) fn conclude(observed: Observed, view: &View<'_>, bound: Bound) -> Con
                 "{} was read and changed during the command, so no pass is stored",
                 view.redactor.ignored_description(&path)
             )),
-            changed: Some((path.clone(), view.exclude_name(&path))),
+            changed: Some(path),
             gaps,
             ..Concluded::default()
         };
@@ -101,7 +97,6 @@ fn stamp_all(opened: &[PathBuf], view: &View<'_>, before: (i64, i64), bound: Bou
     };
     let mut stamped = Stamped {
         first: first.clone(),
-        name: view.exclude_name(first),
         ..Stamped::default()
     };
     let mut budget = bound;
@@ -140,23 +135,6 @@ impl View<'_> {
         }
         path.strip_prefix(self.root).ok().map(Path::to_owned)
     }
-
-    fn exclude_name(&self, relative: &Path) -> String {
-        exclude_name(self.uncovered, relative)
-    }
-}
-
-/// The name `[cache] exclude` takes to leave `relative` out: that of the ignored entry of
-/// `uncovered`, sorted, that it lies in, which is the file itself for an entry that is one file.
-pub(super) fn exclude_name(uncovered: &[PathBuf], relative: &Path) -> String {
-    let entry = relative.ancestors().find(|entry| {
-        uncovered
-            .binary_search_by(|known| known.as_path().cmp(entry))
-            .is_ok()
-    });
-    let entry = entry.unwrap_or(relative);
-    let name = entry.file_name().unwrap_or(entry.as_os_str());
-    name.to_string_lossy().into_owned()
 }
 
 /// A stamp of the file at `path`, checked against the watch's bound in time before and after the

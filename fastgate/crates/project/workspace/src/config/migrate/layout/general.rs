@@ -37,7 +37,7 @@ pub(super) fn settle<'a>(
         gone.push(file.path.as_path());
     }
     prune_includes(main, &gone);
-    raise_min_version(main, project.version);
+    raise_min_version(main, project.version)?;
     Ok(gone)
 }
 
@@ -147,19 +147,29 @@ fn prune_includes(main: &mut DocumentMut, gone: &[&Path]) {
     }
 }
 
-/// An older fastgate cannot read the new layout, so a project that says which one it needs now
-/// needs this one.
-fn raise_min_version(main: &mut DocumentMut, version: Option<&str>) {
-    let held = main
-        .get_mut("general")
-        .and_then(|all| all.get_mut("min-version"));
-    let (Some(held), Some(version)) = (held.and_then(Item::as_value_mut), version) else {
-        return;
+/// Readers predating the new layout would miss some of the project's inputs.
+pub(in crate::config::migrate) fn raise_min_version(
+    main: &mut DocumentMut,
+    version: Option<&str>,
+) -> Result<(), String> {
+    let Some(version) = version else {
+        return Ok(());
     };
-    let older = held.as_str().and_then(parse_semver) < parse_semver(version);
-    if older {
+    if !main.contains_key("general") {
+        main.insert("general", Item::Table(Table::new()));
+    }
+    let general = main["general"]
+        .as_table_like_mut()
+        .ok_or("general must be a table")?;
+    let Some(item) = general.get_mut("min-version") else {
+        general.insert("min-version", toml_edit::value(version));
+        return Ok(());
+    };
+    let held = item.as_value_mut().ok_or("min-version must be a version")?;
+    if held.as_str().and_then(parse_semver) < parse_semver(version) {
         let decor = held.decor().clone();
         *held = version.into();
         *held.decor_mut() = decor;
     }
+    Ok(())
 }

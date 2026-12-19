@@ -1,8 +1,8 @@
 //! The four review cases that broke the separate-lister design:
 //! - ignored `Cargo.lock` beside `manifest = 'rust/Cargo.toml'`
 //! - Cargo workspace manifest above the fastgate root (`manifest = '../Cargo.toml'`)
-//! - `[cache] exclude = ['vendor']` with `include-ignored = ['vendor/gen/**']`
-//! - `include-ignored = ['target/gen/**']`
+//! - a declared read inside a vendor folder with only the generated subfolder kept
+//! - a declared read inside the tool's target folder
 
 use super::{Checkout, DECLARED, check_edit_is_not_stored, two_targets};
 use crate::common::cargo::{generate_lockfile, write_crate};
@@ -125,11 +125,9 @@ fn witness() {
 fn cache_exclude_parent_of_include_ignored_warns_and_stores_no_false_pass() {
     let reads = "reads = ['vendor/gen/**']\n";
     check_edit_is_not_stored(
-        &format!(
-            "[cache]\ninclude-ignored = ['vendor/gen/**']\nexclude = ['vendor']\n{}",
-            two_targets(&format!("{DECLARED}{reads}"))
-        ),
+        &two_targets(&format!("{DECLARED}{reads}")),
         |root| {
+            write(root, ".fastignore", "/vendor/*\n!/vendor/gen/\n");
             write(root, ".gitignore", "/target\n/vendor/gen\n");
             write(root, "vendor/keep", "k\n");
             write(root, "vendor/gen/v.in", "3\n");
@@ -147,11 +145,9 @@ fn cache_exclude_parent_of_include_ignored_warns_and_stores_no_false_pass() {
 fn include_ignored_inside_target_dir_warns_and_stores_no_false_pass() {
     let reads = "reads = ['target/gen/**']\n";
     check_edit_is_not_stored(
-        &format!(
-            "[cache]\ninclude-ignored = ['target/gen/**']\n{}",
-            two_targets(&format!("{DECLARED}{reads}"))
-        ),
+        &two_targets(&format!("{DECLARED}{reads}")),
         |root| {
+            write(root, ".fastignore", "!/target/gen/**\n");
             write(root, "target/gen/v.in", "3\n");
             write(
                 root,

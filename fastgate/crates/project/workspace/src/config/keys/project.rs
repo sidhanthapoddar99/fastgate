@@ -40,6 +40,9 @@ use std::collections::BTreeMap;
     ]
 )))]
 pub struct ProjectFile {
+    /// The compiled rules of the project's .fastignore files.
+    #[serde(skip)]
+    pub fastignore: crate::config::FastIgnore,
     /// Directory of the machine settings, relative to the project, absolute, or under the
     /// user's home with `~/`. Setting it in a file gives a warning on every load.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,8 +104,7 @@ pub struct ProjectFile {
     /// Go language and Go test settings.
     #[serde(default)]
     pub go: GoSection,
-    /// The paths every boundary leaves out unless an `include` names them. `.fastgate/.fastignore`
-    /// holds them, one per line, as in a `.gitignore` at the project root.
+    /// The project root's `.fastignore` lines, in order, as written in the editor.
     #[serde(default)]
     pub ignore: Vec<Sourced<String>>,
     /// Project-relative globs that override the built-in and configured ignore lists.
@@ -118,7 +120,8 @@ pub struct ProjectFile {
     /// Warnings about the starting folder and files outside the declared boundaries.
     #[serde(default)]
     pub warnings: Warnings,
-    /// Explicit ownership rules, tried in order before boundary paths.
+    /// Ownership rules for the paths no active boundary owns, tried in order. A boundary that owns a
+    /// path always wins over a rule.
     #[serde(default)]
     pub rule: Vec<Sourced<RuleDef>>,
     /// Owners that are not targets, by name. A group reaches other names or selects targets.
@@ -257,19 +260,9 @@ pub struct CacheSection {
     /// effect on a target that declares no inputs.
     #[serde(default = "default_excludes")]
     pub git_ignore: Sourced<bool>,
-    /// Checkout-relative folders or globs to read even if Git ignores them.
-    #[serde(default)]
-    pub include_ignored: Vec<Sourced<String>>,
     /// With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.
     #[serde(default = "default_excludes")]
     pub default_excludes: Sourced<bool>,
-    /// File and folder names to leave out of every key, such as a report that a test writes, and
-    /// out of the scan by which lint and typecheck see a file change while they check, such as a
-    /// database volume that no check reads. A path that Git tracks and an input that a target names
-    /// in full still count.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(extend("items" = {"type": "string", "pattern": r"^[^/\\*?\[\]{}\x00]+$", "not": {"enum": [".", ".."]}})))]
-    pub exclude: Vec<Sourced<String>>,
     /// Additional exact inherited environment names to remove before launching workloads.
     #[serde(default)]
     #[cfg_attr(
@@ -305,24 +298,13 @@ pub enum EnvMode {
     Strict,
 }
 
-impl CacheSection {
-    /// Whether `exclude` takes `name`: one literal file or folder name.
-    pub fn takes_exclusion(name: &str) -> bool {
-        !name.is_empty()
-            && !matches!(name, "." | "..")
-            && !name.contains(['/', '\\', '*', '?', '[', ']', '{', '}', '\0'])
-    }
-}
-
 impl Default for CacheSection {
     fn default() -> Self {
         Self {
             data_names: BTreeMap::new(),
             reuse: Sourced::default(),
             git_ignore: default_excludes(),
-            include_ignored: Vec::new(),
             default_excludes: default_excludes(),
-            exclude: Vec::new(),
             strip_session_env: Vec::new(),
             env_mode: Sourced::default(),
             pass_env: Vec::new(),

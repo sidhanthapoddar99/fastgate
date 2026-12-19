@@ -102,8 +102,8 @@ fn pass_room_follows_the_project_and_local_layers_with_sources() {
 }
 
 #[test]
-fn project_cache_exclusions_coexist_with_global_retention() {
-    let project = format!("[cache]\ndefault-excludes = false\nexclude = [\".scratch\"]\n{TARGET}");
+fn project_cache_defaults_coexist_with_global_retention() {
+    let project = format!("[cache]\ndefault-excludes = false\n{TARGET}");
     let s = Setup::new(
         &[("fastgate.toml", &project)],
         &[("fastgate.toml", "[cache]\nmax-pass-bytes = 7\n")],
@@ -111,13 +111,9 @@ fn project_cache_exclusions_coexist_with_global_retention() {
     let loaded = s.load(&[], &[]).expect("both cache tables load");
     let cache = &loaded.project.cache;
     assert!(!cache.default_excludes.value);
-    assert_eq!(cache.exclude[0].value, ".scratch");
     let rows = fastgate_workspace::config::show::effective(&loaded);
     let row = |key| rows.iter().find(|r| r.key == key).expect("row");
     assert_eq!(row("cache.default-excludes").value, false);
-    let exclude = row("cache.exclude[0]");
-    assert_eq!(exclude.value, ".scratch");
-    assert_eq!(exclude.source.to_string(), "fastgate.toml:3:12");
     assert!(loaded.tree.at(&["cache", "max-pass-bytes"]).is_none());
     let global =
         fastgate_workspace::config::load_global(s.home.path()).expect("global cache loads");

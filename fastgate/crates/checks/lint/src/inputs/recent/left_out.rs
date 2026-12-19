@@ -1,47 +1,27 @@
-//! The entries a scan window leaves out: the names the project lists in `[cache] exclude`.
+//! Project rules apply to entries found by listing a folder. Direct inputs and the targets
+//! of links still have to be scanned.
 
+use fastgate_workspace::config::FastIgnore;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
-use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// A file, folder or link below the checkout whose name the project lists is left out of the
-/// scan, as it is left out of every key, so a folder no check reads, such as a database volume,
-/// may change or close while the check runs. A path Git tracks still counts: an entry that Git
-/// tracks, or tracks something below, is scanned whole. Only an entry met while listing a folder
-/// is left out; a root the check names, or a link's target, is scanned as before.
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct LeftOut {
     root: PathBuf,
-    names: BTreeSet<String>,
-    /// Each path below `root` with a listed name that Git tracks, or tracks something below.
-    kept: BTreeSet<PathBuf>,
+    rules: FastIgnore,
 }
 
 impl LeftOut {
-    /// `names` below the checkout at `root`, where Git tracks the `tracked` paths, each relative
-    /// to `root` with `/` between its parts.
-    pub fn new(root: &Path, names: BTreeSet<String>, tracked: &[String]) -> io::Result<Self> {
+    pub fn new(root: &Path, rules: FastIgnore) -> io::Result<Self> {
         let root = fastgate_base::path::canonical(root)?;
-        let mut kept = BTreeSet::new();
-        for path in tracked.iter().filter(|_| !names.is_empty()) {
-            let mut at = root.clone();
-            for part in path.split('/') {
-                at.push(part);
-                if names.contains(part) {
-                    kept.insert(at.clone());
-                }
-            }
-        }
-        Ok(Self { root, names, kept })
+        Ok(Self { root, rules })
     }
 
-    /// Whether the scan leaves out `path`, an entry it met while listing a folder.
-    pub(super) fn leaves_out(&self, path: &Path) -> bool {
-        let named = |name: &OsStr| name.to_str().is_some_and(|name| self.names.contains(name));
-        path.file_name().is_some_and(named)
-            && path.starts_with(&self.root)
-            && !self.kept.contains(path)
+    pub(super) fn leaves_out(&self, path: &Path, is_dir: bool) -> bool {
+        !self.rules.is_empty()
+            && path
+                .strip_prefix(&self.root)
+                .is_ok_and(|relative| self.rules.skips(relative, is_dir))
     }
 }

@@ -7,6 +7,7 @@
 mod cursor;
 mod diff;
 mod emit;
+mod ignore;
 mod layout;
 mod project;
 mod rewrite;
@@ -98,6 +99,7 @@ pub fn migrate_project(
     let renamed = plan_renames(&targets, &root, false)?;
     let folder = !folder::is_home(&root, home, user_home);
     let planned = project::with_layout(&root, (&targets, renamed), folder, opts.version)?;
+    let planned = ignore::plan(&root, &targets, planned, folder, opts.version)?;
     let (files, warnings) = apply(planned, opts, |_| {})?;
     Ok(MigrateReport {
         files,
@@ -439,6 +441,18 @@ fn inspect_extra_json(root: &Path, path: &Path) -> Result<Vec<ExtraOldKey>, Vec<
     let text = read_regular_file(&target)?;
     let tree = json_doc::parse(&text, &shown_path(root, &target)).map_err(|d| vec![*d])?;
     let mut found = Vec::new();
+    for (key, _) in crate::config::load::old_layout::removed(&tree) {
+        let to = if key.starts_with("cache.") {
+            folder::FASTIGNORE
+        } else {
+            "reads"
+        };
+        found.push(ExtraOldKey {
+            file: target.clone(),
+            old_key: key,
+            new_key: to.into(),
+        });
+    }
     if tree.at(&["testing"]).is_some() {
         found.push(ExtraOldKey {
             file: target.clone(),

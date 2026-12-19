@@ -227,14 +227,17 @@ class BrokenEdit(Lab):
 class Config(Lab):
     def test_renaming_a_boundary_retires_old_files_in_a_warm_checkout(self):
         folder = self.config.parent / ".fastgate"
-        (folder / ".fastignore").write_text("scratch\n")
+        (self.config.parent / ".fastignore").write_text("scratch\n")
         (folder / "reads.toml").write_text("# old\n")
         self.run_plan(["cold"], tools=["fastgate"])
-        (folder / ".fastignore").unlink()
+        ignore = self.lab / "tools/toy/fastgate/.fastignore"
+        self.assertEqual(ignore.read_text(), "scratch\n")
+        (self.config.parent / ".fastignore").unlink()
         (folder / "reads.toml").unlink()
         (folder / "boundaries/data.toml").rename(folder / "boundaries/new.toml")
         self.run_plan(["unchanged"], tools=["fastgate"])
         checkout = self.lab / "tools/toy/fastgate"
+        self.assertFalse(ignore.exists())
         self.assertEqual(sorted(p.name for p in (checkout / ".fastgate").rglob("*") if p.is_file()), ["new.toml"])
         self.assertFalse(subprocess.check_output(["git", "-C", checkout, "status", "--porcelain", "--", ".fastgate"]))
         # A checkout installed before file inventories were added has only the original receipt.

@@ -1176,7 +1176,8 @@ threads = 2
 /// Once the shared step and the target beside it have both ended, in either order, the run
 /// charges only for the two one-thread targets that need the step. On eight threads the step holds
 /// four and the target beside it the other four. Each order waits on the other's marks: the step
-/// ends once the run settled the target, or the target once both consumers started. Each consumer then waits,
+/// ends once the run settled the target, which waits until the step read the charge, or the target once
+/// both consumers started. Each consumer then waits,
 /// for at most a minute, until the record says two threads, and copies it.
 #[test]
 fn the_run_stops_charging_for_the_shared_steps_once_they_end() {
@@ -1186,7 +1187,9 @@ fn the_run_stops_charging_for_the_shared_steps_once_they_end() {
         let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
         let leases = toml_string(store.root().join("leases").to_str().unwrap());
         // The step that ends last waits until the run's charge, as the step first saw it, narrowed
-        // once the target beside it settled.
+        // once the target beside it settled. The target waits until the step has read the charge,
+        // because a step that starts after the target settled would wait for a change that never
+        // comes.
         let (step, beside) = if step_first {
             (
                 "true",
@@ -1194,18 +1197,19 @@ fn the_run_stops_charging_for_the_shared_steps_once_they_end() {
             )
         } else {
             (
-                r#"r() { grep -o "\"remaining_threads\":[0-9]*" "$1/$FASTGATE_LEASE.run"; }; first=$(r "$1"); until [ -e beside.done ] && [ "$(r "$1")" != "$first" ]; do sleep 0.02; done"#,
-                "true",
+                r#"r() { grep -o "\"remaining_threads\":[0-9]*" "$1/$FASTGATE_LEASE.run"; }; first=$(r "$1"); touch step.read; until [ -e beside.done ] && [ "$(r "$1")" != "$first" ]; do sleep 0.02; done"#,
+                "until [ -e step.read ]; do sleep 0.02; done",
             )
         };
-        let consumer = |name: &str| {
+        // A consumer that ends returns its thread, so each one stays until the other has read.
+        let consumer = |name: &str, other: &str| {
             format!(
                 r#"
 [target.{name}]
 runner = "command"
 needs = ["prep"]
 threads = 1
-command = ["sh", "-c", 'touch {name}.started; until [ -e beside.done ]; do sleep 0.02; done; for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > {name}.charge', "sh", {leases}]
+command = ["sh", "-c", 'touch {name}.started; until [ -e beside.done ]; do sleep 0.02; done; for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > {name}.charge; touch {name}.read; until [ -e {other}.read ]; do sleep 0.02; done', "sh", {leases}]
 "#
             )
         };
@@ -1223,8 +1227,8 @@ threads = 4
 timeout = "60s"
 command = ["sh", "-c", '{beside}; touch beside.done']
 {}{}"#,
-            consumer("a"),
-            consumer("b")
+            consumer("a", "b"),
+            consumer("b", "a")
         );
         common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
         let out = s

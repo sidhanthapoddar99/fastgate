@@ -3,7 +3,7 @@
 //! and the folder `.fastgate/targets/`. A project that still has any of it stops with the command
 //! that converts it, and with nothing else, because every other fault would follow from it.
 
-use super::folder::{FASTIGNORE, Part};
+use super::folder::{FASTIGNORE, OLD_FASTIGNORE, Part};
 use super::{Layer, LayerKind, PROJECT_FILE, boundary_file};
 use crate::config::tree::{Entry, Node, join_key};
 use fastgate_diag::{Diagnostic, Location, codes};
@@ -20,6 +20,16 @@ pub(in crate::config) const SETTINGS: &str = "settings";
 pub(super) fn refusals(root: &Path, layers: &[Layer], in_folder: bool) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for layer in layers {
+        for (path, entry) in removed(&layer.tree) {
+            let to = if path.starts_with("cache.") {
+                FASTIGNORE
+            } else {
+                "reads"
+            };
+            let why =
+                format!("`{path}` was removed. Run `fastgate config migrate` to move it to `{to}`");
+            out.push(entry.key_source.place(refusal(why), &path));
+        }
         let own = layer.file.as_deref().and_then(|file| Part::of(root, file));
         if matches!(layer.kind, LayerKind::Project | LayerKind::Include) && own.is_none() {
             inline(layer, layers, &mut out);
@@ -29,6 +39,26 @@ pub(super) fn refusals(root: &Path, layers: &[Layer], in_folder: bool) -> Vec<Di
         folders(root, &mut out);
     }
     out
+}
+
+/// Only the migrator may read these keys, even when another layer overrides them.
+pub(in crate::config) fn removed(tree: &Node) -> Vec<(String, &Entry)> {
+    let mut keys = Vec::new();
+    for name in ["exclude", "include-ignored"] {
+        if let Some(entry) = tree.entry(&["cache", name]) {
+            keys.push((format!("cache.{name}"), entry));
+        }
+    }
+    for kind in ["boundary", "target"] {
+        if let Some(table) = tree.at(&[kind]).and_then(Node::table) {
+            for (name, item) in &table.entries {
+                if let Some(entry) = item.node.entry(&["include-ignored"]) {
+                    keys.push((join_key(&join_key(kind, name), "include-ignored"), entry));
+                }
+            }
+        }
+    }
+    keys
 }
 
 /// What a project file or an include still holds.
@@ -92,6 +122,12 @@ fn twice(name: &str, entry: &Entry) -> Diagnostic {
 /// The folders that only the old layout has. Each look is one listing, and a project without the
 /// folder pays a failed open.
 fn folders(root: &Path, out: &mut Vec<Diagnostic>) {
+    if std::fs::symlink_metadata(root.join(OLD_FASTIGNORE)).is_ok() {
+        let why = format!(
+            "`{OLD_FASTIGNORE}` moved to `{FASTIGNORE}` at the project root. Run `fastgate config migrate`"
+        );
+        out.push(refusal(why).at(Location::file(OLD_FASTIGNORE)));
+    }
     let toml = |name: &str, _| name.ends_with(".toml");
     if let Some(name) = first(&root.join(TARGETS), toml) {
         let why = format!(

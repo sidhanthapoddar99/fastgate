@@ -92,6 +92,7 @@ fastgate-tui = { path = "crates/interface/tui" }
 firehazard = "=0.0.0-2022-09-10"
 getrandom = { version = "0.4.3", features = ["std"] }
 globset = "0.4.22"
+ignore = { version = "=0.4.35", default-features = false }
 jsonc-parser = "0.34.0"
 jsonschema = { version = "0.63.2", default-features = false }
 libproc = "=0.15.0"

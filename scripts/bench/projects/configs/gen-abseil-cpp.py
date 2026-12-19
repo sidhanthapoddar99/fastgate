@@ -77,7 +77,7 @@ dest = Path(out)
 boundaries = dest / ".fastgate/boundaries"
 boundaries.mkdir(parents=True)
 (dest / "fastgate.toml").write_text('[general]\nid = "abseil-cpp"\n\n[test]\nbudget = "5m"\n')
-(dest / ".fastgate/.fastignore").write_text("BUILD.bazel\n*.bzl\n/absl/abseil.podspec.gen.py\n*.xcprivacy\n")
+(dest / ".fastignore").write_text("BUILD.bazel\n*.bzl\n/absl/abseil.podspec.gen.py\n*.xcprivacy\n")
 paths = ["CMakeLists.txt", "CMake/**", "absl/CMakeLists.txt", "absl/copts/**",
          "absl/time/internal/cctz/testdata/zoneinfo/**"]
 (boundaries / "configuration.toml").write_text(f"paths = {json.dumps(paths)}\n")

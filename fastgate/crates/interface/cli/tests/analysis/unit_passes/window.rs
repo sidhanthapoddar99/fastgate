@@ -45,3 +45,21 @@ fn a_tracked_file_outside_every_unit_that_changes_while_one_runs_stops_the_verdi
     project.write(".git/during", "true\n");
     project.settled("ts", "a file outside every unit changed during the check");
 }
+
+#[test]
+fn a_tracked_incidental_file_can_change_under_fastignore() {
+    let project = Project::new();
+    project.write(".fastignore", "/src/lib.rs\n");
+    crate::common::git(project.root(), &["add", ".fastignore"]);
+    crate::common::git(
+        project.root(),
+        &["commit", "-qm", "exclude generated source"],
+    );
+    project.write(".git/during", "echo two >> ../src/lib.rs\n");
+    project.settled("py", "the generated file is outside the unit");
+    assert!(
+        fs::read_to_string(project.root().join("src/lib.rs"))
+            .unwrap()
+            .contains("two")
+    );
+}

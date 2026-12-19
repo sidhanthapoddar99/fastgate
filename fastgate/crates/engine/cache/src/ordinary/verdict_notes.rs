@@ -122,7 +122,12 @@ impl Results {
         target: &str,
     ) -> Option<VerdictNote> {
         let results = Self::open_read_only(home, project).ok()?;
-        let note = read::<Retained>(&results.note_path(root, target))?;
+        results.verdict_note(root, target)
+    }
+
+    /// Read several targets from one already opened project, as a configuration check does.
+    pub fn verdict_note(&self, root: &Path, target: &str) -> Option<VerdictNote> {
+        let note = read::<Retained>(&self.note_path(root, target))?;
         Some(note.note)
     }
 

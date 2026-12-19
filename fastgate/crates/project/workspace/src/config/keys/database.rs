@@ -34,7 +34,7 @@ pub struct DatabaseDef {
     /// At least one. A word of `build-template` that names a project file is hashed too. Under
     /// `--changed`, a changed, added or deleted file that one of them names selects every target on
     /// the database. Git lists no ignored file, so a new file that Git ignores selects a target
-    /// only when the target names it in `include-ignored`.
+    /// when the project restores it with a `!` line in `.fastignore`.
     #[serde(default)]
     pub inputs: Sourced<Vec<String>>,
     /// The program and its arguments that migrate one schema of the template, run from the project

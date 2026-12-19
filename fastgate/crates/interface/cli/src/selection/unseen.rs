@@ -14,8 +14,8 @@ use std::path::Path;
 
 /// Each target and the reason a file Git never lists gives to look it up.
 pub(crate) fn unseen(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec<(String, Reason)> {
-    let mut found = declared(loaded);
     let records = records(loaded, repo);
+    let mut found = declared(loaded, repo, &records);
     if records.is_empty() {
         return found;
     }
@@ -53,11 +53,29 @@ pub(crate) fn unseen(loaded: &Loaded, repo: &Repo, changes: &Changes) -> Vec<(St
 }
 
 /// The targets whose config names ignored files, for themselves or for the whole project.
-fn declared(loaded: &Loaded) -> Vec<(String, Reason)> {
-    let every = !loaded.project.cache.include_ignored.is_empty();
+fn declared(loaded: &Loaded, repo: &Repo, records: &Records) -> Vec<(String, Reason)> {
+    let candidates = std::cell::OnceCell::new();
     let names = |name: &&String| {
-        let own = loaded.project.target.get(*name);
-        every || own.is_some_and(|target| !target.value.include_ignored.is_empty())
+        if loaded.project.fastignore.has_exceptions() {
+            return true;
+        }
+        let reads = &loaded.config.model.targets[*name].reads;
+        if reads.is_empty() {
+            return false;
+        }
+        // A literal input already in the pass has its own revision check below.
+        // A glob can acquire a new ignored file without Git naming a change.
+        let recorded = records.get(name);
+        let known = |p: &fastgate_workspace::select::Pattern| {
+            recorded.is_some_and(|r| r.named.contains_key(&format!("{}{}", repo.prefix, p.glob)))
+        };
+        if reads.iter().all(known) {
+            return false;
+        }
+        let Ok(entries) = candidates.get_or_init(|| repo.ignored_candidates()) else {
+            return true;
+        };
+        fastgate_cache::declared::may_read_ignored(reads, entries)
     };
     let reason = || Reason {
         path: None,

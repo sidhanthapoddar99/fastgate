@@ -1,8 +1,2 @@
 # fastgate.toml for prometheus 2498042078: the main module, as `go test ./...` runs it. The two other modules
 # with tests, compliance/ and documentation/examples/remote_storage/, are not part of that command.
-
-# The tests of cmd/prometheus leave a write-ahead log in its data and data-agent folders on each run, and no test checks
-# what an earlier run left there. A test that opens a TSDB head with the default options makes an empty chunks_head
-# folder in its package's folder (tsdb, web/api/v1); it stays empty, and no test reads what an earlier run left there.
-[cache]
-exclude = ["data", "data-agent", "chunks_head"]

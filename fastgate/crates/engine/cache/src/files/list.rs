@@ -5,7 +5,7 @@ use super::git::{Head, Tracked, Tree, submodule};
 use super::scan::Table;
 use super::seen::{Look, Seen};
 use super::stamp::{Stamp, unreadable};
-use crate::outputs::Outputs;
+use crate::outputs::{Outputs, Proof};
 use fastgate_base::fs::own_output;
 use fastgate_workspace::git::Repo;
 use sha2::{Digest, Sha256};
@@ -81,13 +81,21 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
         }
         for path in others {
             let path = tree.prefix.clone() + &path;
-            if outputs.untracked(path.as_ref()).is_some() || own_output::is_at(&look.root, &path) {
+            // Keep the same inventory for tracked and addable files. A later target can
+            // explicitly read a file another excludes. Private files never need opening.
+            let skip = match outputs.untracked(path.as_ref()) {
+                Some(Proof::Excluded) => {
+                    path.ends_with('/') || fastgate_base::forbidden(Path::new(&path))
+                }
+                other => other.is_some(),
+            };
+            if skip || own_output::is_at(&look.root, &path) {
                 continue;
             }
             if let Some(nested) = path.strip_suffix('/') {
                 let why = format!(
                     "`{nested}` is a Git repository of its own, whose files this checkout does \
-                     not list. Add it to `.gitignore`, or to `[cache] exclude`"
+                     not list. Add it to `.gitignore` if no test reads it"
                 );
                 list.nested.insert(nested.into());
                 list.refuse(nested.into(), why);

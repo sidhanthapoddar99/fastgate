@@ -202,7 +202,10 @@ fn loads(files: &[(&str, &str)]) -> bool {
 #[test]
 fn the_project_schema_and_the_loader_agree() {
     let project = schema::merged();
-    let every = every_key_document().to_string();
+    let mut every = every_key_document();
+    // A merged view includes Git lines. Only the old inline test writer needs TOML globs.
+    every.insert("ignore".into(), vec!["**/*.snap", "**/.scratch"].into());
+    let every = every.to_string();
     let rule = |body: &str| format!("[[rule]]\npaths = [\"a/**\"]\n{body}{TARGET}");
     let cases = [
         (TARGET.to_owned(), true),
@@ -267,24 +270,16 @@ fn the_project_schema_and_the_loader_agree() {
 }
 
 #[test]
-fn the_project_schema_and_loader_expect_literal_cache_directory_names() {
+fn the_project_schema_and_loader_refuse_removed_ignore_settings() {
     let project = schema::merged();
-    for (name, ok) in [
-        (".scratch", true),
-        ("folder with spaces", true),
-        ("", false),
-        (".", false),
-        ("..", false),
-        ("a/b", false),
-        ("a\\b", false),
-        ("a?", false),
-        ("a*", false),
-        ("[ab]", false),
-        ("{a,b}", false),
+    for text in [
+        format!("[cache]\nexclude = ['logs']\n{TARGET}"),
+        format!("[cache]\ninclude-ignored = []\n{TARGET}"),
+        format!("{TARGET}include-ignored = ['logs']\n"),
+        TARGET.replace("paths=", "include-ignored = ['logs']\npaths="),
     ] {
-        let text = format!("[cache]\nexclude = ['{name}']\n{TARGET}");
-        assert_eq!(valid(&project, &text), ok, "schema on {text}");
-        assert_eq!(loads(&[("fastgate.toml", &text)]), ok, "loader on {text}");
+        assert!(!valid(&project, &text), "schema on {text}");
+        assert!(!loads(&[("fastgate.toml", &text)]), "loader on {text}");
     }
 }
 

@@ -9,14 +9,13 @@ use fastgate_workspace::config::{Config, session_environment};
 use std::ffi::OsStr;
 
 pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
-    let loaded = crate::selection::load(args)?;
+    let loaded = crate::selection::load_entering(args, |config| enter(config).map_err(|e| e.0))?;
     if std::env::var_os(RETIRED_SEED_ENV).is_some() {
         return Err(Diagnostic::error(
             &BAD_VALUE,
             format!("{RETIRED_SEED_ENV} has been removed with cross-worktree Cargo dependency seeding. Unset it before running fastgate."),
         ).into());
     }
-    enter(&loaded.config)?;
     // Latch fastgate's own terminal display hints once after any self-restart.
     let _ = display_term();
     Ok(loaded)

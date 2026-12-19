@@ -111,8 +111,9 @@ fn disabling_defaults_restores_the_walk_of_ignored_folders() {
 }
 
 #[test]
-fn custom_names_are_skipped_only_when_git_ignores_the_folder_itself() {
-    let fixture = owned_tree("", "", "\n[cache]\nexclude = [\"generated\"]\n");
+fn a_fastignore_name_skips_folders_whatever_git_ignores() {
+    let mut fixture = owned_tree("", "", "");
+    ignore(&mut fixture, ".fastignore", "generated/");
     write(
         &fixture,
         ".git/info/exclude",
@@ -126,5 +127,5 @@ fn custom_names_are_skipped_only_when_git_ignores_the_folder_itself() {
     );
     let inputs = fixture.run_inputs().unwrap();
     assert!(!has(&inputs, "app/ignored/generated/data.js"));
-    assert!(has(&inputs, "app/unignored/generated/data.js"));
+    assert!(!has(&inputs, "app/unignored/generated/data.js"));
 }

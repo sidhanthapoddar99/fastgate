@@ -79,9 +79,16 @@ pub(super) fn kept(request: &Request<'_>, listing: &Listing<'_>) -> Result<Arc<K
 
 /// What the target says it reads, with what its runner and its steps say.
 pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {
+    let mut paths = required(request);
+    paths.extend(rewrites(request));
+    paths
+}
+
+/// A rewrite may be absent before the run creates it. Only reads must resolve.
+pub(super) fn required(request: &Request<'_>) -> Vec<Pattern> {
     let model = request.compiled.model();
     let units = covered_units(request.compiled, &request.targets);
-    let reads = units.iter().flat_map(|unit| model.targets[*unit].inputs());
+    let reads = units.iter().flat_map(|unit| &model.targets[*unit].reads);
     reads.chain(request.around.reads).cloned().collect()
 }
 
@@ -98,11 +105,14 @@ fn covered(listing: &Listing<'_>) -> BTreeSet<PathBuf> {
     let compiled = listing.place.compiled;
     let rules = &compiled.model().rules;
     let ignores = |rule: usize| matches!(rules[rule].action, RuleAction::Ignore);
-    if !(0..rules.len()).any(ignores) {
+    if listing.place.exclude.is_empty() && !(0..rules.len()).any(ignores) {
         return BTreeSet::new();
     }
     let prefix = &listing.place.repo.prefix;
     let covered = listing.files().paths().filter(|path| {
+        if listing.place.exclude.skips(path, false) {
+            return true;
+        }
         // A rule names paths below the project's own folder.
         let own = path.strip_prefix(prefix).ok();
         let own = own.and_then(fastgate_base::path::slashes);

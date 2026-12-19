@@ -66,16 +66,17 @@ fn more_than_50000_ignored_entries_mean_a_fresh_run_that_names_the_folder() {
     }
     let files = fixture.look();
     let why = of(&files, &all()).err().expect("no key").0;
-    let line = "add `dist` to `[cache] exclude`";
+    let folder = why.split('`').nth(1).expect("the exhausting folder");
+    let _name = folder.strip_prefix("dist/").expect("its nested listing");
+    assert!(why.contains("50,000"), "{why}");
     assert!(
-        why.starts_with("`dist` ") && why.contains("50,000"),
+        why.contains(&format!("add `/{folder}` to `.fastignore`")),
         "{why}"
     );
-    assert!(why.contains(line), "{why}");
     let small = Wanted::default();
     let found = of(&files, &small).expect("a Rust target does not look there");
     assert_eq!(found.unwatched, names(&[".other", "dist"]));
-    fixture.exclude = ["dist".into()].into();
+    fixture.exclude = [format!("/{folder}")].into();
     of(&fixture.look(), &all()).expect("the line that the reason names helps");
 }
 
@@ -165,8 +166,8 @@ fn an_empty_folder_a_run_made_is_left_out_by_the_name_it_is_told_by() {
     let now = of(&after, &all()).expect("read");
     let moved = was.moved(&now);
     assert_eq!(moved, names(&["web/.made/"]));
-    let line = now.line(&moved[0]);
-    assert_eq!(line, ".made");
+    let line = "/web/.made".to_owned();
+    assert!(fixture.exclude.hint(&moved[0]).unwrap().contains(&line));
     fixture.exclude = [line].into();
     let left_out = || ignored(&fixture, &all()).files();
     let with = left_out();
@@ -212,4 +213,74 @@ fn an_ignored_file_that_a_run_writes_is_named_also_with_the_same_content() {
     fixture.write("report.xml", "x");
     assert_eq!(moved(), names(&["dist/a", "report.xml"]));
     assert_eq!(files.again(until()), Ok(()), "Git lists neither");
+}
+
+#[test]
+fn discarded_children_do_not_spend_the_ignored_input_budget() {
+    let fixture = ignoring("/out/\n/build/\n");
+    fixture.write("out/input", "first");
+    fixture.write("build/.rustc_info.json", "{}");
+    fixture.write("build/debug/app.wasm", "first");
+    let before = ignored(&fixture, &all()).files();
+    for folder in ["out", "build/debug"] {
+        let path = fixture.root.join(folder);
+        for n in 0..25_001 {
+            File::create(path.join(format!("{n}.log"))).unwrap();
+        }
+    }
+    if cfg!(windows) {
+        let why = of(&fixture.look(), &all()).err().expect("no change time").0;
+        assert!(why.contains("Windows"), "{why}");
+    } else {
+        assert_eq!(ignored(&fixture, &all()).files(), before);
+        fixture.write("out/input", "second");
+        let changed = ignored(&fixture, &all()).files();
+        assert_ne!(changed, before);
+        fixture.write("build/debug/app.wasm", "second");
+        assert_ne!(ignored(&fixture, &all()).files(), changed);
+    }
+    let named = Wanted {
+        also: globs(&["out", "build/debug"]),
+        ..all()
+    };
+    let why = of(&fixture.look(), &named)
+        .err()
+        .expect("the named files count")
+        .0;
+    assert!(why.contains("50,000"), "{why}");
+}
+
+#[test]
+fn loose_ignored_files_beside_tracked_source_spend_the_same_budget() {
+    let fixture = ignoring("*.dat\n");
+    let dir = fixture.root.join("src");
+    for i in 0..50_001 {
+        File::create(dir.join(format!("{i}.dat"))).unwrap();
+    }
+    let files = fixture.look();
+    let entries = files.ignored_entries(until()).unwrap();
+    assert_eq!(entries.iter().filter(|(_, folder)| !folder).count(), 50_001);
+    let why = files
+        .ignored(&entries, &all(), until())
+        .err()
+        .expect("no key")
+        .0;
+    assert!(why.contains("50,000") && why.contains("`src`"), "{why}");
+    of(&files, &Wanted::default()).expect("unselected loose files are free");
+}
+
+#[test]
+fn a_single_wide_listing_has_a_separate_memory_bound() {
+    let fixture = ignoring("/out/\n");
+    let dir = fixture.root.join("out");
+    fs::create_dir(&dir).unwrap();
+    for n in 0..=65_536 {
+        File::create(dir.join(format!("{n}.log"))).unwrap();
+    }
+    let why = of(&fixture.look(), &all())
+        .err()
+        .expect("the buffer is bounded")
+        .0;
+    assert!(why.contains("out") && why.contains("buffer"), "{why}");
+    assert!(!why.contains("50,000"), "logs are not kept inputs: {why}");
 }

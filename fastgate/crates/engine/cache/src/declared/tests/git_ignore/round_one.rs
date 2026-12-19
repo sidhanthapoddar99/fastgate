@@ -131,12 +131,12 @@ fn a_legacy_suite_keeps_the_working_directory_of_its_command_owned() {
 }
 
 #[test]
-fn round_one_legacy_covered_unit_cannot_cancel_the_suites_include() {
+fn round_one_legacy_covered_unit_cannot_cancel_the_suites_reads() {
     let fixture = project(
         &CONSUMER
             .replace(
                 "paths = ['app/*.js']",
-                "paths = ['app/**']\ninclude = ['app/build/**']\ninclude-ignored = ['app/build']",
+                "paths = ['app/**']\nreads = ['app/build/**']",
             )
             .replace(
                 "command = ['/bin/true']",
@@ -221,9 +221,10 @@ fn round_one_never_opens_an_initialized_submodules_ignored_directory() {
 fn round_one_check_reports_siblings_skipped_by_a_partial_override() {
     let config = CONSUMER.replace(
         "paths = ['app/*.js']",
-        "paths = ['app/*.js']\nreads = ['generated/*.json']\ninclude-ignored = ['generated/keep.json']",
+        "paths = ['app/*.js', 'generated/*.json']",
     );
-    let fixture = project(&config, "/generated/\n");
+    let mut fixture = project(&config, "/generated/\n");
+    ignore(&mut fixture, ".fastignore", "!/generated/keep.json");
     write(&fixture.project.root, "generated/keep.json", "1");
     write(&fixture.project.root, "generated/other.json", "2");
     let inputs = fixture.run_inputs().unwrap();

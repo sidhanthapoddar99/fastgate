@@ -32,7 +32,6 @@ pub(super) fn execute(
     if write_cap.is_some() {
         refuse_write_cap(*guard)?;
     }
-    crate::frame::worker::receive_known(ctx, fastgate_link::report::SEAL);
     let checkout = Checkout::new(&loaded.root);
     let mut selected = select(ctx, args, loaded, &checkout)?;
     let begun = begin(ctx, args, loaded, &checkout, &mut selected)?;

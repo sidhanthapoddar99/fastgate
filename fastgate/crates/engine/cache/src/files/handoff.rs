@@ -125,6 +125,7 @@ impl Files {
             trees,
             nested,
             table,
+            links: OnceLock::new(),
             whole: OnceLock::new(),
             widened: Mutex::default(),
             kept: None,
@@ -230,6 +231,7 @@ impl Files {
                 refused: Arc::clone(&self.table.refused),
                 has_omitted,
             },
+            links: OnceLock::new(),
             whole: OnceLock::new(),
             widened: Mutex::default(),
             kept: None,
@@ -430,7 +432,7 @@ mod tests {
         let place = Arc::new(Place {
             repo,
             folder: dir.path().join("idx"),
-            exclude: BTreeSet::new(),
+            exclude: Default::default(),
             hints: Default::default(),
             compiled: &loaded.compiled,
         });

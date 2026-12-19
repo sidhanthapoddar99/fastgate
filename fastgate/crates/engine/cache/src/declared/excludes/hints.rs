@@ -8,7 +8,7 @@ use crate::{
     declared::{covered_units, explicit, refusal},
     globs::GlobScope,
 };
-use fastgate_workspace::config::{Loaded, keys::target::CacheInputs};
+use fastgate_workspace::config::{FastIgnore, Loaded, keys::target::CacheInputs};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Pattern, Rule};
 use std::{
@@ -39,16 +39,16 @@ pub fn ignored_hints(
         Repo::open(&loaded.root).map_err(|_| refusal("Git could not identify the project"))?;
     let root = fastgate_base::path::canonical(&loaded.root)
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
-    let entries = GitIgnored::entries(&repo)?;
+    let rules = &loaded.project.fastignore;
+    let ignored = GitIgnored::new(GitIgnored::entries(&repo)?, rules);
     let mut shown = Hints::new();
     let mut workspace = Hints::new();
     let mut incomplete = false;
     let until = Instant::now() + LINK_DISCOVERY_BUDGET;
     for unit in declared {
-        let ignored = GitIgnored::new(entries.clone(), &loaded.project, unit)?;
         list(loaded, &ignored, unit, &mut shown)?;
         let exclusions =
-            Exclusions::for_hints(&loaded.project.cache, &root, &repo, until, ignored.clone());
+            Exclusions::for_hints(&loaded.project, &root, &repo, until, ignored.clone());
         match explicit::linked_roots(&loaded.compiled, unit, &root, until, exclusions) {
             Ok(roots) => list_workspace(&ignored, &roots, &mut workspace),
             Err(_) => incomplete = true,
@@ -57,12 +57,12 @@ pub fn ignored_hints(
     Ok(shown
         .iter()
         .filter(|(path, _)| visible(Path::new(path)))
-        .map(|(path, &partial)| hint("declared input globs", path, partial))
+        .map(|(path, &partial)| hint("declared input globs", path, partial, rules))
         .chain(
             workspace
                 .iter()
                 .filter(|(path, _)| !shown.contains_key(*path) && visible(Path::new(path)))
-                .map(|(path, &partial)| hint("linked workspace inputs", path, partial)),
+                .map(|(path, &partial)| hint("linked workspace inputs", path, partial, rules)),
         )
         .chain(incomplete.then(|| "some linked workspace inputs could not be listed".into()))
         .collect())
@@ -70,34 +70,39 @@ pub fn ignored_hints(
 
 type Hints = BTreeMap<String, bool>;
 
-fn hint(scope: &str, path: &str, partial: bool) -> String {
+fn hint(scope: &str, path: &str, partial: bool, rules: &FastIgnore) -> String {
     if partial {
-        format!("{scope} skip the remaining Git-ignored entries under {path:?}")
-    } else {
-        format!("{scope} skip Git-ignored {path:?}")
+        // Excluding this whole folder could cancel an intentional exception below it.
+        return format!("{scope} skip the remaining Git-ignored entries under {path:?}");
     }
+    let mut text = format!("{scope} skip Git-ignored {path:?}");
+    if let Some(hint) = rules.hint(Path::new(path.trim_end_matches('/'))) {
+        text.push_str(". ");
+        text.push_str(&hint);
+    }
+    text
 }
 
-fn list_workspace(ignored: &GitIgnored, roots: &BTreeSet<PathBuf>, shown: &mut Hints) {
+fn list_workspace(ignored: &GitIgnored<'_>, roots: &BTreeSet<PathBuf>, shown: &mut Hints) {
     for (path, &directory) in ignored.entries.iter() {
         if showable(ignored, path, directory)
             && roots
                 .iter()
                 .any(|root| path.starts_with(root) || directory && root.starts_with(path))
         {
-            record(ignored, path, directory, shown);
+            record(ignored, path, directory, false, shown);
         }
     }
 }
 
 fn list(
     loaded: &Loaded,
-    ignored: &GitIgnored,
+    ignored: &GitIgnored<'_>,
     unit: &str,
     shown: &mut Hints,
 ) -> Result<(), Unkeyable> {
     let model = loaded.compiled.model();
-    let read_globs = GlobScope::new(&globs(model.targets[unit].inputs()))?;
+    let reads = GlobScope::new(&model.targets[unit].inputs().cloned().collect::<Vec<_>>())?;
     let rules = explicit::owner_rules(model, unit)
         .map(|(_, rule)| OwnerScope::new(rule))
         .collect::<Result<Vec<_>, _>>()?;
@@ -106,26 +111,32 @@ fn list(
             continue;
         }
         let text = path.to_str().expect("Git paths were decoded as UTF-8");
-        if read_globs.matches(path)
-            || (directory && read_globs.can_contain(path))
-            || rules
+        if !reads.matches(path)
+            && rules
                 .iter()
                 .any(|rule| rule.matches(path, text, directory, loaded))
         {
-            record(ignored, path, directory, shown);
+            record(ignored, path, directory, reads.can_contain(path), shown);
         }
     }
     Ok(())
 }
 
-fn record(ignored: &GitIgnored, path: &Path, directory: bool, shown: &mut Hints) {
-    let partial = directory && !ignored.skip(path, true) && !ignored.excludes_directory(path);
+fn record(
+    ignored: &GitIgnored<'_>,
+    path: &Path,
+    directory: bool,
+    reads_below: bool,
+    shown: &mut Hints,
+) {
+    let partial = directory && (reads_below || ignored.rules.may_keep_below(path));
     *shown.entry(display_path(path, directory)).or_default() |= partial;
 }
 
-fn showable(ignored: &GitIgnored, path: &Path, directory: bool) -> bool {
+fn showable(ignored: &GitIgnored<'_>, path: &Path, directory: bool) -> bool {
     !fastgate_base::forbidden(path)
         && !path.ancestors().any(is_store)
+        && !ignored.rules.skips(path, directory)
         && ignored.skips_boundary(path, directory)
 }
 

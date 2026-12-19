@@ -101,7 +101,7 @@ untracked file, or checker configuration changed during the run, so the check ha
 the current files. Stop the edits and run the check again. When the cause says permission denied, \
 a file or folder the check reads could not be read, Git-ignored ones included, so no change could be \
 ruled out: give the user that runs fastgate read access to it, or, if no check reads it, list its \
-name in `[cache] exclude`, such as `exclude = [\"pgdata\"]` under `[cache]` for a database volume. \
+name in `.fastignore`, such as `/pgdata/` for a database volume. \
 The scan leaves out a listed name below the checkout, as every key does, unless Git tracks that \
 path or something below it.",
     next: Some("fastgate config show"),
@@ -138,6 +138,18 @@ pub const UNCOVERED_SOURCE: Code = Code {
     next: Some("fastgate check"),
 };
 
+pub const ONE_RUNG: Code = Code {
+    id: "FG9017",
+    exit: ExitClass::CouldNotRun,
+    title: "a language is checked on one gate rung only",
+    explain: "`fastgate gate` needs a passing native unit of a changed file's language on each lint \
+and typecheck rung it runs. A unit checks this language on one of the two, and no unit on the \
+other rung checks the same folder, so the first edit to such a file stops the gate with FG9016. \
+Add the unit the warning shows, or name the rung in `[gate] without` when the project runs no \
+check of its kind. The warning never changes the exit code.",
+    next: Some("fastgate check"),
+};
+
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -151,4 +163,5 @@ pub const ALL: &[&Code] = &[
     &NO_CHECK_CONFIG,
     &REPORT_LIMIT,
     &UNCOVERED_SOURCE,
+    &ONE_RUNG,
 ];

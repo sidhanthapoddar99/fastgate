@@ -7,7 +7,7 @@ use crate::language::{Settles, ToolQuery};
 use fastgate_cache::files::Files;
 use fastgate_store::Home;
 use fastgate_workspace::git::Repo;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
@@ -104,7 +104,7 @@ impl Fixture {
         let repo = Repo::open(&self.root()).unwrap();
         let until = Instant::now() + Duration::from_secs(10);
         let folder = self.dir.path().join("index");
-        Arc::new(Files::look(&repo, &folder, &BTreeSet::new(), until).unwrap())
+        Arc::new(Files::look(&repo, &folder, &Default::default(), until).unwrap())
     }
 
     /// One snapshot's questions at the look `files`, as a language asks them.

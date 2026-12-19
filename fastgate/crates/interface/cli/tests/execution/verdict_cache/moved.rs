@@ -39,7 +39,8 @@ fn taken_back(project: &Project, file: &str) {
     let said = report["diagnostics"].as_array().expect("diagnostics");
     let said = said.iter().find(|said| said["code"] == "FG6036");
     let cause = said.and_then(|said| said["cause"].as_str()).expect("why");
-    for part in [file, "runs `t` fresh", "add `out` to `[cache] exclude`"] {
+    super::whole::assert_hint(cause, file.trim_matches('`'));
+    for part in [file, "runs `t` fresh"] {
         assert!(cause.contains(part), "{part}: {cause}");
     }
 }

@@ -11,7 +11,6 @@ use super::stamp::{Stamp, sealed, time};
 use fastgate_base::fs::{atomic, regular};
 use fastgate_base::hex;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,9 +21,25 @@ const FORM: &[u8] = b"fastgate files 1";
 const LARGEST: usize = 1 << 30;
 
 /// One index serves one checkout and one list of excluded names.
-pub(super) fn path(folder: &Path, root: &Path, exclude: &BTreeSet<String>) -> PathBuf {
-    let mut parts = vec![root.as_os_str().as_encoded_bytes()];
-    parts.extend(exclude.iter().map(|name| name.as_bytes()));
+pub(super) fn path(
+    folder: &Path,
+    root: &Path,
+    exclude: &fastgate_workspace::config::FastIgnore,
+) -> PathBuf {
+    scoped_path(folder, root, exclude, "")
+}
+
+pub(super) fn scoped_path(
+    folder: &Path,
+    root: &Path,
+    exclude: &fastgate_workspace::config::FastIgnore,
+    scope: &str,
+) -> PathBuf {
+    let parts = [
+        root.as_os_str().as_encoded_bytes(),
+        exclude.digest(),
+        scope.as_bytes(),
+    ];
     folder.join(format!("files-{}.idx", hex::encode(sealed(&parts))))
 }
 

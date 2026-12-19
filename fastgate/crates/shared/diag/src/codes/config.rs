@@ -130,7 +130,7 @@ pub const NOT_IN_INCLUDE: Code = Code {
 or `fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
 all of `[retention]` except `max-pass-bytes`. Rules, steps and groups belong in project files, a \
 boundary and its targets in `.fastgate/boundaries/<name>.toml`, and the paths every boundary leaves out in \
-`.fastgate/.fastignore`.",
+`.fastignore`.",
     next: Some("fastgate help config-files"),
 };
 
@@ -282,6 +282,7 @@ pub const ALL: &[&Code] = &[
     &NO_RUNTIME_WATCH,
     &BOUNDARY_FILE,
     &IGNORE_LINE,
+    &HIDDEN_CONFIG,
     &READS_UNWATCHED,
     &READS_PARTIAL,
     &OLD_LAYOUT,
@@ -412,7 +413,7 @@ pub const BOUNDARY_READ: Code = Code {
     id: "FG2048",
     exit: ExitClass::Usage,
     title: "a test opened an ignored file that no input names",
-    explain: "A test opened a file that Git ignores, that was there and unchanged when the target started, and that no input, include, rewrites line or build tool names. Its content is now part of the pass, so an edit to it starts the target again. If tests read it, name it in the boundary's include; if it is a cache, name its folder in [cache] exclude. Files Git lists are never watched. Set warnings.ignored-read to false to silence this warning.",
+    explain: "A test opened a file that Git ignores, that was there and unchanged when the target started, and that no input, include, rewrites line or build tool names. Its content is now part of the pass, so an edit to it starts the target again. If tests read it, name it in the boundary's include; if it is a cache, name its folder in .fastignore. Files Git lists are never watched. Set warnings.ignored-read to false to silence this warning.",
     next: Some("fastgate config show"),
 };
 
@@ -462,16 +463,19 @@ and set the project's own settings in fastgate.toml.",
     next: Some("fastgate help config-files"),
 };
 
+pub const HIDDEN_CONFIG: Code = Code {
+    id: "FG2059",
+    exit: ExitClass::Usage,
+    title: "Git ignores a project configuration file",
+    explain: "Remove the ignore rule or force-add and commit the named project file. An ignored untracked .fastignore never narrows coverage.",
+    next: Some("fastgate help config-files"),
+};
+
 pub const IGNORE_LINE: Code = Code {
     id: "FG2054",
     exit: ExitClass::Usage,
-    title: "a line of .fastgate/.fastignore cannot be read",
-    explain: "`.fastgate/.fastignore` names the paths that every boundary leaves out, one per line, with \
-the rules of a `.gitignore` at the project root: `#` starts a comment, a trailing `/` names a folder, a \
-name without a `/` matches at any depth, and `!` takes back what the lines before it matched. A line \
-that fastgate cannot keep exactly is refused, because a path it quietly counted or left out could store \
-a wrong pass: a name with a backslash in it, a name at the root that starts with `!`, and a line that \
-names nothing. Fix the named line.",
+    title: "a .fastignore file cannot be read",
+    explain: "Use Git ignore syntax in the project root or a subfolder. A child cannot be restored while its parent is excluded. Move the old file out of .fastgate/ with fastgate config migrate.",
     next: Some("fastgate help config-files"),
 };
 
@@ -481,7 +485,7 @@ pub const OLD_LAYOUT: Code = Code {
     title: "the project's config has the layout of fastgate 0.3.2 and older",
     explain: "From 0.3.3, fastgate.toml holds only the settings of the whole project. Each boundary has a \
 file of its own with the targets that test it, `.fastgate/boundaries/<name>.toml`, and the paths every \
-boundary leaves out are in `.fastgate/.fastignore`. fastgate no longer reads `[boundary.<name>]`, \
+boundary leaves out are in `.fastignore`. fastgate no longer reads `[boundary.<name>]`, \
 `[target.<name>]` or `ignore` in fastgate.toml and its includes, the files \
 `.fastgate/boundaries/<name>/settings`, or the folder `.fastgate/targets/`. `fastgate config migrate` \
 converts the project in place and keeps the comments; `--dry-run` shows the change first. Commit what it \

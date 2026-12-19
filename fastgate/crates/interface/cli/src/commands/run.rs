@@ -417,7 +417,7 @@ pub(super) fn stale_shared_warning(
     } else {
         format!(" ({})", files.join(", "))
     };
-    let file_advice = "run again if you edited them; if a test writes them, write them somewhere else or list them in [cache] exclude";
+    let file_advice = "run again if you edited them; if a test writes them, write them somewhere else or list them in .fastignore only if no test reads them";
     let cause = match kind {
         SharedChange::Files => format!(
             "files changed while the run was going for {names}{changed}; the result is for the code before the change — {file_advice}"

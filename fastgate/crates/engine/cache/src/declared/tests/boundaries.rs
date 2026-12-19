@@ -66,14 +66,7 @@ fn scoped(root: &Path) -> Result<RunInputs, Unkeyable> {
 }
 
 fn boundary_look<'a>(request: &Request<'a>) -> Result<Listing<'a>, Unkeyable> {
-    let place = Place {
-        compiled: request.compiled,
-        repo: fastgate_workspace::git::Repo::open(request.root).unwrap(),
-        folder: INDEXES.with(|folder| folder.path().to_owned()),
-        exclude: BTreeSet::new(),
-        hints: Hints::new(),
-    };
-    Listing::look_scoped(Arc::new(place), deadline(), request.project, ["t"])
+    Listing::look_scoped(Arc::new(place(request)), deadline(), request.project, ["t"])
 }
 
 #[test]
