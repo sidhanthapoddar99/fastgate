@@ -65,7 +65,6 @@ pub(super) fn proved(path: &str) {
 }
 
 /// Takes the paths whose output proof this thread's walks worked out since the last call.
-#[cfg(unix)]
 pub(crate) fn taken_proofs() -> Vec<String> {
     PROVED.take()
 }

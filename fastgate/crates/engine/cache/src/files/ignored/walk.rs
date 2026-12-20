@@ -16,7 +16,6 @@ use super::glob::Globs;
 use super::packages::Packages;
 use super::{Wanted, name, node, noise, python};
 use crate::files::Stop;
-use crate::files::ignored::observed::unchanged_since;
 use crate::files::seen::Look;
 use crate::files::stamp::refused;
 use crate::outputs::{Outputs, Proof};
@@ -27,11 +26,9 @@ use list::CargoFolder;
 pub(super) use list::MOST_BUFFERED;
 pub(super) use phases::Phase;
 use phases::Phases;
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// Which files of a folder count.
 #[derive(Clone, Copy, PartialEq)]
@@ -44,9 +41,9 @@ enum Take {
     Whole,
 }
 
-/// A folder still to visit, how much of it counts, and whether it is a link when a listing that
-/// found it no output said so.
-type Queued = (String, Take, Option<bool>);
+/// A folder still to visit, how much of it counts, and whether its output proof already found
+/// none.
+type Queued = (String, Take, bool);
 
 /// The files that count in one folder that Git ignores.
 #[derive(Default)]
@@ -80,10 +77,6 @@ pub(super) struct Walk<'a> {
     pub(super) chains: BTreeMap<String, Chain>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
-    /// Each listed folder's settled time, from just before its listing.
-    settled: BTreeMap<String, Option<SystemTime>>,
-    /// Whether each listed folder this walk asked about still had its settled time.
-    unchanged: RefCell<BTreeMap<String, bool>>,
     /// Physical parents along declared routes, including between links.
     read_routes: BTreeSet<PathBuf>,
     /// Pending Cargo listings. A platform can also hold profile folders.
@@ -121,8 +114,6 @@ impl<'a> Walk<'a> {
             folder_links: BTreeSet::new(),
             chains: BTreeMap::new(),
             resolved: BTreeMap::new(),
-            settled: BTreeMap::new(),
-            unchanged: RefCell::default(),
             read_routes: BTreeSet::new(),
             programs: BTreeMap::new(),
             generated: BTreeSet::new(),
@@ -231,18 +222,18 @@ impl<'a> Walk<'a> {
             path: top.clone(),
             ..Folder::default()
         });
-        let mut next = vec![(top, take, None)];
+        let mut next = vec![(top, take, false)];
         loop {
-            let (path, take, listed) = if let Some((path, take, listed)) = next.pop() {
+            let (path, take, proved) = if let Some((path, take, proved)) = next.pop() {
                 let whole = self.generated.remove(&path);
-                (path, if whole { Take::Whole } else { take }, listed)
+                (path, if whole { Take::Whole } else { take }, proved)
             } else if let Some(path) = self.generated.pop_first() {
-                (path, Take::Whole, None)
+                (path, Take::Whole, false)
             } else {
                 break;
             };
             self.check_time(&path)?;
-            self.visit(&path, (take, listed), &mut next)?;
+            self.visit(&path, (take, proved), &mut next)?;
         }
         // An explicit read can already have supplied a listing. Only the
         // remaining profiles need a separate look for programs.
@@ -270,15 +261,15 @@ impl<'a> Walk<'a> {
         })
     }
 
-    /// Takes what counts of the folder at `path`. `listed` is whether it is a link when it came
-    /// from a listing whose proof found it no output, and `None` when that is still to be asked.
+    /// Takes what counts of the folder at `path`, whose output proof already found none when
+    /// `proved`.
     fn visit(
         &mut self,
         path: &str,
-        (take, listed): (Take, Option<bool>),
+        (take, proved): (Take, bool),
         next: &mut Vec<Queued>,
     ) -> Result<(), Stop> {
-        if listed.is_none() && self.output(path) {
+        if !proved && self.output(path) {
             return Ok(());
         }
         if self.wanted.opens.is_none()
@@ -292,7 +283,7 @@ impl<'a> Walk<'a> {
         let restore = self.look.exclude.may_keep_below(path.as_ref());
         let traverse = restore || self.globs.folder(path);
         if take != Take::Whole && !traverse && !self.installed_or_built(path) {
-            return self.omit_visited(path, listed);
+            return self.omit_visited(path);
         }
         // A broad read still uses installation records for dependencies.
         // Only a direct mention of the store asks for individual files.
@@ -301,7 +292,7 @@ impl<'a> Walk<'a> {
             || self.globs.scoped() && traverse && by_name != Some(Kind::Node);
         // Only a link reaches here with a cache's name, because a folder with one is an output.
         if by_name == Some(Kind::Cache) && !spelled {
-            return self.omit_visited(path, listed);
+            return self.omit_visited(path);
         }
         let (children, kind) = match by_name {
             Some(kind) if !spelled => (Vec::new(), kind),
@@ -343,14 +334,12 @@ impl<'a> Walk<'a> {
         self.children(path, take, children, next)
     }
 
-    /// Leaves out a folder that [`Self::visit`] found to be no output, asking whether it is a
-    /// link only when no listing said so.
-    fn omit_visited(&mut self, path: &str, listed: Option<bool>) -> Result<(), Stop> {
+    /// Leaves out a folder that [`Self::visit`] found to be no output.
+    fn omit_visited(&mut self, path: &str) -> Result<(), Stop> {
         if !self.globs.scoped() {
             return Ok(());
         }
-        let link = listed.unwrap_or_else(|| is_link(&self.look.root.join(path)));
-        self.leave_out(path, link)
+        self.leave_out(path)
     }
 
     /// Whether the one answer says that `path` is an output that no read of the config lifts. A
@@ -361,30 +350,6 @@ impl<'a> Walk<'a> {
     }
 
     pub(super) fn proof(&self, path: &str, dir: bool) -> Option<Proof> {
-        self.proof_by(path, dir, || is_link(&self.look.root.join(path)))
-    }
-
-    /// Whether the listed entry at `path` is a link: as its listing said, while its folder still
-    /// has the time it had before that listing, else as the disk says now. A walk asks the disk
-    /// about each folder once.
-    pub(super) fn link_now(&self, path: &str, listed: bool) -> bool {
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let unchanged = *self
-            .unchanged
-            .borrow_mut()
-            .entry(folder.to_owned())
-            .or_insert_with(|| {
-                let settled = self.settled.get(folder).copied().flatten();
-                unchanged_since(&self.look.root.join(folder), settled)
-            });
-        if unchanged {
-            listed
-        } else {
-            is_link(&self.look.root.join(path))
-        }
-    }
-
-    fn proof_by(&self, path: &str, dir: bool, link: impl FnOnce() -> bool) -> Option<Proof> {
         #[cfg(test)]
         crate::files::tests::proved(path);
         let proof = if dir && self.look.exclude.skips(path.as_ref(), true) {
@@ -395,7 +360,7 @@ impl<'a> Walk<'a> {
         // A link leads elsewhere, so its name says nothing of the folder it leads to: that
         // folder's own files decide, as they did before names made outputs.
         let by_text = matches!(proof, Proof::Cache | Proof::Made);
-        if by_text && link() || self.lifted(path, dir, proof) {
+        if by_text && is_link(&self.look.root.join(path)) || self.lifted(path, dir, proof) {
             return None;
         }
         Some(proof)
@@ -475,7 +440,7 @@ impl<'a> Walk<'a> {
     ) -> Result<(), Stop> {
         // A link counts by its text where a tool's root or a cache's name leaves it out, because
         // it may lead elsewhere while neither folder changes. Nobody reads an excluded one.
-        let proof = self.proof_by(&at, child.folder, || self.link_now(&at, child.link));
+        let proof = self.proof(&at, child.folder);
         let named = !matches!(proof, None | Some(Proof::Excluded | Proof::Made));
         if child.folder_link && (named || self.take(&at, take, child.folder).is_some()) {
             self.folder_links.insert(at.clone());
@@ -484,12 +449,11 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         let Some(take) = self.take(&at, take, child.folder) else {
-            return self.omit_listed(&at, child.folder, child.link);
+            return self.omit_listed(&at, child.folder);
         };
         if child.folder {
             self.check_buffer(&at, next.len() + 1)?;
-            let link = self.link_now(&at, child.link);
-            next.push((at, take, Some(link)));
+            next.push((at, take, true));
         } else if take == Take::Whole
             || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
         {
@@ -497,7 +461,7 @@ impl<'a> Walk<'a> {
                 self.add(at, child.size);
             }
         } else {
-            self.omit_listed(&at, child.folder, child.link)?;
+            self.omit_listed(&at, child.folder)?;
         }
         Ok(())
     }

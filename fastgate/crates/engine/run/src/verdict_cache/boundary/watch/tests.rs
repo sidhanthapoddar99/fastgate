@@ -168,40 +168,20 @@ mod moves {
             "a watch that never started cannot end"
         );
         watch.advance(Moment::Start);
-        assert!(matches!(watch, Watch::Armed(..)));
+        assert!(matches!(watch, Watch::Armed(_)));
         watch.advance(Moment::Start);
         assert!(
-            matches!(watch, Watch::Armed(..)),
+            matches!(watch, Watch::Armed(_)),
             "a second start arms nothing more"
         );
         watch.advance(Moment::End);
-        assert!(matches!(watch, Watch::Ended(..)));
+        assert!(matches!(watch, Watch::Ended(_)));
         watch.advance(Moment::Start);
         watch.advance(Moment::End);
         assert!(
-            matches!(watch, Watch::Ended(..)),
+            matches!(watch, Watch::Ended(_)),
             "an ended watch stays ended"
         );
-    }
-
-    /// An entry that a walk left out as a file but that is a link when its target starts cannot be
-    /// watched as that file, so the watch names it through its end, and a plain plan names none.
-    #[test]
-    fn an_entry_that_became_a_link_before_the_start_is_named() {
-        let root = tempfile::tempdir().unwrap();
-        let mut watch = three(&root);
-        let loose = root.path().join("loose");
-        std::fs::remove_file(&loose).unwrap();
-        std::os::unix::fs::symlink(root.path().join("dist"), &loose).unwrap();
-        assert_eq!(watch.linked(), None, "nothing is known before the start");
-        watch.advance(Moment::Start);
-        assert_eq!(watch.linked(), Some(loose.as_path()));
-        watch.advance(Moment::End);
-        assert_eq!(watch.linked(), Some(loose.as_path()));
-        let plain = tempfile::tempdir().unwrap();
-        let mut watch = three(&plain);
-        watch.advance(Moment::Start);
-        assert_eq!(watch.linked(), None);
     }
 
     /// Asking ends a running watch; a watch that never started saw nothing.
@@ -272,7 +252,7 @@ mod wide {
         let mut watch = Watch::plan_wide(&files, &outputs);
         assert!(matches!(&watch, Watch::Planned(plan) if plan.entries == [root.clone()]));
         watch.advance(Moment::Start);
-        assert!(matches!(watch, Watch::Armed(..)));
+        assert!(matches!(watch, Watch::Armed(_)));
         for path in [
             "src/lib.rs",
             "web/README.md",

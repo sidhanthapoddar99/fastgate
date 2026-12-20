@@ -18,7 +18,7 @@ fn the_folders_records_and_links_of_one_observation_share_one_budget() {
     let seen = Observation::within(room);
     assert!(matches!(
         seen.folder(&full("listed"), later()),
-        Some(Folder::Listed(..))
+        Some(Folder::Listed(_))
     ));
     // A record that is not there is kept too: its key costs.
     assert!(seen.record(&full("record"), || Ok::<_, ()>(None)).is_ok());

@@ -18,9 +18,8 @@ pub(in crate::verdict_cache) enum Watch {
     Idle,
     /// What to watch once the target starts.
     Planned(Plan),
-    /// Running, with the first entry that was a link when it started, if any.
-    Armed(Observer, Option<PathBuf>),
-    Ended(Observed, Option<PathBuf>),
+    Armed(Observer),
+    Ended(Observed),
 }
 
 /// What moves a watch: its target starts or ends.
@@ -170,55 +169,38 @@ impl Watch {
     /// nothing.
     pub(in crate::verdict_cache) fn advance(&mut self, moment: Moment) {
         *self = match (std::mem::take(self), moment) {
-            (Self::Planned(plan), Moment::Start) => {
-                let (observer, linked) = plan.arm();
-                Self::Armed(observer, linked)
-            }
-            (Self::Armed(observer, linked), Moment::End) => Self::Ended(observer.finish(), linked),
+            (Self::Planned(plan), Moment::Start) => Self::Armed(plan.arm()),
+            (Self::Armed(observer), Moment::End) => Self::Ended(observer.finish()),
             (state, _) => state,
         };
     }
 
-    /// An entry to watch that was a link when the target started, so the watch could not see a
-    /// read through it.
-    pub(in crate::verdict_cache) fn linked(&self) -> Option<&Path> {
-        match self {
-            Self::Armed(_, linked) | Self::Ended(_, linked) => linked.as_deref(),
-            Self::Idle | Self::Planned(_) => None,
-        }
-    }
-
     /// Whether the watch is planned or running.
     pub(in crate::verdict_cache) fn watching(&self) -> bool {
-        matches!(self, Self::Planned(_) | Self::Armed(..))
+        matches!(self, Self::Planned(_) | Self::Armed(_))
     }
 
     /// What the watch saw, ending it if it still runs. `None` when it never started.
     pub(in crate::verdict_cache) fn observed(self) -> Option<Observed> {
         match self {
-            Self::Armed(observer, _) => Some(observer.finish()),
-            Self::Ended(observed, _) => Some(observed),
+            Self::Armed(observer) => Some(observer.finish()),
+            Self::Ended(observed) => Some(observed),
             Self::Idle | Self::Planned(_) => None,
         }
     }
 }
 
 impl Plan {
-    /// One `symlink_metadata` per entry says whether it is a folder to enter or a single file. An
-    /// entry the walk left out is never a link, so one that is a link now changed after the walk,
-    /// and the watch cannot see a read through it: the first such entry comes back with the watch.
+    /// One `symlink_metadata` per entry says whether it is a folder to enter or a single file.
     /// Every folder below an ignored entry is ignored too, so the outputs of ignored paths prune
     /// it; a wide watch asks [`wide_prune`] instead. A folder whose listing shows a cache tag is
     /// asked once whether the tag is a real one.
-    fn arm(self) -> (Observer, Option<PathBuf>) {
-        let (mut roots, mut files, mut linked) = (Vec::new(), Vec::new(), None);
+    fn arm(self) -> Observer {
+        let (mut roots, mut files) = (Vec::new(), Vec::new());
         for entry in self.entries {
             match std::fs::symlink_metadata(&entry) {
                 Ok(meta) if meta.is_dir() => roots.push(entry),
                 Ok(meta) if meta.is_file() => files.push(entry),
-                Ok(meta) if meta.is_symlink() => {
-                    linked.get_or_insert(entry);
-                }
                 _ => {}
             }
         }
@@ -236,11 +218,10 @@ impl Plan {
                 marks: &tagged,
             }),
         };
-        let observer = match listed {
+        match listed {
             Some(_) => Observer::arm_wide(watched),
             None => Observer::arm(watched),
-        };
-        (observer, linked)
+        }
     }
 }
 

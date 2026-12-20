@@ -271,20 +271,9 @@ impl Run<'_> {
         target: &TargetReport,
         pending: &mut Pending,
     ) -> Option<String> {
-        let linked = pending.watch.linked().map(Path::to_owned);
         let observed = std::mem::take(&mut pending.watch).observed()?;
         if target.status != TargetStatus::Passed {
             return None;
-        }
-        let root = pending.before.files.root();
-        if let Some(own) = linked
-            .as_deref()
-            .and_then(|path| path.strip_prefix(root).ok())
-        {
-            return Some(format!(
-                "{} became a link before the target started, so no pass is stored",
-                self.redactor().ignored_description(own)
-            ));
         }
         self.warn_gaps(&observed.gaps);
         if observed.stable.is_empty() && observed.changed.is_empty() {
@@ -295,6 +284,7 @@ impl Run<'_> {
             Ok(claims) => claims,
             Err(why) => return Some(format!("{why}, so no pass is stored")),
         };
+        let root = pending.before.files.root();
         let view = observed::View {
             redactor: self.redactor(),
             root,
