@@ -47,9 +47,10 @@ Fixes
 - A folder a tool makes beside a target's reads, such as Cargo's `target` folder beside a manifest the target reads or beside a folder a boundary's `include` reaches, no longer stops the consumers of shared preparation steps with FG6025 when no file the target reads changed. A consumer compares the files and the empty folders its reads count, not the times of the folders that hold them. Across the steps and while a command runs, the folders' times still count, so a file made and removed there still runs the steps again. FG6034 stays strict across a borrowed build, because the build may have read such a file: a folder a neighbour changes beside the reads can still keep that target's pass from being stored, and never gives a wrong pass.
 - A program that imports an installed package, such as Python writing `__pycache__` into a package in a virtual environment, no longer stops the consumers of shared preparation steps with FG6025. At the handoff an installed package folder counts by its entries without a `__pycache__` folder, so a file added to, removed from or rewritten in its top level still stops them. Across the steps its own stamp still counts, so a cache the steps write costs at most one more run of the steps. Not caught, as before this release: a rewrite of the same size that keeps its time, a change inside a subpackage, and a change behind a link in the package.
 
-Known limit
+Known limits
 
 - An image that `container-images` or a `[database]` names and that is missing from the machine stops every consumer of the same preparation steps with FG6025. Pull the images first (`docker pull`). Fixed in 0.4.4.
+- A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read stops the later consumers of the same preparation steps with FG6025, and names the file. It happens when a Python program imports code from that folder while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for the program that writes it. Installed packages are not affected. To be settled in 0.4.4.
 
 ## 0.4.2
 
