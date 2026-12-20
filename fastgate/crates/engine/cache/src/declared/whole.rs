@@ -39,7 +39,6 @@ type Links = Vec<(PathBuf, PathBuf)>;
 pub(super) struct Shared {
     kept: OnceLock<Arc<Kept>>,
     directories: Arc<Directories>,
-    entries: OnceLock<Result<Arc<Entries>, Unkeyable>>,
     /// Each listed link to a folder of the checkout, with that folder.
     linked: OnceLock<Arc<Links>>,
     ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
@@ -471,11 +470,9 @@ fn linked(listing: &Listing<'_>) -> Arc<Links> {
     Arc::clone(links)
 }
 
-/// What Git ignores, asked once for all targets of the moment.
+/// What Git ignores, asked once for all targets and views of the moment.
 pub(super) fn entries(listing: &Listing<'_>, until: Instant) -> Result<Arc<Entries>, Unkeyable> {
-    let entries = &listing.whole.entries;
-    let entries = entries.get_or_init(|| listing.files().ignored_entries(until).map(Arc::new));
-    entries.clone()
+    listing.observed.entries(listing.files(), until)
 }
 
 fn boundary(request: &Request<'_>, name: &str) -> Result<String, Unkeyable> {
@@ -535,7 +532,7 @@ fn ignored(
             target.map(|name| fastgate_workspace::boundary::Scope::new(request.project, name));
         let scope = scope.transpose().map_err(Unkeyable)?;
         files
-            .ignored_for(&entries, &key.0, until, scope)
+            .ignored_for(&entries, &key.0, until, (scope, &listing.observed))
             .map(Arc::new)
     };
     cell.get_or_init(read).clone()

@@ -8,6 +8,7 @@ mod cover;
 mod glob;
 mod moved;
 mod node;
+mod observed;
 mod output;
 mod packages;
 mod python;
@@ -22,6 +23,8 @@ use crate::outputs::Outputs;
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::select::Pattern;
 use glob::Globs;
+use observed::Entry;
+pub use observed::{Entries, Observation};
 use output::Output;
 use packages::Packages;
 use sha2::{Digest, Sha256};
@@ -172,69 +175,7 @@ impl Ignored {
 
 type Digests = BTreeMap<String, [u8; 32]>;
 
-/// What Git ignored in a checkout at one moment, so that several questions about that moment ask
-/// Git once.
-pub struct Entries {
-    ignored: Vec<Entry>,
-    /// Folders without any file that Git does not ignore. No list of files shows that one is there.
-    empty: Vec<String>,
-}
-
-#[derive(Clone)]
-struct Entry {
-    /// Relative to the checkout's top.
-    path: String,
-    folder: bool,
-}
-
-impl Entries {
-    /// Builds an ignored inventory from `(path, is_folder)` pairs without touching the filesystem.
-    pub fn from_paths(entries: impl IntoIterator<Item = (String, bool)>) -> Self {
-        Self {
-            ignored: entries
-                .into_iter()
-                .map(|(path, folder)| Entry { path, folder })
-                .collect(),
-            empty: Vec::new(),
-        }
-    }
-
-    /// Every Git-ignored path relative to the checkout's top, with whether it is a folder.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, bool)> {
-        self.ignored
-            .iter()
-            .map(|entry| (entry.path.as_str(), entry.folder))
-    }
-}
-
 impl Files {
-    /// Asks Git what it ignores now.
-    pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {
-        let _timer = fastgate_base::trace::span("cache_ignored_list");
-        let (mut entries, mut empty) = (Vec::new(), Vec::new());
-        for tree in &self.trees {
-            let ignored = tree.ignored(until)?;
-            let folders = tree.folders.iter().map(|path| tree.prefix.clone() + path);
-            empty.extend(folders.filter(|path| {
-                let path = path.trim_end_matches('/');
-                !self.nested.contains(path) && !self.holds_folder(Path::new(path))
-            }));
-            for path in ignored {
-                let path = tree.prefix.clone() + &path;
-                let (path, folder) = match path.strip_suffix('/') {
-                    Some(folder) => (folder.to_owned(), true),
-                    // A worktree often links its packages to those of another one.
-                    None => (path.clone(), self.root.join(&path).is_dir()),
-                };
-                entries.push(Entry { path, folder });
-            }
-        }
-        Ok(Entries {
-            ignored: entries,
-            empty,
-        })
-    }
-
     /// The ignored state of this look's checkout, as `wanted` asks for it.
     pub fn ignored(
         &self,
@@ -242,17 +183,19 @@ impl Files {
         wanted: &Wanted,
         until: Instant,
     ) -> Result<Ignored, Unkeyable> {
-        self.ignored_for(entries, wanted, until, None)
+        self.ignored_for(entries, wanted, until, (None, &Arc::default()))
     }
 
+    /// The ignored state as [`Files::ignored`] gives it, for a boundary's `scope`, reading the disk
+    /// through `observed`, which the walks of this look's moment share.
     pub(crate) fn ignored_for(
         &self,
         entries: &Entries,
         wanted: &Wanted,
         until: Instant,
-        scope: Option<Scope>,
+        (scope, observed): (Option<Scope>, &Arc<Observation>),
     ) -> Result<Ignored, Unkeyable> {
-        self.ignored_with_change_time(entries, wanted, until, scope, cfg!(unix))
+        self.ignored_with_change_time(entries, wanted, until, (scope, observed), cfg!(unix))
     }
 
     pub(in crate::files) fn ignored_with_change_time(
@@ -260,10 +203,14 @@ impl Files {
         entries: &Entries,
         wanted: &Wanted,
         until: Instant,
-        scope: Option<Scope>,
+        (scope, observed): (Option<Scope>, &Arc<Observation>),
         change_time: bool,
     ) -> Result<Ignored, Unkeyable> {
-        let look = Arc::new(look(&self.root, &self.exclude, until));
+        let look = Look {
+            observed: Some(Arc::clone(observed)),
+            ..look(&self.root, &self.exclude, until)
+        };
+        let look = Arc::new(look);
         let globs = Globs::of(wanted, scope)?;
         let made = &wanted.made;
         let outputs = Outputs::new(
@@ -361,14 +308,6 @@ impl Ignored {
     }
 }
 
-impl Entries {
-    /// Whether Git ignores the folder at `path`, or one above it.
-    pub fn hide(&self, path: &Path) -> bool {
-        let mut folders = self.ignored.iter().filter(|entry| entry.folder);
-        folders.any(|entry| path.starts_with(&entry.path))
-    }
-}
-
 fn digest(digests: &Digests) -> [u8; 32] {
     let mut hash = Sha256::new();
     for (path, digest) in digests {
@@ -385,6 +324,7 @@ fn collect(
     change_time: bool,
 ) -> Result<Ignored, Stop> {
     let _timer = fastgate_base::trace::span("cache_ignored_walk");
+    fastgate_base::trace::record_ignored_walk();
     let mut walk = Walk::new(look, (wanted, &globs, outputs), &files.repo);
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
@@ -401,8 +341,7 @@ fn collect(
     }
     for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
         // Git names a folder here too that holds only ignored ones, which were walked above.
-        let mut ignored = entries.ignored.iter();
-        if !walk.output(path) && !ignored.any(|entry| Path::new(&entry.path).starts_with(path)) {
+        if !walk.output(path) && !entries.holds(path) {
             walk.empty_folder(path)?;
         }
     }

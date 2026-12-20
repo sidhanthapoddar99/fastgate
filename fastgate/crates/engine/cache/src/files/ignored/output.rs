@@ -71,6 +71,7 @@ impl Output {
             kept.1 |= next.1;
             true
         });
+        fastgate_base::trace::record_ignored_files_stamped(wishes.len() as u64);
         let wishes = Arc::new(wishes);
         let known = store::read(index, &look.root).map_or_else(Table::default, |kept| kept.table);
         let (at, hints) = (Arc::clone(look), known.clone());

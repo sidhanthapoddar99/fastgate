@@ -242,7 +242,11 @@ impl<'a> Listing<'a> {
                 None => self.moved().to_vec(),
             };
             self.files().keep_widened(target, &files);
-            Ok(Arc::new(Self::of(Arc::clone(&self.place), files, moved)))
+            // The widened look lists what this one listed, so the same moment's observation holds.
+            Ok(Arc::new(Self {
+                observed: Arc::clone(&self.observed),
+                ..Self::of(Arc::clone(&self.place), files, moved)
+            }))
         };
         cell.get_or_init(look).clone().map(Some)
     }

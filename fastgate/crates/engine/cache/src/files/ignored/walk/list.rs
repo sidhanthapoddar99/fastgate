@@ -1,11 +1,12 @@
 //! One folder listing can supply both Cargo programs and ordinary inputs.
 //! Charge their union to the entry budget and check time even on discarded rows.
 
-use super::kind::{Child, runs};
+use super::kind::Child;
 use super::{Stop, Walk, too_much};
+use crate::files::ignored::observed::{EntryKind, Folder, Meta, read_dir};
 use crate::files::stamp::{refused, unreadable};
-use std::fs;
 use std::time::Instant;
+use std::{fs, io};
 
 /// The retained entries of all the ignored folders share one budget.
 /// The deadline applies to every inspection, even when nothing is kept.
@@ -14,7 +15,7 @@ const MOST_ENTRIES: usize = 50_000;
 /// The directory kind may depend on its last entry. Keep the temporary
 /// listing and pending work queues within the allocation that already
 /// fits a full input budget, even when every entry will be discarded.
-const MOST_BUFFERED: usize = MOST_ENTRIES.next_power_of_two();
+pub(in crate::files::ignored) const MOST_BUFFERED: usize = MOST_ENTRIES.next_power_of_two();
 
 /// Both can hold programs. Only a platform can contain another profile.
 #[derive(Clone, Copy, PartialEq)]
@@ -62,33 +63,29 @@ impl Walk<'_> {
         mut children: Option<&mut Vec<Child>>,
     ) -> Result<(), Stop> {
         self.check_time(path)?;
-        let failed = |why| unreadable(path, &why);
+        let full = self.look.root.join(path);
         // An ordinary read and a Cargo scan used to list separately.
         // A platform was also listed to discover profiles. Preserve that
         // eligibility boundary without repeating any directory reads.
         let visits = 1
             + usize::from(programs == Some(CargoFolder::Platform))
             + usize::from(programs.is_some() && children.is_some());
-        for entry in fs::read_dir(self.look.root.join(path)).map_err(failed)? {
-            let entry = entry.map_err(failed)?;
-            self.check_time(path)?;
-            if cfg!(any(windows, test)) {
-                self.inspected = self.inspected.saturating_add(visits);
+        let seen = self.look.observed.as_ref();
+        match seen.and_then(|seen| seen.folder(&full, self.look.until)) {
+            Some(Folder::Listed(entries)) => {
+                for entry in entries.iter() {
+                    self.inspect(path, visits)?;
+                    let found = (entry.name.clone(), entry.kind);
+                    let child =
+                        self.entry(path, found, || entry.meta(&full), programs.is_some())?;
+                    self.listed(path, child, programs, children.as_deref_mut())?;
+                }
             }
-            let Some(child) = self.entry(path, entry, programs.is_some())? else {
-                continue;
-            };
-            if child.program {
-                self.count(path)?;
-                self.add(format!("{path}/{}", child.name), child.size);
-            } else if child.folder && programs == Some(CargoFolder::Platform) {
-                self.check_buffer(path, self.programs.len() + 1)?;
-                self.programs
-                    .insert(format!("{path}/{}", child.name), CargoFolder::Profile);
+            Some(Folder::Absent) => {
+                return Err(unreadable(path, &io::Error::from(io::ErrorKind::NotFound)));
             }
-            if let Some(children) = &mut children {
-                self.check_buffer(path, children.len() + 1)?;
-                children.push(child);
+            Some(Folder::TooLarge) | None => {
+                self.on_disk(path, (programs, visits), children)?;
             }
         }
         self.check_time(path)?;
@@ -96,24 +93,79 @@ impl Walk<'_> {
         Ok(())
     }
 
+    /// Lists the folder at `path` from disk, as [`Walk::list`] does from the observation.
+    fn on_disk(
+        &mut self,
+        path: &str,
+        (programs, visits): (Option<CargoFolder>, usize),
+        mut children: Option<&mut Vec<Child>>,
+    ) -> Result<(), Stop> {
+        self.check_time(path)?;
+        let failed = |why| unreadable(path, &why);
+        for entry in read_dir(&self.look.root.join(path)).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            self.inspect(path, visits)?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
+            let kind = EntryKind::of(entry.file_type().map_err(failed)?);
+            let meta = || entry.metadata().ok().map(|meta| Meta::of(&name, &meta));
+            let child = self.entry(path, (name.clone(), kind), meta, programs.is_some())?;
+            self.listed(path, child, programs, children.as_deref_mut())?;
+        }
+        Ok(())
+    }
+
+    /// Spends the time and the Windows listing count of one entry before the walk looks at it.
+    fn inspect(&mut self, path: &str, visits: usize) -> Result<(), Stop> {
+        self.check_time(path)?;
+        if cfg!(any(windows, test)) {
+            self.inspected = self.inspected.saturating_add(visits);
+        }
+        Ok(())
+    }
+
+    /// Takes one entry that [`Walk::list`] found.
+    fn listed(
+        &mut self,
+        path: &str,
+        child: Option<Child>,
+        programs: Option<CargoFolder>,
+        children: Option<&mut Vec<Child>>,
+    ) -> Result<(), Stop> {
+        let Some(child) = child else {
+            return Ok(());
+        };
+        if child.program {
+            self.count(path)?;
+            self.add(format!("{path}/{}", child.name), child.size);
+        } else if child.folder && programs == Some(CargoFolder::Platform) {
+            self.check_buffer(path, self.programs.len() + 1)?;
+            self.programs
+                .insert(format!("{path}/{}", child.name), CargoFolder::Profile);
+        }
+        if let Some(children) = children {
+            self.check_buffer(path, children.len() + 1)?;
+            children.push(child);
+        }
+        Ok(())
+    }
+
     fn entry(
         &mut self,
         path: &str,
-        entry: fs::DirEntry,
+        (name, kind): (String, EntryKind),
+        meta: impl FnOnce() -> Option<Meta>,
         programs: bool,
     ) -> Result<Option<Child>, Stop> {
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
-        let kind = entry.file_type().map_err(|why| unreadable(path, &why))?;
-        let link = kind.is_symlink();
-        if !kind.is_dir() && !kind.is_file() && !link {
+        let link = kind == EntryKind::Link;
+        if kind == EntryKind::Other {
             return Ok(None);
         }
         let mut child = Child {
             name,
-            folder: kind.is_dir(),
+            folder: kind == EntryKind::Folder,
             link,
             folder_link: false,
             size: 0,
@@ -122,9 +174,20 @@ impl Walk<'_> {
         if (link || !self.look.exclude.is_empty()) && !self.keep_entry(path, &mut child)? {
             return Ok(None);
         }
-        if let Ok(meta) = entry.metadata() {
-            child.size = meta.len();
-            child.program = programs && !child.folder && runs(&child.name, &meta);
+        match meta() {
+            Some(meta) => {
+                child.size = meta.size;
+                child.program = programs && !child.folder && meta.runs;
+            }
+            // Only its metadata says whether a file of Cargo's is a program that counts.
+            None if programs && !child.folder => {
+                let at = format!("{path}/{}", child.name);
+                return Err(refused(
+                    &at,
+                    "could not be looked at to tell whether it is a program",
+                ));
+            }
+            None => {}
         }
         Ok(Some(child))
     }

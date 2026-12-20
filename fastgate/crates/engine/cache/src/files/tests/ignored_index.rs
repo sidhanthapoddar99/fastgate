@@ -168,7 +168,7 @@ fn without_change_time_a_newly_admitted_program_or_link_stays_fresh() {
     let check = || {
         let files = fixture.look();
         let entries = files.ignored_entries(until()).unwrap();
-        files.ignored_with_change_time(&entries, &all(), until(), None, false)
+        files.ignored_with_change_time(&entries, &all(), until(), (None, &Arc::default()), false)
     };
     fs::write(&engine, "program").unwrap();
     check().expect("an ordinary profile keeps its previous eligibility");

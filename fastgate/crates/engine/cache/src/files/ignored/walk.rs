@@ -21,6 +21,7 @@ use crate::outputs::{Outputs, Proof};
 use fastgate_workspace::git::Repo;
 use kind::{Child, Kind, known};
 use list::CargoFolder;
+pub(super) use list::MOST_BUFFERED;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
