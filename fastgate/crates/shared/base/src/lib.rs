@@ -25,6 +25,7 @@ pub mod kernel_files;
 pub mod launch;
 pub mod os_str;
 pub mod path;
+pub mod plain;
 pub mod pipe;
 #[cfg(target_os = "linux")]
 pub mod proc;

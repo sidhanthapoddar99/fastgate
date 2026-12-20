@@ -67,7 +67,7 @@ pub fn run(
         },
         &selected,
     )
-    .map_err(|why| invoke::unreadable(unit, &why))?;
+    .map_err(|why| invoke::unreadable_said(unit, &why, &out.stderr))?;
     report.findings.extend(stderr_warnings(&out.stderr));
     if out.code == Some(101) && !report.success {
         return failed_build(

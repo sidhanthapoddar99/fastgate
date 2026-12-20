@@ -244,6 +244,8 @@ const SAID_LIMIT: usize = 300;
 
 /// [`unreadable`] for a tool call that failed, ending with the last line the tool wrote to
 /// `stderr`, because that line is usually its own reason, such as the manifest it could not load.
+/// The line loses its escape codes and every secret fastgate's environment holds, and a URL
+/// password, because a cause is printed and stored.
 pub fn unreadable_said(unit: &Unit, why: &str, stderr: &str) -> Box<Diagnostic> {
     match last_said(stderr) {
         Some(said) => unreadable(unit, &format!("{why}: {said}")),
@@ -251,15 +253,34 @@ pub fn unreadable_said(unit: &Unit, why: &str, stderr: &str) -> Box<Diagnostic> 
     }
 }
 
-/// The last non-empty line of `stderr`, without control characters, cut to [`SAID_LIMIT`] bytes
-/// on a character boundary and marked with `…` when cut.
+/// [`said`] with the secrets of this process's environment, which the tool inherited. Only a
+/// failure reads them.
 fn last_said(stderr: &str) -> Option<String> {
-    let line = stderr
-        .lines()
-        .map(str::trim)
-        .rfind(|line| !line.is_empty())?;
+    let vars: Vec<(String, String)> = std::env::vars_os()
+        .map(|(name, value)| {
+            let text = |os: std::ffi::OsString| os.to_string_lossy().into_owned();
+            (text(name), text(value))
+        })
+        .collect();
+    let secrets = fastgate_base::secret::values(vars.iter().map(|(n, v)| (n.as_str(), v.as_str())));
+    said(stderr, &secrets)
+}
+
+/// The last line of `stderr` that holds text once its escape codes and control characters are
+/// gone, with `secrets` and URL passwords masked, then cut to [`SAID_LIMIT`] bytes on a character
+/// boundary and marked with `…` when cut. The mask comes first, so a cut never shows the start of
+/// a secret.
+fn said(stderr: &str, secrets: &[&str]) -> Option<String> {
+    let mut plain = String::new();
+    let line = stderr.lines().rev().find_map(|raw| {
+        plain.clear();
+        fastgate_base::plain::line(raw, &mut plain);
+        let text = plain.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    })?;
+    let masked = fastgate_workspace::config::secret::mask_values(&line, secrets);
     let mut said = String::new();
-    for c in line.chars().filter(|c| !c.is_control()) {
+    for c in masked.chars() {
         if said.len() + c.len_utf8() > SAID_LIMIT {
             said.push('…');
             break;
@@ -298,16 +319,42 @@ fn failed(unit: &Unit, f: Failed) -> Box<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SAID_LIMIT, last_said};
+    use super::{SAID_LIMIT, last_said, said};
 
     #[test]
-    fn a_cause_takes_the_last_line_a_tool_said_without_control_characters() {
+    fn a_cause_takes_the_last_line_a_tool_said_without_escape_codes() {
         let stderr = "warning: noise\nerror: failed to load \x1b[1mvendor/odd\x1b[0m\n  \n";
         assert_eq!(
             last_said(stderr).as_deref(),
-            Some("error: failed to load [1mvendor/odd[0m")
+            Some("error: failed to load vendor/odd")
         );
+        let titled = "error: gone\x1b]0;title\x07\n";
+        assert_eq!(last_said(titled).as_deref(), Some("error: gone"));
         assert_eq!(last_said(" \n\n"), None);
+    }
+
+    #[test]
+    fn a_line_of_only_escape_codes_is_not_the_last_line() {
+        let stderr = "error: the real one\n\x1b[0m\n\x07\n";
+        assert_eq!(last_said(stderr).as_deref(), Some("error: the real one"));
+        assert_eq!(last_said("\x1b[0m\n\x1b]0;t\x07\n"), None);
+    }
+
+    #[test]
+    fn a_url_password_is_masked_before_the_cut() {
+        let password = "p".repeat(SAID_LIMIT);
+        let stderr = format!("error: https://user:{password}@host/x failed\n");
+        let said = last_said(&stderr).unwrap();
+        assert_eq!(said, "error: https://user:[redacted]@host/x failed");
+    }
+
+    #[test]
+    fn a_secret_of_the_environment_is_masked() {
+        let stderr = "error: rejected sekret-value-1 for sekret-value-1-and-more\n";
+        assert_eq!(
+            said(stderr, &["sekret-value-1"]).as_deref(),
+            Some("error: rejected [redacted] for [redacted]-and-more")
+        );
     }
 
     #[test]
