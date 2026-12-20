@@ -101,13 +101,14 @@ fn final_recheck_exposes_git_walk_and_stamp_work() {
     }
 }
 
-fn stepped_hits() -> Value {
+fn stepped_hits(split: bool) -> Value {
     let s = Sample::new();
     let mut project = String::from(
         r#"
 [step.setup]
 command = ["true"]
 [target.plain]
+reads = ["a/input"]
 runner = "command"
 command = ["true"]
 needs = ["setup"]
@@ -121,12 +122,17 @@ command = ["true"]
 cache-inputs = "never"
 "#,
     );
+    s.write(".gitignore", "/a/\n/b/\n");
+    s.write("a/input", "a");
+    s.write("b/input", "b");
     for part in ["left", "middle", "right"] {
+        let input = if split && part == "right" { "b" } else { "a" };
         project.push_str(&format!(
-            "\n[target.{part}]\nselection='opt-in'\nrunner='command'\ncommand=['true']\n"
+            "\n[target.{part}]\nreads=['{input}/input']\nselection='opt-in'\nrunner='command'\ncommand=['true']\n"
         ));
     }
     crate::common::write_project(s.dir.path().join("fastgate.toml"), project).unwrap();
+    s.write(".fastignore", "/a/\n/b/\n");
     commit(
         s.dir.path(),
         "one recipe shared between a whole target and three parts",
@@ -139,12 +145,21 @@ cache-inputs = "never"
     assert!(doc["steps"].as_array().unwrap().is_empty(), "{doc}");
     assert_eq!(target(&doc, "plain")["reused"]["passed"], 1, "{doc}");
     assert_eq!(target(&doc, "triplet")["reused"]["passed"], 3, "{doc}");
+    if split {
+        fixture.sample.write("b/input", "edited");
+        let next = run();
+        let parts = target(&next, "triplet")["parts"].as_array().unwrap();
+        for part in parts {
+            assert_eq!(part["reused"].is_null(), part["name"] == "right", "{next}");
+        }
+        assert_eq!(target(&next, "plain")["reused"]["passed"], 1, "{next}");
+    }
     doc
 }
 
 #[test]
 fn one_file_inventory_per_stage_serves_all_the_shared_hits() {
-    let doc = stepped_hits();
+    let doc = stepped_hits(false);
     let stages = doc["stages"].as_array().unwrap();
     let count = |name: &str| {
         stages
@@ -162,7 +177,16 @@ fn one_file_inventory_per_stage_serves_all_the_shared_hits() {
         "only the coordinator and the fresh worker"
     );
     assert_eq!(
-        doc["counts"]["input_snapshots"], 16,
-        "four leaf-specific keys from each of four shared inventories"
+        doc["counts"]["input_snapshots"], 4,
+        "one file proof per independent look"
+    );
+}
+
+#[test]
+fn a_distinct_declared_read_gets_its_own_snapshot_and_recheck() {
+    let doc = stepped_hits(true);
+    assert_eq!(
+        doc["counts"]["input_snapshots"], 8,
+        "two input sets at four independent looks"
     );
 }

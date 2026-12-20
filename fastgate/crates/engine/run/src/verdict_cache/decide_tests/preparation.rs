@@ -96,8 +96,10 @@ fn compare(change: impl FnOnce(&Checkout), web_change: Option<&str>) {
         worker.expect_preparation(name, &seal);
         let seen = worker.look_up(c.asked(std::slice::from_ref(name)), &[]);
         let current = worker.worker_revision(name).expect("worker proof");
-        let changed =
-            fastgate_cache::declared::Preparation::changes([(&prior.paths, &current.paths)]);
+        let changed = fastgate_cache::declared::Preparation::changes([(
+            prior.paths.as_ref(),
+            current.paths.as_ref(),
+        )]);
         let expected = web_change.filter(|_| name == "web");
         assert_eq!(
             changed,
