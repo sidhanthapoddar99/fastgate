@@ -98,3 +98,22 @@ fn history_without_rung_provenance_is_never_used_for_a_native_trend() {
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].kind, UnitKind::Lint);
 }
+
+#[test]
+fn a_status_a_person_sets_is_kept_across_refreshes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::fixture(dir.path());
+    let a = ProjectId::explicit("a").unwrap();
+    let deadline = || Instant::now() + std::time::Duration::from_secs(2);
+    let fixed = track::Status::Fixed;
+    let key = track::Named::Key("improve:unused:a");
+    let none = set_status(&home, &a, key, fixed).expect_err("no refresh wrote a file yet");
+    assert_eq!(none.kind(), io::ErrorKind::NotFound);
+    assert!(refresh(&home, &a, Observation::default(), deadline()).is_some());
+    let set = set_status(&home, &a, key, fixed).unwrap().expect("a key may be new");
+    let unknown = track::Named::Id("00000000");
+    assert!(set_status(&home, &a, unknown, fixed).unwrap().is_none());
+    assert!(refresh(&home, &a, Observation::default(), deadline()).is_some());
+    let kept = read(home.root(), &a).unwrap().expect("a snapshot").tracked;
+    assert_eq!(kept, [set]);
+}

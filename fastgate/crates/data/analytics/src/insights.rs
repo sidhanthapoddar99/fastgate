@@ -3,6 +3,7 @@
 mod cache;
 mod detect;
 mod source;
+pub mod track;
 
 pub use crate::timings::insights::CurrentRun;
 pub use detect::{Insight, UnitKind};
@@ -24,6 +25,10 @@ pub struct Snapshot {
     pub suggestions: Vec<Insight>,
     /// Only suggestions new or materially worse since the last published snapshot.
     pub new_or_worse: Vec<Insight>,
+    /// Each suggestion followed over the refreshes, also one that stopped, and each status a
+    /// person set.
+    #[serde(default)]
+    pub tracked: Vec<track::Tracked>,
 }
 
 /// Measurements already available to the settled invocation. Callers must use exact grant pairs.
@@ -141,7 +146,19 @@ pub fn preview(home: &Path, project: &ProjectId) -> io::Result<Option<Snapshot>>
         read_at_ms: fastgate_base::time::now_ms(),
         suggestions,
         new_or_worse: Vec::new(),
+        tracked: Vec::new(),
     }))
+}
+
+/// Sets the status of one of `project`'s suggestions as a person chose it. `None` when no
+/// suggestion has the id given.
+pub fn set_status(
+    home: &Home,
+    project: &ProjectId,
+    named: track::Named<'_>,
+    status: track::Status,
+) -> io::Result<Option<track::Tracked>> {
+    cache::set_status(home, project, named, status)
 }
 
 /// Read one saved snapshot without opening the timing store or writing anything.

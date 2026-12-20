@@ -2,6 +2,7 @@
 
 use super::{
     GateSample, Insight, MemorySample, NativeUnit, Observation, Snapshot, UnitKind, detect, source,
+    track,
 };
 use fastgate_base::fs::{atomic, flock::FileLock, regular};
 use fastgate_store::{Area, Home, ProjectId, entry_dir};
@@ -79,6 +80,37 @@ pub(super) fn refresh(
     Some(snapshot.snapshot)
 }
 
+/// Sets the status of the suggestion `named` in `project`'s file, under the publisher's lock, and
+/// gives the entry it set: `None` when no entry has the id. A project no refresh wrote yet has no
+/// file, and that is `NotFound`.
+pub(super) fn set_status(
+    home: &Home,
+    project: &ProjectId,
+    named: track::Named<'_>,
+    status: track::Status,
+) -> io::Result<Option<track::Tracked>> {
+    let dir = project_directory(home, project).map_err(|why| io::Error::other(why.cause))?;
+    let _lock = FileLock::exclusive(publisher_lock(&dir)?)?;
+    let path = dir.join(SNAPSHOT);
+    let Some(mut saved) = read_saved(&path, &project.folder_name())? else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "no gate has stored suggestions for this project yet",
+        ));
+    };
+    let now = fastgate_base::time::now_ms();
+    let set = track::set(&mut saved.snapshot.tracked, named, status, now);
+    if set.is_some() {
+        let bytes = serde_json::to_vec(&saved).map_err(io::Error::other)?;
+        if bytes.len() > MAX_SNAPSHOT {
+            return Err(io::Error::other("the insight snapshot would pass its size bound"));
+        }
+        // A person's choice is flushed, because no later refresh could make it again.
+        let _written = atomic::write(&path, &bytes).map_err(|why| io::Error::other(why.cause))?;
+    }
+    Ok(set)
+}
+
 /// The file whose lock keeps two publishers of one project's snapshot apart. Unix locks the
 /// snapshot's folder itself. Windows cannot open a folder as a file to lock it, so there the lock
 /// is on a file beside the snapshot.
@@ -122,12 +154,15 @@ fn update(
     .ok()?;
     let suggestions = suggestions(&data);
     let new_or_worse = notices(&suggestions, &previous.suggestions);
+    let mut tracked = previous.tracked;
+    track::observe(&mut tracked, &suggestions, now);
     Some(Saved {
         project: project.as_str().to_owned(),
         snapshot: Snapshot {
             read_at_ms: now,
             suggestions,
             new_or_worse,
+            tracked,
         },
         observations,
     })
