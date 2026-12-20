@@ -325,6 +325,7 @@ mod tests {
             database: "d".into(),
             schemas: vec!["test_s".into()],
             root: "/work/tree".into(),
+            container: None,
         }
     }
 

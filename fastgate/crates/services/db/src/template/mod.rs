@@ -66,6 +66,7 @@ pub fn known_build_env(db: &Database) -> BTreeMap<String, Option<String>> {
             .map(|i| format!("{seen}{i}"))
             .collect(),
         root: db.project_root.clone(),
+        container: Some(format!("{seen}-container")),
     };
     let (one, two) = (urls("a"), urls("b"));
     for (name, value) in &db.build_env {

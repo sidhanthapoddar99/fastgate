@@ -47,7 +47,10 @@ fn database(name: &str, helper: &str, root: &Path, marks: &Path) -> Database {
         schemas: vec!["test_template_a".into()],
         inputs: vec!["migrations/*.sql".into()],
         build: common::helper_command("live::helper"),
-        build_env: BTreeMap::from([("FG_HELPER".into(), helper.into())]),
+        build_env: BTreeMap::from([
+            ("FG_HELPER".into(), helper.into()),
+            ("FG_CONTAINER".into(), "{container}".into()),
+        ]),
         build_program: None,
         env: BTreeMap::from([
             ("FG_HELPER".into(), "case".into()),
@@ -55,6 +58,7 @@ fn database(name: &str, helper: &str, root: &Path, marks: &Path) -> Database {
             ("TEST_BASE".into(), "{base-url}".into()),
             ("TEST_SCHEMA".into(), "{schema}".into()),
             ("TEST_URL".into(), "{url}".into()),
+            ("TEST_CONTAINER".into(), "{container}".into()),
         ]),
         before_rename: None,
         after_copy: Some(Hook {
@@ -333,30 +337,22 @@ fn helper() {
     }
 }
 
-/// The schema libpq's `psql` lands in with `url`, run inside the server's own container, where the
-/// server listens on 5432; only the host and port of `url` change.
-fn libpq_schema(url: &str) -> String {
+/// The schema libpq's `psql` lands in with `url`, run inside the server's own container, which
+/// `{container}` names, where the server listens on 5432; only the host and port of `url` change.
+fn libpq_schema(url: &str, container: &str) -> String {
     let rest = url.strip_prefix("postgresql://").expect("a URL");
     let (auth, rest) = rest.split_once('@').expect("auth");
     let (hostport, tail) = rest.split_once('/').expect("database");
     let port = hostport.split_once(':').expect("port").1;
     let inside = format!("postgresql://{auth}@127.0.0.1:5432/{tail}");
-    let docker = |args: &[&str]| {
-        let out = std::process::Command::new("docker")
-            .args(args)
-            .output()
-            .expect("docker");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
-    };
-    let container = docker(&["ps", "-q", "--filter", &format!("publish={port}")]);
+    let published = docker(&["ps", "-q", "--filter", &format!("publish={port}")]);
+    assert!(
+        !published.is_empty() && container.starts_with(&published),
+        "`{{container}}` is {container}, and the server on port {port} is {published}"
+    );
     docker(&[
         "exec",
-        &container,
+        container,
         "psql",
         &inside,
         "-tAc",
@@ -364,7 +360,24 @@ fn libpq_schema(url: &str) -> String {
     ])
 }
 
+/// What `docker` prints, once it succeeded.
+fn docker(args: &[&str]) -> String {
+    let out = std::process::Command::new("docker")
+        .args(args)
+        .output()
+        .expect("docker");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
 fn build(bad: bool) {
+    let container = std::env::var("FG_CONTAINER").expect("container");
+    let running = docker(&["inspect", "-f", "{{.State.Running}}", &container]);
+    assert_eq!(running, "true", "`{{container}}` names the build's server");
     let base = std::env::var("FASTGATE_DB_BASE_URL").expect("base url");
     let schema = std::env::var("FASTGATE_DB_SCHEMAS").expect("schema");
     let mut c = connect(&base);
@@ -391,8 +404,9 @@ fn case() {
         "a fresh schema name: {schema}"
     );
     let url = std::env::var("TEST_URL").expect("url");
+    let container = std::env::var("TEST_CONTAINER").expect("container");
     assert_eq!(
-        libpq_schema(&url),
+        libpq_schema(&url, &container),
         schema,
         "libpq reads the URL's search_path"
     );

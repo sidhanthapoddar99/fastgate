@@ -698,7 +698,30 @@ The keys of `[database.<name>]`, which goes in `fastgate.toml` or a file it incl
 | `shards` | the servers that copies spread over, 1 to 16, default 1. Raise it only when one published port runs out of source ports, as Docker Desktop's forwarder does. A pytest `worker-urls-env` database needs 1 |
 | `description` | what the database holds |
 
-`env` and `build-env` values take these placeholders: `{url}`, the same as `{url:0}`; `{url:N}` and `{schema:N}`, counted from 0 over `schemas`; `{urls}`, every schema's URL; `{schema}`; `{base-url}`; `{database}`; and `{root}`, the checkout's path. Any other word in braces stops the load, so write `{{` for a literal brace. A target's own `env` fills only `{root}` and leaves other braces as written.
+`env` and `build-env` values take these placeholders: `{url}`, the same as `{url:0}`; `{url:N}` and `{schema:N}`, counted from 0 over `schemas`; `{urls}`, every schema's URL; `{schema}`; `{base-url}`; `{database}`; `{root}`, the checkout's path; and, from 0.4.4, `{container}`, the Docker id of the server container that holds the database. Any other word in braces stops the load, so write `{{` for a literal brace. A target's own `env` fills only `{root}` and leaves other braces as written.
+
+A build that migrates in a container of its own joins the server's network with `{container}`, rather than finding the server from the published port in `{url}`:
+
+```toml
+# fastgate.toml
+[database.app]
+image = "postgres:18"
+schemas = ["app"]
+inputs = ["migrations/*.sql", "scripts/migrate-test.sh"]
+build-template = ["sh", "scripts/migrate-test.sh"]
+build-env = { DATABASE_URL = "{url}", SERVER = "{container}" }
+```
+
+```sh
+# scripts/migrate-test.sh: the same URL, with the port the server listens on inside its container
+inside=$(printf '%s' "$DATABASE_URL" | sed 's|@127.0.0.1:[0-9]*/|@127.0.0.1:5432/|')
+exec docker run --rm --network "container:$SERVER" -e DATABASE_URL="$inside" app-migrations
+```
+
+- Inside the server's network the server listens on its own port, 5432, not the published port in `{url}`. Keep the rest of the URL as it is: its user, password, database and search path are the build's.
+- The build's environment is cleared, so a project whose Docker needs `DOCKER_HOST` or `DOCKER_CONTEXT` sets it in `build-env`.
+- `{container}` changes when the server restarts, so it never counts toward the template's key. Write nothing derived from it into the template.
+- Where no container is recorded, `{container}` stops the build or the case with an error, never an empty word.
 
 - Put a variable that only these cases need in the `env` of `[database.<name>]`, not of the target. Name no `lib` or `test` either, unless you select modules with `case-prefixes` (§ Rust targets). The package's plain target then shares the same build.
 - Each case may hold `connections-per-case` connections at once, 16 unless the table sets it, whatever the machine or the run's width, so a case passes or fails alike everywhere. When the server has no room for one more case of that size, the next case waits for one to end, outside its time budget. A server too small for a single case stops the target before any case starts (FG7022): lower the key or ask the user to raise `[db] max-connections` (below). A server that refuses a sign-in because every connection it allows is taken stops the case instead (FG7017), because other runs hold them: wait and run again, and ask the user to raise `[db] max-connections` if it keeps happening.

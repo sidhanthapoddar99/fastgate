@@ -2545,7 +2545,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}`,\n`{database}` and `{root}`, the checkout's own path.",
+          "description": "Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}`,\n`{database}`, `{root}`, the checkout's own path, and `{container}`, the Docker id of the\nserver's container, which a migration container joins with `--network container:<id>`.",
           "default": {}
         },
         "shards": {
@@ -2568,7 +2568,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,\nseparated by spaces), `{schema}`, `{schema:N}`, `{base-url}`, `{database}` and `{root}`.",
+          "description": "Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,\nseparated by spaces), `{schema}`, `{schema:N}`, `{base-url}`, `{database}`, `{root}` and\n`{container}`.",
           "default": {}
         },
         "before-rename": {

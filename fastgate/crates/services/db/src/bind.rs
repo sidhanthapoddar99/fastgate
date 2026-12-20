@@ -126,6 +126,7 @@ mod tests {
             database: c.name.clone(),
             schemas: c.schemas.clone(),
             root: "/work/tree".into(),
+            container: None,
         };
         (c, urls)
     }
