@@ -44,7 +44,7 @@ Fixes
 
 - A target whose `cwd` a step it needs creates no longer stops every consumer of that step with FG6025 on a fresh checkout, which was broken since 0.4.2: until the step makes the folder, fastgate asks every question about that target's tools, such as a runner's version, from the nearest folder above that exists, and a look before the steps that cannot finish, such as one for a tool the step installs, makes the steps run once more instead of proving nothing. FG6025 "incomplete evidence" now names each consumer that had no evidence, on which side of the steps, and why. A target whose `cwd` is missing when it starts fails with FG6024, which names the target and the folder, and a target that needs no step reuses no pass while its `cwd` is gone.
 
-- A program that imports an installed package, such as Python writing `__pycache__` into a package in a virtual environment, no longer stops the consumers of shared preparation steps with FG6025. An installed package folder counts by its files without caches, so a file added to or rewritten in the package still stops them.
+- A program that imports an installed package, such as Python writing `__pycache__` into a package in a virtual environment, no longer stops the consumers of shared preparation steps with FG6025. At the handoff an installed package folder counts by its entries without a `__pycache__` folder, so a file added to, removed from or rewritten in its top level still stops them. Across the steps its own stamp still counts, so a cache the steps write costs at most one more run of the steps. Not caught, as before this release: a rewrite of the same size that keeps its time, a change inside a subpackage, and a change behind a link in the package.
 
 Known limit
 
