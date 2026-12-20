@@ -274,12 +274,19 @@ fn remove_owned(id: &str) -> fastgate_diag::Result<()> {
     Ok(())
 }
 
-/// What the container `id` wrote since `since`: the server's own log. `None` when Docker cannot
-/// give it, as with a log driver that keeps nothing.
-pub(crate) fn logs(id: &str, since: std::time::SystemTime) -> Option<String> {
-    let since = since.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    let since = since.saturating_sub(1).to_string();
-    let out = docker(&["logs", "--since", &since, id]).ok()?;
+/// What the container `id` wrote from `from` to `until`, by Docker's own stamps: the server's log
+/// over that time alone. `None` when Docker cannot give it, as with a log driver that keeps nothing.
+pub(crate) fn logs(
+    id: &str,
+    from: std::time::SystemTime,
+    until: std::time::SystemTime,
+) -> Option<String> {
+    let stamp = |t: std::time::SystemTime| {
+        let t = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(format!("{}.{:09}", t.as_secs(), t.subsec_nanos()))
+    };
+    let (since, until) = (stamp(from)?, stamp(until)?);
+    let out = docker(&["logs", "--since", &since, "--until", &until, id]).ok()?;
     if !out.status.success() {
         return None;
     }

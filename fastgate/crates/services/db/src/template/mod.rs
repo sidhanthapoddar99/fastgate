@@ -163,8 +163,9 @@ pub fn ensure(
 }
 
 /// As [`ensure`], for the session of `file`. Its build holds one case's room on the server while it
-/// runs when its cases reserve their own, because a migration tool opens a pool as a case does.
-/// Its waits, for another run's build and for the broker's places, and its build end at the
+/// runs when its cases reserve their own, because a migration tool opens a pool as a case does; the
+/// turn is let go while that room is waited for, then taken again and the template looked for
+/// again. Its waits, for another run's build and for the broker's places, and its build end at the
 /// target's deadline.
 pub(crate) fn ensure_in(
     server: &Server,
@@ -176,28 +177,36 @@ pub(crate) fn ensure_in(
     let until = file
         .and_then(|f| f.within.as_ref())
         .map(|within| within.until);
-    let _turn = turn(server.record.shards[shard].port, name, until)?;
+    let port = server.record.shards[shard].port;
+    let turn_held = turn(port, name, until)?;
     let mut mgmt = locked_build(server, shard, name, until)?;
     unchanged_inputs(db, server, name)?;
     if exists(&mut mgmt, name, &server.password)? {
         return Ok(Ready::found(name));
     }
-    let room = file.filter(|f| crate::capacity::per_case(f));
-    if let Some(file) = room {
-        // The room is waited for with no place held, because cases give theirs back through one.
-        drop(mgmt);
-        crate::capacity::when_free(file.within.as_ref(), || {
-            let mut mgmt = file.management(shard).map_err(|e| reach(&e))?;
-            crate::capacity::take(file, &mut mgmt)
-        })?;
-        mgmt = locked_build(server, shard, name, until)?;
-    }
-    let built = match exists(&mut mgmt, name, &server.password) {
-        Ok(true) => Ok(Ready::found(name)),
-        Ok(false) => build_new(server, (shard, &mut mgmt), db, name, until),
-        Err(e) => Err(e),
+    let Some(file) = file.filter(|f| crate::capacity::per_case(f)) else {
+        let _turn = turn_held;
+        return build_new(server, (shard, &mut mgmt), db, name, until);
     };
-    let returned = room.map_or(Ok(()), |file| crate::capacity::give_back(file, &mut mgmt));
+    // The room is waited for holding neither a place nor the turn: cases give theirs back through
+    // a place, and a session that holds room may itself wait for this turn.
+    drop((mgmt, turn_held));
+    crate::capacity::when_free(file.within.as_ref(), || {
+        let mut mgmt = file.management(shard).map_err(|e| reach(&e))?;
+        crate::capacity::take(file, &mut mgmt)
+    })?;
+    let built = turn(port, name, until).and_then(|_turn| {
+        let mut mgmt = locked_build(server, shard, name, until)?;
+        match exists(&mut mgmt, name, &server.password)? {
+            true => Ok(Ready::found(name)),
+            false => build_new(server, (shard, &mut mgmt), db, name, until),
+        }
+    });
+    // Given back on a connection of its own, so a build that broke its connection still returns it.
+    let returned = file
+        .management(shard)
+        .map_err(|e| reach(&e))
+        .and_then(|mut mgmt| crate::capacity::give_back(file, &mut mgmt));
     built.and_then(|ready| returned.map(|()| ready))
 }
 

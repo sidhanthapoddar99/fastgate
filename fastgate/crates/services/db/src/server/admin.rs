@@ -4,6 +4,7 @@
 //! preparation and scanning. One is held for a template builder's own PostgreSQL client.
 
 use crate::lock::{self, Held, Mode};
+use std::cell::Cell;
 use std::io;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -18,6 +19,34 @@ pub(crate) enum Traffic {
 }
 
 mod board;
+
+thread_local! {
+    /// The deadline of the target whose database work runs on this thread, if any.
+    static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Runs `work` with every wait on this thread for a broker place or a template build ending at
+/// `until` at the latest: the deadline of the target the work is for. So a probe of the server,
+/// a room check, a cleanup or a close for that target never waits past it, whichever call opens
+/// the connection.
+pub(crate) fn within<T>(until: Option<Instant>, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Instant>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DEADLINE.set(self.0);
+        }
+    }
+    let _restore = Restore(DEADLINE.replace(earliest(until, DEADLINE.get())));
+    work()
+}
+
+/// The earlier of two deadlines, where none is no deadline.
+fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
 
 /// A place for `traffic` on the server at `port`. When every place is taken, waits until one is
 /// let go or until `until`, the waiting target's deadline, and then fails with an error that says
@@ -55,6 +84,7 @@ pub(crate) fn build_turn(port: u16, name: &str, until: Option<Instant>) -> io::R
 /// The first of `places` free now or let go before `until`, with the wait counted. A deadline that
 /// comes first is the error `TimedOut`, saying what was `waited` for.
 fn first_of(places: &[PathBuf], until: Option<Instant>, waited: &str) -> io::Result<Held> {
+    let until = earliest(until, DEADLINE.get());
     for place in places {
         if let Some(held) = lock::try_acquire(place, Mode::Exclusive)? {
             return Ok(held);
@@ -239,6 +269,12 @@ mod tests {
         );
         drop((second, building));
         let next = take(port, Traffic::Management, soon()).expect("the place freed goes on");
+        let late = within(soon(), || take(port, Traffic::Management, None)).unwrap_err();
+        assert_eq!(
+            late.kind(),
+            io::ErrorKind::TimedOut,
+            "a scoped deadline holds"
+        );
         drop((first, next));
     }
 }

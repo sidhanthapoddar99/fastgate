@@ -219,3 +219,68 @@ pub(super) fn a_template_build_holds_one_cases_room(root: &Path) {
     });
     assert!(opened_first.close().is_empty());
 }
+
+/// A target that waits for room to build its template lets the build's turn go while it waits, so
+/// a sized session that holds the room it lacks can take the turn, build, and end. Ten connections
+/// leave six: a target with a case of two holds three, the waiting target's registration one, and
+/// the sized session the last two, so the waiting target finds no room for its build's four until
+/// the others end.
+pub(super) fn a_target_waiting_for_room_lets_the_build_turn_go(root: &Path) {
+    let (_marks, mut waiting) = scenario(root);
+    waiting.server.max_connections = 10;
+    waiting.connections_per_case = 3;
+    waiting.build_env.insert("FG_TURN".into(), "waiting".into());
+    let mut busy = waiting.clone();
+    busy.connections_per_case = 1;
+    busy.build_env.insert("FG_TURN".into(), "busy".into());
+    let lease = common::admit(&db_dir(), root);
+    let until = Instant::now() + Duration::from_secs(120);
+    let busy = open_target(&busy, &lease, until).unwrap();
+    let (case, _) = busy.copy(HELPER).unwrap();
+    let (port, dir) = fastgate_db::test_fixture::server_of(&busy);
+    let password = fastgate_db::server::read_password(&dir).unwrap();
+    let management = format!(
+        "postgresql://fastgate:{password}@127.0.0.1:{port}/{}",
+        ident::MANAGEMENT_DB
+    );
+    let registrations = || {
+        let rows = common::connect_as_project(&management)
+            .query("SELECT count(*) FROM fastgate_runs")
+            .unwrap();
+        rows[0][0].as_deref().unwrap().parse::<u32>().unwrap()
+    };
+    std::thread::scope(|scope| {
+        let (opened, waited) = std::sync::mpsc::channel();
+        let (waiting, lease) = (&waiting, &lease);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        scope.spawn(move || opened.send(open_target(waiting, lease, deadline)).unwrap());
+        wait_until(
+            || (registrations() == 2).then_some(()),
+            || "the waiting target did not register".into(),
+        );
+        let (sent, session) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let sized = fastgate_db::SessionOptions {
+                capacity: Some(fastgate_db::Capacity {
+                    test_threads: 1,
+                    connections_per_case: 1,
+                }),
+                ..Default::default()
+            };
+            sent.send(common::open_with(&db_dir(), waiting, &sized))
+                .unwrap()
+        });
+        let sized = session
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the sized session took the build's turn and built the template")
+            .unwrap();
+        assert!(sized.close().failures.is_empty());
+        busy.drop(&case).unwrap();
+        let waiting = waited
+            .recv_timeout(Duration::from_secs(50))
+            .expect("the waiting target finds room once the others ended")
+            .expect("the waiting target finds the template built");
+        assert!(waiting.close().is_empty());
+    });
+    assert!(busy.close().is_empty());
+}

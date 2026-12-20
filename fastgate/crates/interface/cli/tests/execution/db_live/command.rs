@@ -437,6 +437,41 @@ fn a_case_whose_client_swallowed_a_refusal_could_not_run() {
     assert!(text.contains("case `whole`"), "{text}");
 }
 
+/// A refusal of the copy's role outside its launch, such as in an `after-copy` hook that retried
+/// and passed, is not the case's: a case that then fails on its own stays a plain failure.
+#[test]
+fn a_refusal_outside_the_launch_leaves_a_plain_failure() {
+    let project = Project::new();
+    commands(&project);
+    let failing = format!("{CASE}echo 'an assertion failed' >&2\nexit 1\n");
+    project.write("case.sh", &failing);
+    let hook = "printf '%s' \"$APP_URL\" > \"$SEEN/hook.part\"\nmv \"$SEEN/hook.part\" \"$SEEN/hook\"\n\
+        while [ -e \"$SEEN/hook-hold\" ]; do sleep 0.01; done\n";
+    project.write("hook.sh", hook);
+    let declared = "connections-per-case = 1\n\
+        after-copy = { command = [\"sh\", \"hook.sh\"] }\nenv = { APP_URL";
+    project.configure("env = { APP_URL", declared);
+    commit(dir_of(&project), "a hook refused a connection");
+    std::fs::write(project.seen.join("hook-hold"), "").unwrap();
+    let mut command = project.command(&["run", "whole", "--json"]);
+    let mut starter = Starter::spawn(&mut command, dir_of(&project));
+    let hook_saw = project.seen.join("hook");
+    starter.wait_for(&hook_saw, "the after-copy hook to run");
+    let url = std::fs::read_to_string(&hook_saw).unwrap();
+    let held = connect(&url);
+    let refused = try_connect(&url)
+        .err()
+        .expect("the role holds one connection");
+    assert!(refused.to_string().contains("53300"), "{refused}");
+    drop(held);
+    std::fs::remove_file(project.seen.join("hook-hold")).unwrap();
+    let out = starter.finish();
+    assert_eq!(out.status.code(), Some(1), "the case failed on its own");
+    let last = project.command(&["last", "--json"]).output().unwrap();
+    let text = String::from_utf8_lossy(&last.stdout);
+    assert!(!text.contains("FG7022"), "{text}");
+}
+
 /// A server with room for one copy, and `hooks` added to the database `d`: ten connections leave
 /// six beside the reserved ones, and the target's registration and one case of three with its
 /// broker's connection take five.

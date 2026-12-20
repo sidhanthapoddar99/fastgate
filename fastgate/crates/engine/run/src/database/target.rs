@@ -1,15 +1,14 @@
 //! A target's test database while the target runs: one session, which the first launch that needs
 //! a copy opens, and a fresh copy for each launch, dropped once every process of the launch ended.
 
-use super::{Copy, Databases, Session};
+use super::{Copy, Databases, Launched, Limit, Session};
 use crate::contract::RunCtx;
 use fastgate_base::env::LaunchEnv;
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::Run;
-use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 pub struct TargetDatabase<'p> {
     name: &'p str,
@@ -20,8 +19,8 @@ pub struct TargetDatabase<'p> {
     env: LaunchEnv,
     deadline: Instant,
     session: OnceLock<fastgate_diag::Result<Arc<dyn Session>>>,
-    /// The launches, by the label their copy was made for, whose case failed.
-    failed: Mutex<BTreeSet<String>>,
+    /// The launches whose case failed.
+    failed: Mutex<Vec<Launched>>,
 }
 
 impl<'p> TargetDatabase<'p> {
@@ -51,10 +50,11 @@ impl<'p> TargetDatabase<'p> {
         })
     }
 
-    /// Notes that the case of the launch `label` failed, so the end of the session asks the server
-    /// whether it refused that case a connection, which a client that retries may never show.
-    pub fn failed(&self, label: &str) {
-        fastgate_base::sync::lock(&self.failed).insert(label.to_owned());
+    /// Notes that the case of `launch` failed, so the end of the session asks the server whether it
+    /// refused that launch's copy a connection while it ran, which a client that retries may never
+    /// show.
+    pub fn failed(&self, launch: Launched) {
+        fastgate_base::sync::lock(&self.failed).push(launch);
     }
 
     /// The target's session, or why it has none. The launches that start while the first one
@@ -100,9 +100,13 @@ impl<'p> TargetDatabase<'p> {
         let mut faults: Vec<_> = refused
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|(case, line)| {
-                let role = crate::judge::connections::Refusal::Role;
-                crate::judge::connections::case_fault(self.run, &case, &line, role)
+            .filter_map(|refused| {
+                use crate::judge::connections::{Refusal, case_fault};
+                let limit = match refused.limit {
+                    Limit::Role => Refusal::Role,
+                    Limit::Server => Refusal::Server,
+                };
+                case_fault(self.run, &refused.launch.case, &refused.line, limit)
             })
             .collect();
         if !owned::launches_blocked() {
@@ -115,11 +119,14 @@ impl<'p> TargetDatabase<'p> {
 /// Runs `launch` on a fresh copy of `database` made for it alone, when the target has a database,
 /// and on none otherwise. The copy is dropped once `retired` proves that every process of the
 /// launch ended, and the second value is what the drop could not do. A copy is never handed to a
-/// second launch.
+/// second launch. A launch that `failed` says failed is noted with its copy and its time.
 pub fn on_copy<T>(
     database: Option<&TargetDatabase<'_>>,
     label: &str,
-    launch: impl FnOnce(Option<&Copy>) -> fastgate_diag::Result<T>,
+    (launch, failed): (
+        impl FnOnce(Option<&Copy>) -> fastgate_diag::Result<T>,
+        impl FnOnce(&T) -> bool,
+    ),
     retired: impl FnOnce() -> bool,
 ) -> (fastgate_diag::Result<T>, Option<Diagnostic>) {
     let Some(database) = database else {
@@ -129,7 +136,18 @@ pub fn on_copy<T>(
         Ok(copy) => copy,
         Err(why) => return (Err(why), None),
     };
+    let from = SystemTime::now();
     let ended = launch(Some(&copy));
+    if ended.as_ref().is_ok_and(failed) {
+        let case = label.to_owned();
+        let to = SystemTime::now();
+        database.failed(Launched {
+            copy: copy.name.clone(),
+            case,
+            from,
+            to,
+        });
+    }
     let dropped = database.drop(&copy, retired());
     (ended, dropped)
 }

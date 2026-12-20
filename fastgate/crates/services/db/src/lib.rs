@@ -52,7 +52,7 @@ mod prune;
 #[cfg(target_os = "linux")]
 pub mod records;
 #[cfg(target_os = "linux")]
-mod refusals;
+pub mod refusals;
 #[cfg(target_os = "linux")]
 pub mod roles;
 #[cfg(target_os = "linux")]

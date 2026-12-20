@@ -63,11 +63,14 @@ pub(crate) fn no_more_copies() -> Box<Diagnostic> {
     Diagnostic::error(&fastgate_diag::codes::run::CANNOT_START, why).boxed()
 }
 
+/// How long a session's close may wait for the broker's places past its target's deadline.
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// One target's open session.
 pub struct Target {
     file: RunFile,
     session: Mutex<State>,
-    uses: Mutex<crate::refusals::Uses>,
+    shards: Mutex<crate::refusals::Shards>,
 }
 
 /// Stop a worker server only after all SQL cleanup succeeded and its shared lock was released.
@@ -123,10 +126,25 @@ impl Target {
         setup: impl FnOnce(&RunFile) -> fastgate_diag::Result<T>,
         unfinished: impl FnOnce(Self),
     ) -> fastgate_diag::Result<(Self, T)> {
+        let until = Some(within.until);
+        crate::server::admin::within(until, || {
+            Self::start_within(db_dir, db, share, within, workers, setup, unfinished)
+        })
+    }
+
+    fn start_within<T>(
+        db_dir: &Path,
+        db: &Database,
+        share: (&Lease, BorrowerMaintenance),
+        within: Within,
+        workers: Vec<String>,
+        setup: impl FnOnce(&RunFile) -> fastgate_diag::Result<T>,
+        unfinished: impl FnOnce(Self),
+    ) -> fastgate_diag::Result<(Self, T)> {
         let target = |session: Session| Self {
             file: session.file.clone(),
             session: Mutex::new(State::Open(Box::new(session))),
-            uses: Mutex::default(),
+            shards: Mutex::default(),
         };
         let mut failed = None;
         let opened = Session::within(db_dir, db, share, within, workers, |session| {
@@ -157,13 +175,16 @@ impl Target {
 
     /// A fresh copy for `case`: its name, and the variables that lead to it.
     pub fn copy(&self, case: &str) -> fastgate_diag::Result<(String, Bound)> {
+        crate::server::admin::within(self.until(), || self.copy_within(case))
+    }
+
+    fn copy_within(&self, case: &str) -> fastgate_diag::Result<(String, Bound)> {
         if self.stranded() {
             return Err(no_more_copies());
         }
         let owner = std::process::id();
-        let at = std::time::SystemTime::now();
         let opened = lifecycle::open(&self.file, Some(case), By::Handout, owner)?;
-        lock(&self.uses).add(case, &opened.lease.name, opened.lease.shard, at);
+        lock(&self.shards).add(&opened.lease.name, opened.lease.shard);
         let (name, mut bound) = (opened.lease.name, opened.bound);
         let own = [(env::DB_COPY_ENV, &name), (env::DB_RUN_ENV, &self.file.run)];
         bound
@@ -177,22 +198,33 @@ impl Target {
     /// session gives no more. The first failure is told either way, so no pass rests on it.
     pub fn drop(&self, name: &str) -> fastgate_diag::Result<()> {
         let drop = || handout::drop_in(&self.file, name, std::process::id(), None);
-        match lifecycle::once_more(&self.file, drop(), drop) {
-            Some((first, _)) => Err(first),
-            None => Ok(()),
-        }
+        crate::server::admin::within(self.until(), || {
+            match lifecycle::once_more(&self.file, drop(), drop) {
+                Some((first, _)) => Err(first),
+                None => Ok(()),
+            }
+        })
     }
 
-    /// The cases among `failed` whose copy's role the server refused a connection, with the
-    /// server's line for each. It reads the server's log, so a caller asks only when a case failed.
-    pub fn refused(&self, failed: &std::collections::BTreeSet<String>) -> Vec<(String, String)> {
-        crate::refusals::refused(&self.file, &lock(&self.uses), failed)
+    /// Which of the failed `launches` the server refused a connection while it ran: the index of
+    /// each, whose limit it met and the server's line. It reads the server's log, so a caller asks
+    /// only when a case failed.
+    pub fn refused(
+        &self,
+        launches: &[crate::refusals::Launch<'_>],
+    ) -> Vec<(usize, crate::refusals::Limit, String)> {
+        crate::refusals::refused(&self.file, &lock(&self.shards), launches)
     }
 
     /// The run file of the session, for a live test that stands in for other runs.
     #[cfg(feature = "test-fixtures")]
     pub(crate) fn run_file(&self) -> &RunFile {
         &self.file
+    }
+
+    /// The deadline of the target the session is for, which every wait of its work ends at.
+    fn until(&self) -> Option<Instant> {
+        self.file.within.as_ref().map(|within| within.until)
     }
 
     fn stranded(&self) -> bool {
@@ -205,7 +237,17 @@ impl Target {
     /// Ends the session once every case has ended, with the copies that are left, and says what
     /// could not be ended. A later call waits for the first. It does nothing after a full end and
     /// ends the rest after a failure, because a stop can kill the `docker` that the first one asked.
+    /// Its waits end at the target's deadline, or [`CLOSE_WAIT`] from now when that is later,
+    /// because a target that ran to its deadline must still be cleaned up; `db gc` ends what a
+    /// close could not.
     pub fn close(&self) -> Vec<Diagnostic> {
+        let until = self
+            .until()
+            .map(|until| until.max(Instant::now() + CLOSE_WAIT));
+        crate::server::admin::within(until, || self.close_within())
+    }
+
+    fn close_within(&self) -> Vec<Diagnostic> {
         let mut state = lock(&self.session);
         if let State::Open(session) = &*state {
             let failures = session.end().failures;

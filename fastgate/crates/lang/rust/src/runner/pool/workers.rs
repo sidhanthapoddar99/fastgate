@@ -219,7 +219,8 @@ fn one(
             return false;
         }
     };
-    let run = || case.run(ctx, deadline, (case_wrap, session));
+    let database = session.zip(pool.database);
+    let run = || case.run(ctx, deadline, (case_wrap, database));
     let done = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
         owned::block_launches();
         Completed::fault(Diagnostic::error(
@@ -227,15 +228,6 @@ fn one(
             "a Rust case launcher stopped unexpectedly",
         ))
     });
-    let failed = done.row.as_ref().is_some_and(|row| {
-        matches!(
-            row.reported,
-            fastgate_run::case::Reported::Failed | fastgate_run::case::Reported::TimedOut
-        )
-    });
-    if let Some(database) = pool.database.filter(|_| failed) {
-        database.failed(&case.name);
-    }
     let first = pool.fail_fast && done.failed() && queue.stop();
     if owned::launches_blocked() {
         queue.stop();

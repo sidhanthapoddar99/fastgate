@@ -31,10 +31,6 @@ const SPEED_SETTINGS: [&str; 3] = [
     "full_page_writes=off",
 ];
 
-/// Each log line names its SQLSTATE and its role, so a case's refused connection can be found in
-/// the server's log whatever language the server speaks.
-const LOG_PREFIX: &str = "log_line_prefix=%m [%p] %e %u ";
-
 /// The user the broker signs in as. The image makes it the server's superuser.
 pub const USER: &str = "fastgate";
 
@@ -52,12 +48,17 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// Every setting the server starts with: the project's, then the broker's own, then the
-    /// connection limit. A later `-c` wins, so the broker's come last.
+    /// Every setting the server starts with: the language of its messages, which the project's may
+    /// change, then the project's, then the broker's own, then the connection limit. A later `-c`
+    /// wins, so the broker's come last.
     pub fn all_settings(&self) -> Vec<String> {
-        let mut all = self.settings.clone();
+        // English messages, unless the project chose a language: a refusal in the log then says
+        // whose limit it met. Each log line shows its time, SQLSTATE and role, so a failed case's
+        // refused connection is found by its own copy's role.
+        let mut all = vec!["lc_messages=C".to_owned()];
+        all.extend(self.settings.iter().cloned());
         all.extend(SPEED_SETTINGS.iter().map(|s| s.to_string()));
-        all.push(LOG_PREFIX.to_owned());
+        all.push(format!("log_line_prefix={}", crate::refusals::LOG_PREFIX));
         let reserved = self
             .settings
             .iter()

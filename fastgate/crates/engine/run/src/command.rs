@@ -102,16 +102,11 @@ impl Runner for CommandRunner<'_> {
             let launch = |copy: Option<&crate::database::Copy>| {
                 self.run(ctx, sink, (ctx.launcher.on(copy), deadline))
             };
-            on_copy(database.as_ref(), ctx.target, launch, || {
+            let failed = |end: &RunEnd| end.exit != Some(0) || end.killed;
+            on_copy(database.as_ref(), ctx.target, (launch, failed), || {
                 ctx.launcher.freeze().is_ok()
             })
         };
-        let failed = ended
-            .as_ref()
-            .is_ok_and(|end| end.exit != Some(0) || end.killed);
-        if let Some(database) = database.as_ref().filter(|_| failed) {
-            database.failed(ctx.target);
-        }
         let mut faults: Vec<_> = dropped.into_iter().collect();
         faults.extend(
             database

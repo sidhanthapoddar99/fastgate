@@ -109,16 +109,29 @@ pub(crate) fn refusal(line: &str) -> Option<Refusal> {
     (named || code_shown(&lower)).then_some(Refusal::Either)
 }
 
+/// The labels a client puts right before an SQLSTATE it shows.
+const LABELS: [&str; 3] = ["sqlstate", "code", "pgcode"];
+
 /// Whether `lower` shows the code 53300 as an SQLSTATE: the five digits alone, not part of a
-/// longer number, on a line that says it shows a state or a code.
+/// longer number, right after a label such as `SQLSTATE` or `code:`, with only spaces, quotes,
+/// brackets, `:` or `=` between. A number the line shows for another reason is no code.
 fn code_shown(lower: &str) -> bool {
-    let labelled = lower.contains("sqlstate") || lower.contains("code");
-    labelled
-        && lower.match_indices(CODE).any(|(at, _)| {
-            let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
-            !digit(lower[..at].chars().next_back())
-                && !digit(lower[at + CODE.len()..].chars().next())
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    lower.match_indices(CODE).any(|(at, _)| {
+        let (before, after) = (&lower[..at], &lower[at + CODE.len()..]);
+        if digit(before.chars().next_back()) || digit(after.chars().next()) {
+            return false;
+        }
+        let label = before.trim_end_matches([' ', '\t', ':', '=', '\'', '"', '`', '(', '[', '{']);
+        LABELS.iter().any(|name| {
+            label.strip_suffix(name).is_some_and(|rest| {
+                !rest
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
         })
+    })
 }
 
 fn cut(line: &str) -> String {
@@ -220,6 +233,8 @@ mod tests {
         let shown = [
             "FATAL: demasiadas conexiones para el rol «fgc_ab12» (SQLSTATE 53300)",
             "error: zu viele Verbindungen für Rolle »fgc_ab12« { code: '53300' }",
+            "psycopg.errors: pgcode=53300",
+            "{\"sqlState\":\"53300\",\"message\":\"trop de connexions\"}",
             "asyncpg.exceptions.TooManyConnectionsError: trop de connexions",
         ];
         for line in shown {
@@ -243,6 +258,10 @@ mod tests {
             "code 153300",
             "SQLSTATE 533001",
             "port 53300",
+            "decode failed on port 53300",
+            "code 1, port 53300",
+            "barcode 53300",
+            "SQLSTATE 23505 for value 53300",
         ] {
             assert!(
                 fault(&run(Some("main")), &[failed("a", other)]).is_none(),

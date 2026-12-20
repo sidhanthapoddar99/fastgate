@@ -92,6 +92,7 @@ fn lifecycle_live() {
     setup::a_case_gets_its_declared_connections_at_every_width(root);
     setup::a_short_server_runs_fewer_cases_at_once(root);
     setup::a_template_build_holds_one_cases_room(root);
+    setup::a_target_waiting_for_room_lets_the_build_turn_go(root);
     broker::a_run_that_registers_beside_busy_cases_waits_its_turn(root);
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);

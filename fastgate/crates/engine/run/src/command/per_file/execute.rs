@@ -67,18 +67,14 @@ impl Launch<'_> {
         // The copy goes once every process of the file is seen to end, before another file runs.
         let mut finished = None;
         let launch = |copy: Option<&Copy>| self.result(self.launcher.on(copy));
-        let (result, dropped) = on_copy(self.database, self.file, launch, || {
+        let failed =
+            |row: &CaseResult| matches!(row.reported, Reported::Failed | Reported::TimedOut);
+        let (result, dropped) = on_copy(self.database, self.file, (launch, failed), || {
             let done = self.launcher.finish();
             let retired = done.retire == Retire::Clean;
             finished = Some(done);
             retired
         });
-        let failed = result
-            .as_ref()
-            .is_ok_and(|row| matches!(row.reported, Reported::Failed | Reported::TimedOut));
-        if let Some(database) = self.database.filter(|_| failed) {
-            database.failed(self.file);
-        }
         let mut result = match result {
             Ok(row) => Completed {
                 row: Some(row),
