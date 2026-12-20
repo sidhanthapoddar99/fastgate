@@ -2,7 +2,7 @@
 //! Charge their union to the entry budget and check time even on discarded rows.
 
 use super::kind::Child;
-use super::{Stop, Walk, too_much};
+use super::{Phase, Stop, Walk, too_much};
 use crate::files::ignored::observed::{EntryKind, Folder, Meta, read_dir};
 use crate::files::stamp::{refused, unreadable};
 use std::time::Instant;
@@ -57,6 +57,15 @@ impl Walk<'_> {
     /// The entries of a folder. A link to a folder outside the checkout is a folder here, because
     /// nothing else looks at what it leads to.
     pub(super) fn list(
+        &mut self,
+        path: &str,
+        programs: Option<CargoFolder>,
+        children: Option<&mut Vec<Child>>,
+    ) -> Result<(), Stop> {
+        self.timed(Phase::List, |walk| walk.list_now(path, programs, children))
+    }
+
+    fn list_now(
         &mut self,
         path: &str,
         programs: Option<CargoFolder>,
@@ -195,6 +204,10 @@ impl Walk<'_> {
     /// A directory entry identifies a link before we know its destination.
     /// Keep possible read prefixes long enough to resolve that question.
     fn keep_entry(&mut self, path: &str, child: &mut Child) -> Result<bool, Stop> {
+        self.timed(Phase::KeepEntry, |walk| walk.keep_now(path, child))
+    }
+
+    fn keep_now(&mut self, path: &str, child: &mut Child) -> Result<bool, Stop> {
         let at = format!("{path}/{}", child.name);
         let declared = child.link && self.globs.declared(&at, true);
         if !declared

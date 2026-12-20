@@ -4,6 +4,7 @@
 mod kind;
 mod links;
 mod list;
+mod phases;
 mod reads;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,8 @@ use fastgate_workspace::git::Repo;
 use kind::{Child, Kind, known};
 use list::CargoFolder;
 pub(super) use list::MOST_BUFFERED;
+pub(super) use phases::Phase;
+use phases::Phases;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -77,6 +80,8 @@ pub(super) struct Walk<'a> {
     generated: BTreeSet<String>,
     /// The folders the walk listed and what they held.
     pub(super) cover: Cover,
+    /// Where the walk spent its time.
+    pub(super) phases: Phases,
     /// The former listing budget, solely for Windows program eligibility.
     inspected: usize,
     /// How many entries the walk kept in all.
@@ -108,9 +113,18 @@ impl<'a> Walk<'a> {
             programs: BTreeMap::new(),
             generated: BTreeSet::new(),
             cover: Cover::default(),
+            phases: Phases::default(),
             inspected: 0,
             entries: 0,
         }
+    }
+
+    /// Runs `work`, adding its time to `phase`.
+    pub(super) fn timed<T>(&mut self, phase: Phase, work: impl FnOnce(&mut Self) -> T) -> T {
+        let start = std::time::Instant::now();
+        let done = work(self);
+        self.phases.since(phase, start);
+        done
     }
 
     /// Takes what counts in a folder that Git named.
@@ -368,6 +382,18 @@ impl<'a> Walk<'a> {
         children: Vec<Child>,
         next: &mut Vec<(String, Take)>,
     ) -> Result<(), Stop> {
+        self.timed(Phase::Children, |walk| {
+            walk.take_children(path, take, children, next)
+        })
+    }
+
+    fn take_children(
+        &mut self,
+        path: &str,
+        take: Take,
+        children: Vec<Child>,
+        next: &mut Vec<(String, Take)>,
+    ) -> Result<(), Stop> {
         for child in children {
             self.check_time(path)?;
             let at = format!("{path}/{}", child.name);
@@ -440,13 +466,17 @@ impl<'a> Walk<'a> {
             Kind::Cargo => {}
             Kind::Node if whole || self.wanted.node => {
                 let none = BTreeSet::new();
-                let generated = node::installed(self.look, path, &none, &mut self.packages, whole)?;
+                let generated = self.timed(Phase::NodePackages, |walk| {
+                    node::installed(walk.look, path, &none, &mut walk.packages, whole)
+                })?;
                 self.check_buffer(path, self.generated.len() + generated.len())?;
                 self.generated.extend(generated);
                 self.installed.push(path.to_owned());
             }
             Kind::Python if whole || self.wanted.python => {
-                python::environment(self.look, Path::new(path), &mut self.packages)?;
+                self.timed(Phase::Python, |walk| {
+                    python::environment(walk.look, Path::new(path), &mut walk.packages)
+                })?;
                 self.installed.push(path.to_owned());
             }
             Kind::Vendor => {
