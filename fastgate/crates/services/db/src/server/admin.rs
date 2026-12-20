@@ -187,13 +187,10 @@ mod tests {
         drop((first, second, waiter.join().unwrap().unwrap()));
     }
 
-    /// The threads of this process now.
-    fn threads() -> usize {
-        std::fs::read_dir("/proc/self/task").unwrap().count()
-    }
-
     /// However many takers wait, one thread of the process blocks on each place, so a burst of
     /// retries never runs the process out of threads or files; each taker still gets a place.
+    /// It counts only the watchers of this test's own places, so other tests that wait in the
+    /// same process at the same time cannot change its numbers.
     #[test]
     fn many_takers_share_one_watcher_per_place() {
         let socket = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -202,7 +199,10 @@ mod tests {
             take(port, Traffic::Management, None).unwrap(),
             take(port, Traffic::Management, None).unwrap(),
         ];
-        let before = threads();
+        let directory = lock::admission_dir().unwrap();
+        let places: Vec<PathBuf> = (0..2)
+            .map(|index| directory.join(format!("postgres-{port}-{index}.lock")))
+            .collect();
         let (sent, got) = std::sync::mpsc::channel();
         let takers: Vec<_> = (0..20)
             .map(|_| {
@@ -216,19 +216,18 @@ mod tests {
             .collect();
         until_one_waits(port);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while board::watchers() < 2 {
+        while board::watchers(&places).0 < 2 {
             assert!(
                 std::time::Instant::now() < deadline,
                 "no watcher on each place"
             );
             std::thread::yield_now();
         }
-        assert!(
-            threads() <= before + 20 + 2,
-            "{} threads for 20 takers of two places",
-            threads() - before
+        assert_eq!(
+            board::watchers(&places),
+            (2, 2),
+            "20 takers of two places start one watcher on each"
         );
-        assert_eq!(board::watchers(), 2);
         drop(held);
         for _ in 0..20 {
             got.recv_timeout(std::time::Duration::from_secs(30))
