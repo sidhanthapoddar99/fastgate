@@ -224,6 +224,10 @@ pub fn record_ignored_record_read() {
     count(|c| c.ignored_record_reads += 1);
 }
 
+pub fn record_ignored_files_stamped(files: u64) {
+    count(|c| c.ignored_files_stamped += files);
+}
+
 /// Milliseconds since the trace's clock started, at the first process of this command.
 pub fn elapsed_ms() -> f64 {
     RECORDER

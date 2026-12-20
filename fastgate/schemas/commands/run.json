@@ -370,6 +370,7 @@
         "ignored_walks",
         "ignored_folder_reads",
         "ignored_record_reads",
+        "ignored_files_stamped",
         "child_processes",
         "re_execs"
       ],
@@ -412,6 +413,11 @@
           "type": "integer",
           "minimum": 0,
           "description": "Package records the ignored walks read from disk."
+        },
+        "ignored_files_stamped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Ignored files whose stamps the ignored walks took, one by one."
         },
         "child_processes": { "type": "integer", "minimum": 0 },
         "re_execs": { "type": "integer", "minimum": 0 }

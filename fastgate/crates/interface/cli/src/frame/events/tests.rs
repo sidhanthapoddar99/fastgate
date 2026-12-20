@@ -189,7 +189,7 @@ fn sample_trace_fields() -> (Value, Value) {
         "rustc_version_calls": 1, "list_calls": 0, "worker_processes": 1,
         "case_temp_dirs": 0, "poll_wakeups": 37, "input_snapshots": 34, "files_hashed": 12,
         "ignored_inventories": 4, "ignored_walks": 6, "ignored_folder_reads": 9,
-        "ignored_record_reads": 2, "child_processes": 28, "re_execs": 1,
+        "ignored_record_reads": 2, "ignored_files_stamped": 5, "child_processes": 28, "re_execs": 1,
     });
     (stages, counts)
 }

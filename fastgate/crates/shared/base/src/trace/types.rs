@@ -64,6 +64,8 @@ pub struct Counts {
     pub ignored_folder_reads: u64,
     /// Package records the ignored walks read from disk.
     pub ignored_record_reads: u64,
+    /// Ignored files whose stamps the ignored walks took, one by one.
+    pub ignored_files_stamped: u64,
     pub child_processes: u64,
     pub re_execs: u64,
 }
@@ -98,6 +100,9 @@ impl Counts {
         self.ignored_record_reads = self
             .ignored_record_reads
             .saturating_add(other.ignored_record_reads);
+        self.ignored_files_stamped = self
+            .ignored_files_stamped
+            .saturating_add(other.ignored_files_stamped);
         self.child_processes = self.child_processes.saturating_add(other.child_processes);
         self.re_execs = self.re_execs.saturating_add(other.re_execs);
     }
