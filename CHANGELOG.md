@@ -2,10 +2,42 @@
 
 ## 0.4.3
 
+**Before you update.** Three changes can stop or fail a run that passed on 0.4.2:
+
+- A project whose `[general] min-version` is below `"0.4.2"` stops with FG2060 and exit 2. Run `fastgate config migrate`, which converts anything old and raises `min-version`, then `fastgate check`, and commit. A project without `min-version` is read key by key, as before.
+- Each case of a database target may hold 16 connections on every machine, set by `connections-per-case` on `[database.<name>]`. Before, the limit was the test server's pool divided by the run's threads, at least 16, so a case that needed more passed on a narrow machine and failed on a wide one. A case that needs more now fails everywhere, with FG7022 naming the key, until you raise it.
+- The test database server is replaced once on its first use, because its log lines now carry what FG7022 reads.
+
 Which tests run
 
 - A target is looked up for ignored files on every change set only where its config spells a path into them: a `reads` glob or a boundary `include` whose part before the first wildcard lies at or below a folder Git ignores, such as `dist/**` for an ignored `dist/`. In 0.4.2, a wildcard that only reached an ignored dependency install, environment, cache or build output, such as `web/**` over `web/node_modules/`, planned its target on every edit. Such a wildcard now plans nothing for it, and the target's key still catches a new file there on its next run. A boundary `include` that spells a path into an ignored folder now plans its target as a read does. To make a gate watch an ignored folder, spell its path.
 - A `reads` entry that matches a folder, such as `shared` or `shared/*` over `shared/api`, selects its target when any file below the folder changes or is deleted, as the target's key counts them. Before, the entry had to match the changed path itself, so an edit below the folder could leave the reader out.
+
+How the gate covers a change
+
+- A passing lint Clippy unit credits the modules it checked on the gate's typecheck rung when it is the same build as the typecheck unit. A shared pass whose files a rung's command edits is confirmed again before it counts, with FG9013 if it no longer holds.
+- Clippy credit knows each target's `cfg`: fastgate asks rustc for every target a Clippy unit builds, so a module gated by `target_os` earns credit for the target it was built for. A build that can set `cfg` itself, through `--cfg` in its flags or an `@file` argument, proves nothing about a `cfg` it does not show.
+- `[gate.without-paths]` names lint or typecheck paths the gate may leave unchecked: a changed file that no unit checks then needs no pass on that rung. It never hides a finding, a failure or a selected target, and every gate report that uses it shows the files as intentionally unchecked, in text and JSON. Each glob starts with a literal folder: no leading wildcard, no `[...]` class, no backslash, no absolute path and no `..`. Only a committed project file may set it, and `fastgate check` warns with FG9020 for a glob that matches no tracked file.
+- Each lint and typecheck unit has its own 8 MiB report allowance, so one noisy unit no longer stops the others with FG9004. A run keeps at most 100,000 findings in 8 MiB across its units; a unit past that shows as not run with FG9019, while clean units still pass.
+
+Database tests
+
+- A case waits for room on the test server instead of getting fewer connections, so its result no longer depends on the processor count.
+- A case the server refuses for too many connections cannot run, with FG7022, even when the test's client only saw a timeout. The cause quotes the server's own log line for that case's database copy.
+- Two commands that share the test server, such as two worktrees, wait for each other, shown as `database broker wait` in the run's status and `broker_wait_ms` in the JSON, instead of stopping with FG7004. Every such wait ends at the waiting target's deadline with FG7017, which names what it waited for.
+- An error the server sends before it is ready is reported instead of lost.
+
+Speed
+
+- A run that reuses many targets looks at ignored files once, shared between targets with the same inputs, under one 128 MiB budget, judges each entry a scoped walk leaves out once, and reads each `.fastignore` once. On a large workspace, fastgate's own time in an unchanged run fell from 38 s to 12 s.
+- A shared preparation hands its result to its consumers by folder names, so an ignored file another target writes beside a tracked one, such as a log, no longer stops the consumers with FG6025. The check across the preparation's own steps stays strict: a new entry in a folder that holds a listed file runs the steps again, unless the folder's ignore rules cover every new name.
+
+Messages and config
+
+- FG9004 for a Cargo workspace a Clippy or rustfmt unit cannot read names the manifest, or the source file for rustfmt, and ends with Cargo's last error line, without colour codes and with secrets masked.
+- `fastgate check` shows the version a config was written for, the running fastgate and the oldest config it reads, in text and as `versions` in JSON.
+- `fastgate config migrate` removes the comments of the keys it moves and a `[cache]` table it empties, and keeps every other comment in place. A tracked config file deleted from disk counts as gone, so `fastgate check` no longer stops with FG2054 before the deletion is staged.
+- A lone `fastgate typecheck` or `fastgate lint` whose worker failed reports the worker's own cause, not a general drift.
 
 ## 0.4.2
 
