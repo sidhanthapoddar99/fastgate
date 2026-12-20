@@ -157,6 +157,7 @@ fn walk_for(
         features: &features,
         test,
         target,
+        absent_is_unset: true,
     };
     let crate_root = root.join("src/lib.rs");
     let mut credited: Vec<_> = checked(&root, &crate_root, loaded, &facts, &mut Sources::default())
@@ -206,6 +207,7 @@ fn artifacts_of_one_read_parse_each_module_file_once() {
         features: &features,
         test,
         target: None,
+        absent_is_unset: true,
     };
     let crate_root = root.join("src/lib.rs");
     let before = parses();

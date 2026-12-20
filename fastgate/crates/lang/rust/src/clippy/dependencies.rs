@@ -44,10 +44,13 @@ pub(super) fn read(
                 .entry(triple.clone())
                 .or_insert_with(|| platform::Target::of(rustc, triple))
         });
+        let absent_is_unset = target.is_some()
+            && !(artifact.outputs.iter()).any(|output| platform::may_add_fixed(Path::new(output)));
         let facts = attributes::Facts {
             features: &artifact.features,
             test: artifact.test,
             target,
+            absent_is_unset,
         };
         let modules = modules::checked(root, &source, &paths, &facts, &mut sources);
         checked.extend(modules.iter().map(|path| slashed(path)));
