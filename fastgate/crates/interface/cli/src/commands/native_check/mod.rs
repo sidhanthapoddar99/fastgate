@@ -8,6 +8,7 @@ mod probe;
 mod worker;
 
 pub(super) use gate::{SharedClippy, borrowed_rung};
+pub(super) use probe::drift;
 
 use super::load_args::{load_args, set_arg};
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
@@ -40,6 +41,14 @@ impl Kind {
         match self {
             Self::Lint => "lint or format",
             Self::Typecheck => "typecheck",
+        }
+    }
+
+    /// The unit rung whose proof this command asks for: a format unit never proves lint.
+    fn unit_rung(self) -> Rung {
+        match self {
+            Self::Lint => Rung::Lint,
+            Self::Typecheck => Rung::Typecheck,
         }
     }
 
@@ -222,26 +231,28 @@ fn outcome(
     pick: &pick::Pick,
     results: &[UnitResult],
     skipped: &[String],
-) -> Outcome {
+    credit: &[UnitResult],
+) -> Judged {
     let kind = pick.kind;
-    let uncovered = coverage::uncovered(loaded, pick, results);
-    let no_work = results.is_empty() && uncovered.is_none();
+    let coverage::Decision {
+        uncovered,
+        credited,
+    } = coverage::decide(loaded, pick, results, credit);
+    let no_work = results.is_empty() && credited.is_empty() && uncovered.is_none();
     let summary = Summary::of(results);
     let exit = match summary.exit() {
         None => Exit::Passed,
         Some(ExitClass::Failed) => Exit::Failed,
         Some(_) => Exit::CouldNotRun,
     };
-    let text = if json {
-        String::new()
-    } else if no_work {
-        format!("no changed file required {} checks\n", kind.label())
-    } else if results.is_empty() {
-        String::new()
-    } else {
-        match results_text(kind, results) {
-            Ok(text) => text,
-            Err(why) => return comparison(kind, reference, Some(&pick.base), "").diagnostic(*why),
+    let text = match human_text(json, kind, no_work, results, &credited) {
+        Ok(text) => text,
+        Err(why) => {
+            let outcome = comparison(kind, reference, Some(&pick.base), "").diagnostic(*why);
+            return Judged {
+                outcome,
+                credited: false,
+            };
         }
     };
     let report = comparison(kind, reference, Some(&pick.base), &text)
@@ -267,6 +278,11 @@ fn outcome(
     } else {
         report.field("checkers", &pick.checkers)
     };
+    let report = if credited.is_empty() {
+        report
+    } else {
+        report.field("lint_credit", &credited)
+    };
     let report = if summary.failed != 0 {
         report.diagnostic(Diagnostic::error(
             &code::FINDINGS,
@@ -275,7 +291,39 @@ fn outcome(
     } else {
         report
     };
-    report.diagnostics(uncovered).exit(exit)
+    Judged {
+        outcome: report.diagnostics(uncovered).exit(exit),
+        credited: !credited.is_empty(),
+    }
+}
+
+/// The report's text: nothing for JSON, the units' results, and what the rung took from another.
+fn human_text(
+    json: bool,
+    kind: Kind,
+    no_work: bool,
+    results: &[UnitResult],
+    credited: &std::collections::BTreeMap<String, Vec<String>>,
+) -> fastgate_diag::Result<String> {
+    if json {
+        return Ok(String::new());
+    }
+    let mut text = if no_work {
+        format!("no changed file required {} checks\n", kind.label())
+    } else if results.is_empty() {
+        String::new()
+    } else {
+        results_text(kind, results)?
+    };
+    text.push_str(&coverage::credit_text(kind.name(), credited));
+    Ok(text)
+}
+
+/// A native rung's report, and whether a pass carried from another rung proved part of it, which
+/// the gate must confirm again before it keeps the rung.
+struct Judged {
+    outcome: Outcome,
+    credited: bool,
 }
 
 use worker::report::text as results_text;

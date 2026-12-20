@@ -158,11 +158,25 @@ fn no_warning_for_a_typescript_tool_in_a_folder_with_no_typescript() {
     assert!(!doc.to_string().contains("FG9017"), "{doc}");
 }
 
+/// A passing lint Clippy has type-checked every module it checked, so the gate's typecheck rung
+/// takes its coverage, and no second Clippy unit is needed for it.
 #[test]
-fn a_rust_unit_on_one_rung_is_answered_by_a_clippy_unit_with_the_same_settings() {
+fn a_lint_clippy_unit_answers_the_typecheck_rung_itself() {
     let config = format!(
         "{CONFIG}{MYPY}\n[boundary.crates]\npaths = [\"core/**\"]\n\n\
          [target.core-clippy]\nboundary = \"crates\"\nrunner = \"clippy\"\nrung = \"lint\"\n\
+         root = \"core\"\nversion = \"0.1.100\"\n"
+    );
+    assert_eq!(one_rung(&config), Vec::<Value>::new());
+}
+
+/// A type check proves no lint, so a Clippy unit on the typecheck rung alone still leaves Rust
+/// unlinted.
+#[test]
+fn a_typecheck_clippy_unit_still_needs_a_lint_unit() {
+    let config = format!(
+        "{CONFIG}{MYPY}\n[boundary.crates]\npaths = [\"core/**\"]\n\n\
+         [target.core-clippy]\nboundary = \"crates\"\nrunner = \"clippy\"\nrung = \"typecheck\"\n\
          root = \"core\"\nversion = \"0.1.100\"\n"
     );
     let found = one_rung(&config);
@@ -171,6 +185,7 @@ fn a_rust_unit_on_one_rung_is_answered_by_a_clippy_unit_with_the_same_settings()
     for said in [
         "Rust",
         "`core-clippy`",
+        "the lint rung",
         "runner = \\\"clippy\\\"",
         "version = \\\"0.1.100\\\"",
     ] {

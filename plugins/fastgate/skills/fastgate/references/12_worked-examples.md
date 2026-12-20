@@ -87,18 +87,13 @@ runner = "rust"
 [target.rust.data-readers]
 "crates/core/fixtures/**" = ["server --test api"]
 
-# Clippy on both gate rungs, with the same root, version and arguments. The typecheck rung then
-# reuses the lint result, and a changed Rust file is covered on both rungs (FG9016).
+# Clippy on the lint rung. A passing Clippy has type-checked every module it checked, so the
+# gate's typecheck rung takes its pass, and a changed Rust file is covered on both rungs (FG9016)
+# by one Clippy run.
 [target.rust-clippy]
 runner = "clippy"
 rung = "lint"
 version = "0.1.100"           # what `cargo clippy --version` prints
-follows = ["rust"]
-
-[target.rust-clippy-types]
-runner = "clippy"
-rung = "typecheck"
-version = "0.1.100"
 follows = ["rust"]
 
 [target.rust-fmt]

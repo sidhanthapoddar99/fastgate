@@ -114,9 +114,11 @@ fn clippy_reuse_hints(loaded: &Loaded, hints: &mut Vec<String>) {
         for &(lint_name, lint_unit) in &lint_units {
             if lint_unit.same_target(tc_unit) && lint_unit.clippy != tc_unit.clippy {
                 hints.push(format!(
-                    "typecheck unit `{tc_name}` cannot reuse lint unit `{lint_name}`'s Clippy \
-                     result because `[rust.lint]` and `[rust.typecheck]` set different \
-                     `all-targets` or `no-deps` values"
+                    "typecheck unit `{tc_name}` runs its own Clippy beside lint unit \
+                     `{lint_name}`, because `[rust.lint]` and `[rust.typecheck]` set different \
+                     `all-targets` or `no-deps` values; a passing `{lint_name}` already gives the \
+                     gate's typecheck rung every module it checked, so keep `{tc_name}` only for \
+                     the check it asks for on its own"
                 ));
             }
         }

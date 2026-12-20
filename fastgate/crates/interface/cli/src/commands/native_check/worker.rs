@@ -21,7 +21,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 pub(super) use report::publish;
 
-pub(super) use check::{SharedCheck, check};
+pub(super) use check::{Borrowed, Checked, SharedCheck, check};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
@@ -57,7 +57,7 @@ pub(super) fn run(
                 &lease,
                 &home,
                 &project,
-                &[],
+                &check::Borrowed::default(),
             )?
             .outcome
             .diagnostics(loaded.warnings.iter().cloned())

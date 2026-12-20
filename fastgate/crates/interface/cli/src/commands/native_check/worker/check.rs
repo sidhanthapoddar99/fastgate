@@ -24,9 +24,23 @@ pub(in crate::commands::native_check) struct SharedCheck {
     pub source: String,
 }
 
+/// What a gate rung takes from an earlier rung of the same gate.
+#[derive(Default)]
+pub(in crate::commands::native_check) struct Borrowed {
+    /// Each unit an exact twin on the earlier rung answered, so it does not run.
+    pub aliases: Vec<SharedCheck>,
+    /// Verified passes whose tools also answer for this rung. They prove coverage of the paths
+    /// they checked and nothing else: every unit of this rung still runs.
+    pub credit: Vec<UnitResult>,
+}
+
 pub(in crate::commands::native_check) struct Checked {
     pub outcome: Outcome,
+    /// Whether a carried pass in [`Borrowed::credit`] proved a path of this rung.
+    pub credited: bool,
     pub fresh: Vec<UnitResult>,
+    /// The passes that stored results answered, confirmed again after the fresh work ended.
+    pub answered: Vec<UnitResult>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -40,9 +54,13 @@ pub(in crate::commands::native_check) fn check(
     lease: &Lease,
     home: &fastgate_store::Home,
     project: &fastgate_store::ProjectId,
-    shared: &[SharedCheck],
+    borrowed: &Borrowed,
 ) -> Result<Checked, Failure> {
-    let shared: Vec<_> = shared.iter().map(|unit| unit.result.clone()).collect();
+    let shared: Vec<_> = borrowed
+        .aliases
+        .iter()
+        .map(|unit| unit.result.clone())
+        .collect();
     let given =
         |units: &[UnitResult], job: &Job<'_>| units.iter().any(|unit| unit.name() == job.unit.name);
     let mut jobs = pick.jobs(loaded);
@@ -68,8 +86,17 @@ pub(in crate::commands::native_check) fn check(
             let note = notes.get(unit.name());
             unit.cache = note.and_then(|note| serde_json::to_value(note).ok());
         }
-        let report = outcome(json, reference, loaded, pick, &units, skipped);
-        lease_report(report, lease).diagnostics(warnings)
+        let judged = outcome(
+            json,
+            reference,
+            loaded,
+            pick,
+            &units,
+            skipped,
+            &borrowed.credit,
+        );
+        let report = lease_report(judged.outcome, lease).diagnostics(warnings);
+        (report, judged.credited)
     };
     let settle = |answers, ran: &[UnitResult]| {
         let ground = ground.as_ref();
@@ -77,9 +104,12 @@ pub(in crate::commands::native_check) fn check(
     };
     if jobs.is_empty() {
         let settled = settle(answers, &[]);
+        let (outcome, credited) = report([shared, answered.clone()].concat(), &[], settled);
         return Ok(Checked {
-            outcome: report([shared, answered].concat(), &[], settled),
+            outcome,
+            credited,
             fresh: Vec::new(),
+            answered,
         });
     }
     let serial = pick.short_capture_batch(&jobs);
@@ -173,12 +203,18 @@ pub(in crate::commands::native_check) fn check(
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);
     }
-    let units = [fresh.clone(), shared, answered].concat();
-    let mut outcome = report(units, &skipped, settled).diagnostics(scheduled.warnings);
+    let units = [fresh.clone(), shared, answered.clone()].concat();
+    let (outcome, credited) = report(units, &skipped, settled);
+    let mut outcome = outcome.diagnostics(scheduled.warnings);
     if !twins.is_empty() {
         outcome = outcome.field("shared_units", twins);
     }
-    Ok(Checked { outcome, fresh })
+    Ok(Checked {
+        outcome,
+        credited,
+        fresh,
+        answered,
+    })
 }
 
 /// Each unit that asks for the same check as an earlier one, over the same files and with the same

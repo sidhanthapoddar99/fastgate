@@ -1,6 +1,7 @@
 //! A language that one gate rung checks and the other does not, so `fastgate gate` cannot pass after
 //! an edit to a file of that language.
 
+use crate::commands::native_check::Kind;
 use fastgate_diag::{Diagnostic, codes::lint::ONE_RUNG};
 use fastgate_workspace::check::{Language, Tool, Unit};
 use fastgate_workspace::config::Loaded;
@@ -17,7 +18,7 @@ struct Covers<'a> {
 }
 
 /// One warning for each native lint or typecheck unit whose language and folder no unit on the
-/// other rung checks, while the gate runs that rung and the unit's folder holds a tracked file of
+/// other rung checks, and that does not answer for the other rung itself, while the gate runs that rung and the unit's folder holds a tracked file of
 /// the language.
 pub(super) fn warnings(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
     let covers: Vec<Covers<'_>> = loaded
@@ -46,11 +47,22 @@ pub(super) fn warnings(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
                 GateRung::Lint => GateRung::Typecheck,
                 GateRung::Typecheck => GateRung::Lint,
             };
-            let answered = covers.iter().any(|by| {
-                by.rung == other
-                    && by.language == one.language
-                    && overlap(&one.unit.root, &by.unit.root)
-            });
+            // A unit that answers for the other rung too, as lint Clippy answers for typecheck,
+            // needs no partner there.
+            let lends = crate::commands::native_check::coverage::lends(
+                loaded,
+                one.name,
+                match other {
+                    GateRung::Lint => Kind::Lint,
+                    GateRung::Typecheck => Kind::Typecheck,
+                },
+            );
+            let answered = lends
+                || covers.iter().any(|by| {
+                    by.rung == other
+                        && by.language == one.language
+                        && overlap(&one.unit.root, &by.unit.root)
+                });
             let holds = || {
                 tracked.iter().any(|path| {
                     Language::of_path(path) == Some(one.language)
