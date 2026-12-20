@@ -67,7 +67,15 @@ The live view's Settings section shows the same layers on screen, and a person c
 
 ### Which version a key needs
 
-Set `min-version` under `[general]` to the newest release whose keys the config uses, and that you tested. An older program then stops with FG2035 and exit 2 and names the version to install, instead of failing on a key it does not know. A `min-version` above the running version stops even `fastgate check`, so raise it only with the key that needs it.
+`min-version` under `[general]` names the release the config was written for. It is checked in both directions before any other key:
+
+- An older fastgate stops with FG2035 and exit 2 and names the version to install, instead of failing on a key it does not know.
+- Each release reads the configs written for itself and for releases back to the oldest it still reads unchanged. 0.4.3 reads configs from 0.4.2 on, because 0.4.2 dropped `.fastgate/.fastignore` and `[cache] exclude`. A config written for an older release stops with FG2060 and exit 2: `this config was written for fastgate 0.4.1; fastgate 0.4.3 reads configs from 0.4.2 on; run fastgate config migrate`. Migrate converts the config and raises `min-version`, even when nothing else changes. Commit what it writes.
+- A config with no `min-version` is read key by key, as before: a key a release no longer reads gives its own error, such as FG2057.
+
+`fastgate check` shows all three: `config written for fastgate 0.4.2; this is fastgate 0.4.3, which reads configs from 0.4.2 on`, and `versions` in its JSON.
+
+Set `min-version` to the newest release whose keys the config uses and that you tested, and never below the oldest config the fastgate you run reads. A `min-version` above the running version stops even `fastgate check`, so raise it only with the key that needs it.
 
 | Version | Keys and values it adds |
 |---|---|

@@ -128,7 +128,16 @@ fn check_loaded(
     let uncovered = fastgate_workspace::init::uncovered(&found, loaded);
     let (diagnostics, mut hints) = findings(loaded, diagnostics, tree, tracked);
     hints.extend(uncovered);
-    report(&summary(loaded), diagnostics, &hints)
+    report(&summary(loaded), &versions(loaded), diagnostics, &hints)
+}
+
+/// The release the config was written for, this fastgate's and the oldest config it reads.
+fn versions(loaded: &fastgate_workspace::config::Loaded) -> Versions<'_> {
+    Versions {
+        written_for: loaded.written_for(),
+        running: crate::version::read(),
+        reads_from: fastgate_workspace::config::OLDEST_CONFIG,
+    }
 }
 
 /// What the config holds.
@@ -257,7 +266,12 @@ fn enabled_retry_flag(argv: &[String]) -> Option<&str> {
     None
 }
 
-fn report(summary: &Summary<'_>, diagnostics: Vec<Diagnostic>, hints: &[String]) -> Outcome {
+fn report(
+    summary: &Summary<'_>,
+    versions: &Versions<'_>,
+    diagnostics: Vec<Diagnostic>,
+    hints: &[String],
+) -> Outcome {
     let mut text = format!(
         "config read: {} targets, {} groups, {} rules, from {}\n",
         summary.targets,
@@ -265,6 +279,17 @@ fn report(summary: &Summary<'_>, diagnostics: Vec<Diagnostic>, hints: &[String])
         summary.rules,
         summary.file.display()
     );
+    let written = versions
+        .written_for
+        .map_or_else(|| "no min-version".to_owned(), |v| format!("fastgate {v}"));
+    let running = versions.running.map_or_else(
+        || "a fastgate of unknown version".to_owned(),
+        |v| format!("fastgate {v}"),
+    );
+    text.push_str(&format!(
+        "config written for {written}; this is {running}, which reads configs from {} on\n",
+        versions.reads_from
+    ));
     for hint in hints {
         text.push_str("hint: ");
         text.push_str(hint);
@@ -273,6 +298,7 @@ fn report(summary: &Summary<'_>, diagnostics: Vec<Diagnostic>, hints: &[String])
     let outcome = Outcome::new()
         .text(text)
         .field("summary", summary)
+        .field("versions", versions)
         .diagnostics(diagnostics)
         .next("fastgate config show");
     if hints.is_empty() {
@@ -280,6 +306,13 @@ fn report(summary: &Summary<'_>, diagnostics: Vec<Diagnostic>, hints: &[String])
     } else {
         outcome.field("hints", hints)
     }
+}
+
+#[derive(Serialize)]
+struct Versions<'a> {
+    written_for: Option<&'a str>,
+    running: Option<&'a str>,
+    reads_from: &'a str,
 }
 
 #[derive(Serialize)]

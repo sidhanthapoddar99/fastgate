@@ -58,6 +58,11 @@ include-ignored entries join reads after inheritance. It sets general.min-versio
 keeps a higher version. It also converts inline boundaries, settings and .fastgate/targets/
 from fastgate 0.3.2 and earlier.
 
+general.min-version names the release a config was written for. An older fastgate stops
+with FG2035. A fastgate that no longer reads configs written for that release stops with
+FG2060 before any other config error; `fastgate check` shows the oldest it reads. Run
+`fastgate config migrate`, which converts the config and raises min-version.
+
 Each switch under [warnings] defaults to true. Set project-dir-check to false to turn off
 both starting-folder checks, or use outside-boundaries and other-boundary separately.
 The other switches are unowned-code, tracked-ignored, force-include, ignored-read,

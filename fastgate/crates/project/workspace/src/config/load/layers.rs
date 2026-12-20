@@ -181,7 +181,7 @@ pub(super) fn project_layer(
     let Some(mut tree) = read_toml(root, file, found) else {
         return Ok(None);
     };
-    if let Some(diag) = migrate::check_min_version(&tree, running_version) {
+    if let Some(diag) = super::versions::check(&tree, running_version) {
         return Err(diag.into());
     }
     migrate::normalize_layer(&mut tree, &LayerKind::Project, found);
