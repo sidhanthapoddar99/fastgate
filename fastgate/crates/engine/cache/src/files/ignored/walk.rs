@@ -41,6 +41,10 @@ enum Take {
     Whole,
 }
 
+/// A folder still to visit, how much of it counts, and whether its output proof already found
+/// none.
+type Queued = (String, Take, bool);
+
 /// The files that count in one folder that Git ignores.
 #[derive(Default)]
 pub(super) struct Folder {
@@ -218,18 +222,18 @@ impl<'a> Walk<'a> {
             path: top.clone(),
             ..Folder::default()
         });
-        let mut next = vec![(top, take)];
+        let mut next = vec![(top, take, false)];
         loop {
-            let (path, take) = if let Some((path, take)) = next.pop() {
+            let (path, take, proved) = if let Some((path, take, proved)) = next.pop() {
                 let whole = self.generated.remove(&path);
-                (path, if whole { Take::Whole } else { take })
+                (path, if whole { Take::Whole } else { take }, proved)
             } else if let Some(path) = self.generated.pop_first() {
-                (path, Take::Whole)
+                (path, Take::Whole, false)
             } else {
                 break;
             };
             self.check_time(&path)?;
-            self.visit(&path, take, &mut next)?;
+            self.visit(&path, (take, proved), &mut next)?;
         }
         // An explicit read can already have supplied a listing. Only the
         // remaining profiles need a separate look for programs.
@@ -257,13 +261,15 @@ impl<'a> Walk<'a> {
         })
     }
 
+    /// Takes what counts of the folder at `path`, whose output proof already found none when
+    /// `proved`.
     fn visit(
         &mut self,
         path: &str,
-        take: Take,
-        next: &mut Vec<(String, Take)>,
+        (take, proved): (Take, bool),
+        next: &mut Vec<Queued>,
     ) -> Result<(), Stop> {
-        if self.output(path) {
+        if !proved && self.output(path) {
             return Ok(());
         }
         if self.wanted.opens.is_none()
@@ -277,7 +283,7 @@ impl<'a> Walk<'a> {
         let restore = self.look.exclude.may_keep_below(path.as_ref());
         let traverse = restore || self.globs.folder(path);
         if take != Take::Whole && !traverse && !self.installed_or_built(path) {
-            return self.omit(path);
+            return self.omit_visited(path);
         }
         // A broad read still uses installation records for dependencies.
         // Only a direct mention of the store asks for individual files.
@@ -286,7 +292,7 @@ impl<'a> Walk<'a> {
             || self.globs.scoped() && traverse && by_name != Some(Kind::Node);
         // Only a link reaches here with a cache's name, because a folder with one is an output.
         if by_name == Some(Kind::Cache) && !spelled {
-            return self.omit(path);
+            return self.omit_visited(path);
         }
         let (children, kind) = match by_name {
             Some(kind) if !spelled => (Vec::new(), kind),
@@ -328,6 +334,14 @@ impl<'a> Walk<'a> {
         self.children(path, take, children, next)
     }
 
+    /// Leaves out a folder that [`Self::visit`] found to be no output.
+    fn omit_visited(&mut self, path: &str) -> Result<(), Stop> {
+        if !self.globs.scoped() {
+            return Ok(());
+        }
+        self.leave_out(path)
+    }
+
     /// Whether the one answer says that `path` is an output that no read of the config lifts. A
     /// read that spells the folder out lifts a name or a tag, and a closer name lifts an excluded
     /// one. Nothing lifts what a step writes.
@@ -336,6 +350,8 @@ impl<'a> Walk<'a> {
     }
 
     pub(super) fn proof(&self, path: &str, dir: bool) -> Option<Proof> {
+        #[cfg(test)]
+        crate::files::tests::proved(path);
         let proof = if dir && self.look.exclude.skips(path.as_ref(), true) {
             Proof::Excluded
         } else {
@@ -381,7 +397,7 @@ impl<'a> Walk<'a> {
         path: &str,
         take: Take,
         children: Vec<Child>,
-        next: &mut Vec<(String, Take)>,
+        next: &mut Vec<Queued>,
     ) -> Result<(), Stop> {
         self.timed(Phase::Children, |walk| {
             walk.take_children(path, take, children, next)
@@ -393,7 +409,7 @@ impl<'a> Walk<'a> {
         path: &str,
         take: Take,
         children: Vec<Child>,
-        next: &mut Vec<(String, Take)>,
+        next: &mut Vec<Queued>,
     ) -> Result<(), Stop> {
         for child in children {
             self.check_time(path)?;
@@ -420,7 +436,7 @@ impl<'a> Walk<'a> {
         at: String,
         take: Take,
         child: Child,
-        next: &mut Vec<(String, Take)>,
+        next: &mut Vec<Queued>,
     ) -> Result<(), Stop> {
         // A link counts by its text where a tool's root or a cache's name leaves it out, because
         // it may lead elsewhere while neither folder changes. Nobody reads an excluded one.
@@ -433,12 +449,11 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         let Some(take) = self.take(&at, take, child.folder) else {
-            self.omit(&at)?;
-            return Ok(());
+            return self.omit_listed(&at, child.folder);
         };
         if child.folder {
             self.check_buffer(&at, next.len() + 1)?;
-            next.push((at, take));
+            next.push((at, take, true));
         } else if take == Take::Whole
             || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
         {
@@ -446,7 +461,7 @@ impl<'a> Walk<'a> {
                 self.add(at, child.size);
             }
         } else {
-            self.omit(&at)?;
+            self.omit_listed(&at, child.folder)?;
         }
         Ok(())
     }
@@ -519,5 +534,7 @@ pub(super) fn too_much(
 
 /// Whether `path` is a link.
 fn is_link(path: &Path) -> bool {
+    #[cfg(test)]
+    crate::files::tests::read_on_disk(crate::files::tests::OnDisk::Link, path);
     fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink())
 }
