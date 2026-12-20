@@ -128,6 +128,11 @@ fn the_page_at_each_size() {
         ("some tests passed since", run_again(|_| ()), FULL, "down"),
         ("nothing could be read", blank(), SMALL, ""),
         ("a new machine", fresh(), SMALL, ""),
+        ("a printed value", story(), WIDE, "t / unix_wait"),
+        ("a printed value", story(), ROOMY, "t / unix_wait"),
+        ("two lists compared", story(), ROOMY, "/ spelled"),
+        ("a JSON document", story(), FULL, "/ contract"),
+        ("an error value", story(), FULL, "t / FG2060"),
     ] {
         screens.push((format!("{name}, {}", size(at)), page(doc, at, keys)));
     }

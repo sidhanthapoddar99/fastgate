@@ -42,12 +42,12 @@
  │ In force         8 │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │ slot-3    failed 14:24, and no pass is │
  │ Global        !1 9 │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           kept                         │
  │ Project          · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      timed out after 30s waiting  │
- │ Project local    · │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           for .sidebar                 │
+ │ Project local    · │ │ ✓ 11 Dec    left ["s"], righ… ● fastgate     Fri │ │           for .sidebar                 │
  │ Export           · │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │ Tests     sidebar: keeps its width     │
  │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │ Log       …b/1a24177b0c5-42d1e/web.log │
  │ Help             ? │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Run it    fastgate run --no-fail-fast  │
  │ Integrations     · │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           web --case 'sidebar: keeps   │
- │                    │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │           its width'  c copies         │
+ │                    │ │ ✓ 8 Dec     the committed co… ● harbor       Tue │ │           its width'  c copies         │
  │ Machine            │ │ ✓ 7 Dec     link target `10_… ● notebook     Mon │ │                                        │
  │ Processor      72% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
@@ -83,12 +83,12 @@
  │ In force         8 │ │ ✓ passes now  11 Dec     rename returns 200 (lef…  ● harbor        Fri │ │                                                          │
  │ Global        !1 9 │ │ ✓ passes now  11 Dec     unused variable: `grant`  ● fastgate      Fri │ │                                                          │
  │ Project          · │ │ ✓ passes now  7 Dec      connection refused (os …  ● harbor        Fri │ │                                                          │
- │ Project local    · │ │ ✓ passes now  11 Dec     left 3, right 4           ● fastgate      Fri │ │                                                          │
+ │ Project local    · │ │ ✓ passes now  11 Dec     left ["s"], right ["s",…  ● fastgate      Fri │ │                                                          │
  │ Export           · │ │ ✓ passes now  10 Dec     expected `u64`, found `…  ● harbor        Thu │ │                                                          │
  │                    │ │ ✓ passes now  10 Dec     no space left on device   ● docs-site     Thu │ │                                                          │
  │ Help             ? │ │ ✓ passes now  9 Dec      snapshot differs: setti…  ● harbor        Wed │ │                                                          │
  │ Integrations     · │ │ ✓ passes now  8 Dec      unresolved import `crat…  ● fastgate      Tue │ │                                                          │
- │                    │ │ ✓ passes now  8 Dec      row count 12, expected …  ● harbor        Tue │ │                                                          │
+ │                    │ │ ✓ passes now  8 Dec      the committed contract …  ● harbor        Tue │ │                                                          │
  │                    │ │ ✓ passes now  7 Dec      link target `10_setup.m…  ● notebook      Mon │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -133,12 +133,12 @@
  │ Global        !1 9 │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │           4be19c2, failed 14:27, and   │
  │ Project          · │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           not passed since             │
  │ Project local    · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      error[E0425]: cannot find    │
- │ Export           · │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           value `limit` in this scope  │
+ │ Export           · │ │ ✓ 11 Dec    left ["s"], righ… ● fastgate     Fri │ │           value `limit` in this scope  │
  │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │              |                         │
  │ Help             ? │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           12 |     total.min(limit)    │
  │ Integrations     · │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │           | ^^^^^ not found in this    │
  │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           scope                        │
- │ Machine            │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │ Log       …b/1a2416f2a10-41d07/api.log │
+ │ Machine            │ │ ✓ 8 Dec     the committed co… ● harbor       Tue │ │ Log       …b/1a2416f2a10-41d07/api.log │
  │ Processor      72% │ │ ✓ 7 Dec     link target `10_… ● notebook     Mon │ │ Run it    fastgate run api    c copies │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
  │ 18.8/23.1/32       │ │                                                  │ │                                        │
@@ -173,12 +173,12 @@
  │ In force         8 │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │ slot-2    passed 12:40 at commit       │
  │ Global        !1 9 │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           4be19c2, failed 14:02, and   │
  │ Project          · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │           not passed since             │
- │ Project local    · │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           Some tests passed since      │
+ │ Project local    · │ │ ✓ 11 Dec    left ["s"], righ… ● fastgate     Fri │ │           Some tests passed since      │
  │ Export           · │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │           (14:07), but no full run     │
  │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           has.                         │
  │ Help             ? │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Says      assertion `left == right`    │
  │ Integrations     · │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           failed: create returns 201   │
- │                    │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │             left: 409                  │
+ │                    │ │ ✓ 8 Dec     the committed co… ● harbor       Tue │ │             left: 409                  │
  │ Machine            │ │ ✓ 7 Dec     link target `10_… ● notebook     Mon │ │            right: 201                  │
  │ Processor      72% │ │                                                  │ │ Tests     projects::create_returns_201 │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           projects::create_twice       │
@@ -245,3 +245,232 @@
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  t range                                                      ? explain  q quit
+=== a printed value, 160 by 48 ===
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Errors   What fails, how often, and since when?                                                                 counting since 29 Nov
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾
+ │▌Errors        ✗2 3 │ ╭ Failing now ───────╮ ╭ New today ──────────────╮ ╭ Failed runs ───────────╮ ╭ Sometimes fails ───────────╮ ╭ Could not run ─────────╮
+ │                    │ │ ✗ 2 causes         │ │ 3 causes                │ │ 68 of 645, 11%         │ │ 2 tests                    │ │ ! 4 runs               │
+ │ Speed            4 │ │ both in harbor     │ │ in harbor and lumen     │ │ not counted before     │ │ came back after a pass     │ │ 1 today                │
+ │ Disk             5 │ ╰────────────────────╯ ╰─────────────────────────╯ ╰────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────╯
+ │ Analytics        6 │ ╭ Causes ────────────────────────────────────────────────────────────────╮ ╭ Selected ────────────────────────────────────────────────╮
+ │ Improve          7 │ │ NOW           SINCE      CAUSE                     PROJECT        LAST │ │ Output { status: ExitStatus(unix_wait_status(0)),        │
+ │                    │ │▌✓ passes now  3 Dec      Output { status: ExitSt…  ● fastgate    3 Dec │ │ stdout: "{\n \"schema_version\": 1,\n \"command\":       │
+ │ Remote CI        · │ │                                                                        │ │ \"check\",\n \"ok\": true,\n \"exit_code\": 0\n}\n",     │
+ │ Slop guard       · │ │                                                                        │ │ stderr: "" } (left Some(0), right Some(0))               │
+ │                    │ │                                                                        │ │ met once                                                 │
+ │ Settings           │ │                                                                        │ │ In        crates/interface/cli/tests/verdict_cache/inter │
+ │ In force         8 │ │                                                                        │ │           rupted.rs:28:5 · fastgate                      │
+ │ Global        !1 9 │ │                                                                        │ │ slot-1    failed 3 Dec 10:30, passed again 3 Dec 11:00   │
+ │ Project          · │ │                                                                        │ │ Says      assertion `left != right` failed: Output {     │
+ │ Project local    · │ │                                                                        │ │           status: ExitStatus(unix_wait_status(0)),       │
+ │ Export           · │ │                                                                        │ │           stdout: "{\n \"schema_version\": 1,\n          │
+ │                    │ │                                                                        │ │           \"command\": \"check\",\n \"ok\": true,\n      │
+ │ Help             ? │ │                                                                        │ │           \"exit_code\": 0\n}\n", stderr: "" }           │
+ │ Integrations     · │ │                                                                        │ │             left: Some(0)                                │
+ │                    │ │                                                                        │ │            right: Some(0)                                │
+ │                    │ │                                                                        │ │ Tests     verdict_cache::interrupted::an_interrupted_au… │
+ │                    │ │                                                                        │ │ Log       …e-77ab01cd23ef/1a22f0a1b2c-29e01/fastgate.log │
+ │                    │ │                                                                        │ │ Run it    fastgate run --no-fail-fast fastgate --case    │
+ │                    │ │                                                                        │ │           'verdict_cache::interrupted::an_interrupted_au │
+ │                    │ │                                                                        │ │           dit_leaves_no_result'  c copies                │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ Machine            │ │                                                                        │ │                                                          │
+ │ Processor      72% │ │                                                                        │ │                                                          │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
+ │ 18.8/23.1/32       │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ Memory         65% │ │                                                                        │ │                                                          │
+ │ ━━━━━━━━━━━╸────── │ │                                                                        │ │                                                          │
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ Writes    212 MB/s │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ fastgate slot-3    │ │                                                                        │ │                                                          │
+ │ ○ this project     │ │                                                                        │ │                                                          │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+ find: unix_wait▏   1 of 18 match
+ ↑↓ move  Enter keep  Esc clear
+=== a printed value, 220 by 48 ===
+  ◆ fastgate  0.1.230                                                                                                                                               read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Errors   What fails, how often, and since when?                                                                                                                             counting since 29 Nov
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾
+ │▌Errors        ✗2 3 │ ╭ Failing now ───────────────────╮ ╭ New today ──────────────────────────╮ ╭ Failed runs ───────────────────────╮ ╭ Sometimes fails ───────────────────────╮ ╭ Could not run ─────────────────────╮
+ │                    │ │ ✗ 2 causes                     │ │ 3 causes                            │ │ 68 of 645, 11%                     │ │ 2 tests                                │ │ ! 4 runs                           │
+ │ Speed            4 │ │ both in harbor                 │ │ in harbor and lumen                 │ │ not counted before                 │ │ came back after a pass                 │ │ 1 today                            │
+ │ Disk             5 │ ╰────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────────╯
+ │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Selected ───────────────────────────────────────────────────────────────────────────╮
+ │ Improve          7 │ │ NOW           SINCE      CAUSE               WHERE                  FILE              RUNS EVER    LAST │ │ Output { status: ExitStatus(unix_wait_status(0)), stdout: "{\n \"schema_version\":  │
+ │                    │ │▌✓ passes now  3 Dec      Output { status: …  ● fastgate · fastgate  interrupted.rs            1   3 Dec │ │ 1,\n \"command\": \"check\",\n \"ok\": true,\n \"exit_code\": 0\n}\n", stderr: "" } │
+ │ Remote CI        · │ │                                                                                                         │ │ (left Some(0), right Some(0))                                                       │
+ │ Slop guard       · │ │                                                                                                         │ │ met once                                                                            │
+ │                    │ │                                                                                                         │ │ In        crates/interface/cli/tests/verdict_cache/interrupted.rs:28:5 · fastgate   │
+ │ Settings           │ │                                                                                                         │ │ slot-1    failed 3 Dec 10:30, passed again 3 Dec 11:00                              │
+ │ In force         8 │ │                                                                                                         │ │ Says      assertion `left != right` failed: Output { status:                        │
+ │ Global        !1 9 │ │                                                                                                         │ │           ExitStatus(unix_wait_status(0)), stdout: "{\n \"schema_version\": 1,\n    │
+ │ Project          · │ │                                                                                                         │ │           \"command\": \"check\",\n \"ok\": true,\n \"exit_code\": 0\n}\n", stderr: │
+ │ Project local    · │ │                                                                                                         │ │           "" }                                                                      │
+ │ Export           · │ │                                                                                                         │ │             left: Some(0)                                                           │
+ │                    │ │                                                                                                         │ │            right: Some(0)                                                           │
+ │ Help             ? │ │                                                                                                         │ │ Tests     verdict_cache::interrupted::an_interrupted_audit_leaves_no_result         │
+ │ Integrations     · │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/fastgate.log     │
+ │                    │ │                                                                                                         │ │ Run it    fastgate run --no-fail-fast fastgate --case                               │
+ │                    │ │                                                                                                         │ │           'verdict_cache::interrupted::an_interrupted_audit_leaves_no_result'       │
+ │                    │ │                                                                                                         │ │           c copies it                                                               │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Machine            │ │                                                                                                         │ │                                                                                     │
+ │ Processor      72% │ │                                                                                                         │ │                                                                                     │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
+ │ 18.8/23.1/32       │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Memory         65% │ │                                                                                                         │ │                                                                                     │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                                         │ │                                                                                     │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Writes    212 MB/s │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ fastgate slot-3    │ │                                                                                                         │ │                                                                                     │
+ │ ○ this project     │ │                                                                                                         │ │                                                                                     │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────╯
+ find: unix_wait▏   1 of 18 match
+ ↑↓ move  Enter keep  Esc clear
+=== two lists compared, 220 by 48 ===
+  ◆ fastgate  0.1.230                                                                                                                                               read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Errors   What fails, how often, and since when?
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │▌Errors        ✗2 3 │ ╭ Failing now ───────────────────╮ ╭ New today ──────────────────────────╮ ╭ Failed runs ───────────────────────────╮ ╭ Sometimes fails ───────────────────────╮ ╭ Could not run ─────────────────╮
+ │                    │ │ ✗ 2 causes                     │ │ 3 causes                            │ │ 41 of 338, 12%                         │ │ 2 tests                                │ │ ! 3 runs                       │
+ │ Speed            4 │ │ both in harbor                 │ │ in harbor and lumen                 │ │ a day ▃▆▅▆▅▆▅ was 9% ▲                 │ │ came back after a pass                 │ │ 1 today                        │
+ │ Disk             5 │ ╰────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────╯
+ │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ left ["s"], right ["s", "t"] ───────────────────────── met in 2 runs, first 11 Dec ─╮
+ │ Improve          7 │ │ NOW           SINCE      CAUSE               WHERE                  FILE              RUNS EVER    LAST │ │ In        crates/workspace/tests/unseen/spelled.rs:144:5 · fastgate                 │
+ │                    │ │▌✓ passes now  11 Dec     left ["s"], right…  ● fastgate · fastgate  spelled.rs:144            2     Fri │ │ slot-1    failed Fri 10:30, passed again Fri 11:00                                  │
+ │ Remote CI        · │ │                                                                                                         │ │ Tests     unseen::spelled::a_prefix_matches_its_word                                │
+ │ Slop guard       · │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/fastgate.log     │
+ │                    │ │                                                                                                         │ │ Run it    fastgate run --no-fail-fast fastgate --case                               │
+ │ Settings           │ │                                                                                                         │ │           'unseen::spelled::a_prefix_matches_its_word'  c copies it                 │
+ │ In force         8 │ │                                                                                                         │ │                                                                                     │
+ │ Global        !1 9 │ │                                                                                                         │ │                                                                                     │
+ │ Project          · │ │                                                                                                         │ │                                                                                     │
+ │ Project local    · │ │                                                                                                         │ │                                                                                     │
+ │ Export           · │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Help             ? │ │                                                                                                         │ │                                                                                     │
+ │ Integrations     · │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Machine            │ │                                                                                                         │ │                                                                                     │
+ │ Processor      72% │ │                                                                                                         │ │                                                                                     │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
+ │ 18.8/23.1/32       │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Memory         65% │ │                                                                                                         │ │                                                                                     │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                                         │ │                                                                                     │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Writes    212 MB/s │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ fastgate slot-3    │ │                                                                                                         │ │                                                                                     │
+ │ ○ this project     │ │                                                                                                         │ │                                                                                     │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────╯
+ find: spelled▏   1 of 15 match
+ ↑↓ move  Enter keep  Esc clear
+=== a JSON document, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Errors   What fails, how often, and since when?
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │▌Errors        ✗2 3 │ ╭ Failing now ────────╮ ╭ New today ─────────╮ ╭ Failed runs ────────╮ ╭ Could not run ───────╮
+ │                    │ │ ✗ 2 causes          │ │ 3 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs             │
+ │ Speed            4 │ │ both in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today              │
+ │ Disk             5 │ ╰─────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯
+ │ Analytics        6 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
+ │ Improve          7 │ │   SINCE     CAUSE             PROJECT       LAST │ │ the committed contract names no        │
+ │                    │ │▌✓ 8 Dec     the committed co… ● harbor       Tue │ │ change:                                │
+ │ Remote CI        · │ │                                                  │ │ {"schema_version":1,"command":"run","o │
+ │ Slop guard       · │ │                                                  │ │ k":true,"exit_code":0,"run_id":"179775 │
+ │                    │ │                                                  │ │ 7765804"}                              │
+ │ Settings           │ │                                                  │ │ met once                               │
+ │ In force         8 │ │                                                  │ │ Now       ✓ passes now                 │
+ │ Global        !1 9 │ │                                                  │ │ In        crates/vector/tests/contract │
+ │ Project          · │ │                                                  │ │           .rs:99:9 · vector            │
+ │ Project local    · │ │                                                  │ │ slot-1    failed Tue 10:30, passed     │
+ │ Export           · │ │                                                  │ │           again Tue 11:00              │
+ │                    │ │                                                  │ │ Says      the committed contract names │
+ │ Help             ? │ │                                                  │ │           no change:                   │
+ │ Integrations     · │ │                                                  │ │           {"schema_version":1,"command │
+ │                    │ │                                                  │ │           ":"run","ok":true,"exit_code │
+ │ Machine            │ │                                                  │ │           ":0,"run_id":"1797757765804" │
+ │ Processor      72% │ │                                                  │ │           }                            │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ Tests     contract::names_no_change    │
+ │ 18.8/23.1/32       │ │                                                  │ │ Log       …a22f0a1b2c-29e01/vector.log │
+ │                    │ │                                                  │ │ Run it    fastgate run --no-fail-fast  │
+ │ Memory         65% │ │                                                  │ │           vector --case                │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │           'contract::names_no_change'  │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │           c copies                     │
+ │                    │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ │ ○ this project     │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+ find: contract▏   1 of 15 match
+ ↑↓ move  Enter keep  Esc clear
+=== an error value, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Errors   What fails, how often, and since when?                         counting since 29 Nov
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾
+ │▌Errors        ✗2 3 │ ╭ Failing now ───────╮ ╭ New today ────────╮ ╭ Failed runs ───────────╮ ╭ Could not run ──────╮
+ │                    │ │ ✗ 2 causes         │ │ 3 causes          │ │ 68 of 645, 11%         │ │ ! 4 runs            │
+ │ Speed            4 │ │ both in harbor     │ │ in 2 projects     │ │ not counted before     │ │ 1 today             │
+ │ Disk             5 │ ╰────────────────────╯ ╰───────────────────╯ ╰────────────────────────╯ ╰─────────────────────╯
+ │ Analytics        6 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
+ │ Improve          7 │ │   SINCE     CAUSE             PROJECT       LAST │ │ called `Result::unwrap()` on an `Err`  │
+ │                    │ │▌✓ 1 Dec     called `Result::… ● notebook   1 Dec │ │ value: [Diagnostic { code: Code { id:  │
+ │ Remote CI        · │ │                                                  │ │ "FG2060", exit: Usage }, cause: "this  │
+ │ Slop guard       · │ │                                                  │ │ config is older than 0.4.0" }]         │
+ │                    │ │                                                  │ │ met once                               │
+ │ Settings           │ │                                                  │ │ Now       ✓ passes now                 │
+ │ In force         8 │ │                                                  │ │ In        src/config/own_boundaries.rs │
+ │ Global        !1 9 │ │                                                  │ │           :77:41 · rust                │
+ │ Project          · │ │                                                  │ │ slot-1    failed 1 Dec 10:30, passed   │
+ │ Project local    · │ │                                                  │ │           again 1 Dec 11:00            │
+ │ Export           · │ │                                                  │ │ Says      called `Result::unwrap()` on │
+ │                    │ │                                                  │ │           an `Err` value: [Diagnostic  │
+ │ Help             ? │ │                                                  │ │           { code: Code { id: "FG2060", │
+ │ Integrations     · │ │                                                  │ │           exit: Usage }, cause: "this  │
+ │                    │ │                                                  │ │           config is older than 0.4.0"  │
+ │ Machine            │ │                                                  │ │           }]                           │
+ │ Processor      72% │ │                                                  │ │ Tests     config::own_boundaries::thi… │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ Log       …/1a22f0a1b2c-29e01/rust.log │
+ │ 18.8/23.1/32       │ │                                                  │ │ Run it    fastgate run --no-fail-fast  │
+ │                    │ │                                                  │ │           rust --case                  │
+ │ Memory         65% │ │                                                  │ │           'config::own_boundaries::thi │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │           s_repository_loads'          │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │           c copies                     │
+ │                    │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ │ ○ this project     │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+ find: FG2060▏   1 of 18 match
+ ↑↓ move  Enter keep  Esc clear
