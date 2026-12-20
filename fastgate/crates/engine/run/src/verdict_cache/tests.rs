@@ -33,7 +33,6 @@ pub(super) fn committed_checkout(root: &Path) {
     ] {
         let out = fastgate_base::test_git::command(root)
             .args(args)
-            .env_clear()
             .env("PATH", crate::verdict_cache::test_path::host())
             .output()
             .unwrap();

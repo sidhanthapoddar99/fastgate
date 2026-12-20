@@ -211,3 +211,16 @@ test("Rust that starts git by name fails with its line, except the fixture helpe
     expect.stringContaining("fastgate/crates/b/src/lib.rs:1 starts git by name"),
   ]);
 });
+
+test("clearing the environment after the fixture helper fails with its line", async () => {
+  const result = await fixtureRun({
+    "fastgate/crates/a/src/tests.rs":
+      "fn a() {\n    let c = fastgate_base::test_git::command(root)\n        .args([\"init\"])\n        .env_clear()\n        .status();\n    other.env_clear();\n}\n",
+    "fastgate/crates/b/src/tests.rs": "let c = fastgate_base::test_git::command(root).env_clear();\n",
+  }, "", 'check_git_launches matches; exit "$rc"', {});
+  expect(result.code).toBe(1);
+  expect(result.err.split("\n").filter(Boolean).sort()).toEqual([
+    expect.stringContaining("fastgate/crates/a/src/tests.rs:4 clears the fixture git's environment"),
+    expect.stringContaining("fastgate/crates/b/src/tests.rs:1 clears the fixture git's environment"),
+  ]);
+});

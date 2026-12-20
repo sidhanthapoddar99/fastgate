@@ -467,7 +467,6 @@ mod recording {
             assert!(
                 fastgate_base::test_git::command(root)
                     .args(args)
-                    .env_clear()
                     .env("PATH", &path_env)
                     .status()
                     .unwrap()
@@ -557,7 +556,6 @@ mod recording {
             assert!(
                 fastgate_base::test_git::command(&root)
                     .args(args)
-                    .env_clear()
                     .env("PATH", &path_env)
                     .status()
                     .unwrap()
@@ -709,7 +707,6 @@ mod recording {
             assert!(
                 fastgate_base::test_git::command(&root)
                     .args(args)
-                    .env_clear()
                     .env("PATH", &path_env)
                     .status()
                     .unwrap()
@@ -885,7 +882,6 @@ mod recording {
             assert!(
                 fastgate_base::test_git::command(root)
                     .args(args)
-                    .env_clear()
                     .env("PATH", &path_env)
                     .status()
                     .unwrap()

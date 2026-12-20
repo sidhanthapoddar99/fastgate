@@ -174,5 +174,20 @@ check_git_launches() {
       fail "$file:$line starts git by name — a test starts it through fastgate_base::test_git, which keeps a caller's GIT_DIR away"
     done < "$output"
   fi
+  # The helper's command clears the environment and then sets its own isolation; an env_clear()
+  # later in the same statement wipes that isolation out again.
+  if (( ${#rust[@]} )); then
+    if ! awk '
+      FNR == 1 { open = 0 }
+      /test_git::command\(/ { open = 1; $0 = substr($0, index($0, "test_git::command(")) }
+      open && /env_clear\(\)/ { printf "%s:%d\n", FILENAME, FNR }
+      /;/ { open = 0 }
+    ' "${rust[@]}" > "$output"; then
+      could_not_run "could not scan Rust for a cleared fixture git"; return
+    fi
+    while IFS=: read -r file line; do
+      fail "$file:$line clears the fixture git's environment — drop env_clear(), test_git::command already starts from an empty one"
+    done < "$output"
+  fi
   pass "every test starts git through the fixture helper"
 }

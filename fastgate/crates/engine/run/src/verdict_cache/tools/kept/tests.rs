@@ -255,7 +255,6 @@ fn holds_rejects_linked_parents_and_private_paths() {
     assert!(
         fastgate_base::test_git::command(&root)
             .args(["add", "--", "real/modules.txt", ".env"])
-            .env_clear()
             .env("PATH", &path)
             .status()
             .unwrap()
