@@ -96,11 +96,6 @@ impl<'a> Ground<'a> {
         (!ground.checks.is_empty()).then_some(ground)
     }
 
-    /// Whether a fresh `unit` proves no pass, so a stored pass of its check is wrong.
-    pub(super) fn contradicts(unit: &UnitResult) -> bool {
-        checked(unit).status == TargetStatus::Failed
-    }
-
     /// Deletes the pass of each check in `failed` that failed although nobody looked for its pass. The
     /// next command would be answered from it. A clean run opens nothing.
     pub(super) fn failed(
@@ -222,14 +217,17 @@ impl<'a> Ground<'a> {
     }
 
     /// Stores the pass of each check in `ran` that found nothing.
-    pub(super) fn settle(&self, answers: Option<Answers<'_>>, ran: &[UnitResult]) -> Settled {
+    /// Settles the answers by what each check that `ran` proved, by its name.
+    pub(super) fn settle(
+        &self,
+        answers: Option<Answers<'_>>,
+        ran: Vec<(String, Checked)>,
+    ) -> Settled {
         let Some(Answers { verdicts, .. }) = answers else {
             return Settled::default();
         };
-        let ran = ran
-            .iter()
-            .filter(|unit| self.checks.contains_key(unit.name()));
-        let ran = ran.map(|unit| (unit.name().to_owned(), checked(unit)));
+        let ran = ran.into_iter();
+        let ran = ran.filter(|(name, _)| self.checks.contains_key(name));
         let finished = verdicts.finish_checks(ran.collect(), cap_clear(self.scope.0));
         (finished.notes, finished.wrong)
     }
@@ -289,7 +287,7 @@ fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
 }
 
 /// What a fresh check proved. One with a finding of any level proves no pass.
-fn checked(unit: &UnitResult) -> Checked {
+pub(super) fn checked(unit: &UnitResult) -> Checked {
     let quiet = unit.findings().is_empty() && unit.problems().is_empty();
     let status = match unit.status() {
         Status::NotRun => TargetStatus::NotRun,

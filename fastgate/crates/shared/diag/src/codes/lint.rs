@@ -171,10 +171,11 @@ pub const REPORT_FULL: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "a lint run's report is full",
     explain: "A lint or typecheck run keeps every unit's findings until it writes its report, and \
-one report holds at most 100,000 findings in 16 MiB. A unit whose findings did not fit in what was \
-left is reported as not run, without its findings, and the message names it with its count and \
-size. Clean units still pass. Run fewer units at a time, such as one boundary, or fix the findings \
-the other units reported first.",
+one run keeps at most 100,000 findings in 8 MiB of written report. A unit whose findings did not \
+fit in what was left is shown as not run, without its findings, and the message names it with its \
+count and size. A stored pass that its check contradicts is still dropped, and clean units still \
+pass. Run fewer units at a time, such as one boundary, or fix the findings the other units \
+reported first.",
     next: Some("fastgate lint --help"),
 };
 

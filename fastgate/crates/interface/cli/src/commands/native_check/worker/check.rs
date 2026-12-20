@@ -10,6 +10,8 @@ use fastgate_exec::process::capture::Session;
 use fastgate_lint::inputs::receipt::LeftOut;
 use fastgate_lint::{Control, Job, Scope, run_jobs};
 use fastgate_queue::Lease;
+use fastgate_run::verdict::TargetStatus;
+use fastgate_run::verdict_cache::Checked as Proved;
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::{Loaded, Reuse};
 use fastgate_workspace::git::Repo;
@@ -18,9 +20,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(in crate::commands::native_check) struct SharedCheck {
-    pub result: UnitResult,
-    pub source: String,
+/// A unit that the lint rung's pass answers: that pass, and the name it is shown under. The run
+/// copies the pass only once it is charged.
+pub(in crate::commands::native_check) struct SharedCheck<'a> {
+    pub original: &'a UnitResult,
+    pub name: String,
 }
 
 pub(in crate::commands::native_check) struct Checked {
@@ -39,13 +43,13 @@ pub(in crate::commands::native_check) fn check(
     lease: &Lease,
     home: &fastgate_store::Home,
     project: &fastgate_store::ProjectId,
-    shared: &[SharedCheck],
+    shared: &[SharedCheck<'_>],
 ) -> Result<Checked, Failure> {
     // Every result the run keeps is charged before it is kept, copies included.
     let mut retained = Retained::new();
     let shared: Vec<_> = shared
         .iter()
-        .map(|unit| retained.copy(&unit.result, unit.result.name()))
+        .map(|unit| retained.copy(unit.original, &unit.name))
         .collect();
     let given =
         |units: &[UnitResult], job: &Job<'_>| units.iter().any(|unit| unit.name() == job.unit.name);
@@ -78,14 +82,14 @@ pub(in crate::commands::native_check) fn check(
         let report = outcome(json, reference, loaded, pick, &units, skipped);
         lease_report(report, lease).diagnostics(warnings)
     };
-    let settle = |answers, ran: &[UnitResult]| {
+    let settle = |answers, ran: Vec<(String, Proved)>| {
         let ground = ground.as_ref();
         ground.map_or_else(Settled::default, |ground| ground.settle(answers, ran))
     };
     if jobs.is_empty() {
-        let settled = settle(answers, &[]);
+        let settled = settle(answers, Vec::new());
         return Ok(Checked {
-            outcome: report([shared, answered].concat(), &[], settled),
+            outcome: report(joined([shared, answered]), &[], settled),
             fresh: Vec::new(),
         });
     }
@@ -165,9 +169,8 @@ pub(in crate::commands::native_check) fn check(
     // check without state because another run holds it.
     let stateful = |job: &Job<'_>| job.unit.tool.keeps_state();
     if loaded.config.reuse == Reuse::Nothing || jobs.iter().any(stateful) {
-        let failed = fresh
-            .iter()
-            .filter(|unit| retained.dropped_findings(unit) || Ground::contradicts(unit));
+        let proved = |unit: &&UnitResult| retained.checked(unit).status == TargetStatus::Failed;
+        let failed = fresh.iter().filter(proved);
         let failed: BTreeSet<_> = failed.map(UnitResult::name).collect();
         Ground::failed(loaded, &selected, observed, scope, repo, &failed);
     }
@@ -176,7 +179,10 @@ pub(in crate::commands::native_check) fn check(
     let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);
     let held = observed.receipts.check(verify);
     held.map_err(|why| super::super::scan_failed(&why, loaded))??;
-    let settled = settle(answers, &fresh);
+    let proved = fresh
+        .iter()
+        .map(|unit| (unit.name().to_owned(), retained.checked(unit)));
+    let settled = settle(answers, proved.collect());
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);
     }
@@ -185,7 +191,7 @@ pub(in crate::commands::native_check) fn check(
     let kept: Vec<_> = passed
         .map(|unit| retained.copy(unit, unit.name()))
         .collect();
-    let units = [fresh, shared, answered].concat();
+    let units = joined([fresh, shared, answered]);
     let mut outcome = report(units, &skipped, settled).diagnostics(scheduled.warnings);
     if !twins.is_empty() {
         outcome = outcome.field("shared_units", twins);
@@ -194,6 +200,11 @@ pub(in crate::commands::native_check) fn check(
         outcome,
         fresh: kept,
     })
+}
+
+/// The results of `parts` in one list, moved, not copied.
+fn joined<const N: usize>(parts: [Vec<UnitResult>; N]) -> Vec<UnitResult> {
+    parts.into_iter().flatten().collect()
 }
 
 /// Each unit that asks for the same check as an earlier one, over the same files and with the same

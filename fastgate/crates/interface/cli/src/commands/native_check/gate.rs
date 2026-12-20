@@ -64,6 +64,14 @@ pub(in crate::commands) fn borrowed_rung(
             "the shared Clippy inputs changed while typecheck was running",
         ));
     }
+    // The shared units borrow the lint rung's evidence, so they are named before it can change.
+    if !shared.is_empty() {
+        let aliases = shared
+            .iter()
+            .map(|unit| (unit.name.as_str(), unit.original.name()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        report = report.field("shared_clippy", aliases);
+    }
 
     let mut evidence = observed.finish()?;
     verify_receipt(&mut evidence.live, loaded)?;
@@ -71,13 +79,6 @@ pub(in crate::commands) fn borrowed_rung(
         && let Some((binding, clippy)) = binding.zip(clippy)
     {
         clippy.remember(binding, evidence.live, fresh);
-    }
-    if !shared.is_empty() {
-        let aliases = shared
-            .iter()
-            .map(|unit| (unit.result.name(), unit.source.as_str()))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        report = report.field("shared_clippy", aliases);
     }
     Ok(report)
 }
