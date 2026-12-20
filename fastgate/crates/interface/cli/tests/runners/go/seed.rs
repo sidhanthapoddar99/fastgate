@@ -39,7 +39,7 @@ fn seed_into(cache: &Path) {
     let seed = SEED.get_or_init(stdlib_seed);
     loop {
         let held = lock(&seed.with_extension("lock"), Hold::Shared);
-        if seed.is_dir() {
+        if complete(seed) {
             link_entries(seed, cache);
             return;
         }
@@ -68,10 +68,17 @@ fn stdlib_seed() -> PathBuf {
     let recipe = include_bytes!("seed.rs").as_slice();
     let key = crate::common::digest(&[recipe, &tool.stdout].concat());
     let seed = root.join(format!("go-stdlib-{key}"));
-    if !seed.is_dir() {
+    if !complete(&seed) {
         publish(&seed);
     }
     seed
+}
+
+/// The file a seed gets last, before it is published: a folder without it is not a seed.
+const COMPLETE: &str = "complete";
+
+fn complete(seed: &Path) -> bool {
+    seed.join(COMPLETE).is_file()
 }
 
 /// Builds and runs one empty test, so the seed holds what every `go test` compiles beside its own
@@ -79,10 +86,13 @@ fn stdlib_seed() -> PathBuf {
 /// file, so a test build keeps one seed and not one per edit.
 fn publish(seed: &Path) {
     let _lock = lock(&seed.with_extension("lock"), Hold::Exclusive);
-    if seed.is_dir() {
+    if complete(seed) {
         return;
     }
     let root = seed.parent().expect("the seed's folder");
+    if seed.exists() {
+        discard(root, seed);
+    }
     let staging = tempfile::tempdir_in(root).expect("stage the Go stdlib cache");
     let cache = staging.path().join("cache");
     let module = staging.path().join("module");
@@ -116,12 +126,13 @@ fn publish(seed: &Path) {
             fs::set_permissions(&path, permissions).unwrap();
         }
     }
+    fs::write(cache.join(COMPLETE), []).unwrap();
     fs::rename(&cache, seed).expect("publish the completed Go stdlib cache");
     prune(root, seed);
 }
 
-/// Removes every other seed that no test is reading. Its lock file stays, because a test that
-/// waits on it may hold it open.
+/// Removes every other seed that no test is reading, holding its lock until the seed is gone. Its
+/// lock file stays, because a test that waits on it may hold it open.
 fn prune(root: &Path, kept: &Path) {
     for entry in fs::read_dir(root).expect("list the Go fixture artifact folder") {
         let path = entry.unwrap().path();
@@ -132,15 +143,25 @@ fn prune(root: &Path, kept: &Path) {
         if !other || path == kept || !path.is_dir() {
             continue;
         }
-        let held = File::options()
+        let Ok(held) = File::options()
             .create(true)
             .append(true)
-            .open(path.with_extension("lock"));
-        if held.is_ok_and(|file| file.try_lock().is_ok()) {
-            // A seed left half removed is published again by the next test that wants it.
-            let _ = fs::remove_dir_all(&path);
+            .open(path.with_extension("lock"))
+        else {
+            continue;
+        };
+        if held.try_lock().is_ok() {
+            discard(root, &path);
         }
+        drop(held);
     }
+}
+
+/// Moves `path` out of its name in one step, then removes it, so no reader meets it half removed.
+/// A removal cut short leaves a temporary folder, never a seed.
+fn discard(root: &Path, path: &Path) {
+    let trash = tempfile::tempdir_in(root).expect("a folder to discard the seed into");
+    fs::rename(path, trash.path().join("seed")).expect("move the seed out of its name");
 }
 
 /// `go` with its home, temporary files and settings in `home`, and its build cache in `cache`.
@@ -269,8 +290,30 @@ fn a_new_seed_removes_the_old_ones_no_test_reads() {
     let _reading = lock(&read.with_extension("lock"), Hold::Shared);
     prune(root.path(), &kept);
     assert!(!old.exists());
+    let mut left: Vec<_> = fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !name.ends_with(".lock"))
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        ["go-stdlib-new", "go-stdlib-read"],
+        "nothing half removed stays"
+    );
     assert!(read.join("00/sample-d").is_file());
     assert!(kept.join("00/sample-d").is_file());
+}
+
+#[test]
+fn a_seed_counts_only_once_it_is_complete() {
+    let root = tempfile::tempdir_in(DISK).unwrap();
+    let seed = root.path().join("go-stdlib-cut");
+    fs::create_dir_all(seed.join("00")).unwrap();
+    fs::write(seed.join("00/sample-d"), "compiled archive").unwrap();
+    assert!(!complete(&seed), "a folder cut short is no seed");
+    fs::write(seed.join(COMPLETE), []).unwrap();
+    assert!(complete(&seed));
 }
 
 #[test]
