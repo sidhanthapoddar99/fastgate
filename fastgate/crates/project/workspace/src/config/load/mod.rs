@@ -157,6 +157,8 @@ pub struct Loaded {
     folder_globs: Vec<Sourced<String>>,
     /// `project.general.include` and `folder_globs` compiled against `root`, on first use.
     declared: OnceLock<(include::Declarations, include::Declarations)>,
+    /// Project-relative Cargo output declarations, only for diagnostics.
+    target_dirs: OnceLock<Vec<(String, PathBuf)>>,
     /// Every config path consulted, including empty and missing optional files.
     pub consulted_files: BTreeMap<PathBuf, ConfigFile>,
     /// The directory listings and matches consulted by include globs, if any.
@@ -183,6 +185,26 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// Explicit target directories, including targets outside the selection.
+    /// A declaration neither proves a writer nor excludes another suite's reads.
+    pub fn declared_target_dirs(&self) -> &[(String, PathBuf)] {
+        self.target_dirs.get_or_init(|| {
+            self.config
+                .runs
+                .iter()
+                .filter_map(|(name, run)| {
+                    let crate::config::RunKind::Rust(test) = &run.kind else {
+                        return None;
+                    };
+                    let cwd = run.cwd.as_deref().unwrap_or(&self.root);
+                    let absolute = cwd.join(test.build.target_dir.as_ref()?);
+                    let root = absolute.strip_prefix(&self.root).ok()?;
+                    (!root.as_os_str().is_empty()).then(|| (name.clone(), root.to_owned()))
+                })
+                .collect()
+        })
+    }
+
     /// Only remember an override. An inherited limit follows the machine at prune time.
     pub fn pass_limit_override(&self) -> Option<u64> {
         self.layers
@@ -440,6 +462,7 @@ fn load_found(
         includes,
         folder_globs,
         declared: OnceLock::new(),
+        target_dirs: OnceLock::new(),
         consulted_files: found.files,
         include_globs: found.include_globs,
         contents: found.contents,

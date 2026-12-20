@@ -57,6 +57,7 @@ impl IgnoredChange {
         path: &Path,
         visible: &dyn Fn(&Path) -> Option<String>,
         rules: &FastIgnore,
+        advice: &dyn Fn(&Path) -> Option<String>,
     ) -> Self {
         if !now.held(path) {
             return Self::Removed;
@@ -64,7 +65,7 @@ impl IgnoredChange {
         match visible(path) {
             Some(shown) => Self::Named {
                 path: shown,
-                hint: rules.hint(path),
+                hint: advice(path).or_else(|| rules.hint(path)),
             },
             None => Self::Protected,
         }
@@ -261,12 +262,13 @@ impl Whole {
         after: &Self,
         outputs: Option<&mut Outputs>,
         visible: &dyn Fn(&Path) -> Option<String>,
+        advice: &dyn Fn(&Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
         let again = self.rewritten(after);
         let publishing = outputs.is_some();
         let mut strict = Outputs::default();
         let out = outputs.unwrap_or(&mut strict);
-        let ignored = self.compare_ignored(after, out, publishing, visible);
+        let ignored = self.compare_ignored(after, out, publishing, visible, advice);
         let counts =
             |path: &&PathBuf| !again.contains(*path) || !self.made.may_write(path, publishing);
         let mut changed = None;
@@ -359,6 +361,7 @@ impl Whole {
         out: &mut Outputs,
         publishing: bool,
         visible: &dyn Fn(&Path) -> Option<String>,
+        advice: &dyn Fn(&Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
         let now = &after.ignored;
         let mut change = None;
@@ -379,7 +382,8 @@ impl Whole {
             }
             let warn = publishing && out.warning.is_none() && self.ignored.held(&path);
             if change.is_none() || warn {
-                let entry = IgnoredChange::of(now, &path, visible, self.kept.files.exclusions());
+                let entry =
+                    IgnoredChange::of(now, &path, visible, self.kept.files.exclusions(), advice);
                 change.get_or_insert_with(|| refusal(&entry.reason()));
                 if warn {
                     out.warning = Some(entry);

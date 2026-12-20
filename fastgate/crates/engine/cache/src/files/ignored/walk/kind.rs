@@ -91,7 +91,7 @@ pub(super) fn known(name: &str) -> Option<Kind> {
 }
 
 /// A program or a library that a program loads.
-pub(in crate::files::ignored) fn runs(name: &str, meta: &fs::Metadata) -> bool {
+pub fn runs(name: &str, meta: &fs::Metadata) -> bool {
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
     #[cfg(unix)]
     let executable = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;

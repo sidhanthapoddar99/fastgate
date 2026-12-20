@@ -109,11 +109,14 @@ impl Snapshot {
         after: &Self,
         outputs: Option<&mut fastgate_cache::declared::Outputs>,
         redactor: &crate::process::redact::Redactor,
+        advice: &dyn Fn(&std::path::Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
-        self.inputs
-            .verify_with_names(&after.inputs, outputs, &|path| {
-                redactor.visible_ignored(path)
-            })?;
+        self.inputs.verify_with_names(
+            &after.inputs,
+            outputs,
+            &|path| redactor.visible_ignored(path),
+            advice,
+        )?;
         if self.toolchain_digest() != after.toolchain_digest() {
             return Err(Unkeyable("the toolchain changed during the command".into()));
         }

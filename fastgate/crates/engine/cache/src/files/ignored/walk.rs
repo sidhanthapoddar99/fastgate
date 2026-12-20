@@ -7,7 +7,7 @@ mod list;
 mod reads;
 #[cfg(test)]
 mod tests;
-pub(super) use kind::runs;
+pub use kind::runs;
 pub(super) use links::Chain;
 
 use super::cover::Cover;

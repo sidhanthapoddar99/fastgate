@@ -106,11 +106,12 @@ impl Run<'_> {
             }
             let late = now.as_ref().and_then(Identity::changed);
             let changed = |run: &mut Self| {
-                run.warn_changed(&target.name, Path::new(path));
-                Some(format!(
+                let mut why = format!(
                     "{}, which an earlier pass read, changed during the command, so no pass is stored",
                     run.redactor().ignored_description(Path::new(path))
-                ))
+                );
+                run.warn_changed(&target.name, Path::new(path), &mut why);
+                Some(why)
             };
             if now != *was || late.is_some_and(|late| late >= pending.learned.looked) {
                 return changed(self);

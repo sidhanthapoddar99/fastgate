@@ -348,3 +348,40 @@ fn protected_ignored_name_from_an_earlier_read_cannot_reappear_after_removal() {
     assert!(!report.to_string().contains("old-name.bin"), "{report}");
     assert!(!why(&report).contains("was stored"));
 }
+
+#[test]
+fn a_watched_program_in_a_declared_target_dir_is_never_suggested_as_scratch() {
+    let config = format!(
+        "{LANE}\n[target.builder]\nboundary='other'\nrunner='rust'\nselection='opt-in'\ntarget-dir='data/dist'\n"
+    );
+    for learned in [false, true] {
+        let p = Project::command(&config);
+        p.write(".gitignore", "/target\n/data/dist/\n");
+        p.write("data/dist/tool.wasm", "a");
+        p.write("note", &format!("{HOLD}cat data/dist/tool.wasm\nif test -e 'GIT/edit'; then echo new >> data/dist/tool.wasm; fi\n"));
+        commit(p.root(), "another target's program");
+        if learned {
+            let first = p.fresh_once("learned the ignored program");
+            assert_eq!(said(&first, "FG2048").len(), 1, "{first}");
+            p.write("data/input.txt", "edited");
+        }
+        p.write(".git/edit", "");
+        let report = p.fresh("program changed after a read");
+        let messages = said(&report, "FG6038");
+        assert_eq!(messages.len(), 1, "{report}");
+        for text in [messages[0], why(&report)] {
+            assert!(
+                text.contains("declared as target-dir by `builder`"),
+                "{text}"
+            );
+            assert!(
+                text.contains("data/dist/tool.wasm") && text.contains("needs"),
+                "{text}"
+            );
+            assert!(
+                !text.contains(".fastignore") && !text.contains("rewrites ="),
+                "{text}"
+            );
+        }
+    }
+}

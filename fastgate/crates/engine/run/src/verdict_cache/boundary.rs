@@ -290,9 +290,9 @@ impl Run<'_> {
             root,
             claims: &|path| claims.holds(path) || self.excluded_read(path),
         };
-        let done = observed::conclude(observed, &view, observed::BOUND);
-        if let Some(path) = &done.changed {
-            self.warn_changed(&target.name, path);
+        let mut done = observed::conclude(observed, &view, observed::BOUND);
+        if let (Some(path), Some(why)) = (&done.changed, &mut done.withhold) {
+            self.warn_changed(&target.name, path, why);
         }
         if let Some(stamped) = &done.stamped {
             self.warn_stamped(&target.name, stamped);

@@ -1,6 +1,7 @@
 //! A profile directory can change without leaving a file behind. Mention
 //! dep-info only for a visible file, never on the strength of a folder stamp.
-use super::super::around;
+use super::around;
+use crate::process::redact::Redactor;
 use fastgate_cache::{
     declared::may_read_ignored, ordinary::PreparationChange, outputs::CARGO_MARKER,
 };
@@ -12,7 +13,21 @@ use fastgate_workspace::{
 };
 use std::path::Path;
 
-pub(super) fn advise(note: &mut PreparationChange, loaded: &Loaded, repo: &Repo) {
+pub(super) fn advise(
+    note: &mut PreparationChange,
+    loaded: &Loaded,
+    repo: &Repo,
+    redactor: &Redactor,
+) {
+    if let Some(text) = note
+        .paths
+        .iter()
+        .find_map(|name| program(loaded, repo, redactor, Path::new(name), false))
+    {
+        note.remedy.push(' ');
+        note.remedy.push_str(&text);
+        return;
+    }
     let Some((root, dep)) = note
         .paths
         .iter()
@@ -68,6 +83,14 @@ fn cargo_path<'a>(name: &'a str, loaded: &Loaded, repo: &Repo) -> Option<(&'a Pa
 
 /// The suggestion affects the whole project, including unselected targets.
 fn consumed(loaded: &Loaded, root: &str) -> bool {
+    // A nested build may publish something the outer build never reads.
+    if loaded
+        .declared_target_dirs()
+        .iter()
+        .any(|(_, dir)| dir != Path::new(root) && dir.starts_with(root))
+    {
+        return true;
+    }
     let model = loaded.compiled.model();
     let mut reads: Vec<_> = model
         .targets
@@ -161,4 +184,49 @@ fn tool_reads(kind: &RunKind, cwd: &Path, root: &Path) -> bool {
     let local = root.strip_prefix(cwd).unwrap_or(root);
     fastgate_base::path::slashes(local)
         .is_none_or(|dir| may_read_ignored(&reads, &[format!("{dir}/")]))
+}
+
+/// Explain only an already visible file, never a program inferred from
+/// a profile directory. A declaration does not establish who wrote it.
+pub(super) fn program(
+    loaded: &Loaded,
+    repo: &Repo,
+    redactor: &Redactor,
+    path: &Path,
+    observed: bool,
+) -> Option<String> {
+    let local = path.strip_prefix(&repo.prefix).ok()?;
+    let name = fastgate_base::path::slashes(local)?;
+    if name.contains(['`', '\n', '\r']) {
+        return None;
+    }
+    let mut declarations = loaded
+        .declared_target_dirs()
+        .iter()
+        .filter(|(_, dir)| local != dir && local.starts_with(dir));
+    let (target, root) = declarations.next()?;
+    if declarations.next().is_some() {
+        return None;
+    }
+    let full =
+        fastgate_base::fs::link::within(&loaded.root, &loaded.root.join(local), |_, link| !link)?;
+    let meta = full.symlink_metadata().ok()?;
+    if !meta.is_file() || !fastgate_cache::files::ignored::is_program(&name, &meta) {
+        return None;
+    }
+    let owner = redactor.apply(target);
+    let mut text = format!(
+        "`{name}` is under the folder declared as target-dir by `{}`. If a test needs this program, publish it separately before lookup or through `needs`. Run the published file and declare that same file in `reads`.",
+        owner.escape_debug()
+    );
+    let rules = &loaded.project.fastignore;
+    if !observed
+        && let Some(hint) = rules.unused_folder_hint(root)
+        && let Some(folder) = fastgate_base::path::slashes(root)
+        && !consumed(loaded, &folder)
+    {
+        text.push(' ');
+        text.push_str(&hint);
+    }
+    Some(text)
 }
