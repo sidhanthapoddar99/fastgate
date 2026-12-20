@@ -9,8 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 const CONFIG: &str = "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n";
 
 fn git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .current_dir(dir)
+    let status = fastgate_base::test_git::command(dir)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")

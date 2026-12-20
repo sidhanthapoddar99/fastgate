@@ -87,6 +87,7 @@ pub(super) fn kept_for(
     reads: Option<&dyn Fn(&str) -> bool>,
 ) -> Result<BTreeMap<String, String>, String> {
     let drop_lc_all = drops_fixed_locale(own, pass_env);
+    let git = git_local().map_err(|d| d.cause.clone())?;
     let mut env = BTreeMap::new();
     for (name, value) in std::env::vars_os() {
         let Ok(name) = name.into_string().map(fold_name) else {
@@ -95,7 +96,7 @@ pub(super) fn kept_for(
             }
             return Err("the name of a variable is not valid UTF-8".into());
         };
-        if drop_lc_all && name == "LC_ALL" {
+        if (drop_lc_all && name == "LC_ALL") || is_git_local(git, &name) {
             continue;
         }
         match value.into_string() {
@@ -136,12 +137,14 @@ pub(super) fn strict(
         .chain(pass_env.iter().cloned())
         .map(fold_name)
         .collect();
+    let git = git_local()?;
     let mut env = BTreeMap::new();
     for (name, value) in std::env::vars_os() {
         let Ok(name) = name.into_string().map(fold_name) else {
             continue;
         };
-        if (drop_lc_all && name == "LC_ALL") || !(named.contains(&name) || keeps(&name)) {
+        let dropped = (drop_lc_all && name == "LC_ALL") || is_git_local(git, &name);
+        if dropped || !(named.contains(&name) || keeps(&name)) {
             continue;
         }
         let value = value.into_string().map_err(|_| {
@@ -163,10 +166,28 @@ pub(super) fn strict(
     Ok(env)
 }
 
-/// fastgate's own variables that a workload whose own `env` is `own` does not inherit.
-pub(super) fn removed(own: &BTreeMap<String, String>, config: &Config) -> Vec<&'static str> {
+/// fastgate's own variables that a workload whose own `env` is `own` does not inherit: the fixed
+/// `LC_ALL` its own locale replaces, and git's local variables. A value the workload's own `env`
+/// sets still reaches it, because only the inherited one is removed.
+pub(super) fn removed(
+    own: &BTreeMap<String, String>,
+    config: &Config,
+) -> fastgate_diag::Result<Vec<&'static str>> {
     let locale = drops_fixed_locale(own, &config.pass_env).then_some("LC_ALL");
-    locale.into_iter().collect()
+    let git = git_local()?.iter().map(String::as_str);
+    Ok(locale.into_iter().chain(git).collect())
+}
+
+/// git's local variables, as the installed git lists them: `GIT_DIR`, `GIT_WORK_TREE`,
+/// `GIT_INDEX_FILE`, the config ones and the rest. A workload never inherits one, because a hook,
+/// `git bisect run` or `git rebase --exec` sets them for the caller's repository, and a test's
+/// `git init` under an inherited `GIT_DIR` rewrites that repository's config.
+fn git_local() -> fastgate_diag::Result<&'static [String]> {
+    fastgate_workspace::git::workload_vars()
+}
+
+fn is_git_local(git: &[String], name: &str) -> bool {
+    git.iter().any(|local| *local == name)
 }
 
 /// Gives `launcher` what every workload of the run starts with. `own` is the workload's own `env`,
@@ -178,12 +199,12 @@ pub(super) fn equipped(
     redactor: Redactor,
     own: &BTreeMap<String, String>,
     isolated: bool,
-) -> Launcher {
-    launcher
+) -> fastgate_diag::Result<Launcher> {
+    Ok(launcher
         .with_unexported_env(languages.unexported_env())
-        .with_removed_env(removed(own, config))
+        .with_removed_env(removed(own, config)?)
         .with_isolated_environment(isolated)
         .with_redactor(redactor)
         .with_work_check(share.work_check())
-        .with_unit_evidence(share.unit())
+        .with_unit_evidence(share.unit()))
 }

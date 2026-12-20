@@ -36,13 +36,8 @@ impl Fixture {
         )
         .unwrap();
         let git = |args: &[&str]| {
-            let status = Command::new("git")
-                .current_dir(&root)
+            let status = fastgate_base::test_git::command(&root)
                 .args(args)
-                .env("GIT_AUTHOR_NAME", "test")
-                .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                .env("GIT_COMMITTER_NAME", "test")
-                .env("GIT_COMMITTER_EMAIL", "test@example.com")
                 .status()
                 .unwrap();
             assert!(status.success(), "git {args:?}");
@@ -464,13 +459,8 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
         .unwrap();
     let git = |args: &[&str]| {
         assert!(
-            Command::new("git")
-                .current_dir(&root)
+            fastgate_base::test_git::command(&root)
                 .args(args)
-                .env("GIT_AUTHOR_NAME", "test")
-                .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                .env("GIT_COMMITTER_NAME", "test")
-                .env("GIT_COMMITTER_EMAIL", "test@example.com")
                 .status()
                 .unwrap()
                 .success()
@@ -621,13 +611,8 @@ mod manager_handoff {
         .unwrap();
         let git = |args: &[&str]| {
             assert!(
-                Command::new("git")
-                    .current_dir(&root)
+                fastgate_base::test_git::command(&root)
                     .args(args)
-                    .env("GIT_AUTHOR_NAME", "test")
-                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                    .env("GIT_COMMITTER_NAME", "test")
-                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
                     .status()
                     .unwrap()
                     .success()
@@ -776,13 +761,8 @@ mod manager_handoff {
         .unwrap();
         let git = |args: &[&str]| {
             assert!(
-                Command::new("git")
-                    .current_dir(&root)
+                fastgate_base::test_git::command(&root)
                     .args(args)
-                    .env("GIT_AUTHOR_NAME", "test")
-                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                    .env("GIT_COMMITTER_NAME", "test")
-                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
                     .status()
                     .unwrap()
                     .success()
@@ -1021,13 +1001,8 @@ mod manager_handoff {
         .unwrap();
         let git = |args: &[&str]| {
             assert!(
-                Command::new("git")
-                    .current_dir(&root)
+                fastgate_base::test_git::command(&root)
                     .args(args)
-                    .env("GIT_AUTHOR_NAME", "test")
-                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                    .env("GIT_COMMITTER_NAME", "test")
-                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
                     .status()
                     .unwrap()
                     .success()

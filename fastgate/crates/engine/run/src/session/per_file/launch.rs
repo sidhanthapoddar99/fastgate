@@ -66,7 +66,7 @@ impl<'a, 'r> Group<'a, 'r> {
         let launch = fastgate_base::env::LaunchEnv {
             set: env.clone(),
             isolated: req.config.strict_env,
-            removed: environment::removed(&t.run.env, req.config)
+            removed: environment::removed(&t.run.env, req.config)?
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
@@ -279,7 +279,7 @@ impl<'a, 'r> Group<'a, 'r> {
             redactor,
             own,
             isolated,
-        )
+        )?
         .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten());
         let launcher = match &self.home {
             Some(home) => launcher.in_home(home.case(index, self.deadline).map_err(bad)?),

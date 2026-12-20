@@ -2,7 +2,6 @@ use super::*;
 use seen::Seen;
 use std::cell::{Cell, RefCell};
 use std::fs::{self, File, FileTimes};
-use std::process::Command;
 use std::sync::atomic::AtomicU64;
 use std::thread::sleep;
 use std::time::Duration;
@@ -113,7 +112,7 @@ struct Fixture {
 }
 
 pub(super) fn git(root: &Path, args: &[&str]) {
-    let ran = Command::new("git")
+    let ran = fastgate_base::test_git::command(root)
         .args(["-c", "user.name=a", "-c", "user.email=a@example.com"])
         .args([
             "-c",
@@ -122,7 +121,6 @@ pub(super) fn git(root: &Path, args: &[&str]) {
             "protocol.file.allow=always",
         ])
         .args(args)
-        .current_dir(root)
         .output()
         .expect("git starts");
     let why = String::from_utf8_lossy(&ran.stderr);
