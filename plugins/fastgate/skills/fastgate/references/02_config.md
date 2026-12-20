@@ -525,10 +525,10 @@ components = ["clippy", "rustfmt"]
   typecheck = ["tests/fixtures/**/*.py"] # fixture files mypy is not meant to read
   ```
 
-  - It changes no selection, no unit's arguments and no other rung. The units still run, and a finding in a waived file still fails the rung. A file a unit checked counts as checked even when a glob also names it.
+  - It changes no selection, no unit's arguments and no other rung. A target or command unit that reads a waived file is still selected by its edit, on every rung, and its failure still turns the gate red. A finding in a waived file still fails the rung. A file a unit checked counts as checked even when a glob also names it.
   - It covers every kind FG9016 names: Rust, Python, TypeScript and JavaScript.
   - The rung's row says `<rung> · intentionally unchecked <n> (<path> via <glob>, …)`, and `--json` lists each one under `waived` with its `path` and `rule`. A rung that left nothing out says nothing.
-  - Globs are relative to the project root, as in `[[rule]]`. A glob with no literal character, such as `**`, is refused (FG2013): write the rung in `without` to leave a whole rung out. A rung that `without` names takes no paths, and a glob starting with `!` is refused, because there is no negation.
+  - Each glob starts with the folder or file it leaves unchecked: its first component, and the first of every `{a,b}` alternative, holds no `*`, `?`, `[` or `{`. So `apps/x/tests/**`, `{api,web}/scripts/**` and `api/generated/**/*.py` load, and `**`, `*.py`, `**/*.rs` and `**/*.*` are refused (FG2013), because they waive a whole language in every folder: to leave a whole rung out, write it in `without`. `/` is the only separator, and a glob with `\`, a leading `/` or `//`, a drive such as `C:`, a `..` component or a leading `!` is refused too. A rung that `without` names takes no paths.
   - Set it in `fastgate.toml` or a file it includes, never in `fastgate.local.toml`, `.fastgate/local/` or `fastgate.extra.json` (FG2018), because one person's file would let a change pass unchecked where a merge does not see why.
   - A glob that matches no tracked file is stale or misspelled: `fastgate check` warns (FG9020). A glob that matches nothing a change touched is normal and quiet.
   - It never answers FG9014: a rung with no unit still needs `without`.

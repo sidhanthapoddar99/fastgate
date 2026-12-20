@@ -235,6 +235,19 @@ fn check_warns_about_a_waiver_that_matches_no_tracked_file() {
     assert!(text.contains("gate.without-paths.typecheck"), "{text}");
 }
 
+/// A waiver under one named folder loads, braces and wildcards after that folder included.
+#[test]
+fn a_waiver_under_a_named_folder_loads() {
+    for waiver in [
+        "typecheck = ['apps/x/tests/**']",
+        "typecheck = ['{api,web}/scripts/**', 'api/app.py']",
+        "lint = ['api/generated/**/*.py']",
+    ] {
+        let (out, exit) = refused(&format!("[gate.without-paths]\n{waiver}"), None);
+        assert_eq!(exit, 0, "{waiver}: {out}");
+    }
+}
+
 /// What `fastgate check` says of a project whose waiver cannot stand, and its exit code.
 fn refused(config: &str, local: Option<&str>) -> (String, i32) {
     let sample = Sample::new();
@@ -251,18 +264,36 @@ fn refused(config: &str, local: Option<&str>) -> (String, i32) {
 
 #[test]
 fn a_waiver_names_paths_and_comes_only_from_a_committed_file() {
+    let anywhere = "does not start with a folder name";
     for (waiver, said) in [
-        ("lint = [\"**\"]", "`**` matches every path"),
-        ("lint = [\"*/**\"]", "`*/**` matches every path"),
-        ("lint = [\"!api/**\"]", "reads as a negation"),
-        ("lint = [\"../api/**\"]", "`..` component"),
-        ("lint = [\"/api/**\"]", "starts with `/`"),
-        ("lint = [\"\"]", "the glob is empty"),
+        ("lint = ['**']", anywhere),
+        ("lint = ['*/**']", anywhere),
+        ("lint = ['**/*.*']", anywhere),
+        ("lint = ['**/{*,foo}']", anywhere),
+        ("lint = ['**/[^/]*']", anywhere),
+        ("lint = ['**/*.rs']", anywhere),
+        ("lint = ['*.py']", anywhere),
+        ("lint = ['{api,*}/x/**']", anywhere),
+        ("lint = ['[a]pi/**']", anywhere),
+        ("lint = ['*\\*']", "separates folders with `\\`"),
+        ("lint = ['api\\scripts\\**']", "separates folders with `\\`"),
+        ("lint = ['C:/api/**']", "names a drive"),
+        ("lint = ['//server/share/**']", "is absolute"),
+        ("lint = ['/api/**']", "is absolute"),
+        ("lint = ['../api/**']", "a `..` component"),
+        ("lint = ['api/{..,web}/x']", "a `..` component"),
+        ("lint = ['!api/**']", "reads as a negation"),
+        ("lint = ['']", "is empty"),
     ] {
         let (out, exit) = refused(&format!("[gate.without-paths]\n{waiver}"), None);
         assert_ne!(exit, 0, "{waiver}: {out}");
         assert!(out.contains(said), "{waiver}: {said}: {out}");
     }
+    let (out, _) = refused("[gate.without-paths]\nlint = ['**/*.rs']", None);
+    assert!(
+        out.contains("`gate.without`"),
+        "the message names the whole-rung key: {out}"
+    );
     let both = "[gate]\nwithout = [\"typecheck\"]\n[gate.without-paths]\ntypecheck = [\"api/**\"]";
     let (out, exit) = refused(both, None);
     assert_ne!(exit, 0, "{out}");

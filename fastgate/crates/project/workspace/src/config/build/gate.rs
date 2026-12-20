@@ -85,10 +85,9 @@ impl WithoutPaths {
     }
 }
 
-/// Compiles each rung's globs with the selection glob rules. A glob with no literal character,
-/// such as `**` or `*`, is refused, because it waives a whole rung, which `[gate] without` says
-/// on purpose. A rung that `[gate] without` already leaves out takes no paths, because the two
-/// would say the same thing twice.
+/// Compiles each rung's globs with the selection glob rules, after [`waiver_fault`] has checked
+/// that each one names folders or files under one literal folder. A rung that `[gate] without`
+/// already leaves out takes no paths, because the two would say the same thing twice.
 pub(super) fn without_paths(
     section: &WithoutPathsSection,
     without: &[GateRung],
@@ -111,30 +110,22 @@ pub(super) fn without_paths(
             ));
             continue;
         }
-        let mut ok = true;
-        for glob in globs {
-            let why = if catch_all(&glob.value) {
-                format!(
-                    "`{}` matches every path; name the rung in `gate.without` to leave the whole \
-                     {} rung out",
-                    glob.value,
-                    rung.name()
-                )
-            } else if glob.value.starts_with('!') {
-                format!(
-                    "`{}` reads as a negation, which `gate.without-paths` does not take; list only \
-                     the paths to leave unchecked",
-                    glob.value
-                )
-            } else {
-                continue;
-            };
-            ok = false;
-            faults.push(glob.diagnostic(&codes::config::BAD_VALUE, why));
-        }
-        let patterns = super::rules::patterns(globs, faults);
-        let what = format!("`gate.without-paths.{}`", rung.name());
-        let set = PatternSet::new(&patterns, &what, faults).filter(|_| ok);
+        let refused: Vec<Diagnostic> = globs
+            .iter()
+            .filter_map(|glob| {
+                let why = waiver_fault(&glob.value, rung)?;
+                Some(glob.diagnostic(&codes::config::BAD_VALUE, why))
+            })
+            .collect();
+        let ok = refused.is_empty();
+        faults.extend(refused);
+        let set = ok
+            .then(|| {
+                let patterns = super::rules::patterns(globs, faults);
+                let what = format!("`gate.without-paths.{}`", rung.name());
+                PatternSet::new(&patterns, &what, faults)
+            })
+            .flatten();
         match rung {
             GateRung::Lint => compiled.lint = set,
             GateRung::Typecheck => compiled.typecheck = set,
@@ -143,8 +134,99 @@ pub(super) fn without_paths(
     compiled
 }
 
-/// Whether a glob holds no literal character, so it matches paths of every folder and name.
-fn catch_all(glob: &str) -> bool {
-    glob.split('/')
-        .all(|part| part.chars().all(|c| matches!(c, '*' | '?')))
+/// Why a waiver glob cannot stand, if it cannot. A waiver leaves named folders or files
+/// unchecked, so every brace alternative starts with a literal folder or file name, a component
+/// with no glob character, and `/` is its only separator. A glob that can match in every folder,
+/// such as `**/*.rs`, waives a whole language, and a whole rung is what `[gate] without` says.
+fn waiver_fault(glob: &str, rung: GateRung) -> Option<String> {
+    if glob.is_empty() {
+        return Some("the glob is empty; name the folders or files to leave unchecked".into());
+    }
+    if glob.starts_with('!') {
+        return Some(format!(
+            "`{glob}` reads as a negation, which `gate.without-paths` does not take; list only \
+             the paths to leave unchecked"
+        ));
+    }
+    if glob.contains('\\') {
+        return Some(format!(
+            "`{glob}` separates folders with `\\`; write `/`, the only separator a waiver takes"
+        ));
+    }
+    let Some(alternatives) = alternatives(glob) else {
+        return Some(format!(
+            "`{glob}` has more than {MAX_ALTERNATIVES} brace alternatives"
+        ));
+    };
+    alternatives.iter().find_map(|one| {
+        let first = one.split('/').next().unwrap_or_default();
+        Some(if one.split('/').any(|part| part == "..") {
+            format!("`{glob}` holds a `..` component; a waiver names paths inside the project")
+        } else if one.starts_with('/') {
+            format!("`{glob}` is absolute; a waiver is relative to the project root")
+        } else if first.len() == 2 && first.ends_with(':') {
+            format!("`{glob}` names a drive; a waiver is relative to the project root")
+        } else if first.is_empty() || first == "." || first.contains(GLOB_CHARACTERS) {
+            format!(
+                "`{glob}` does not start with a folder name, so it can waive files in every \
+                 folder; start it with the folder it leaves unchecked, such as `apps/x/tests/**`. \
+                 To leave the whole {} rung out, name it in `gate.without`",
+                rung.name()
+            )
+        } else {
+            return None;
+        })
+    })
+}
+
+/// The characters that make a path component a pattern rather than a name.
+const GLOB_CHARACTERS: &[char] = &['*', '?', '[', ']', '{', '}'];
+
+/// Past this many brace alternatives a waiver is refused, because a list that long is a mistake
+/// and expanding it costs more than it is worth.
+const MAX_ALTERNATIVES: usize = 256;
+
+/// Every string a glob's braces stand for, nested braces included, or `None` past
+/// [`MAX_ALTERNATIVES`]. A `{` with no matching `}` stays literal, as the glob compiler then
+/// refuses it.
+fn alternatives(glob: &str) -> Option<Vec<String>> {
+    let mut done = Vec::new();
+    let mut todo = vec![glob.to_owned()];
+    while let Some(one) = todo.pop() {
+        let Some((open, close, parts)) = outer_braces(&one) else {
+            done.push(one);
+            continue;
+        };
+        for part in parts {
+            todo.push(format!("{}{part}{}", &one[..open], &one[close + 1..]));
+        }
+        if done.len() + todo.len() > MAX_ALTERNATIVES {
+            return None;
+        }
+    }
+    Some(done)
+}
+
+/// The first balanced brace group: where it opens and closes, and its top-level alternatives.
+fn outer_braces(glob: &str) -> Option<(usize, usize, Vec<&str>)> {
+    let open = glob.find('{')?;
+    let (mut depth, mut start, mut parts) = (0usize, open + 1, Vec::new());
+    for (at, c) in glob.char_indices().skip_while(|(at, _)| *at < open) {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    parts.push(&glob[start..at]);
+                    return Some((open, at, parts));
+                }
+            }
+            ',' if depth == 1 => {
+                parts.push(&glob[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    None
 }
