@@ -162,7 +162,7 @@ pub(super) fn decide(
     loaded: &Loaded,
     pick: &Pick,
     results: &[UnitResult],
-    credit: &[UnitResult],
+    credit: &[&UnitResult],
 ) -> Decision {
     let own: Vec<_> = results.iter().map(|unit| Claim::of(loaded, unit)).collect();
     let carried: Vec<_> = credit.iter().map(|unit| Claim::of(loaded, unit)).collect();

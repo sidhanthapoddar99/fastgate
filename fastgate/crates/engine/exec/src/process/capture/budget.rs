@@ -7,17 +7,29 @@ use std::sync::{
 
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 
-/// A cumulative allowance charged before any reader retains a chunk.
+/// A cumulative allowance charged before any reader retains a chunk. Its clones share it.
 #[derive(Clone)]
-pub struct ByteBudget(Arc<AtomicUsize>);
+pub struct ByteBudget {
+    left: Arc<AtomicUsize>,
+    limit: usize,
+}
 
 impl ByteBudget {
     pub fn new(bytes: usize) -> Self {
-        Self(Arc::new(AtomicUsize::new(bytes.min(MAX_OUTPUT))))
+        let limit = bytes.min(MAX_OUTPUT);
+        Self {
+            left: Arc::new(AtomicUsize::new(limit)),
+            limit,
+        }
+    }
+
+    /// The bytes it allowed when it was made.
+    pub fn limit(&self) -> usize {
+        self.limit
     }
 
     pub(in crate::process) fn charge(&self, bytes: usize) -> bool {
-        self.0
+        self.left
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
                 left.checked_sub(bytes)
             })

@@ -95,12 +95,23 @@ impl Recorder {
         start_us: u64,
         end_us: u64,
     ) {
+        let dur = end_us.saturating_sub(start_us);
+        self.push_total(name, target, (start_us, end_us), dur);
+    }
+
+    /// Folds `total_us` spent on `name` within work that ran over `span` into its row, as one call.
+    pub(crate) fn push_total(
+        &self,
+        name: &'static str,
+        target: Option<String>,
+        (start_us, end_us): (u64, u64),
+        dur: u64,
+    ) {
         let role = self.role();
         let mut store = lock(&self.spans);
         let resolved_target = target.or_else(|| store.default_target.clone());
         let start = self.relative_us(start_us);
         let end = self.relative_us(end_us).max(start);
-        let dur = end.saturating_sub(start);
         store
             .aggregated
             .entry((role, resolved_target, name))

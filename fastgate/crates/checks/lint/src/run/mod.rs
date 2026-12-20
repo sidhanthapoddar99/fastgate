@@ -37,7 +37,7 @@ pub struct Ctx<'a> {
 pub use basis::{Basis, basis};
 pub use build_dir::{BuildDirFault, build_dir};
 use fastgate_exec::process::capture::WorkCheck;
-pub use report_budget::ReportBudget;
+pub use report_budget::{ReportBudget, ReportLimits};
 
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
@@ -47,6 +47,9 @@ pub struct Control<'a> {
     pub project: Option<&'a fastgate_store::ProjectId>,
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
+    /// What each unit's native reports may hold. Each unit gets its own allowance under them.
+    pub report_limits: Option<ReportLimits>,
+    /// The running unit's own allowance, which [`scoped`] makes from `report_limits`.
     pub report_budget: Option<&'a ReportBudget>,
     /// Keep the inherited mask when siblings have no coordinated CPU placement.
     pub inherit_affinity: bool,
@@ -109,6 +112,14 @@ pub(crate) fn scoped(unit: &Unit, ctx: Ctx<'_>, scope: Scope<'_>) -> Option<Unit
             )),
         );
     }
+    let budget = ctx.control.report_limits.map(ReportBudget::new);
+    let ctx = Ctx {
+        control: Control {
+            report_budget: budget.as_ref(),
+            ..ctx.control
+        },
+        ..ctx
+    };
     let mut result =
         match normalized(unit, ctx.root) {
             Ok(unit) => run_timed(&unit, &ctx, scope),

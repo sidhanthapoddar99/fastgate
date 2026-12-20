@@ -73,7 +73,10 @@ fn read_watched(
             Err(e) => return Err(format!("tool output could not be read: {e}")),
         };
         if !budget.charge(bytes) {
-            return Err("tool output exceeded the combined byte limit".into());
+            return Err(format!(
+                "tool output passed its limit of {}",
+                fastgate_base::format::bytes(budget.limit() as u64)
+            ));
         }
         // The charge above bounds what is kept. Growth doubles, because an exact reserve
         // reallocates on every chunk, and a heap that cannot grow in place copies it all each time.
@@ -163,7 +166,7 @@ mod tests {
             results
                 .iter()
                 .filter_map(|r| r.as_ref().err())
-                .all(|why| why.contains("combined byte limit"))
+                .all(|why| why.contains("passed its limit of 10 B"))
         );
     }
 
@@ -174,6 +177,9 @@ mod tests {
         let kept = read_bytes(output(), &ByteBudget::new(size)).expect("within the budget");
         assert_eq!(kept, vec![b'x'; size]);
         let refused = read_bytes(output(), &ByteBudget::new(size - 1)).unwrap_err();
-        assert!(refused.contains("combined byte limit"), "{refused}");
+        assert!(
+            refused.contains("passed its limit of 24.0 KiB"),
+            "{refused}"
+        );
     }
 }

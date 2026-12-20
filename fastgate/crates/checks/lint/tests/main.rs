@@ -9,6 +9,8 @@ mod evidence;
 #[cfg(unix)]
 mod inputs;
 #[cfg(unix)]
+mod report_limits;
+#[cfg(unix)]
 mod run;
 #[cfg(unix)]
 mod tsc_configs;

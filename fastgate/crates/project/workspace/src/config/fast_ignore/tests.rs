@@ -1,5 +1,11 @@
 use super::*;
+use std::cell::Cell;
 use std::fs;
+
+thread_local! {
+    /// How many times a decision looked for a rule file in a folder.
+    pub(super) static PROBES: Cell<usize> = const { Cell::new(0) };
+}
 
 fn rules(text: &str) -> FastIgnore {
     FastIgnore::parse([(".fastignore".into(), text.into())].into()).unwrap()
@@ -175,4 +181,22 @@ fn only_proven_blanket_exclusions_can_drop_a_parent_revision() {
     let own = rules("/work/*\n!/work/.keep").prefixed(Path::new("app"));
     assert!(own.excludes_new_children(Path::new("app/work"), |p| p == Path::new("app/work/.keep")));
     assert!(!own.excludes_new_children(dir, marker));
+}
+
+/// With an exception, a path is decided at each of its folders by the nearest rule file above
+/// that folder. The rule files above the path are found once, so a deeper path costs a probe per
+/// name, not one per name for each of its folders.
+#[test]
+fn a_deep_path_looks_for_rule_files_once_per_name() {
+    let ignores = rules("/logs/*\n!/logs/keep\n");
+    let names: Vec<String> = (0..20).map(|at| format!("d{at}")).collect();
+    let deep = PathBuf::from(names.join("/")).join("file.rs");
+    PROBES.set(0);
+    assert!(!ignores.skips(&deep, false));
+    let probes = PROBES.get();
+    assert!(probes <= 2 * (names.len() + 1), "{probes} probes");
+    // The same answers as before, whatever the depth.
+    assert!(ignores.skips(Path::new("logs/a/b/c.txt"), false));
+    assert!(ignores.keeps(Path::new("logs/keep"), false));
+    assert!(!ignores.skips(Path::new("app/logs/x"), false));
 }

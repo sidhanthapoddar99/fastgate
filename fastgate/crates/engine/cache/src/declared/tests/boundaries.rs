@@ -3,6 +3,7 @@ use super::*;
 #[cfg(unix)]
 mod links;
 mod outputs;
+mod routes;
 mod whole_reach;
 
 const CONFIG: &str = r#"

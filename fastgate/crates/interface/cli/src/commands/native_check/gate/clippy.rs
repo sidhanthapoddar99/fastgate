@@ -122,7 +122,7 @@ impl<'a> SharedClippy<'a> {
         loaded: &Loaded,
         repo: &Repo,
         pick: &Pick,
-    ) -> Borrowed {
+    ) -> Borrowed<'_> {
         let Some(evidence) = &self.evidence else {
             return Borrowed::default();
         };
@@ -137,7 +137,6 @@ impl<'a> SharedClippy<'a> {
                         .iter()
                         .any(|path| unit.covered_paths().contains(path))
             })
-            .cloned()
             .collect();
         let aliases = self.aliased(loaded, pick, evidence);
         let aliases = if !aliases.is_empty() && self.confirm(reference, loaded, repo) {
@@ -148,7 +147,12 @@ impl<'a> SharedClippy<'a> {
         Borrowed { aliases, credit }
     }
 
-    fn aliased(&self, loaded: &Loaded, pick: &Pick, evidence: &Evidence) -> Vec<SharedCheck> {
+    fn aliased<'e>(
+        &self,
+        loaded: &Loaded,
+        pick: &Pick,
+        evidence: &'e Evidence,
+    ) -> Vec<SharedCheck<'e>> {
         let mut shared = Vec::new();
         for job in pick.jobs(loaded) {
             let name = &job.unit.name;
@@ -167,8 +171,8 @@ impl<'a> SharedClippy<'a> {
                 continue;
             }
             shared.push(SharedCheck {
-                result: original.clone().reported_as(name),
-                source: original.name().to_owned(),
+                original,
+                name: name.clone(),
             });
         }
         shared
