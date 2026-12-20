@@ -165,9 +165,7 @@ pub(super) fn failure_block(f: &Failure) -> Vec<String> {
     };
     let mut lines = vec![single_line(&format!("{mark} {} {}", f.target, headline(f)))];
     lines.extend(
-        f.cause
-            .iter()
-            .skip(1)
+        more_cause(f)
             .take(MORE_CAUSE)
             .map(|l| format!("  {}", single_line(l.trim()))),
     );
@@ -191,18 +189,42 @@ pub(super) fn logged_failure(f: &Failure) -> Vec<String> {
     lines
 }
 
-/// A failure in one line: its case, where it failed and its first cause.
+/// A failure in one line: its case, where it failed, and its kind and gist as every view says
+/// them, with long values folded.
 pub(super) fn headline(f: &Failure) -> String {
     let mut line = f.case.clone();
     if let Some(at) = &f.location {
         line.push(' ');
         line.push_str(at);
     }
-    if let Some(cause) = f.cause.first() {
+    if let Some(said) = said(f) {
         line.push(' ');
-        line.push_str(cause.trim());
+        line.push_str(&said);
     }
     single_line(&line)
+}
+
+/// `assertion: create returns 201`. The kind is left out where it says nothing that `✗` does not.
+fn said(f: &Failure) -> Option<String> {
+    use fastgate_diag::cause::Kind;
+    let read = read(f);
+    let gist = read.gist?;
+    Some(match read.kind {
+        Kind::Failed | Kind::NotRun => gist,
+        kind => format!("{}: {gist}", kind.word()),
+    })
+}
+
+fn read(f: &Failure) -> fastgate_diag::cause::Read {
+    let why = f.why.map(|w| w.name());
+    fastgate_diag::cause::read(&f.cause, Some(f.status.name()), why)
+}
+
+/// The cause lines after the headline: from the second, or from the first when the headline
+/// folded a value of it, so an agent loses no value the headline left out.
+fn more_cause(f: &Failure) -> impl Iterator<Item = &String> {
+    let said = f.cause.iter().filter(|l| !l.trim().is_empty());
+    said.skip(usize::from(!read(f).folded))
 }
 
 /// The agent's end: the verdict line, the failures that fit under `max` lines with the start line

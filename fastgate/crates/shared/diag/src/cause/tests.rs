@@ -23,6 +23,7 @@ fn two_short_values_are_the_gist_and_their_difference_is_found() {
 fn the_words_of_an_assertion_are_its_gist() {
     let read = of(&["assertion `left == right` failed: create returns 201", "  left: 409", " right: 201"]);
     assert_eq!(read.gist.as_deref(), Some("create returns 201"));
+    assert!(!read.folded);
     assert_eq!(read.sides.and_then(|s| s.differs), Some(0));
 }
 
@@ -30,6 +31,7 @@ fn the_words_of_an_assertion_are_its_gist() {
 fn a_long_printed_value_is_folded_in_the_gist_and_laid_out_in_the_message() {
     let read = of(&[OUTPUT, "  left: Some(0)", " right: Some(0)"]);
     assert_eq!(read.gist.as_deref(), Some("Output {…}"));
+    assert!(read.folded);
     assert_eq!(read.sides.as_ref().and_then(|s| s.differs), None);
     let message = read.message.join("\n");
     let expected = r#"assertion `left != right` failed: Output {

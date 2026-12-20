@@ -101,6 +101,9 @@ pub struct Read {
     pub sides: Option<Sides>,
     /// The message without the lines of the sides, laid out to read.
     pub message: Vec<String>,
+    /// The gist folded a long value of the message's first line, so a reader who needs every
+    /// value reads that line too.
+    pub folded: bool,
 }
 
 impl Read {
@@ -132,7 +135,10 @@ pub fn read(lines: &[String], status: Option<&str>, why: Option<&str>) -> Read {
     let sides = sides.map(|(sides, _)| sides);
     let first = words.first().map(|l| without_log(l.trim()));
     let message: Vec<String> = words.iter().flat_map(|l| lay(l.trim())).collect();
+    let said = first.map(|first| unframed(first).unwrap_or(first));
+    let folded = said.is_some_and(|said| fold(said, FOLD) != said);
     Read {
+        folded,
         kind: kind(first, sides.is_some(), status, why),
         gist: gist(first, sides.as_ref()),
         sides,
