@@ -392,6 +392,13 @@ impl Repo {
         Ok(self.below_root(all))
     }
 
+    /// [`Repo::tracked`] without the files deleted from disk. A check of the config against the
+    /// project's files reads this, because the working tree is the truth: a tracked file whose
+    /// deletion is not yet staged is gone. Each name costs one `lstat`.
+    pub fn tracked_on_disk(&self) -> fastgate_diag::Result<Vec<String>> {
+        self.on_disk(self.tracked()?)
+    }
+
     /// The canonical Git directory shared by linked worktrees. The path the opening call printed
     /// is resolved again here, so no second git call is needed.
     pub fn common_dir(&self) -> fastgate_diag::Result<PathBuf> {

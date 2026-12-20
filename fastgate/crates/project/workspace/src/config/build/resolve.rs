@@ -50,6 +50,8 @@ pub struct Config {
     pub log: Log,
     /// `[gate] without`: the rungs the project leaves empty on purpose, each once, in order.
     pub gate_without: Vec<crate::config::keys::gate::GateRung>,
+    /// `[gate.without-paths]`: the changed sources each rung leaves unchecked on purpose.
+    pub gate_without_paths: super::gate::WithoutPaths,
     /// `[merge]`: where `fastgate merge` lands branches and the commands around it.
     pub merge: Merge,
     /// Everything selection needs.
@@ -276,6 +278,8 @@ pub fn resolve(
     super::skips::apply(file, today, &mut runs, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
+    let gate_without_paths =
+        super::gate::without_paths(&file.gate.without_paths, &gate_without, &mut faults);
     if !faults.is_empty() {
         return Err(faults);
     }
@@ -293,6 +297,7 @@ pub fn resolve(
             fail_fast: resolver.fail_fast(),
             log,
             gate_without,
+            gate_without_paths,
             merge: Merge::of(&file.merge),
             model: model.into(),
             fresh_results,

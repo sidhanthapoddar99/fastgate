@@ -4,6 +4,10 @@
 [cache.data-names]
 "scripts/copy.ts" = ["build"]
 
+# The every-key sample leaves the lint rung out, so the lint waiver lives here.
+[gate.without-paths]
+lint = ["scripts/**"]
+
 [boundary.tools]
 paths = ["**"]
 runner = "pytest"

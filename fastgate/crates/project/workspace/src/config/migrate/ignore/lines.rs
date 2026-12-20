@@ -5,7 +5,7 @@ use super::layout;
 use crate::config::{FastIgnore, load::FASTIGNORE};
 use crate::git::{Repo, in_a_checkout};
 use std::{collections::BTreeMap, path::Path};
-use toml_edit::{DocumentMut, Item};
+use toml_edit::DocumentMut;
 
 #[derive(Default)]
 pub(super) struct Rules {
@@ -18,16 +18,17 @@ impl Rules {
         self.exclude.is_some() || self.include.is_some()
     }
 
-    pub(super) fn take(&mut self, doc: &mut DocumentMut, path: &Path) -> Result<(), String> {
-        let Some(cache) = doc.get_mut("cache").and_then(Item::as_table_like_mut) else {
-            return Ok(());
-        };
-        for (key, list) in [
-            ("exclude", &mut self.exclude),
-            ("include-ignored", &mut self.include),
-        ] {
-            let Some(entry) = cache.remove(key) else {
-                continue;
+    /// Moves the old cache keys out of `doc` and returns the comments that went with them.
+    pub(super) fn take(
+        &mut self,
+        doc: &mut DocumentMut,
+        path: &Path,
+    ) -> Result<Vec<String>, String> {
+        let removed = super::cache_table::remove(doc, &["exclude", "include-ignored"]);
+        for (key, entry) in removed.entries {
+            let list = match key.as_str() {
+                "exclude" => &mut self.exclude,
+                _ => &mut self.include,
             };
             if list.is_some() {
                 return Err(format!(
@@ -42,7 +43,7 @@ impl Rules {
             }
             *list = Some(items);
         }
-        Ok(())
+        Ok(removed.dropped)
     }
 
     pub(super) fn convert(self, root: &Path, start: &str, legacy: bool) -> Result<String, String> {

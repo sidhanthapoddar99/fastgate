@@ -314,6 +314,7 @@ Every error code, its exit code and its title:
   FG9017  3  a language is checked on one gate rung only
   FG9018  3  the TypeScript checker of a tsc target
   FG9019  3  a lint run's report is full
+  FG9020  3  a gate.without-paths glob matches no tracked file
 next: fastgate explain FG1001
 --- stderr
 
@@ -322,8 +323,8 @@ exit: Some(2)
 --- stdout
 --- stderr
 error[FG1005]: no error code is `FG0000`
-  = note: the closest match is `FG9009`
-  hint: run fastgate explain FG9009
+  = note: the closest match is `FG9020`
+  hint: run fastgate explain FG9020
 
 $ fastgate explain FG0000 --json
 exit: Some(2)
@@ -341,11 +342,11 @@ exit: Some(2)
       "title": "no error code has this id",
       "cause": "no error code is `FG0000`",
       "location": null,
-      "next": "fastgate explain FG9009",
+      "next": "fastgate explain FG9020",
       "notes": [
-        "the closest match is `FG9009`"
+        "the closest match is `FG9020`"
       ],
-      "rendered": "error[FG1005]: no error code is `FG0000`\n  = note: the closest match is `FG9009`\n  hint: run fastgate explain FG9009\n"
+      "rendered": "error[FG1005]: no error code is `FG0000`\n  = note: the closest match is `FG9020`\n  hint: run fastgate explain FG9020\n"
     }
   ],
   "next": []

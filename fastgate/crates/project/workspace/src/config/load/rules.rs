@@ -75,22 +75,25 @@ fn read(
     if !path.ends_with(FASTIGNORE) || !fastgate_base::path::checkout_label(name) {
         return Err(error("expected a project-relative .fastignore file".into()));
     }
+    if files.contains_key(name) {
+        return Ok(true);
+    }
+    // The working tree is the truth: a tracked file deleted from disk is gone, even before the
+    // deletion is staged, as `fastgate config migrate` leaves the old `.fastgate/.fastignore`.
+    let exists =
+        inspect::regular(root, path).map_err(|e| error(format!("cannot load `{name}`: {e}")))?;
+    let at = root.join(path);
+    if !exists {
+        found.files.insert(at.clone(), ConfigFile::Optional);
+        found.absent(&at);
+        return Ok(false);
+    }
     if path.iter().any(|part| part == ".fastgate") {
         return Err(error(format!(
             "`{name}` is under .fastgate/. Move the file outside that folder. Use `fastgate config migrate` for the old project layout."
         )));
     }
-    if files.contains_key(name) {
-        return Ok(true);
-    }
-    let exists =
-        inspect::regular(root, path).map_err(|e| error(format!("cannot load `{name}`: {e}")))?;
-    let path = root.join(path);
-    if !exists {
-        found.files.insert(path.clone(), ConfigFile::Optional);
-        found.absent(&path);
-        return Ok(false);
-    }
+    let path = at;
     found.files.insert(path.clone(), ConfigFile::Required);
     if let Some(text) = found.read_file(&path) {
         files.insert(name.to_owned(), text);

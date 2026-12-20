@@ -2,7 +2,8 @@
 //! an edit to a file of that language.
 
 use crate::commands::native_check::Kind;
-use fastgate_diag::{Diagnostic, codes::lint::ONE_RUNG};
+use fastgate_diag::Diagnostic;
+use fastgate_diag::codes::lint::{ONE_RUNG, WAIVER_MATCHES_NOTHING};
 use fastgate_workspace::check::{Language, Tool, Unit};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::keys::gate::GateRung;
@@ -63,14 +64,49 @@ pub(super) fn warnings(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
                         && by.language == one.language
                         && overlap(&one.unit.root, &by.unit.root)
                 });
+            // A file the other rung leaves unchecked on purpose needs no unit there.
+            let without = &loaded.config.gate_without_paths;
             let holds = || {
                 tracked.iter().any(|path| {
                     Language::of_path(path) == Some(one.language)
                         && one.unit.from_root(path).is_some()
+                        && without.waives(other, path).is_none()
                 })
             };
             let runs = !loaded.config.gate_without.contains(&other);
             (runs && !answered && holds()).then(|| warning(loaded, one, other))
+        })
+        .collect()
+}
+
+/// One warning per `[gate.without-paths]` glob that no tracked file matches, at the glob, because
+/// such a glob is stale or misspelled and waives nothing it was meant to.
+pub(super) fn stale_waivers(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
+    let without = &loaded.config.gate_without_paths;
+    GateRung::ALL
+        .into_iter()
+        .flat_map(|rung| {
+            let patterns = without.patterns(rung);
+            let mut matched = vec![false; patterns.len()];
+            for path in tracked {
+                if matched.iter().all(|seen| *seen) {
+                    break;
+                }
+                for i in without.matching(rung, path) {
+                    matched[i] = true;
+                }
+            }
+            (patterns.iter().zip(matched))
+                .filter(|(_, seen)| !seen)
+                .map(move |(pattern, _)| {
+                    let why = format!(
+                        "the `gate.without-paths.{}` glob `{}` matches no tracked file",
+                        rung.name(),
+                        pattern.glob
+                    );
+                    Diagnostic::warning(&WAIVER_MATCHES_NOTHING, why).at(pattern.source.clone())
+                })
+                .collect::<Vec<_>>()
         })
         .collect()
 }

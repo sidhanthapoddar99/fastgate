@@ -932,6 +932,7 @@ fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
     );
     assert!(!out2.contains("to use the project's own value"), "{out2}");
 }
+mod migrated;
 mod reserve;
 
 #[test]

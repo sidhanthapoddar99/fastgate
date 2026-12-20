@@ -360,6 +360,8 @@ fn a_whole_unit_cannot_be_covered_by_a_different_native_check() {
     assert_eq!(units(&doc), ["narrow-types"], "{doc}");
 }
 
+/// The check itself sees `web/b.ts` change under it and refuses with that name. The parent's later
+/// look sees the same drift, and keeps the child's cause rather than a general one.
 #[test]
 fn missing_receipts_and_input_drift_fail_closed_with_the_base() {
     let sample = fixture();
@@ -381,7 +383,15 @@ fn missing_receipts_and_input_drift_fail_closed_with_the_base() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|d| { d["cause"].as_str().unwrap().contains("baseline") }),
+            .any(|d| d["code"] == "FG9013" && d["cause"].as_str().unwrap().contains("web/b.ts")),
+        "{doc}"
+    );
+    assert!(
+        !doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["cause"].as_str().unwrap().contains("baseline")),
         "{doc}"
     );
 }
