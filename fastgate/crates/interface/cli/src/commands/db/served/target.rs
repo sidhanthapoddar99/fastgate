@@ -193,6 +193,10 @@ impl Session for Open {
         self.0.target().drop(&copy.name)
     }
 
+    fn refused(&self, failed: &std::collections::BTreeSet<String>) -> Vec<(String, String)> {
+        self.0.target().refused(failed)
+    }
+
     fn close(&self) -> Vec<Diagnostic> {
         self.0.close()
     }

@@ -32,7 +32,8 @@ const OUTCOME_LIMIT: usize = CASE_CAPTURE;
 pub(super) struct Case {
     pub id: CaseId,
     pub binary: Arc<Binary>,
-    name: String,
+    /// The test's name in its binary, which its database copy is made for.
+    pub name: String,
     ignored: bool,
 }
 

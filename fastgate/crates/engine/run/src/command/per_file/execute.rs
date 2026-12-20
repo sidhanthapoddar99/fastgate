@@ -73,6 +73,12 @@ impl Launch<'_> {
             finished = Some(done);
             retired
         });
+        let failed = result
+            .as_ref()
+            .is_ok_and(|row| matches!(row.reported, Reported::Failed | Reported::TimedOut));
+        if let Some(database) = self.database.filter(|_| failed) {
+            database.failed(self.file);
+        }
         let mut result = match result {
             Ok(row) => Completed {
                 row: Some(row),

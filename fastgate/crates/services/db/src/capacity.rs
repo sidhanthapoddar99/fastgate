@@ -165,7 +165,7 @@ fn wait_for_room<T>(
 }
 
 /// Standalone sessions and worker groups already reserve their connections for the whole run.
-fn per_case(rf: &RunFile) -> bool {
+pub(crate) fn per_case(rf: &RunFile) -> bool {
     rf.within.is_some() && rf.createdb_cases.is_empty()
 }
 

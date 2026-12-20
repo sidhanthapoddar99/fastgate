@@ -212,20 +212,31 @@ pub(crate) fn connect(url: &str) -> Conn {
 
 /// [`connect`], with the server's refusal as an error.
 pub(crate) fn try_connect(url: &str) -> Result<Conn, fastgate_db::wire::PgError> {
+    Conn::connect(&target_of(url))
+}
+
+/// A connection from `url` as a project's own tool opens it, such as a migration that signs in
+/// with the superuser's URL: it takes none of the broker's places.
+pub(crate) fn connect_as_project(url: &str) -> Conn {
+    Conn::connect_as_project(&target_of(url)).expect("connects")
+}
+
+fn target_of(url: &str) -> Target {
     let rest = url.strip_prefix("postgresql://").expect("a URL");
     let rest = rest.split_once('?').map_or(rest, |(r, _)| r);
     let (auth, rest) = rest.split_once('@').expect("auth");
     let (user, password) = auth.split_once(':').expect("password");
     let (hostport, database) = rest.split_once('/').expect("database");
     let (host, port) = hostport.split_once(':').expect("port");
-    Conn::connect(&Target {
+    Target {
         host: host.into(),
         port: port.parse().expect("port"),
         user: user.into(),
         password: Some(password.into()),
         database: database.into(),
         timeout: Duration::from_secs(10),
-    })
+        until: None,
+    }
 }
 
 /// Wait for a process on the other side of a fixture barrier to publish its marker.

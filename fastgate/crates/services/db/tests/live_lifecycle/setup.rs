@@ -57,9 +57,10 @@ pub(super) fn registered_targets_share_small_servers(root: &Path) {
         command: vec!["false".into()],
         cases: vec!["refused".into()],
     });
-    let open = || open_target(&db, &lease, Instant::now());
-    let first = open().unwrap();
-    let second = open().unwrap();
+    // The first two get time to build the template; the third must find no room at once.
+    let open = |wait: u64| open_target(&db, &lease, Instant::now() + Duration::from_secs(wait));
+    let first = open(60).unwrap();
+    let second = open(60).unwrap();
     // A failed hook must return the only available case reservation.
     let error = first.copy("refused").unwrap_err();
     assert_eq!(error.code.id, fastgate_diag::codes::db::HOOK_FAILED.id);
@@ -67,7 +68,7 @@ pub(super) fn registered_targets_share_small_servers(root: &Path) {
         let (name, _) = target.copy(HELPER).unwrap();
         target.drop(&name).unwrap();
     }
-    let third = open().expect_err("one case must still fit");
+    let third = open(0).expect_err("one case must still fit");
     assert_eq!(third.code.id, fastgate_diag::codes::db::SERVER_FULL.id);
     assert!(first.close().is_empty());
     assert!(second.close().is_empty());
@@ -165,4 +166,56 @@ pub(super) fn a_short_server_runs_fewer_cases_at_once(root: &Path) {
         target.drop(&name).unwrap();
     });
     assert!(target.close().is_empty());
+}
+
+/// A template build's connections count as one case's room. Two targets share a server with room
+/// for one case of three beside their registrations. While the second target's build holds three
+/// connections, the first target's case waits; once the build ends, the case gets all three, which
+/// it could not when the build's connections went uncounted.
+pub(super) fn a_template_build_holds_one_cases_room(root: &Path) {
+    let (marks, mut first) = scenario(root);
+    first.server.max_connections = 10;
+    first.connections_per_case = 3;
+    let mut second = first.clone();
+    second
+        .build_env
+        .insert("FG_HELPER".into(), "build-pool".into());
+    second
+        .build_env
+        .insert("FG_MARKS".into(), marks.display().to_string());
+    let lease = common::admit(&db_dir(), root);
+    let until = Instant::now() + Duration::from_secs(120);
+    let opened_first = open_target(&first, &lease, until).unwrap();
+    let first = &opened_first;
+    let building = marks.join("building");
+    std::thread::scope(|scope| {
+        let (opened, second_open) = std::sync::mpsc::channel();
+        let second = &second;
+        let lease = &lease;
+        scope.spawn(move || opened.send(open_target(second, lease, until)).unwrap());
+        wait_until(
+            || building.exists().then_some(()),
+            || "the second target's build did not open its connections".into(),
+        );
+        let (sent, case) = std::sync::mpsc::channel();
+        scope.spawn(move || sent.send(first.copy(HELPER)).unwrap());
+        let early = case.recv_timeout(Duration::from_millis(500));
+        assert!(
+            early.is_err(),
+            "a case started beside the build's connections"
+        );
+        std::fs::write(marks.join("release"), "").unwrap();
+        let second = second_open.recv().unwrap().expect("the build ends");
+        let (name, bound) = case
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the case starts once the build ended")
+            .unwrap();
+        let held: Vec<_> = (0..3)
+            .map(|_| connect(&bound.set["DATABASE_URL"]))
+            .collect();
+        drop(held);
+        first.drop(&name).unwrap();
+        assert!(second.close().is_empty());
+    });
+    assert!(opened_first.close().is_empty());
 }

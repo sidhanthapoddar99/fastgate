@@ -274,6 +274,20 @@ fn remove_owned(id: &str) -> fastgate_diag::Result<()> {
     Ok(())
 }
 
+/// What the container `id` wrote since `since`: the server's own log. `None` when Docker cannot
+/// give it, as with a log driver that keeps nothing.
+pub(crate) fn logs(id: &str, since: std::time::SystemTime) -> Option<String> {
+    let since = since.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let since = since.saturating_sub(1).to_string();
+    let out = docker(&["logs", "--since", &since, id]).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut text = String::from_utf8_lossy(&out.stderr).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stdout));
+    Some(text)
+}
+
 /// Whether the Docker daemon answers.
 pub(crate) fn available() -> fastgate_diag::Result<()> {
     let out = docker(&["version", "--format", "{{.Server.Version}}"])?;

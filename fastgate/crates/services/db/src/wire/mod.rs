@@ -31,6 +31,9 @@ pub struct Target {
     pub database: String,
     /// How long connecting, and each read or write, may take.
     pub timeout: Duration,
+    /// The deadline of the target that waits, when the broker signs in: a wait for one of the
+    /// broker's own places ends there.
+    pub until: Option<std::time::Instant>,
 }
 
 impl std::fmt::Debug for Target {
@@ -68,8 +71,8 @@ pub struct Conn {
 }
 
 impl Conn {
+    /// Signs in to `target`. The broker's own sign-ins take one of its places first.
     pub fn connect(target: &Target) -> Result<Self, PgError> {
-        let (host, port) = (target.host.as_str(), target.port);
         let mut admission = None;
         if target.user == crate::server::USER {
             use crate::server::admin::Traffic;
@@ -78,8 +81,21 @@ impl Conn {
             } else {
                 Traffic::Schema
             };
-            admission = Some(crate::server::admin::take(port, traffic)?);
+            let place = crate::server::admin::take(target.port, traffic, target.until);
+            admission = Some(place.map_err(PgError::of_wait)?);
         }
+        Self::open(target, admission)
+    }
+
+    /// Signs in to `target` as a project's own tool does, such as a migration in a template build
+    /// with the superuser's URL: with none of the broker's places.
+    #[cfg(feature = "test-fixtures")]
+    pub fn connect_as_project(target: &Target) -> Result<Self, PgError> {
+        Self::open(target, None)
+    }
+
+    fn open(target: &Target, admission: Option<crate::lock::Held>) -> Result<Self, PgError> {
+        let (host, port) = (target.host.as_str(), target.port);
         let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
             .next()
             .ok_or_else(|| PgError::Io(format!("{host}:{port} resolves to nothing")))?;

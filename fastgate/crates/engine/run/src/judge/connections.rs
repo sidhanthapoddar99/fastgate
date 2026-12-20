@@ -8,7 +8,8 @@ use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_workspace::config::Run;
 use std::collections::BTreeSet;
 
-/// How PostgreSQL words SQLSTATE 53300, `too_many_connections`, for the role a case signs in as.
+/// How PostgreSQL words SQLSTATE 53300, `too_many_connections`, for the role a case signs in as,
+/// in its English messages.
 const ROLE: &str = "too many connections for role";
 
 /// How it words the same refusal for a database or for the whole server.
@@ -18,57 +19,106 @@ const SERVER: [&str; 3] = [
     "sorry, too many clients already",
 ];
 
+/// The refusal's SQLSTATE, which a client shows whatever language the server speaks, and the
+/// condition's name, which drivers use for its error class.
+const CODE: &str = "53300";
+const CONDITION: [&str; 2] = ["too_many_connections", "toomanyconnections"];
+
 /// The longest line of a case's output that the cause repeats, in characters.
 const LONGEST: usize = 300;
 
+/// Whose limit a refusal met.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The case's role, so `connections-per-case`.
+    Role,
+    /// The database's or the server's, so `[db] max-connections`.
+    Server,
+    /// One of the two: the client showed only the SQLSTATE.
+    Either,
+}
+
 /// The fault of the first failed case in `rows` whose output holds the server's refusal, with how
-/// many more cases met it. `None` when the target has no database or no case met it.
+/// many more cases met it. `None` when the target has no database or no case met it. `rows` may
+/// hold a case twice, as a report's row and as the row streamed while it ran, which keeps more of
+/// its output; a case counts once.
 pub(crate) fn fault<'a>(
     run: &Run,
     rows: impl IntoIterator<Item = &'a CaseResult>,
 ) -> Option<Diagnostic> {
-    let (database, per_case) = (run.database.as_deref()?, run.connections_per_case?);
+    run.database.as_ref()?;
     let mut seen = BTreeSet::new();
     let mut met = rows
         .into_iter()
         .filter(|row| matches!(row.reported, Reported::Failed | Reported::TimedOut))
-        .filter(|row| seen.insert(&row.id))
-        .filter_map(|row| refused(row).map(|line| (row, line)));
-    let ((first, (line, by_role)), more) = (met.next()?, met.count());
-    let mut fault = Diagnostic::error(
-        &code::CASE_CONNECTIONS,
-        format!(
-            "case `{}` was refused a database connection: {line}",
-            first.id
-        ),
-    );
-    fault = fault.note(if by_role {
-        format!(
-            "each case of the database `{database}` may hold {per_case} connections at once; \
-             set `connections-per-case` on `[database.{database}]` to the most one case opens \
-             at once, such as its pool's size"
-        )
-    } else {
-        "the test server had no free connection; raise `[db] max-connections` in the global \
-         config, then stop the server with `fastgate db gc --stop`"
-            .to_owned()
-    });
+        .filter_map(|row| refused(row).map(|line| (row, line)))
+        .filter(|(row, _)| seen.insert(&row.id));
+    let ((first, (line, refusal)), more) = (met.next()?, met.count());
+    let mut fault = case_fault(run, &first.id.0, &line, refusal)?;
     if more > 0 {
         fault = fault.note(format!("{more} more case(s) were refused the same way"));
     }
     Some(fault)
 }
 
-/// The line of the case's output or message that holds a refusal, and whether it was its role's.
-fn refused(row: &CaseResult) -> Option<(String, bool)> {
+/// FG7022 for the case `id` of `run`, refused as `line` says.
+pub(crate) fn case_fault(run: &Run, id: &str, line: &str, refusal: Refusal) -> Option<Diagnostic> {
+    let (database, per_case) = (run.database.as_deref()?, run.connections_per_case?);
+    let role = format!(
+        "each case of the database `{database}` may hold {per_case} connections at once; set \
+         `connections-per-case` on `[database.{database}]` to the most one case opens at once, \
+         such as its pool's size"
+    );
+    let server = "the test server had no free connection; raise `[db] max-connections` in the \
+                  global config, then stop the server with `fastgate db gc --stop`";
+    let fault = Diagnostic::error(
+        &code::CASE_CONNECTIONS,
+        format!("case `{id}` was refused a database connection: {line}"),
+    );
+    Some(match refusal {
+        Refusal::Role => fault.note(role),
+        Refusal::Server => fault.note(server),
+        Refusal::Either => fault
+            .note("the client showed only SQLSTATE 53300, which PostgreSQL gives for both limits")
+            .note(role)
+            .note(server),
+    })
+}
+
+/// The line of the case's output or message that holds a refusal, and whose limit it met.
+fn refused(row: &CaseResult) -> Option<(String, Refusal)> {
     let text = [
         row.output.as_str(),
         row.message.as_deref().unwrap_or_default(),
     ];
-    text.into_iter().flat_map(str::lines).find_map(|line| {
-        let by_role = line.contains(ROLE);
-        (by_role || SERVER.iter().any(|said| line.contains(said))).then(|| (cut(line), by_role))
-    })
+    text.into_iter()
+        .flat_map(str::lines)
+        .find_map(|line| refusal(line).map(|met| (cut(line), met)))
+}
+
+/// Whose limit `line` says a connection met, when it reports SQLSTATE 53300.
+pub(crate) fn refusal(line: &str) -> Option<Refusal> {
+    if line.contains(ROLE) {
+        return Some(Refusal::Role);
+    }
+    if SERVER.iter().any(|said| line.contains(said)) {
+        return Some(Refusal::Server);
+    }
+    let lower = line.to_ascii_lowercase();
+    let named = CONDITION.iter().any(|name| lower.contains(name));
+    (named || code_shown(&lower)).then_some(Refusal::Either)
+}
+
+/// Whether `lower` shows the code 53300 as an SQLSTATE: the five digits alone, not part of a
+/// longer number, on a line that says it shows a state or a code.
+fn code_shown(lower: &str) -> bool {
+    let labelled = lower.contains("sqlstate") || lower.contains("code");
+    labelled
+        && lower.match_indices(CODE).any(|(at, _)| {
+            let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+            !digit(lower[..at].chars().next_back())
+                && !digit(lower[at + CODE.len()..].chars().next())
+        })
 }
 
 fn cut(line: &str) -> String {
@@ -161,6 +211,55 @@ mod tests {
                     attribute";
         let fault = fault(&run(Some("main")), &[failed("a", full)]).expect("a fault");
         assert!(fault.notes[0].contains("[db] max-connections"), "{fault:?}");
+    }
+
+    /// A server or client that speaks another language words the refusal its own way, but every
+    /// client shows its SQLSTATE or its condition's name.
+    #[test]
+    fn a_refusal_in_another_language_is_found_by_its_code() {
+        let shown = [
+            "FATAL: demasiadas conexiones para el rol «fgc_ab12» (SQLSTATE 53300)",
+            "error: zu viele Verbindungen für Rolle »fgc_ab12« { code: '53300' }",
+            "asyncpg.exceptions.TooManyConnectionsError: trop de connexions",
+        ];
+        for line in shown {
+            let fault = fault(&run(Some("main")), &[failed("a", line)]).expect(line);
+            assert_eq!(fault.code.id, "FG7022", "{line}");
+            assert!(
+                fault
+                    .notes
+                    .iter()
+                    .any(|n| n.contains("connections-per-case"))
+            );
+            assert!(
+                fault
+                    .notes
+                    .iter()
+                    .any(|n| n.contains("[db] max-connections"))
+            );
+        }
+        for other in [
+            "took 53300 ms",
+            "code 153300",
+            "SQLSTATE 533001",
+            "port 53300",
+        ] {
+            assert!(
+                fault(&run(Some("main")), &[failed("a", other)]).is_none(),
+                "{other}"
+            );
+        }
+    }
+
+    /// A report's row can keep less of a case's output than the row streamed while it ran; the
+    /// refusal in either counts, once.
+    #[test]
+    fn a_refusal_kept_only_in_the_streamed_row_counts_once() {
+        let report = failed("b", "the baseline did not start");
+        let streamed = failed("b", "FATAL:  too many connections for role \"fgc_ab12\"");
+        let fault = fault(&run(Some("main")), [&report, &streamed, &streamed]).expect("found");
+        assert!(fault.cause.contains("too many connections for role"));
+        assert_eq!(fault.notes.len(), 1, "{fault:?}");
     }
 
     #[test]

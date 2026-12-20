@@ -55,6 +55,13 @@ pub trait Session: Send + Sync {
     /// cannot be dropped either time is stranded: its reservation may hold the server's room.
     fn drop(&self, copy: &Copy) -> fastgate_diag::Result<()>;
 
+    /// The cases among `failed`, by the label their copy was made for, whose connection the server
+    /// refused for the limit of their copy, each with the server's own line. Empty when the server
+    /// cannot tell.
+    fn refused(&self, _failed: &std::collections::BTreeSet<String>) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
     /// Ends the session with every copy that is left, and says what it could not end. A later call
     /// does nothing.
     fn close(&self) -> Vec<Diagnostic>;

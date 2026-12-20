@@ -91,6 +91,7 @@ fn lifecycle_live() {
     setup::a_copy_registers_each_name_before_it_exists(root);
     setup::a_case_gets_its_declared_connections_at_every_width(root);
     setup::a_short_server_runs_fewer_cases_at_once(root);
+    setup::a_template_build_holds_one_cases_room(root);
     broker::a_run_that_registers_beside_busy_cases_waits_its_turn(root);
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
@@ -246,6 +247,7 @@ fn an_ended_run_makes_no_more_copies(root: &Path) {
 fn helper() {
     match std::env::var("FG_HELPER").as_deref() {
         Ok("build") => build(),
+        Ok("build-pool") => build_pool(),
         Ok("case") if std::env::var("FASTGATE_DB_HOOK").as_deref() == Ok("before-rename") => {
             let mut db = connect(&std::env::var("FASTGATE_DB_BASE_URL").unwrap());
             let schemas = std::env::var("FASTGATE_DB_SCHEMAS").unwrap();
@@ -274,6 +276,21 @@ fn helper() {
         }
         _ => {}
     }
+}
+
+/// A build that holds three connections, as a migration tool's pool does with the superuser's URL
+/// it is given, until the test lets it go on.
+fn build_pool() {
+    let base = std::env::var("FASTGATE_DB_BASE_URL").expect("base url");
+    let marks = PathBuf::from(std::env::var_os("FG_MARKS").expect("marks"));
+    let pool: Vec<_> = (0..3).map(|_| common::connect_as_project(&base)).collect();
+    std::fs::write(marks.join("building"), "").unwrap();
+    wait_until(
+        || marks.join("release").exists().then_some(()),
+        || "the test did not let the build go on".into(),
+    );
+    drop(pool);
+    build();
 }
 
 fn build() {

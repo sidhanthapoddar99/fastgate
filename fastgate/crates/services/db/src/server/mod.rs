@@ -31,6 +31,10 @@ const SPEED_SETTINGS: [&str; 3] = [
     "full_page_writes=off",
 ];
 
+/// Each log line names its SQLSTATE and its role, so a case's refused connection can be found in
+/// the server's log whatever language the server speaks.
+const LOG_PREFIX: &str = "log_line_prefix=%m [%p] %e %u ";
+
 /// The user the broker signs in as. The image makes it the server's superuser.
 pub const USER: &str = "fastgate";
 
@@ -53,6 +57,7 @@ impl Spec {
     pub fn all_settings(&self) -> Vec<String> {
         let mut all = self.settings.clone();
         all.extend(SPEED_SETTINGS.iter().map(|s| s.to_string()));
+        all.push(LOG_PREFIX.to_owned());
         let reserved = self
             .settings
             .iter()
@@ -137,6 +142,17 @@ impl Server {
         management(self.record.shards[index].port, &self.password)
     }
 
+    /// As [`Server::management`], for a target whose wait for the broker's place ends at `until`.
+    pub(crate) fn management_until(
+        &self,
+        index: usize,
+        until: Option<std::time::Instant>,
+    ) -> Result<Conn, crate::wire::PgError> {
+        let mut target = self.target(index, ident::MANAGEMENT_DB);
+        target.until = until;
+        Conn::connect(&target)
+    }
+
     /// How to reach shard `index` as the broker, in `database`.
     pub fn target(&self, index: usize, database: &str) -> Target {
         target(self.record.shards[index].port, &self.password, database)
@@ -152,6 +168,7 @@ pub fn target(port: u16, password: &str, database: &str) -> Target {
         password: Some(password.into()),
         database: database.into(),
         timeout: Duration::from_secs(30),
+        until: None,
     }
 }
 

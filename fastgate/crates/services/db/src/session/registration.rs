@@ -110,11 +110,12 @@ pub(super) fn record(
     server: &Server,
     row: &RunRow,
     room: (u32, Option<u32>),
+    until: Option<std::time::Instant>,
 ) -> fastgate_diag::Result<()> {
     let mut connections = (0..server.record.shards.len())
         .map(|shard| {
             server
-                .management(shard)
+                .management_until(shard, until)
                 .map_err(|e| sql_error("reach the management database", &e))
         })
         .collect::<fastgate_diag::Result<Vec<_>>>()?;

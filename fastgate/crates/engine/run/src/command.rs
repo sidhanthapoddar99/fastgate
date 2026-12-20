@@ -106,6 +106,12 @@ impl Runner for CommandRunner<'_> {
                 ctx.launcher.freeze().is_ok()
             })
         };
+        let failed = ended
+            .as_ref()
+            .is_ok_and(|end| end.exit != Some(0) || end.killed);
+        if let Some(database) = database.as_ref().filter(|_| failed) {
+            database.failed(ctx.target);
+        }
         let mut faults: Vec<_> = dropped.into_iter().collect();
         faults.extend(
             database

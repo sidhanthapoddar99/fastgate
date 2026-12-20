@@ -227,6 +227,15 @@ fn one(
             "a Rust case launcher stopped unexpectedly",
         ))
     });
+    let failed = done.row.as_ref().is_some_and(|row| {
+        matches!(
+            row.reported,
+            fastgate_run::case::Reported::Failed | fastgate_run::case::Reported::TimedOut
+        )
+    });
+    if let Some(database) = pool.database.filter(|_| failed) {
+        database.failed(&case.name);
+    }
     let first = pool.fail_fast && done.failed() && queue.stop();
     if owned::launches_blocked() {
         queue.stop();

@@ -67,6 +67,7 @@ pub(crate) fn no_more_copies() -> Box<Diagnostic> {
 pub struct Target {
     file: RunFile,
     session: Mutex<State>,
+    uses: Mutex<crate::refusals::Uses>,
 }
 
 /// Stop a worker server only after all SQL cleanup succeeded and its shared lock was released.
@@ -125,6 +126,7 @@ impl Target {
         let target = |session: Session| Self {
             file: session.file.clone(),
             session: Mutex::new(State::Open(Box::new(session))),
+            uses: Mutex::default(),
         };
         let mut failed = None;
         let opened = Session::within(db_dir, db, share, within, workers, |session| {
@@ -159,7 +161,9 @@ impl Target {
             return Err(no_more_copies());
         }
         let owner = std::process::id();
+        let at = std::time::SystemTime::now();
         let opened = lifecycle::open(&self.file, Some(case), By::Handout, owner)?;
+        lock(&self.uses).add(case, &opened.lease.name, opened.lease.shard, at);
         let (name, mut bound) = (opened.lease.name, opened.bound);
         let own = [(env::DB_COPY_ENV, &name), (env::DB_RUN_ENV, &self.file.run)];
         bound
@@ -177,6 +181,12 @@ impl Target {
             Some((first, _)) => Err(first),
             None => Ok(()),
         }
+    }
+
+    /// The cases among `failed` whose copy's role the server refused a connection, with the
+    /// server's line for each. It reads the server's log, so a caller asks only when a case failed.
+    pub fn refused(&self, failed: &std::collections::BTreeSet<String>) -> Vec<(String, String)> {
+        crate::refusals::refused(&self.file, &lock(&self.uses), failed)
     }
 
     /// The run file of the session, for a live test that stands in for other runs.

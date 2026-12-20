@@ -3,7 +3,7 @@
 //! database, and the pass rests on what the database gives.
 
 use super::Starter;
-use super::target::{Project, assert_no_password, connect, dir_of, saw};
+use super::target::{Project, assert_no_password, connect, dir_of, saw, try_connect};
 use crate::common::{assert_json_exit, assert_reused, commit};
 
 /// Writes what the launch named `$1` sees, and waits until the test lets it go on.
@@ -376,6 +376,65 @@ fn a_drop_that_fails_once_strands_no_room() {
         report.to_string().contains("gives no more copies"),
         "{report}"
     );
+}
+
+/// A per-file case that a client reports refused with SQLSTATE 53300, worded in another language,
+/// tested nothing: its target could not run, with FG7022 as the cause.
+#[test]
+fn a_per_file_case_refused_a_connection_could_not_run() {
+    let project = Project::new();
+    let refused = "echo 'FATAL: zu viele Verbindungen für Rolle (SQLSTATE 53300)' >&2\nexit 1\n";
+    project.write("refused.sh", refused);
+    project.write("cases/one.txt", "");
+    let target = "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+        per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"refused.sh\", \"{file}\"] }\n\n\
+        [cache]";
+    project.configure("[cache]", target);
+    commit(dir_of(&project), "a per-file case refused a connection");
+    let out = project
+        .command(&["run", "files", "--json"])
+        .output()
+        .unwrap();
+    let report = assert_json_exit(&out, 3);
+    assert!(report.to_string().contains("FG7022"), "{report}");
+    assert!(
+        report.to_string().contains("connections-per-case"),
+        "{report}"
+    );
+}
+
+/// A case whose client retries a refused connection and then fails with a plain timeout of its own
+/// could not run: the server logged the refusal for the case's role, so FG7022 names the limit.
+#[test]
+fn a_case_whose_client_swallowed_a_refusal_could_not_run() {
+    let project = Project::new();
+    commands(&project);
+    let swallowed = format!("{CASE}echo 'the client timed out after 10s' >&2\nexit 1\n");
+    project.write("case.sh", &swallowed);
+    project.configure(
+        "env = { APP_URL",
+        "connections-per-case = 1\nenv = { APP_URL",
+    );
+    commit(dir_of(&project), "a client that swallows a refusal");
+    std::fs::write(project.seen.join("hold"), "").unwrap();
+    let mut command = project.command(&["run", "whole", "--json"]);
+    let mut starter = Starter::spawn(&mut command, dir_of(&project));
+    starter.wait_for(&project.seen.join("whole"), "the launch to run");
+    let url = &saw(&project, "whole")[0];
+    let held = connect(url);
+    let refused = try_connect(url)
+        .err()
+        .expect("the role holds one connection");
+    assert!(refused.to_string().contains("53300"), "{refused}");
+    drop(held);
+    std::fs::remove_file(project.seen.join("hold")).unwrap();
+    let out = starter.finish();
+    assert_eq!(out.status.code(), Some(3), "a refused case could not run");
+    let last = project.command(&["last", "--json"]).output().unwrap();
+    let text = String::from_utf8_lossy(&last.stdout);
+    assert!(text.contains("FG7022"), "{text}");
+    assert!(text.contains("connections-per-case"), "{text}");
+    assert!(text.contains("case `whole`"), "{text}");
 }
 
 /// A server with room for one copy, and `hooks` added to the database `d`: ten connections leave

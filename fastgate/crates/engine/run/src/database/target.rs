@@ -6,17 +6,22 @@ use crate::contract::RunCtx;
 use fastgate_base::env::LaunchEnv;
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_exec::process::owned;
-use std::sync::{Arc, OnceLock};
+use fastgate_workspace::config::Run;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 pub struct TargetDatabase<'p> {
     name: &'p str,
+    run: &'p Run,
     by: Option<&'p dyn Databases>,
     target: &'p str,
     /// What the target's launches start from, which the copies' hooks start from too.
     env: LaunchEnv,
     deadline: Instant,
     session: OnceLock<fastgate_diag::Result<Arc<dyn Session>>>,
+    /// The launches, by the label their copy was made for, whose case failed.
+    failed: Mutex<BTreeSet<String>>,
 }
 
 impl<'p> TargetDatabase<'p> {
@@ -24,27 +29,32 @@ impl<'p> TargetDatabase<'p> {
     /// waits for room on the server until `deadline`.
     pub fn of(ctx: &RunCtx<'p>, by: Option<&'p dyn Databases>, deadline: Instant) -> Option<Self> {
         let env = ctx.launcher.launch_env();
-        Self::named(
-            (ctx.target, ctx.run.database.as_deref()?, env),
-            by,
-            deadline,
-        )
+        Self::named((ctx.target, ctx.run, env), by, deadline)
     }
 
-    /// The database `name` of `target`, whose launches start from `env`.
+    /// The database of `target`, which `run` names, when it names one; its launches start from
+    /// `env`.
     pub fn named(
-        (target, name, env): (&'p str, &'p str, LaunchEnv),
+        (target, run, env): (&'p str, &'p Run, LaunchEnv),
         by: Option<&'p dyn Databases>,
         deadline: Instant,
     ) -> Option<Self> {
         Some(Self {
-            name,
+            name: run.database.as_deref()?,
+            run,
             by,
             target,
             env,
             deadline,
             session: OnceLock::new(),
+            failed: Mutex::default(),
         })
+    }
+
+    /// Notes that the case of the launch `label` failed, so the end of the session asks the server
+    /// whether it refused that case a connection, which a client that retries may never show.
+    pub fn failed(&self, label: &str) {
+        fastgate_base::sync::lock(&self.failed).insert(label.to_owned());
     }
 
     /// The target's session, or why it has none. The launches that start while the first one
@@ -78,11 +88,27 @@ impl<'p> TargetDatabase<'p> {
 
     /// Ends the session once the last launch has ended. A launch that could not be seen to end may
     /// still use its copy, so the session then stays for a later collection.
+    /// With FG7022 for each failed case whose connection the server refused for the limit of its
+    /// copy, because such a case did not get the connections it ran on. Asked only when a case
+    /// failed, since it reads the server's log.
     pub fn close(&self) -> Vec<Diagnostic> {
-        match self.session.get() {
-            Some(Ok(session)) if !owned::launches_blocked() => session.close(),
-            _ => Vec::new(),
+        let Some(Ok(session)) = self.session.get() else {
+            return Vec::new();
+        };
+        let failed = std::mem::take(&mut *fastgate_base::sync::lock(&self.failed));
+        let refused = (!failed.is_empty()).then(|| session.refused(&failed));
+        let mut faults: Vec<_> = refused
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(case, line)| {
+                let role = crate::judge::connections::Refusal::Role;
+                crate::judge::connections::case_fault(self.run, &case, &line, role)
+            })
+            .collect();
+        if !owned::launches_blocked() {
+            faults.extend(session.close());
         }
+        faults
     }
 }
 
