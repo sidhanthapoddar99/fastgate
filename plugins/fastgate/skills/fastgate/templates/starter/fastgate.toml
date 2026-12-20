@@ -3,8 +3,10 @@
 #   ctl              the repository's command; `ctl check` proves the layout and the settings
 #   scripts/         what `ctl` runs
 #   AGENTS.md, README.md   read by no test
+# `ctl check` runs as the test rung's target until the first app has tests, so the gate can pass.
 # When the first app arrives, copy its boundary file from the template of its kind, such as
-# `python` or `bun-web`, into `.fastgate/boundaries/`, and take its rungs out of `[gate] without`.
+# `python` or `bun-web`, into `.fastgate/boundaries/`, take its rungs out of `[gate] without`, and
+# move `repo-contract` to the check rung.
 
 [general]
 min-version = "0.4.2"        # the release this config was written for; 0.4.0 and older stop the gate on a command unit

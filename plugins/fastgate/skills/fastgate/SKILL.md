@@ -41,7 +41,7 @@ The templates are the folders `templates/<shape>/`, each with a `fastgate.toml` 
 
 | Template | Fits |
 |---|---|
-| `starter` | a repository with no app yet: its own `ctl check` on the check rung, and the lint and typecheck rungs left out until the first app |
+| `starter` | a repository with no app yet: its own `ctl check` as the one test target, so the gate can pass, and the lint and typecheck rungs left out until the first app |
 | `python`, `bun-web`, `go`, `cmake`, `dotnet` | one project of that language: pytest, a Bun web app, Go modules, CMake with CTest, a .NET solution |
 | `rust-workspace` | a Cargo workspace of many crates |
 | `js-workspaces` | a TypeScript monorepo with a different test tool per package |

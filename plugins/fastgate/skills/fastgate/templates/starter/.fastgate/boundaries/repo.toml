@@ -7,13 +7,15 @@ paths = [
     ".fastgate/**",
 ]
 
-# `ctl check` on the gate's check rung. `reads = ["**"]` selects it on every change. It also reads
-# files Git ignores, such as `.env`, asks Docker to validate Compose files, and checks that storage
-# folders can be written, so no stored pass can stand for it: it runs every time.
+# `ctl check` is the only target until the first app's tests arrive. It stands on the test rung,
+# because `fastgate gate` cannot pass with no default test target (FG8011) and `[gate] without`
+# takes only lint and typecheck. When the first app's tests arrive, add `rung = "check"` here.
+# `reads = ["**"]` selects it on every change. It also reads files Git ignores, such as `.env`, asks
+# Docker to validate Compose files, and checks that storage folders can be written, so no stored
+# pass can stand for it: it runs every time.
 [target.repo-contract]
 description = "The repository's layout and settings"
 runner = "command"
-rung = "check"
 command = ["./ctl", "check"]
 reads = ["**"]
 cache-inputs = "never"

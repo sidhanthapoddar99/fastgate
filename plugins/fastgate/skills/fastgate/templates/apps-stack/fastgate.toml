@@ -2,7 +2,8 @@
 # the repository's own `ctl check`. It also holds the optional checks a stage close-out runs by
 # name: dead code, security scans, property tests, benchmarks and copy-paste. The tree:
 #   ctl, scripts/                    the repository's command; `ctl check` proves the layout
-#   .mise.toml                       pins every tool, so each worktree checks with the same versions
+#   .mise.toml                       pins every tool, so each worktree checks with the same versions,
+#                                    sqlx-cli included
 #   knip.json                        the dead-code census of the TypeScript apps, at the root
 #   apps/database/postgres/migrations/*.sql   SQLx migrations: the one schema every app reads
 #   apps/api/                        Python with uv: pyproject.toml, uv.lock, app/, tests/
@@ -31,11 +32,16 @@ min-version = "0.4.2"        # the release this config was written for; 0.4.0 an
 docs = "exclude"            # Markdown, docs/ and README are no test input.
 
 # The schema, built once per run from the migrations, with a server for each pytest-xdist worker.
-# A change to a migration selects every target on this database.
+# A change to a migration selects every target on this database. Set `image`, `schemas` and
+# `build-template` to the project's own: the image production runs (here pgvector, because the
+# first migration creates the extension `vector`), the schemas its migrations fill, and its own
+# migration command. A project that migrates in a container instead runs that container here.
+# Each copy renames its schemas, so the app reaches its tables through the search path in the URL
+# fastgate gives, never by a `public.` prefix.
 [database.app]
 description = "The product's schema, migrated with SQLx"
-image = "postgres:18"
-schemas = ["app"]
+image = "pgvector/pgvector:1.0.0-pg18"
+schemas = ["public"]
 inputs = ["apps/database/postgres/migrations/*.sql"]
 build-template = ["sqlx", "migrate", "run", "--source", "apps/database/postgres/migrations"]
 build-env = { DATABASE_URL = "{url}" }       # sqlx reads DATABASE_URL, and the build sees no other
