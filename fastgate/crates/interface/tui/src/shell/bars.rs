@@ -90,9 +90,14 @@ fn clock(app: &App, cx: &Cx<'_>, host: bool) -> Line<'static> {
 }
 
 /// Says that the numbers are old, in the row under the title that is empty otherwise: whole
-/// where it fits, else without the time it came.
+/// where it fits, else without the time it came. While they are not, a newer fastgate in this
+/// one's place says there what to do, until the person restarts or quits.
 pub(super) fn late(app: &App, buf: &mut Buffer, row: Rect) {
     let (Some(old), Some(cx)) = (app.late_for(), app.cx()) else {
+        if let Some(waiting) = app.upgrade.waiting() {
+            let style = app.theme.style(Role::Accent).add_modifier(Modifier::BOLD);
+            lines_at(buf, row, 1, [Line::from(Span::styled(waiting, style))]);
+        }
         return;
     };
     let t = &app.theme;

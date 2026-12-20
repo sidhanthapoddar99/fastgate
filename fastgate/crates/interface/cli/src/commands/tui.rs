@@ -92,7 +92,8 @@ const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors, 4 Speed, 5 Disk, 6 Analytics
 Remote CI and Slop guard, which are coming soon, and the settings: 8 In force, 9 Global, Project and \
 Project local. Keys: 1 to 9 or Tab to change page, arrows or j and k to select a row, Enter to open \
 it, Esc to go back, / to find, s to sort, p to show one project, t to change the time range, c to copy the command that the \
-row stands for, r to read everything again, ? to explain the page, q to quit.";
+row stands for, r to read everything again, R to restart into a newer fastgate installed in this 
+one's place, ? to explain the page, q to quit.";
 
 fn command() -> Command {
     let names: Vec<&'static str> = Scheme::ALL.iter().map(|s| s.name()).collect();

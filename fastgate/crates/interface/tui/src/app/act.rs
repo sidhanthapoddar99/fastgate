@@ -33,6 +33,8 @@ pub(crate) enum Act {
     Back,
     Explain,
     Refresh,
+    /// Into the newer fastgate in this program's place.
+    Restart,
     Find,
     Type(Edit),
     Keep,
@@ -110,6 +112,7 @@ impl App {
                 self.say("Reading everything again.");
                 return vec![Effect::Refresh];
             }
+            Act::Restart => return self.restart(),
             Act::Find => self.step(Step::StartFind),
             Act::Type(edit) => self.typed(edit),
             Act::Keep => return self.keep(),

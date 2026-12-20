@@ -97,8 +97,15 @@ pub trait Actions: Send + Sync + 'static {
     fn updates(&self) -> updates::Updates;
     /// Looks for a newer version now.
     fn check_updates(&self) -> Result<updates::Updates, String>;
-    /// Puts the newest version in the place of the one in use, and gives back its number.
+    /// Puts the newest version in the place of the one in use, and gives back the version in
+    /// its place then.
     fn install_update(&self) -> Result<String, String>;
+    /// A newer fastgate that took this program's place since the view started. It is asked after
+    /// each document, so while the file there is the one seen last it costs one `stat`.
+    fn replaced(&self) -> Option<updates::InPlace>;
+    /// Starts the newer fastgate in this program's place in this process's stead, with the same
+    /// arguments, folder and environment. It returns only when that could not be done, with why.
+    fn restart(&self) -> String;
     /// Writes one zip of the logs, records and settings in Downloads, telling `step` how far it
     /// got, and gives back the zip.
     fn export(&self, step: &mut dyn FnMut(export::Progress)) -> Result<export::Written, String>;

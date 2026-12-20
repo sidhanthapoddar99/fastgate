@@ -43,6 +43,8 @@ pub(crate) enum Msg {
     Catalogue(Result<crate::catalogue::Catalogue, String>),
     /// What the program answered about a newer fastgate.
     Updates(UpgradeMove),
+    /// The newer fastgate in this program's place could not start in its stead, and why.
+    NotRestarted(String),
     /// How far the export got, or the zip it wrote.
     Export(crate::export::ExportMove),
     /// The text of one config file.
@@ -104,6 +106,8 @@ pub(crate) enum Effect {
     /// The newest runs of the project the view shows, or of every project.
     ReadRunsOf(Option<String>),
     Quit,
+    /// The newer fastgate in this program's place takes the terminal, in this process's stead.
+    Restart,
     /// The shell gets the terminal until it lets the view go on.
     Stop,
 }

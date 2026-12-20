@@ -16,6 +16,7 @@
             "newest",
             "installed",
             "program",
+            "replaced",
             "passed_over",
             "download"
           ],
@@ -30,7 +31,7 @@
             },
             "have": {
               "type": "string",
-              "description": "The version that ran this command."
+              "description": "The version in the program's place: the one that ran this command, or that of the fastgate that took its place since it started."
             },
             "newest": {
               "type": [
@@ -49,6 +50,10 @@
             "program": {
               "type": "string",
               "description": "The program an update replaces."
+            },
+            "replaced": {
+              "type": "boolean",
+              "description": "The file of the program that ran this command was replaced since it started; have names the fastgate there now, and an update installs only over a program proved to be one."
             },
             "passed_over": {
               "type": [

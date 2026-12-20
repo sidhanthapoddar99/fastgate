@@ -1,0 +1,186 @@
+//! This program's own file: where it is, whether another file took its place since this process
+//! started, and how to start the program at that place in this process's stead. An install puts
+//! a new program in place with a rename, so a process that runs for long, such as the live view,
+//! can outlive its file.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The words Linux adds to the name of a running program whose file was removed or replaced.
+const GONE: &str = " (deleted)";
+
+/// Where this program's file is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Own {
+    /// The program's place: the path the system gives for it, without the words Linux adds once
+    /// its file is gone.
+    pub path: PathBuf,
+    /// The file that runs is no longer at `path`: another file may be there now, or none.
+    pub replaced: bool,
+}
+
+/// Where this program's file is, and whether it was replaced since this process started.
+pub fn own() -> io::Result<Own> {
+    std::env::current_exe().map(|read| placed(read, cfg!(target_os = "linux")))
+}
+
+/// `read` as the system gave it. `marks`: the system names a gone file `<path> (deleted)`, as Linux
+/// does. A file whose real name ends in those words keeps them, so they are dropped only when no
+/// file has the name as read.
+fn placed(read: PathBuf, marks: bool) -> Own {
+    let plain = read
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(GONE))
+        .filter(|name| marks && !name.is_empty())
+        .map(|name| read.with_file_name(name));
+    match plain {
+        Some(path)
+            if std::fs::symlink_metadata(&read).is_err_and(|e| crate::fs::file::is_absent(&e)) =>
+        {
+            Own {
+                path,
+                replaced: true,
+            }
+        }
+        _ => Own {
+            path: read,
+            replaced: false,
+        },
+    }
+}
+
+/// What changes when another file takes a path's place or the file there is written: its device,
+/// its inode and the time of its last change. One `stat`, following a link as starting the
+/// program does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    id: crate::fs::file::FileId,
+    changed: (i64, i64),
+}
+
+/// The stamp of the file at `path`.
+#[cfg(unix)]
+pub fn stamp(path: &Path) -> io::Result<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path)?;
+    Ok(Stamp {
+        id: crate::fs::file::id_from_metadata(&meta),
+        changed: (meta.ctime(), meta.ctime_nsec()),
+    })
+}
+
+/// The stamp of the file at `path`.
+#[cfg(windows)]
+pub fn stamp(path: &Path) -> io::Result<Stamp> {
+    let id = crate::fs::file::id_following(path)?;
+    let written = std::fs::metadata(path)?.modified()?;
+    let since = written
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let seconds = i64::try_from(since.as_secs()).unwrap_or(i64::MAX);
+    Ok(Stamp {
+        id,
+        changed: (seconds, i64::from(since.subsec_nanos())),
+    })
+}
+
+/// Whether this system can start another program in this process's stead, keeping its terminal.
+pub const RESTARTS: bool = cfg!(unix);
+
+/// The command that starts `program` with this process's arguments. It inherits the working
+/// folder, the environment and the standard streams; on Unix it keeps the name it was started by.
+pub fn again(program: &Path) -> Command {
+    let mut args = std::env::args_os();
+    let first = args.next();
+    let mut command = Command::new(program);
+    command.args(args);
+    named(&mut command, first);
+    command
+}
+
+#[cfg(unix)]
+fn named(command: &mut Command, first: Option<OsString>) {
+    use std::os::unix::process::CommandExt;
+    if let Some(first) = first {
+        command.arg0(first);
+    }
+}
+
+#[cfg(not(unix))]
+fn named(_: &mut Command, _: Option<OsString>) {}
+
+/// Starts `command` in this process's stead. It returns only when that could not be done, with
+/// why; a system that cannot do it at all says so.
+pub fn restart(command: &mut Command) -> io::Error {
+    #[cfg(unix)]
+    {
+        crate::launch::replace(command)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = command;
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this system cannot start another program in this one's stead",
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gone_file_s_words_are_dropped_and_say_it_was_replaced() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let read = dir.path().join("fastgate (deleted)");
+        let own = placed(read.clone(), true);
+        assert_eq!(own.path, dir.path().join("fastgate"));
+        assert!(own.replaced);
+        assert_eq!(placed(read.clone(), false).path, read, "only where marked");
+    }
+
+    #[test]
+    fn a_file_named_with_the_words_keeps_them() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let read = dir.path().join("fastgate (deleted)");
+        std::fs::write(&read, "").expect("a file");
+        let own = placed(read.clone(), true);
+        assert_eq!(own.path, read);
+        assert!(!own.replaced);
+    }
+
+    #[test]
+    fn a_plain_path_is_as_read() {
+        let read = PathBuf::from("/nowhere/fastgate");
+        let own = placed(read.clone(), true);
+        assert_eq!((own.path, own.replaced), (read, false));
+        let words = PathBuf::from("/nowhere/ (deleted)");
+        assert_eq!(placed(words.clone(), true).path, words, "no name before");
+    }
+
+    #[test]
+    fn a_stamp_changes_when_another_file_takes_the_place() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let (place, new) = (dir.path().join("fastgate"), dir.path().join("new"));
+        std::fs::write(&place, "old").expect("a file");
+        let before = stamp(&place).expect("a stamp");
+        assert_eq!(stamp(&place).expect("a stamp"), before, "the same file");
+        std::fs::write(&new, "new").expect("a file");
+        std::fs::rename(&new, &place).expect("in place");
+        assert_ne!(stamp(&place).expect("a stamp"), before);
+    }
+
+    #[test]
+    fn again_starts_the_program_with_this_process_s_arguments() {
+        let command = again(Path::new("/opt/fastgate"));
+        assert_eq!(command.get_program(), "/opt/fastgate");
+        let given: Vec<_> = std::env::args_os().skip(1).collect();
+        let args: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
+        assert_eq!(args, given);
+        assert_eq!(command.get_current_dir(), None, "this process's folder");
+    }
+}

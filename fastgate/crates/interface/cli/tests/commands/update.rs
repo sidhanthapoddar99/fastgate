@@ -204,6 +204,7 @@ fn check_names_the_newer_release_and_changes_nothing() {
             "newest": new,
             "installed": null,
             "program": program,
+            "replaced": false,
             "passed_over": null,
             "download": null,
         })
