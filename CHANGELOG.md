@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.4
+
+Failures you can read
+
+- The live view reads a failure the same way on every page: its kind, a short gist with long values folded, and the two sides of a comparison. A failed run's row on the Runs page keeps its time bar and marks at its end how much failed and where. The Causes page keeps room for each cause's gist first, and where space is short its Where keeps the file, the line and the target before the folders.
+- An agent's failure block names the failure's kind and gist on its first line. When that line folds a long value, the whole first cause line follows it, so the two sides of a comparison stay readable, in seven lines at most.
+- The mouse over a target's row of a run's time line marks the row and tells its facts, as Tab does, without reading its log or changing the chosen target.
+- A click on the project chip of the Runs page's filter line opens the project list, also when that click opened the page.
+
+Speed
+
+- A formatter unit that checks file by file, such as oxfmt, asks the tool about the files it skipped last time, such as images, fonts and lock files, in one call of their own. On a 3,669-file web tree whose formatter skips 123 files, a run starts the tool 4 times instead of 437. The tool's own counts still decide every file, so a stale list costs starts, never a pass.
+
+The agent skill
+
+- The skill holds a testing guide: static checks, tests and suites, test speed, review passes and state machines. It adds templates for a starter project, a Bun web app and an apps stack, with a schema of its own. The starter shows `[merge]` hooks for a repository that raises its version at merge.
+- The install page names 0.4.3's known limits and what the test database build cannot do yet. The skill names every command and flag an agent types, including `fastgate config schema --fragment`, `fastgate run --max-output` and `--write-cap`, `fastgate tui theme` and `--project` on `cache` and `queue cancel`.
+
+Inside fastgate
+
+- Go test fixtures get the compiled standard library again, from one seed per toolchain that is pruned safely. Without it, every Go fixture compiled the standard library cold, and a slow CI runner stopped a case over its budget with FG6023.
+
 ## 0.4.3
 
 **Before you update.** Three changes can stop or fail a run that passed on 0.4.2:
