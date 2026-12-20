@@ -25,6 +25,13 @@ pub(crate) struct Python {
     pub env: Option<PathBuf>,
 }
 
+/// How a search reads a variable, asks a tool, and learns of a program fastgate hid.
+pub(crate) type Asks<'a> = (
+    &'a dyn Fn(&str) -> Option<String>,
+    &'a dyn Fn(&ToolQuery) -> Result<String, String>,
+    &'a dyn Fn(&str) -> Option<String>,
+);
+
 /// Where to look, and how to ask.
 pub(crate) struct Search<'a> {
     pub root: &'a Path,
@@ -34,6 +41,9 @@ pub(crate) struct Search<'a> {
     /// A variable of the environment the tests get.
     pub var: &'a dyn Fn(&str) -> Option<String>,
     pub ask: &'a dyn Fn(&ToolQuery) -> Result<String, String>,
+    /// Why the run must not start a program of this name from `PATH`: fastgate left the folder
+    /// that holds it first out of the tests' `PATH`.
+    pub hidden: &'a dyn Fn(&str) -> Option<String>,
 }
 
 impl Python {
@@ -63,8 +73,7 @@ impl<'a> Search<'a> {
         suite: &'a Suite,
         run: &'a Run,
         root: &'a Path,
-        var: &'a dyn Fn(&str) -> Option<String>,
-        ask: &'a dyn Fn(&ToolQuery) -> Result<String, String>,
+        (var, ask, hidden): Asks<'a>,
     ) -> Self {
         let (cwd, executable) = (
             run.cwd.as_deref().unwrap_or(root),
@@ -76,6 +85,7 @@ impl<'a> Search<'a> {
             executable,
             var,
             ask,
+            hidden,
         }
     }
 
@@ -95,7 +105,7 @@ impl<'a> Search<'a> {
         {
             return Ok(python);
         }
-        if let Some(python) = self.active() {
+        if let Some(python) = self.active()? {
             return Ok(python);
         }
         if let Some((lock, install, _)) = lock {
@@ -103,7 +113,11 @@ impl<'a> Search<'a> {
             return Err(format!("`{lock}` {why}. Run `{install}`"));
         }
         let path = (self.var)("PATH").unwrap_or_default();
-        let found = ["python3", "python"]
+        let names = ["python3", "python"];
+        if let Some(why) = names.into_iter().find_map(self.hidden) {
+            return Err(why);
+        }
+        let found = names
             .into_iter()
             .find_map(|name| which(self.cwd, path.as_ref(), name));
         found.map(Python::found).ok_or_else(|| {
@@ -151,18 +165,28 @@ impl<'a> Search<'a> {
     }
 
     /// The environment the shell has active, unless it is another checkout's. Its packages would
-    /// test that checkout's code.
-    fn active(&self) -> Option<Python> {
+    /// test that checkout's code. One whose path holds a name fastgate never opens, such as
+    /// `.env`, is refused, as its `PATH` folder is, rather than passed over.
+    fn active(&self) -> Result<Option<Python>, String> {
         let own = |env: &PathBuf| {
             let checkout = env.parent().and_then(fastgate_workspace::git::checkout_top);
             checkout.is_none_or(|checkout| self.root.starts_with(checkout))
         };
-        let envs = ["VIRTUAL_ENV", "CONDA_PREFIX"]
-            .into_iter()
-            .filter_map(self.var);
-        envs.map(PathBuf::from)
-            .filter(own)
-            .find_map(|env| Python::of(&env))
+        for name in ["VIRTUAL_ENV", "CONDA_PREFIX"] {
+            let Some(env) = (self.var)(name).map(PathBuf::from) else {
+                continue;
+            };
+            if let Some(why) = fastgate_run::language::hidden_folder(&format!("`{name}`"), &env) {
+                return Err(why);
+            }
+            if let Some(python) = Some(&env)
+                .filter(|env| own(env))
+                .and_then(|env| Python::of(env))
+            {
+                return Ok(Some(python));
+            }
+        }
+        Ok(None)
     }
 }
 

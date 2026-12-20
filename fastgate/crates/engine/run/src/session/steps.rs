@@ -256,6 +256,11 @@ fn one(
     if let Err(d) = req.config.verify_step_paths(req.root, step) {
         return failed(log, d.to_string());
     }
+    // A step runs from the project root.
+    let started = step.wrap.first().into_iter().chain(step.argv.first());
+    if let Err(d) = super::environment::refuse_hidden((req.root, req.root), &step.env, started) {
+        return failed(log, d.cause.clone());
+    }
     let mut env = super::environment::run(req.root, &req.staging, &step.env, share);
     if req.config.strict_env {
         let (config, languages) = (req.config, req.languages);

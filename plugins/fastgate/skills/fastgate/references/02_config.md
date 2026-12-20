@@ -351,6 +351,7 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 - The first failure ends the run. The other groups end after their present case, and the verdict names what did not run. A failure that another file may have caused runs again in the project's own order first.
 - `-x` and `maxfail` in the project's own options keep their number, counted over all groups. `--no-fail-fast` and `fail-fast = false` run every case all the same.
 - A suite under pytest-xdist whose tests need PostgreSQL: § A PostgreSQL server for each pytest-xdist worker.
+- Keep the virtual environment out of a folder named `.env` (`python -m venv .env`). fastgate never opens a path that holds `.env`, `.env.<name>` or `.cswap`, because it can hold credentials, so it leaves such a folder out of every test's `PATH`. From 0.4.4 the run says so once (FG6024 warning) when that folder is inside the checkout. It stops the target (FG6024, exit 3) when the folder holds the program the target starts first, such as `python3`, `pytest` or a `wrap`'s first word, and when `VIRTUAL_ENV` or `CONDA_PREFIX` names it, rather than start the system's copy. Rename it to `.venv`, which fastgate finds from `cwd` up.
 
 ### CMake
 
