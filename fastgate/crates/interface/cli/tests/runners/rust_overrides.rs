@@ -638,9 +638,9 @@ reads = ['**/*.rs']
     assert_eq!(exit, 0, "{doc}");
     let hints = doc["hints"].as_array().expect("hints array");
     assert!(
-        hints.iter().any(|h| h
-            .as_str()
-            .is_some_and(|s| s.contains("cannot reuse lint unit `lint-rust`"))),
+        hints.iter().any(|h| h.as_str().is_some_and(
+            |s| s.contains("`types-rust` runs its own Clippy beside lint unit `lint-rust`")
+        )),
         "{doc}"
     );
 
@@ -664,9 +664,9 @@ reads = ['**/*.rs']
     assert_eq!(exit2, 0, "{doc2}");
     let hints2 = doc2["hints"].as_array();
     assert!(
-        hints2.is_none_or(|arr| !arr
-            .iter()
-            .any(|h| h.as_str().is_some_and(|s| s.contains("cannot reuse")))),
+        hints2.is_none_or(|arr| !arr.iter().any(|h| h
+            .as_str()
+            .is_some_and(|s| s.contains("runs its own Clippy")))),
         "{doc2}"
     );
 }

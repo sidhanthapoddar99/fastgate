@@ -193,7 +193,7 @@ impl Inputs {
         pick::require_automatic(kind, &self.checked)?;
         match &self.scope {
             Scope::Changed(changed, inventory) => {
-                pick::pick(kind, &self.checked, &self.repo, changed, inventory, None)
+                pick::gate_pick(kind, &self.checked, &self.repo, changed, inventory)
                     .and_then(|pick| pick.require_gate_coverage(&self.checked))
             }
             Scope::All { tracked } => pick::full(kind, &self.checked, &self.repo.files()?, tracked),

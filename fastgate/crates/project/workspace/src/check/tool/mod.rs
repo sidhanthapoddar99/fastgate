@@ -95,6 +95,17 @@ impl Tool {
         }
     }
 
+    /// Whether this tool's pass on the `configured` rung proves the files it checked for the
+    /// `asked` rung. A pass proves its own rung. Clippy also proves the typecheck rung from the
+    /// lint rung, because it runs the compiler's whole type check before its lints, so a passing
+    /// Clippy has type-checked every module it checked. Nothing proves the lint rung from another
+    /// rung, and a formatter's rung never answers for lint.
+    pub fn answers(self, configured: crate::select::Rung, asked: crate::select::Rung) -> bool {
+        use crate::select::Rung;
+        configured == asked
+            || (self == Self::Clippy && configured == Rung::Lint && asked == Rung::Typecheck)
+    }
+
     /// The tool a project most often runs for `language` on a gate rung, for a suggestion.
     pub const fn usual(language: Language, rung: crate::config::keys::gate::GateRung) -> Self {
         use crate::config::keys::gate::GateRung;
@@ -147,5 +158,25 @@ impl Tool {
     /// Whether the tool formats rather than lints: its finding is "this file would change".
     pub const fn formats(self) -> bool {
         matches!(self, Self::Oxfmt | Self::Rustfmt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Tool;
+    use crate::select::Rung;
+
+    #[test]
+    fn only_lint_clippy_answers_another_rung() {
+        assert!(Tool::Clippy.answers(Rung::Lint, Rung::Typecheck));
+        assert!(!Tool::Clippy.answers(Rung::Typecheck, Rung::Lint));
+        assert!(!Tool::Clippy.answers(Rung::Format, Rung::Typecheck));
+        for tool in Tool::ALL {
+            assert!(tool.answers(Rung::Lint, Rung::Lint));
+            assert!(!tool.answers(Rung::Format, Rung::Lint));
+            if tool != Tool::Clippy {
+                assert!(!tool.answers(Rung::Lint, Rung::Typecheck), "{tool:?}");
+            }
+        }
     }
 }

@@ -66,20 +66,7 @@ impl Work<'_, '_> {
                     )
                 });
                 match index {
-                    0 | 1 => {
-                        let (name, kind) =
-                            [("lint", Kind::Lint), ("typecheck", Kind::Typecheck)][index];
-                        let prepared = picks.as_ref().map(|picks| &picks[index]);
-                        let (outcome, configs) = self.native(kind, prepared, clippy.as_mut());
-                        let commands =
-                            self.inputs
-                                .commands(self.mode, kind.rungs(), configs.as_ref());
-                        self.with_commands(
-                            Row::outcome(name, outcome, start.elapsed()),
-                            (&self.inputs.loaded, commands.transpose()),
-                            start,
-                        )
-                    }
+                    0 | 1 => self.native_row(index, picks.as_ref(), clippy.as_mut(), start),
                     TESTS => {
                         if !self.mode.test_only() {
                             self.verify_test_selection(binding)?;
@@ -120,6 +107,35 @@ impl Work<'_, '_> {
         Ok(())
     }
 
+    /// The row of native rung `index`, lint or typecheck, joined to its command units.
+    fn native_row(
+        &self,
+        index: usize,
+        picks: Option<&[Pick; 2]>,
+        mut clippy: Option<&mut SharedClippy<'_>>,
+        start: Instant,
+    ) -> Row {
+        let (name, kind) = [("lint", Kind::Lint), ("typecheck", Kind::Typecheck)][index];
+        let prepared = picks.map(|picks| &picks[index]);
+        let (outcome, configs) = self.native(kind, prepared, clippy.as_deref_mut());
+        let commands = self
+            .inputs
+            .commands(self.mode, kind.rungs(), configs.as_ref());
+        let native = Row::outcome(name, outcome, start.elapsed());
+        let commands = self.commands_row((&self.inputs.loaded, commands.transpose()), start);
+        let lent = clippy.as_deref().filter(|clippy| clippy.lent());
+        let native = match (lent, &commands, picks) {
+            (Some(clippy), Some(_), Some([lint, _])) => {
+                self.still_lent(name, native, clippy, lint, start)
+            }
+            _ => native,
+        };
+        match commands {
+            Some(commands) => native.with_commands(commands),
+            None => native,
+        }
+    }
+
     fn verify_test_selection(&self, binding: &str) -> Result<(), Failure> {
         // Native checkers have finished. Check the original selection before test work starts.
         if Inputs::binding_now(self.args, self.mode)? != binding {
@@ -128,16 +144,13 @@ impl Work<'_, '_> {
         Ok(())
     }
 
-    /// The rung's command units, run by the test runner inside the gate's lease, joined to `row`.
-    fn with_commands(
+    /// The row of the rung's command units, run by the test runner inside the gate's lease.
+    fn commands_row(
         &self,
-        row: Row,
         (loaded, commands): (&Loaded, Option<Result<Picked, Failure>>),
         start: Instant,
-    ) -> Row {
-        let Some(picked) = commands else {
-            return row;
-        };
+    ) -> Option<Row> {
+        let picked = commands?;
         let outcome = picked.and_then(|picked| {
             let tests = run::Tests {
                 args: self.args,
@@ -149,7 +162,44 @@ impl Work<'_, '_> {
             let answered = tests.look(&self.queue);
             tests.run(self.ctx, (&self.queue, self.lease), &answered)
         });
-        row.with_commands(Row::outcome("run", outcome, start.elapsed()))
+        Some(Row::outcome("run", outcome, start.elapsed()))
+    }
+
+    /// The rung's command units, joined to `row`.
+    fn with_commands(
+        &self,
+        row: Row,
+        commands: (&Loaded, Option<Result<Picked, Failure>>),
+        start: Instant,
+    ) -> Row {
+        match self.commands_row(commands, start) {
+            Some(commands) => row.with_commands(commands),
+            None => row,
+        }
+    }
+
+    /// `row`, a native rung that kept a pass with the lint rung's Clippy evidence, once its command
+    /// units ran: the evidence is observed again before the rung is kept, because a command unit
+    /// can change a file the evidence covered. Moved or unverifiable evidence withdraws the pass.
+    fn still_lent(
+        &self,
+        name: &str,
+        row: Row,
+        clippy: &SharedClippy<'_>,
+        lint: &Pick,
+        start: Instant,
+    ) -> Row {
+        let holds = Inputs::load(self.args, self.mode).is_ok_and(|current| {
+            current.chosen(lint).is_ok_and(|(checked, _)| {
+                let reference = self.mode.reference().unwrap_or("all");
+                clippy.confirm(reference, &checked, &current.repo)
+            })
+        });
+        if holds {
+            return row;
+        }
+        let why = "the lint Clippy inputs that typecheck used changed while its command units ran";
+        Row::outcome(name, Err(native_check::drift(why)), start.elapsed())
     }
 
     /// The rung's native outcome, and the native units whose config files its pick found changed,
