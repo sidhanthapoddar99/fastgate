@@ -46,9 +46,9 @@ pub(super) fn plan(
                     .and_then(|g| g.get("min-version"))
                     .is_some()
             {
-                return Ok(());
+                return Ok(Vec::new());
             }
-            layout::raise_min_version(doc, version)
+            layout::raise_min_version(doc, version).map(|()| Vec::new())
         })?;
     }
     changes.sort_by_key(|change| (change.new_text.is_none(), change.old_text.is_some()));
@@ -71,10 +71,11 @@ fn convert_documents(
         edit(root, &path, changes, |doc| {
             let relative = shown_path(root, &path);
             let boundary = boundary_file::name_of(&relative);
-            if boundary.is_none() {
-                rules.take(doc, &path)?;
-            }
-            defaults.apply(root, doc, boundary)
+            let dropped = match boundary {
+                None => rules.take(doc, &path)?,
+                Some(_) => Vec::new(),
+            };
+            defaults.apply(root, doc, boundary).map(|()| dropped)
         })?;
     }
     Ok(rules)
@@ -133,7 +134,7 @@ fn edit(
     root: &Path,
     path: &Path,
     changes: &mut Vec<Planned>,
-    update: impl FnOnce(&mut DocumentMut) -> std::result::Result<(), String>,
+    update: impl FnOnce(&mut DocumentMut) -> std::result::Result<Vec<String>, String>,
 ) -> Result<()> {
     let Some(text) = current(path, changes)? else {
         return Ok(());
@@ -144,23 +145,28 @@ fn edit(
         .parse::<DocumentMut>()
         .map_err(|e| why(e.message().into()))?;
     let before = doc.to_string();
-    update(&mut doc).map_err(why)?;
+    let dropped = update(&mut doc).map_err(why)?;
     let mut after = doc.to_string();
     if after != before {
         if !path.starts_with(root) {
             return Err(why("move the settings into the project first".into()));
         }
-        keep_comments(&before, &mut after);
+        keep_comments(&before, &mut after, &dropped);
         let new_text = project::like(&text, after);
         replace(root, path, Some(text), new_text, changes);
     }
     Ok(())
 }
 
-/// A removed key may own comments on the key itself or between its array entries.
-fn keep_comments(before: &str, after: &mut String) {
+/// A removed key may own comments on the key itself or between its array entries. Those keep
+/// their text at the end of the file, except the comments in `dropped`, which went with a key whose
+/// values left the file.
+fn keep_comments(before: &str, after: &mut String, dropped: &[String]) {
     let mut held = std::collections::BTreeMap::new();
-    for (_, comment) in extract_comments(after) {
+    let kept = extract_comments(after)
+        .into_iter()
+        .map(|(_, comment)| comment);
+    for comment in kept.chain(dropped.iter().map(String::as_str)) {
         *held.entry(comment.to_owned()).or_insert(0usize) += 1;
     }
     for (_, comment) in extract_comments(before) {

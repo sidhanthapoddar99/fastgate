@@ -41,7 +41,12 @@ fn old_exceptions_reopen_parents_and_keep_unrelated_siblings_excluded() {
     fs::write(root.join("fastgate.toml"), main).unwrap();
     migrate(root).unwrap();
     let general = fs::read_to_string(root.join("fastgate.toml")).unwrap();
-    assert!(general.contains("99.0.0") && general.contains("# keep me"));
+    // The comment on the moved key goes with it, and so does the table it emptied.
+    assert!(
+        general.contains("99.0.0") && !general.contains("# keep me"),
+        "{general}"
+    );
+    assert!(!general.contains("[cache]"), "{general}");
     let text = fs::read_to_string(root.join(FASTIGNORE)).unwrap();
     let rules = lines::parsed(&text).unwrap();
     for path in [
@@ -109,4 +114,44 @@ fn a_local_default_that_a_target_would_hide_stops_before_writing() {
     for (file, expected) in [(main, ""), (boundary, original), (local, setting)] {
         assert_eq!(fs::read_to_string(file).unwrap(), expected);
     }
+}
+
+#[test]
+fn a_cache_table_that_migrate_empties_goes_with_the_comments_of_its_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let main = "[general]\nmin-version = '0.4.0'\n\n# what the cache skips\n[cache]\n# build output is noise\nexclude = ['logs']\n# one report is an input\ninclude-ignored = ['logs/report.json'] # kept by hand\n\n[test]\nfail-fast = false\n";
+    fs::write(root.join("fastgate.toml"), main).unwrap();
+    migrate(root).unwrap();
+    let text = fs::read_to_string(root.join("fastgate.toml")).unwrap();
+    for gone in [
+        "[cache]",
+        "what the cache skips",
+        "noise",
+        "one report",
+        "kept by hand",
+    ] {
+        assert!(!text.contains(gone), "{gone}: {text}");
+    }
+    for kept in ["[general]", "[test]", "fail-fast = false"] {
+        assert!(text.contains(kept), "{kept}: {text}");
+    }
+}
+
+#[test]
+fn a_cache_table_keeps_its_other_keys_and_their_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let main = "[general]\nmin-version = '0.4.0'\n\n[cache]\n# keep the defaults off\ndefault-excludes = false\n# build output is noise\nexclude = ['logs']\n";
+    fs::write(root.join("fastgate.toml"), main).unwrap();
+    migrate(root).unwrap();
+    let text = fs::read_to_string(root.join("fastgate.toml")).unwrap();
+    for kept in [
+        "[cache]",
+        "# keep the defaults off",
+        "default-excludes = false",
+    ] {
+        assert!(text.contains(kept), "{kept}: {text}");
+    }
+    assert!(!text.contains("noise"), "{text}");
 }
