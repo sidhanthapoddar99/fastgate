@@ -3,6 +3,8 @@
 //! of a pass that counts all of it, may lie where no rule selects the target. Either way, a target
 //! whose pass counts the file is looked up all the same.
 
+mod spelled;
+
 use super::whole::Project;
 use crate::common::{commit, document};
 use serde_json::Value;
@@ -80,8 +82,9 @@ fn an_edit_to_an_ignored_file_the_pass_counts_selects_the_target() {
 
 #[test]
 fn a_lost_record_costs_no_failure() {
-    // With no declared read, a lost record leaves only the committed contract.
-    let project = Project::command(&LANE.replace("reads = ['data/fixture.log']", ""));
+    // With no declared read or include, a lost record leaves only the committed contract.
+    let lane = LANE.replace("reads = ['data/fixture.log']", "");
+    let project = Project::command(&lane.replace("include = ['data/dist/named.json']\n", ""));
     project.write(".gitignore", "/data/dist/\n");
     project.write("data/dist/fixture.json", "A");
     project.write(

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3
+
+Which tests run
+
+- A target is looked up for ignored files on every change set only where its config spells a path into them: a `reads` glob or a boundary `include` whose part before the first wildcard lies at or below a folder Git ignores, such as `dist/**` for an ignored `dist/`. In 0.4.2, a wildcard that only reached an ignored dependency install, environment, cache or build output, such as `web/**` over `web/node_modules/`, planned its target on every edit. Such a wildcard now plans nothing for it, and the target's key still catches a new file there on its next run. A boundary `include` that spells a path into an ignored folder now plans its target as a read does. To make a gate watch an ignored folder, spell its path.
+- A `reads` entry that matches a folder, such as `shared` or `shared/*` over `shared/api`, selects its target when any file below the folder changes or is deleted, as the target's key counts them. Before, the entry had to match the changed path itself, so an edit below the folder could leave the reader out.
+
 ## 0.4.2
 
 **Old ignore settings must migrate.** If your project uses `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored`, update fastgate on every developer machine and CI runner first. Then run `fastgate config migrate --dry-run`, review the diff, run `fastgate config migrate` and `fastgate check`, and commit the changes together. Until you convert those settings, 0.4.2 stops with FG2057 and exit 2.
