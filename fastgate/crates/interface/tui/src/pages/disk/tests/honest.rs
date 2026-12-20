@@ -13,14 +13,28 @@ pub(super) fn commands(doc: &mut Status) -> &mut Commands {
     }
 }
 
-/// The title of the selected row's detail, on the top edge of the box beside the table.
-pub(super) fn title(screen: &str) -> &str {
-    let head = screen.lines().find(|l| l.contains("╭ Who wrote"));
-    let beside = head
-        .and_then(|l| l.split_once("╮ ╭ "))
-        .map(|(_, beside)| beside);
-    let beside = beside.unwrap_or_else(|| panic!("a detail beside the table in\n{screen}"));
-    beside.split(" ─").next().unwrap_or(beside)
+/// The sentence that opens the selected row's detail, in the box beside the table.
+pub(super) fn title(screen: &str) -> String {
+    let mut rows = screen.lines().skip_while(|l| !l.contains("╭ Who wrote"));
+    let head = rows.next();
+    assert!(
+        head.is_some_and(|l| l.contains("╮ ╭ Details")),
+        "a detail beside the table in\n{screen}"
+    );
+    // The detail's own text on each row: what stands between the last two edges.
+    let text = |l: &str| {
+        let parts: Vec<&str> = l.split('│').collect();
+        parts
+            .get(parts.len().saturating_sub(2))
+            .map_or("", |p| p.trim())
+            .to_owned()
+    };
+    // The sentence wraps at single spaces; the facts under it stand apart from their names.
+    let said: Vec<String> = rows
+        .map(text)
+        .take_while(|t| !t.is_empty() && !t.contains("  "))
+        .collect();
+    said.join(" ")
 }
 
 /// A line of the last days in the detail, from its day's name to the box's edge.
@@ -129,7 +143,12 @@ fn an_evening_before_today_is_named_beside_the_share() {
     assert!(line(&screen, "WHO WROTE").contains("TODAY"), "{screen}");
     let whole = at(&doc, "5 t t end", WIDE);
     let took = "The whole disk took 611 GB since Fri 19:00";
-    assert!(title(&whole).trim_end().ends_with(took), "{whole}");
+    // Nothing follows the time in the sentence: no share and no amount a day.
+    let said = title(&whole);
+    assert!(
+        said.contains(took) && !said.contains(&format!("{took},")),
+        "{whole}"
+    );
     let says = at(&doc, "5 t t end ?", WIDE);
     assert!(says.contains("are counted since Fri 19:00"), "{says}");
 }

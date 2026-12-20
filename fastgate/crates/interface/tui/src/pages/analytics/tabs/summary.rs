@@ -137,11 +137,12 @@ pub(in crate::pages::analytics) fn detail(
         lines.extend(wrapped(t, Role::Text, &sentence, room.width));
     }
     lines.truncate(usize::from(room.rows));
-    Detail::new(
+    Detail::named(
         cx,
-        say::name(&s.name),
+        &say::name(&s.name),
         cx.scope.look.days.name().to_lowercase(),
         lines,
+        room,
     )
 }
 

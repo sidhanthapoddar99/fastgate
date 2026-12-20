@@ -23,6 +23,8 @@ const TILES: u16 = 4;
 pub(crate) struct Plan {
     pub(crate) tiles: Rect,
     pub(crate) fault: Rect,
+    /// The page is too short for the key numbers, so the command stands on one line.
+    pub(crate) short: bool,
     pub(crate) timeline: Rect,
     pub(crate) log: Rect,
 }
@@ -35,6 +37,7 @@ impl Plan {
             return Self {
                 tiles: none,
                 fault: none,
+                short: true,
                 timeline: none,
                 log: page,
             };
@@ -62,9 +65,15 @@ impl Plan {
         let rest = down(page, tiles.height);
         let inner = page.width.saturating_sub(SIDES);
         let log = log_least(rest.height);
-        let fault = opened::fault(cx, opened, inner).lines.len();
-        let fault = u16::try_from(fault).unwrap_or(u16::MAX) + EDGE_ROWS;
-        let (fault, timeline) = shares(rest.height.saturating_sub(log), fault, wanted);
+        let free = rest.height.saturating_sub(log);
+        let fault_rows = |short: bool| {
+            let lines = opened::fault(cx, opened, (inner, short)).lines.len();
+            u16::try_from(lines).unwrap_or(u16::MAX) + EDGE_ROWS
+        };
+        let (_, timeline) = shares(free, fault_rows(short), wanted);
+        // The command takes lines of its own only where the time line keeps all of its rows.
+        let short = short || timeline < wanted;
+        let (fault, timeline) = shares(free, fault_rows(short), wanted);
         let after = down(rest, fault);
         Self {
             tiles,
@@ -72,6 +81,7 @@ impl Plan {
                 height: fault,
                 ..rest
             },
+            short,
             timeline: Rect {
                 height: timeline,
                 ..after
@@ -131,7 +141,12 @@ pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame
     }
     if plan.fault.height > 0 {
         let width = inner_room(plan.fault).width;
-        boxed(t, buf, plan.fault, opened::fault(cx, opened, width));
+        boxed(
+            t,
+            buf,
+            plan.fault,
+            opened::fault(cx, opened, (width, plan.short)),
+        );
     }
     if plan.timeline.height > 0 {
         let room = inner_room(plan.timeline);

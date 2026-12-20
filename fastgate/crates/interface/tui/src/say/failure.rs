@@ -1,45 +1,16 @@
-//! A failure's message as a block of code, and the two values of a comparison one above the other
-//! with where they first differ marked by a sign as well as a colour, so it reads without colour.
+//! The two values of a comparison one above the other, with where they first differ marked by a
+//! sign as well as a colour, so it reads without colour.
 
 use crate::fmt;
 use crate::theme::{Role, Theme};
-use crate::widgets::{broken, plain, wrapped};
+use crate::widgets::broken;
+use crate::widgets::details::GUTTER;
 use fastgate_diag::cause::{Sides, lay};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// What stands before each line of a block of code.
-const GUTTER: &str = "│ ";
 /// What stands before the first line that differs, in a value too long for one line.
 const DIFFERS: &str = "› ";
-
-/// The lines in a block, each broken at words where it is wider than the block, never cut. A
-/// broken line keeps the indent of its first piece, so a laid-out value keeps its shape.
-pub(crate) fn block(t: &Theme, lines: &[String], width: u16) -> Vec<Line<'static>> {
-    let room = width.saturating_sub(2);
-    let gutter = |piece: String| Line::from(vec![t.span(Role::Dim, GUTTER), Span::raw(piece)]);
-    lines
-        .iter()
-        .flat_map(|line| indented(t, line, room))
-        .map(gutter)
-        .collect()
-}
-
-/// One line in pieces of `width` cells, each after the line's own indent.
-fn indented(t: &Theme, line: &str, width: u16) -> Vec<String> {
-    let text = line.trim_start();
-    let indent = &line[..line.len() - text.len()];
-    let room = width.saturating_sub(u16::try_from(fmt::cells(indent)).unwrap_or(width));
-    let pieces = wrapped(t, Role::Text, text, room.max(8));
-    let pieces = pieces
-        .into_iter()
-        .map(|piece| format!("{indent}{}", plain(&piece.spans)));
-    let pieces: Vec<String> = pieces.collect();
-    match pieces.is_empty() {
-        true => vec![String::new()],
-        false => pieces,
-    }
-}
 
 /// The two values, one above the other under their names.
 pub(crate) fn compared(t: &Theme, sides: &Sides, width: u16) -> Vec<Line<'static>> {

@@ -2,7 +2,7 @@
 //! does it again. And the row that says why the queue is not known.
 
 use super::wait::NAME;
-use crate::cx::{Cx, Width};
+use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::{outcome, run_name, run_usual, run_waited, run_worked};
 use crate::model::speed::{Change, change};
@@ -12,9 +12,11 @@ use crate::pages::said::Said;
 use crate::pages::which::{self, Which};
 use crate::pages::{Copied, Detail, Room};
 use crate::say::cause;
+use crate::theme::Role;
+use crate::widgets::details::{self, Pace, Shown, flowed};
 use crate::widgets::{self, told_in};
 use fastgate_status::CommandRun;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 
 /// Says everything about the queue, also why it cannot be read.
 pub(in crate::pages::now) const QUEUE: &str = "fastgate queue";
@@ -38,19 +40,15 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> 
     let last = super::history::lines(cx, &run_name(r), &of, room.width, left);
     said.join(last);
     said.lines.truncate(usize::from(room.rows));
-    Detail {
-        title: Line::raw("Details"),
-        right: Line::from(cx.theme.span(role, format!("{sign} {word}"))),
-        lines: said.lines,
-        hints: said.hints,
-    }
+    let right = Line::from(cx.theme.span(role, format!("{sign} {word}")));
+    Detail::said(right, said)
 }
 
 /// What broke, how long it took, and the command that does it again. Where they do not all fit,
 /// the time gives way first, because the row says it, and then what broke is cut.
 fn judged(cx: &Cx<'_>, r: &CommandRun, room: Room) -> Vec<Line<'static>> {
     let mut took = took(cx, r, room.width);
-    let again = again(cx, r, room.width);
+    let again = again(cx, r, room);
     let whole = broke(cx, r, room.width, usize::MAX).len();
     if whole + took.len() + again.len() > usize::from(room.rows) {
         took.clear();
@@ -92,60 +90,72 @@ fn broke(cx: &Cx<'_>, r: &CommandRun, width: u16, most: usize) -> Vec<Line<'stat
     lines
 }
 
-/// How long it took, how that compares, and how much of it was the wait, which no usual time has
-/// in it, wrapped in the detail's width.
+/// How long it took, how much of it was the wait, which no usual time has in it, and how the rest
+/// compares in the colour of its pace, wrapped in the detail's width.
 fn took(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
     let t = cx.theme;
     let usual = run_usual(r, cx.runs()).filter(|_| r.result == fastgate_status::outcome::PASSED);
-    let whole = fmt::took(r.whole_ms);
     let usually = usual.map(fmt::took).unwrap_or_default();
     let waited = run_waited(r).filter(|ms| *ms >= 1000);
-    let against = match change(run_worked(r), usual) {
-        Change::Slower { by, .. } => format!("{} more than the usual {usually}", fmt::took(by)),
-        Change::Faster { by, .. } => format!("{} less than the usual {usually}", fmt::took(by)),
-        Change::Little { .. } if waited.is_some() => format!("usually {usually}"),
-        Change::Little { .. } => format!("and usually {usually}"),
-        Change::Same => "as long as usual".into(),
-        // Only runs that passed are compared, and only with enough of them.
-        Change::Unknown => String::new(),
-    };
-    let text = match waited {
-        Some(waited) => {
-            let what = r.wait_kind.as_deref().and_then(crate::say::wait);
-            let what = what.map_or(String::new(), |what| format!(" {what}"));
-            let rest = match against.is_empty() {
-                true => String::new(),
-                false => format!(". The rest is {against}"),
-            };
-            format!(
-                "{whole}. It waited {} of that{what}{rest}",
-                fmt::took(waited)
+    let (pace, against) = match change(run_worked(r), usual) {
+        Change::Slower { by, pct } => {
+            let pace = if pct >= 25 { Pace::Slower } else { Pace::Even };
+            (
+                pace,
+                format!("{} more than the usual {usually}", fmt::took(by)),
             )
         }
-        None if !against.is_empty() => format!("{whole}, {against}"),
-        // A run that failed still says how long it took.
-        None => whole,
+        Change::Faster { by, .. } => (
+            Pace::Faster,
+            format!("{} less than the usual {usually}", fmt::took(by)),
+        ),
+        Change::Little { .. } => (Pace::Even, format!("usually {usually}")),
+        Change::Same => (Pace::Even, "as long as usual".into()),
+        // Only runs that passed are compared, and only with enough of them.
+        Change::Unknown => (Pace::Even, String::new()),
     };
-    widgets::told(t, "It took", &text, width, NAME)
+    let mut spans = vec![Span::styled(fmt::took(r.whole_ms), t.bold())];
+    if let Some(waited) = waited {
+        let what = r.wait_kind.as_deref().and_then(crate::say::wait);
+        let what = what.map_or(String::new(), |what| format!(" {what}"));
+        let rest = if against.is_empty() {
+            ""
+        } else {
+            "; the rest is"
+        };
+        let text = format!("waited {} of that{what}{rest}", fmt::took(waited));
+        spans.extend([Span::raw("  "), t.span(Role::Dim, text)]);
+    }
+    if !against.is_empty() {
+        let (sign, role) = pace.marked();
+        spans.extend([Span::raw("  "), t.span(role, format!("{sign}{against}"))]);
+    }
+    let lines = flowed(spans, width.saturating_sub(NAME));
+    widgets::under(t, ("It took", NAME), lines)
 }
 
-/// A command and the key that copies it. A command too long for its line wraps at its words
-/// under its name, so no part of it is cut, and the key stands after its end.
-pub(super) fn copied(cx: &Cx<'_>, name: &str, command: String, width: u16) -> Vec<Line<'static>> {
-    let compact = cx.width == Width::Compact;
-    widgets::commands(cx.theme, (name, NAME), command, width, compact)
+/// A command under its heading with its copy button. A command too long for its line wraps at
+/// its words, so no part of it is cut.
+pub(super) fn copied(cx: &Cx<'_>, name: &str, command: String, room: Room) -> Vec<Line<'static>> {
+    let shown = Shown::Command {
+        text: &command,
+        note: None,
+    };
+    let rows = if room.scrolls() { u16::MAX } else { room.rows };
+    details::command_in(cx.theme, name, shown, (room.width, rows))
 }
 
 /// The run again of a run that ended, or why there is none.
-fn again(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
-    Copied::run(r, None).lines(cx, ("Run it again", NAME), width)
+fn again(cx: &Cx<'_>, r: &CommandRun, room: Room) -> Vec<Line<'static>> {
+    Copied::run(r, None).block_in(cx, "Run it again", room)
 }
 
 /// Why nobody knows what runs, and the command that asks the queue itself.
 pub(in crate::pages::now) fn unread(cx: &Cx<'_>, why: &str, room: Room) -> Detail {
     let most = usize::from(room.rows).saturating_sub(1).max(1);
     let mut lines = told_in(cx.theme, ("Why", why), (room.width, NAME), most);
-    lines.extend(copied(cx, "Ask it", QUEUE.into(), room.width));
+    lines.extend(copied(cx, "Ask it", QUEUE.into(), room));
     lines.truncate(usize::from(room.rows));
-    Detail::new(cx, "The queue could not be read", String::new(), lines)
+    let right = Line::from(cx.theme.span(Role::Warn, "! the queue could not be read"));
+    Detail::details(right, lines)
 }

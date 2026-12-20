@@ -480,6 +480,42 @@ pub(crate) struct Detail {
 }
 
 impl Detail {
+    /// The box of the selected row: titled `Details` on every page, with the row's state in
+    /// `right`. What a page used to put in a title stands in its first lines.
+    pub(crate) fn details(right: Line<'static>, lines: Vec<Line<'static>>) -> Self {
+        Self {
+            title: Line::raw(crate::widgets::details::TITLE),
+            right,
+            lines,
+            hints: Vec::new(),
+        }
+    }
+
+    /// As [`Self::details`] for a row that the box names first, in bold, with `lines` under it in
+    /// the rows there are.
+    pub(crate) fn named(
+        cx: &Cx<'_>,
+        name: &str,
+        right: impl Into<String>,
+        lines: Vec<Line<'static>>,
+        room: Room,
+    ) -> Self {
+        let mut all = crate::widgets::details::lead(cx.theme, name, room.width);
+        all.extend(lines);
+        all.truncate(usize::from(room.rows));
+        Self::details(Line::from(cx.theme.span(Role::Dim, right)), all)
+    }
+
+    /// As [`Self::details`], with what the mouse reads in the lines.
+    pub(crate) fn said(right: Line<'static>, said: said::Said) -> Self {
+        Self {
+            hints: said.hints,
+            ..Self::details(right, said.lines)
+        }
+    }
+
+    /// A box that sums up rather than tells of a row, such as Now's last finished runs, with
+    /// its own title.
     pub(crate) fn new(
         cx: &Cx<'_>,
         title: impl Into<String>,

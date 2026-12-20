@@ -5,6 +5,7 @@ use crate::fmt;
 use crate::model::runs::{run_waited, run_worked};
 use crate::model::speed::{Change, change};
 use crate::say::fitting;
+use crate::widgets::details::Pace;
 use fastgate_status::CommandRun;
 use fastgate_status::outcome;
 
@@ -54,6 +55,18 @@ pub(crate) fn against(run: &CommandRun, usual: Option<u64>) -> String {
         (None, Change::Same) => format!("about the usual {expected}"),
         (None, _) => format!("usual {expected}"),
     }
+}
+
+/// [`against`] with its pace, which gives it its colour and sign. Slower is what the list of
+/// runs marks, so the two never disagree.
+pub(crate) fn paced(run: &CommandRun, usual: Option<u64>) -> (Pace, String) {
+    let change = compared(run, usual);
+    let pace = match change {
+        _ if change.stands_out() => Pace::Slower,
+        Change::Faster { .. } => Pace::Faster,
+        _ => Pace::Even,
+    };
+    (pace, against(run, usual))
 }
 
 /// The same for a place of this many cells: `usual 2m 11s + 18s wait, 41s more`.

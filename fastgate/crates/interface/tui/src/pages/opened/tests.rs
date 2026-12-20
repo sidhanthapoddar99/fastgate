@@ -181,10 +181,12 @@ fn the_mouse_over_a_row_of_the_time_line_marks_its_target_as_tab_does() {
     stage.press("tab");
     let after = stage.screen(160, 48);
     assert!(!after.contains("── api ─"), "{after}");
+    // The time line's rule, not the heading of the command above it.
     let rule = after
         .split("── ")
-        .nth(1)
-        .and_then(|rest| rest.split(' ').next());
+        .skip(1)
+        .filter_map(|rest| rest.split(' ').next())
+        .find(|name| name.starts_with(char::is_alphanumeric) && *name != "Run");
     let rule = rule.expect("a rule with a name");
     says(&after, &[&format!("▌ {rule} ")]);
 }
@@ -268,7 +270,7 @@ fn a_run_whose_worktree_is_gone_says_so_beside_its_command() {
     for size in [FULL, WIDE] {
         let screen = opened(friday(|run| run.worktree_gone = true), size, None);
         let screen = screen.screen(size.0, size.1);
-        says(&screen, &["worktree gone, c copies it"]);
+        says(&screen, &["Its worktree is gone."]);
     }
 }
 

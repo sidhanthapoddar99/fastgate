@@ -1,0 +1,119 @@
+//! The box of the selected row is the same on every page: titled `Details`, and its command
+//! block's copy button copies what `c` copies.
+
+use crate::app::Effect;
+use crate::model::look::Tab;
+use crate::pages::{Copied, Page};
+use crate::shell::layout::Body;
+use crate::testing::{Stage, story};
+use crate::widgets::details::{TITLE, button};
+use crate::widgets::panel;
+use crate::widgets::plain;
+use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+
+/// Every page with a list beside or under its detail, and each tab of Analytics, as the keys that
+/// open it.
+fn every_page() -> Vec<String> {
+    let mut keys = Vec::new();
+    for page in Page::ALL.into_iter().filter(|p| !p.is_setup()) {
+        let Some(digit) = page.key() else { continue };
+        if page == Page::Analytics {
+            for n in 0..Tab::ALL.len() {
+                keys.push(format!("{digit}{}", " tab".repeat(n)));
+            }
+        } else {
+            keys.push(digit.to_string());
+        }
+    }
+    keys
+}
+
+#[test]
+fn every_row_of_every_page_is_told_under_the_title_details() {
+    for keys in every_page() {
+        let mut s = Stage::new(story());
+        s.press(&keys);
+        let app = s.app();
+        let (cx, shown) = (app.cx().expect("a document"), app.shown.as_ref());
+        let shown = shown.expect("a page");
+        for at in 0..shown.fixed.items.len() {
+            for room in [(40, 8), (60, 20), (100, crate::pages::Room::ALL)] {
+                let room = crate::pages::Room {
+                    width: room.0,
+                    rows: room.1,
+                };
+                let detail = shown.model.detail(&cx, at, room);
+                let title = plain(&detail.title.spans);
+                assert!(
+                    title == TITLE || detail.lines.is_empty() && title.is_empty(),
+                    "{keys}: row {at} is titled {title:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_command_block_shows_what_c_copies() {
+    for keys in every_page() {
+        let mut s = Stage::new(story());
+        s.press(&keys);
+        let app = s.app();
+        let (cx, shown) = (app.cx().expect("a document"), app.shown.as_ref());
+        let shown = shown.expect("a page");
+        for at in 0..shown.fixed.items.len() {
+            let room = crate::pages::Room {
+                width: 100,
+                rows: crate::pages::Room::ALL,
+            };
+            let lines = shown.model.detail(&cx, at, room).lines;
+            let Some(head) = lines.iter().position(|l| button(l).is_some()) else {
+                continue;
+            };
+            let Copied::Text { text, .. } = shown.model.copy(&cx, at) else {
+                panic!("{keys}: row {at} has a copy button and nothing to copy");
+            };
+            let block: Vec<String> = lines[head + 1..]
+                .iter()
+                .map(|l| plain(&l.spans))
+                .take_while(|l| l.starts_with('│'))
+                .map(|l| l.trim_start_matches("│ ").to_owned())
+                .collect();
+            assert_eq!(block.join(" "), text, "{keys}: row {at}");
+        }
+    }
+}
+
+#[test]
+fn a_click_on_the_copy_button_copies_as_c_does() {
+    let mut s = Stage::new(story());
+    s.press("2 down");
+    let (width, height) = (160, 48);
+    let screen = s.screen(width, height);
+    let body = Body::of(s.app()).expect("a body");
+    let inner = panel::inner(body.detail);
+    let (x, y) = screen
+        .lines()
+        .enumerate()
+        .skip(usize::from(inner.y))
+        .find_map(|(y, line)| {
+            let inside: String = line.chars().skip(usize::from(inner.x)).collect();
+            let x = inside.find(crate::widgets::details::COPY)?;
+            let x = inside[..x].chars().count();
+            Some((inner.x + u16::try_from(x).ok()?, u16::try_from(y).ok()?))
+        })
+        .unwrap_or_else(|| panic!("the detail has a copy button\n{screen}"));
+    s.mouse(MouseEventKind::Down(MouseButton::Left), (x + 2, y));
+    let clicked: Vec<Effect> = std::mem::take(&mut s.did);
+    s.press("c");
+    let keyed: Vec<Effect> = std::mem::take(&mut s.did);
+    let copies = |effects: &[Effect]| -> Vec<String> {
+        let copies = effects.iter().filter_map(|e| match e {
+            Effect::Copy(text) => Some(text.clone()),
+            _ => None,
+        });
+        copies.collect()
+    };
+    assert_eq!(copies(&clicked).len(), 1, "{screen}");
+    assert_eq!(copies(&clicked), copies(&keyed));
+}
