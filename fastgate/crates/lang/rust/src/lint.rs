@@ -7,6 +7,7 @@ use crate::toolchain::Launch;
 use fastgate_diag::findings::finding::Place;
 use fastgate_diag::findings::result::Evidence;
 use fastgate_exec::process::capture::Output;
+use fastgate_lint::inputs::configs::shown;
 use fastgate_lint::language::{Check, Language, Toolchain};
 use fastgate_lint::parse::Report;
 use fastgate_lint::run::{Ctx, invoke};
@@ -64,18 +65,25 @@ pub(crate) fn metadata(
     // Cargo runs from the same pinned toolchain as the check.
     let words = query.args(manifest_name);
     let out = invoke::call_in(unit, ctx, launch, Some(Tool::Clippy), &words, &[])?;
+    let shown = shown(ctx.root, manifest);
     if out.code != Some(0) {
-        return Err(invoke::unreadable(
+        return Err(invoke::unreadable_said(
             unit,
-            "could not read its locked Cargo workspace",
+            &format!("could not read the locked Cargo workspace of {shown}"),
+            &out.stderr,
         ));
     }
-    let workspace: Metadata = serde_json::from_str(&out.stdout)
-        .map_err(|_| invoke::unreadable(unit, "returned invalid Cargo metadata"))?;
+    let workspace: Metadata = serde_json::from_str(&out.stdout).map_err(|_| {
+        invoke::unreadable_said(
+            unit,
+            &format!("returned invalid Cargo metadata for {shown}"),
+            &out.stderr,
+        )
+    })?;
     if !workspace.workspace_root.starts_with(ctx.root) {
         return Err(invoke::unreadable(
             unit,
-            "the Cargo workspace is outside the project",
+            &format!("the Cargo workspace of {shown} is outside the project"),
         ));
     }
     Ok(workspace)
