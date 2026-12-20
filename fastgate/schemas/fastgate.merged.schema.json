@@ -522,6 +522,10 @@
             "$ref": "#/$defs/GateRung"
           },
           "description": "The rungs this project checks nothing in, on purpose. A gate whose config has no unit for\na rung that is not listed here cannot pass, because a rung that checked nothing would read\nas green. A listed rung must have no unit."
+        },
+        "without-paths": {
+          "$ref": "#/$defs/WithoutPathsSection",
+          "description": "The paths each rung leaves unchecked on purpose: a changed source a glob here matches needs\nno unit's pass on that rung. The units still run, a finding in such a file still fails\nthe rung, and selection does not change."
         }
       },
       "description": "`[gate]`: the gate's own settings."
@@ -540,6 +544,27 @@
         }
       ],
       "description": "A gate rung that a project's config can leave empty."
+    },
+    "WithoutPathsSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lint": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Changed sources the lint rung need not prove, such as `scripts/**`."
+        },
+        "typecheck": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Changed sources the typecheck rung need not prove, such as `tests/fixtures/**`."
+        }
+      },
+      "description": "`[gate.without-paths]`: globs relative to the project root, per rung."
     },
     "MergeSection": {
       "type": "object",

@@ -189,6 +189,13 @@ impl Row {
                 let said = crate::commands::native_check::coverage::credit_text(name, &credited);
                 text.push_str(&said);
             }
+            let waived = details.get("waived").cloned();
+            if let Some(waived) =
+                waived.and_then(|said| serde_json::from_value::<Vec<_>>(said).ok())
+            {
+                let said = crate::commands::native_check::coverage::waived_text(name, &waived);
+                text.push_str(&said);
+            }
         }
         let stopped = matches!(status, Status::Failed | Status::CouldNotRun);
         if name == "run" && stopped && details["targets"].is_array() {

@@ -126,6 +126,11 @@ impl PatternSet {
         found
     }
 
+    /// The globs, in written order.
+    pub fn patterns(&self) -> &[Pattern] {
+        &self.patterns
+    }
+
     pub fn is_match(&self, path: &str) -> bool {
         self.set.is_match(path)
     }

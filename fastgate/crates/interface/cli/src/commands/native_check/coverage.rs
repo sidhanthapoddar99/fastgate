@@ -115,9 +115,13 @@ impl<'a> Claim<'a> {
 
     /// Whether this claim proves `path` for the rung that `kind` checks.
     fn proves(&self, kind: Kind, path: &str) -> bool {
-        self.status == Status::Passed
-            && self.tool.answers(self.rung, kind.unit_rung())
-            && self.covered.contains(path)
+        self.status == Status::Passed && self.checked(kind, path)
+    }
+
+    /// Whether this claim's checker reported checking `path` for the rung that `kind` checks,
+    /// whatever it found there.
+    fn checked(&self, kind: Kind, path: &str) -> bool {
+        self.tool.answers(self.rung, kind.unit_rung()) && self.covered.contains(path)
     }
 }
 
@@ -147,11 +151,20 @@ fn rule(kind: Kind, sources: &[String], claims: &[Claim<'_>]) -> Option<Diagnost
     })
 }
 
-/// What a rung's coverage came to: the diagnostic for what nothing proved, and each borrowed unit
-/// with the changed sources that only it proved.
+/// What a rung's coverage came to: the diagnostic for what nothing proved, each borrowed unit
+/// with the changed sources that only it proved, and the changed sources no unit checked that
+/// `[gate.without-paths]` leaves unchecked on purpose.
 pub(super) struct Decision {
     pub(super) uncovered: Option<Diagnostic>,
     pub(super) credited: BTreeMap<String, Vec<String>>,
+    pub(super) waived: Vec<Waived>,
+}
+
+/// A changed source a rung left unchecked on purpose, and the glob that says so.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(in crate::commands) struct Waived {
+    pub(in crate::commands) path: String,
+    pub(in crate::commands) rule: String,
 }
 
 /// The rule over a worker's fresh and reused results, each on its configured rung, and the
@@ -168,18 +181,31 @@ pub(super) fn decide(
     let carried: Vec<_> = credit.iter().map(|unit| Claim::of(loaded, unit)).collect();
     let all = [own.as_slice(), carried.as_slice()].concat();
     let mut credited = BTreeMap::<String, Vec<String>>::new();
+    let mut waived = Vec::new();
+    let mut owed = Vec::new();
+    let without = &loaded.config.gate_without_paths;
     for path in &pick.gate_sources {
         if own.iter().any(|claim| claim.proves(pick.kind, path)) {
-            continue;
-        }
-        if let Some(claim) = carried.iter().find(|claim| claim.proves(pick.kind, path)) {
+            owed.push(path.clone());
+        } else if let Some(claim) = carried.iter().find(|claim| claim.proves(pick.kind, path)) {
             credited
                 .entry(claim.name.to_owned())
                 .or_default()
                 .push(path.clone());
+            owed.push(path.clone());
+        } else if let Some(glob) = without
+            .waives(pick.kind.gate_rung(), path)
+            .filter(|_| !all.iter().any(|claim| claim.checked(pick.kind, path)))
+        {
+            waived.push(Waived {
+                path: path.clone(),
+                rule: glob.glob.clone(),
+            });
+        } else {
+            owed.push(path.clone());
         }
     }
-    let mut uncovered = rule(pick.kind, &pick.gate_sources, &all);
+    let mut uncovered = rule(pick.kind, &owed, &all);
     if pick.borrows_whole() {
         let passed = carried
             .iter()
@@ -199,7 +225,29 @@ pub(super) fn decide(
     Decision {
         uncovered,
         credited,
+        waived,
     }
+}
+
+/// One line for what a rung left unchecked on purpose, or nothing when it left nothing out.
+/// Names and paths print on one line.
+pub(in crate::commands) fn waived_text(kind: &str, waived: &[Waived]) -> String {
+    use crate::runview::verdict::single_line;
+    const SHOWN: usize = 3;
+    if waived.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<_> = (waived.iter().take(SHOWN))
+        .map(|w| format!("{} via {}", single_line(&w.path), single_line(&w.rule)))
+        .collect();
+    let mut what = shown.join(", ");
+    if waived.len() > SHOWN {
+        what.push_str(&format!(" and {} more", waived.len() - SHOWN));
+    }
+    format!(
+        "  {kind} · intentionally unchecked {} ({what})\n",
+        waived.len()
+    )
 }
 
 /// One line per borrowed unit: what the rung took from it. Names and paths print on one line.

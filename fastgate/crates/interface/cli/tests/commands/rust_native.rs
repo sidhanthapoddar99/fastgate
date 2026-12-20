@@ -49,6 +49,7 @@ mod follow_ups;
 mod lint_credit;
 mod modules;
 mod selection_reads;
+mod without_paths;
 
 fn project() -> Sample {
     configure_project(Sample::new())

@@ -150,6 +150,17 @@ check of its kind. The warning never changes the exit code.",
     next: Some("fastgate check"),
 };
 
+pub const WAIVER_MATCHES_NOTHING: Code = Code {
+    id: "FG9019",
+    exit: ExitClass::CouldNotRun,
+    title: "a gate.without-paths glob matches no tracked file",
+    explain: "A glob under `[gate.without-paths]` leaves a rung's proof unrequired for the changed \
+sources it matches, but no file Git tracks matches it, so it is stale or misspelled. Fix the glob, or \
+remove it. A glob that matches no file of one change is normal and quiet; this warning comes only \
+from `fastgate check`, and never changes the exit code.",
+    next: Some("fastgate check"),
+};
+
 pub const TYPESCRIPT_CHECKER: Code = Code {
     id: "FG9018",
     exit: ExitClass::CouldNotRun,
@@ -179,5 +190,6 @@ pub const ALL: &[&Code] = &[
     &REPORT_LIMIT,
     &UNCOVERED_SOURCE,
     &ONE_RUNG,
+    &WAIVER_MATCHES_NOTHING,
     &TYPESCRIPT_CHECKER,
 ];

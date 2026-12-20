@@ -136,3 +136,23 @@ fn a_lint_clippy_pass_proves_only_the_modules_it_checked() {
     let missing = rule(Kind::Typecheck, &sources, &[lint]).expect("an uncovered module");
     assert_eq!(missing.notes, ["src/orphan.rs"]);
 }
+
+/// The rung's line names three waived paths with their globs and counts the rest, and a rung that
+/// waived nothing says nothing.
+#[test]
+fn the_waiver_line_shows_three_paths_and_counts_the_rest() {
+    use super::{Waived, waived_text};
+    assert_eq!(waived_text("lint", &[]), "");
+    let waived: Vec<_> = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"]
+        .iter()
+        .map(|path| Waived {
+            path: format!("scripts/{path}"),
+            rule: "scripts/**".to_owned(),
+        })
+        .collect();
+    assert_eq!(
+        waived_text("lint", &waived),
+        "  lint · intentionally unchecked 5 (scripts/a.ts via scripts/**, scripts/b.ts via \
+         scripts/**, scripts/c.ts via scripts/** and 2 more)\n"
+    );
+}
