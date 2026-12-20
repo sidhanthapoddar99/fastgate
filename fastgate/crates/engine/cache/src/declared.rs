@@ -145,6 +145,7 @@ pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) ->
 pub struct RunInputs {
     stamps: Vec<InputStamp>,
     whole: Option<Whole>,
+    proof: std::sync::OnceLock<Result<std::sync::Arc<Preparation>, Unkeyable>>,
 }
 
 impl RunInputs {
@@ -170,6 +171,7 @@ impl RunInputs {
 
     /// Add inputs resolved specifically for this runner.
     pub fn include(&mut self, inputs: impl IntoIterator<Item = InputStamp>) {
+        self.proof.take();
         self.stamps.extend(inputs);
         self.stamps.sort_unstable();
         self.stamps.dedup();
@@ -305,7 +307,11 @@ pub fn collect_shared_verdict(
         .map(|path| (path, InputKind::NativeContent));
     let inputs = content.chain(exact).chain(programs::tools(request)?);
     let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
-    Ok(RunInputs { stamps, whole })
+    Ok(RunInputs {
+        stamps,
+        whole,
+        proof: Default::default(),
+    })
 }
 
 /// Step and reads-table globs arrive after the shared index chose its paths.

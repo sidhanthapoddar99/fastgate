@@ -72,6 +72,7 @@ impl RunInputs {
                 .map(InputStamp::from_handoff)
                 .collect(),
             whole,
+            proof: Default::default(),
         })
     }
 }

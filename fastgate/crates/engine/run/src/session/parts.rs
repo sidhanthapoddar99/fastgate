@@ -127,7 +127,7 @@ pub(super) fn run(
         ..*parent
     };
     let collected = collect(req, &input, names, stage, (passes, cache));
-    let mut report = report(parent, collected);
+    let mut report = report(parent.name, collected);
     for part in &report.parts {
         logger.note(&format!("part {}: {}", part.name(), part.status_name()));
     }
@@ -292,8 +292,15 @@ fn one(
     leaf
 }
 
-fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
-    let target = parent.name;
+/// Render a coordinator hit through the same single-part report as a worker.
+pub fn reused_part(parent: &str, leaf: TargetReport) -> TargetReport {
+    let log = leaf.log.clone();
+    let mut result = report(parent, vec![Part::Observed(Box::new(leaf), None)]);
+    result.log = log;
+    result
+}
+
+fn report(target: &str, records: Vec<Part>) -> TargetReport {
     let filter_missed = !records
         .iter()
         .any(|record| matches!(record, Part::Observed(leaf, _) if !leaf.filter_missed));

@@ -210,6 +210,7 @@ impl Entries {
 impl Files {
     /// Asks Git what it ignores now.
     pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {
+        let _timer = fastgate_base::trace::span("cache_ignored_list");
         let (mut entries, mut empty) = (Vec::new(), Vec::new());
         for tree in &self.trees {
             let ignored = tree.ignored(until)?;
@@ -383,6 +384,7 @@ fn collect(
     (look, files, index): (&Arc<Look>, &Files, &Path),
     change_time: bool,
 ) -> Result<Ignored, Stop> {
+    let _timer = fastgate_base::trace::span("cache_ignored_walk");
     let mut walk = Walk::new(look, (wanted, &globs, outputs), &files.repo);
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
@@ -439,6 +441,7 @@ fn collect(
         links: aliases.into_iter().collect(),
         cover,
     };
+    drop(_timer);
     let (mut read, cover) = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
     for (name, chain) in chains {
         chain.bind(&name, &mut read)?;

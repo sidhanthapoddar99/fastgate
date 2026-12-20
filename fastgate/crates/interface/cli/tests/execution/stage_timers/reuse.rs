@@ -1,0 +1,200 @@
+//! A mixed run rechecks hits together after its fresh commands have ended.
+use super::*;
+
+fn mixed() -> Value {
+    let s = Sample::new();
+    crate::common::write_project(
+        s.dir.path().join("fastgate.toml"),
+        r#"
+[step.setup]
+command = ["true"]
+[target.single]
+runner = "command"
+command = ["true"]
+threads = 1
+[target.bundle]
+needs = ["setup"]
+runner = "parts"
+parts = ["one", "two"]
+[target.one]
+selection = "opt-in"
+runner = "command"
+command = ["true"]
+threads = 1
+[target.two]
+selection = "opt-in"
+runner = "command"
+command = ["true"]
+threads = 2
+[target.fresh]
+needs = ["setup"]
+runner = "command"
+command = ["true"]
+cache-inputs = "never"
+"#,
+    )
+    .unwrap();
+    commit(s.dir.path(), "a mixed run with distinct grants");
+    let fixture = Fixture { sample: s };
+    let run =
+        || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
+    run();
+    let warm = run();
+    assert!(target(&warm, "single")["reused"].is_object(), "{warm}");
+    assert!(
+        target(&warm, "bundle")["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| !p["reused"].is_null()),
+        "{warm}"
+    );
+    warm
+}
+
+#[test]
+fn final_recheck_batches_distinct_grants() {
+    let doc = mixed();
+    let stages = doc["stages"].as_array().unwrap();
+    // The fresh peer requires setup, so the two hits in the bundle have
+    // real worker grants while the independent hit settles up front.
+    // Coordinator, shared setup, two part workers and the fresh worker.
+    assert_eq!(doc["counts"]["worker_processes"], 5);
+    let ended = stages
+        .iter()
+        .find(|row| row["name"] == "command_run")
+        .unwrap()["end_ms"]
+        .as_f64()
+        .unwrap();
+    let after = |row: &&Value| {
+        row["start_ms"].as_f64().unwrap() >= ended && row["process"] == "coordinator"
+    };
+    let count = |name: &str| {
+        stages
+            .iter()
+            .filter(after)
+            .filter(|row| row["name"] == name)
+            .count()
+    };
+    assert_eq!(count("coordinator_reuse"), 1);
+    assert_eq!(count("cache_decide_all"), 1);
+    assert_eq!(count("cache_before_snapshot"), 3);
+    assert_eq!(count("cache_confirm_snapshot"), 3);
+    assert_eq!(count("cache_checkout_list"), 2);
+}
+
+#[test]
+fn final_recheck_exposes_git_walk_and_stamp_work() {
+    let doc = mixed();
+    let stages = doc["stages"].as_array().unwrap();
+    let last = stages
+        .iter()
+        .rfind(|s| s["name"] == "coordinator_reuse")
+        .unwrap();
+    for name in [
+        "git",
+        "cache_ignored_list",
+        "cache_ignored_walk",
+        "cache_checkout_stamps",
+        "cache_ignored_stamps",
+        "cache_input_stamps",
+    ] {
+        assert!(
+            stages.iter().any(|s| s["name"] == name
+                && s["process"] == "coordinator"
+                && s["start_ms"].as_f64() >= last["start_ms"].as_f64()
+                && s["end_ms"].as_f64() <= last["end_ms"].as_f64()),
+            "missing {name}"
+        );
+    }
+}
+
+fn stepped_hits(split: bool) -> Value {
+    let s = Sample::new();
+    let mut project = String::from(
+        r#"
+[step.setup]
+command = ["true"]
+[target.plain]
+reads = ["a/input"]
+runner = "command"
+command = ["true"]
+needs = ["setup"]
+[target.triplet]
+runner = "parts"
+parts = ["left", "middle", "right"]
+needs = ["setup"]
+[target.fresh]
+runner = "command"
+command = ["true"]
+cache-inputs = "never"
+"#,
+    );
+    s.write(".gitignore", "/a/\n/b/\n");
+    s.write("a/input", "a");
+    s.write("b/input", "b");
+    for part in ["left", "middle", "right"] {
+        let input = if split && part == "right" { "b" } else { "a" };
+        project.push_str(&format!(
+            "\n[target.{part}]\nreads=['{input}/input']\nselection='opt-in'\nrunner='command'\ncommand=['true']\n"
+        ));
+    }
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), project).unwrap();
+    s.write(".fastignore", "/a/\n/b/\n");
+    commit(
+        s.dir.path(),
+        "one recipe shared between a whole target and three parts",
+    );
+    let fixture = Fixture { sample: s };
+    let run =
+        || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
+    run();
+    let doc = run();
+    assert!(doc["steps"].as_array().unwrap().is_empty(), "{doc}");
+    assert_eq!(target(&doc, "plain")["reused"]["passed"], 1, "{doc}");
+    assert_eq!(target(&doc, "triplet")["reused"]["passed"], 3, "{doc}");
+    if split {
+        fixture.sample.write("b/input", "edited");
+        let next = run();
+        let parts = target(&next, "triplet")["parts"].as_array().unwrap();
+        for part in parts {
+            assert_eq!(part["reused"].is_null(), part["name"] == "right", "{next}");
+        }
+        assert_eq!(target(&next, "plain")["reused"]["passed"], 1, "{next}");
+    }
+    doc
+}
+
+#[test]
+fn one_file_inventory_per_stage_serves_all_the_shared_hits() {
+    let doc = stepped_hits(false);
+    let stages = doc["stages"].as_array().unwrap();
+    let count = |name: &str| {
+        stages
+            .iter()
+            .filter(|row| row["name"] == name && row["process"] == "coordinator")
+            .count()
+    };
+    // One decision before the fresh command, one recheck at the end.
+    // Each takes an initial and an independent confirmation inventory.
+    assert_eq!(count("cache_ignored_walk"), 4, "{}", doc["counts"]);
+    assert_eq!(count("cache_checkout_list"), 4);
+    assert_eq!(count("cache_decide_all"), 2);
+    assert_eq!(
+        doc["counts"]["worker_processes"], 2,
+        "only the coordinator and the fresh worker"
+    );
+    assert_eq!(
+        doc["counts"]["input_snapshots"], 4,
+        "one file proof per independent look"
+    );
+}
+
+#[test]
+fn a_distinct_declared_read_gets_its_own_snapshot_and_recheck() {
+    let doc = stepped_hits(true);
+    assert_eq!(
+        doc["counts"]["input_snapshots"], 8,
+        "two input sets at four independent looks"
+    );
+}

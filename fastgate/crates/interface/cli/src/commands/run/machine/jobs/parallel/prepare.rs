@@ -64,16 +64,6 @@ impl Driver<'_, '_> {
         {
             return Ok(None);
         }
-        // A part is finally judged by its worker. Avoid running the recipe
-        // merely because those workers have not yet reported their hits.
-        if batch
-            .graph
-            .nodes()
-            .filter(|id| batch.graph.state(id) == Some(State::Ready) && needs_steps(config, id))
-            .all(|id| batch.provisional.contains(id.run_name()))
-        {
-            return Ok(None);
-        }
         let Some(leaf) = batch
             .graph
             .nodes()

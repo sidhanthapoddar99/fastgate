@@ -123,6 +123,7 @@ pub(super) fn scan(
 ) -> Result<Scan, Stop> {
     #[cfg(test)]
     super::tests::after_git_lists();
+    let _timer = fastgate_base::trace::span("cache_checkout_stamps");
     let vouched = list.vouched(&look, was)?;
     let paths = Arc::new(std::mem::take(&mut list.paths));
     let refused = std::mem::take(&mut list.refused);
@@ -194,6 +195,7 @@ pub(super) fn widen(
     scopes: Option<&crate::declared::Scopes>,
     untracked: &BTreeSet<String>,
 ) -> Scan {
+    let _timer = fastgate_base::trace::span("cache_checkout_stamps");
     let left_out = |(at, (path, seen)): (usize, (&str, Option<Seen>))| {
         let wanted = seen.is_none() && !table.refused.contains_key(path);
         let tracking = Tracking::of(untracked.contains(path));

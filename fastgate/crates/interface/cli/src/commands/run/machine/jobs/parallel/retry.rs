@@ -129,7 +129,10 @@ impl Driver<'_, '_> {
             return None;
         }
         let pairs = before.iter().filter_map(|(name, old)| {
-            Some((&old.as_ref()?.paths, &after.get(name)?.as_ref()?.paths))
+            Some((
+                old.as_ref()?.paths.as_ref(),
+                after.get(name)?.as_ref()?.paths.as_ref(),
+            ))
         });
         let (paths, removed) = fastgate_cache::declared::Preparation::changes(pairs);
         let outcome = if missing {

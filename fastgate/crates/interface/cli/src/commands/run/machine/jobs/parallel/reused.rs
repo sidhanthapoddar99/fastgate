@@ -14,7 +14,7 @@ use fastgate_run::language::Languages;
 use fastgate_run::session::graph::State;
 use fastgate_run::session::{self, TargetReport};
 use fastgate_run::verdict_cache::{self, Notes};
-use fastgate_workspace::config::{Config, JobId, RunKind};
+use fastgate_workspace::config::{Config, JobId};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Asked = Vec<(String, BTreeMap<String, String>)>;
@@ -39,8 +39,9 @@ impl Driver<'_, '_> {
         for name in self.work.answered.iter().flat_map(|a| a.passes.keys()) {
             let answered = self.work.answered.expect("it names the target");
             let (target, note) = super::super::super::look::settled(answered, name, dir)?;
-            let (_, result) = self.reused_result(batch, dir, target, &note)?;
-            batch.results.insert(JobId::Target(name.clone()), result);
+            let id = JobId::Target(name.clone());
+            let (_, result) = self.reused_result(batch, dir, &id, target, &note)?;
+            batch.results.insert(id, result);
         }
         if self.interrupt.requested() {
             return Ok(());
@@ -65,11 +66,9 @@ impl Driver<'_, '_> {
             match verdicts {
                 Some(mut verdicts) if looks_only => {
                     verdicts.capture_preparation();
-                    self.snapshot_parts(batch, planned, languages, &mut verdicts, false);
-                    batch.baseline.extend(verdicts.take_preparation());
-                    let asked = self.asked(batch, planned, languages, &verdicts);
+                    let (asked, _) = self.leaves(batch, planned, languages, &verdicts);
                     if !asked.is_empty() {
-                        batch.snapshots.extend(verdicts.snapshots(&asked));
+                        batch.snapshots.extend(verdicts.part_snapshots(asked));
                         batch.baseline.extend(verdicts.take_preparation());
                     }
                     Ok(())
@@ -125,9 +124,7 @@ impl Driver<'_, '_> {
         // then every worker asks Cargo again.
         verdicts.record_shared_metadata();
         verdicts.capture_preparation();
-        self.snapshot_parts(batch, planned, languages, &mut verdicts, true);
-        batch.baseline.extend(verdicts.take_preparation());
-        let asked = self.asked(batch, planned, languages, &verdicts);
+        let (asked, multiple) = self.leaves(batch, planned, languages, &verdicts);
         if asked.is_empty() {
             return Ok(());
         }
@@ -135,165 +132,116 @@ impl Driver<'_, '_> {
             verdicts.sample(&answered.sampled);
         }
         verdicts.draw_test_samples();
-        let decided = verdicts.decide_all(&asked);
+        let count = asked.len();
+        let decided = verdicts.decide_leaves(asked, &multiple);
         let shared = verdicts.shared_metadata();
         batch.sampled = decided.sampled;
         batch.snapshots.extend(decided.snapshots);
         batch.baseline.extend(verdicts.take_preparation());
-        batch.provisional.extend(decided.reused.keys().cloned());
         let reports = self.ready_reports(planned, dir, &mut verdicts, decided.reused);
-        if !shared.is_empty() && reports.len() < asked.len() {
+        if !shared.is_empty() && reports.len() < count {
             batch.shared_metadata = write_shared_metadata(dir, &shared);
         }
-        if reports.len() < asked.len()
+        if reports.len() < count
             && let Some(handoff) = verdicts.before_handoff()
         {
             batch.before_handoff = write_before_handoff(dir, &handoff);
         }
         let notes = verdicts.keep_reused();
-        for report in reports {
-            self.settle(batch, dir, report, &notes)?;
+        for (id, report) in reports {
+            self.settle(batch, dir, id, report, &notes)?;
         }
         Ok(())
     }
 
-    /// An earlier hit waits if a miss or a part still needs its shared recipe.
-    /// Its worker will recheck it before any report or note can claim a pass.
+    /// Hold every hit whose recipe has any miss, including an unavailable
+    /// log. Only its worker can accept it against the post-step tree.
     fn ready_reports(
         &self,
         config: &Config,
         dir: &Folder,
         verdicts: &mut verdict_cache::Run<'_>,
-        hits: BTreeMap<String, verdict_cache::Reused>,
-    ) -> Vec<TargetReport> {
-        if hits.is_empty() {
-            return Vec::new();
-        }
-        let mut pending = self.pending_recipes(config, &hits);
-        let initial = pending.len();
-        let recipe = |name: &str| {
-            config
-                .graph
-                .leaves(name)
-                .and_then(|leaves| leaves.first())
-                .map(|leaf| leaf.prepares.as_slice())
-                .unwrap_or_default()
-        };
+        mut hits: BTreeMap<String, verdict_cache::Reused>,
+    ) -> Vec<(JobId, TargetReport)> {
+        let mut pending = BTreeSet::new();
         let mut reports = Vec::new();
-        for (name, (pass, skipped)) in hits {
-            let steps = recipe(&name);
-            if pending.contains(steps) {
-                verdicts.forget(&name);
-            } else if let Some(report) = session::reused_report(dir, &name, pass, skipped) {
-                reports.push(report);
-            } else {
-                // A missing log also sends its target back to a worker.
-                verdicts.forget(&name);
-                if !steps.is_empty() {
-                    pending.insert(steps);
-                }
-            }
-        }
-        if pending.len() == initial {
-            return reports;
-        }
-        reports.retain(|report| {
-            if pending.contains(recipe(&report.name)) {
-                verdicts.forget(&report.name);
-                return false;
-            }
-            true
-        });
-        reports
-    }
-
-    fn pending_recipes<'a>(
-        &self,
-        config: &'a Config,
-        hits: &BTreeMap<String, verdict_cache::Reused>,
-    ) -> BTreeSet<&'a [String]> {
-        self.work
+        let leaves = self
+            .work
             .picked
             .targets
             .iter()
-            .filter(|target| !hits.contains_key(*target))
-            .flat_map(|target| config.graph.leaves(target).unwrap_or_default())
-            .map(|leaf| leaf.prepares.as_slice())
-            .filter(|recipe| !recipe.is_empty())
+            .flat_map(|name| config.graph.leaves(name).unwrap_or_default());
+        for leaf in leaves {
+            let name = leaf.id.run_name();
+            if let Some((pass, skipped)) = hits.remove(name) {
+                if let Some(report) = session::reused_report(dir, name, pass, skipped) {
+                    reports.push((leaf, report));
+                    continue;
+                }
+                verdicts.forget(name);
+            }
+            if !leaf.prepares.is_empty() {
+                pending.insert(&leaf.prepares);
+            }
+        }
+        reports
+            .into_iter()
+            .filter_map(|(leaf, report)| {
+                if pending.contains(&leaf.prepares) {
+                    verdicts.forget(leaf.id.run_name());
+                    None
+                } else {
+                    Some((leaf.id.clone(), report))
+                }
+            })
             .collect()
     }
 
-    // Parts decide reuse in the worker. Capture their input state before a common
-    // step or a shared Cargo build can run, including the parent steps the worker keys.
-    fn snapshot_parts(
-        &self,
-        batch: &mut Batch,
-        config: &Config,
-        languages: &Languages<'_>,
-        verdicts: &mut verdict_cache::Run<'_>,
-        probe: bool,
-    ) {
-        let mut parents = BTreeMap::new();
-        for id in batch.graph.nodes() {
-            if let JobId::Part { parent, name } = id
-                && batch.graph.state(id) == Some(State::Ready)
-                && (!config.runs[parent].needs.is_empty()
-                    || !config.runs[name].needs.is_empty()
-                    || matches!(&config.runs[name].kind, RunKind::Rust(test) if test.build.group.is_some()))
-            {
-                parents.insert(name, &config.runs[parent].needs);
-            }
-        }
-        if parents.is_empty() {
-            return;
-        }
-        let asked = self.work.asked(
-            parents.keys().copied(),
-            &self.lease.env(),
-            (config, languages),
-            verdicts,
-        );
-        if !asked.is_empty() {
-            let parts = asked
-                .into_iter()
-                .map(|(name, env)| {
-                    let above = parents[&name].clone();
-                    (name, env, above)
-                })
-                .collect();
-            if probe
-                && batch
-                    .graph
-                    .common_recipe(&config.graph, &self.work.picked.targets, self.work.filter)
-                    .is_some()
-            {
-                let decided = verdicts.probe_parts(parts);
-                batch.provisional.extend(decided.reused.into_keys());
-                batch.snapshots.extend(decided.snapshots);
-            } else {
-                batch.snapshots.extend(verdicts.part_snapshots(parts));
-            }
-        }
-    }
-
-    /// Each ready target of the planned `config` that may reuse a pass.
-    fn asked(
+    /// A pass is stored by name. Two selected parents can give the same
+    /// part different steps, so leave those parts to the workers.
+    fn leaves(
         &self,
         batch: &Batch,
         config: &Config,
         languages: &Languages<'_>,
         verdicts: &verdict_cache::Run<'_>,
-    ) -> Asked {
-        let ready = batch
+    ) -> (Vec<verdict_cache::Asked>, BTreeSet<String>) {
+        let mut ready = BTreeMap::new();
+        let mut multiple = BTreeSet::new();
+        for id in batch
             .graph
             .nodes()
-            .filter(|id| batch.graph.state(id) == Some(State::Ready));
-        let names = ready.filter_map(|id| match id {
-            JobId::Target(name) => Some(name),
-            _ => None,
-        });
-        let plan = (config, languages);
-        self.work.asked(names, &self.lease.env(), plan, verdicts)
+            .filter(|id| batch.graph.state(id) == Some(State::Ready))
+        {
+            let (name, above) = match id {
+                JobId::Target(name) => (name, &[][..]),
+                JobId::Part { name, parent } => (name, config.runs[parent].needs.as_slice()),
+            };
+            // The recipe still needs a baseline even when the store cannot
+            // identify this part uniquely. Match check_steps' prepared parent.
+            if ready.contains_key(name) {
+                multiple.insert(name.clone());
+                if !super::prepare::needs_steps(config, id) {
+                    continue;
+                }
+            }
+            ready.insert(name, above);
+        }
+        let asked = self
+            .work
+            .asked(
+                ready.keys().copied(),
+                &self.lease.env(),
+                (config, languages),
+                verdicts,
+            )
+            .into_iter()
+            .map(|(name, env)| {
+                let above = ready[&name].to_vec();
+                (name, env, above)
+            })
+            .collect();
+        (asked, multiple)
     }
 }
 
@@ -334,12 +282,12 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         dir: &Folder,
+        id: JobId,
         report: TargetReport,
         notes: &Notes,
     ) -> Result<(), Failure> {
-        let target = report.name.clone();
-        let id = JobId::Target(target.clone());
-        let (run, result) = self.reused_result(batch, dir, report, notes)?;
+        let target = id.names().0.to_owned();
+        let (run, result) = self.reused_result(batch, dir, &id, report, notes)?;
         let settled = batch.graph.reuse(&id);
         settled.map_err(|_| fault("the reused target was not ready"))?;
         batch.results.insert(id, result);
@@ -360,33 +308,19 @@ impl Driver<'_, '_> {
         let runs = &self.work.loaded.config.runs;
         // Each worker keyed its actual share. The coordinator's budget for
         // all targets together would make a stable sibling look changed.
-        let mut by_width = BTreeMap::<u64, Vec<again::Leaf>>::new();
-        for id in &ids {
-            let Settled::Judged(packet) = &batch.results[id] else {
-                continue;
-            };
-            let width = packet.worker.document["width"].as_u64().unwrap_or_default();
-            let above = id.names().1.and(runs.get(id.names().0));
-            let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
-            by_width
-                .entry(width)
-                .or_default()
-                .push((id.run_name().to_owned(), above));
-        }
-        let mut moved = BTreeMap::new();
-        for (width, leaves) in by_width {
-            let mut env = self.lease.env();
-            if width != 0 {
-                for (name, value) in &mut env {
-                    if name == fastgate_base::env::THREADS_ENV
-                        || fastgate_base::env::TOOL_WIDTH_ENV_NAMES.contains(&name.as_str())
-                    {
-                        *value = width.to_string();
-                    }
-                }
-            }
-            moved.extend(self.work.moved(self.home, dir, leaves, &env));
-        }
+        let leaves = ids
+            .iter()
+            .filter_map(|id| {
+                let Settled::Judged(packet) = &batch.results[id] else {
+                    return None;
+                };
+                let width = packet.worker.document["width"].as_u64();
+                let above = id.names().1.and(runs.get(id.names().0));
+                let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
+                Some((id.run_name().to_owned(), above, width))
+            })
+            .collect();
+        let moved = self.work.moved(self.home, dir, leaves, &self.lease.env());
         for id in ids {
             if let Some(moved) = moved.get(id.run_name()) {
                 let why = Failure(vec![again::refusal(id.run_name(), moved)]);
@@ -401,20 +335,27 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         dir: &Folder,
+        id: &JobId,
         target: TargetReport,
         notes: &Notes,
     ) -> Result<(RunId, Settled), Failure> {
-        let (run, name) = (RunId::generate(), target.name.clone());
-        let (report, note) = (reused_run(vec![target]), only(notes, &name));
+        let run = RunId::generate();
+        let (name, part) = id.names();
+        let note = only(notes, id.run_name());
+        let target = match part {
+            Some(_) => session::reused_part(name, target),
+            None => target,
+        };
+        let report = reused_run(vec![target]);
         let shown = (dir, run.as_str());
         let (outcome, row) = self.work.reused_outcome(self.home, shown, &report, &note);
-        let mut outcome = leaf_evidence(outcome, None, &report, None);
+        let mut outcome = leaf_evidence(outcome, part, &report, None);
         if let Some(row) = row {
             outcome = outcome.job_timings(row);
         }
         let printed = crate::frame::emit::job_result("run", Ok(outcome));
-        let packet = reports::Packet::parse(&printed.stdout, (&run, &name), printed.exit)?;
-        let packet = super::super::exact_leaf(packet, None)?;
+        let packet = reports::Packet::parse(&printed.stdout, (&run, name), printed.exit)?;
+        let packet = super::super::exact_leaf(packet, part)?;
         match batch.retain_report(Settled::Judged(Box::new(packet))) {
             Settled::Unjudged(failure) => Err(failure),
             kept => Ok((run, kept)),

@@ -40,6 +40,7 @@ fn local_vars() -> fastgate_diag::Result<&'static [String]> {
         }) {
             return Ok(Vec::new());
         }
+        let _timer = fastgate_base::trace::span("git");
         let out = launch::output(
             Command::new(fastgate_base::executable::program("git"))
                 .args(["rev-parse", "--local-env-vars"])
@@ -102,6 +103,7 @@ pub(super) fn git_with(
     if let Some(index) = index {
         c.env("GIT_INDEX_FILE", index);
     }
+    let _timer = fastgate_base::trace::span("git");
     settle(args, allowed, launch::output(c.args(args)))
 }
 
@@ -118,6 +120,7 @@ pub(super) fn git_input(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let _timer = fastgate_base::trace::span("git");
     let out = launch::spawn(&mut c).and_then(|mut child| {
         let written = child.stdin.take().map(|mut stdin| stdin.write_all(input));
         let out = child.wait_with_output()?;

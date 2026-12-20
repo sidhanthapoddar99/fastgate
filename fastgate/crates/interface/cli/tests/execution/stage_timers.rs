@@ -379,3 +379,5 @@ fn command_target_emits_command_run_span() {
     assert_valid_spans(&report);
     assert!(has_stage(&report, "command_run"));
 }
+
+mod reuse;

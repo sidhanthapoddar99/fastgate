@@ -173,6 +173,16 @@ impl<'a> Run<'a> {
         asked: &[(String, BTreeMap<String, String>)],
         between_looks: impl FnOnce(),
     ) -> Decided {
+        self.decide_batch(asked, &BTreeSet::new(), between_looks)
+    }
+
+    pub(super) fn decide_batch(
+        &mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+        multiple: &BTreeSet<String>,
+        between_looks: impl FnOnce(),
+    ) -> Decided {
+        let _timer = fastgate_base::trace::span("cache_decide_all");
         let mut decided = Decided::default();
         if !self.config_matches() {
             for (target, _) in asked {
@@ -180,7 +190,7 @@ impl<'a> Run<'a> {
             }
             return decided;
         }
-        if self.try_apply_handoff(asked, &mut decided) {
+        if multiple.is_empty() && self.try_apply_handoff(asked, &mut decided) {
             return decided;
         }
         let lookups = match self.moment(asked) {
@@ -192,7 +202,7 @@ impl<'a> Run<'a> {
                 return decided;
             }
         };
-        let mut matched = self.look_up_all(asked, &lookups, &mut decided.snapshots);
+        let mut matched = self.look_up_all(asked, &lookups, &mut decided.snapshots, multiple);
         // A run cannot check a pass of more than it makes, so no such pass is drawn.
         let more = matched.extract_if(.., |found| found.looked.pending.more);
         let more: Vec<_> = more.collect();
@@ -338,11 +348,17 @@ impl<'a> Run<'a> {
         asked: &[(String, BTreeMap<String, String>)],
         lookups: &Listing<'a>,
         snapshots: &mut BTreeMap<String, String>,
+        multiple: &BTreeSet<String>,
     ) -> Vec<Matched> {
         let jobs = self.prepare_jobs(asked);
         let taken = self.take(&jobs, lookups);
         let mut matched = Vec::new();
         for (job, outcome) in jobs.into_iter().zip(taken) {
+            // A shared part needed its file proof above. Never look up
+            // a pass on behalf of either of its two parents.
+            if multiple.contains(&job.target) {
+                continue;
+            }
             match self.finish_lookup(job, outcome, lookups, snapshots) {
                 Ok(Some(found)) => matched.push(found),
                 Ok(None) => {}

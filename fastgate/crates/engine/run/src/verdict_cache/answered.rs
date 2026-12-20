@@ -172,16 +172,15 @@ impl Run<'_> {
         }
     }
 
-    /// Check whether a common recipe has any work left. The worker still
-    /// decides each part and publishes the only note under its actual grant.
-    pub fn probe_parts(&mut self, asked: Vec<Asked>) -> super::Decided {
+    /// Look up whole targets and uniquely owned parts together. Each part
+    /// keeps its parent's ordered steps and its own launch environment.
+    pub fn decide_leaves(
+        &mut self,
+        asked: Vec<Asked>,
+        multiple: &BTreeSet<String>,
+    ) -> super::Decided {
         let jobs = self.placed(asked);
-        let decided = self.decide_all(&jobs);
-        for (name, _) in jobs {
-            self.forget(&name);
-            self.above.remove(&name);
-        }
-        decided
+        self.decide_batch(&jobs, multiple, || {})
     }
 
     /// A worker runs one part. Its key also includes the steps of the selected parent.

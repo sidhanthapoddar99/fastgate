@@ -192,6 +192,7 @@ impl Directories {
         stamps: &[InputStamp],
         until: Instant,
     ) -> Result<Preparation, Unkeyable> {
+        let _timer = fastgate_base::trace::span("cache_preparation_stamps");
         let collapsed = self
             .collapsed
             .get_or_init(|| collapsed(files, entries, until));

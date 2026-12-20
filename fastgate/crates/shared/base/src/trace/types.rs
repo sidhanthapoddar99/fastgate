@@ -51,6 +51,8 @@ pub struct Counts {
     pub worker_processes: u64,
     pub case_temp_dirs: u64,
     pub poll_wakeups: u64,
+    /// Input sets materialized. Leaves using the same file proof within
+    /// one listing count once. A fresh confirmation counts separately.
     pub input_snapshots: u64,
     /// Files whose content the index of the checkout could not vouch for.
     pub files_hashed: u64,

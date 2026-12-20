@@ -103,6 +103,7 @@ pub(super) fn snapshot(
     listing: &Listing<'_>,
     until: Instant,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
+    let _timer = fastgate_base::trace::span("cache_input_stamps");
     let root = listing.root();
     let keys: BTreeSet<(PathBuf, InputKind)> = inputs
         .map(|(path, kind)| {

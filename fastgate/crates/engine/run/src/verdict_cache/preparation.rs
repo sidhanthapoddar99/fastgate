@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, PartialEq, Eq)]
 pub struct Revision {
     pub snapshot: String,
-    pub paths: Preparation,
+    pub paths: std::sync::Arc<Preparation>,
 }
 
 pub type Revisions = BTreeMap<String, Option<Revision>>;
@@ -130,7 +130,7 @@ impl Run<'_> {
         let row = before.and_then(|before| {
             Some(Revision {
                 snapshot: before.digest().into(),
-                paths: before.inputs().preparation().ok()?,
+                paths: before.inputs().shared_preparation().ok()?,
             })
         });
         rows.insert(target.to_owned(), row);

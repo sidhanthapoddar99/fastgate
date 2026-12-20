@@ -56,7 +56,7 @@ pub(super) struct Snapshot {
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     // Once a snapshot is built its inputs and facts must stay fixed for its cached digests.
-    inputs: RunInputs,
+    inputs: Arc<RunInputs>,
     facts: Facts,
     digest: OnceLock<String>,
     toolchain: OnceLock<String>,
@@ -71,7 +71,7 @@ impl Snapshot {
     pub(super) fn new(
         warning: Option<String>,
         files: Arc<Files>,
-        inputs: RunInputs,
+        inputs: impl Into<Arc<RunInputs>>,
         facts: Facts,
         outputs: Outputs,
     ) -> Self {
@@ -81,7 +81,7 @@ impl Snapshot {
             data_note: String::new(),
             test_files: None,
             files,
-            inputs,
+            inputs: inputs.into(),
             facts,
             outputs: Arc::new(outputs),
             digest: OnceLock::new(),
@@ -100,7 +100,9 @@ impl Snapshot {
     #[cfg(test)]
     pub(super) fn include(&mut self, stamp: fastgate_cache::input::InputStamp) {
         self.digest.take();
-        self.inputs.include([stamp]);
+        Arc::get_mut(&mut self.inputs)
+            .expect("private test inputs")
+            .include([stamp]);
     }
 
     /// Only a fresh execution may produce new ignored outputs. A hit must confirm all inputs.
@@ -251,7 +253,6 @@ impl Reader<'_> {
         listing: &Listing<'_>,
         preparation: Option<&mut Option<Unkeyable>>,
     ) -> Result<Snapshot, Unkeyable> {
-        fastgate_base::trace::record_input_snapshot();
         self.answers.look_at(listing.files());
         let loaded = self.loaded;
         let run = &loaded.config.runs[target];
@@ -379,7 +380,7 @@ impl Reader<'_> {
             folders: &folders,
             files: &files,
         };
-        let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
+        let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         if inspect {
             let place = python::Place {
                 inventory: inputs.whole(),
@@ -402,9 +403,12 @@ impl Reader<'_> {
         }
         facts.extend(self.image_facts(target, &steps, &images, &reach, (environment, launched))?);
         let outputs = listing.outputs(&request)?;
-        if check.is_none() {
-            scope(&mut inputs, &request, target, listing, &outputs, &reach)?;
-        }
+        let inputs = if check.is_none() {
+            scope(inputs, &request, target, listing, &outputs, &reach)?
+        } else {
+            fastgate_base::trace::record_input_snapshot();
+            Arc::new(inputs)
+        };
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
         snapshot.data_note = data_note;
         snapshot.computed = reach.computed;
@@ -629,27 +633,24 @@ fn table_reads<'t>(
 
 /// One scope determines both pass content and the revisions checked during a run.
 fn scope(
-    inputs: &mut RunInputs,
+    inputs: RunInputs,
     request: &declared::Request<'_>,
     target: &str,
     listing: &Listing<'_>,
     outputs: &Outputs,
     reach: &Reach,
-) -> Result<(), Unkeyable> {
-    if !reach.computed.is_empty() {
-        inputs.scope_to_checkout(request, listing, outputs)?;
-        if !fastgate_reuse::observe::AVAILABLE
-            && inputs.whole().is_some_and(|w| {
-                w.uncovered()
-                    .iter()
-                    .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
-            })
-        {
-            return Err(Unkeyable("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
-        }
-    } else {
-        inputs.scope_with_sources(request, target, outputs, &reach.sources)?;
+) -> Result<Arc<RunInputs>, Unkeyable> {
+    let sources = reach.computed.is_empty().then_some(&reach.sources);
+    let inputs = listing.project_inputs(inputs, request, target, outputs, sources)?;
+    if sources.is_none()
+        && !fastgate_reuse::observe::AVAILABLE
+        && inputs.whole().is_some_and(|w| {
+            w.uncovered()
+                .iter()
+                .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
+        })
+    {
+        return Err(Unkeyable("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
     }
-
-    Ok(())
+    Ok(inputs)
 }

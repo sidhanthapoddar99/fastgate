@@ -8,6 +8,7 @@ mod handoff;
 mod kept;
 mod linked;
 mod made;
+mod projected;
 mod scope;
 
 use super::listing::Listing;
@@ -42,6 +43,7 @@ pub(super) struct Shared {
     /// Each listed link to a folder of the checkout, with that folder.
     linked: OnceLock<Arc<Links>>,
     ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
+    projections: projected::Projections,
 }
 
 /// Only a current, displayable entry can supply names for the refusal and its hint.
@@ -128,6 +130,13 @@ pub struct Whole {
 }
 
 impl super::RunInputs {
+    /// Consumers of one immutable input set use the same directory observations.
+    pub fn shared_preparation(&self) -> Result<Arc<Preparation>, Unkeyable> {
+        self.proof
+            .get_or_init(|| self.preparation().map(Arc::new))
+            .clone()
+    }
+
     /// Capture file and directory revisions for one side of shared preparation.
     /// A handed-off look cannot provide current directory observations.
     pub fn preparation(&self) -> Result<Preparation, Unkeyable> {
@@ -469,11 +478,21 @@ pub(super) fn entries(listing: &Listing<'_>, until: Instant) -> Result<Arc<Entri
     entries.clone()
 }
 
+fn boundary(request: &Request<'_>, name: &str) -> Result<String, Unkeyable> {
+    request
+        .project
+        .target
+        .get(name)
+        .and_then(|t| t.value.boundary.as_ref())
+        .map(|b| b.value.clone())
+        .ok_or_else(|| refusal("no boundary for the requested target"))
+}
+
 /// The ignored state as `wanted` asks for it, read once for every target that asks the same.
 fn ignored(
     listing: &Listing<'_>,
     request: &Request<'_>,
-    wanted: Wanted,
+    mut wanted: Wanted,
     until: Instant,
 ) -> Result<Arc<Ignored>, Unkeyable> {
     let files = listing.files();
@@ -481,7 +500,24 @@ fn ignored(
     let target = request.targets.first().copied().filter(|_| {
         files.is_scoped() && request.targets.len() == 1 && request.around.opens.is_none()
     });
-    let key = (wanted, target.map(str::to_owned));
+    // Scope::new uses the owning boundary and its transitive dependencies.
+    // A different leaf in that boundary needs the same walk if every other
+    // input (reads, outputs, folders and tool filters) also agrees.
+    let boundary = target.map(|name| boundary(request, name)).transpose()?;
+    // These patterns are already project-relative. Their source locations
+    // are for config diagnostics, not part of what the walk can see.
+    for rule in wanted
+        .reads
+        .iter_mut()
+        .chain(&mut wanted.also)
+        .chain(&mut wanted.made)
+    {
+        *rule = fastgate_workspace::select::Pattern::in_file(
+            std::mem::take(&mut rule.glob),
+            Path::new(""),
+        );
+    }
+    let key = (wanted, boundary);
     let cell = {
         let cells = listing.whole.ignored.lock();
         let mut cells = cells.unwrap_or_else(PoisonError::into_inner);
