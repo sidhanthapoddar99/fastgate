@@ -5,7 +5,7 @@ use super::layout;
 use crate::config::{FastIgnore, load::FASTIGNORE};
 use crate::git::{Repo, in_a_checkout};
 use std::{collections::BTreeMap, path::Path};
-use toml_edit::{Decor, DocumentMut, Item, Table};
+use toml_edit::DocumentMut;
 
 #[derive(Default)]
 pub(super) struct Rules {
@@ -18,28 +18,17 @@ impl Rules {
         self.exclude.is_some() || self.include.is_some()
     }
 
-    /// Moves the old cache keys out of `doc` and returns the comments that went with them: on
-    /// each key and inside its value, and on the `[cache]` table when the move leaves it empty,
-    /// because the values now live in `.fastignore` and the table says nothing more.
+    /// Moves the old cache keys out of `doc` and returns the comments that went with them.
     pub(super) fn take(
         &mut self,
         doc: &mut DocumentMut,
         path: &Path,
     ) -> Result<Vec<String>, String> {
-        let Some(cache) = doc.get_mut("cache").and_then(Item::as_table_like_mut) else {
-            return Ok(Vec::new());
-        };
-        let mut dropped = Vec::new();
-        for (key, list) in [
-            ("exclude", &mut self.exclude),
-            ("include-ignored", &mut self.include),
-        ] {
-            let mut own = Vec::new();
-            if let Some(name) = cache.key(key) {
-                comments(&mut own, &[name.leaf_decor()], "");
-            }
-            let Some(entry) = cache.remove(key) else {
-                continue;
+        let removed = super::cache_table::remove(doc, &["exclude", "include-ignored"]);
+        for (key, entry) in removed.entries {
+            let list = match key.as_str() {
+                "exclude" => &mut self.exclude,
+                _ => &mut self.include,
             };
             if list.is_some() {
                 return Err(format!(
@@ -47,8 +36,6 @@ impl Rules {
                     path.display()
                 ));
             }
-            comments(&mut own, &[], &entry.to_string());
-            dropped.extend(own);
             let bad = || format!("`cache.{key}` must be a list of names");
             let mut items = Vec::new();
             for value in entry.as_array().ok_or_else(bad)? {
@@ -56,10 +43,7 @@ impl Rules {
             }
             *list = Some(items);
         }
-        if !dropped.is_empty() || self.changed() {
-            emptied(doc, &mut dropped);
-        }
-        Ok(dropped)
+        Ok(removed.dropped)
     }
 
     pub(super) fn convert(self, root: &Path, start: &str, legacy: bool) -> Result<String, String> {
@@ -97,44 +81,6 @@ impl Rules {
 
 pub(super) fn parsed(text: &str) -> Result<FastIgnore, String> {
     FastIgnore::parse(BTreeMap::from([(FASTIGNORE.to_owned(), text.to_owned())]))
-}
-
-/// Removes a `[cache]` table that holds nothing more, with the comments on its header.
-fn emptied(doc: &mut DocumentMut, dropped: &mut Vec<String>) {
-    let empty = doc
-        .get("cache")
-        .and_then(Item::as_table_like)
-        .is_some_and(|cache| cache.is_empty());
-    if !empty {
-        return;
-    }
-    if let Some((name, item)) = doc.as_table_mut().remove_entry("cache") {
-        let own = item.as_table().map(Table::decor);
-        let decors: Vec<&Decor> = [Some(name.leaf_decor()), own]
-            .into_iter()
-            .flatten()
-            .collect();
-        comments(dropped, &decors, "");
-    }
-}
-
-/// Adds the comments in `decors` and `text` to `out`.
-fn comments(out: &mut Vec<String>, decors: &[&Decor], text: &str) {
-    let raw = |part: Option<&toml_edit::RawString>| {
-        part.and_then(toml_edit::RawString::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let mut all = String::new();
-    for decor in decors {
-        all.push_str(&raw(decor.prefix()));
-        all.push('\n');
-        all.push_str(&raw(decor.suffix()));
-        all.push('\n');
-    }
-    all.push_str(text);
-    let found = super::super::scan::extract_comments(&all);
-    out.extend(found.into_iter().map(|(_, comment)| comment.to_owned()));
 }
 
 fn append(text: &mut String, line: &str) {

@@ -155,3 +155,95 @@ fn a_cache_table_keeps_its_other_keys_and_their_comments() {
     }
     assert!(!text.contains("noise"), "{text}");
 }
+
+/// Migrates `main` in a new project and returns the new `fastgate.toml`.
+fn migrated(main: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("fastgate.toml"), main).unwrap();
+    migrate(root).unwrap();
+    fs::read_to_string(root.join("fastgate.toml")).unwrap()
+}
+
+/// toml_edit keeps every comment above an item in that item's prefix, so a removed key or table
+/// takes only the comment block right above it, and a comment a blank line apart stays in place.
+#[test]
+fn a_comment_a_blank_line_above_a_moved_key_stays_where_it_was() {
+    let cases = [
+        // The file's header, when `[cache]` comes first.
+        (
+            "# the project's header\n\n[cache]\n# moved\nexclude = ['logs']\n\n[test]\nfail-fast = false\n",
+            "# the project's header",
+            "[test]",
+        ),
+        // A note under an earlier key that stays.
+        (
+            "[cache]\ndefault-excludes = false\n# about the defaults\n\n# moved\nexclude = ['logs']\n\n[test]\nfail-fast = false\n",
+            "# about the defaults",
+            "[test]",
+        ),
+        // A note under the key before a `[cache]` that goes.
+        (
+            "[general]\nmin-version = '0.4.0'\n# about the version\n\n[cache]\nexclude = ['logs'] # moved\n",
+            "# about the version",
+            "",
+        ),
+        // An intro to a `[cache]` that keeps another key.
+        (
+            "[cache]\n# what the cache does\n\n# moved\nexclude = ['logs']\ndefault-excludes = false\n",
+            "# what the cache does",
+            "default-excludes = false",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (main, kept, before) in cases {
+        let text = migrated(main);
+        let at = text.find(kept);
+        let ahead = before.is_empty() || at.is_some_and(|at| text[at..].contains(before));
+        if at.is_none() || !ahead || text.contains("# moved") {
+            wrong.push(format!(
+                "`{kept}` before `{before}`, `# moved` gone:\n{text}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n---\n"));
+}
+
+/// Migrating one file never touches a `[cache]` table that file did not move a key out of.
+#[test]
+fn an_empty_cache_table_in_another_file_stays() {
+    for (moved, empty) in [
+        ("fastgate.toml", "part.toml"),
+        ("part.toml", "fastgate.toml"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let include = "[general]\ninclude = ['part.toml']\n";
+        let main = if moved == "fastgate.toml" {
+            ""
+        } else {
+            include
+        };
+        let first = if moved == "fastgate.toml" {
+            include
+        } else {
+            ""
+        };
+        fs::write(
+            root.join(moved),
+            format!("{first}[cache]\nexclude = ['logs']\n"),
+        )
+        .unwrap();
+        fs::write(
+            root.join(empty),
+            format!("{main}# kept on purpose\n[cache]\n"),
+        )
+        .unwrap();
+        migrate(root).unwrap();
+        let text = fs::read_to_string(root.join(empty)).unwrap();
+        assert!(
+            text.contains("# kept on purpose\n[cache]\n"),
+            "{empty}: {text}"
+        );
+    }
+}

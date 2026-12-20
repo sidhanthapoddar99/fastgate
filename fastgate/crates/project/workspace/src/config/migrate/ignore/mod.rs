@@ -1,5 +1,6 @@
 //! Finish the layout conversion on the planned texts, before any file is written.
 
+mod cache_table;
 mod lines;
 mod reads;
 
