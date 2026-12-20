@@ -410,9 +410,15 @@ impl Whole {
         Ok(())
     }
 
-    /// A path Git ignores that changed since `since`. A folder stands for a file that is gone.
-    pub fn ignored_since(&self, since: (i64, i64)) -> Option<PathBuf> {
-        self.ignored.changed_since(self.kept.files.root(), since)
+    /// A path Git ignores that `keep` keeps and that changed since `since`. A folder stands for a
+    /// file that is gone.
+    pub fn ignored_since(
+        &self,
+        since: (i64, i64),
+        keep: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
+        self.ignored
+            .changed_since(self.kept.files.root(), since, keep)
     }
 
     /// Up to `limit` files of the key that changed at or after the time `since`.

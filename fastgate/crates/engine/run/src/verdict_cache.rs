@@ -881,7 +881,6 @@ impl<'a> Run<'a> {
         ));
     }
 
-    /// Up to three of the target's files that changed after the run began.
     /// Up to three paths of the key written after the run started, the ignored ones included,
     /// or why none is named.
     fn changed_files_since(&self, before: &Snapshot) -> (Vec<String>, Option<String>) {
@@ -891,10 +890,12 @@ impl<'a> Run<'a> {
         };
         let inputs = before.inputs();
         let mut candidates = inputs.changed_since(boundary, usize::MAX);
+        // Only a name that may be shown is picked, so a protected one hides no other.
+        let shown = |path: &Path| self.visible_ignored(path).is_some();
         candidates.extend(
             inputs
                 .whole()
-                .and_then(|whole| whole.ignored_since(boundary)),
+                .and_then(|whole| whole.ignored_since(boundary, shown)),
         );
         let root = &self.loaded.root;
         shown_changes(candidates, |path| {

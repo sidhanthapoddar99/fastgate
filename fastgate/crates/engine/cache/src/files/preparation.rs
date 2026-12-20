@@ -6,11 +6,15 @@
 //! and removed meanwhile. At the handoff, after the steps ended, a folder counts by its name
 //! alone: the file rows already hold every entry the pass counts, and a temporary entry can no
 //! longer reach the steps' outputs, while an uncounted one, such as a log another target writes,
-//! must not stop a consumer.
+//! must not stop a consumer. In the same way an installed package folder keeps its stamp across
+//! the steps, which can make and remove a module in it, and counts by its entries at the handoff,
+//! where a program that imported the package may since have written a bytecode cache inside it.
 
 mod installed;
 mod unindexed;
 
+#[cfg(test)]
+pub(crate) use installed::MOST_ENTRIES;
 pub use unindexed::Unindexed;
 
 use super::ignored::{Entries, Ignored};
@@ -34,6 +38,9 @@ type Rows = BTreeMap<Box<Path>, [u8; 32]>;
 pub struct Preparation {
     files: Rows,
     directories: Rows,
+    /// The installed package folders among `files`, each by its entries, which stand in for its
+    /// stamp at the handoff. See [`installed`].
+    handoff: Rows,
 }
 
 fn path_id(path: &Path) -> [u8; 16] {
@@ -49,7 +56,7 @@ impl Preparation {
     pub fn digest(&self) -> [u8; 32] {
         let mut hash = Sha256::new_with_prefix(b"fastgate-preparation-v2\0");
         hash.update((self.files.len() as u64).to_le_bytes());
-        for (name, revision) in &self.files {
+        for (name, revision) in self.handed() {
             feed(&mut hash, name.as_os_str().as_encoded_bytes(), revision);
         }
         hash.update((self.directories.len() as u64).to_le_bytes());
@@ -57,6 +64,12 @@ impl Preparation {
             feed(&mut hash, name.as_os_str().as_encoded_bytes(), &[]);
         }
         hash.finalize().into()
+    }
+
+    /// The file rows as the handoff counts them.
+    fn handed(&self) -> impl Iterator<Item = (&Path, &[u8; 32])> {
+        let files = self.files.iter();
+        files.map(|(name, revision)| (name.as_ref(), self.handoff.get(name).unwrap_or(revision)))
     }
 
     /// How many files and folders the proof holds.
@@ -72,9 +85,8 @@ impl Preparation {
     /// As in [`Self::digest`], a folder's row holds no stamp.
     fn details(&self) -> impl Iterator<Item = (&Path, [u8; 16], &[u8])> {
         let files = self
-            .files
-            .iter()
-            .map(|(path, revision)| (path.as_ref(), path_id(path), &revision[..16]));
+            .handed()
+            .map(|(path, revision)| (path, path_id(path), &revision[..16]));
         let folders = self
             .directories
             .keys()
@@ -166,6 +178,7 @@ impl Preparation {
             for (old, new) in [
                 (&before.files, &after.files),
                 (&before.directories, &after.directories),
+                (&before.handoff, &after.handoff),
             ] {
                 for (name, revision) in new {
                     if old.get(name) != Some(revision) {
@@ -192,6 +205,7 @@ impl Preparation {
         Self {
             files: files.collect(),
             directories: Rows::new(),
+            handoff: Rows::new(),
         }
     }
 
@@ -222,7 +236,7 @@ pub(crate) struct Directories {
     collapsed: OnceLock<Result<BTreeSet<PathBuf>, Unkeyable>>,
     seen: Mutex<Rows>,
     /// Installed package folders, each listed once for every consumer of the moment.
-    packages: Mutex<Rows>,
+    packages: Mutex<BTreeMap<Box<Path>, Option<[u8; 32]>>>,
 }
 
 impl Directories {
@@ -250,13 +264,16 @@ impl Directories {
         for (name, revision) in &ignored.revisions {
             rows.insert(Path::new(name).into(), *revision);
         }
+        let mut handoff = Rows::new();
         for name in ignored.installed.keys() {
             remaining(until)?;
             if !name.starts_with("../") {
-                let revision = self
-                    .installed(&files.root.join(name))
-                    .ok_or_else(unavailable)?;
+                let path = files.root.join(name);
+                let revision = Stamp::revision(&path).ok_or_else(unavailable)?;
                 rows.insert(Path::new(name).into(), revision);
+                if let Some(entries) = self.package(&path, until)? {
+                    handoff.insert(Path::new(name).into(), entries);
+                }
             }
         }
         for name in ignored.counted().keys().filter(|name| name.ends_with('/')) {
@@ -290,6 +307,7 @@ impl Directories {
         Ok(Preparation {
             files: rows,
             directories,
+            handoff,
         })
     }
 

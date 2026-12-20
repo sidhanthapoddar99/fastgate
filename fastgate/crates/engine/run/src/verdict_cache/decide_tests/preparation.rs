@@ -150,10 +150,11 @@ fn compare_in(c: Checkout, change: impl FnOnce(&Checkout), web_change: Option<&s
         worker.expect_preparation(name, &seal);
         let seen = worker.look_up(c.asked(std::slice::from_ref(name)), &[]);
         let current = worker.worker_revision(name).expect("worker proof");
-        let changed = fastgate_cache::declared::Preparation::changes([(
-            prior.paths.as_ref(),
-            current.paths.as_ref(),
-        )]);
+        // What the handoff compares: the proof's digest, and the paths the coordinator's index
+        // names. The steps' own check, which keeps every stamp, is not asked here.
+        let mut budget = usize::MAX;
+        let index = prior.paths.worker_details(&mut budget).expect("index");
+        let changed = current.paths.worker_changes(&index);
         let expected = web_change.filter(|_| name == "web");
         assert_eq!(
             changed,
@@ -164,7 +165,7 @@ fn compare_in(c: Checkout, change: impl FnOnce(&Checkout), web_change: Option<&s
             "{name}"
         );
         if expected.is_none() {
-            assert_eq!(prior.paths, current.paths, "{name}");
+            assert_eq!(prior.paths.digest(), current.paths.digest(), "{name}");
             assert_eq!(prior.snapshot, current.snapshot, "{name}");
         }
         let admission = worker.verify_preparation(name, seen.snapshots.get(name), &seal);
@@ -270,7 +271,7 @@ fn a_stopped_consumer_that_names_no_path_says_why() {
         budget: 0,
         ..Meeting::default()
     });
-    says(&said, "its proof has ");
+    says(&said, "the coordinator's proof has ");
     assert!(
         said.contains("earlier proofs of this run left 0 of the 33554432 bytes"),
         "{said}"

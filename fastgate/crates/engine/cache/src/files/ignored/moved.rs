@@ -7,13 +7,21 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl Ignored {
-    /// The first path that changed at or after the time `since`: a file, or else a folder, whose
-    /// time says when it lost a name.
-    pub fn changed_since(&self, root: &Path, since: (i64, i64)) -> Option<PathBuf> {
+    /// The first path that `keep` keeps and that changed at or after the time `since`: a file, or
+    /// else a folder, whose time says when it lost a name.
+    pub fn changed_since(
+        &self,
+        root: &Path,
+        since: (i64, i64),
+        keep: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
         // A folder's time moves with each name in it, so a file says more.
         let files = self.files.keys().filter(|path| !path.ends_with('/'));
         let mut paths = files.chain(self.installed.keys()).chain(&self.folders);
         let changed = |path: &&String| {
+            if !keep(Path::new(path.as_str())) {
+                return false;
+            }
             let stamp = Stamp::at(&root.join(path)).ok().flatten();
             stamp.is_some_and(|(_, stamp)| stamp.newest() >= since)
         };

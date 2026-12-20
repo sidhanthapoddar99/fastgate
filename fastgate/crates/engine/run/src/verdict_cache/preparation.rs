@@ -300,11 +300,11 @@ impl Run<'_> {
         const ROWS: usize = Preparation::MAX_DETAILS / Preparation::ROW;
         match why {
             Unindexed::Large { rows } => format!(
-                "its proof has {rows} rows, more than the {ROWS} one index holds, so no index was written{}",
+                "the coordinator's proof has {rows} rows, more than the {ROWS} one index holds, so it wrote no index{}",
                 self.largest(current)
             ),
             Unindexed::Spent { rows, left } => format!(
-                "its proof has {rows} rows, and earlier proofs of this run left {left} of the {BUDGET} bytes all indexes share"
+                "the coordinator's proof has {rows} rows, and earlier proofs of this run left {left} of the {BUDGET} bytes all indexes share"
             ),
             Unindexed::Unwritten { error } => format!(
                 "the coordinator could not write its index: {}",
@@ -313,8 +313,8 @@ impl Run<'_> {
         }
     }
 
-    /// The folders that hold the largest shares of the consumer's own rows, which are what the
-    /// coordinator could not index, give or take what changed. "Most" only for over half.
+    /// The folders that hold the largest shares of the consumer's own rows, which differ from the
+    /// coordinator's only by what changed. "Most" only for a folder with over half of them.
     fn largest(&self, current: &Preparation) -> String {
         let total = current.rows().max(1);
         let shown: Vec<_> = current
@@ -323,27 +323,20 @@ impl Run<'_> {
             .map(|(folder, n)| {
                 let name = self.redactor().visible_ignored(&folder);
                 let name = name.map_or_else(|| "a protected folder".into(), |f| format!("`{f}`"));
-                (name, n * 100 / total, n * 2 > total)
+                (format!("{name} ({}%)", n * 100 / total), n * 2 > total)
             })
             .collect();
-        let Some((first, share, most)) = shown.first() else {
+        let Some(((first, most), rest)) = shown.split_first() else {
             return String::new();
         };
-        let rest = shown[1..]
-            .iter()
-            .map(|(name, share, _)| format!("{name} ({share}%)"));
-        let rest: Vec<_> = rest.collect();
+        let rest: Vec<_> = rest.iter().map(|(folder, _)| folder.as_str()).collect();
+        let own = format!("; of this consumer's own {total} rows");
         match (most, rest.is_empty()) {
-            (true, true) => format!("; most rows are in {first} ({share}%)"),
-            (true, false) => format!(
-                "; most rows are in {first} ({share}%), then {}",
-                rest.join(", ")
-            ),
+            (true, true) => format!("{own}, most are in {first}"),
+            (true, false) => format!("{own}, most are in {first}, then {}", rest.join(", ")),
             (false, _) => {
-                let all: Vec<_> = std::iter::once(format!("{first} ({share}%)"))
-                    .chain(rest)
-                    .collect();
-                format!("; the largest folders are {}", all.join(", "))
+                let all = [vec![first.as_str()], rest].concat();
+                format!("{own}, the largest folders are {}", all.join(", "))
             }
         }
     }

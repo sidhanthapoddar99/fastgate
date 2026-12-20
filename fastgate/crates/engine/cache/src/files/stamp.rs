@@ -90,7 +90,7 @@ impl Stamp {
         }
     }
 
-    pub(super) fn digest(&self) -> [u8; 32] {
+    fn digest(&self) -> [u8; 32] {
         let bytes: Vec<_> = self
             .numbers()
             .into_iter()
