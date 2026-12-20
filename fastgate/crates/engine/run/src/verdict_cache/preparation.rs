@@ -13,7 +13,27 @@ pub struct Revision {
     pub paths: std::sync::Arc<Preparation>,
 }
 
-pub type Revisions = BTreeMap<String, Option<Revision>>;
+/// Each consumer's revision, or why its look gave none.
+pub type Revisions = BTreeMap<String, Result<Revision, String>>;
+
+/// Why a consumer that no look reached has no revision.
+pub const NO_LOOK: &str = "no look of its inputs finished";
+
+/// Each consumer that lacks a revision on either side of the steps, with why, in name order.
+pub fn lacking<'a>(before: &'a Revisions, after: &'a Revisions) -> Vec<(&'a str, String)> {
+    let mut found = Vec::new();
+    for (rows, others, when) in [(before, after, "before"), (after, before, "after")] {
+        let absent = others.keys().filter(|name| !rows.contains_key(*name));
+        let failed = rows
+            .iter()
+            .filter_map(|(name, row)| Some((name, row.as_ref().err()?.as_str())));
+        for (name, why) in failed.chain(absent.map(|name| (name, NO_LOOK))) {
+            found.push((name.as_str(), format!("{when} the steps: {why}")));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(b.0));
+    found
+}
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Seal {
@@ -109,7 +129,11 @@ impl Run<'_> {
                 .uncommitted(self.loaded, &self.place.repo, target)
     }
 
-    pub(super) fn observe_preparation(&mut self, target: &str, before: Option<&Snapshot>) {
+    pub(super) fn observe_preparation(
+        &mut self,
+        target: &str,
+        before: Result<&Snapshot, &fastgate_cache::Unkeyable>,
+    ) {
         let Some(rows) = self.revisions.as_mut() else {
             return;
         };
@@ -120,17 +144,17 @@ impl Run<'_> {
         }
         // An uncommitted boundary disables caching from the outset. It
         // cannot supply a reusable verdict or require a snapshot handoff.
-        if before.is_none()
+        if before.is_err()
             && self
                 .contracts
                 .uncommitted(self.loaded, &self.place.repo, target)
         {
             return;
         }
-        let row = before.and_then(|before| {
-            Some(Revision {
+        let row = before.map_err(|why| why.0.clone()).and_then(|before| {
+            Ok(Revision {
                 snapshot: before.digest().into(),
-                paths: before.inputs().shared_preparation().ok()?,
+                paths: before.inputs().shared_preparation().map_err(|why| why.0)?,
             })
         });
         rows.insert(target.to_owned(), row);
@@ -146,7 +170,7 @@ impl Run<'_> {
     }
 
     pub(super) fn worker_revision(&self, target: &str) -> Option<&Revision> {
-        self.revisions.as_ref()?.get(target)?.as_ref()
+        self.revisions.as_ref()?.get(target)?.as_ref().ok()
     }
 
     /// An edit after the coordinator's last check supersedes any retry
@@ -183,6 +207,15 @@ impl Run<'_> {
             self.redactor(),
             Some((self.loaded, &self.place.repo)),
         );
+        if outcome == PreparationOutcome::Unproven {
+            let why = match self.revisions.as_ref().and_then(|rows| rows.get(target)) {
+                Some(Err(why)) => why.as_str(),
+                Some(Ok(_)) => "the run's look after the steps gave no revision",
+                None => NO_LOOK,
+            };
+            let lacking = [(target, format!("before it started: {why}"))];
+            super::preparation_note::unverified(&mut note, lacking, self.redactor());
+        }
         super::preparation_note::overlap(
             &mut note,
             seal.peers.iter().map(String::as_str),

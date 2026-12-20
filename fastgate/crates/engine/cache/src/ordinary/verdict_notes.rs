@@ -4,7 +4,7 @@ pub mod ignored;
 pub mod learned;
 mod preparation;
 
-pub use preparation::{PreparationChange, PreparationOutcome};
+pub use preparation::{PreparationChange, PreparationOutcome, Unverified};
 
 use super::{Results, VerdictKey, feed, read, write_ordinary};
 use crate::Unkeyable;

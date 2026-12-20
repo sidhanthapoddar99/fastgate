@@ -52,3 +52,28 @@ fn many_threads_asking_the_same_question_run_the_tool_once() {
         "tool must run exactly once across concurrent callers"
     );
 }
+
+/// A step can make the folder a target starts in. Before it does, a question asked there answers
+/// as in the nearest folder above it, and once the folder appears with its own config the same
+/// question is asked again.
+#[test]
+fn a_question_in_a_folder_not_made_yet_is_asked_again_once_the_folder_appears() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Home::fixture(dir.path().join("home")).case_keys().unwrap();
+    let later = dir.path().join("made/by/a/step");
+    let query = ToolQuery {
+        program: "sh".into(),
+        args: vec!["-c".into(), "cat pinned 2>/dev/null || echo none".into()],
+        cwd: later.clone(),
+    };
+    let path = std::env::var("PATH").unwrap_or_default();
+    let env = BTreeMap::from([("PATH".to_owned(), path.clone())]);
+    let effective = vec![(OsString::from("PATH"), OsString::from(path))];
+    let answers = Answers::new(keys);
+    let asked = || answers.ask(&query, &effective, &env);
+    assert_eq!(asked().as_deref(), Ok("none\n"));
+    std::fs::create_dir_all(&later).unwrap();
+    std::fs::write(later.join("pinned"), "own\n").unwrap();
+    assert_eq!(asked().as_deref(), Ok("own\n"));
+    assert!(!later.parent().unwrap().join("pinned").exists());
+}
