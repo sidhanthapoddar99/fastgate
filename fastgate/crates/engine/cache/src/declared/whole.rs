@@ -345,7 +345,13 @@ impl Whole {
         self.moved(after).filter(same).cloned().collect()
     }
 
-    /// Feeds what [`Whole::verify_unchanged`] compares into `hash`.
+    /// The digest of the stamps of the folders of declared reads, or `None` with no such folder.
+    pub(super) fn folder_stamps(&self) -> Option<[u8; 32]> {
+        self.ignored.folder_stamps()
+    }
+
+    /// Feeds what [`Whole::verify_unchanged`] compares into `hash`, but the stamps of the folders
+    /// of declared reads, which [`Whole::folder_stamps`] gives.
     pub(super) fn feed_state(&self, hash: &mut Sha256) {
         for (_, part) in self.parts() {
             hash.update(part);
@@ -410,9 +416,15 @@ impl Whole {
         Ok(())
     }
 
-    /// A path Git ignores that changed since `since`. A folder stands for a file that is gone.
-    pub fn ignored_since(&self, since: (i64, i64)) -> Option<PathBuf> {
-        self.ignored.changed_since(self.kept.files.root(), since)
+    /// A path Git ignores that `keep` keeps and that changed since `since`. A folder stands for a
+    /// file that is gone.
+    pub fn ignored_since(
+        &self,
+        since: (i64, i64),
+        keep: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
+        self.ignored
+            .changed_since(self.kept.files.root(), since, keep)
     }
 
     /// Up to `limit` files of the key that changed at or after the time `since`.

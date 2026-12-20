@@ -207,7 +207,7 @@ impl Run<'_> {
     /// The next run would begin with this pass, and lose it to that target again.
     pub(super) fn moves_each_run(&self, target: &str, before: &Snapshot) -> Option<Unkeyable> {
         let began = self.starting_snapshots.get(target)?;
-        if began == before.digest() || !self.store.files_move(target) {
+        if began == before.key() || !self.store.files_move(target) {
             return None;
         }
         let change = self
@@ -235,7 +235,7 @@ impl Run<'_> {
             let own = path.strip_prefix(&self.loaded.root).unwrap_or(path);
             (self.visible_ignored(own), None)
         } else {
-            let path = inputs.whole()?.ignored_since(since)?;
+            let path = inputs.whole()?.ignored_since(since, |_| true)?;
             let shown = self.visible_ignored(&path);
             let hint = shown
                 .as_ref()

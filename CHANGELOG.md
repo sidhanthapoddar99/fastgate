@@ -38,6 +38,19 @@ Messages and config
 - `fastgate check` shows the version a config was written for, the running fastgate and the oldest config it reads, in text and as `versions` in JSON.
 - `fastgate config migrate` removes the comments of the keys it moves and a `[cache]` table it empties, and keeps every other comment in place. A tracked config file deleted from disk counts as gone, so `fastgate check` no longer stops with FG2054 before the deletion is staged.
 - A lone `fastgate typecheck` or `fastgate lint` whose worker failed reports the worker's own cause, not a general drift.
+- An FG6025 stop that names no changed path says why instead of "path details unavailable", as `unnamed` in JSON: the proof has more rows than one index holds, with its largest folders and their shares, or the run had spent what its indexes may take, or the index could not be written or read, or only the key beside the files changed. FG6034 names up to three changed files whose names may be shown, or says that none was identified or that their names are protected.
+
+Fixes
+
+- A target whose `cwd` a step it needs creates no longer stops every consumer of that step with FG6025 on a fresh checkout, which was broken since 0.4.2: until the step makes the folder, fastgate asks every question about that target's tools, such as a runner's version, from the nearest folder above that exists, and a look before the steps that cannot finish, such as one for a tool the step installs, makes the steps run once more instead of proving nothing. FG6025 "incomplete evidence" now names each consumer that had no evidence, on which side of the steps, and why. A target whose `cwd` is missing when it starts fails with FG6024, which names the target and the folder, and a target that needs no step reuses no pass while its `cwd` is gone.
+
+- A folder a tool makes beside a target's reads, such as Cargo's `target` folder beside a manifest the target reads or beside a folder a boundary's `include` reaches, no longer stops the consumers of shared preparation steps with FG6025 when no file the target reads changed. A consumer compares the files and the empty folders its reads count, not the times of the folders that hold them. Across the steps and while a command runs, the folders' times still count, so a file made and removed there still runs the steps again. FG6034 stays strict across a borrowed build, because the build may have read such a file: a folder a neighbour changes beside the reads can still keep that target's pass from being stored, and never gives a wrong pass.
+- A program that imports an installed package, such as Python writing `__pycache__` into a package in a virtual environment, no longer stops the consumers of shared preparation steps with FG6025. At the handoff an installed package folder counts by its entries without a `__pycache__` folder, so a file added to, removed from or rewritten in its top level still stops them. Across the steps its own stamp still counts, so a cache the steps write costs at most one more run of the steps. Not caught, as before this release: a rewrite of the same size that keeps its time, a change inside a subpackage, and a change behind a link in the package.
+
+Known limits
+
+- An image that `container-images` or a `[database]` names and that is missing from the machine stops every consumer of the same preparation steps with FG6025. Pull the images first (`docker pull`). Fixed in 0.4.4.
+- A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read stops the later consumers of the same preparation steps with FG6025, and names the file. It happens when a Python program imports code from that folder while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for the program that writes it. Installed packages are not affected. To be settled in 0.4.4.
 
 ## 0.4.2
 

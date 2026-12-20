@@ -44,7 +44,7 @@ ctl_help() {
   printf '\n%sReleases%s (published by the release workflows on GitHub after the CI gate passes)\n' "$C_B" "$C_RESET"
   row "release status"                  "each released part: its version here, its tag, whether the registry and GitHub have it"
   printf '\n%sBenchmarks on AWS%s (one server tagged project=fastgate; every command takes --dry-run)\n' "$C_B" "$C_RESET"
-  row "aws up [--name N] [--hours N]"   "start a server, and prove that it ends by itself; --name for one beside others"
+  row "aws up [--type T] [--name N] [--hours N]" "start a server, and prove that it ends by itself; --type for a bigger one"
   row "aws status"                      "each server's id, age, time left, cost so far and plan, and the sum"
   row "aws push --commit REF | --slot NAME" "send that fastgate, the bench scripts and the private projects, and build there"
   row "aws run <plan>"                  "start one benchmark plan on the idle server"

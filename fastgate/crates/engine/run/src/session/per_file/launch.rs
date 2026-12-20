@@ -265,7 +265,7 @@ impl<'a, 'r> Group<'a, 'r> {
             .map(|slice| slice.case(index, self.deadline))
             .transpose()
             .map_err(bad)?;
-        let cwd = self.t.run.cwd.as_deref().unwrap_or(self.req.root);
+        let cwd = super::super::target::start_folder(self.t.name, self.t.run, self.req.root)?;
         let (config, own) = (self.req.config, &self.t.run.env);
         let launcher = self
             .log

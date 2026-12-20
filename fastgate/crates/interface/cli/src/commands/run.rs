@@ -397,7 +397,40 @@ fn merge_stale_shared(
             break;
         }
     }
-    Some(StaleSharedBuild { change, files })
+    let unnamed = files
+        .is_empty()
+        .then(|| unnamed_by_target(entries))
+        .flatten();
+    Some(StaleSharedBuild {
+        change,
+        files,
+        unnamed,
+    })
+}
+
+/// Why the targets name no file: the one reason when they all give it, else each target's own,
+/// for the first three.
+fn unnamed_by_target(
+    entries: &[(String, fastgate_run::verdict_cache::StaleSharedBuild)],
+) -> Option<String> {
+    let reasons: Vec<_> = entries
+        .iter()
+        .filter_map(|(name, stale)| Some((name, stale.unnamed.as_deref()?)))
+        .collect();
+    let (_, first) = reasons.first()?;
+    if reasons.iter().all(|(_, why)| why == first) {
+        return Some((*first).to_owned());
+    }
+    let each: Vec<_> = reasons
+        .iter()
+        .take(3)
+        .map(|(name, why)| format!("for {name}, {why}"))
+        .collect();
+    let more = match reasons.len().saturating_sub(3) {
+        0 => String::new(),
+        n => format!("; {n} more"),
+    };
+    Some(format!("{}{more}", each.join("; ")))
 }
 
 pub(super) fn stale_shared_warning(
@@ -411,11 +444,11 @@ pub(super) fn stale_shared_warning(
         .join(", ");
     let merged = merge_stale_shared(targets);
     let kind = merged.as_ref().map_or(SharedChange::Files, |s| s.change);
-    let files = merged.map_or_else(Vec::new, |s| s.files);
-    let changed = if files.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", files.join(", "))
+    let (files, unnamed) = merged.map_or_else(Default::default, |s| (s.files, s.unnamed));
+    let changed = match (files.is_empty(), unnamed) {
+        (false, _) => format!(" ({})", files.join(", ")),
+        (true, Some(why)) => format!(" (no file named: {why})"),
+        (true, None) => " (no file named: no worker said which)".to_owned(),
     };
     let file_advice = "run again if you edited them; if a test writes them, write them somewhere else or list them in .fastignore only if no test reads them";
     let cause = match kind {
@@ -949,6 +982,59 @@ fn load_before_handoff(
 
 #[cfg(test)]
 mod tests {
+    use fastgate_run::verdict_cache::{SharedChange, StaleSharedBuild};
+
+    fn stale(files: &[&str], unnamed: Option<&str>) -> StaleSharedBuild {
+        StaleSharedBuild {
+            change: SharedChange::Files,
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+            unnamed: unnamed.map(str::to_owned),
+        }
+    }
+
+    fn warning(targets: &[(&str, StaleSharedBuild)]) -> String {
+        let targets: Vec<_> = targets
+            .iter()
+            .map(|(n, s)| ((*n).to_owned(), s.clone()))
+            .collect();
+        super::stale_shared_warning(&targets).cause
+    }
+
+    #[test]
+    fn fg6034_names_a_changed_file_any_target_names() {
+        let said = warning(&[
+            ("api", stale(&[], Some("protected"))),
+            ("web", stale(&["a.rs"], None)),
+        ]);
+        assert!(said.contains("for api, web (a.rs);"), "{said}");
+    }
+
+    #[test]
+    fn fg6034_gives_the_shared_reason_once() {
+        let why = "no path of its key written after the run started was identified";
+        let said = warning(&[
+            ("api", stale(&[], Some(why))),
+            ("web", stale(&[], Some(why))),
+        ]);
+        assert!(
+            said.contains(&format!("for api, web (no file named: {why});")),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn fg6034_keeps_each_targets_own_reason_when_they_differ() {
+        let (a, b) = (
+            "the names of the changed paths are protected",
+            "no path was identified",
+        );
+        let said = warning(&[("api", stale(&[], Some(a))), ("web", stale(&[], Some(b)))]);
+        assert!(
+            said.contains(&format!("(no file named: for api, {a}; for web, {b});")),
+            "{said}"
+        );
+    }
+
     #[test]
     fn run_reads_every_config_variable() {
         let names: Vec<_> = super::RUN_VARS.iter().map(|v| v.name).collect();

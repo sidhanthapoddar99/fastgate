@@ -20,6 +20,7 @@ use fastgate_store::CaseKeys;
 use kept::{Earlier, Moment};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::path::Path;
 use std::process::{Command, Stdio};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
@@ -560,6 +561,21 @@ pub fn run(
         return Err(failed(NO_ANSWER));
     }
     String::from_utf8(bytes).map_err(|_| failed("printed text that is not UTF-8"))
+}
+
+/// The folder to ask a target's tools from, chosen once per look. A step that the target needs
+/// may make its `cwd`, so until it does the nearest folder above that exists answers: it holds
+/// every config file a tool finds by walking up, and an answer asked there is kept under that
+/// folder, never under `cwd`. A target with no steps, or a `cwd` that is there, asks in `cwd`.
+pub(super) fn asked_from(cwd: &Path, prepared: bool) -> &Path {
+    let absent = |dir: &Path| matches!(dir.try_exists(), Ok(false));
+    if !prepared || !absent(cwd) {
+        return cwd;
+    }
+    cwd.ancestors()
+        .skip(1)
+        .find(|dir| !absent(dir))
+        .unwrap_or(cwd)
 }
 
 #[cfg(test)]

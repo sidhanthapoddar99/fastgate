@@ -52,3 +52,39 @@ fn many_threads_asking_the_same_question_run_the_tool_once() {
         "tool must run exactly once across concurrent callers"
     );
 }
+
+/// A step can make the folder a target starts in. Until it does, a prepared target's tools are
+/// asked from the nearest folder above, whose answer is its own; once the folder is there it is
+/// asked itself. A target with no steps, or a folder that vanishes after the choice, still fails.
+#[test]
+fn a_prepared_target_asks_from_the_nearest_folder_until_its_own_is_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Home::fixture(dir.path().join("home")).case_keys().unwrap();
+    let parent = dir.path().join("checkout");
+    let later = parent.join("made/by/a/step");
+    std::fs::create_dir_all(&parent).unwrap();
+    std::fs::write(parent.join("pinned"), "parent\n").unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    let env = BTreeMap::from([("PATH".to_owned(), path.clone())]);
+    let effective = vec![(OsString::from("PATH"), OsString::from(path))];
+    let answers = Answers::new(keys);
+    let ask = |cwd: &Path| {
+        let args = ["-c", "cat pinned 2>/dev/null || echo none"];
+        answers.ask(&ToolQuery::new("sh", args, cwd), &effective, &env)
+    };
+    assert_eq!(asked_from(&later, true), parent);
+    assert_eq!(ask(asked_from(&later, true)).as_deref(), Ok("parent\n"));
+    let unprepared = parent.join("made/by/nothing");
+    assert_eq!(asked_from(&unprepared, false), unprepared);
+    assert!(ask(asked_from(&unprepared, false)).is_err());
+    std::fs::create_dir_all(&later).unwrap();
+    std::fs::write(later.join("pinned"), "own\n").unwrap();
+    let chosen = asked_from(&later, true);
+    assert_eq!(chosen, later);
+    assert_eq!(ask(chosen).as_deref(), Ok("own\n"));
+    let vanishing = parent.join("made/again");
+    std::fs::create_dir_all(&vanishing).unwrap();
+    let chosen = asked_from(&vanishing, true).to_owned();
+    std::fs::remove_dir(&vanishing).unwrap();
+    assert!(ask(&chosen).is_err());
+}

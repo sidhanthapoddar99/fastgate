@@ -247,7 +247,7 @@ impl<'a> Run<'a> {
         let taken = self.take(&jobs, &listing);
         for (job, outcome) in jobs.into_iter().zip(taken) {
             if let Ok(before) = outcome {
-                digests.insert(job.target, before.digest().to_owned());
+                digests.insert(job.target, before.key().to_owned());
             }
         }
         digests
@@ -323,7 +323,7 @@ impl<'a> Run<'a> {
             .iter()
             .zip(taken)
             .map(|(job, outcome)| {
-                self.observe_preparation(&job.target, outcome.as_ref().ok().map(|(s, _)| s));
+                self.observe_preparation(&job.target, outcome.as_ref().map(|(s, _)| s));
                 // The checkout proof is independent of a refusal to reuse.
                 // Never let a refused snapshot reach the pass store.
                 let (snapshot, refusal) = outcome?;
@@ -543,7 +543,7 @@ impl<'a> Run<'a> {
         };
         let (grouped, failed) = (keys.grouped.clone(), keys.failed.clone());
         let looked = SystemTime::now();
-        snapshots.insert(target.clone(), before.digest().to_owned());
+        snapshots.insert(target.clone(), before.key().to_owned());
         let sample = self.checks.rate(self.drawn.contains(&target));
         let Found {
             key,
