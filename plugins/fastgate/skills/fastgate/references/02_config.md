@@ -687,7 +687,7 @@ The keys of `[database.<name>]`, which goes in `fastgate.toml` or a file it incl
 | Key | What to write |
 |---|---|
 | `image` | the PostgreSQL image, such as `postgres:18`. Pin the version production runs. The image's ID counts, so a tag that moves starts a new server |
-| `schemas` | the schemas the template holds: lowercase letters, digits and `_`, at most 40 long, not starting with a digit, no repeats (FG2013) |
+| `schemas` | the schemas the template holds: lowercase letters, digits and `_`, at most 40 long, not starting with a digit, no repeats (FG2013). Never `public`: fastgate creates each schema before the build, and every new database already has `public`, so the build stops with SQLSTATE 42P06 and exit 3 |
 | `inputs` | at least one glob, such as `["migrations/*.sql"]`: the files the template is built from. An empty list stops the load (FG2013) |
 | `build-template` | the command that builds the template, such as a migration script. It runs from the project root once for each schema, with `{url}` and `{schema}` naming that schema, and again when an input changes |
 | `build-env` | variables for `build-template`, such as `{ DATABASE_URL = "{url}" }`. The build starts with a cleared environment: only `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_COLLATE`, `LC_CTYPE` and `TZ` pass, and fastgate adds `FASTGATE_DB_URL`, `FASTGATE_DB_URLS` and `FASTGATE_DB_BASE_URL`. A script that reads `DATABASE_URL` sees nothing unless `build-env` sets it |
@@ -770,6 +770,7 @@ worker-urls-env = "TEST_WORKER_DATABASE_URLS"
 - fastgate sets the controller's `DATABASE_URL`, and puts one URL per worker in the named variable, separated by spaces in worker order. The tests pick theirs by the worker's index.
 - fastgate sets the worker count from the run's grant, so `args` may not set it: no `-n`, `--numprocesses`, `--maxprocesses`, `--tx` or `--px`.
 - The workers inherit none of the controller's libpq variables, such as `PGHOST`.
+- A worker's URL sets no search path, unlike a copy's `{url}`, so a plain query misses the copy's renamed schema (`relation … does not exist`). Run `SET search_path` to the copy's one `test_<hex>` schema in the fixture that opens each connection.
 - The tests must close the databases they create before the controller exits.
 - `--filter`, `--case` or a current `[[skip]]` entry for it stops the target with FG6024 and exit 3, because the suite runs whole or not at all.
 - The pass key holds the database's state: its image, server settings, `inputs`, build commands and hooks. So an unchanged suite reuses its pass, and a changed migration runs it again.

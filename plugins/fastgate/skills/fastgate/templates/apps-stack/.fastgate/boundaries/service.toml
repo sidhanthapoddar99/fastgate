@@ -3,7 +3,9 @@ uses = ["schema"]
 
 # The whole suite on pytest-xdist workers, each with a PostgreSQL server of its own. fastgate sets
 # the worker count from the run's grant, so `args` sets no `-n`. Each worker finds its server's URL
-# in TEST_WORKER_DATABASE_URLS by its index. pyproject's addopts leaves out `fuzz` and `perf`.
+# in TEST_WORKER_DATABASE_URLS by its index. Those URLs set no search path, so the suite's fixture
+# runs `SET search_path` to the copy's one schema named `test_<hex>` on each connection.
+# pyproject's addopts leaves out `fuzz` and `perf`.
 # `--dist loadfile` keeps each file's fixtures in one worker, and `--max-worker-restart 0` fails the
 # run on a crashed worker instead of hiding the crash behind a replacement.
 [target.api]
