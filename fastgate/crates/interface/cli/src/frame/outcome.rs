@@ -201,8 +201,12 @@ impl Outcome {
         all
     }
 
-    /// A foreground interrupt retains its shell status. Otherwise the worse exit wins.
+    /// A foreground interrupt retains its shell status. Otherwise the worse exit wins. A relayed
+    /// worker report exits exactly as it was printed, because the frame prints it unchanged.
     pub(crate) fn exit_code(&self, json: bool) -> u8 {
+        if let Output::Supervised(printed) = &self.output {
+            return printed.exit;
+        }
         if self.exit == Exit::Interrupted {
             return self.exit.code();
         }
@@ -290,6 +294,16 @@ fn clamp(code: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relayed_worker_report_exits_as_it_was_printed() {
+        for exit in [0, 1, 3, 130] {
+            let printed = super::super::emit::Printed::new(exit, String::new(), String::new());
+            let relayed = Outcome::supervised(printed);
+            assert_eq!(relayed.exit_code(true), exit);
+            assert_eq!(relayed.exit_code(false), exit);
+        }
+    }
 
     #[test]
     fn an_envelope_key_is_refused() {

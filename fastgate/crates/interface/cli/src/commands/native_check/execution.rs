@@ -33,7 +33,13 @@ pub(super) fn execute(
     if report.exit_code(ctx.json) == Exit::Interrupted.code() {
         return Ok((report, Default::default()));
     }
-    observed.confirm(m, reference, &loaded, &pick, !no_work)?;
+    // A drift voids a pass. A report that holds none keeps its own cause, which the drift may
+    // only follow from, such as an input the check itself saw change.
+    if let Err(drift) = observed.confirm(m, reference, &loaded, &pick, !no_work)
+        && report.exit_code(ctx.json) == 0
+    {
+        return Err(drift);
+    }
     let measured = observed.history.get_mut().take();
     let mut receipt = observed.finish()?;
     if ctx.run_worker.is_some() {
