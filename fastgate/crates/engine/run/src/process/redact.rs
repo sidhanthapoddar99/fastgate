@@ -97,15 +97,24 @@ impl Redactor {
     }
 
     pub fn with_filter(self, filter: &crate::contract::Filter) -> Self {
-        let masked = self.with_values(url_passwords(filter.text()).map(str::to_owned));
-        if masked.apply(filter.text()) == filter.text() {
+        filter
+            .texts()
+            .iter()
+            .fold(self, |r, text| r.with_filter_text(filter, text))
+    }
+
+    /// `self` that also hides `text` of `filter` when a password is in it, with the case name of
+    /// an exact case.
+    fn with_filter_text(self, filter: &crate::contract::Filter, text: &str) -> Self {
+        let masked = self.with_values(url_passwords(text).map(str::to_owned));
+        if masked.apply(text) == text {
             return masked;
         }
         let private_name = match filter {
             crate::contract::Filter::Case(id) => id.name(),
-            crate::contract::Filter::Holds(text) => text,
+            crate::contract::Filter::Holds(_) => text,
         };
-        masked.with_values([filter.text().to_owned(), private_name.to_owned()])
+        masked.with_values([text.to_owned(), private_name.to_owned()])
     }
 
     /// Use the same check before displaying a path or deriving any hint from it.
@@ -231,8 +240,14 @@ mod tests {
     #[test]
     fn a_password_only_in_the_filter_is_also_a_secret() {
         let url = "https://user:filterPassword@host/path";
-        let r = Redactor::default().with_filter(&crate::contract::Filter::Holds(url.to_owned()));
+        let r =
+            Redactor::default().with_filter(&crate::contract::Filter::Holds(vec![url.to_owned()]));
         assert_eq!(r.apply(url), MASK);
         assert_eq!(r.apply("plain filterPassword"), format!("plain {MASK}"));
+        let other = "https://user:secondPassword@host/path";
+        let both = crate::contract::Filter::Holds(vec!["plain".into(), other.into()]);
+        let r = Redactor::default().with_filter(&both);
+        assert_eq!(r.apply(other), MASK);
+        assert_eq!(r.apply("plain"), "plain");
     }
 }

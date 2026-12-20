@@ -274,6 +274,9 @@ impl WorkerPlan {
 pub(crate) struct JobEvidence {
     pub reason: Option<fastgate_run::session::StopReason>,
     pub filter_missed: bool,
+    /// The texts of a filter of several that took none of the leaf's cases.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmatched: Vec<String>,
     pub cases: Vec<fastgate_analytics::timings::CaseRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,

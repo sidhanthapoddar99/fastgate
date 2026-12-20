@@ -52,6 +52,7 @@ Runs targets and judges each case against its time limit. A case with no result 
 | run every test target in every boundary, including affected and opt-in suites | `fastgate run --all` or `fastgate --all` |
 | run what a change reaches | `--changed main` |
 | run the cases whose name holds a text | `--filter <text>` |
+| run the cases of several texts in one run | `--filter <a> --filter <b>`, from 0.4.5 |
 | run one case by its whole ID | `--case <id>` |
 | run everything, also after a failure | `--no-fail-fast` |
 | run unchanged targets too | `--no-cache` (`04_reuse.md` says what is reused) |
@@ -61,6 +62,8 @@ Runs targets and judges each case against its time limit. A case with no result 
 - `9 cases, 6 overlap` says that six of the nine had already been judged by an earlier target of the same run. `fastgate check` names two targets that run the same tests (FG4023).
 - A boundary name expands to its direct test targets. A shared boundary with no test target cannot run by name. Use `--changed` to follow a change through its users.
 - A filter that matches nothing exits 2.
+- From 0.4.5, `--filter` repeats: `fastgate run cli-tests --filter fmt --filter runners::go::` runs the cases whose name holds either text, in one run, and each case keeps its own time. Batch the texts you are checking into one run rather than one run per text, because each run pays its own start, build check and queue wait. Repeat the flag, never a comma list, because a comma can be part of a test's name, such as pytest's `test_add[1,2]`.
+- A text that takes no case of any target in the run stops it with FG6030 and exit 2, naming that text, after the other texts' cases ran. A text another target of the run takes is not an error. `--case` still takes one whole ID.
 - After a failure fastgate starts no new work, apart from the other cases in the failing case's module.
 - Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing and leaves the verdict to the exit code.
 - Every run writes a log, and `--agent` and `--json` name it. `--log <path>` picks the file, which must lie below `logs/` in fastgate's home.

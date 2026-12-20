@@ -301,6 +301,7 @@ pub(super) fn run(
         skip_list: pass.skip_list.map(&|s| launcher.redact(s)),
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
+        unmatched: verdict.unmatched,
         tool: pass.tool,
         filterable: pass.filterable,
         build_mode: pass.build_mode,

@@ -253,6 +253,12 @@ fn render(
             format!("target `{target}`: no part matches the requested case"),
         ));
     }
+    // A text one part of the target took is not left over by the target.
+    let parts = merged.unmatched.iter().map(|left| (false, left.as_slice()));
+    let unmatched = driver
+        .work
+        .filter
+        .map_or_else(Vec::new, |f| f.left_over_everywhere(parts));
     let log_name = format!("{target}.log");
     let log = if batch.checkpoint() {
         None
@@ -338,10 +344,7 @@ fn render(
         filter: driver
             .work
             .filter
-            .map(|filter| {
-                fastgate_run::session::run_redactor(&driver.work.loaded.config, Some(filter))
-                    .apply(filter.text())
-            })
+            .map(|filter| fastgate_run::session::kept_filter(&driver.work.loaded.config, filter))
             .or_else(|| {
                 names
                     .iter()
@@ -377,6 +380,7 @@ fn render(
             evidence: Some(crate::frame::worker::JobEvidence {
                 reason: cause,
                 filter_missed,
+                unmatched,
                 cases: Vec::new(),
                 stale_shared_build: None,
                 prepared: None,
@@ -477,6 +481,8 @@ struct Merge {
     unmeasured: bool,
     /// The `phases` of each part that ran, `null` for one that reported none.
     phases: Vec<Value>,
+    /// The texts of a filter of several that each judged part left over.
+    unmatched: Vec<Vec<String>>,
 }
 
 impl Merge {
@@ -552,6 +558,7 @@ impl Merge {
         if missed {
             return Ok(row);
         }
+        self.unmatched.push(evidence.unmatched);
         if packet.exit == 3 && evidence.filter_missed {
             row["status"] = json!("unjudged");
             row["reason"] = json!("could_not_run");
@@ -652,6 +659,7 @@ mod tests {
                 evidence: Some(crate::frame::worker::JobEvidence {
                     reason: None,
                     filter_missed: missed,
+                    unmatched: Vec::new(),
                     cases: Vec::new(),
                     stale_shared_build: None,
                     prepared: None,

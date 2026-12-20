@@ -27,12 +27,12 @@ fn a_case_is_named_by_its_program_and_its_test() {
 fn ctest_is_given_the_numbers_of_the_chosen_tests() {
     let tests = tests();
     let numbers = |filter: Filter| tests.numbers(&tests.chosen(Some(&filter)));
-    assert_eq!(numbers(Filter::Holds("style".into())), "0,0,0,2,4\n");
+    assert_eq!(numbers(Filter::Holds(vec!["style".into()])), "0,0,0,2,4\n");
     let one = Filter::Case(CaseId("ctest missing".into()));
     assert_eq!(numbers(one), "0,0,0,3\n");
     assert!(
         tests
-            .chosen(Some(&Filter::Holds("nothing".into())))
+            .chosen(Some(&Filter::Holds(vec!["nothing".into()])))
             .is_empty()
     );
 }

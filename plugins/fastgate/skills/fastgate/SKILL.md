@@ -67,7 +67,7 @@ Project commands require `fastgate.toml`. Machine commands, help and `init` work
 Run fastgate on the checkout you edited. From another folder, add `--dir <folder>` or `--worktree <branch>` to any command, because a green for another checkout proves nothing about your change. The verdict line of `run` and `gate` ends with the checkout it tested, so read it before you report.
 
 ```sh
-fastgate run TARGET --filter CASE --agent  # one case, while you edit
+fastgate run TARGET --filter CASE --agent  # one case, while you edit; repeat --filter for several (0.4.5)
 fastgate run --changed main --agent        # the tests the branch reaches, while you work
 fastgate gate --delta main                 # before you hand over: lint, type checks, tests and the project's checks
 fastgate drift --base main                 # did the branch weaken a test? (exit 1 if so)

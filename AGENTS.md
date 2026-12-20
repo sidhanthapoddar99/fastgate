@@ -146,6 +146,7 @@ Crates added beyond this list, with their reasons: `fastgate/README.md`, § Stac
 | To | Run in your slot |
 |---|---|
 | run one test | `fastgate run <boundary> --filter <part of its name>`, such as `fastgate run tui --filter theme::` |
+| run several tests | one run with the flag repeated, `fastgate run cli --filter fmt --filter runners::go::`, never one run per text, because each run pays its own start and queue wait; needs the installed fastgate at 0.4.5 or later |
 | run everything your edits reach | `fastgate run`: a target whose inputs did not change answers from its last pass |
 | see why a target runs or reuses | `fastgate why <target>` |
 | read the last failure | `fastgate last --failed` |

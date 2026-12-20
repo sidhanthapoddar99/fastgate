@@ -9,7 +9,7 @@ const FAIL: &str = "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measur
 const EMPTY: &str =
     "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s";
 
-fn scan<'a>(lines: &[&str], selection: Option<&'a str>, policy: RunIgnored) -> scan::Scan<'a> {
+fn scan<'a>(lines: &[&str], selection: &'a [String], policy: RunIgnored) -> scan::Scan<'a> {
     static GROUP: std::sync::LazyLock<[String; 1]> =
         std::sync::LazyLock::new(|| ["rustdoc/example".to_owned()]);
     let mut scan = scan::Scan::new(&*GROUP, false, selection, policy);
@@ -32,7 +32,7 @@ fn merged_rustdoc_suites_keep_their_verified_cases_and_budget_proof() {
         PASS,
         "all doctests ran in 0.10s; merged doctests compilation took 0.08s",
     ];
-    let outcome = scan(&lines, None, RunIgnored::Default).finish(Some(0), false);
+    let outcome = scan(&lines, &[], RunIgnored::Default).finish(Some(0), false);
     let scan::Evidence::Cases(rows) = outcome else {
         panic!("expected complete doctests")
     };
@@ -69,21 +69,21 @@ fn the_build_and_closed_counts_are_required_for_a_verdict() {
         vec![BUILD],
     ] {
         assert!(matches!(
-            scan(&lines, None, RunIgnored::Default).finish(Some(0), false),
+            scan(&lines, &[], RunIgnored::Default).finish(Some(0), false),
             scan::Evidence::Incomplete(..)
         ));
     }
     assert!(matches!(
         scan(
             &[r#"{"reason":"build-finished","success":false}"#],
-            None,
+            &[],
             RunIgnored::Default,
         )
         .finish(Some(101), false),
         scan::Evidence::BuildFailed
     ));
     assert!(matches!(
-        scan(&[BUILD, "running 0 tests", EMPTY], None, RunIgnored::Default).finish(Some(0), false),
+        scan(&[BUILD, "running 0 tests", EMPTY], &[], RunIgnored::Default).finish(Some(0), false),
         scan::Evidence::Cases(rows) if rows.is_empty()
     ));
 }
@@ -104,22 +104,32 @@ fn exit_must_match_validated_failure_rows() {
         FAIL,
     ];
     assert!(matches!(
-        scan(&lines, None, RunIgnored::Default).finish(Some(101), false),
+        scan(&lines, &[], RunIgnored::Default).finish(Some(101), false),
         scan::Evidence::Cases(rows) if rows[0].reported == Reported::Failed
     ));
     assert!(matches!(
-        scan(&lines, None, RunIgnored::Default).finish(Some(0), false),
+        scan(&lines, &[], RunIgnored::Default).finish(Some(0), false),
         scan::Evidence::Incomplete(..)
     ));
     assert!(matches!(
-        scan(&lines, None, RunIgnored::Default).finish(None, true),
+        scan(&lines, &[], RunIgnored::Default).finish(None, true),
         scan::Evidence::Incomplete(rows, _) if rows.len() == 1
     ));
 }
 
 #[test]
+fn a_case_of_several_texts_holds_one_of_them() {
+    let selection: &[String] = &["other".to_owned(), "example".to_owned()];
+    let lines = [BUILD, "running 1 test", "test example ... ok", PASS];
+    assert!(matches!(
+        scan(&lines, selection, RunIgnored::Default).finish(Some(0), false),
+        scan::Evidence::Cases(rows) if rows.len() == 1
+    ));
+}
+
+#[test]
 fn filters_and_ignored_policy_are_checked_against_the_rows() {
-    let selection = Some("example");
+    let selection: &[String] = &["example".to_owned()];
     assert!(matches!(
         scan(
             &[BUILD, "running 1 test", "test unrelated ... ok", PASS],
@@ -139,7 +149,7 @@ fn filters_and_ignored_policy_are_checked_against_the_rows() {
 /// What one call over the packages `a` and `b` proves from `lines`.
 fn placed(lines: &[&str], exit: i32) -> scan::Evidence {
     let groups = ["rustdoc/a".to_owned(), "rustdoc/b".to_owned()];
-    let mut scan = scan::Scan::new(&groups, true, None, RunIgnored::Default);
+    let mut scan = scan::Scan::new(&groups, true, &[], RunIgnored::Default);
     for line in lines {
         scan.line(line);
     }
@@ -257,7 +267,9 @@ fn cargo_arguments_keep_the_exact_package_and_pass_literal_case_arguments() {
         targets: Default::default(),
         group: None,
     };
-    let words = command(&build, RunIgnored::All, 4, Some("--literal-case"));
+    let several = command(&build, RunIgnored::Default, 1, &["a b".into(), "c".into()]);
+    assert_eq!(several[several.len() - 3..], ["--", "a b", "c"]);
+    let words = command(&build, RunIgnored::All, 4, &["--literal-case".into()]);
     assert_eq!(
         words,
         [

@@ -55,3 +55,15 @@ fn a_text_becomes_a_pattern_that_takes_at_least_its_cases() {
         assert_eq!(pattern(text).as_deref(), want, "{text}");
     }
 }
+
+#[test]
+fn several_texts_become_one_pattern_that_takes_the_cases_of_each() {
+    let texts = |ts: &[&str]| ts.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+    assert_eq!(any_of(&texts(&["adds"])).as_deref(), Some("adds"));
+    assert_eq!(
+        any_of(&texts(&["adds", "a > b"])).as_deref(),
+        Some("(?:adds)|(?:a(?: >)? b)")
+    );
+    // A text with no pattern runs every case, and the report keeps the ones the filter takes.
+    assert_eq!(any_of(&texts(&["adds", "unit| adds"])), None);
+}

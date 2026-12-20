@@ -37,10 +37,18 @@ impl Selection {
         };
         match filter {
             None => all(None),
-            Some(Filter::Holds(text)) if text.is_empty() => all(None),
-            // The text is part of a Go name, so no character of it means anything in a pattern.
-            Some(Filter::Holds(text)) if in_a_name(text) => all(Some(text.clone())),
-            Some(filter @ Filter::Holds(_)) => Chosen::None(filter.missed(ctx.target)),
+            Some(Filter::Holds(texts)) if texts.iter().any(String::is_empty) => all(None),
+            // A text that is part of a Go name has no character that means anything in a
+            // pattern. Any other text is in no Go name, so it takes no case.
+            Some(filter @ Filter::Holds(texts)) => {
+                let named = texts.iter().map(String::as_str).filter(|t| in_a_name(t));
+                let named: Vec<&str> = named.collect();
+                if named.is_empty() {
+                    Chosen::None(filter.missed(ctx.target))
+                } else {
+                    all(Some(named.join("|")))
+                }
+            }
             Some(filter @ Filter::Case(id)) => match exact(go, ctx, options, id) {
                 Ok(Some(selection)) => Chosen::Some(selection),
                 Ok(None) => Chosen::None(filter.missed(ctx.target)),

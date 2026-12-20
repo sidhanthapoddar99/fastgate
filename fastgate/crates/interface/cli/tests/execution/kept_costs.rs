@@ -258,6 +258,24 @@ fn a_run_keeps_how_it_was_asked_for_and_the_memory_it_got() {
 }
 
 #[test]
+fn a_run_of_several_filters_keeps_each_of_them() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        "[target.alpha]\nrunner = 'command'\ncommand = ['true']\n\n\
+         [target.beta]\nrunner = 'command'\ncommand = ['true']\n",
+    );
+    let out = sample.run(&["run", "--filter", "alpha", "--filter", "beta"]);
+    assert_eq!(code(&out), 0, "{out:?}");
+    let asked =
+        "SELECT ifnull(filter, '') || '|' || args FROM command_run ORDER BY rowid DESC LIMIT 1";
+    assert_eq!(
+        rows(&sample, asked),
+        [r#"--filter alpha --filter beta|["--filter","alpha","--filter","beta"]"#]
+    );
+}
+
+#[test]
 fn a_secret_in_a_refused_override_never_reaches_the_history() {
     let sample = Sample::new();
     config(

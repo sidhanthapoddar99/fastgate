@@ -132,6 +132,8 @@ pub struct Verdict {
     /// The filter matched none of the target's cases and nothing else is wrong: the one miss
     /// another target's match may excuse.
     pub filter_missed: bool,
+    /// The texts of a filter of several that took none of the target's cases.
+    pub unmatched: Vec<String>,
 }
 
 /// The one place a target's verdict is decided. A target passes only on positive evidence: its run
@@ -169,6 +171,7 @@ pub fn decide(e: &Evidence) -> Verdict {
         status,
         diagnostics: diags,
         filter_missed,
+        unmatched: e.unmatched.clone(),
     }
 }
 

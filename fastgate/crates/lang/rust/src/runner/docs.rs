@@ -63,11 +63,14 @@ pub(super) fn run(
             return unsupported(ctx, "stable rustdoc cannot receive an exact doctest name");
         }
         Some(Filter::Case(_)) => return result,
-        Some(Filter::Holds(text)) => Some(text.as_str()),
-        None => settings.filter.as_deref(),
+        Some(Filter::Holds(texts)) => texts.as_slice(),
+        None => settings.filter.as_slice(),
     };
     // Cargo passes filters through rustdoc's `--test-args`, which splits on whitespace.
-    if selection.is_some_and(|text| text.contains(char::is_whitespace)) && !packages.is_empty() {
+    let spaced = selection
+        .iter()
+        .any(|text| text.contains(char::is_whitespace));
+    if spaced && !packages.is_empty() {
         return unsupported(ctx, "stable rustdoc splits doctest filters at whitespace");
     }
     if packages.is_empty() {
@@ -77,7 +80,7 @@ pub(super) fn run(
     if let Some(stand_in) = stand_in::environment(ctx, packages) {
         let whole = whole(settings, planned, &stand_in);
         let mut whole_cost = |stdout: &str, took| {
-            if selection.is_none() && !settings.doc_only {
+            if selection.is_empty() && !settings.doc_only {
                 beside::Cost::keep(ctx, settings, planned, (stdout, took, step.width));
             }
         };
@@ -159,7 +162,8 @@ fn whole<'a>(
 
 /// What every call of one doctest pass shares.
 struct Step<'a> {
-    selection: Option<&'a str>,
+    /// The texts of which a case's name holds one; none runs every doctest.
+    selection: &'a [String],
     /// The folders of packages that the calls build for other targets only.
     others: &'a BTreeSet<std::path::PathBuf>,
     width: u32,
@@ -175,7 +179,7 @@ struct Step<'a> {
 fn step<'a>(
     settings: &RustTest,
     planned: &'a Planned<'_>,
-    selection: Option<&'a str>,
+    selection: &'a [String],
     width: Width,
 ) -> Step<'a> {
     static NONE: BTreeSet<std::path::PathBuf> = BTreeSet::new();
@@ -445,12 +449,7 @@ fn unsupported(ctx: &RunCtx<'_>, why: &str) -> Executed {
     )
 }
 
-fn command(
-    build: &RustBuild,
-    policy: RunIgnored,
-    width: u32,
-    selection: Option<&str>,
-) -> Vec<String> {
+fn command(build: &RustBuild, policy: RunIgnored, width: u32, selection: &[String]) -> Vec<String> {
     let mut argv = [
         "cargo",
         "test",
@@ -474,8 +473,10 @@ fn command(
         RunIgnored::Only => argv.push("--ignored".into()),
         RunIgnored::All => argv.push("--include-ignored".into()),
     }
-    if let Some(selection) = selection {
-        argv.extend(["--".into(), selection.to_owned()]);
+    // libtest runs a case whose name holds any of the texts after the `--`.
+    if !selection.is_empty() {
+        argv.push("--".into());
+        argv.extend(selection.iter().cloned());
     }
     argv
 }

@@ -118,7 +118,7 @@ pub fn drive<R: Runner + ?Sized>(
     let rows = rows.unwrap_or(&sink.results);
     let (skip_list, ran) = SkipList::read(ctx.run, ctx.left_out, rows);
     executed.faults.extend(ran);
-    let selection = selected(
+    let (selection, unmatched) = selected(
         ctx.target,
         caps.grain,
         filter,
@@ -132,6 +132,7 @@ pub fn drive<R: Runner + ?Sized>(
         evidence: Evidence {
             target: ctx.target.to_owned(),
             selection,
+            unmatched,
             end: executed.end,
             tool: executed.tool,
             tool_required: caps.grain == Grain::Case,
@@ -166,30 +167,45 @@ fn extend_from_report(selected: &mut Vec<CaseId>, end: Option<&RunEnd>) {
     }
 }
 
-/// The cases the target is judged on, by the IDs the runner gave, narrowed by the filter. The
-/// filter is matched on those IDs, the IDs the runner itself was filtered on. A whole-grain runner
-/// checked the filter itself, and learns its cases from its report.
+/// The cases the target is judged on, by the IDs the runner gave, narrowed by the filter, and the
+/// texts of a filter of several that took none of them. The filter is matched on those IDs, the
+/// IDs the runner itself was filtered on. A whole-grain runner checked the filter itself, and
+/// learns its cases from its report.
 fn selected(
     target: &str,
     grain: Grain,
     filter: Option<&Filter>,
     inventory: Listing,
     end: Option<&RunEnd>,
-) -> Listing {
+) -> (Listing, Vec<String>) {
     let Listing::Cases(mut cases) = inventory else {
-        return inventory;
+        return (inventory, Vec::new());
     };
+    let left_over = |cases: &[CaseId]| filter.map_or_else(Vec::new, |f| left_over(cases, f, grain));
     if grain == Grain::Whole {
         extend_from_report(&mut cases, end);
-        return Listing::Cases(cases);
+        let left = left_over(&cases);
+        return (Listing::Cases(cases), left);
     }
     match filter {
         Some(f) => match narrow(target, &cases, f, grain) {
-            Ok(hits) => Listing::Cases(hits),
-            Err(miss) => Listing::Missed(*miss),
+            Ok(hits) => (Listing::Cases(hits), left_over(&cases)),
+            Err(miss) => (Listing::Missed(*miss), Vec::new()),
         },
-        None => Listing::Cases(cases),
+        None => (Listing::Cases(cases), Vec::new()),
     }
+}
+
+/// Whether the filter reads a case's whole ID, as for one exact case or a runner that lists files,
+/// or only its own name.
+fn by_id(filter: &Filter, grain: Grain) -> bool {
+    grain == Grain::File || matches!(filter, Filter::Case(_))
+}
+
+/// The texts of a filter of several that take none of `cases`, by the same rule as [`narrow`].
+pub(crate) fn left_over(cases: &[CaseId], filter: &Filter, grain: Grain) -> Vec<String> {
+    let by_id = by_id(filter, grain);
+    filter.unmatched(cases, |id| filter_name(id, by_id))
 }
 
 /// The cases `filter` takes, or an error that names the closest ones: by name for a text filter,
@@ -200,11 +216,11 @@ pub(crate) fn narrow(
     filter: &Filter,
     grain: Grain,
 ) -> fastgate_diag::Result<Vec<CaseId>> {
-    let by_id = grain == Grain::File || matches!(filter, Filter::Case(_));
+    let by_id = by_id(filter, grain);
     let hits: Vec<CaseId> = cases
         .iter()
         .filter(|id| match filter {
-            Filter::Holds(text) => filter_name(id, by_id).contains(text),
+            Filter::Holds(texts) => texts.iter().any(|t| filter_name(id, by_id).contains(t)),
             Filter::Case(c) => c == *id,
         })
         .cloned()
@@ -212,17 +228,23 @@ pub(crate) fn narrow(
     if !hits.is_empty() {
         return Ok(hits);
     }
-    let text = filter.text();
+    let nearest = |name: &str| {
+        let each = filter
+            .texts()
+            .iter()
+            .map(|text| strsim::jaro_winkler(text, name));
+        each.fold(0.0, f64::max)
+    };
     let mut scored: Vec<(f64, &CaseId)> = cases
         .iter()
-        .map(|c| (strsim::jaro_winkler(text, filter_name(c, by_id)), c))
+        .map(|c| (nearest(filter_name(c, by_id)), c))
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut d = Diagnostic::error(
         &code::FILTER_MATCHES_NOTHING,
         format!(
-            "target `{target}`: {} `{text}` matches none of its {} case(s)",
-            filter.flag(),
+            "target `{target}`: {} matches none of its {} case(s)",
+            filter.shown(|text| format!("`{text}`")),
             cases.len()
         ),
     );
@@ -245,7 +267,7 @@ mod tests {
         let cases: Vec<CaseId> = ["b lease_expires", "b lease_renews", "b other"]
             .map(|s| CaseId(s.into()))
             .to_vec();
-        let holds = |t: &str| Filter::Holds(t.into());
+        let holds = |t: &str| Filter::Holds(vec![t.into()]);
         assert_eq!(
             narrow("t", &cases, &holds("lease"), Grain::Case)
                 .expect("two")
@@ -260,5 +282,32 @@ mod tests {
         let d = narrow("t", &cases, &holds("lease_expire_x"), Grain::Case).expect_err("none");
         assert_eq!(d.code.id, "FG6030");
         assert!(d.notes[0].contains("lease_expires"), "{:?}", d.notes);
+    }
+
+    #[test]
+    fn several_texts_keep_the_cases_of_each_and_name_the_ones_left_over() {
+        let cases: Vec<CaseId> = ["b lease_expires", "b lease_renews", "b other"]
+            .map(|s| CaseId(s.into()))
+            .to_vec();
+        let texts = |ts: &[&str]| Filter::Holds(ts.iter().map(|t| (*t).to_owned()).collect());
+        let both = texts(&["renews", "other"]);
+        let hits = narrow("t", &cases, &both, Grain::Case).expect("two");
+        assert_eq!(
+            hits,
+            [CaseId("b lease_renews".into()), CaseId("b other".into())]
+        );
+        assert!(left_over(&cases, &both, Grain::Case).is_empty());
+        let typo = texts(&["renews", "othr"]);
+        assert_eq!(
+            narrow("t", &cases, &typo, Grain::Case).expect("one").len(),
+            1
+        );
+        assert_eq!(left_over(&cases, &typo, Grain::Case), ["othr"]);
+        let none = texts(&["zz", "qq"]);
+        let d = narrow("t", &cases, &none, Grain::Case).expect_err("none");
+        assert_eq!(
+            d.cause,
+            "target `t`: --filter `zz` --filter `qq` matches none of its 3 case(s)"
+        );
     }
 }

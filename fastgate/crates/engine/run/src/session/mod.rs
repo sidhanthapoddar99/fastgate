@@ -102,6 +102,9 @@ pub struct TargetReport {
     pub diagnostics: Vec<Diagnostic>,
     /// The filter matched none of the target's cases and nothing else went wrong.
     pub filter_missed: bool,
+    /// The texts of a filter of several that took none of the target's cases, which another target
+    /// of the run may still take.
+    pub unmatched: Vec<String>,
     pub tool: Option<String>,
     /// The runner can run one chosen case, so a failure's rerun names it; else a rerun runs the
     /// whole target.
@@ -161,6 +164,7 @@ impl TargetReport {
             skip_list: SkipList::default(),
             diagnostics: Vec::new(),
             filter_missed: false,
+            unmatched: Vec::new(),
             tool: None,
             filterable: false,
             build_mode: None,
@@ -538,13 +542,10 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
     }
 }
 
-/// The filter as records keep it: its flag and its text, without the secrets the run knows.
+/// The filter as records keep it: each text after its flag, without the secrets the run knows.
 pub fn kept_filter(config: &Config, f: &Filter) -> String {
-    format!(
-        "{} {}",
-        f.flag(),
-        run_redactor(config, Some(f)).apply(f.text())
-    )
+    let redactor = run_redactor(config, Some(f));
+    f.shown(|text| redactor.apply(text))
 }
 
 /// The run's slice with swap off, or with the guard off this process's own group, after making

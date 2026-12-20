@@ -23,10 +23,10 @@ impl Chosen {
     ) -> Option<Self> {
         let id = match filter {
             None => return Some(Self::default()),
-            Some(Filter::Holds(text)) => {
+            Some(Filter::Holds(texts)) => {
                 return Some(Self {
                     file: None,
-                    pattern: pattern(text),
+                    pattern: any_of(texts),
                 });
             }
             Some(Filter::Case(id)) => id.0.as_str(),
@@ -54,6 +54,22 @@ fn exact(name: &str) -> String {
     match own {
         Some((_, name)) => format!("{}$", loose(name)),
         None => format!("^{}$", loose(name)),
+    }
+}
+
+/// The pattern of every case whose ID holds one of `texts`, or `None` when one of them has no
+/// pattern, so every case runs.
+fn any_of(texts: &[String]) -> Option<String> {
+    let patterns: Option<Vec<String>> = texts.iter().map(|text| pattern(text)).collect();
+    match patterns?.as_slice() {
+        [one] => Some(one.clone()),
+        several => Some(
+            several
+                .iter()
+                .map(|p| format!("(?:{p})"))
+                .collect::<Vec<_>>()
+                .join("|"),
+        ),
     }
 }
 

@@ -18,8 +18,8 @@ pub(crate) struct Job {
     pub stops: bool,
     /// The only cases to run, each by its file and the rest of its ID.
     pub cases: Option<Vec<(String, String)>>,
-    /// The text that a case's name must hold.
-    pub holds: Option<String>,
+    /// The texts of which a case's name must hold one.
+    pub holds: Option<Vec<String>>,
     /// Its place among the processes beside it, and their number.
     pub worker: Option<(usize, usize)>,
     /// The file that says how many steps each test file stands from the change, once the scan has

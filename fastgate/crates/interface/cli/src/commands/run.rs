@@ -235,7 +235,8 @@ fn case_args() -> Vec<Arg> {
         Arg::new("filter")
             .long("filter")
             .value_name("TEXT")
-            .help("Run only the cases whose name holds TEXT; one that matches none is an error [default: every case]"),
+            .action(clap::ArgAction::Append)
+            .help("Run only the cases whose name holds TEXT; repeat it for the cases of each text, and a text that matches none is an error [default: every case]"),
         Arg::new("case")
             .long("case")
             .value_name("ID")
@@ -476,6 +477,7 @@ fn worker_evidence(
             outcome.job_evidence(crate::frame::worker::JobEvidence {
                 reason: None,
                 filter_missed: false,
+                unmatched: Vec::new(),
                 cases: Vec::new(),
                 stale_shared_build: None,
                 prepared: report.prepared.clone(),
@@ -504,6 +506,7 @@ fn leaf_evidence(
     outcome.job_evidence(crate::frame::worker::JobEvidence {
         reason,
         filter_missed: target.filter_missed,
+        unmatched: target.unmatched.clone(),
         cases: if part.is_some() {
             record::case_rows(report)
         } else {
@@ -704,6 +707,14 @@ fn run_targets(
         &mut |e| progress.borrow_mut().event(e),
         verdicts.as_mut(),
     )?;
+    // A worker runs one leaf, so only the coordinator sees whether another target took a text.
+    if let (None, Some(filter)) = (run.job, filter) {
+        let leaves = report.targets.iter();
+        let leaves = leaves.map(|t| (t.filter_missed, t.unmatched.as_slice()));
+        let show = session::run_redactor(config, Some(filter));
+        let missed = filter.missed_everywhere(leaves, |text| show.apply(text));
+        report.diagnostics.extend(missed);
+    }
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.
     let mut finished = verdicts.map_or_else(Default::default, |verdicts| {
         let clear = run
@@ -854,13 +865,17 @@ fn head_of(checkout: &Checkout) -> Option<String> {
     checkout.repo().and_then(|r| r.head()).ok().flatten()
 }
 
-/// The filter the command line gives: `--filter` text, or one `--case`.
+/// The filter the command line gives: each `--filter` text, or one `--case`.
 fn filter_of(m: &ArgMatches) -> Option<Filter> {
-    match (m.get_one::<String>("filter"), m.get_one::<String>("case")) {
-        (Some(t), _) => Some(Filter::Holds(t.clone())),
-        (_, Some(id)) => Some(Filter::Case(fastgate_run::CaseId(id.clone()))),
-        _ => None,
-    }
+    let texts = m
+        .get_many::<String>("filter")
+        .into_iter()
+        .flatten()
+        .cloned();
+    Filter::holds(texts.collect()).or_else(|| {
+        let id = m.get_one::<String>("case")?;
+        Some(Filter::Case(fastgate_run::CaseId(id.clone())))
+    })
 }
 
 /// Why no pass of the run may be stored, if one of its targets or steps says a process was killed
