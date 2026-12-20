@@ -153,12 +153,15 @@ pub(super) fn shared_build_check(
     let compiler_changed = before
         .compiler()
         .is_some_and(|expected_compiler| shared.compiler.as_deref() != Some(expected_compiler));
-    let (files_changed, toolchain_changed) = match expected.split_once(':') {
-        Some((exp_inputs, exp_toolchain)) => (
-            exp_inputs != before.inputs_digest(),
+    // The borrowed build ran between the two looks, so the folders' stamps count: a file made
+    // and removed in that time shows only there, and the build may have read it.
+    let mut parts = expected.split(':');
+    let (files_changed, toolchain_changed) = match (parts.next(), parts.next(), parts.next()) {
+        (Some(_), Some(exp_toolchain), Some(exp_strict)) => (
+            exp_strict != before.strict_inputs_digest(),
             exp_toolchain != before.toolchain_digest() || compiler_changed,
         ),
-        None => (expected != before.digest(), compiler_changed),
+        _ => (expected != before.key(), compiler_changed),
     };
     match (files_changed, toolchain_changed) {
         (false, false) => None,

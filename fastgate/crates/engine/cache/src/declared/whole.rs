@@ -345,7 +345,13 @@ impl Whole {
         self.moved(after).filter(same).cloned().collect()
     }
 
-    /// Feeds what [`Whole::verify_unchanged`] compares into `hash`.
+    /// The digest of the stamps of the folders of declared reads, or `None` with no such folder.
+    pub(super) fn folder_stamps(&self) -> Option<[u8; 32]> {
+        self.ignored.folder_stamps()
+    }
+
+    /// Feeds what [`Whole::verify_unchanged`] compares into `hash`, but the stamps of the folders
+    /// of declared reads, which [`Whole::folder_stamps`] gives.
     pub(super) fn feed_state(&self, hash: &mut Sha256) {
         for (_, part) in self.parts() {
             hash.update(part);

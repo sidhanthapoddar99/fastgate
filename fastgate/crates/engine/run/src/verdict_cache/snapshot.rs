@@ -136,23 +136,33 @@ impl Snapshot {
         Ok(())
     }
 
-    /// Two SHA-256 hex digests joined by `:`, covering (1) every stamp with its filesystem
-    /// observation and the non-compiler facts, and (2) the compiler and Cargo version facts, so a
-    /// change to only the compiler is never reported as a file change.
-    pub(super) fn digest(&self) -> &str {
+    /// The look one process hands another: three SHA-256 hex digests joined by `:`. The first
+    /// two are the [`handoff`] key: (1) every stamp with its filesystem observation, every counted
+    /// file and folder name and the non-compiler facts, and (2) the compiler and Cargo version
+    /// facts, so a change to only the compiler is never reported as a file change. The third adds
+    /// the stamps of the folders of declared reads to (1), which move with any new name in them,
+    /// even one made and removed again between the two looks.
+    pub(super) fn key(&self) -> &str {
         self.digest.get_or_init(|| {
             let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-inputs-v2\0");
             self.inputs.feed_verdict_state(&mut hash);
             let inputs = self.with_facts(hash, false);
-            format!("{inputs}:{}", self.toolchain_digest())
+            let strict = match self.inputs.folder_stamps() {
+                None => inputs.clone(),
+                Some(stamps) => {
+                    let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-folders-v1\0");
+                    hash.update(inputs.as_bytes());
+                    hash.update(stamps);
+                    fastgate_base::hex::encode(hash.finalize())
+                }
+            };
+            format!("{inputs}:{}:{strict}", self.toolchain_digest())
         })
     }
 
-    pub(super) fn inputs_digest(&self) -> &str {
-        self.digest()
-            .split_once(':')
-            .expect("the two joined digests")
-            .0
+    /// The third part of [`Self::key`].
+    pub(super) fn strict_inputs_digest(&self) -> &str {
+        self.key().rsplit(':').next().expect("three joined digests")
     }
 
     // The after-snapshot only needs this part, so checking it never hashes the files.
@@ -183,6 +193,15 @@ impl Snapshot {
             .find(|(key, _)| key == "rustc")
             .map(|(_, value)| value.as_str())
     }
+}
+
+/// What two looks compare at the handoff after shared steps, where the steps' own proof already
+/// kept every folder's stamp: the first two parts of a [`Snapshot::key`], without the folders'
+/// stamps, which move with any new name beside a read, such as a build folder a tool makes.
+pub(super) fn handoff(key: &str) -> &str {
+    key.match_indices(':')
+        .nth(1)
+        .map_or(key, |(at, _)| &key[..at])
 }
 
 fn is_toolchain_fact(key: &str) -> bool {

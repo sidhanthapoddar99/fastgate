@@ -988,7 +988,10 @@ impl Run<'_> {
     ) -> Result<(), Unkeyable> {
         let prior = self.starting_snapshots.get(target);
         let now = now.or_else(|| self.worker_revision(target).map(|row| &row.snapshot));
-        if prior.is_some() && prior == now && self.confirms(target, seal) {
+        let same = prior
+            .zip(now)
+            .is_some_and(|(prior, now)| snapshot::handoff(prior) == snapshot::handoff(now));
+        if same && self.confirms(target, seal) {
             return Ok(());
         }
         if prior.is_none() && now.is_none() && !seal.blocked() && !self.requires_preparation(target)

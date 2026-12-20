@@ -250,7 +250,8 @@ impl RunInputs {
     }
 
     /// Feeds every stamp with its filesystem observation into `hash`, matching everything
-    /// [`verify_verdict_unchanged`](Self::verify_verdict_unchanged) compares.
+    /// [`verify_verdict_unchanged`](Self::verify_verdict_unchanged) compares but the stamps of the
+    /// folders of declared reads, which [`Self::folder_stamps`] gives.
     pub fn feed_verdict_state(&self, hash: &mut sha2::Sha256) {
         use sha2::Digest;
         hash.update((self.stamps.len() as u64).to_le_bytes());
@@ -260,6 +261,12 @@ impl RunInputs {
         if let Some(whole) = &self.whole {
             whole.feed_state(hash);
         }
+    }
+
+    /// The digest of the stamps of the folders of declared reads, which
+    /// [`Self::feed_verdict_state`] leaves out, or `None` with no such folder.
+    pub fn folder_stamps(&self) -> Option<[u8; 32]> {
+        self.whole.as_ref()?.folder_stamps()
     }
 
     /// Up to `limit` stamped paths whose observed change or modification time is at or after
