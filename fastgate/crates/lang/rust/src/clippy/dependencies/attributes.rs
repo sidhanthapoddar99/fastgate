@@ -1,5 +1,6 @@
 //! Resolve module-loading attributes with the build facts we can prove.
 
+use super::platform::Target;
 use std::collections::BTreeSet;
 use syn::{
     AttrStyle, Attribute, Expr, Lit, LitBool, MacroDelimiter, Meta, MetaList, Path, Token,
@@ -39,6 +40,8 @@ const TOOLS: &[&str] = &["rustfmt", "clippy", "rust_analyzer", "diagnostic"];
 pub(super) struct Facts<'a> {
     pub(super) features: &'a BTreeSet<String>,
     pub(super) test: bool,
+    /// The target it was built for, when its build says.
+    pub(super) target: Option<&'a Target>,
 }
 
 /// The outer attributes of an item allow it to load, from this `#[path]` when one is set.
@@ -143,8 +146,28 @@ impl Gate<'_> {
                     Truth::Yes
                 }
                 Meta::List(args) => self.compound(args),
-                _ => Truth::Unknown,
+                Meta::Path(path) => self.fixed(path, None),
+                Meta::NameValue(value) => match string(&value.value) {
+                    Some(text) => self.fixed(&value.path, Some(&text)),
+                    None => Truth::Unknown,
+                },
             },
+        }
+    }
+
+    /// What the target says of `name`, for the names only the target sets.
+    fn fixed(&self, name: &Path, value: Option<&str>) -> Truth {
+        let Some(name) = name.get_ident().map(ToString::to_string) else {
+            return Truth::Unknown;
+        };
+        match self
+            .facts
+            .target
+            .and_then(|target| target.sets(&name, value))
+        {
+            Some(true) => Truth::Yes,
+            Some(false) => Truth::No,
+            None => Truth::Unknown,
         }
     }
 

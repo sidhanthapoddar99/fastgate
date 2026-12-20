@@ -3,10 +3,11 @@
 mod attributes;
 mod dep_info;
 mod modules;
+mod platform;
 
 use super::report::Artifact as ClippyArtifact;
 use fastgate_diag::findings::finding::{lexical, slashed};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -21,10 +22,12 @@ pub(super) fn read(
     workspace: &Path,
     build_dir: &Path,
     artifacts: &[ClippyArtifact],
+    rustc: &Path,
 ) -> Result<Inputs, String> {
     let mut read = BTreeSet::new();
     let mut checked = BTreeSet::new();
     let mut sources = modules::Sources::default();
+    let mut targets = BTreeMap::new();
     for artifact in artifacts {
         let source = root.join(&artifact.source);
         let paths = artifact_inputs(workspace, build_dir, artifact, &source)?;
@@ -32,9 +35,19 @@ pub(super) fn read(
             let local = path.strip_prefix(root).ok()?;
             (local.extension()? == "rs").then(|| slashed(local))
         }));
+        let built_for = (artifact.outputs.iter())
+            .map(|output| platform::built_for(build_dir, Path::new(output)))
+            .reduce(|one, other| one.filter(|one| Some(one) == other.as_ref()))
+            .flatten();
+        let target = built_for.map(|triple| {
+            &*targets
+                .entry(triple.clone())
+                .or_insert_with(|| platform::Target::of(rustc, triple))
+        });
         let facts = attributes::Facts {
             features: &artifact.features,
             test: artifact.test,
+            target,
         };
         let modules = modules::checked(root, &source, &paths, &facts, &mut sources);
         checked.extend(modules.iter().map(|path| slashed(path)));
