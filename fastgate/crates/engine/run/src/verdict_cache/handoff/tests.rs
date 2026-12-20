@@ -51,7 +51,7 @@ impl Fixture {
         )))
         .unwrap();
         let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
         for &(k, v) in extra_env {
             env.insert(k.to_owned(), v.to_owned());
         }
@@ -476,7 +476,7 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
     )))
     .unwrap();
     let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
     let langs = Languages::new();
     let options = loaded.options.clone();
     let make_run = |name: &str| {
@@ -628,7 +628,7 @@ mod manager_handoff {
         )))
         .unwrap();
         let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
         let base_path = env.get("PATH").cloned().unwrap_or_default();
         env.insert(
             "PATH".into(),
@@ -778,7 +778,7 @@ mod manager_handoff {
         )))
         .unwrap();
         let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
         let base_path = env.get("PATH").cloned().unwrap_or_default();
         env.insert(
             "PATH".into(),
@@ -1018,7 +1018,7 @@ mod manager_handoff {
         )))
         .unwrap();
         let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
         let base_path = env.get("PATH").cloned().unwrap_or_default();
         env.insert(
             "PATH".into(),

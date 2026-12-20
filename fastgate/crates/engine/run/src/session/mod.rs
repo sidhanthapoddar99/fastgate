@@ -14,7 +14,7 @@ pub mod graph;
 mod parts;
 mod per_file;
 mod reuse;
-mod search_path;
+pub(crate) mod search_path;
 mod steps;
 mod target;
 mod watchers;

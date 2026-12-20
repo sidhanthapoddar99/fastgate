@@ -457,10 +457,12 @@ mod recording {
         let root = dir.path();
         let home = root.join("home");
         let mut cargo = FakeCargo::new(root);
-        let path_env = std::env::var("PATH").unwrap_or_default();
-        cargo
-            .env
-            .insert("PATH".into(), format!("{}:{path_env}", cargo.env["PATH"]));
+        let path_env = crate::verdict_cache::test_path::host();
+        let fake = std::path::PathBuf::from(&cargo.env["PATH"]);
+        cargo.env.insert(
+            "PATH".into(),
+            crate::verdict_cache::test_path::with(&[fake]),
+        );
         let git = |args: &[&str]| {
             assert!(
                 std::process::Command::new("git")
@@ -551,7 +553,7 @@ mod recording {
         fs::write(root.join("a.rs"), "fn a() {}\n").unwrap();
         let settings = rustup_home.join("settings.toml");
         fs::write(&settings, "default_toolchain = \"1.100.1\"\n").unwrap();
-        let path_env = std::env::var("PATH").unwrap_or_default();
+        let path_env = crate::verdict_cache::test_path::host();
         let git = |args: &[&str]| {
             assert!(
                 std::process::Command::new("git")
@@ -704,7 +706,7 @@ mod recording {
             "negative manager answer must never be shared"
         );
 
-        let path_env = std::env::var("PATH").unwrap_or_default();
+        let path_env = crate::verdict_cache::test_path::host();
         let git = |args: &[&str]| {
             assert!(
                 std::process::Command::new("git")
@@ -876,10 +878,12 @@ mod recording {
         let root = dir.path();
         let home = root.join("home");
         let mut cargo = FakeCargo::new(root);
-        let path_env = std::env::var("PATH").unwrap_or_default();
-        cargo
-            .env
-            .insert("PATH".into(), format!("{}:{path_env}", cargo.env["PATH"]));
+        let path_env = crate::verdict_cache::test_path::host();
+        let fake = std::path::PathBuf::from(&cargo.env["PATH"]);
+        cargo.env.insert(
+            "PATH".into(),
+            crate::verdict_cache::test_path::with(&[fake]),
+        );
         let git = |args: &[&str]| {
             assert!(
                 std::process::Command::new("git")

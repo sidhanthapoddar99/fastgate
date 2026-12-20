@@ -27,7 +27,7 @@ impl Fixture {
         let root = dir.path().join("repo");
         std::fs::create_dir(&root).unwrap();
         std::fs::write(root.join("a.go"), "package a\n").unwrap();
-        let path = std::env::var("PATH").unwrap_or_default();
+        let path = crate::verdict_cache::test_path::host();
         let git = |args: &[&str]| {
             let mut git = Command::new("git");
             git.args(args).current_dir(&root).env_clear();
@@ -252,7 +252,7 @@ fn holds_rejects_linked_parents_and_private_paths() {
     fastgate_base::fs::link::symlink(&root.join("real"), &root.join("vendor"))
         .expect("creating directory symlink");
     std::fs::write(root.join(".env"), "SECRET=1\n").unwrap();
-    let path = std::env::var("PATH").unwrap_or_default();
+    let path = crate::verdict_cache::test_path::host();
     assert!(
         Command::new("git")
             .args(["add", "--", "real/modules.txt", ".env"])

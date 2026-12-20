@@ -41,7 +41,7 @@ fn look(dir: &std::path::Path) -> Arc<Files> {
     let root = dir.join("repo");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("m.sql"), "-- one\n").unwrap();
-    let path = std::env::var("PATH").unwrap_or_default();
+    let path = crate::verdict_cache::test_path::host();
     for args in [&["init", "-q"][..], &["add", "--", "."]] {
         let mut git = Command::new("git");
         git.args(args)

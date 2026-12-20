@@ -2,7 +2,7 @@
 //! so it says nothing about what runs: the manager itself is asked which file it starts, and that
 //! file is the input.
 
-use super::refusal;
+use super::{blocked, refusal};
 use crate::Unkeyable;
 use fastgate_base::executable::{candidates, is_executable};
 use std::{
@@ -112,9 +112,7 @@ fn manager(
             GuardedPath::Safe(resolved) if is_executable(&resolved) => return Ok(Some(candidate)),
             GuardedPath::Safe(_) | GuardedPath::Unsearchable => continue,
             GuardedPath::Blocked => {
-                return Err(refusal(
-                    "a version manager lookup crosses a private or unreadable path",
-                ));
+                return Err(blocked("a version manager lookup", &candidate));
             }
         }
     }
