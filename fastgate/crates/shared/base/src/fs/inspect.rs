@@ -346,31 +346,35 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_absolute_path_follows_a_link_only_root_can_change() {
-        let Some((link, child)) = root_link_to_a_folder() else {
+        let Some(through) = file_behind_a_root_link() else {
             return;
         };
-        let through = Path::new("/").join(&link).join(&child);
+        assert!(fixed_by_the_system(through.parent().expect("its link")).expect("its folder"));
         let found = absolute(&through).expect("through a system link");
-        let real = std::fs::symlink_metadata(std::fs::canonicalize(&through).expect("real"));
-        let (found, real) = (found.expect("present"), real.expect("real"));
-        assert_eq!(
-            file::id_with_metadata(&through, &found).ok(),
-            file::id_with_metadata(&through, &real).ok()
-        );
-        let missing = Path::new("/").join(&link).join("no such entry here");
+        let found = found.expect("present");
+        assert!(found.is_file(), "{}", through.display());
+        let real = std::fs::canonicalize(&through).expect("real");
+        let real_entry = std::fs::symlink_metadata(&real).expect("real entry");
+        let id = |path: &Path, entry: &Metadata| file::id_with_metadata(path, entry).expect("id");
+        assert_eq!(id(&through, &found), id(&real, &real_entry));
+        let missing = through.with_file_name("no such entry here");
         assert!(absolute(&missing).expect("absent").is_none());
     }
 
     /// A link in a folder its user can write may be pointed elsewhere between two reads, so an
-    /// absolute path through it is still refused.
+    /// absolute path through it is still refused. The folder grants its group write, so the case
+    /// holds even for a test run as root.
     #[cfg(unix)]
     #[test]
     fn an_absolute_path_refuses_a_link_its_user_can_change() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp");
         let root = std::fs::canonicalize(dir.path()).expect("real temp");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o770)).expect("mode");
         std::fs::create_dir(root.join("real")).expect("dir");
         std::fs::write(root.join("real/f"), "x").expect("file");
         std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("link");
+        assert!(!fixed_by_the_system(&root.join("link")).expect("its folder"));
         assert!(absolute(&root.join("real/f")).expect("plain").is_some());
         assert!(absolute(&root.join("link/f")).is_err());
         assert!(absolute(&root.join("link/../real/f")).is_err());
@@ -382,16 +386,26 @@ mod tests {
         assert!(absolute(&root.join("relative/f")).is_err());
     }
 
-    /// The first entry of `/` that is a link to a folder, and an entry inside that folder.
+    /// A regular file, never a link, inside the first entry of `/` that is a link to a folder. macOS
+    /// always has one (`/var` and `/etc`), and so does a Linux with a merged `/usr` (`/bin`). A
+    /// system without one says so, because the case cannot be checked there.
     #[cfg(unix)]
-    fn root_link_to_a_folder() -> Option<(std::ffi::OsString, std::ffi::OsString)> {
-        let entries = std::fs::read_dir("/").ok()?.flatten();
-        entries
+    fn file_behind_a_root_link() -> Option<std::path::PathBuf> {
+        let links = std::fs::read_dir("/").expect("the root folder").flatten();
+        let found = links
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
-            .find_map(|entry| {
-                let inside = std::fs::read_dir(entry.path()).ok()?.flatten().next()?;
-                Some((entry.file_name(), inside.file_name()))
-            })
+            .find_map(|link| {
+                let inside = std::fs::read_dir(link.path()).ok()?.flatten();
+                let file = inside
+                    .into_iter()
+                    .find(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))?;
+                Some(Path::new("/").join(link.file_name()).join(file.file_name()))
+            });
+        if found.is_none() {
+            assert!(!cfg!(target_os = "macos"), "macOS links /var and /etc in /");
+            eprintln!("no link in / leads to a folder that holds a file: not checked here");
+        }
+        found
     }
 
     #[test]

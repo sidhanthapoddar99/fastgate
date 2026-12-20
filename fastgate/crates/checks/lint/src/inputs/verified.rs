@@ -77,8 +77,9 @@ pub(super) fn open_no_links(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(crate) mod tests {
     use super::open;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::{Path, PathBuf};
 
     /// A file reached through a link the system put in `/`, such as `/bin` on Linux or `/var` on
@@ -91,15 +92,23 @@ mod tests {
         let real = std::fs::canonicalize(&through).expect("real path");
         let opened = open(&through).expect("open through the system link");
         let expected = std::fs::File::open(&real).expect("open by its real path");
-        let id = |file: &std::fs::File| fastgate_base::fs::file::id_from_file(file).ok();
+        let id = |file: &std::fs::File| fastgate_base::fs::file::id_from_file(file).expect("id");
         assert_eq!(id(&opened), id(&expected));
     }
 
-    /// A link in a folder its user can write still stops the open.
+    /// A link in a folder its user can write still stops the open. The folder grants its group
+    /// write, so the case holds even for a test run as root.
     #[test]
     fn a_file_behind_a_users_link_is_refused() {
         let dir = tempfile::tempdir().expect("temp");
         let root = std::fs::canonicalize(dir.path()).expect("real temp");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o770)).expect("mode");
+        let mode = std::fs::metadata(&root).expect("temp").mode();
+        assert_ne!(
+            mode & 0o022,
+            0,
+            "the folder must be writable by more than root"
+        );
         std::fs::create_dir(root.join("real")).expect("dir");
         std::fs::write(root.join("real/f"), "x").expect("file");
         std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("link");
@@ -107,10 +116,12 @@ mod tests {
         assert!(open(&root.join("link/f")).is_err());
     }
 
-    /// A regular file inside the first entry of `/` that is a link to a folder.
-    fn file_behind_a_root_link() -> Option<PathBuf> {
-        let links = std::fs::read_dir("/").ok()?.flatten();
-        links
+    /// A regular file, never a link, inside the first entry of `/` that is a link to a folder. macOS
+    /// always has one (`/var` and `/etc`), and so does a Linux with a merged `/usr` (`/bin`). A
+    /// system without one says so, because the case cannot be checked there.
+    pub(crate) fn file_behind_a_root_link() -> Option<PathBuf> {
+        let links = std::fs::read_dir("/").expect("the root folder").flatten();
+        let found = links
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
             .find_map(|link| {
                 let inside = std::fs::read_dir(link.path()).ok()?.flatten();
@@ -118,6 +129,11 @@ mod tests {
                     .into_iter()
                     .find(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))?;
                 Some(Path::new("/").join(link.file_name()).join(file.file_name()))
-            })
+            });
+        if found.is_none() {
+            assert!(!cfg!(target_os = "macos"), "macOS links /var and /etc in /");
+            eprintln!("no link in / leads to a folder that holds a file: not checked here");
+        }
+        found
     }
 }

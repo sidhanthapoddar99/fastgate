@@ -94,6 +94,9 @@ impl Pin {
     }
 
     fn absent(path: &Path, dirs: &mut BTreeMap<PathBuf, Arc<OwnedFd>>) -> io::Result<Self> {
+        // The candidate's own path resolves the system's links among its ancestors, such as
+        // `/bin` for `/bin/<config>`, which its parent, opened alone, would keep as a link.
+        let path = fastgate_base::fs::inspect::system_resolved(path)?;
         for missing in path.ancestors() {
             let parent = missing.parent().ok_or_else(changed)?;
             let name = missing.file_name().ok_or_else(changed)?;
@@ -203,6 +206,21 @@ fn changed() -> io::Error {
 mod tests {
     use super::*;
     use std::sync::{Mutex, mpsc};
+
+    /// A config candidate directly below a link the system put in `/` pins whether it is there or
+    /// not: a present file by its identity, an absent one by its resolved folder.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_candidate_behind_a_system_link_pins_present_and_absent() {
+        let Some(present) = super::super::verified::tests::file_behind_a_root_link() else {
+            return;
+        };
+        let identity = Identity::from_path(&present, &std::fs::metadata(&present).unwrap());
+        let mut dirs = BTreeMap::new();
+        Pin::open(&present, Some(identity.unwrap()), &mut dirs).expect("a present candidate");
+        let absent = present.with_file_name("fastgate-absent-config.toml");
+        Pin::open(&absent, None, &mut dirs).expect("an absent candidate");
+    }
 
     #[test]
     fn a_stalled_config_stat_refuses_exec_and_releases_admission() {
