@@ -57,6 +57,13 @@ A project whose `min-version` is below 0.4.2 stops with FG2060 and exit 2. Run `
 A database case may hold 16 connections on every machine, set by `connections-per-case` on `[database.<name>]`. Before 0.4.3 the limit grew on a narrow machine, so a case that passed there may now fail with FG7022, which names the key. Raise it for the cases that need more, or give them their own `[database.<name>]` table; tables that differ only in `connections-per-case` share one server and one template.
 
 The test database server is replaced once on its first use after the update, because its log lines changed. A run that starts it waits for the new server; nothing else is needed.
+
+Two limits of 0.4.3 stop the consumers of shared preparation steps with FG6025, though nothing is wrong:
+
+- An image that `container-images` or a `[database]` names and that is missing from the machine. Pull the images first (`docker pull`).
+- A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read, written by a Python program while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for that program. Installed packages in a virtual environment are not affected.
+
+The database build cannot yet create an extension that needs a superuser, such as `vector`, and the per-worker URLs set no search path (`02_config.md` § A fresh database for each case).
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.
