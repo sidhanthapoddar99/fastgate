@@ -99,31 +99,58 @@ fn command() -> Command {
 fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
     let project = runview::project_id(&loaded)?;
-    let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
+    let located = fastgate_store::locate()?;
     let set = match m.subcommand() {
-        Some(("set", sub)) => Some(set(&home, &project, sub)?),
+        Some(("set", sub)) => {
+            let home = fastgate_store::Home::open(&located)?;
+            Some(set(&home, &project, sub)?)
+        }
         _ => None,
     };
-    let snapshot = insights::read(home.root(), &project).map_err(|why| {
-        Diagnostic::error(
-            &HOME_IO,
-            format!("the suggestions could not be read: {why}"),
-        )
-    })?;
-    let tracked: Vec<Tracked> = snapshot
-        .map(|s| s.tracked.into_iter().map(Tracked::from).collect())
-        .unwrap_or_default();
+    let rows = rows(&located.path, &project)?;
     let mut body = match &set {
         Some(entry) => format!("{} is {} now\n", entry.id, entry.status),
         None => String::new(),
     };
-    body.push_str(&text(&tracked));
+    body.push_str(&text(&rows));
     Ok(Outcome::new()
         .text(body)
         .field("project", project.as_str())
-        .field("tracked", &tracked)
+        .field("tracked", &rows)
         .field("set", set)
         .diagnostics(loaded.warnings.clone()))
+}
+
+/// One followed suggestion with what it says when the last gate still found it.
+#[derive(serde::Serialize)]
+struct Row {
+    #[serde(flatten)]
+    tracked: Tracked,
+    message: Option<String>,
+}
+
+/// The project's followed suggestions from the store, the most recently seen or set first, each
+/// with the message of the last gate's suggestion of the same key.
+fn rows(home: &std::path::Path, project: &fastgate_store::ProjectId) -> Result<Vec<Row>, Failure> {
+    let Some(reader) = fastgate_analytics::timings::open_reader_at(home)? else {
+        return Ok(Vec::new());
+    };
+    let followed = track::read(&reader, project.as_str())?;
+    let snapshot = insights::read(home, project).map_err(|why| {
+        let why = format!("the suggestions could not be read: {why}");
+        Diagnostic::error(&HOME_IO, why)
+    })?;
+    let current = snapshot.map(|s| s.suggestions).unwrap_or_default();
+    Ok(followed
+        .into_iter()
+        .map(|entry| {
+            let found = current.iter().find(|s| track::key(s) == entry.key);
+            Row {
+                message: found.map(|s| s.message.clone()),
+                tracked: Tracked::from(entry),
+            }
+        })
+        .collect())
 }
 
 /// Saves the status the command line names, or says why it cannot.
@@ -137,38 +164,28 @@ fn set(
         .get_one::<String>("status")
         .expect("the status is required");
     let status = track::Status::of_word(word).expect("the parser takes only statuses");
-    let unknown = || {
-        Diagnostic::error(
-            &USAGE,
-            format!("no suggestion of this project has the id `{id}`"),
-        )
-        .next("fastgate improve")
+    let Some(entry) = insights::set_status(home, project, track::Named::Id(id), status)? else {
+        let why = format!("no suggestion of this project has the id `{id}`");
+        return Err(Diagnostic::error(&USAGE, why)
+            .next("fastgate improve")
+            .into());
     };
-    match insights::set_status(home, project, track::Named::Id(id), status) {
-        Ok(Some(entry)) => Ok(Tracked::from(entry)),
-        Ok(None) => Err(unknown().into()),
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Err(unknown().into()),
-        Err(why) => {
-            Err(Diagnostic::error(&HOME_IO, format!("the status could not be saved: {why}")).into())
-        }
-    }
+    Ok(Tracked::from(entry))
 }
 
-/// One line per suggestion: its id, status, how many refreshes saw it, and what to change.
-fn text(tracked: &[Tracked]) -> String {
-    if tracked.is_empty() {
+/// One line per suggestion: its id, status, how many refreshes saw it, and what to change. One
+/// the last gate no longer found shows its key.
+fn text(rows: &[Row]) -> String {
+    if rows.is_empty() {
         return "no suggestions yet: each `fastgate gate` stores what it finds\n".into();
     }
     let mut body = format!("{:<8}  {:<13}  {:>5}  suggestion\n", "id", "status", "seen");
-    for entry in tracked {
-        let said = entry
-            .last
-            .as_ref()
-            .map_or(entry.key.as_str(), |s| headline(&s.message));
+    for Row { tracked, message } in rows {
+        let said = message.as_deref().map_or(tracked.key.as_str(), headline);
         let _ = writeln!(
             body,
             "{:<8}  {:<13}  {:>5}  {said}",
-            entry.id, entry.status, entry.seen
+            tracked.id, tracked.status, tracked.seen
         );
     }
     body
@@ -185,24 +202,26 @@ mod tests {
 
     #[test]
     fn each_suggestion_is_one_line_with_its_id_status_and_count() {
-        let entry = Tracked {
-            key: "FG6918:test:cli-tests:".into(),
-            id: "1a2b3c4d".into(),
-            first_ms: 1,
-            last_seen_ms: Some(2),
-            seen: 12,
-            missing: 0,
-            status: "in-progress".into(),
-            set_by: Some("person".into()),
-            set_ms: Some(2),
-            last: None,
+        let row = |message: Option<&str>| Row {
+            tracked: Tracked {
+                key: "FG6918:test:cli-tests:".into(),
+                id: "1a2b3c4d".into(),
+                status: "in-progress".into(),
+                seen: 12,
+                first_ms: 1,
+                last_seen_ms: Some(2),
+            },
+            message: message.map(str::to_owned),
         };
-        let said = text(&[entry]);
+        let said = text(&[row(None), row(Some("Split it. It is long."))]);
         assert!(
-            said.contains("1a2b3c4d  in-progress       12  FG6918:test:cli-tests:"),
+            said.contains("1a2b3c4d  in-progress       12  FG6918:test:cli-tests:\n"),
+            "{said}"
+        );
+        assert!(
+            said.contains("1a2b3c4d  in-progress       12  Split it\n"),
             "{said}"
         );
         assert!(text(&[]).starts_with("no suggestions yet"));
-        assert_eq!(headline("Split it. It is long."), "Split it");
     }
 }

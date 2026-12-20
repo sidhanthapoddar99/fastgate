@@ -36,6 +36,7 @@ pub(crate) const STARTER_SCHEMA: u32 = 12;
 pub(crate) const CASE_SETS_SCHEMA: u32 = 13;
 pub(crate) const MEANS_SCHEMA: u32 = 14;
 pub(crate) const OVERLAP_SCHEMA: u32 = 15;
+pub(crate) const TRACKED_SCHEMA: u32 = 16;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -113,6 +114,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: OVERLAP_SCHEMA,
         sql: "ALTER TABLE command_target ADD COLUMN overlap INTEGER;",
+        oldest_usable: 4,
+    },
+    Migration {
+        version: TRACKED_SCHEMA,
+        sql: TRACKED,
         oldest_usable: 4,
     },
 ];
@@ -431,6 +437,25 @@ DROP INDEX IF EXISTS case_run_by_case;
 const MEANS: &str = "
 ALTER TABLE command_run ADD COLUMN grant_threads INTEGER;
 ALTER TABLE command_target ADD COLUMN average_bytes INTEGER;
+";
+
+/// Each suggestion of a project followed over the gates that refreshed its suggestions: when it
+/// was first and last seen, how many refreshes held it and missed it since, and its status with
+/// who set it. A person's status is kept here, not in the suggestions file, because it is a
+/// choice no later refresh could make again.
+const TRACKED: &str = "
+CREATE TABLE suggestion (
+  project TEXT NOT NULL,
+  key TEXT NOT NULL,
+  first_ms INTEGER NOT NULL,
+  last_seen_ms INTEGER,
+  seen INTEGER NOT NULL CHECK (seen >= 0),
+  missing INTEGER NOT NULL CHECK (missing >= 0),
+  status TEXT NOT NULL CHECK (status IN ('not-started', 'in-progress', 'fixed', 'dropped')),
+  set_by TEXT CHECK (set_by IN ('person', 'fastgate')),
+  set_ms INTEGER,
+  PRIMARY KEY (project, key)
+) STRICT;
 ";
 
 /// The two numbers of a store.

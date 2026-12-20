@@ -28,42 +28,25 @@ pub struct Tracked {
     pub key: String,
     /// The key's short form, which `fastgate improve set` takes.
     pub id: String,
-    pub first_ms: u64,
-    /// When a refresh last held it; `None` for a key only a person set.
-    pub last_seen_ms: Option<u64>,
-    /// How many refreshes held it.
-    pub seen: u64,
-    /// How many refreshes in a row missed it since.
-    pub missing: u32,
     /// `not-started`, `in-progress`, `fixed`, `dropped`, or `not-addressed`: a person called it
     /// fixed and a refresh held it since.
     pub status: String,
-    /// `person` or `fastgate`, with when, once someone set the status.
-    pub set_by: Option<String>,
-    pub set_ms: Option<u64>,
-    /// The suggestion as it was last seen.
-    pub last: Option<Insight>,
+    /// How many refreshes held it.
+    pub seen: u64,
+    pub first_ms: u64,
+    /// When a refresh last held it; `None` for a key only a person set.
+    pub last_seen_ms: Option<u64>,
 }
 
 impl From<fastgate_analytics::insights::track::Tracked> for Tracked {
     fn from(entry: fastgate_analytics::insights::track::Tracked) -> Self {
-        use fastgate_analytics::insights::track::SetBy;
-        let (status, id) = (entry.shown().to_owned(), entry.id());
-        let by = entry.set.map(|(by, at)| match by {
-            SetBy::Person => ("person".to_owned(), at),
-            SetBy::Fastgate => ("fastgate".to_owned(), at),
-        });
         Self {
+            id: entry.id(),
+            status: entry.shown().to_owned(),
             key: entry.key,
-            id,
+            seen: entry.seen,
             first_ms: entry.first_ms,
             last_seen_ms: entry.last_seen_ms,
-            seen: entry.seen,
-            missing: entry.missing,
-            status,
-            set_by: by.as_ref().map(|(by, _)| by.clone()),
-            set_ms: by.map(|(_, at)| at),
-            last: entry.last.map(Insight::from),
         }
     }
 }

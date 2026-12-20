@@ -154,7 +154,7 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 | `fastgate why <target>` | why a target was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run |
 | `fastgate times` | the slowest cases and how their time changed |
 | `fastgate improve` | from 0.4.5, each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it, and what to change |
-| `fastgate improve set <id> <status>` | from 0.4.5, saves where one suggestion stands: `not-started`, `in-progress`, `fixed` or `dropped` |
+| `fastgate improve set <id> <status>` | from 0.4.5, saves where one suggestion stands, `not-started`, `in-progress`, `fixed` or `dropped`, in the home's store, so it survives a crash and an older fastgate |
 
 - Set a suggestion `in-progress` when you start on it, and `fixed` once your change is in, so the next agent and the live view's Improve page see where it stands. fastgate calls one fixed by itself after 10 gate refreshes in a row miss it, but never changes a status a person set to `dropped` or `fixed`. One a person called fixed that a gate still finds reads `not-addressed`: the change did not end it. An unknown id exits 2 (FG1001).
 - `fastgate last` exits 0 also when the run it shows had failed, so read its verdict line.

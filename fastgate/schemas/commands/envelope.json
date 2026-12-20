@@ -189,18 +189,14 @@
     "tracked_suggestion": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "id", "first_ms", "last_seen_ms", "seen", "missing", "status", "set_by", "set_ms", "last"],
+      "required": ["key", "id", "status", "seen", "first_ms", "last_seen_ms"],
       "properties": {
         "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across refreshes."},
         "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The key's short form, which fastgate improve set takes."},
+        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed"], "description": "not-addressed: a person set fixed and a gate found the suggestion since."},
+        "seen": {"type": "integer", "minimum": 0, "description": "How many gate refreshes held it."},
         "first_ms": {"type": "integer", "minimum": 0},
-        "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-        "seen": {"type": "integer", "minimum": 0},
-        "missing": {"type": "integer", "minimum": 0},
-        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed"]},
-        "set_by": {"enum": ["person", "fastgate", null]},
-        "set_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-        "last": {"oneOf": [{"$ref": "#/$defs/insight"}, {"type": "null"}]}
+        "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
       }
     },
     "insight": {

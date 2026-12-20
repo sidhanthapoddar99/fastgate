@@ -1,22 +1,23 @@
 //! Each suggestion followed over time: when it was first and last seen, how many refreshes held
-//! it, and where it stands. The list lives in the project's snapshot file beside its observations,
-//! so it outlives the trim of old runs and is read with the suggestions it follows.
+//! it, and where it stands. The store keeps it, one row per project and key, because a person's
+//! status is a choice no later refresh could make again.
+
+mod rows;
+
+pub(super) use rows::{observed, set_in};
+pub use rows::{read, read_all};
 
 use super::{Insight, UnitKind};
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// How many refreshes in a row must miss a suggestion before fastgate calls it fixed. A refresh
 /// reads the project's recent history, so one quiet run is not enough.
 pub const FIXED_AFTER: u32 = 10;
-/// Entries kept for one project: those seen or set most recently.
-const MAX_TRACKED: usize = 128;
 /// An entry neither seen nor set for this long is forgotten, as old runs are.
 const FORGET_MS: u64 = 92 * 24 * 60 * 60 * 1_000;
 
 /// Where a suggestion stands, as a person set it, or fastgate when it stopped or came back.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Status {
     #[default]
     NotStarted,
@@ -50,15 +51,24 @@ impl Status {
 }
 
 /// Who set a status.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SetBy {
     Person,
     Fastgate,
 }
 
+impl SetBy {
+    /// The word the store and a document carry.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Fastgate => "fastgate",
+        }
+    }
+}
+
 /// One suggestion's history.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Tracked {
     /// [`key`] of the suggestion, or a key the live view made for a suggestion of its own.
     pub key: String,
@@ -72,15 +82,13 @@ pub struct Tracked {
     pub status: Status,
     /// Who set the status, and when. `None` when nobody set it.
     pub set: Option<(SetBy, u64)>,
-    /// The suggestion as it was last seen, so one that stopped can still be told.
-    pub last: Option<Insight>,
 }
 
 /// What happened to a suggestion.
 #[derive(Debug)]
 pub enum Event {
     /// A refresh at this time held it.
-    Seen(u64, Insight),
+    Seen(u64),
     /// A refresh at this time missed it.
     Missed(u64),
     /// A person set its status at this time.
@@ -97,7 +105,6 @@ impl Tracked {
             missing: 0,
             status: Status::NotStarted,
             set: None,
-            last: None,
         }
     }
 
@@ -106,11 +113,10 @@ impl Tracked {
     /// set its status. One that fastgate called fixed and that comes back starts again.
     pub fn moved(mut self, event: Event) -> Self {
         match event {
-            Event::Seen(now, insight) => {
+            Event::Seen(now) => {
                 self.seen += 1;
                 self.last_seen_ms = Some(now);
                 self.missing = 0;
-                self.last = Some(insight);
                 if matches!(self.set, Some((SetBy::Fastgate, _))) {
                     (self.status, self.set) = (Status::NotStarted, None);
                 }
@@ -150,8 +156,8 @@ impl Tracked {
     }
 }
 
-/// The key that names one suggestion across refreshes: its detector, the unit it is about and its
-/// subject. The project is the file it is kept in.
+/// The key that names one suggestion of a project across refreshes: its detector, the unit it is
+/// about and its subject.
 pub fn key(insight: &Insight) -> String {
     let kind = match insight.kind {
         UnitKind::Test => "test",
@@ -169,22 +175,27 @@ pub fn id(key: &str) -> String {
     hash[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `tracked` after a refresh at `now` that held `suggestions`, with old entries forgotten.
-pub(super) fn observe(tracked: &mut Vec<Tracked>, suggestions: &[Insight], now: u64) {
-    let mut held: Vec<(String, &Insight)> = suggestions.iter().map(|s| (key(s), s)).collect();
+/// `tracked` after a refresh at `now` that held `suggestions`, with old entries forgotten, the
+/// most recently seen or set first.
+fn observe(tracked: &mut Vec<Tracked>, suggestions: &[Insight], now: u64) {
+    let mut held: Vec<String> = suggestions.iter().map(key).collect();
+    held.sort_unstable();
+    held.dedup();
     for entry in std::mem::take(tracked) {
-        let event = match held.iter().position(|(key, _)| *key == entry.key) {
-            Some(at) => Event::Seen(now, held.swap_remove(at).1.clone()),
+        let event = match held.iter().position(|key| *key == entry.key) {
+            Some(at) => {
+                held.swap_remove(at);
+                Event::Seen(now)
+            }
             None => Event::Missed(now),
         };
         tracked.push(entry.moved(event));
     }
-    for (key, insight) in held {
-        tracked.push(Tracked::new(key, now).moved(Event::Seen(now, insight.clone())));
+    for key in held {
+        tracked.push(Tracked::new(key, now).moved(Event::Seen(now)));
     }
     tracked.retain(|entry| now.saturating_sub(entry.touched()) <= FORGET_MS);
     tracked.sort_by_key(|entry| std::cmp::Reverse(entry.touched()));
-    tracked.truncate(MAX_TRACKED);
 }
 
 /// Which entry a person names: by its key, which may be new, or by its short id, which must be
@@ -197,12 +208,7 @@ pub enum Named<'a> {
 
 /// `tracked` with `named` set to `status` by a person at `now`; the entry it set, or `None` when
 /// no entry has that id.
-pub(super) fn set(
-    tracked: &mut Vec<Tracked>,
-    named: Named<'_>,
-    status: Status,
-    now: u64,
-) -> Option<Tracked> {
+fn set(tracked: &mut Vec<Tracked>, named: Named<'_>, status: Status, now: u64) -> Option<Tracked> {
     let at = tracked.iter().position(|entry| match named {
         Named::Key(key) => entry.key == key,
         Named::Id(id) => entry.id() == id,
@@ -214,7 +220,6 @@ pub(super) fn set(
     };
     let entry = entry.moved(Event::Set(status, now));
     tracked.insert(0, entry.clone());
-    tracked.truncate(MAX_TRACKED);
     Some(entry)
 }
 

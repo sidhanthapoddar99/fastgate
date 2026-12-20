@@ -87,6 +87,11 @@ pub(super) fn tracked_sample() -> (Sample, String) {
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["tracked"], json!([]), "{doc}");
     let project = doc["project"].as_str().expect("the project").to_owned();
+    let home = fastgate_store::Home::open(&fastgate_store::Located {
+        path: sample.home.path().join("fastgate"),
+        source: fastgate_store::Source::Variable,
+    })
+    .unwrap();
     let dir = Area::Runs
         .path(&sample.home.path().join("fastgate"))
         .join(ProjectId::explicit(&project).unwrap().folder_name())
@@ -101,14 +106,22 @@ pub(super) fn tracked_sample() -> (Sample, String) {
     let stored = json!({
         "project": project,
         "snapshot": {
-            "read_at_ms": 5, "suggestions": [split], "new_or_worse": [],
-            "tracked": [{"key": "FG6918:test:cli-tests:", "first_ms": 1, "last_seen_ms": 5,
-                         "seen": 3, "missing": 0, "status": "not-started", "set": null,
-                         "last": split}]
+            "read_at_ms": 5, "suggestions": [split], "new_or_worse": []
         },
         "observations": {"gates": [], "native_units": [], "memory": []}
     });
     fs::write(dir.join("v2.json"), stored.to_string()).unwrap();
+    // The row three gate refreshes would have left in the store.
+    fastgate_analytics::Store::open(&home)
+        .unwrap()
+        .batch(|tx| {
+            tx.execute(
+                "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status)
+                 VALUES (?1, 'FG6918:test:cli-tests:', 1, 5, 3, 0, 'not-started')",
+                [&project],
+            )
+        })
+        .unwrap();
     (sample, project)
 }
 
@@ -128,7 +141,6 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
     let (doc, out) = sample.json(&["improve", "set", SPLIT_ID, "in-progress"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["set"]["status"], "in-progress");
-    assert_eq!(doc["set"]["set_by"], "person");
     let (doc, _) = sample.json(&["status", "--machine"]);
     let projects = doc["status"]["insights"]["projects"]
         .as_array()

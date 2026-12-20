@@ -77,40 +77,18 @@ pub(super) fn refresh(
         return None;
     }
     atomic::write_unflushed(&path, &bytes).ok()?;
+    follow(home, project, &snapshot.snapshot, deadline);
     Some(snapshot.snapshot)
 }
 
-/// Sets the status of the suggestion `named` in `project`'s file, under the publisher's lock, and
-/// gives the entry it set: `None` when no entry has the id. A project no refresh wrote yet has no
-/// file, and that is `NotFound`.
-pub(super) fn set_status(
-    home: &Home,
-    project: &ProjectId,
-    named: track::Named<'_>,
-    status: track::Status,
-) -> io::Result<Option<track::Tracked>> {
-    let dir = project_directory(home, project).map_err(|why| io::Error::other(why.cause))?;
-    let _lock = FileLock::exclusive(publisher_lock(&dir)?)?;
-    let path = dir.join(SNAPSHOT);
-    let Some(mut saved) = read_saved(&path, &project.folder_name())? else {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "no gate has stored suggestions for this project yet",
-        ));
-    };
-    let now = fastgate_base::time::now_ms();
-    let set = track::set(&mut saved.snapshot.tracked, named, status, now);
-    if set.is_some() {
-        let bytes = serde_json::to_vec(&saved).map_err(io::Error::other)?;
-        if bytes.len() > MAX_SNAPSHOT {
-            return Err(io::Error::other(
-                "the insight snapshot would pass its size bound",
-            ));
-        }
-        // A person's choice is flushed, because no later refresh could make it again.
-        let _written = atomic::write(&path, &bytes).map_err(|why| io::Error::other(why.cause))?;
+/// Records in the store which suggestions this refresh held. History is advice: a store that
+/// cannot be written before the deadline leaves this refresh uncounted, and the next one counts.
+fn follow(home: &Home, project: &ProjectId, snapshot: &Snapshot, deadline: Instant) {
+    let wait = deadline.saturating_duration_since(Instant::now());
+    if let Ok(mut store) = crate::store::Store::open_brief(home, wait) {
+        let held = &snapshot.suggestions;
+        let _ = track::observed(&mut store, project.as_str(), held, snapshot.read_at_ms);
     }
-    Ok(set)
 }
 
 /// The file whose lock keeps two publishers of one project's snapshot apart. Unix locks the
@@ -156,15 +134,12 @@ fn update(
     .ok()?;
     let suggestions = suggestions(&data);
     let new_or_worse = notices(&suggestions, &previous.suggestions);
-    let mut tracked = previous.tracked;
-    track::observe(&mut tracked, &suggestions, now);
     Some(Saved {
         project: project.as_str().to_owned(),
         snapshot: Snapshot {
             read_at_ms: now,
             suggestions,
             new_or_worse,
-            tracked,
         },
         observations,
     })

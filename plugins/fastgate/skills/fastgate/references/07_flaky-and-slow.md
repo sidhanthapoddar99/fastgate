@@ -33,7 +33,7 @@ A preparation step has its own `timeout`. From 0.4.2, FG6025 names the exceeded 
 `fastgate run --json` and `fastgate gate --json` can hold an `insights` array with codes FG6910 to FG6918, such as one case that decides how long the whole target takes. Each one has the `target`, a `message` that says what was found, the numbers in `evidence`, and a `next` command.
 
 - From 0.4.5, FG6918 advises splitting a test target whose median run takes a minute or more and whose case time spreads over several groups (a test program, file or package, with the first `::` part of the case's name). Its message names the largest groups and the time each holds. The same target's FG6912 and its gate's FG6913 fold into it, with their numbers under `group_` and `gate_` in `evidence`. Split along the groups it names, one target per group, so a change reruns only the group it reaches.
-- `fastgate improve` lists each stored suggestion with an id, a status and how many refreshes saw it. `fastgate status --machine --json` carries the same under `insights.projects[].tracked`.
+- `fastgate improve` lists each suggestion the store follows, with an id, a status, how many gate refreshes saw it and, while a gate still finds it, its message. One that stopped keeps its row with its key, such as `FG6918:test:cli-tests:`. `fastgate status --machine --json` carries the id, key, status and counts under `insights.projects[].tracked`.
 
 - A suggestion never changes the verdict or the selection.
 - The Improve page of `fastgate tui` lists the saved ones.

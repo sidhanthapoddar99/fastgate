@@ -18,7 +18,7 @@ fn insight(code: &str, target: &str, subject: Option<&str>) -> Insight {
 
 fn seen_once() -> Tracked {
     let split = insight("FG6918", "cli-tests", None);
-    Tracked::new(key(&split), 1).moved(Event::Seen(1, split))
+    Tracked::new(key(&split), 1).moved(Event::Seen(1))
 }
 
 fn missed(mut entry: Tracked, times: u32) -> Tracked {
@@ -39,9 +39,9 @@ fn a_key_names_the_detector_the_unit_and_the_subject_and_its_id_is_stable() {
 }
 
 #[test]
-fn seen_counts_each_refresh_and_keeps_the_last_suggestion() {
+fn seen_counts_each_refresh_and_when_it_was_last() {
     let entry = seen_once();
-    let again = entry.moved(Event::Seen(5, insight("FG6918", "cli-tests", None)));
+    let again = entry.moved(Event::Seen(5));
     assert_eq!(
         (again.seen, again.first_ms, again.last_seen_ms),
         (2, 1, Some(5))
@@ -85,7 +85,7 @@ fn a_key_only_a_person_set_is_not_missed() {
 #[test]
 fn one_fastgate_called_fixed_that_comes_back_starts_again() {
     let fixed = missed(seen_once(), FIXED_AFTER);
-    let back = fixed.moved(Event::Seen(50, insight("FG6918", "cli-tests", None)));
+    let back = fixed.moved(Event::Seen(50));
     assert_eq!(
         (back.status, back.set, back.missing),
         (Status::NotStarted, None, 0)
@@ -96,7 +96,7 @@ fn one_fastgate_called_fixed_that_comes_back_starts_again() {
 fn one_a_person_called_fixed_that_comes_back_is_shown_not_addressed() {
     let fixed = seen_once().moved(Event::Set(Status::Fixed, 3));
     assert_eq!(fixed.shown(), "fixed");
-    let back = fixed.moved(Event::Seen(4, insight("FG6918", "cli-tests", None)));
+    let back = fixed.moved(Event::Seen(4));
     assert_eq!(back.status, Status::Fixed, "what the person set stays");
     assert_eq!(back.shown(), "not-addressed");
 }
@@ -121,11 +121,13 @@ fn observe_adds_new_suggestions_misses_the_rest_and_forgets_old_ones() {
         of(&tracked, "b").is_none(),
         "b was neither seen nor set for 92 days"
     );
-    let many: Vec<Insight> = (0..MAX_TRACKED + 5)
-        .map(|n| insight("FG6910", "t", Some(&n.to_string())))
-        .collect();
-    observe(&mut tracked, &many, 3 + FORGET_MS + DAY);
-    assert_eq!(tracked.len(), MAX_TRACKED);
+    let twice = [b.clone(), b];
+    observe(&mut tracked, &twice, 3 + FORGET_MS + DAY);
+    assert_eq!(
+        of(&tracked, "b").map(|t| t.seen),
+        Some(1),
+        "one refresh counts once"
+    );
 }
 
 #[test]
