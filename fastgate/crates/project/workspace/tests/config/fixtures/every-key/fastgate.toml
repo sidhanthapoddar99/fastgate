@@ -18,7 +18,7 @@ runtime-watch = true
 docs = "exclude"
 
 [general]
-min-version = "0.3.2"
+min-version = "0.4.2"
 id = "sample"
 include = []
 show-insights = true

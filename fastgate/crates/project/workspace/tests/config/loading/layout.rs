@@ -1,8 +1,8 @@
-//! Layout, deprecation (`FG2033`), collisions (`FG2034`), `min-version` (`FG2035`), `[testing]`
-//! alias, and per-key file-role (`FG2018`) tests.
+//! Layout, deprecation (`FG2033`), collisions (`FG2034`), `min-version` (`FG2035`, `FG2060`),
+//! `[testing]` alias, and per-key file-role (`FG2018`) tests.
 
 use crate::config::common::*;
-use fastgate_workspace::config::load;
+use fastgate_workspace::config::{OLDEST_CONFIG, load};
 use std::time::Duration;
 
 const RUST_TARGET: &str = "[boundary.lane]\npaths=['**']\n[target.unit]\nboundary='lane'\nrunner = \"rust\"\npackages = [\"unit\"]\n";
@@ -135,10 +135,10 @@ fn min_version_stops_before_unknown_keys_and_checks_format_and_role() {
     assert!(err[0].cause.contains("0.1.214"));
 
     // Equal or newer version passes (without the unknown section).
-    let ok_cfg = format!("[general]\nmin-version = \"0.1.214\"\n{TARGET}");
+    let ok_cfg = format!("[general]\nmin-version = \"9.1.214\"\n{TARGET}");
     let s_ok = Setup::new(&[("fastgate.toml", &ok_cfg)], &[]);
     let mut opts = s_ok.options(&[], &[]);
-    opts.running_version = Some("0.1.214".into());
+    opts.running_version = Some("9.1.214".into());
     assert!(load(&opts).is_ok());
 
     // Malformed min-version fails with FG2013.
@@ -160,6 +160,64 @@ fn min_version_stops_before_unknown_keys_and_checks_format_and_role() {
     );
     let err = s_local.load(&[], &[]).expect_err("min-version in local");
     assert_eq!(err[0].code.id, "FG2018", "{err:?}");
+}
+
+#[test]
+fn a_config_written_for_a_release_older_than_the_oldest_read_stops_with_the_migrate_hint() {
+    let old =
+        format!("[general]\nmin-version = \"0.4.1\"\n[future-section]\nunknown = 1\n{TARGET}");
+    let s = Setup::new(&[("fastgate.toml", &old)], &[]);
+    let mut opts = s.options(&[], &[]);
+    opts.running_version = Some("9.0.0".into());
+    let err = load(&opts).expect_err("a config this release no longer reads must stop");
+    assert_eq!(err.len(), 1, "stopped before any other error: {err:?}");
+    assert_eq!(err[0].code.id, "FG2060");
+    assert_eq!(
+        err[0].cause,
+        format!(
+            "this config was written for fastgate 0.4.1; fastgate 9.0.0 reads configs from \
+             {OLDEST_CONFIG} on; run fastgate config migrate"
+        )
+    );
+    // A build that does not know its own version still knows what it reads.
+    let err = s.load(&[], &[]).expect_err("no version, same floor");
+    assert_eq!(err[0].code.id, "FG2060");
+    assert!(
+        err[0].cause.contains("this fastgate reads configs from"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn a_config_migrated_to_the_oldest_read_loads_on_a_build_that_cannot_tell_its_version() {
+    let old = format!("[general]\nmin-version = \"0.4.1\"\n{TARGET}");
+    let s = Setup::new(&[("fastgate.toml", &old)], &[]);
+    let err = s.load(&[], &[]).expect_err("older than the oldest read");
+    assert_eq!(err[0].code.id, "FG2060", "{err:?}");
+    let options = fastgate_workspace::config::migrate::MigrateOptions {
+        version: Some(OLDEST_CONFIG),
+        ..Default::default()
+    };
+    let find = fastgate_workspace::config::Find::File(s.project.path().join("fastgate.toml"));
+    fastgate_workspace::config::migrate::migrate_project(&find, None, None, options)
+        .expect("migrate");
+    let loaded = s.load(&[], &[]);
+    assert!(loaded.is_ok(), "{:?}", loaded.err());
+}
+
+#[test]
+fn a_config_written_for_the_oldest_read_or_with_no_min_version_loads() {
+    for general in [
+        format!("[general]\nmin-version = \"{OLDEST_CONFIG}\"\n"),
+        String::new(),
+    ] {
+        let text = format!("{general}{TARGET}");
+        let s = Setup::new(&[("fastgate.toml", &text)], &[]);
+        let mut opts = s.options(&[], &[]);
+        opts.running_version = Some("9.0.0".into());
+        let loaded = load(&opts);
+        assert!(loaded.is_ok(), "{general}: {:?}", loaded.err());
+    }
 }
 
 #[test]

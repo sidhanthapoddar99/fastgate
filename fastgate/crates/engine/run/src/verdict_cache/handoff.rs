@@ -355,7 +355,7 @@ impl Run<'_> {
         self.answers.look_at(&base_files);
         for mut looked in built {
             self.warn_computed(&looked.pending.before.computed);
-            let digest = looked.pending.before.digest().to_owned();
+            let digest = looked.pending.before.key().to_owned();
             decided.snapshots.insert(looked.target.clone(), digest);
             let sampled = looked.pending.sampled.take();
             if sampled.is_some() {
@@ -390,6 +390,9 @@ impl Run<'_> {
             let Some(run) = self.loaded.config.runs.get(target) else {
                 return false;
             };
+            // Only a target that needs no step takes a handoff, and its look asks every tool in
+            // its own `cwd`, so each check it rests on has that `cwd`. A question asked from a
+            // parent folder belongs to a target with steps, whose worker looks for itself.
             let target_cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
             let env_dig = env_digest(keys, effective);
             for check in checks

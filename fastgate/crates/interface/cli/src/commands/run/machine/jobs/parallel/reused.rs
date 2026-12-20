@@ -13,7 +13,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::language::Languages;
 use fastgate_run::session::graph::State;
 use fastgate_run::session::{self, TargetReport};
-use fastgate_run::verdict_cache::{self, Notes};
+use fastgate_run::verdict_cache::{self, Notes, preparation::NO_LOOK};
 use fastgate_workspace::config::{Config, JobId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,7 +57,7 @@ impl Driver<'_, '_> {
                       planned: &Config,
                       languages: &Languages<'_>| {
             // Seed one missing row per cacheable consumer before any Git
-            // query can fail. A successful snapshot replaces this row.
+            // query can fail. A snapshot replaces this row, with its reason if it fails.
             for id in batch.graph.nodes() {
                 if batch.graph.state(id) == Some(State::Ready)
                     && super::prepare::needs_steps(planned, id)
@@ -65,7 +65,9 @@ impl Driver<'_, '_> {
                         .as_ref()
                         .is_none_or(|v| v.requires_preparation(id.run_name()))
                 {
-                    batch.baseline.insert(id.run_name().to_owned(), None);
+                    batch
+                        .baseline
+                        .insert(id.run_name().to_owned(), Err(NO_LOOK.into()));
                 }
             }
             match verdicts {
@@ -414,7 +416,7 @@ fn write_shared_metadata(
     let mut writer =
         fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::SharedMetadata::MAX_BYTES, 0);
     serde_json::to_writer(&mut writer, shared).ok()?;
-    verdict_cache::SealedFile::write(dir, FILE, &writer.buf)
+    verdict_cache::SealedFile::write(dir, FILE, &writer.buf).ok()
 }
 
 fn write_before_handoff(
@@ -424,5 +426,5 @@ fn write_before_handoff(
     let _span = fastgate_base::trace::span("cache_export_before");
     const FILE: &str = ".before-handoff.bin";
     let bytes = handoff.to_bytes()?;
-    verdict_cache::SealedFile::write(dir, FILE, &bytes)
+    verdict_cache::SealedFile::write(dir, FILE, &bytes).ok()
 }

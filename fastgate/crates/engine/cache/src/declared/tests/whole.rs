@@ -1,5 +1,6 @@
 //! The key of a target that declares no inputs, and what a run may not change under it.
 
+mod installed;
 mod observation;
 mod preparation;
 

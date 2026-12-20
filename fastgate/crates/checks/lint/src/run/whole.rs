@@ -164,9 +164,10 @@ fn listed_files(
     };
     let out = invoke::call(unit, ctx, &args, &grant.env)?;
     if out.code != Some(0) {
-        return Err(invoke::unreadable(
+        return Err(invoke::unreadable_said(
             unit,
             &format!("could not list its files (exit {:?})", out.code),
+            &out.stderr,
         ));
     }
     let nothing_found = crate::tools::quiet_empty_listing(unit.tool, &out.stdout, &out.stderr);

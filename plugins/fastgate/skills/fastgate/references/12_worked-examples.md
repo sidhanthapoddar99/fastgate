@@ -32,7 +32,7 @@ docs/, README.md, .github/                    read by no test
 ```toml
 # fastgate.toml
 [general]
-min-version = "0.3.3"         # the newest release whose keys this config uses (`02_config.md` § Which version a key needs)
+min-version = "0.4.2"         # the newest release whose keys this config uses, and no older than fastgate reads (`02_config.md` § Which version a key needs)
 
 [boundaries]
 docs = "exclude"              # Markdown, docs/ and README count for no test
@@ -189,7 +189,7 @@ The tree: `proto/orders.proto` and `proto/users.proto` describe the API. `script
 ```toml
 # fastgate.toml
 [general]
-min-version = "0.4.0"         # the newest release whose keys this config uses (`02_config.md` § Which version a key needs)
+min-version = "0.4.2"         # the newest release whose keys this config uses, and no older than fastgate reads (`02_config.md` § Which version a key needs)
 
 [boundaries]
 docs = "exclude"
@@ -281,7 +281,7 @@ The tree: a Rust crate `store` with database cases marked `#[ignore]`, a Python 
 ```toml
 # fastgate.toml
 [general]
-min-version = "0.4.1"         # the newest release whose keys this config uses (`02_config.md` § Which version a key needs): `database` on a command target
+min-version = "0.4.2"         # the newest release whose keys this config uses, and no older than fastgate reads (`02_config.md` § Which version a key needs): `database` on a command target
 
 [boundaries]
 docs = "exclude"
@@ -440,7 +440,7 @@ A command unit is a `runner = "command"` target with a `rung`. `fastgate gate` r
 ```toml
 # fastgate.toml
 [general]
-min-version = "0.4.1"         # the newest release whose keys this config uses (`02_config.md` § Which version a key needs): command units in the gate
+min-version = "0.4.2"         # the newest release whose keys this config uses, and no older than fastgate reads (`02_config.md` § Which version a key needs): command units in the gate
 
 [boundaries]
 docs = "exclude"

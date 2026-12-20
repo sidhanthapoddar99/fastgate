@@ -21,7 +21,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_workspace::config::{Run, RunKind};
-use std::{collections::BTreeMap, time::Instant};
+use std::{collections::BTreeMap, path::Path, time::Instant};
 
 /// One target as the run hands it over.
 #[derive(Clone, Copy)]
@@ -491,7 +491,7 @@ fn launcher(
         .claim_child(t.name)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
     let slice = target_slice(t);
-    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
+    let cwd = start_folder(t.name, t.run, req.root)?;
     if let Some(language) = req.languages.of(t.run) {
         language.prepare_env(t.run, &mut env)?;
     }
@@ -508,6 +508,29 @@ fn launcher(
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
     .with_lease_slice(t.share.unit());
     Ok((folder, launcher))
+}
+
+/// The folder the target `name`, which is `run`, starts in. A `cwd` that is not there fails here
+/// with its name, because starting the program there would blame the program instead.
+pub(super) fn start_folder<'a>(
+    name: &str,
+    run: &'a Run,
+    root: &'a Path,
+) -> fastgate_diag::Result<&'a Path> {
+    let Some(cwd) = run.cwd.as_deref() else {
+        return Ok(root);
+    };
+    if cwd.is_dir() {
+        return Ok(cwd);
+    }
+    let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
+    let why = format!(
+        "target `{name}` cannot start in `{shown}`, its `cwd`, because no such folder exists. A step it \
+needs must make it, or `cwd` must name a folder that exists"
+    );
+    Err(Diagnostic::error(&code::CANNOT_START, why)
+        .next("fastgate config show")
+        .boxed())
 }
 
 fn drive(

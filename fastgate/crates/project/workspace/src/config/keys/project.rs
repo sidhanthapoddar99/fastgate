@@ -321,8 +321,10 @@ fn default_excludes() -> Sourced<bool> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct GeneralSection {
-    /// Minimum fastgate version required to read this file (`MAJOR.MINOR.PATCH`), such as
-    /// `"0.2.0"`. Checked before any other key in `fastgate.toml`.
+    /// The fastgate release this file was written for (`MAJOR.MINOR.PATCH`), such as `"0.4.2"`.
+    /// Checked before any other key in `fastgate.toml`: an older fastgate stops (FG2035), and so
+    /// does a fastgate that no longer reads configs written for this release (FG2060), until
+    /// `fastgate config migrate` converts the file and raises this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::version::VERSION_PATTERN)))]
     pub min_version: Option<Sourced<String>>,

@@ -300,13 +300,22 @@ impl Ignored {
         &self.named
     }
 
-    /// The digest of every revision. It never holds in another checkout.
+    /// The digest of every counted file's revision. It never holds in another checkout. The
+    /// folders of declared reads are not in it: two looks compare it after the steps ended or
+    /// across processes, when these file rows already hold every file a read reaches, while a
+    /// folder's stamp moves with any new name in it, such as a build folder a tool makes beside a
+    /// manifest, and the set of folders with an empty one below a `**` read. A look that brackets
+    /// a command compares the folders' stamps with [`Self::same_read_parents`], and the steps' own
+    /// proof keeps them too.
     pub fn revisions(&self) -> [u8; 32] {
-        let files = digest(&self.revisions);
-        if self.read_parents.is_empty() {
-            return files;
-        }
-        super::stamp::sealed(&[&files, &digest(&self.read_parents)])
+        digest(&self.revisions)
+    }
+
+    /// The digest of the stamp of every folder of a declared read, or `None` with no such folder.
+    /// A folder's stamp moves when a name in it is made, even one made and removed again, so a
+    /// check that must see what happened between two looks compares it beside the files.
+    pub fn folder_stamps(&self) -> Option<[u8; 32]> {
+        (!self.read_parents.is_empty()).then(|| digest(&self.read_parents))
     }
 }
 

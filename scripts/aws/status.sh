@@ -32,7 +32,7 @@ show_server() {         # the loaded one
     left=$(( LIMIT * 3600 - age ))
     if (( left > 0 )); then say "time left  $(clock "$left")"; else warn "time left  none: the $LIMIT hours are over and it still runs; run ctl aws down"; fi
   else warn "time left  unknown: the server has no hours tag"; fi
-  say "cost       about \$$(cost_of "$age") so far at the us-east-1 price, and the disk"
+  say "cost       about $(cost_of "$age") so far at the us-east-1 price, and the disk"
   plan=$(value '(dry run)' "${SSH[@]}" 'if [ -f inputs/lab.sh ]; then bash inputs/lab.sh state; else echo "nothing pushed yet"; fi' 2>&1) || plan="unknown: $plan"
   say "plan       $plan"
 }
@@ -40,11 +40,20 @@ show_server() {         # the loaded one
 if (( DRY )); then find_server "$name"; show_server; exit 0; fi
 rows=$(servers pending,running "$name") || die "AWS did not answer, so whether a server runs is unknown"
 [[ -n $rows ]] || { say "no server tagged project=$TAG is running${name:+ as $name}"; exit 0; }
-total=0 count=0
+# Each server's cost at its own type's price, so a bigger server is never counted at the smaller price.
+total=0 count=0 unpriced=0
 while IFS= read -r row; do
   (( count == 0 )) || hr
   load_server "$row"
   show_server
-  total=$(( total + $(age) )) count=$(( count + 1 ))
+  count=$(( count + 1 ))
+  if [[ -n $HOURLY_USD ]]; then
+    total=$(awk -v t="$total" -v s="$(age)" -v r="$HOURLY_USD" 'BEGIN { printf "%.6f", t + s / 3600 * r }')
+  else unpriced=$(( unpriced + 1 )); fi
 done <<< "$rows"
-(( count == 1 )) || { hr; say "together   $count servers, about \$$(cost_of "$total") so far, and their disks"; }
+if (( count > 1 )); then
+  hr
+  unknown=''
+  (( unpriced == 0 )) || unknown=" for those with a price ($unpriced have none here)"
+  say "together   $count servers, about $(usd "$total") so far$unknown, and their disks"
+fi

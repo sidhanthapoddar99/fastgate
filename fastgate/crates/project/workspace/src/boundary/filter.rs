@@ -295,6 +295,13 @@ impl Scope {
             .any(|(paths, filter)| paths.matches(path) && filter.includes(path))
     }
 
+    /// Each plain `include` entry of the boundaries in scope, as the config wrote it.
+    pub fn include_globs(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .iter()
+            .flat_map(|(_, filter)| filter.include.globs.iter().map(String::as_str))
+    }
+
     /// Whether a forced include could reach a descendant of this directory.
     pub fn may_include(&self, path: &str) -> bool {
         self.included_below(path, true)

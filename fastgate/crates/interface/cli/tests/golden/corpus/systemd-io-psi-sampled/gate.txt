@@ -281,6 +281,11 @@ exit: Some(0)
           "groups": 1,
           "rules": 1
         },
+        "versions": {
+          "written_for": null,
+          "running": "<version>",
+          "reads_from": "0.4.2"
+        },
         "diagnostics": [
           {
             "code": "FG9017",
@@ -622,6 +627,11 @@ exit: Some(0)
           "targets": 3,
           "groups": 1,
           "rules": 1
+        },
+        "versions": {
+          "written_for": null,
+          "running": "<version>",
+          "reads_from": "0.4.2"
         },
         "diagnostics": [
           {

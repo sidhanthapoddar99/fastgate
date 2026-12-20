@@ -24,6 +24,9 @@ struct Board {
     freed: BTreeMap<PathBuf, Held>,
     /// Why a watcher could not wait, for the callers that want its place.
     failed: BTreeMap<PathBuf, String>,
+    /// How many watcher threads each place has had, for tests.
+    #[cfg(test)]
+    started: BTreeMap<PathBuf, usize>,
 }
 
 static BOARD: LazyLock<(Mutex<Board>, Condvar)> =
@@ -94,6 +97,10 @@ fn watch(board: &mut Board, places: &[PathBuf]) {
         let idle = !board.watched.contains(place) && !board.freed.contains_key(place);
         if idle && board.wanted.contains_key(place) {
             board.watched.insert(place.clone());
+            #[cfg(test)]
+            {
+                *board.started.entry(place.clone()).or_default() += 1;
+            }
             let place = place.clone();
             std::thread::spawn(move || watcher(&place));
         }
@@ -123,8 +130,13 @@ fn wait_for(path: &Path) -> io::Result<Held> {
     }
 }
 
-/// How many threads of this process block on a place now, for tests.
+/// Of `places`, how many a thread of this process blocks on now, and how many watcher threads
+/// they have had in all, for tests. Only the given places count, so tests that wait on other
+/// places in the same process change neither number.
 #[cfg(test)]
-pub(super) fn watchers() -> usize {
-    board().watched.len()
+pub(super) fn watchers(places: &[PathBuf]) -> (usize, usize) {
+    let board = board();
+    let watched = places.iter().filter(|p| board.watched.contains(*p)).count();
+    let started = places.iter().filter_map(|p| board.started.get(p)).sum();
+    (watched, started)
 }

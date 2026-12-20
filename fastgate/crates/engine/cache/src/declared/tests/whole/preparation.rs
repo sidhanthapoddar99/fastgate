@@ -3,11 +3,11 @@
 use super::*;
 
 fn proof(checkout: &Checkout) -> Preparation {
-    checkout
-        .inputs(Sees::Everything, &[])
-        .unwrap()
-        .preparation()
-        .unwrap()
+    seeing(checkout, Sees::Everything)
+}
+
+fn seeing(checkout: &Checkout, sees: Sees) -> Preparation {
+    checkout.inputs(sees, &[]).unwrap().preparation().unwrap()
 }
 
 fn details_of(proof: &Preparation) -> Vec<u8> {
@@ -20,6 +20,12 @@ fn changed(before: &Preparation, after: &Preparation, name: &str) {
     let details = details_of(before);
     assert_eq!(before.worker_changes(&details), (Vec::new(), 0));
     assert_eq!(after.worker_changes(&details), before.changed(after));
+    across_the_steps(before, after, name);
+}
+
+/// The steps' own check sees `name` move, though the handoff, which holds folders by name, may not.
+fn across_the_steps(before: &Preparation, after: &Preparation, name: &str) {
+    assert_ne!(before, after, "{name}");
     let (paths, removed) = before.changed(after);
     assert_eq!(removed, 0);
     assert!(paths.contains(&PathBuf::from(name)), "{name}: {paths:?}");
@@ -30,12 +36,60 @@ fn worker_details_share_one_budget_across_distinct_snapshots() {
     let c = Checkout::new("");
     let first = proof(&c);
     let mut budget = details_of(&first).len();
-    assert!(first.worker_details(&mut budget).is_some());
+    assert!(first.worker_details(&mut budget).is_ok());
     c.write("app/src.txt", "changed");
     let second = proof(&c);
     assert_ne!(first.digest(), second.digest());
-    assert!(second.worker_details(&mut budget).is_none());
+    let refused = second.worker_details(&mut budget).unwrap_err();
+    assert!(
+        matches!(refused, Unindexed::Spent { left: 0, .. }),
+        "{refused:?}"
+    );
     assert_eq!(budget, 0);
+}
+
+#[test]
+fn a_proof_too_large_to_index_names_the_folders_that_hold_its_rows() {
+    let mut names: Vec<String> = (0..180_000)
+        .map(|n| format!("app/.venv/lib/site-packages/p{}/f{n}", n % 900))
+        .collect();
+    names.extend((0..40_000).map(|n| format!("web/node_modules/m{}/f{n}", n % 300)));
+    names.extend((0..50).map(|n| format!("src/f{n}.rs")));
+    let proof = Preparation::of_files(names.iter().map(String::as_str));
+    let mut budget = usize::MAX;
+    let Err(Unindexed::Large { rows }) = proof.worker_details(&mut budget) else {
+        panic!("indexed a proof over the size one index holds");
+    };
+    assert_eq!(rows, 220_050);
+    assert_eq!(budget, usize::MAX, "a refused index spends no budget");
+    let largest = proof.largest_folders(3);
+    let largest: Vec<_> = largest
+        .iter()
+        .map(|(f, n)| (f.to_str().unwrap(), *n))
+        .collect();
+    assert_eq!(
+        largest,
+        [
+            ("app/.venv/lib/site-packages", 180_000),
+            ("web/node_modules", 40_000)
+        ]
+    );
+}
+
+#[test]
+fn the_largest_folders_are_the_deepest_that_hold_an_eighth_of_the_rows() {
+    let mut names: Vec<String> = (0..60).map(|n| format!("a/b/c/d/e/f{n}")).collect();
+    names.extend((0..30).map(|n| format!("a/x{n}")));
+    names.extend((0..10).map(|n| format!("z{n}/f")));
+    let proof = Preparation::of_files(names.iter().map(String::as_str));
+    let largest = proof.largest_folders(3);
+    let largest: Vec<_> = largest
+        .iter()
+        .map(|(f, n)| (f.to_str().unwrap(), *n))
+        .collect();
+    // The count goes four names deep, so `a/b/c/d` is named and `a`, which holds it, is not. No
+    // `z<n>` holds an eighth of the rows.
+    assert_eq!(largest, [("a/b/c/d", 60)]);
 }
 
 #[test]
@@ -83,8 +137,23 @@ fn transient_child_moves_its_parent_even_when_git_collapses_it() {
         fs::write(&child, "good").unwrap();
         assert_eq!(fs::read(&child).unwrap(), b"good");
         fs::remove_file(&child).unwrap();
-        changed(&before, &proof(&c), folder);
+        let after = proof(&c);
+        across_the_steps(&before, &after, folder);
+        // After the steps ended, a temporary entry can no longer reach their outputs.
+        assert_eq!(before.digest(), after.digest(), "{folder}");
     }
+}
+
+#[test]
+fn a_new_entry_the_pass_does_not_count_moves_its_folder_only_across_the_steps() {
+    let c = Checkout::new("");
+    let before = seeing(&c, Sees::Folders);
+    c.write("app/dist/log", "another target's log");
+    let after = seeing(&c, Sees::Folders);
+    across_the_steps(&before, &after, "app");
+    assert_eq!(before.digest(), after.digest());
+    let details = details_of(&before);
+    assert_eq!(after.worker_changes(&details), (Vec::new(), 0));
 }
 
 #[cfg(unix)]

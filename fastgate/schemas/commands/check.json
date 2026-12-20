@@ -68,6 +68,17 @@
             }
           ]
         },
+        "versions": {
+          "description": "Which configs this fastgate reads: the release the config was written for, its [general] min-version or null when it sets none; this fastgate's version, or null when a development build cannot tell; and the oldest min-version it reads unchanged. A config written for an older release stops the load with FG2060.",
+          "type": "object",
+          "properties": {
+            "written_for": { "type": ["string", "null"] },
+            "running": { "type": ["string", "null"] },
+            "reads_from": { "type": "string" }
+          },
+          "required": ["written_for", "running", "reads_from"],
+          "additionalProperties": false
+        },
         "reads": {
           "description": "One fresh run watches regular files present when the target starts. New names created during the run are excluded. A file another program opened meanwhile shows up too.",
           "type": "object",
@@ -271,7 +282,8 @@
       },
       "then": {
         "required": [
-          "summary"
+          "summary",
+          "versions"
         ]
       }
     }

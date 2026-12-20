@@ -14,7 +14,7 @@ mod settings;
 mod text;
 mod verify;
 
-pub(super) use general::raise_min_version;
+pub(super) use general::{older_than_read, raise_min_version};
 pub(super) use paths::{OnDisk, lines};
 
 use crate::config::load::{FASTIGNORE, boundary_file};
