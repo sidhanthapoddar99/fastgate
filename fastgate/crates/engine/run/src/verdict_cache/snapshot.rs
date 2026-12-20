@@ -136,10 +136,16 @@ impl Snapshot {
         Ok(())
     }
 
-    /// Two SHA-256 hex digests joined by `:`, covering (1) every stamp with its filesystem
-    /// observation and the non-compiler facts, and (2) the compiler and Cargo version facts, so a
-    /// change to only the compiler is never reported as a file change.
-    pub(super) fn digest(&self) -> &str {
+    /// What two looks of the target in different processes compare: the coordinator's and a
+    /// worker's at the handoff after shared steps, a target that used another's build (FG6034),
+    /// and a serial run's start against a later look. Two SHA-256 hex digests joined by `:`,
+    /// covering (1) every stamp with its filesystem observation and the non-compiler facts, and
+    /// (2) the compiler and Cargo version facts, so a change to only the compiler is never
+    /// reported as a file change. It holds every counted file and no folder's stamp: a folder's
+    /// stamp moves with any new name in it, such as a build folder a tool makes beside a read,
+    /// and the files hold every entry a read reaches. A look that brackets a command compares the
+    /// folders' stamps as well.
+    pub(super) fn handoff_key(&self) -> &str {
         self.digest.get_or_init(|| {
             let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-inputs-v2\0");
             self.inputs.feed_verdict_state(&mut hash);
@@ -149,7 +155,7 @@ impl Snapshot {
     }
 
     pub(super) fn inputs_digest(&self) -> &str {
-        self.digest()
+        self.handoff_key()
             .split_once(':')
             .expect("the two joined digests")
             .0

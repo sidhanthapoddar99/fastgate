@@ -346,10 +346,13 @@ impl Whole {
     }
 
     /// Feeds what [`Whole::verify_unchanged`] compares into `hash`.
+    /// The in-run state two looks compare, across processes or after the steps ended. It holds
+    /// what the key holds but the empty folders, which the proof counts by name where they count
+    /// and which hold no file a read reaches, such as one a tool makes below a `**` read.
     pub(super) fn feed_state(&self, hash: &mut Sha256) {
-        for (_, part) in self.parts() {
-            hash.update(part);
-        }
+        hash.update(self.files());
+        hash.update(self.ignored.installed());
+        hash.update(self.ignored.loose_files());
         hash.update(self.ignored.revisions());
         hash.update(match self.made.nothing() && self.opens.is_none() {
             true => self.kept.revisions(),

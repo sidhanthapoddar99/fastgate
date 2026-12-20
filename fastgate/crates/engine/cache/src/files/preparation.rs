@@ -41,6 +41,11 @@ pub struct Preparation {
     /// The installed package folders among `files`, each by its entries, which stand in for its
     /// stamp at the handoff. See [`installed`].
     handoff: Rows,
+    /// The folders of declared reads that hold no counted file, such as the folder a missing read
+    /// would sit in, or an empty one below a `**` read. They count across the steps, where a read
+    /// may meet a file made and removed in them, and not at the handoff, where the file rows hold
+    /// every file a read reaches.
+    routes: Rows,
 }
 
 fn path_id(path: &Path) -> [u8; 16] {
@@ -179,6 +184,7 @@ impl Preparation {
                 (&before.files, &after.files),
                 (&before.directories, &after.directories),
                 (&before.handoff, &after.handoff),
+                (&before.routes, &after.routes),
             ] {
                 for (name, revision) in new {
                     if old.get(name) != Some(revision) {
@@ -206,6 +212,7 @@ impl Preparation {
             files: files.collect(),
             directories: Rows::new(),
             handoff: Rows::new(),
+            routes: Rows::new(),
         }
     }
 
@@ -302,12 +309,15 @@ impl Directories {
         }
         // Explicit reads reach through project exclusions, even when the
         // declared file is absent or a glob has no matches at either look.
-        directories.extend(ignored.read_parents.keys().map(PathBuf::from));
+        let routes = ignored.read_parents.keys().map(PathBuf::from);
+        let routes = routes.filter(|dir| !directories.contains(dir)).collect();
+        let routes = self.observe(files.root(), routes, until)?;
         let directories = self.observe(files.root(), directories, until)?;
         Ok(Preparation {
             files: rows,
             directories,
             handoff,
+            routes,
         })
     }
 

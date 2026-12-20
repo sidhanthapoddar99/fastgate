@@ -186,7 +186,7 @@ impl Run<'_> {
         }
         let row = before.map_err(|why| why.0.clone()).and_then(|before| {
             Ok(Revision {
-                snapshot: before.digest().into(),
+                snapshot: before.handoff_key().into(),
                 paths: before.inputs().shared_preparation().map_err(|why| why.0)?,
             })
         });

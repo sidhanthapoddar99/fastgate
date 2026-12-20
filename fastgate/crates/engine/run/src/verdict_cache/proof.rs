@@ -158,7 +158,7 @@ pub(super) fn shared_build_check(
             exp_inputs != before.inputs_digest(),
             exp_toolchain != before.toolchain_digest() || compiler_changed,
         ),
-        None => (expected != before.digest(), compiler_changed),
+        None => (expected != before.handoff_key(), compiler_changed),
     };
     match (files_changed, toolchain_changed) {
         (false, false) => None,

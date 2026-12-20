@@ -294,19 +294,30 @@ impl Ignored {
         digest(&self.files)
     }
 
+    /// The digest of [`Self::files`] without the folders that can be empty.
+    pub fn loose_files(&self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        for (path, digest) in self.files.iter().filter(|(path, _)| !path.ends_with('/')) {
+            feed(&mut hash, path.as_bytes(), digest);
+        }
+        hash.finalize().into()
+    }
+
     /// The counted files that `reads`, a boundary's `include` or `rewrites`
     /// names, relative to the checkout's top, sorted.
     pub fn named(&self) -> &[String] {
         &self.named
     }
 
-    /// The digest of every revision. It never holds in another checkout.
+    /// The digest of every counted file's revision. It never holds in another checkout. The
+    /// folders of declared reads are not in it: two looks compare it after the steps ended or
+    /// across processes, when these file rows already hold every file a read reaches, while a
+    /// folder's stamp moves with any new name in it, such as a build folder a tool makes beside a
+    /// manifest, and the set of folders with an empty one below a `**` read. A look that brackets
+    /// a command compares the folders' stamps with [`Self::same_read_parents`], and the steps' own
+    /// proof keeps them too.
     pub fn revisions(&self) -> [u8; 32] {
-        let files = digest(&self.revisions);
-        if self.read_parents.is_empty() {
-            return files;
-        }
-        super::stamp::sealed(&[&files, &digest(&self.read_parents)])
+        digest(&self.revisions)
     }
 }
 

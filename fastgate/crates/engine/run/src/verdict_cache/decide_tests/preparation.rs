@@ -1,7 +1,8 @@
 //! Compare the coordinator's batch with each worker's own single-target
 //! lookup. Package visibility must depend on the consumer, not its peers.
 use super::*;
-use crate::verdict_cache::preparation::{Evidence, Seal};
+use crate::verdict_cache::SharedChange;
+use crate::verdict_cache::preparation::{Evidence, Revisions, Seal};
 
 fn consumers() -> Checkout {
     let mut checkout = Checkout::new(vec!["native".into(), "web".into()], |_| "seed");
@@ -118,6 +119,90 @@ fn an_installed_package_folder_counts_by_its_files_not_its_caches() {
     );
 }
 
+/// The consumers, with `web` reading `reads` and every file under `web/vendor` through its
+/// boundary's include. The project leaves the build folders below out of every key, as one leaves
+/// Cargo's.
+fn with_read_folders(reads: &str) -> Checkout {
+    let mut c = consumers();
+    let web = format!(
+        "paths=['web/**']\ninclude=['web/vendor/**']\n[target.web]\nrunner='command'\n\
+         command=['sh','web/run']\nneeds=['build']\nreads=[{reads}]\n"
+    );
+    c.write(".fastgate/boundaries/web-src.toml", &web);
+    let ignore = "logs\n!/logs/\n/logs/*\n!/logs/.gitignore\n/web/data/target\n/web/target\n";
+    c.write(".fastignore", ignore);
+    put(&c, "web/data/seed.json", "{}");
+    put(&c, "web/vendor/lib.txt", "vendored");
+    let root = c.loaded.root.clone();
+    super::super::tests::committed_checkout(&root);
+    c.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+    c
+}
+
+const JSON: &str = "'web/data/*.json'";
+
+/// After the steps, a new name beside a target's reads that no read matches stops no consumer:
+/// a build folder a tool makes, as Cargo's target folder appears beside a package's manifest;
+/// one beside a folder a boundary's include reaches; an empty folder below a `**` read; and the
+/// folder that a missing read would sit in. Each case makes its own checkout, which holds a copy
+/// of the test program, so the cases run one after another.
+#[test]
+fn a_new_name_beside_the_reads_that_no_read_matches_stops_no_consumer() {
+    let built = |c: &Checkout| put(c, "web/data/target/debug/out", "built");
+    compare_in(with_read_folders(JSON), built, None);
+    // No read of its own: only the include makes `web` a folder of its reads.
+    let built = |c: &Checkout| put(c, "web/target/debug/out", "built");
+    compare_in(with_read_folders(""), built, None);
+    let below =
+        |c: &Checkout| fs::create_dir_all(c.loaded.root.join("web/data/target/debug")).unwrap();
+    compare_in(with_read_folders("'web/data/**'"), below, None);
+    let route = |c: &Checkout| fs::create_dir_all(c.loaded.root.join("web/data/target")).unwrap();
+    compare_in(with_read_folders("'web/data/target/none.txt'"), route, None);
+}
+
+/// A new file a read matches, and a folder of the reads swapped for a link to the same files,
+/// still stop the consumer.
+#[test]
+fn a_change_a_read_reaches_still_stops_its_consumer() {
+    let new = "web/data/new.json";
+    compare_in(with_read_folders(JSON), |c| put(c, new, "{}"), Some(new));
+    let swap = |c: &Checkout| {
+        let root = &c.loaded.root;
+        fs::rename(root.join("web/data"), root.join("web/real")).unwrap();
+        // Relative to the link's own folder, so `web/data` points at `web/real`.
+        let link = root.join("web/data");
+        fastgate_base::fs::link::symlink(std::path::Path::new("real"), &link).unwrap();
+    };
+    let names = ["web/data/seed.json", "web/real/seed.json"];
+    compare_named(with_read_folders(JSON), swap, &names);
+}
+
+/// Across the steps a folder of the reads keeps its stamp, so a step that makes and removes a
+/// file there, or a build folder that appears beside the reads, makes the steps run once more.
+#[test]
+fn a_folder_of_the_reads_keeps_its_stamp_across_the_steps() {
+    let c = with_read_folders(JSON);
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let dir = c.claim("coordinator");
+    let before = looked(&c, &dir, &languages);
+    let made = c.loaded.root.join("web/data/made.json");
+    fs::write(&made, "{}").unwrap();
+    fs::remove_file(&made).unwrap();
+    let after = looked(&c, &c.claim("again"), &languages);
+    let (old, new) = (
+        before["web"].as_ref().unwrap(),
+        after["web"].as_ref().unwrap(),
+    );
+    assert_ne!(old, new);
+    let (paths, _) =
+        fastgate_cache::declared::Preparation::changes([(old.paths.as_ref(), new.paths.as_ref())]);
+    assert!(
+        paths.contains(&std::path::PathBuf::from("web/data")),
+        "{paths:?}"
+    );
+}
+
 /// Writes `text` at `path`, making its folders.
 fn put(c: &Checkout, path: &str, text: &str) {
     let path = c.loaded.root.join(path);
@@ -126,10 +211,12 @@ fn put(c: &Checkout, path: &str, text: &str) {
 }
 
 fn compare_in(c: Checkout, change: impl FnOnce(&Checkout), web_change: Option<&str>) {
-    let lang = StubRust::default();
-    let languages = Languages::new().with(&lang);
-    let dir = c.claim("coordinator");
-    let mut coordinator = c.run(&c.home, &dir, &languages);
+    compare_named(c, change, web_change.as_slice());
+}
+
+/// The coordinator's look of every consumer, from `dir`.
+fn looked(c: &Checkout, dir: &Folder, languages: &Languages<'_>) -> Revisions {
+    let mut coordinator = c.run(&c.home, dir, languages);
     coordinator.capture_preparation();
     let jobs = c
         .asked(&c.names)
@@ -137,7 +224,15 @@ fn compare_in(c: Checkout, change: impl FnOnce(&Checkout), web_change: Option<&s
         .map(|(name, env)| (name, env, Vec::new()))
         .collect();
     coordinator.part_snapshots(jobs);
-    let before = coordinator.take_preparation();
+    coordinator.take_preparation()
+}
+
+/// As [`compare_in`], where the change names every path of `web_changes` for `web`.
+fn compare_named(c: Checkout, change: impl FnOnce(&Checkout), web_changes: &[&str]) {
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let dir = c.claim("coordinator");
+    let before = looked(&c, &dir, &languages);
     change(&c);
     let mut evidence = Evidence::new(&dir);
     for name in c.names.iter().rev() {
@@ -149,29 +244,40 @@ fn compare_in(c: Checkout, change: impl FnOnce(&Checkout), web_change: Option<&s
         worker.set_coordinator_snapshot(name, Some(prior.snapshot.clone()), None);
         worker.expect_preparation(name, &seal);
         let seen = worker.look_up(c.asked(std::slice::from_ref(name)), &[]);
+        if name == "web" && web_changes.is_empty() {
+            // A target that used another target's build compares the same key (FG6034).
+            let shared = crate::contract::SharedBuild { compiler: None };
+            let now = &worker.pending[name.as_str()].before;
+            let check = crate::verdict_cache::proof::shared_build_check(
+                &shared,
+                now,
+                Some(&prior.snapshot),
+            );
+            let files = check.is_some_and(|(_, change)| {
+                matches!(change, Some(SharedChange::Files | SharedChange::Both))
+            });
+            assert!(!files, "{name}: FG6034 {check:?}");
+        }
         let current = worker.worker_revision(name).expect("worker proof");
         // What the handoff compares: the proof's digest, and the paths the coordinator's index
         // names. The steps' own check, which keeps every stamp, is not asked here.
         let mut budget = usize::MAX;
         let index = prior.paths.worker_details(&mut budget).expect("index");
         let changed = current.paths.worker_changes(&index);
-        let expected = web_change.filter(|_| name == "web");
+        let expected = if name == "web" { web_changes } else { &[] };
         assert_eq!(
             changed,
-            (
-                expected.into_iter().map(std::path::PathBuf::from).collect(),
-                0
-            ),
+            (expected.iter().map(std::path::PathBuf::from).collect(), 0),
             "{name}"
         );
-        if expected.is_none() {
+        if expected.is_empty() {
             assert_eq!(prior.paths.digest(), current.paths.digest(), "{name}");
             assert_eq!(prior.snapshot, current.snapshot, "{name}");
         }
         let admission = worker.verify_preparation(name, seen.snapshots.get(name), &seal);
         assert_eq!(
             admission.is_ok(),
-            expected.is_none(),
+            expected.is_empty(),
             "{name}: {admission:?}"
         );
     }
