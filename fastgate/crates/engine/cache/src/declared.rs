@@ -182,9 +182,12 @@ impl RunInputs {
         after: &Self,
         outputs: Option<&mut Outputs>,
     ) -> Result<(), Unkeyable> {
-        self.verify_with_names(after, outputs, &|path| {
-            crate::files::ignored::visible_path(path, |_| false)
-        })
+        self.verify_with_names(
+            after,
+            outputs,
+            &|path| crate::files::ignored::visible_path(path, |_| false),
+            &|_| None,
+        )
     }
 
     /// The display policy affects only explanations, never comparison or admission.
@@ -193,9 +196,12 @@ impl RunInputs {
         after: &Self,
         outputs: Option<&mut Outputs>,
         visible: &dyn Fn(&Path) -> Option<String>,
+        advice: &dyn Fn(&Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
         match (&self.whole, &after.whole) {
-            (Some(whole), Some(after)) => whole.verify_unchanged(after, outputs, visible)?,
+            (Some(whole), Some(after)) => {
+                whole.verify_unchanged(after, outputs, visible, advice)?
+            }
             (None, None) => {}
             _ => {
                 return Err(refusal(

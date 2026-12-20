@@ -169,3 +169,5 @@ fn cargo_hint_respects_an_unselected_reader_of_a_sibling_program() {
         );
     }
 }
+
+mod programs;

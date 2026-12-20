@@ -1,6 +1,6 @@
 //! Turn a full comparison into a small report before passing it to workers.
 
-mod cargo;
+use super::cargo_advice;
 
 use crate::process::redact::Redactor;
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
@@ -44,7 +44,7 @@ pub fn change(
     if outcome == PreparationOutcome::Blocked
         && let Some((loaded, repo)) = project
     {
-        cargo::advise(&mut note, loaded, repo);
+        cargo_advice::advise(&mut note, loaded, repo, redactor);
     }
     note
 }

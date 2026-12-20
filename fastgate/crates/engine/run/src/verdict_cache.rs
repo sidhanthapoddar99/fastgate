@@ -3,6 +3,7 @@
 mod answered;
 mod around;
 mod boundary;
+mod cargo_advice;
 mod check;
 mod checks;
 mod compiled;
@@ -656,7 +657,15 @@ impl<'a> Run<'a> {
         let unchanged =
             pending
                 .before
-                .verify_unchanged(&after, Some(&mut outputs), self.redactor());
+                .verify_unchanged(&after, Some(&mut outputs), self.redactor(), &|path| {
+                    cargo_advice::program(
+                        self.loaded,
+                        &self.place.repo,
+                        self.redactor(),
+                        path,
+                        false,
+                    )
+                });
         let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");

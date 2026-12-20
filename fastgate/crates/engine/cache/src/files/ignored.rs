@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use walk::Walk;
+pub use walk::runs as is_program;
 
 /// Files that tools and editors leave, and that no test reads.
 const NOISE: &[&str] = &[".log", ".pyc", ".pyo", ".tsbuildinfo", ".swp", ".swo", "~"];

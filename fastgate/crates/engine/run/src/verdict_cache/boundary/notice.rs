@@ -28,7 +28,7 @@ impl Run<'_> {
     }
 
     /// A test read `path`, an ignored file that changed during the run, so the run stores no pass.
-    pub(super) fn warn_changed(&mut self, target: &str, path: &Path) {
+    pub(super) fn warn_changed(&mut self, target: &str, path: &Path, why: &mut String) {
         let Some(shown) = self.visible_ignored(path) else {
             self.warn(&RUN_WRITES_INPUT, &format!("1 protected ignored file changed after a test read it while `{target}` ran. The pass was not stored."));
             return;
@@ -37,6 +37,20 @@ impl Run<'_> {
             "`{shown}` changed while `{target}` ran, after a test read it, and Git ignores it, so \
              the pass is not stored and the next run starts `{target}` again."
         );
+        if let Some(advice) = super::super::cargo_advice::program(
+            self.loaded,
+            &self.place.repo,
+            self.redactor(),
+            path,
+            true,
+        ) {
+            why.push_str(". ");
+            why.push_str(&advice);
+            text.push(' ');
+            text.push_str(&advice);
+            self.warn(&RUN_WRITES_INPUT, &text);
+            return;
+        }
         if let Some(offer) = self.rewrites_line([path], 0) {
             text.push_str(&format!(
                 " If `{target}` is the only program that writes it during its run, commit these \

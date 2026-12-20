@@ -163,6 +163,9 @@ fn skill_explains_the_shared_preparation_retry_and_its_limit() {
         "runs at most twice",
         "unverified-input",
         "probable Cargo dep-info",
+        "declared as target-dir by",
+        "before lookup",
+        "published/helper",
     ] {
         assert!(page.contains(phrase), "step advice is missing {phrase}");
     }
