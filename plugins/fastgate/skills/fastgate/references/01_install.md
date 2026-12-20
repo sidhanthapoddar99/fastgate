@@ -54,6 +54,9 @@ Projects using `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored` m
 
 A project whose `min-version` is below 0.4.2 stops with FG2060 and exit 2. Run `fastgate config migrate`, which converts anything old and raises `min-version`, then `fastgate check`, and commit. A project already in the 0.4.2 layout only gets the raise.
 
+A database case may hold 16 connections on every machine, set by `connections-per-case` on `[database.<name>]`. Before 0.4.3 the limit grew on a narrow machine, so a case that passed there may now fail with FG7022, which names the key. Raise it for the cases that need more, or give them their own `[database.<name>]` table; tables that differ only in `connections-per-case` share one server and one template.
+
+The test database server is replaced once on its first use after the update, because its log lines changed. A run that starts it waits for the new server; nothing else is needed.
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.
