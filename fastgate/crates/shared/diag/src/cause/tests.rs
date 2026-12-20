@@ -12,7 +12,7 @@ fn two_short_values_are_the_gist_and_their_difference_is_found() {
     let read = of(&["assertion `left == right` failed", "  left: [\"s\"]", " right: [\"s\", \"t\"]"]);
     assert_eq!(read.kind, Kind::Assertion);
     assert_eq!(read.gist.as_deref(), Some(r#"left ["s"], right ["s", "t"]"#));
-    let sides = read.sides.expect("two sides");
+    let sides = read.sides.as_ref().expect("two sides");
     assert_eq!(sides.values, [r#"["s"]"#.to_owned(), r#"["s", "t"]"#.to_owned()]);
     assert_eq!(sides.differs, Some(4));
     assert_eq!(read.message, ["assertion `left == right` failed"]);
