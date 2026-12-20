@@ -37,6 +37,9 @@ fn committed_file_is_the_project_blob_in_head_even_with_pending_edits() {
     git(&project, &["add", "."]);
     fs::write(&table, "changed\n").unwrap();
     assert_eq!(repo.committed_blobs(&names).unwrap(), original);
+    let base = repo.head().unwrap().unwrap();
+    assert_eq!(repo.declarations_at(&base, &[name]).unwrap(), ["old\n"]);
+    assert!(repo.declarations_at(&base, &[name, "absent"]).is_none());
     assert!(
         repo.committed_blobs(&[".fastgate".into()])
             .unwrap()
@@ -57,6 +60,8 @@ fn committed_file_never_returns_a_link_blob() {
     git(dir.path(), &["commit", "-qm", "initial"]);
     let repo = Repo::open_with(dir.path(), &Inherited::default()).unwrap();
     assert!(repo.committed_blobs(&["link".into()]).unwrap().is_empty());
+    let base = repo.head().unwrap().unwrap();
+    assert!(repo.declarations_at(&base, &["link"]).is_none());
 }
 
 #[test]

@@ -21,6 +21,7 @@ pub mod preparation_note;
 mod proof;
 mod python;
 mod reach;
+mod resources;
 mod rewrites;
 mod self_selecting;
 mod shadow;
@@ -96,6 +97,8 @@ pub struct Run<'a> {
     scoped: &'a BTreeMap<String, TargetRun>,
     languages: &'a Languages<'a>,
     answers: tools::Answers,
+    resources: resources::Batch,
+    selecting: bool,
     sources: reach::Sources,
     redactor: std::sync::OnceLock<crate::process::redact::Redactor>,
     reload: Reload<'a>,
@@ -255,9 +258,22 @@ struct Pending {
 
 impl<'a> Run<'a> {
     pub fn new(run: Scope<'a>, reload: Reload<'a>) -> Option<Self> {
+        Self::open(run, reload, false)
+    }
+
+    fn open(run: Scope<'a>, reload: Reload<'a>, selecting: bool) -> Option<Self> {
         let repo = run.repo;
-        let store = Results::open_verdict(run.home, run.project).ok()?;
-        let keys = run.home.case_keys().ok()?;
+        let (store, keys) = if selecting {
+            (
+                Results::open_read_only(run.home, run.project).ok()?,
+                run.home.existing_case_keys().ok()??,
+            )
+        } else {
+            (
+                Results::open_verdict(run.home, run.project).ok()?,
+                run.home.case_keys().ok()?,
+            )
+        };
         let place = Place {
             compiled: &run.loaded.compiled,
             folder: store.folder().to_owned(),
@@ -276,12 +292,19 @@ impl<'a> Run<'a> {
             scoped: run.scoped,
             languages: run.languages,
             answers: tools::Answers::new(keys),
+            resources: resources::Batch::default(),
+            selecting,
             redactor: std::sync::OnceLock::new(),
             sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
             reload,
             run_id: run.run_id,
             dir: run.dir,
-            configs: run.loaded.keyed_configs().cloned().collect(),
+            configs: run
+                .loaded
+                .keyed_configs()
+                .filter(|p| run.loaded.project.resource.is_empty() || !run.loaded.resource_file(p))
+                .cloned()
+                .collect(),
             store,
             common_git_dir,
             checkout_id,
@@ -519,6 +542,7 @@ impl<'a> Run<'a> {
             }
         }
         let ended = self.ended(jobs.iter().map(|(_, pending)| &pending.before.files));
+        self.observe_resources(jobs.iter().map(|(i, _)| ended_targets[*i].name.as_str()));
         let reader = self.reader();
         let afters = decide::run_parallel(&jobs, self.snapshot_width(), |(index, pending)| {
             let name = &ended_targets[*index].name;

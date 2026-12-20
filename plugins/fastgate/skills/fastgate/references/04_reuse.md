@@ -330,6 +330,12 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 - the walk keeps more than 50,000 ignored entries across the checkout, fills a 65,536-entry directory buffer or runs out of time. The shared limit includes ignored files Git lists beside tracked files. From 0.4.2, each retained entry counts once. Discarded entries can take time and buffer space but do not spend the entry budget. The run report and `fastgate why` name the folder where the walk crossed the limit. Check the inputs there before adding an anchored rule to `.fastignore`.
 - On Windows, a walk that retains programs or file links still uses the earlier 50,000-entry listing limit. The available timestamps cannot reliably detect an in-place restore that preserves size and modification time.
 
+## Named test resources
+
+For a self-contained service in `.fastgate/resources/mail.toml`, check the affected tests with `fastgate plan --changed main`. A missing verified baseline selects the consumer even on a clean checkout. A resource file change also reaches any parts target that launches the leaf. An unrelated commit alone can be skipped only when the last full pass still covers the current files, environment and local Docker image.
+
+The pass key distinguishes the resolved engine, platform, image ID, command, service variables, probe and test bindings. The assigned host port is disposable. Look for `resource mail` among changed inputs in `fastgate why`. Configuration and selection work before the launch adapter ships. This build still stops bound executions. Keep `container-images` for containers that the tests start themselves.
+
 ## Containers
 
 A database in Docker gives the same result each time when it starts empty from the same image. fastgate cannot tell from a script whether that is so. You say it, by naming the images:

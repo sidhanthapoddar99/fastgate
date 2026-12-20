@@ -336,3 +336,52 @@ fn a_plan_names_the_targets_that_run_only_by_name() {
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(doc["opt_in"].is_null(), "{doc:#}");
 }
+
+#[test]
+fn resource_changes_and_missing_proof_select_only_the_consumers_and_their_parents() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let mail = ".fastgate/resources/mail.toml";
+    common::write(
+        root,
+        ".fastgate/boundaries/fixture.toml",
+        "paths=['unrelated/**']\n[target.t]\nrunner='command'\ncommand=['true']",
+    );
+    let service = "kind='container'\nimage='mail:1'\nport=80\nhealth={tcp=true}";
+    common::write(root, "fastgate.toml", "");
+    common::write(root, mail, service);
+    common::write(
+        root,
+        ".fastgate/boundaries/api.toml",
+        "paths=['src/**']\nresources=['mail']\n[target.client]\nrunner='command'\ncommand=['true']\n[target.part]\nrunner='command'\ncommand=['true']\nselection='opt-in'\n[target.suite]\nrunner='parts'\nparts=['part']\n[target.plain]\nrunner='command'\ncommand=['true']\nresources=[]\n[target.independent]\nrunner='parts'\nparts=['separate']\n[target.separate]\nrunner='command'\ncommand=['true']\nselection='opt-in'\nresources=[]",
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "resource"]);
+    let selected = || {
+        let (doc, out) = sample.json(&["plan", "--changed", "HEAD"]);
+        assert_eq!(code(&out), 0, "{doc}");
+        let mut got = names(&doc, "targets");
+        got.sort();
+        assert_eq!(got, ["client", "suite"], "{doc}");
+    };
+    selected();
+    common::write(root, mail, &service.replace("mail:1", "mail:2"));
+    selected();
+    let api = root.join(".fastgate/boundaries/api.toml");
+    let before = fs::read_to_string(&api).unwrap();
+    fs::write(&api, before.replace("resources=['mail']", "resources=[]")).unwrap();
+    fs::remove_file(root.join(mail)).unwrap();
+    selected();
+    fs::write(
+        &api,
+        before
+            .replace("resources=['mail']", "resources=[]")
+            .replace("src/**", "changed/**"),
+    )
+    .unwrap();
+    let (doc, _) = sample.json(&["plan", "--changed", "HEAD"]);
+    assert!(
+        names(&doc, "targets").contains(&"plain".to_owned()),
+        "{doc}"
+    );
+}

@@ -84,6 +84,7 @@ fn resource_explanation_tracks_override_and_hides_sensitive_service_values() {
         let (doc, out) = p.json(&["config", "explain", name, "resources", "--json"], &[]);
         assert!(out.status.success(), "{doc}");
         assert_eq!(doc["value"], expected, "{doc}");
+        assert_eq!(doc["in_pass_key"], true, "{doc}");
         assert!(
             doc["winner"]["file"]
                 .as_str()

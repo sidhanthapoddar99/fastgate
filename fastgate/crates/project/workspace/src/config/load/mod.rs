@@ -251,6 +251,11 @@ impl Loaded {
             .is_some_and(|setting| !setting.value)
     }
 
+    /// Resource definitions are config for trust checks, but inputs only of their own consumers.
+    pub fn resource_file(&self, file: &Path) -> bool {
+        folder::Part::of(&self.root, file) == Some(folder::Part::Resource)
+    }
+
     /// Each consulted config path that a pass of the project is keyed by: all of them, except the
     /// project files that the walk up from the caller's folder found absent below the root. They
     /// depend on the folder alone, and one that appears makes its folder a project of its own.

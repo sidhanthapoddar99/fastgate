@@ -42,6 +42,41 @@ impl Repo {
         Ok(blobs)
     }
 
+    /// Read a batch of tracked TOML declarations at an already resolved comparison base.
+    /// Missing or unreadable evidence leaves the caller's ordinary wide selection intact.
+    pub fn declarations_at(&self, base: &str, paths: &[&str]) -> Option<Vec<String>> {
+        if paths.is_empty() || !valid_id(base) {
+            return None;
+        }
+        let mut input = String::new();
+        for path in paths {
+            input.push_str(&format!("{base}:{}\0", self.declaration_path(path).ok()?));
+        }
+        // Keep the complete request within a pipe before Git starts returning large files.
+        if input.len() > 4096 {
+            return None;
+        }
+        let args = [
+            "--no-replace-objects",
+            "cat-file",
+            "--batch=%(objectmode) %(objecttype) %(objectname)\t%(objectsize)",
+            "-Z",
+        ];
+        let answer = git_input(&self.top, &args, &[], input.as_bytes()).ok()?;
+        let mut records = answer.stdout.split(|&b| b == 0);
+        let mut result = Vec::with_capacity(paths.len());
+        for _ in paths {
+            let head = std::str::from_utf8(records.next()?).ok()?;
+            let (len, _) = regular_blob(head)?;
+            let body = records.next()?;
+            if len.parse::<usize>().ok()? != body.len() {
+                return None;
+            }
+            result.push(std::str::from_utf8(body).ok()?.to_owned());
+        }
+        (records.next() == Some(&[][..]) && records.next().is_none()).then_some(result)
+    }
+
     fn declaration_path(&self, relative: &str) -> Result<String, String> {
         let path = format!("{}{relative}", self.prefix);
         if !checkout_label(&path)

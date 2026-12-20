@@ -14,7 +14,11 @@ pub(crate) fn unverified_with_tracked(
     tracked: Option<&[String]>,
     changes: &Changes,
     candidates: &Candidates<'_>,
+    base: Option<&str>,
 ) -> Vec<UnverifiedInput> {
+    let bindings = base
+        .and_then(|base| super::resources::bindings(loaded, candidates.repo(), base, changes))
+        .unwrap_or_default();
     let mut inputs = Inputs::new();
     for external in &loaded.config.external {
         let consumers = loaded.config.model.targets.keys().filter(|name| {
@@ -29,7 +33,7 @@ pub(crate) fn unverified_with_tracked(
             .extend(consumers.cloned());
     }
     runners(loaded, tracked, changes, candidates, &mut inputs);
-    if config_unknown(loaded, tracked, changes) {
+    if config_unknown(loaded, tracked, changes, &bindings) {
         inputs
             .entry(loaded.file.display().to_string())
             .or_default()
@@ -43,6 +47,9 @@ pub(crate) fn unverified_with_tracked(
                     .map(|(name, _)| name.clone()),
             );
     }
+    for (path, owners) in bindings {
+        inputs.entry(path).or_default().extend(owners);
+    }
     inputs
         .into_iter()
         .map(|(label, targets)| UnverifiedInput { label, targets })
@@ -51,7 +58,12 @@ pub(crate) fn unverified_with_tracked(
 
 /// Only unchanged tracked config with fixed membership is known from Git. The effective config
 /// otherwise depends on input this checkout and process supplied, which has no prior receipt yet.
-fn config_unknown(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes) -> bool {
+fn config_unknown(
+    loaded: &Loaded,
+    tracked: Option<&[String]>,
+    changes: &Changes,
+    bindings: &Inputs,
+) -> bool {
     if loaded
         .project
         .general
@@ -65,6 +77,12 @@ fn config_unknown(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes
         return true;
     };
     let member_unknown = |file: &Path| {
+        if (!loaded.project.resource.is_empty() && loaded.resource_file(file))
+            || (!bindings.is_empty()
+                && repo_path(&loaded.root, file).is_some_and(|p| bindings.contains_key(p)))
+        {
+            return false;
+        }
         file.canonicalize().ok().is_none_or(|resolved| {
             !accounted_for(&resolved, file, &loaded.root, Some(tracked), changes)
         })
@@ -76,7 +94,12 @@ fn config_unknown(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes
     });
     // One that was deleted is no include any more, so only the change still names it.
     let folder_changed = || {
-        let names = |path: &String| loaded.folder_declares(Path::new(path)).unwrap_or(true);
+        let names = |path: &String| {
+            !(bindings.contains_key(path)
+                || path.starts_with(".fastgate/resources/")
+                    && loaded.resource_file(&loaded.root.join(path)))
+                && loaded.folder_declares(Path::new(path)).unwrap_or(true)
+        };
         changes.paths.iter().any(names)
     };
     optional_changed

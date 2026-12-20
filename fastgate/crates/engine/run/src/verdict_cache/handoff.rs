@@ -500,6 +500,10 @@ impl Run<'_> {
     /// environment, effective action/settings, preceding steps, and keyed config paths.
     fn handoff_digest(&self, target: &str, effective: &[(OsString, OsString)]) -> Option<String> {
         let run = self.loaded.config.runs.get(target)?;
+        // An earlier observation cannot vouch for a mutable image at worker startup.
+        if !run.resources.is_empty() {
+            return None;
+        }
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&self.loaded.config, above, run);
         let part = self.scoped.get(target);

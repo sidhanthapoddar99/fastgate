@@ -220,7 +220,7 @@ fn holding_the_trace_writer_keeps_pass_lookup_and_confirmation_available() {
         let (attempt, result) = lookup();
         assert!(matches!(result, Lookup::Hit(_)));
         store
-            .confirm_verdict_at(root, &key, &attempt, &Stamps::default())
+            .confirm_verdict_at(root, &key, &attempt, &Stamps::default(), false)
             .unwrap();
     };
     confirmed();

@@ -212,6 +212,11 @@ pub fn resolve(
     for (name, target) in &file.target {
         if target.value.cache_inputs == CacheInputs::Never
             || !target.value.container_images.is_empty()
+            || target
+                .value
+                .resources
+                .as_ref()
+                .is_some_and(|list| !list.is_empty())
         {
             fresh_results.insert(name.clone());
         }

@@ -314,8 +314,13 @@ pub(super) fn changed_from(
             false,
         )
     } else {
-        let inputs =
-            selection::inputs::unverified_with_tracked(loaded, tracked, &changes, &candidates);
+        let inputs = selection::inputs::unverified_with_tracked(
+            loaded,
+            tracked,
+            &changes,
+            &candidates,
+            (rung == Rung::Test).then_some(changed.base.as_str()),
+        );
         let mut plan = select(compiled, &changes)?;
         if rung != Rung::Test {
             plan = fastgate_lang_rust::cargo::widen(loaded, &changes, Some(&repo.top), plan, false);
@@ -376,6 +381,14 @@ fn with_unseen(
     rust_scopes: &mut fastgate_lang_rust::cargo::Scopes,
 ) -> (Plan, bool) {
     let mut unseen = selection::unseen::unseen(loaded, candidates, changes);
+    if rung == Rung::Test && !loaded.project.resource.is_empty() {
+        unseen.extend(selection::resources::unproved(
+            loaded,
+            candidates.repo(),
+            changes,
+            limit,
+        ));
+    }
     unseen.retain(|(name, _)| limit.is_none_or(|names| names.contains(name)));
     for (name, _) in &unseen {
         rust_scopes.remove(name);

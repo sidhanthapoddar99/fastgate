@@ -160,6 +160,7 @@ fn picks<const N: usize>(
         Some(&inventory.tracked),
         &changes,
         &candidates,
+        None,
     );
     let unseen = if target.is_none() {
         crate::selection::unseen::unseen(loaded, &candidates, &changes)

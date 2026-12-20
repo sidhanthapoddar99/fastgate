@@ -234,12 +234,20 @@ impl Results {
         key: &VerdictKey,
         attempt: &Attempt,
         stamps: &Stamps,
+        require_local: bool,
     ) -> Result<(), String> {
         let receipt = self
             .confirm_verdict(attempt)
             .then(|| self.receipt(&key.selector))
             .flatten()
             .ok_or("the cache generation changed during lookup")?;
+        if require_local
+            && fastgate_base::path::canonical(root)
+                .ok()
+                .is_none_or(|root| checkout_id(&root) != receipt.checkout)
+        {
+            return Err("the pass belongs to a different checkout".into());
+        }
         let mut artifacts = receipt.artifacts;
         artifacts.retain(|stamp| stamp.key().1.is_compiled());
         lookup::verify_artifacts(root, stamps, artifacts)
@@ -301,7 +309,7 @@ impl Results {
             parts.insert(name.into(), part_hex(keys, digest));
         }
         if !facts.is_empty() {
-            parts.insert("toolchain".into(), toolchain_part(keys, facts, root));
+            fact_parts(&mut parts, keys, facts, root);
         }
         let mut platform = Sha256::new();
         let triple = env!("FASTGATE_CACHE_TARGET").as_bytes();
@@ -410,15 +418,27 @@ fn input_parts(
         .collect()
 }
 
-/// The `toolchain` part, of facts no file holds, with checkout paths in them written relative to
-/// the checkout, so the same toolchain keys alike in every worktree.
-fn toolchain_part(keys: &CaseKeys, facts: &[(String, String)], root: &Path) -> String {
-    let mut toolchain = Sha256::new();
+/// Keep service changes visible by name without changing other targets' key bytes.
+fn fact_parts(
+    parts: &mut BTreeMap<String, String>,
+    keys: &CaseKeys,
+    facts: &[(String, String)],
+    root: &Path,
+) {
+    let mut tools = Sha256::new();
+    let mut any = false;
     for (name, value) in facts {
-        feed(&mut toolchain, b"fact", name.as_bytes());
-        recipe::value(&mut toolchain, b"value", std::ffi::OsStr::new(value), root);
+        if name.starts_with("resource ") {
+            parts.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
+        } else {
+            any = true;
+            feed(&mut tools, b"fact", name.as_bytes());
+            recipe::value(&mut tools, b"value", std::ffi::OsStr::new(value), root);
+        }
     }
-    part_hex(keys, toolchain)
+    if any {
+        parts.insert("toolchain".into(), part_hex(keys, tools));
+    }
 }
 
 /// Deletes every stored pass of `target`. The caller holds the folder's lock.

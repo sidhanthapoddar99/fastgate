@@ -128,6 +128,13 @@ impl Snapshot {
                 "the image `{image}` changed during the command"
             )));
         }
+        if let Some((name, _)) = self
+            .facts
+            .iter()
+            .find(|fact| fact.0.starts_with("resource ") && !after.facts.contains(fact))
+        {
+            return Err(Unkeyable(format!("{name} changed during the command")));
+        }
         if self.facts != after.facts {
             return Err(Unkeyable(
                 "the packages or their test targets changed during the command".into(),
@@ -216,6 +223,7 @@ pub(super) struct Reader<'a> {
     loaded: &'a Loaded,
     languages: &'a Languages<'a>,
     answers: &'a tools::Answers,
+    resources: &'a super::resources::Batch,
     sources: &'a super::reach::Sources,
     configs: &'a [PathBuf],
     above: &'a BTreeMap<String, Vec<String>>,
@@ -233,6 +241,7 @@ impl<'a> Run<'a> {
             loaded: self.loaded,
             languages: self.languages,
             answers: &self.answers,
+            resources: &self.resources,
             sources: &self.sources,
             configs: &self.configs,
             above: &self.above,
@@ -315,6 +324,17 @@ impl Reader<'_> {
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
         facts.extend(self.database_fact(run, check.is_some(), &moment)?);
+        if !run.resources.is_empty() {
+            self.resources.append(&run.resources, &mut facts)?;
+            for name in &run.resources {
+                files.push(
+                    loaded
+                        .root
+                        .join(".fastgate/resources")
+                        .join(format!("{name}.toml")),
+                );
+            }
+        }
         let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
         let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
         beside_it.extend(hooks(loaded, run));
@@ -449,7 +469,7 @@ impl Reader<'_> {
         reach: &Reach,
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
     ) -> Result<Facts, Unkeyable> {
-        if images.is_empty() {
+        if images.is_empty() && self.loaded.config.runs[target].resources.is_empty() {
             return Ok(Vec::new());
         }
         let config = &self.loaded.config;

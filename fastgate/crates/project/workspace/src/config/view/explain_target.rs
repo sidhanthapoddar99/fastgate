@@ -87,6 +87,7 @@ fn resource_binding(
             .resolve(&crate::config::build::join::Spec {
                 named_path: Some(&["target", target, "resources"]),
                 built_in: Some(serde_json::json!([])),
+                in_pass_key: true,
                 ..Default::default()
             })
             .1
