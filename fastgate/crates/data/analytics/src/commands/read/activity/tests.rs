@@ -28,7 +28,7 @@ fn reader(dir: &Path) -> Reader {
 
 fn read(dir: &Path, most: usize) -> Activity {
     let reader = reader(dir);
-    read_all(reader.connection(), NOW, most).expect("activity")
+    read_all(reader.connection(), (reader.schema().written, NOW), most).expect("activity")
 }
 
 /// One query on SQLite's own local clock, with `?1` the seconds since 1970.
@@ -402,11 +402,11 @@ fn the_bound_keeps_the_newest_buckets_and_counts_the_rest() {
     assert_eq!(activity.left_out, 2, "an hour of today and the oldest day");
 }
 
-/// A store an older build wrote is read once this build has opened it, and its commands are kept
-/// in the summaries with this build's next one; what the older build did not record reads as
-/// unknown.
+/// A store an older build wrote is read before this build opens it, from every kept command, and
+/// its commands are kept in the summaries with this build's next one; what the older build did
+/// not record reads as unknown.
 #[test]
-fn a_store_from_before_the_summaries_is_read_once_this_build_opens_it() {
+fn a_store_from_before_the_summaries_is_read_before_and_after_this_build_opens_it() {
     let dir = tempfile::tempdir().expect("temp");
     let path = dir.path().join("store.sqlite");
     let steps = &MIGRATIONS[..usize::try_from(crate::store::COMMANDS_SCHEMA).expect("small")];
@@ -422,7 +422,8 @@ fn a_store_from_before_the_summaries_is_read_once_this_build_opens_it() {
     .expect("a command");
     drop(old);
     let unread = || activity(&reader(dir.path()), NOW).expect("read");
-    assert_eq!(unread(), None, "no summaries yet");
+    let before = unread().expect("read from every kept command");
+    assert_eq!(before.days[0].sums.runs, 1);
     let mut store = store(dir.path());
     let queued = unread().expect("read while it waits to be added");
     assert_eq!(queued.days[0].sums.runs, 1);

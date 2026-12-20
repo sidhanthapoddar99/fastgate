@@ -497,39 +497,45 @@ fn a_store_without_the_means_reads_them_as_unknown() {
     assert_eq!((target.peak_bytes, target.average_bytes), (Some(9), None));
 }
 
+/// A day total counts every run, and the targets' summaries only the runs kept when they were
+/// filled; a day whose run was gone by then has a wall time no one can know.
 #[test]
-fn the_wall_time_of_measured_runs_is_known_only_when_every_one_is_kept() {
-    let dir = tempfile::tempdir().expect("temp");
-    let mut store = open(dir.path());
+fn the_wall_time_of_measured_runs_is_known_only_when_every_one_is_summed() {
     let ms = Duration::from_millis;
-    for (id, wall, cpu) in [("a", 300, true), ("b", 500, false), ("c", 700, true)] {
-        let mut c = command(id, NOON);
-        c.targets.push(TargetCost {
-            wall: ms(wall),
-            cpu: if cpu {
-                Ok(Busy {
-                    cpu: ms(2 * wall),
-                    waiting: None,
-                })
-            } else {
-                Err("no cgroup measured it".into())
-            },
-            ..cost("t", Ok(1))
-        });
-        keep(&mut store, &c);
-    }
-    let day = || {
-        let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+    for gone_before_the_summaries in [false, true] {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("store.sqlite");
+        let mut older = Store::open_at(&path, &MIGRATIONS[..15]).expect("the build before");
+        for (id, wall, cpu) in [("a", 300, true), ("b", 500, false), ("c", 700, true)] {
+            let mut c = command(id, NOON);
+            c.targets.push(TargetCost {
+                wall: ms(wall),
+                cpu: if cpu {
+                    Ok(Busy {
+                        cpu: ms(2 * wall),
+                        waiting: None,
+                    })
+                } else {
+                    Err("no cgroup measured it".into())
+                },
+                ..cost("t", Ok(1))
+            });
+            keep(&mut older, &c);
+        }
+        if gone_before_the_summaries {
+            older
+                .batch(|tx| tx.execute("DELETE FROM command_run WHERE id = 'a'", []))
+                .expect("gone");
+        }
+        drop(older);
+        drop(open(dir.path()));
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
         let read = read(&reader, NOW, (Listing::all(0), 0))
             .expect("read")
             .expect("kept");
-        (read.days[0].cpu, read.days[0].cpu_wall)
-    };
-    assert_eq!(day(), (ms(2_000), Some(ms(1_000))));
-    store
-        .batch(|tx| tx.execute("DELETE FROM command_run WHERE id = 'a'", []))
-        .expect("gone");
-    assert_eq!(day(), (ms(2_000), None));
+        let want = (!gone_before_the_summaries).then_some(ms(1_000));
+        assert_eq!((read.days[0].cpu, read.days[0].cpu_wall), (ms(2_000), want));
+    }
 }
 
 #[test]
@@ -775,7 +781,7 @@ fn what_was_written_reads_back_whole() {
     assert_eq!(seen.cases, ["x", "y"]);
     assert!(seen.places.iter().all(still_fails));
     assert_eq!(read.days.len(), 2);
-    assert_eq!(read.days[0].age, read.wholes[0].age);
+    assert_eq!(read.days[0].age, read.command_days[0].age);
     assert_eq!(read.days[0].first_commit.as_deref(), Some("abc"));
     assert!(
         read.days[0].full.is_empty(),

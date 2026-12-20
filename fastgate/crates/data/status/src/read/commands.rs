@@ -74,7 +74,7 @@ pub(crate) fn read(reader: &Reader, now_ms: u64, listed: &Listed) -> fastgate_di
             oldest_ms: read.oldest_ms,
             keep_days: KEEP_DAYS,
             causes: read.causes.iter().map(cause).collect(),
-            days: days(&read.wholes),
+            days: days(&read.command_days),
             targets: read.days.iter().map(target_day).collect(),
             read_at_ms: now_ms,
         }),
@@ -260,10 +260,10 @@ fn state(places: &[CausePlace], not_run: bool) -> CauseState {
     }
 }
 
-/// The commands of each day and project, newest day first.
-fn days(wholes: &[kept::WholeRow]) -> Vec<CommandDay> {
+/// The commands of each day and project, narrowed ones with the rest, newest day first.
+fn days(rows: &[kept::CommandDayRow]) -> Vec<CommandDay> {
     let mut by: BTreeMap<(u32, &str), CommandDay> = BTreeMap::new();
-    for row in wholes {
+    for row in rows {
         let day = by
             .entry((row.age, &row.project))
             .or_insert_with(|| CommandDay {
@@ -277,23 +277,34 @@ fn days(wholes: &[kept::WholeRow]) -> Vec<CommandDay> {
                 parts: CommandParts::default(),
                 parts_unknown: 0,
             });
-        match result(row.exit) {
-            outcome::PASSED => day.passed += 1,
-            outcome::FAILED => day.failed += 1,
-            outcome::INTERRUPTED => day.interrupted += 1,
-            _ => day.not_run += 1,
-        }
-        if matches!(result(row.exit), outcome::PASSED | outcome::FAILED) {
-            day.whole_ms.push(millis(row.whole));
-        }
-        match &row.parts {
-            // The time of a stopped run says nothing of how a run goes.
-            _ if result(row.exit) == outcome::INTERRUPTED => {}
-            Some(parts) => add(&mut day.parts, whole_parts(parts, row.whole)),
-            None => day.parts_unknown += 1,
-        }
+        let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        day.passed = day.passed.saturating_add(count(row.passed));
+        day.failed = day.failed.saturating_add(count(row.failed));
+        day.not_run = day.not_run.saturating_add(count(row.not_run));
+        day.interrupted = day.interrupted.saturating_add(count(row.interrupted));
+        day.whole_ms.extend(middles(&row.whole));
+        add(&mut day.parts, summed_parts(&row.parts));
+        day.parts_unknown = day.parts_unknown.saturating_add(count(row.parts_unknown));
     }
     by.into_values().collect()
+}
+
+/// Each time a spread counts, as the middle of its bucket, ascending.
+fn middles(spread: &[(i64, u64)]) -> impl Iterator<Item = u64> + '_ {
+    spread.iter().flat_map(|&(bucket, n)| {
+        let ms = kept::spread::middle_of(bucket).round() as u64;
+        (0..n).map(move |_| ms)
+    })
+}
+
+fn summed_parts(p: &kept::Parts) -> CommandParts {
+    CommandParts {
+        waited_ms: millis(p.waited),
+        ready_ms: millis(p.ready),
+        built_ms: millis(p.built),
+        tested_ms: millis(p.tested),
+        finished_ms: millis(p.finished),
+    }
 }
 
 fn add(sum: &mut CommandParts, p: CommandParts) {
@@ -328,7 +339,7 @@ fn target_day(d: &kept::DayRow) -> TargetDay {
         test_ms: millis(d.test),
         phases_unknown: d.phases_unknown,
         first_commit: d.first_commit.clone(),
-        full_ms: d.full.iter().copied().map(millis).collect(),
+        full_ms: middles(&d.full).collect(),
     }
 }
 
@@ -359,21 +370,35 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_run_adds_nothing_to_the_parts_of_its_day() {
-        let whole = |exit| kept::WholeRow {
+    fn a_day_reads_its_narrowed_and_full_commands_together_with_each_time_from_its_bucket() {
+        let row = |narrowed, passed, whole: Vec<(i64, u64)>| kept::CommandDayRow {
             age: 0,
             project: "app".into(),
-            exit,
-            whole: Duration::from_secs(9),
-            parts: Some(kept::Parts {
+            narrowed,
+            passed,
+            failed: 0,
+            not_run: 0,
+            interrupted: 1,
+            parts: kept::Parts {
                 built: Duration::from_secs(4),
                 ..kept::Parts::default()
-            }),
+            },
+            parts_unknown: 0,
+            whole,
         };
-        let day = &days(&[whole(0), whole(130)])[0];
-        assert_eq!((day.passed, day.interrupted), (1, 1));
-        assert_eq!(day.whole_ms, [9_000]);
-        assert_eq!((day.parts.built_ms, day.parts_unknown), (4_000, 0));
+        let nine = kept::spread::bucket_of(9_000);
+        let day = &days(&[
+            row(false, 2, vec![(nine, 2)]),
+            row(true, 1, vec![(nine, 1)]),
+        ])[0];
+        assert_eq!((day.passed, day.interrupted), (3, 2));
+        assert_eq!((day.parts.built_ms, day.parts_unknown), (8_000, 0));
+        assert_eq!(day.whole_ms.len(), 3);
+        assert!(
+            day.whole_ms.iter().all(|ms| ms.abs_diff(9_000) < 90),
+            "{:?}",
+            day.whole_ms
+        );
     }
 
     #[test]

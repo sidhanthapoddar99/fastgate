@@ -22,9 +22,11 @@ pub(crate) struct Extra {
     pub(crate) everything: u64,
     pub(crate) no_cache: u64,
     pub(crate) args_unknown: u64,
-    /// Commands an agent session ran, and those that repeated its pass before.
+    /// Commands an agent session ran, and those that repeated its pass before among every run,
+    /// and among its full runs only (for a full run).
     pub(crate) in_session: u64,
     pub(crate) same_again: u64,
+    pub(crate) same_again_full: u64,
 }
 
 pub(crate) struct Hour {
@@ -51,6 +53,7 @@ impl Hour {
         e.args_unknown += extra.args_unknown;
         e.in_session += extra.in_session;
         e.same_again += extra.same_again;
+        e.same_again_full += extra.same_again_full;
         self.oldest_ms = self.oldest_ms.min(started_ms);
     }
 }
@@ -65,9 +68,9 @@ pub(super) fn upsert(tx: &Transaction<'_>, key: &HourKey, hour: &Hour) -> rusqli
            interrupted, whole_ns, waited_ns, built_ns, tested_ns, parts_unknown, tests,
            tests_unknown, reused, saved_ns, saved_unknown, cpu_ns, cpu_unknown, reserved_most,
            reserved_unknown, peak_most, peak_unknown, waited_memory, everything, no_cache,
-           args_unknown, in_session, same_again, oldest_ms, narrowed)
+           args_unknown, in_session, same_again, oldest_ms, narrowed, same_again_full)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-           ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)
+           ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)
          ON CONFLICT (day, hour, starter, project, narrowed) DO UPDATE SET
            runs = runs + excluded.runs, passed = passed + excluded.passed,
            failed = failed + excluded.failed, not_run = not_run + excluded.not_run,
@@ -90,6 +93,7 @@ pub(super) fn upsert(tx: &Transaction<'_>, key: &HourKey, hour: &Hour) -> rusqli
            args_unknown = args_unknown + excluded.args_unknown,
            in_session = in_session + excluded.in_session,
            same_again = same_again + excluded.same_again,
+           same_again_full = same_again_full + excluded.same_again_full,
            oldest_ms = min(oldest_ms, excluded.oldest_ms)",
     )?
     .execute(params![
@@ -126,6 +130,7 @@ pub(super) fn upsert(tx: &Transaction<'_>, key: &HourKey, hour: &Hour) -> rusqli
         int(e.same_again),
         hour.oldest_ms,
         key.narrowed,
+        int(e.same_again_full),
     ])?;
     Ok(())
 }

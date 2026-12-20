@@ -2,9 +2,8 @@
 //! narrowed runs apart, read from the hours' summaries with the queued commands added; the hours
 //! of a day are added into it here.
 
-use super::{Ages, HOUR_DAYS};
+use super::{Ages, HOUR_DAYS, Summed};
 use crate::commands::read::{duration, unsigned};
-use crate::commands::sums::Added;
 use rusqlite::{Connection, Row, params};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -161,24 +160,13 @@ type Order = (u32, Reverse<Option<u8>>, String, String, bool);
 
 pub(super) fn read(
     conn: &Connection,
-    (today, ages): (&str, &mut Ages),
-    queued: &Added,
+    ages: &mut Ages,
+    (stored, queued): Summed<'_>,
     most: usize,
 ) -> rusqlite::Result<Lists> {
     let mut found: BTreeMap<Order, (Bucket, i64)> = BTreeMap::new();
-    let mut statement = conn.prepare_cached(SQL)?;
-    let mut rows = statement.query(params![today, HOUR_DAYS])?;
-    while let Some(row) = rows.next()? {
-        let bucket = Bucket {
-            age: row.get(0)?,
-            day: row.get(1)?,
-            hour: row.get(2)?,
-            starter: row.get(3)?,
-            project: row.get(4)?,
-            narrowed: row.get(5)?,
-            sums: sums(row, 6)?,
-        };
-        found.insert(order(&bucket), (bucket, row.get(28)?));
+    if stored {
+        read_stored(conn, ages.today(), &mut found)?;
     }
     for (key, hour) in &queued.hours {
         let Some(age) = ages.of(conn, &key.day)? else {
@@ -211,6 +199,28 @@ pub(super) fn read(
     }
     lists.days.sort_by_key(day_key);
     Ok(lists)
+}
+
+fn read_stored(
+    conn: &Connection,
+    today: &str,
+    found: &mut BTreeMap<Order, (Bucket, i64)>,
+) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare_cached(SQL)?;
+    let mut rows = statement.query(params![today, HOUR_DAYS])?;
+    while let Some(row) = rows.next()? {
+        let bucket = Bucket {
+            age: row.get(0)?,
+            day: row.get(1)?,
+            hour: row.get(2)?,
+            starter: row.get(3)?,
+            project: row.get(4)?,
+            narrowed: row.get(5)?,
+            sums: sums(row, 6)?,
+        };
+        found.insert(order(&bucket), (bucket, row.get(28)?));
+    }
+    Ok(())
 }
 
 fn order(b: &Bucket) -> Order {

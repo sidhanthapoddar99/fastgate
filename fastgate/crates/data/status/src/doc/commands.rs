@@ -255,7 +255,8 @@ pub struct CommandDay {
     pub failed: u32,
     pub not_run: u32,
     pub interrupted: u32,
-    /// How long each command took, oldest first, without those that were stopped or could not run.
+    /// How long each command took, about, from the bucket it is counted in, ascending, without
+    /// those that were stopped or could not run.
     pub whole_ms: Vec<u64>,
     /// The sum of every command's parts, without the stopped ones and the `parts_unknown` that could
     /// not say.
@@ -298,6 +299,7 @@ pub struct TargetDay {
     pub phases_wall_ms: Option<u64>,
     /// The commit of the day's first run.
     pub first_commit: Option<String>,
-    /// How long each pass of the whole target took, oldest first.
+    /// How long each pass of the whole target took, about, from the bucket it is counted in,
+    /// ascending.
     pub full_ms: Vec<u64>,
 }

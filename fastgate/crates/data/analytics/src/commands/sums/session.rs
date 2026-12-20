@@ -46,20 +46,28 @@ struct Project {
 }
 
 impl Session {
-    /// The session as the store keeps it, or a new one.
-    pub(super) fn load(conn: &Connection, key: &str) -> rusqlite::Result<Self> {
+    /// The session's fold over its full runs only, or over every run, as the store keeps it, or a
+    /// new one.
+    pub(super) fn load(
+        conn: &Connection,
+        (key, full_only): (&str, bool),
+    ) -> rusqlite::Result<Self> {
         let found = conn
-            .prepare_cached("SELECT day, last_ms FROM session_state WHERE session = ?1")?
-            .query_row([key], |row| Ok((row.get(0)?, row.get(1)?)))
+            .prepare_cached(
+                "SELECT day, last_ms FROM session_state WHERE session = ?1 AND full_only = ?2",
+            )?
+            .query_row(params![key, full_only], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .optional()?;
         let Some((day, last_ms)) = found else {
             return Ok(Self::default());
         };
         let mut statement = conn.prepare_cached(
             "SELECT project, passed_commit, passed_args, streak FROM session_project
-             WHERE session = ?1 ORDER BY project",
+             WHERE session = ?1 AND full_only = ?2 ORDER BY project",
         )?;
-        let projects = statement.query_map([key], |row| {
+        let projects = statement.query_map(params![key, full_only], |row| {
             let commit: Option<String> = row.get(1)?;
             let args: Option<String> = row.get(2)?;
             Ok(Project {
@@ -76,24 +84,31 @@ impl Session {
     }
 
     /// Keeps the session as it stands.
-    pub(super) fn save(&self, tx: &Transaction<'_>, key: &str) -> rusqlite::Result<()> {
+    pub(super) fn save(
+        &self,
+        tx: &Transaction<'_>,
+        (key, full_only): (&str, bool),
+    ) -> rusqlite::Result<()> {
         let Some(last_ms) = self.last_ms else {
             return Ok(());
         };
         tx.prepare_cached(
-            "INSERT INTO session_state (session, day, last_ms) VALUES (?1, ?2, ?3)
-             ON CONFLICT (session) DO UPDATE SET day = excluded.day, last_ms = excluded.last_ms",
+            "INSERT INTO session_state (session, full_only, day, last_ms) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (session, full_only) DO UPDATE SET day = excluded.day,
+               last_ms = excluded.last_ms",
         )?
-        .execute(params![key, self.day, last_ms])?;
+        .execute(params![key, full_only, self.day, last_ms])?;
         for p in &self.projects {
             let (commit, args) = p.passed.as_ref().map(|(c, a)| (c, a)).unzip();
             tx.prepare_cached(
-                "INSERT INTO session_project (session, project, passed_commit, passed_args, streak)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (session, project) DO UPDATE SET passed_commit = excluded.passed_commit,
-                   passed_args = excluded.passed_args, streak = excluded.streak",
+                "INSERT INTO session_project (session, full_only, project, passed_commit,
+                   passed_args, streak)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT (session, full_only, project) DO UPDATE SET
+                   passed_commit = excluded.passed_commit, passed_args = excluded.passed_args,
+                   streak = excluded.streak",
             )?
-            .execute(params![key, p.name, commit, args, p.streak])?;
+            .execute(params![key, full_only, p.name, commit, args, p.streak])?;
         }
         Ok(())
     }

@@ -5,10 +5,9 @@
 //! is told without narrowed runs and with them, because distinct sessions and medians cannot be
 //! added from the two halves.
 
-use super::Ages;
+use super::{Ages, Summed};
 use crate::commands::KEEP_DAYS;
 use crate::commands::read::unsigned;
-use crate::commands::sums::Added;
 use crate::commands::sums::spread::{median, middle_of};
 use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,29 +88,28 @@ impl View {
 /// Each starter's two views in one range: `[full runs, every run]`.
 type Views = BTreeMap<String, [View; 2]>;
 
-/// The views a row of narrowed runs or of full ones adds to: every run, and full runs only.
-fn views_of(views: &mut [View; 2], narrowed: bool) -> impl Iterator<Item = &mut View> {
-    views
-        .iter_mut()
-        .enumerate()
-        .filter(move |(at, _)| *at == 1 || !narrowed)
-        .map(|(_, v)| v)
+/// Where a fold's numbers go: the fold over full runs only is the first view.
+fn view_of(full_only: bool) -> usize {
+    usize::from(!full_only)
 }
 
 pub(super) fn read(
     conn: &Connection,
-    (today, ages): (&str, &mut Ages),
-    queued: &Added,
+    ages: &mut Ages,
+    (stored, queued): Summed<'_>,
 ) -> rusqlite::Result<Vec<StarterSums>> {
     let mut out = Vec::new();
+    let today = ages.today().to_owned();
     for days in RANGES {
-        let range = (today, format!("-{} days", days - 1));
-        let range = (range.0, range.1.as_str());
+        let back = format!("-{} days", days - 1);
+        let range = (today.as_str(), back.as_str());
         let mut by = Views::new();
-        counts(conn, range, &mut by)?;
-        sessions(conn, range, &mut by)?;
-        spreads(conn, range, &mut by)?;
-        add_queued(conn, (range, ages, days), queued, &mut by)?;
+        if stored {
+            counts(conn, range, &mut by)?;
+            sessions(conn, range, &mut by)?;
+            spreads(conn, range, &mut by)?;
+        }
+        add_queued(conn, (range, ages, days), (stored, queued), &mut by)?;
         for (starter, views) in &by {
             for (view, narrowed) in views.iter().zip([false, true]) {
                 if view.runs > 0 {
@@ -126,7 +124,7 @@ pub(super) fn read(
 fn counts(conn: &Connection, (today, back): (&str, &str), by: &mut Views) -> rusqlite::Result<()> {
     let mut statement = conn.prepare_cached(&format!(
         "SELECT starter, narrowed, sum(runs), sum(failed), sum(in_session), sum(everything),
-           sum(no_cache), sum(args_unknown), sum(same_again)
+           sum(no_cache), sum(args_unknown), sum(same_again), sum(same_again_full)
          FROM hour_sum WHERE {IN_RANGE} GROUP BY starter, narrowed"
     ))?;
     let mut rows = statement.query(params![today, back])?;
@@ -139,25 +137,30 @@ fn counts(conn: &Connection, (today, back): (&str, &str), by: &mut Views) -> rus
             count(5)?,
             count(6)?,
             count(7)?,
-            count(8)?,
         ];
         let views = by.entry(row.get(0)?).or_default();
-        for v in views_of(views, row.get(1)?) {
-            add_counts(v, numbers);
-        }
+        add_both(views, row.get(1)?, numbers, [count(9)?, count(8)?]);
     }
     Ok(())
 }
 
-/// Adds runs, failed, in a session, everything, no cache, arguments unknown and repeats.
-fn add_counts(v: &mut View, [runs, failed, in_session, all, no_cache, unknown, again]: [u64; 7]) {
-    v.runs += runs;
-    v.failed += failed;
-    v.in_session += in_session;
-    v.everything += all;
-    v.no_cache += no_cache;
-    v.args_unknown += unknown;
-    v.same_again += again;
+/// Adds runs, failed, in a session, everything, no cache and arguments unknown to both views of
+/// full runs, or to the view of every run of narrowed ones, with the repeats each view's own fold
+/// counted: `[among full runs, among every run]`.
+fn add_both(views: &mut [View; 2], narrowed: bool, numbers: [u64; 6], again: [u64; 2]) {
+    for (at, v) in views.iter_mut().enumerate() {
+        if at == 0 && narrowed {
+            continue;
+        }
+        let [runs, failed, in_session, all, no_cache, unknown] = numbers;
+        v.runs += runs;
+        v.failed += failed;
+        v.in_session += in_session;
+        v.everything += all;
+        v.no_cache += no_cache;
+        v.args_unknown += unknown;
+        v.same_again += again[at];
+    }
 }
 
 fn sessions(
@@ -181,17 +184,15 @@ fn sessions(
 
 fn spreads(conn: &Connection, (today, back): (&str, &str), by: &mut Views) -> rusqlite::Result<()> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT starter, narrowed, kind, bucket, sum(n) FROM starter_spread WHERE {IN_RANGE}
-         GROUP BY starter, narrowed, kind, bucket"
+        "SELECT starter, full_only, kind, bucket, sum(n) FROM starter_spread WHERE {IN_RANGE}
+         GROUP BY starter, full_only, kind, bucket"
     ))?;
     let mut rows = statement.query(params![today, back])?;
     while let Some(row) = rows.next()? {
         let kind: String = row.get(2)?;
         let (bucket, n): (i64, u64) = (row.get(3)?, unsigned(row.get(4)?));
         let views = by.entry(row.get(0)?).or_default();
-        for v in views_of(views, row.get(1)?) {
-            add_spread(v, &kind, bucket, n);
-        }
+        add_spread(&mut views[view_of(row.get(1)?)], &kind, bucket, n);
     }
     Ok(())
 }
@@ -209,7 +210,7 @@ fn add_spread(v: &mut View, kind: &str, bucket: i64, n: u64) {
 fn add_queued(
     conn: &Connection,
     ((today, back), ages, days): ((&str, &str), &mut Ages, u32),
-    queued: &Added,
+    (stored, queued): Summed<'_>,
     by: &mut Views,
 ) -> rusqlite::Result<()> {
     let mut in_range =
@@ -225,24 +226,26 @@ fn add_queued(
                 e.everything,
                 e.no_cache,
                 e.args_unknown,
-                e.same_again,
             ];
-            for v in views_of(by.entry(key.starter.clone()).or_default(), key.narrowed) {
-                add_counts(v, numbers);
-            }
+            let views = by.entry(key.starter.clone()).or_default();
+            add_both(
+                views,
+                key.narrowed,
+                numbers,
+                [e.same_again_full, e.same_again],
+            );
         }
     }
-    for ((day, starter, narrowed, kind, bucket), n) in &queued.spreads {
+    for ((day, starter, full_only, kind, bucket), n) in &queued.spreads {
         if in_range(day)? {
-            for v in views_of(by.entry(starter.clone()).or_default(), *narrowed) {
-                add_spread(v, kind, *bucket, unsigned(*n));
-            }
+            let views = by.entry(starter.clone()).or_default();
+            add_spread(&mut views[view_of(*full_only)], kind, *bucket, unsigned(*n));
         }
     }
-    let mut kept = conn.prepare_cached(&format!(
+    let kept = format!(
         "SELECT EXISTS (SELECT 1 FROM session_day WHERE {IN_RANGE} AND starter = ?3
            AND session = ?4 AND narrowed <= ?5)"
-    ))?;
+    );
     let mut counted: BTreeSet<(&str, &str, bool)> = BTreeSet::new();
     for (day, starter, narrowed, session) in &queued.session_days {
         if !in_range(day)? {
@@ -253,8 +256,12 @@ fn add_queued(
             if (*narrowed && !every) || !counted.insert((starter, session, every)) {
                 continue;
             }
-            let found: bool =
-                kept.query_row(params![today, back, starter, session, every], |r| r.get(0))?;
+            let found: bool = match stored {
+                true => conn
+                    .prepare_cached(&kept)?
+                    .query_row(params![today, back, starter, session, every], |r| r.get(0))?,
+                false => false,
+            };
             if !found {
                 by.entry(starter.clone()).or_default()[at].sessions += 1;
             }

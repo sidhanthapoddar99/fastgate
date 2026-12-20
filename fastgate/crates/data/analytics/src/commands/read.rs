@@ -10,9 +10,11 @@ pub use activity::{Activity, Bucket, MOST_BUCKETS, StarterSums, Sums, activity};
 use super::disk::Last;
 use super::{Cause, Command, Measured, Parts};
 use crate::Reader;
-use crate::store::COMMANDS_SCHEMA;
+use crate::commands::sums::{self, Source};
+use crate::store::{COMMANDS_SCHEMA, SUMMARIES_SCHEMA};
 use fastgate_diag::{Diagnostic, codes::home as code};
 use rusqlite::{Connection, Row};
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// What the store keeps of every command, read in one snapshot.
@@ -30,7 +32,7 @@ pub struct Read {
     pub oldest_ms: Option<i64>,
     /// The causes seen last, newest first.
     pub causes: Vec<Seen>,
-    pub wholes: Vec<WholeRow>,
+    pub command_days: Vec<CommandDayRow>,
     pub days: Vec<DayRow>,
     pub disks: Vec<DiskDay>,
     /// Each disk's newest reading.
@@ -111,15 +113,24 @@ pub struct Passed {
     pub commit: Option<String>,
 }
 
-/// How long one command took and how it ended.
+/// The commands of one project that ended on one day, narrowed ones apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WholeRow {
-    /// How many days before today it ended.
+pub struct CommandDayRow {
+    /// How many days before today they ended.
     pub age: u32,
     pub project: String,
-    pub exit: u8,
-    pub whole: Duration,
-    pub parts: Option<Parts>,
+    /// They were given `--filter` or `--case`.
+    pub narrowed: bool,
+    pub passed: u64,
+    pub failed: u64,
+    pub not_run: u64,
+    pub interrupted: u64,
+    /// The sums of the parts, without the stopped commands and those `parts_unknown` counts.
+    pub parts: Parts,
+    pub parts_unknown: u64,
+    /// How long the passed and failed ones took, in milliseconds, as counts per bucket of
+    /// [`crate::commands::spread`], ascending.
+    pub whole: Vec<(i64, u64)>,
 }
 
 /// One day's totals of one target in one worktree. A sum leaves out the runs its `_unknown`
@@ -152,8 +163,9 @@ pub struct DayRow {
     pub phases_wall: Option<Duration>,
     /// The commit of the day's first run here.
     pub first_commit: Option<String>,
-    /// How long each pass of the whole target took, oldest first.
-    pub full: Vec<Duration>,
+    /// How long the passes of the whole target took, in milliseconds, as counts per bucket of
+    /// [`crate::commands::spread`], ascending.
+    pub full: Vec<(i64, u64)>,
 }
 
 /// What one disk took on one day.
@@ -199,26 +211,69 @@ fn read_rows(
     (commands, causes): (Listing<'_>, usize),
 ) -> rusqlite::Result<Read> {
     let today = today(conn, now_ms)?;
-    let (kept, oldest_ms, ahead) = conn.query_row(
-        "SELECT count(*) FILTER (WHERE started_ms < ?1),
-           min(started_ms) FILTER (WHERE started_ms < ?1),
-           count(*) FILTER (WHERE started_ms >= ?1)
-         FROM command_run",
+    // A count of the whole table needs no row read; the ones ahead and the oldest are found along
+    // the index of starts.
+    let (all, oldest_ms, ahead) = conn.query_row(
+        "SELECT (SELECT count(*) FROM command_run),
+           (SELECT min(started_ms) FROM command_run WHERE started_ms < ?1),
+           (SELECT count(*) FROM command_run WHERE started_ms >= ?1)",
         [today.ends_ms],
         |row| Ok((unsigned(row.get(0)?), row.get(1)?, unsigned(row.get(2)?))),
     )?;
+    let (source, stored) = match written >= SUMMARIES_SCHEMA {
+        true => (Source::Queued, true),
+        false => (Source::Every(written), false),
+    };
+    let added = sums::fold(conn, source)?;
+    let mut ages = Ages::new(&today.day);
+    let summed = (stored, &added);
     Ok(Read {
         commands: recent::recent(conn, written, commands, today.ends_ms)?,
         ahead,
-        kept,
+        kept: all.saturating_sub(ahead),
         oldest_ms,
         causes: causes::seen(conn, causes, today.ends_ms)?,
-        wholes: days::wholes(conn, &today.day)?,
-        days: days::days(conn, &today.day)?,
+        command_days: days::commands(conn, &mut ages, summed)?,
+        days: days::days(conn, &mut ages, summed)?,
         disks: days::disks(conn, &today.day)?,
         disk_last: days::last(conn)?,
         today,
     })
+}
+
+/// Days before today of the days summaries are kept under, asked of SQLite's calendar once each.
+pub(crate) struct Ages {
+    today: String,
+    known: HashMap<String, Option<u32>>,
+}
+
+impl Ages {
+    pub(crate) fn new(today: &str) -> Self {
+        Self {
+            today: today.to_owned(),
+            known: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn today(&self) -> &str {
+        &self.today
+    }
+
+    /// How many days before today `day` is. `None` for a day after today, which a clock that was
+    /// ahead wrote, and which is not read until it comes.
+    pub(crate) fn of(&mut self, conn: &Connection, day: &str) -> rusqlite::Result<Option<u32>> {
+        if let Some(age) = self.known.get(day) {
+            return Ok(*age);
+        }
+        let age: i64 = conn.query_row(
+            "SELECT CAST(julianday(?1) - julianday(?2) AS INTEGER)",
+            [&self.today, day],
+            |row| row.get(0),
+        )?;
+        let age = u32::try_from(age).ok();
+        self.known.insert(day.to_owned(), age);
+        Ok(age)
+    }
 }
 
 /// Today on this computer's calendar at `now_ms`.

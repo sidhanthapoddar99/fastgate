@@ -49,6 +49,7 @@ fn varied() -> Vec<Command> {
                     ..Parts::default()
                 });
             }
+            c.filter = (n % 8 == 5).then(|| "--filter api".into());
             c.grant_bytes = (n % 3 != 0).then_some(u64::try_from(n).expect("small") * 1_000);
             c.wait_kind = (n % 6 == 0).then(|| "memory".into());
             c.targets.push(measured("t1"));
@@ -217,4 +218,158 @@ fn a_narrowed_run_is_summed_apart_and_each_starter_is_told_without_and_with_it()
     );
     assert_eq!((with.runs, with.sessions), (2, Some(1)));
     assert!(with.gap.is_some(), "a minute between the two");
+}
+
+/// The day lists of the commands read, from a store at `dir`.
+fn day_lists(
+    dir: &Path,
+) -> (
+    Vec<crate::commands::CommandDayRow>,
+    Vec<crate::commands::DayRow>,
+) {
+    let reader = Reader::open(&dir.join("store.sqlite"), MIGRATIONS).expect("reader");
+    let listing = crate::commands::Listing::all(0);
+    let read = crate::commands::read(&reader, NOW, (listing, 0))
+        .expect("read")
+        .expect("kept");
+    (read.command_days, read.days)
+}
+
+#[test]
+fn the_day_lists_agree_kept_one_at_a_time_filled_at_once_or_folded_from_an_older_store() {
+    let commands = varied();
+    let one_by_one = tempfile::tempdir().expect("temp");
+    let mut ours = store(one_by_one.path());
+    for c in &commands {
+        keep(&mut ours, c);
+    }
+    let older_only = tempfile::tempdir().expect("temp");
+    let mut old = older(older_only.path());
+    for c in &commands {
+        keep(&mut old, c);
+    }
+    drop(old);
+    let want = day_lists(one_by_one.path());
+    assert_eq!(
+        day_lists(older_only.path()),
+        want,
+        "folded from every kept command"
+    );
+    let (last, before) = commands.split_last().expect("commands");
+    let filled = tempfile::tempdir().expect("temp");
+    let mut old = older(filled.path());
+    for c in before {
+        keep(&mut old, c);
+    }
+    drop(old);
+    keep(&mut store(filled.path()), last);
+    assert_eq!(day_lists(filled.path()), want, "filled at once");
+    let (command_days, days) = want;
+    let runs: u64 = command_days
+        .iter()
+        .map(|d| d.passed + d.failed + d.not_run + d.interrupted)
+        .sum();
+    assert_eq!(runs, commands.len() as u64);
+    assert!(command_days.iter().any(|d| d.narrowed) && command_days.iter().any(|d| !d.narrowed));
+    assert!(
+        days.iter()
+            .filter(|d| d.runs > 0)
+            .all(|d| d.first_commit.is_some())
+    );
+    assert!(days.iter().any(|d| !d.full.is_empty()));
+}
+
+/// A stopped command's time says nothing of how a run goes, so it adds no parts, and only a pass
+/// or a failure adds a whole time.
+#[test]
+fn a_stopped_command_adds_no_parts_and_no_whole_time_to_its_day() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut ours = store(dir.path());
+    let at = midnight() + 10 * HOUR;
+    let mut stopped = command("stopped", at + MINUTE);
+    stopped.exit = 130;
+    let mut unsplit = command("unsplit", at + 2 * MINUTE);
+    (unsplit.exit, unsplit.parts) = (1, Err("left out".into()));
+    for c in [&command("passed", at), &stopped, &unsplit] {
+        keep(&mut ours, c);
+    }
+    let (days, _) = day_lists(dir.path());
+    let [day] = days.as_slice() else {
+        panic!("{days:?}")
+    };
+    assert_eq!((day.passed, day.failed, day.interrupted), (1, 1, 1));
+    assert_eq!(
+        (day.parts.tested, day.parts_unknown),
+        (Duration::from_secs(4), 1)
+    );
+    let wholes: u64 = day.whole.iter().map(|(_, n)| n).sum();
+    assert_eq!(wholes, 2);
+}
+
+/// Without narrowed runs, a session reads as if they never ran: a narrowed pass between a full
+/// failure and a full pass neither ends the full streak nor shortens the full runs' gap.
+#[test]
+fn narrowed_runs_between_full_ones_leave_the_full_runs_figures_alone() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut ours = store(dir.path());
+    let at = midnight() + 10 * HOUR;
+    let mut failed = command("full-failed", at);
+    failed.exit = 1;
+    let mut narrowed = command("narrowed-passed", at + MINUTE);
+    narrowed.filter = Some("--filter api".into());
+    let passed = command("full-passed", at + 2 * MINUTE);
+    for c in [&failed, &narrowed, &passed] {
+        keep(&mut ours, c);
+    }
+    let read = read(dir.path());
+    let today = |narrowed: bool| {
+        let found = read
+            .starters
+            .iter()
+            .find(|s| s.days == 1 && s.narrowed == narrowed);
+        found.expect("the agent today").clone()
+    };
+    let secs = |s: &crate::commands::StarterSums| s.gap.expect("a gap").as_secs_f64();
+    let (full, every) = (today(false), today(true));
+    assert_eq!(
+        full.to_green,
+        Some(1.0),
+        "the full pass ended the full failure"
+    );
+    assert!(
+        (secs(&full) - 120.0).abs() < 3.0,
+        "full runs 2 minutes apart: {}",
+        secs(&full)
+    );
+    assert_eq!(
+        every.to_green,
+        Some(1.0),
+        "the narrowed pass ended it among every run"
+    );
+    assert!(
+        (secs(&every) - 60.0).abs() < 2.0,
+        "every run a minute apart: {}",
+        secs(&every)
+    );
+}
+
+/// A view of this build opened on a store the build before wrote, before any command of this
+/// build has run, reads the analytics from every kept command.
+#[test]
+fn a_store_the_build_before_wrote_reads_its_analytics_before_this_builds_first_command() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut old = older(dir.path());
+    for c in varied() {
+        keep(&mut old, &c);
+    }
+    drop(old);
+    let theirs = activity(&reader(dir.path()), NOW)
+        .expect("read")
+        .expect("read from every kept command");
+    let ours = tempfile::tempdir().expect("temp");
+    let mut store = store(ours.path());
+    for c in varied() {
+        keep(&mut store, &c);
+    }
+    assert_eq!(theirs, read(ours.path()));
 }

@@ -3,13 +3,15 @@
 //!
 //! An older build writes commands too and knows none of this, so every new command is queued in
 //! `command_unsummed` by a trigger, whichever build writes it. A build that knows the summaries
-//! adds every queued command in the transaction of its own, and a reader that finds the queue not
-//! empty knows the summaries are behind. The step queues every kept command, so the first command
-//! after it fills the summaries from what is kept.
+//! adds every queued command in the transaction of its own, and a reader folds the queue in memory
+//! the same way. The step queues every kept command, so the first command after it fills the
+//! summaries from what is kept.
 //!
 //! A run given `--filter` or `--case`, which keeps that text in `command_run.filter`, is narrowed,
-//! and is summed apart from the full runs, so a view can leave narrowed runs out. A gap or a streak
-//! counts as narrowed when the run that ends it is.
+//! and is summed apart from the full runs, so a view can leave narrowed runs out. A session is
+//! folded twice, over its full runs only (`full_only` 1) and over every run (0), because a
+//! narrowed run between two full ones would otherwise end a full streak, shorten a full gap or
+//! break a full repeat.
 //!
 //! A day's summaries go with the day: every build that drops a day from `command_day` drops them,
 //! through the trigger on it.
@@ -56,6 +58,7 @@ CREATE TABLE hour_sum (
   args_unknown INTEGER NOT NULL,
   in_session INTEGER NOT NULL,
   same_again INTEGER NOT NULL,
+  same_again_full INTEGER NOT NULL,
   oldest_ms INTEGER NOT NULL,
   PRIMARY KEY (day, hour, starter, project, narrowed)
 ) STRICT, WITHOUT ROWID;
@@ -69,26 +72,83 @@ CREATE TABLE session_day (
 CREATE TABLE starter_spread (
   day TEXT NOT NULL,
   starter TEXT NOT NULL,
-  narrowed INTEGER NOT NULL CHECK (narrowed IN (0, 1)),
+  full_only INTEGER NOT NULL CHECK (full_only IN (0, 1)),
   kind TEXT NOT NULL CHECK (kind IN ('gap', 'green')),
   bucket INTEGER NOT NULL,
   n INTEGER NOT NULL,
-  PRIMARY KEY (day, starter, narrowed, kind, bucket)
+  PRIMARY KEY (day, starter, full_only, kind, bucket)
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE session_state (
-  session TEXT PRIMARY KEY NOT NULL,
+  session TEXT NOT NULL,
+  full_only INTEGER NOT NULL CHECK (full_only IN (0, 1)),
   day TEXT NOT NULL,
-  last_ms INTEGER NOT NULL
+  last_ms INTEGER NOT NULL,
+  PRIMARY KEY (session, full_only)
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE session_project (
-  session TEXT NOT NULL REFERENCES session_state (session) ON DELETE CASCADE,
+  session TEXT NOT NULL,
+  full_only INTEGER NOT NULL,
   project TEXT NOT NULL,
   passed_commit TEXT,
   passed_args TEXT,
   streak INTEGER,
-  PRIMARY KEY (session, project)
+  PRIMARY KEY (session, full_only, project),
+  FOREIGN KEY (session, full_only) REFERENCES session_state (session, full_only)
+    ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE TABLE day_command (
+  day TEXT NOT NULL,
+  project TEXT NOT NULL,
+  narrowed INTEGER NOT NULL CHECK (narrowed IN (0, 1)),
+  passed INTEGER NOT NULL,
+  failed INTEGER NOT NULL,
+  not_run INTEGER NOT NULL,
+  interrupted INTEGER NOT NULL,
+  waited_ns INTEGER NOT NULL,
+  ready_ns INTEGER NOT NULL,
+  built_ns INTEGER NOT NULL,
+  tested_ns INTEGER NOT NULL,
+  finished_ns INTEGER NOT NULL,
+  parts_unknown INTEGER NOT NULL,
+  PRIMARY KEY (day, project, narrowed)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE day_whole_spread (
+  day TEXT NOT NULL,
+  project TEXT NOT NULL,
+  narrowed INTEGER NOT NULL CHECK (narrowed IN (0, 1)),
+  bucket INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  PRIMARY KEY (day, project, narrowed, bucket)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE target_day (
+  day TEXT NOT NULL,
+  project TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  worktree TEXT NOT NULL,
+  first_ms INTEGER,
+  first_commit TEXT,
+  cpu_runs INTEGER NOT NULL,
+  cpu_wall_ns INTEGER NOT NULL,
+  phases_runs INTEGER NOT NULL,
+  phases_wall_ns INTEGER NOT NULL,
+  PRIMARY KEY (day, project, kind, target, worktree)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE target_full_spread (
+  day TEXT NOT NULL,
+  project TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  worktree TEXT NOT NULL,
+  bucket INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  PRIMARY KEY (day, project, kind, target, worktree, bucket)
 ) STRICT, WITHOUT ROWID;
 CREATE TRIGGER sums_of_a_dropped_day AFTER DELETE ON command_day BEGIN
+  DELETE FROM day_command WHERE day = OLD.day;
+  DELETE FROM day_whole_spread WHERE day = OLD.day;
+  DELETE FROM target_day WHERE day = OLD.day;
+  DELETE FROM target_full_spread WHERE day = OLD.day;
   DELETE FROM hour_sum WHERE day = OLD.day;
   DELETE FROM session_day WHERE day = OLD.day;
   DELETE FROM starter_spread WHERE day = OLD.day;
