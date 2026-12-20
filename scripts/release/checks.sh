@@ -71,6 +71,13 @@ typecheck() {
   done
 }
 
+# The tests start in a scope of the user's systemd with swap off, as scripts/common/memory-scope.sh
+# starts them on a workstation. A GitHub runner starts the job in a system service and has swap.
+# There a test cannot move a process between its own cgroups, a run's slice takes another name, and
+# fastgate rightly refuses FASTGATE_GUARD=off. No memory lid: the runner holds nothing else.
+user_scope=(systemd-run --user --scope --quiet --expand-environment=no -p MemorySwapMax=0 --)
+user_scope_works() { bare "${user_scope[@]}" true >/dev/null 2>&1; }
+
 # tests <filters…> — cargo test narrowed to --only and --skip. libtest runs a test whose name holds
 # one of the --only filters, or any test when there is none, and leaves out every test whose name
 # holds a --skip filter, in each test program and doctest. cargo test exits 0 when the filters match
@@ -86,7 +93,9 @@ tests() {
     esac
   done
   output="$scratch/tests.log"
-  ( umask 077 && cd "$APP" && bare NO_COLOR=1 \
+  user_scope_works \
+    || { err "the tests need a user systemd scope, and systemd-run --user could not start one"; exit 3; }
+  ( umask 077 && cd "$APP" && bare NO_COLOR=1 "${user_scope[@]}" \
       cargo test --workspace --locked --no-fail-fast -- ${only[@]+"${only[@]}"} ${args[@]+"${args[@]}"} ) \
     >"$output" 2>&1 || result=$?
   cat -- "$output"
