@@ -8,6 +8,7 @@ mod cover;
 mod glob;
 mod moved;
 mod node;
+mod observed;
 mod output;
 mod packages;
 mod python;
@@ -30,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use walk::Walk;
+pub use observed::Observation;
 pub use walk::runs as is_program;
 
 /// Files that tools and editors leave, and that no test reads.
@@ -211,6 +213,9 @@ impl Files {
     /// Asks Git what it ignores now.
     pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {
         let _timer = fastgate_base::trace::span("cache_ignored_list");
+        fastgate_base::trace::record_ignored_inventory();
+        #[cfg(test)]
+        super::tests::read_on_disk(super::tests::OnDisk::Inventory, &self.root);
         let (mut entries, mut empty) = (Vec::new(), Vec::new());
         for tree in &self.trees {
             let ignored = tree.ignored(until)?;
@@ -242,17 +247,19 @@ impl Files {
         wanted: &Wanted,
         until: Instant,
     ) -> Result<Ignored, Unkeyable> {
-        self.ignored_for(entries, wanted, until, None)
+        self.ignored_for(entries, wanted, until, (None, &Arc::default()))
     }
 
+    /// The ignored state as [`Files::ignored`] gives it, for a boundary's `scope`, reading the disk
+    /// through `observed`, which the walks of this look's moment share.
     pub(crate) fn ignored_for(
         &self,
         entries: &Entries,
         wanted: &Wanted,
         until: Instant,
-        scope: Option<Scope>,
+        (scope, observed): (Option<Scope>, &Arc<Observation>),
     ) -> Result<Ignored, Unkeyable> {
-        self.ignored_with_change_time(entries, wanted, until, scope, cfg!(unix))
+        self.ignored_with_change_time(entries, wanted, until, (scope, observed), cfg!(unix))
     }
 
     pub(in crate::files) fn ignored_with_change_time(
@@ -260,10 +267,14 @@ impl Files {
         entries: &Entries,
         wanted: &Wanted,
         until: Instant,
-        scope: Option<Scope>,
+        (scope, observed): (Option<Scope>, &Arc<Observation>),
         change_time: bool,
     ) -> Result<Ignored, Unkeyable> {
-        let look = Arc::new(look(&self.root, &self.exclude, until));
+        let look = Look {
+            observed: Some(Arc::clone(observed)),
+            ..look(&self.root, &self.exclude, until)
+        };
+        let look = Arc::new(look);
         let globs = Globs::of(wanted, scope)?;
         let made = &wanted.made;
         let outputs = Outputs::new(
@@ -385,6 +396,7 @@ fn collect(
     change_time: bool,
 ) -> Result<Ignored, Stop> {
     let _timer = fastgate_base::trace::span("cache_ignored_walk");
+    fastgate_base::trace::record_ignored_walk();
     let mut walk = Walk::new(look, (wanted, &globs, outputs), &files.repo);
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {

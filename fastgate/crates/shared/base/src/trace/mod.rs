@@ -208,6 +208,22 @@ pub fn record_files_hashed(files: u64) {
     count(|c| c.files_hashed += files);
 }
 
+pub fn record_ignored_inventory() {
+    count(|c| c.ignored_inventories += 1);
+}
+
+pub fn record_ignored_walk() {
+    count(|c| c.ignored_walks += 1);
+}
+
+pub fn record_ignored_folder_read() {
+    count(|c| c.ignored_folder_reads += 1);
+}
+
+pub fn record_ignored_record_read() {
+    count(|c| c.ignored_record_reads += 1);
+}
+
 /// Milliseconds since the trace's clock started, at the first process of this command.
 pub fn elapsed_ms() -> f64 {
     RECORDER

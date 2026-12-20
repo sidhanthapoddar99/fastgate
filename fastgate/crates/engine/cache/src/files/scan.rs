@@ -104,6 +104,7 @@ pub(super) fn look(
         #[cfg(test)]
         hashed: super::tests::HASHED.with(Arc::clone),
         until,
+        observed: None,
     }
 }
 

@@ -366,6 +366,10 @@
         "poll_wakeups",
         "input_snapshots",
         "files_hashed",
+        "ignored_inventories",
+        "ignored_walks",
+        "ignored_folder_reads",
+        "ignored_record_reads",
         "child_processes",
         "re_execs"
       ],
@@ -388,6 +392,26 @@
           "type": "integer",
           "minimum": 0,
           "description": "Files of the checkout that reuse had to read, because the index of the last look could not vouch for them."
+        },
+        "ignored_inventories": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Ignored inventories Git listed. The views of one moment share one."
+        },
+        "ignored_walks": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Ignored walks taken. Requests with the same filters in one look share one."
+        },
+        "ignored_folder_reads": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Folders the ignored walks and package readers enumerated on disk."
+        },
+        "ignored_record_reads": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Package records the ignored walks read from disk."
         },
         "child_processes": { "type": "integer", "minimum": 0 },
         "re_execs": { "type": "integer", "minimum": 0 }

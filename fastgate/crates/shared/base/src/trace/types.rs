@@ -56,6 +56,14 @@ pub struct Counts {
     pub input_snapshots: u64,
     /// Files whose content the index of the checkout could not vouch for.
     pub files_hashed: u64,
+    /// Ignored inventories Git listed. The views of one moment share one.
+    pub ignored_inventories: u64,
+    /// Ignored walks taken. Requests with the same filters in one look share one.
+    pub ignored_walks: u64,
+    /// Folders the ignored walks and package readers enumerated on disk.
+    pub ignored_folder_reads: u64,
+    /// Package records the ignored walks read from disk.
+    pub ignored_record_reads: u64,
     pub child_processes: u64,
     pub re_execs: u64,
 }
@@ -80,6 +88,16 @@ impl Counts {
         self.poll_wakeups = self.poll_wakeups.saturating_add(other.poll_wakeups);
         self.input_snapshots = self.input_snapshots.saturating_add(other.input_snapshots);
         self.files_hashed = self.files_hashed.saturating_add(other.files_hashed);
+        self.ignored_inventories = self
+            .ignored_inventories
+            .saturating_add(other.ignored_inventories);
+        self.ignored_walks = self.ignored_walks.saturating_add(other.ignored_walks);
+        self.ignored_folder_reads = self
+            .ignored_folder_reads
+            .saturating_add(other.ignored_folder_reads);
+        self.ignored_record_reads = self
+            .ignored_record_reads
+            .saturating_add(other.ignored_record_reads);
         self.child_processes = self.child_processes.saturating_add(other.child_processes);
         self.re_execs = self.re_execs.saturating_add(other.re_execs);
     }

@@ -101,6 +101,8 @@ pub(super) struct Look {
     pub(super) exclude: fastgate_workspace::config::FastIgnore,
     pub(super) quiet: Time,
     pub(super) until: Instant,
+    /// What the ignored walks of this look's moment share, for a look that walks them.
+    pub(super) observed: Option<std::sync::Arc<super::ignored::Observation>>,
 }
 
 impl Look {

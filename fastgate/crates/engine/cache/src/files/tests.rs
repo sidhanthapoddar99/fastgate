@@ -24,6 +24,9 @@ thread_local! {
     /// The caller and its parallel readers share a counter for this test alone.
     pub(super) static HASHED: Arc<AtomicU64> = Arc::default();
     static IGNORED_LISTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// What this thread read from disk for ignored walks: Git's ignored inventory, folders and
+    /// package records, by absolute path.
+    static ON_DISK: RefCell<Vec<(OnDisk, PathBuf)>> = const { RefCell::new(Vec::new()) };
     static AFTER_LIST: RefCell<Option<Hook>> = const { RefCell::new(None) };
     static AFTER_READ: RefCell<Option<Hook>> = const { RefCell::new(None) };
     /// How many times this thread's looks asked Git for the list, and read the index on disk.
@@ -32,6 +35,23 @@ thread_local! {
 
 pub(super) fn listed_ignored(path: &str) {
     IGNORED_LISTS.with_borrow_mut(|lists| lists.push(path.to_owned()));
+}
+
+/// What an ignored walk read from disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OnDisk {
+    Inventory,
+    Folder,
+    Record,
+}
+
+pub(super) fn read_on_disk(what: OnDisk, path: &Path) {
+    ON_DISK.with_borrow_mut(|read| read.push((what, path.to_owned())));
+}
+
+/// Takes what this thread read from disk for ignored walks since the last call.
+pub(crate) fn taken_on_disk() -> Vec<(OnDisk, PathBuf)> {
+    ON_DISK.take()
 }
 
 pub(super) fn after_git_lists() {

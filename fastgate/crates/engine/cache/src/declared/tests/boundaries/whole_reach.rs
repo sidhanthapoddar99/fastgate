@@ -121,3 +121,42 @@ fn computed_consumers_share_one_complete_look_but_confirm_again() {
         [path]
     );
 }
+
+/// The scoped look of a moment, its whole-reach widening and the full checkout are views of one
+/// observation, so Git lists what it ignores once for all of them, even when they ask at once. The
+/// moment after asks again and sees an ignored file that appeared, though no listed file moved.
+#[test]
+fn the_views_of_one_moment_share_one_ignored_inventory() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+    fs::write(root.join("front/old.log"), "old").unwrap();
+    let project = project(root);
+    let mut request = request_for_project(&project, &project.root, &[]);
+    request.over = Over::Whole(Sees::Everything);
+    request.around.reach_all = true;
+    let at = boundary_look(&request).unwrap();
+    let wide = at.reaching_all(request.project, "t", deadline()).unwrap();
+    let wide = wide.expect("the boundary's look leaves docs out");
+    let full = at.checkout(deadline()).unwrap().expect("a scoped look");
+    let views: [&Listing<'_>; 3] = [&at, &wide, &full];
+    let inventories: Vec<_> = std::thread::scope(|scope| {
+        let asks: Vec<_> = views
+            .iter()
+            .map(|view| scope.spawn(|| view.ignored_entries(deadline()).unwrap()))
+            .collect();
+        asks.into_iter().map(|ask| ask.join().unwrap()).collect()
+    });
+    for other in &inventories[1..] {
+        assert!(Arc::ptr_eq(&inventories[0], other), "one inventory a moment");
+    }
+    let names = |entries: &crate::files::ignored::Entries| {
+        entries.iter().map(|(path, _)| path.to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&inventories[0]), ["front/old.log"]);
+    fs::write(root.join("front/new.log"), "new").unwrap();
+    let next = at.next(deadline()).unwrap();
+    let later = next.ignored_entries(deadline()).unwrap();
+    assert!(!Arc::ptr_eq(&inventories[0], &later), "a new moment asks again");
+    assert_eq!(names(&later), ["front/new.log", "front/old.log"]);
+}
