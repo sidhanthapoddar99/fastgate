@@ -93,15 +93,20 @@ pub(super) fn fold(found: &mut Vec<Insight>) {
         let same = split.contains(&f.target);
         same && (f.code == CONCENTRATION && f.kind == UnitKind::Test || f.code == IMBALANCE)
     };
-    let (kept, gone): (Vec<Insight>, Vec<Insight>) = std::mem::take(found)
-        .into_iter()
-        .partition(|f| !folded(f));
+    let (kept, gone): (Vec<Insight>, Vec<Insight>) =
+        std::mem::take(found).into_iter().partition(|f| !folded(f));
     *found = kept;
     for into in found.iter_mut().filter(|f| f.code == SPLIT) {
         for from in gone.iter().filter(|f| f.target == into.target) {
-            let prefix = if from.code == IMBALANCE { "gate" } else { "group" };
+            let prefix = if from.code == IMBALANCE {
+                "gate"
+            } else {
+                "group"
+            };
             for (key, value) in &from.evidence {
-                into.evidence.entry(format!("{prefix}_{key}")).or_insert(*value);
+                into.evidence
+                    .entry(format!("{prefix}_{key}"))
+                    .or_insert(*value);
             }
         }
     }

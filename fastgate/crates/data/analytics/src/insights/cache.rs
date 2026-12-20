@@ -103,7 +103,9 @@ pub(super) fn set_status(
     if set.is_some() {
         let bytes = serde_json::to_vec(&saved).map_err(io::Error::other)?;
         if bytes.len() > MAX_SNAPSHOT {
-            return Err(io::Error::other("the insight snapshot would pass its size bound"));
+            return Err(io::Error::other(
+                "the insight snapshot would pass its size bound",
+            ));
         }
         // A person's choice is flushed, because no later refresh could make it again.
         let _written = atomic::write(&path, &bytes).map_err(|why| io::Error::other(why.cause))?;

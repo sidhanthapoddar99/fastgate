@@ -110,7 +110,9 @@ fn a_status_a_person_sets_is_kept_across_refreshes() {
     let none = set_status(&home, &a, key, fixed).expect_err("no refresh wrote a file yet");
     assert_eq!(none.kind(), io::ErrorKind::NotFound);
     assert!(refresh(&home, &a, Observation::default(), deadline()).is_some());
-    let set = set_status(&home, &a, key, fixed).unwrap().expect("a key may be new");
+    let set = set_status(&home, &a, key, fixed)
+        .unwrap()
+        .expect("a key may be new");
     let unknown = track::Named::Id("00000000");
     assert!(set_status(&home, &a, unknown, fixed).unwrap().is_none());
     assert!(refresh(&home, &a, Observation::default(), deadline()).is_some());

@@ -319,8 +319,12 @@ fn a_large_target_whose_time_spreads_over_groups_is_split_by_them() {
     assert_eq!(split.evidence["groups"], 4);
     assert_eq!(split.evidence["largest_group_ms"], 60_000);
     assert!(
-        split.message.starts_with("Split suite into smaller targets by its test groups.")
-            && split.message.contains("app::integration execution 60.0s (44%)")
+        split
+            .message
+            .starts_with("Split suite into smaller targets by its test groups.")
+            && split
+                .message
+                .contains("app::integration execution 60.0s (44%)")
             && split.message.contains("tests/test_x.py 15.0s"),
         "{}",
         split.message
@@ -372,8 +376,15 @@ fn a_split_target_has_one_advice_that_keeps_the_numbers_of_the_others() {
     let found = detect(&input);
     let codes: Vec<&str> = found.iter().map(|f| f.code.as_str()).collect();
     assert!(codes.contains(&SPLIT), "{codes:?}");
-    assert!(!codes.contains(&IMBALANCE) && !codes.contains(&CONCENTRATION), "{codes:?}");
+    assert!(
+        !codes.contains(&IMBALANCE) && !codes.contains(&CONCENTRATION),
+        "{codes:?}"
+    );
     let split = found.iter().find(|f| f.code == SPLIT).expect("split");
     assert_eq!(split.evidence["gate_gate_ms"], 110_000);
-    assert!(split.evidence.contains_key("group_group_cases"), "{:?}", split.evidence);
+    assert!(
+        split.evidence.contains_key("group_group_cases"),
+        "{:?}",
+        split.evidence
+    );
 }

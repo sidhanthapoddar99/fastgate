@@ -441,7 +441,8 @@
       ],
       "strength": 24000
      }
-    ]
+    ],
+    "tracked": []
    },
    {
     "project": "harbor-3c1d2e4f5a6b",
@@ -463,7 +464,8 @@
       ],
       "strength": 1048576
      }
-    ]
+    ],
+    "tracked": []
    }
   ]
  },

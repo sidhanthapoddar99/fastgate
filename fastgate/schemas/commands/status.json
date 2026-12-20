@@ -1839,7 +1839,8 @@
                 "properties": {
                   "project": {"type": "string"},
                   "read_at_ms": {"$ref": "#/$defs/count"},
-                  "suggestions": {"type": "array", "items": {"$ref": "envelope.json#/$defs/insight"}}
+                  "suggestions": {"type": "array", "items": {"$ref": "envelope.json#/$defs/insight"}},
+                  "tracked": {"type": "array", "items": {"$ref": "envelope.json#/$defs/tracked_suggestion"}}
                 }
               }
             }

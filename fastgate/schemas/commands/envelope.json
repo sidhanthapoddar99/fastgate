@@ -186,12 +186,29 @@
         "branch": { "type": ["string", "null"], "description": "Null outside Git and at a detached HEAD." }
       }
     },
+    "tracked_suggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "id", "first_ms", "last_seen_ms", "seen", "missing", "status", "set_by", "set_ms", "last"],
+      "properties": {
+        "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across refreshes."},
+        "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The key's short form, which fastgate improve set takes."},
+        "first_ms": {"type": "integer", "minimum": 0},
+        "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "seen": {"type": "integer", "minimum": 0},
+        "missing": {"type": "integer", "minimum": 0},
+        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed"]},
+        "set_by": {"enum": ["person", "fastgate", null]},
+        "set_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "last": {"oneOf": [{"$ref": "#/$defs/insight"}, {"type": "null"}]}
+      }
+    },
     "insight": {
       "type": "object",
       "additionalProperties": false,
       "required": ["code", "target", "kind", "subject", "evidence", "message", "next", "strength"],
       "properties": {
-        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917"]},
+        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918"]},
         "target": {"type": "string", "minLength": 1},
         "kind": {"enum": ["test", "lint", "typecheck", "gate"]},
         "subject": {"type": ["string", "null"]},

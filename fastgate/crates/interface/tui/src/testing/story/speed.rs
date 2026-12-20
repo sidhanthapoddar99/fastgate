@@ -141,6 +141,7 @@ pub(super) fn insights() -> ProjectInsights {
         project: project.into(),
         read_at_ms: READ,
         suggestions,
+        tracked: Vec::new(),
     };
     ProjectInsights {
         projects: vec![

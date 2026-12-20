@@ -38,9 +38,14 @@ impl Status {
 
     /// The status a person may set by this word.
     pub fn of_word(word: &str) -> Option<Self> {
-        [Self::NotStarted, Self::InProgress, Self::Fixed, Self::Dropped]
-            .into_iter()
-            .find(|status| status.word() == word)
+        [
+            Self::NotStarted,
+            Self::InProgress,
+            Self::Fixed,
+            Self::Dropped,
+        ]
+        .into_iter()
+        .find(|status| status.word() == word)
     }
 }
 
@@ -118,7 +123,9 @@ impl Tracked {
                 }
             }
             Event::Missed(_) => {}
-            Event::Set(status, now) => (self.status, self.set) = (status, Some((SetBy::Person, now))),
+            Event::Set(status, now) => {
+                (self.status, self.set) = (status, Some((SetBy::Person, now)))
+            }
         }
         self
     }

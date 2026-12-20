@@ -76,3 +76,79 @@ boundary = 'lane-t'
         doc["insights"]
     );
 }
+
+/// The id of the one suggestion `tracked_sample` stores, which the `improve set` example names.
+pub(super) const SPLIT_ID: &str = "e9e8e150";
+
+/// A project whose stored snapshot follows one FG6918 suggestion, seen by three refreshes.
+pub(super) fn tracked_sample() -> (Sample, String) {
+    let sample = Sample::new();
+    let (doc, out) = sample.json(&["improve"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["tracked"], json!([]), "{doc}");
+    let project = doc["project"].as_str().expect("the project").to_owned();
+    let dir = Area::Runs
+        .path(&sample.home.path().join("fastgate"))
+        .join(ProjectId::explicit(&project).unwrap().folder_name())
+        .join("insights");
+    fs::create_dir_all(&dir).unwrap();
+    let split = json!({
+        "code": "FG6918", "target": "cli-tests", "kind": "test", "subject": null,
+        "evidence": {"groups": 4},
+        "message": "Split cli-tests into smaller targets by its test groups. It is long.",
+        "next": ["fastgate", "plan", "--json"], "strength": 90000
+    });
+    let stored = json!({
+        "project": project,
+        "snapshot": {
+            "read_at_ms": 5, "suggestions": [split], "new_or_worse": [],
+            "tracked": [{"key": "FG6918:test:cli-tests:", "first_ms": 1, "last_seen_ms": 5,
+                         "seen": 3, "missing": 0, "status": "not-started", "set": null,
+                         "last": split}]
+        },
+        "observations": {"gates": [], "native_units": [], "memory": []}
+    });
+    fs::write(dir.join("v2.json"), stored.to_string()).unwrap();
+    (sample, project)
+}
+
+#[test]
+fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
+    let (sample, project) = tracked_sample();
+    let (doc, out) = sample.json(&["improve"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["tracked"][0]["id"], SPLIT_ID);
+    assert_eq!(doc["tracked"][0]["seen"], 3);
+    let shown = crate::common::stdout(&sample.run(&["improve"]));
+    let line = format!(
+        "{SPLIT_ID}  not-started        3  Split cli-tests into smaller targets by its test groups\n"
+    );
+    assert!(shown.contains(&line), "{shown}");
+
+    let (doc, out) = sample.json(&["improve", "set", SPLIT_ID, "in-progress"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["set"]["status"], "in-progress");
+    assert_eq!(doc["set"]["set_by"], "person");
+    let (doc, _) = sample.json(&["status", "--machine"]);
+    let projects = doc["status"]["insights"]["projects"]
+        .as_array()
+        .expect("projects");
+    let ours = projects
+        .iter()
+        .find(|p| p["project"] == project.as_str())
+        .expect("ours");
+    assert_eq!(ours["tracked"][0]["status"], "in-progress", "{ours}");
+    check(
+        &validator(&bundled("status.json")),
+        &doc,
+        "tracked suggestions",
+    );
+
+    let (doc, out) = sample.json(&["improve", "set", "00000000", "fixed"]);
+    assert_eq!(code(&out), 2, "{doc}");
+    assert!(
+        doc.to_string()
+            .contains("no suggestion of this project has the id"),
+        "{doc}"
+    );
+}

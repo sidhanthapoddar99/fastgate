@@ -152,7 +152,10 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 | `fastgate status` | each target's last result in this worktree |
 | `fastgate why <target>` | why a target was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run |
 | `fastgate times` | the slowest cases and how their time changed |
+| `fastgate improve` | from 0.4.5, each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it, and what to change |
+| `fastgate improve set <id> <status>` | from 0.4.5, saves where one suggestion stands: `not-started`, `in-progress`, `fixed` or `dropped` |
 
+- Set a suggestion `in-progress` when you start on it, and `fixed` once your change is in, so the next agent and the live view's Improve page see where it stands. fastgate calls one fixed by itself after 10 gate refreshes in a row miss it, but never changes a status a person set to `dropped` or `fixed`. One a person called fixed that a gate still finds reads `not-addressed`: the change did not end it. An unknown id exits 2 (FG1001).
 - `fastgate last` exits 0 also when the run it shows had failed, so read its verdict line.
 - It exits 3 when a newer run still runs or was killed. The first line says so, and the report below it is the older one.
 - Bare `fastgate`, or `fastgate tui`, opens the live view in a terminal. Never open it yourself, because it waits for keys; read `fastgate status --machine --json` instead. Without a terminal, bare `fastgate` prints the help and exits 2 (FG1006), and `fastgate tui` exits 3 (FG1015). Bare `fastgate` stays out of the view when `FASTGATE_NO_TUI=1` or `TERM=dumb` is set. The live view shows runs as they happen, a Details section for the selected run (each target with its state or time, and the threads, memory and disk writes the run used), analytics, the machine, and the Settings section (`02_config.md` § Where the config lives). It takes the mouse: a click selects a page or a row, the wheel scrolls, also Details, and resting on a bar or a target says what it shows. Hold Shift to select text in it.

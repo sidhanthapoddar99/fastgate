@@ -20,6 +20,7 @@ pub(crate) mod export;
 pub(crate) mod gate;
 pub(crate) mod help;
 pub(crate) mod home;
+pub(crate) mod improve;
 pub(crate) mod init;
 pub(crate) mod insights;
 pub(crate) mod last;
@@ -49,6 +50,7 @@ pub(crate) const ALL: &[&Spec] = &[
     &gate::SPEC,
     &merge::SPEC,
     &times::SPEC,
+    &improve::SPEC,
     &status::SPEC,
     &last::SPEC,
     &tui::SPEC,

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate improve --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "The project whose suggestions these are."
+        },
+        "tracked": {
+          "type": "array",
+          "items": {
+            "$ref": "envelope.json#/$defs/tracked_suggestion"
+          },
+          "description": "Each suggestion followed over time, the newest first, also one that stopped."
+        },
+        "set": {
+          "description": "The suggestion whose status `fastgate improve set` just saved; null when nothing was set.",
+          "oneOf": [
+            {
+              "$ref": "envelope.json#/$defs/tracked_suggestion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
