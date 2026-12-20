@@ -112,9 +112,47 @@ fn command(
     words: &[String],
     env: &[(String, String)],
 ) -> Result<Command> {
-    let argv = command_line(unit, toolchain, program, words);
+    let mut argv = command_line(unit, toolchain, program, words);
+    let cwd = unit.cwd(ctx.root);
+    if program.is_none() && runs_tasks(&unit.launcher) {
+        // Bun runs a package task of the tool's name before any file, so the tool goes by the
+        // path the launch resolved, spelled so that Bun reads it as a file.
+        let (_, tool) = super::launch::resolved(unit, ctx.root).map_err(|_| {
+            error(
+                &code::TOOL_MISSING,
+                format!("{}: the configured tool could not be resolved", unit.name),
+            )
+        })?;
+        argv[unit.launcher.len()] = explicit(&cwd, &tool)
+            .ok_or_else(|| unreadable(unit, "the resolved tool has no usable path"))?;
+    }
     let configure = environment(unit, ctx, env, toolchain);
-    process::command(&argv, &unit.cwd(ctx.root), configure).map_err(|f| failed(unit, f))
+    process::command(&argv, &cwd, configure).map_err(|f| failed(unit, f))
+}
+
+/// Whether `launcher` takes the next word as the name of a package task when the package defines
+/// one: Bun, with only flags and then `run` or nothing after it. `bun x` and `bunx` start a
+/// package's program and never a task.
+fn runs_tasks(launcher: &[String]) -> bool {
+    let Some((program, words)) = launcher.split_first() else {
+        return false;
+    };
+    let stem = std::path::Path::new(program).file_stem();
+    if stem != Some(std::ffi::OsStr::new("bun")) {
+        return false;
+    }
+    let mut command = words.iter().filter(|word| !word.starts_with('-'));
+    matches!(command.next().map(String::as_str), None | Some("run")) && command.next().is_none()
+}
+
+/// `path` as a word that names a file: from `./` inside `cwd`, absolute otherwise.
+fn explicit(cwd: &std::path::Path, path: &std::path::Path) -> Option<String> {
+    match path.strip_prefix(cwd) {
+        Ok(inside) => Some(format!("./{}", inside.to_str()?)),
+        Err(_) => path
+            .is_absolute()
+            .then(|| path.to_str().map(str::to_owned))?,
+    }
 }
 
 fn start(unit: &Unit, ctx: &Ctx<'_>, command: &Command) -> Result<Output> {
@@ -319,7 +357,30 @@ fn failed(unit: &Unit, f: Failed) -> Box<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SAID_LIMIT, last_said, said};
+    use super::{SAID_LIMIT, last_said, runs_tasks, said};
+
+    #[test]
+    fn only_a_bun_that_runs_package_tasks_takes_the_tool_by_its_file() {
+        let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        for launcher in [
+            &["bun", "run"][..],
+            &["bun"],
+            &["/opt/bin/bun", "--bun", "run"],
+            &["bun.exe", "--no-env-file", "run"],
+        ] {
+            assert!(runs_tasks(&words(launcher)), "{launcher:?}");
+        }
+        for launcher in [
+            &[][..],
+            &["bun", "x"],
+            &["bunx"],
+            &["bun", "run", "check"],
+            &["npx"],
+            &["node"],
+        ] {
+            assert!(!runs_tasks(&words(launcher)), "{launcher:?}");
+        }
+    }
 
     #[test]
     fn a_cause_takes_the_last_line_a_tool_said_without_escape_codes() {

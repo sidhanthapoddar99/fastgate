@@ -209,3 +209,55 @@ fn of_mouse_moves_in_a_row_only_the_last_is_answered() {
     });
     assert_eq!(kept.collect::<Vec<_>>(), [2, 2, 4]);
 }
+
+#[test]
+fn a_newer_program_in_place_is_offered_and_r_hands_the_terminal_over_and_back_with_why() {
+    let mut step = 0;
+    let restarts = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+        Box::new(move |frame| match step {
+            0 if frame.contains("dev-desktop") => {
+                *fastgate_base::sync::lock(&hands.does.in_place) = Some("0.1.231".into());
+                step = 1;
+            }
+            1 if frame.contains("fastgate 0.1.231 is installed; press R to restart.") => {
+                hands.press('R');
+                step = 2;
+            }
+            2 if frame.contains("fastgate did not restart: the new program could not start") => {
+                hands.press('q');
+                step = 3;
+            }
+            _ => {}
+        })
+    };
+    let played = play(NEVER, restarts, real);
+    assert!(played.ended.is_ok());
+    assert_eq!(
+        played.handed, 1,
+        "the terminal went to the new program once"
+    );
+    assert_eq!(played.actions.restarts.load(Ordering::Relaxed), 1);
+    let last = played.frames.last().expect("frames");
+    assert!(
+        last.contains("press R to restart"),
+        "it is still offered:\n{last}"
+    );
+}
+
+#[test]
+fn r_without_a_newer_program_in_place_says_why_and_hands_nothing_over() {
+    let mut pressed_r = false;
+    let presses = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+        Box::new(move |frame| {
+            if frame.contains("dev-desktop") && !pressed_r {
+                hands.press('R');
+                pressed_r = true;
+            } else if frame.contains("does not restart") {
+                hands.press('q');
+            }
+        })
+    };
+    let played = play(NEVER, presses, real);
+    assert!(played.ended.is_ok());
+    assert_eq!(played.handed, 0);
+}

@@ -163,7 +163,7 @@ mod linux {
 
 /// A child that exited but is not yet reaped still holds its ID, and is still named by the birth it
 /// had while it ran, so its parent can name a command that ended before it was first read.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn an_exited_child_not_yet_reaped_keeps_its_identity() {
     use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};

@@ -156,6 +156,7 @@ impl App {
             Msg::Catalogue(read) => self.catalogue_read(read),
             Msg::ConfigFile { path, read } => self.config_file_read(&path, read),
             Msg::Updates(step) => self.updates_came(step),
+            Msg::NotRestarted(why) => self.not_restarted(&why),
             Msg::Export(step) => self.export_came(step),
             Msg::Integrations(read) => {
                 self.agents = crate::cx::Agents::Read(read);

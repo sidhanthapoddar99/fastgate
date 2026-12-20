@@ -261,6 +261,7 @@ From 0.4.2, put a `.fastignore` beside `fastgate.toml` or in a project subfolder
 - `/logs/` skips the root folder only. A bare `logs` also hides `bench-data/logs/`. A trailing slash selects directories. A slash within a pattern anchors it at the rule file’s folder. `*` stays within one component, `**` can cross folders, and `?` and `[...]` match one character.
 - The last matching line wins. A deeper file takes precedence for its subtree. Start a comment with `#`. Escape a literal leading `#` or `!` with a backslash.
 - A winning `!` restores a path, including a built-in skip such as `!/target/fixture.json`. Git cannot reach a child of an explicitly excluded parent. The example excludes the contents of `recorded` so its parent remains open. If a prior line skips the directory itself, put `!/services/api/recorded/` before those last two lines. A rule file inside an excluded folder cannot reopen it.
+- A `!` line widens selection only when it keeps a file that Git ignores, because Git never shows an edit to that file. Then every target whose boundaries or `reads` can hold the line's literal start, such as `services/api/recorded` above, is looked up on every change set. A line that starts with a wildcard, such as `!*.gen`, or has no `/`, starts at its rule file's folder, so it widens selection for every target there. A `!` line that keeps only tracked files, such as `!/logs/.gitignore` after `/logs/*` with `logs/*` in `.gitignore`, widens nothing. `fastgate plan` names the file and line, such as `.fastignore:4`, with the reason `ignored-declared`. To keep the lookup narrow, anchor the line at the folder that holds the file.
 - These rules cover tracked and untracked paths in every boundary. Review them against test data and build inputs. A project exclusion also hides the path from the read audit, so that audit cannot verify the exclusion. FG2054 identifies an unreadable rule file or invalid line.
 - Commit each rule file. A change to the set of files or their contents changes the project configuration. An untracked file hidden by Git has no effect. See FG2059 above.
 
@@ -504,7 +505,7 @@ components = ["clippy", "rustfmt"]
 | `root` | the unit's working folder, relative to the project root |
 | `paths` | the files or folders it checks |
 | `executable` | the tool's path, relative to `root`, such as `.venv/bin/ruff`. Without it, the tool comes from `PATH` |
-| `launcher` | words before the tool, such as `["uv", "run"]` |
+| `launcher` | words before the tool, such as `["uv", "run"]`. Under `["bun", "run"]` or a bare `["bun"]`, flags allowed, fastgate hands Bun the file it resolved, such as `./node_modules/.bin/tsc`, so a package script named after the tool never runs in its place |
 | `args` | extra words for the tool |
 | `project-file` | for `tsc` and `bun-check`: its config. Without it, the nearest `tsconfig.json` from `root` up. A project with `references` is refused |
 

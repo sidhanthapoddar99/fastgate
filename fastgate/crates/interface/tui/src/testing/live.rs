@@ -126,6 +126,14 @@ impl Actions for Nothing {
     fn stop_asked(&self) -> bool {
         false
     }
+
+    fn replaced(&self) -> Option<crate::updates::InPlace> {
+        None
+    }
+
+    fn restart(&self) -> String {
+        "this view runs on a stage".to_owned()
+    }
 }
 
 #[test]

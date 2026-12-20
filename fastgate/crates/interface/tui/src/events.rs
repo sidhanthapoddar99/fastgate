@@ -90,8 +90,9 @@ impl Links {
             slot: Arc::clone(&slot),
             mail: mail.clone(),
         };
+        let watched = Arc::clone(&actions);
         thread("fastgate-tui-reader", move || {
-            documents(source, &out, &asked);
+            documents(source, &*watched, &out, &asked);
         })?;
         let (does, back) = (Arc::clone(&actions), mail.clone());
         thread("fastgate-tui-work", move || do_work(&*does, &todo, &back))?;
@@ -136,6 +137,11 @@ impl Links {
                 drop(self.work.send(Work::Save(scheme)));
             }
             Effect::Updates(errand) => self.run_errand(errand)?,
+            Effect::Restart => {
+                let actions = Arc::clone(&self.actions);
+                let why = screen.hand_over(&|| actions.restart())?;
+                drop(self.mail.send(Mail::Said(Msg::NotRestarted(why))));
+            }
             Effect::Export => self.run_export()?,
             Effect::ReadLog { ticket, path } => {
                 let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());

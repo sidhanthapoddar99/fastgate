@@ -118,7 +118,10 @@ fn a_target_whose_pass_counts_an_unseen_file_joins_the_plan_of_its_rung() {
     let c = model().compile();
     let moved = |path: &str| Reason {
         path: Some(path.into()),
-        why: Why::Unseen { by: Unseen::Moved },
+        why: Why::Unseen {
+            by: Unseen::Moved,
+            kept_by: None,
+        },
     };
     let unseen = |names: &[&str]| -> Vec<(String, Reason)> {
         let picks = names

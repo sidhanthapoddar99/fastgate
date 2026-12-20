@@ -3,6 +3,7 @@
 //! of a pass that counts all of it, may lie where no rule selects the target. Either way, a target
 //! whose pass counts the file is looked up all the same.
 
+mod exceptions;
 mod spelled;
 
 use super::whole::Project;
