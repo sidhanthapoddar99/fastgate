@@ -174,9 +174,13 @@ impl Run<'_> {
 
     /// Look up whole targets and uniquely owned parts together. Each part
     /// keeps its parent's ordered steps and its own launch environment.
-    pub fn decide_leaves(&mut self, asked: Vec<Asked>) -> super::Decided {
+    pub fn decide_leaves(
+        &mut self,
+        asked: Vec<Asked>,
+        multiple: &BTreeSet<String>,
+    ) -> super::Decided {
         let jobs = self.placed(asked);
-        self.decide_all(&jobs)
+        self.decide_batch(&jobs, multiple, || {})
     }
 
     /// A worker runs one part. Its key also includes the steps of the selected parent.

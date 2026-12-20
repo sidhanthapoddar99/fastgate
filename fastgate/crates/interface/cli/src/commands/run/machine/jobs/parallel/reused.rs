@@ -66,7 +66,7 @@ impl Driver<'_, '_> {
             match verdicts {
                 Some(mut verdicts) if looks_only => {
                     verdicts.capture_preparation();
-                    let asked = self.leaves(batch, planned, languages, &verdicts);
+                    let (asked, _) = self.leaves(batch, planned, languages, &verdicts);
                     if !asked.is_empty() {
                         batch.snapshots.extend(verdicts.part_snapshots(asked));
                         batch.baseline.extend(verdicts.take_preparation());
@@ -124,7 +124,7 @@ impl Driver<'_, '_> {
         // then every worker asks Cargo again.
         verdicts.record_shared_metadata();
         verdicts.capture_preparation();
-        let asked = self.leaves(batch, planned, languages, &verdicts);
+        let (asked, multiple) = self.leaves(batch, planned, languages, &verdicts);
         if asked.is_empty() {
             return Ok(());
         }
@@ -133,7 +133,7 @@ impl Driver<'_, '_> {
         }
         verdicts.draw_test_samples();
         let count = asked.len();
-        let decided = verdicts.decide_leaves(asked);
+        let decided = verdicts.decide_leaves(asked, &multiple);
         let shared = verdicts.shared_metadata();
         batch.sampled = decided.sampled;
         batch.snapshots.extend(decided.snapshots);
@@ -205,8 +205,9 @@ impl Driver<'_, '_> {
         config: &Config,
         languages: &Languages<'_>,
         verdicts: &verdict_cache::Run<'_>,
-    ) -> Vec<verdict_cache::Asked> {
+    ) -> (Vec<verdict_cache::Asked>, BTreeSet<String>) {
         let mut ready = BTreeMap::new();
+        let mut multiple = BTreeSet::new();
         for id in batch
             .graph
             .nodes()
@@ -216,22 +217,31 @@ impl Driver<'_, '_> {
                 JobId::Target(name) => (name, &[][..]),
                 JobId::Part { name, parent } => (name, config.runs[parent].needs.as_slice()),
             };
-            ready
-                .entry(name)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(above));
+            // The recipe still needs a baseline even when the store cannot
+            // identify this part uniquely. Match check_steps' prepared parent.
+            if ready.contains_key(name) {
+                multiple.insert(name.clone());
+                if !super::prepare::needs_steps(config, id) {
+                    continue;
+                }
+            }
+            ready.insert(name, above);
         }
-        let names = ready
-            .iter()
-            .filter_map(|(name, above)| above.map(|_| *name));
-        self.work
-            .asked(names, &self.lease.env(), (config, languages), verdicts)
+        let asked = self
+            .work
+            .asked(
+                ready.keys().copied(),
+                &self.lease.env(),
+                (config, languages),
+                verdicts,
+            )
             .into_iter()
             .map(|(name, env)| {
-                let above = ready[&name].expect("a unique leaf").to_vec();
+                let above = ready[&name].to_vec();
                 (name, env, above)
             })
-            .collect()
+            .collect();
+        (asked, multiple)
     }
 }
 
