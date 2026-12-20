@@ -254,7 +254,10 @@ pub fn unreadable_said(unit: &Unit, why: &str, stderr: &str) -> Box<Diagnostic> 
 /// The last non-empty line of `stderr`, without control characters, cut to [`SAID_LIMIT`] bytes
 /// on a character boundary and marked with `…` when cut.
 fn last_said(stderr: &str) -> Option<String> {
-    let line = stderr.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+    let line = stderr
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())?;
     let mut said = String::new();
     for c in line.chars().filter(|c| !c.is_control()) {
         if said.len() + c.len_utf8() > SAID_LIMIT {
