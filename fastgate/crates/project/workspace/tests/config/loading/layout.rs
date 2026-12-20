@@ -189,6 +189,23 @@ fn a_config_written_for_a_release_older_than_the_oldest_read_stops_with_the_migr
 }
 
 #[test]
+fn a_config_migrated_to_the_oldest_read_loads_on_a_build_that_cannot_tell_its_version() {
+    let old = format!("[general]\nmin-version = \"0.4.1\"\n{TARGET}");
+    let s = Setup::new(&[("fastgate.toml", &old)], &[]);
+    let err = s.load(&[], &[]).expect_err("older than the oldest read");
+    assert_eq!(err[0].code.id, "FG2060", "{err:?}");
+    let options = fastgate_workspace::config::migrate::MigrateOptions {
+        version: Some(OLDEST_CONFIG),
+        ..Default::default()
+    };
+    let find = fastgate_workspace::config::Find::File(s.project.path().join("fastgate.toml"));
+    fastgate_workspace::config::migrate::migrate_project(&find, None, None, options)
+        .expect("migrate");
+    let loaded = s.load(&[], &[]);
+    assert!(loaded.is_ok(), "{:?}", loaded.err());
+}
+
+#[test]
 fn a_config_written_for_the_oldest_read_or_with_no_min_version_loads() {
     for general in [
         format!("[general]\nmin-version = \"{OLDEST_CONFIG}\"\n"),
