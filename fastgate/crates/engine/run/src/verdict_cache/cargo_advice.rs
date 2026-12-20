@@ -108,6 +108,9 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
         return true;
     }
     let absolute = loaded.root.join(root);
+    if check_reads(loaded, root, &absolute) {
+        return true;
+    }
     for (name, run) in &loaded.config.runs {
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let mentions = |word: &String| mentions_tree(cwd, word, &absolute, root);
@@ -132,6 +135,24 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
             .chain(&step.wrap)
             .chain(step.env.values())
             .any(|word| mentions_tree(&loaded.root, word, &absolute, root))
+    })
+}
+
+// Native lint, format and typecheck units are separate from test runs.
+// Their tools and operands resolve from the unit root, even when unselected.
+fn check_reads(loaded: &Loaded, root: &str, absolute: &Path) -> bool {
+    loaded.config.checks.values().any(|check| {
+        let unit = &check.unit;
+        let cwd = unit.cwd(&loaded.root);
+        cwd.starts_with(absolute)
+            || unit
+                .executable
+                .iter()
+                .chain(&unit.launcher)
+                .chain(&unit.args)
+                .chain(&unit.project_file)
+                .any(|word| mentions_tree(&cwd, word, absolute, root))
+            || reads_paths(&unit.paths, &cwd, absolute)
     })
 }
 
@@ -171,6 +192,10 @@ fn tool_reads(kind: &RunKind, cwd: &Path, root: &Path) -> bool {
         }
         _ => return false,
     };
+    reads_paths(paths, cwd, root)
+}
+
+fn reads_paths(paths: &[String], cwd: &Path, root: &Path) -> bool {
     if paths
         .iter()
         .any(|path| parent_reference(&path.replace('\\', "/")))
